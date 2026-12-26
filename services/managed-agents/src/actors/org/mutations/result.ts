@@ -7,6 +7,7 @@ import { Validator, type Schema } from "@cfworker/json-schema";
 // The review summary's schema: defined in the SDK (sdks/typescript/src/computer/review.ts), copied here by its `npm run schema`.
 import reviewSchema from "../review.v1.json" with { type: "json" };
 import { readSession } from "../records.js";
+import { raised } from "../schedule-result.js";
 import type { Tx } from "../tx.js";
 import { isRid, pullFor, pullOf, recordMerge, recordRevert, settleReverts } from "../pulls.js";
 import { isOwnSession } from "../who-may.js";
@@ -60,6 +61,7 @@ const resultAdd: MutationFn = (tx, p, args) => {
     }
     // A thread with a result is a thing (design 026 5.9).
     tx.thing(sid);
+    raised(tx, sid);
   }
   tx.occurFor("result.changed", s, byFor(p, args));
   return applied({ resultId: id });

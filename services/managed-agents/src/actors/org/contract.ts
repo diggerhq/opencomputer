@@ -1,6 +1,7 @@
 // Org's contract (tracks and threads, spec 35 and 36.1): its RPC methods and the values they pass,
 // the session rows and feed rows the edge and other actors hold, and the limits both sides check.
 
+import type { RunStatus, Schedule, ScheduleRun, ScheduleStatus } from "../../api-objects/schedule.js";
 import type { Origin, Session, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
 import type { Access, Principal } from "../../auth/principal.js";
@@ -243,8 +244,12 @@ export type MergeFacts = { number: number; base: string; head: string; method: M
 export type RevertFacts = { number: number; url: string; title: string; merged: boolean; why: string | null };
 export type MutateReply =
   /** `version`: the feed version that holds the effect; a client's feed that reached it shows it. */
-  | { protocol: 1; version: number; value?: unknown; opId?: string }
+  /** `replayed`: the reply an earlier request with this `Idempotency-Key` got; nothing was done now. */
+  | { protocol: 1; version: number; value?: unknown; opId?: string; replayed?: true }
   | { error: { code: "refused" | "not_found" | "taken" | "conflict" | "idempotency_conflict" | "invalid_request" | "forbidden"; message?: string; reason?: string; [field: string]: unknown } };
+/** Whose schedules, and which: `status` defaults to those not ended. `owner`: `me`, `anyone` or a member. */
+export type SchedulesQuery = { session?: string; owner?: string; status?: ScheduleStatus[]; limit?: number; cursor?: string };
+export type RunsQuery = { status?: RunStatus[]; limit?: number; cursor?: string };
 export type Overview = { tracks: unknown[]; threads: unknown[] };
 /** A thread's page, section by section, in the order it shows them. */
 export type Page = { id: string; title: string; sections: { name: "needs" | "threads" | "made"; rows: PageRow[] }[] };
@@ -342,6 +347,14 @@ export interface OrgRpc {
   doc(p: Principal, id: string): Promise<Row | null>;
   docRevisions(p: Principal, id: string, rev?: number): Promise<DocRev[]>;
   review(p: Principal, resultId: string): Promise<ReviewRow | null>;
+
+  // schedules (design 027 8.3)
+  listSchedules(p: Principal, q: SchedulesQuery): Promise<Reply<{ schedules: Schedule[]; nextCursor: string | null }>>;
+  getSchedule(p: Principal, sessionId: string, id: string): Promise<Reply<{ schedule: Schedule }>>;
+  listRuns(p: Principal, sessionId: string, id: string, q: RunsQuery): Promise<Reply<{ runs: ScheduleRun[]; nextCursor: string | null }>>;
+  getRun(p: Principal, sessionId: string, id: string, runId: string): Promise<Reply<{ run: ScheduleRun }>>;
+  /** The edge only: a member left the organization, and the schedules in their threads stop. */
+  memberLeft(member: string): Promise<void>;
 
   // the occurrence stream
   occurrences(p: Principal, q: { after?: string; limit?: number }): Promise<{ entries: Occurrence[]; to: string } | { reset: true; cursor: null }>;

@@ -12,6 +12,7 @@ import type { MergeMethod, PullRecord } from "./contract.js";
 import { refuse, type MutationRefusal } from "./mutations/outcome.js";
 import { parse } from "./parse-json.js";
 import { readSession, type SessionRec } from "./records.js";
+import { raised } from "./schedule-result.js";
 import type { Tx } from "./tx.js";
 import { isMember, seesSession } from "./who-may.js";
 
@@ -128,6 +129,7 @@ export function recordRevert(tx: Tx, r: PullRec, by: string, v: Reverted): { op:
       tx.version(),
       r.audience,
     );
+    raised(tx, r.session_id);
   } else if (v.merged && own.state !== "merged") {
     tx.sql.exec("UPDATE result SET state = 'merged', state_at = ? WHERE id = ?", tx.now, own.id);
     tx.stamp("result", own.id);

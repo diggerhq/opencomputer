@@ -1,0 +1,220 @@
+// Running schedules (design 027 5.2, 5.5, 6): the alarm, one slot's claim, and what a run starts.
+//
+// A slot is claimed by the insert of its run (`UNIQUE (schedule_id, slot_at)`) in the transaction that moves the schedule
+// to its next slot and owes the turn, so an alarm that fires twice starts one run. The next slot is computed from the
+// one claimed, never from the clock.
+
+import type { PullEvent, RunStatus } from "../../api-objects/schedule.js";
+import { mintId } from "../../ids/session-ids.js";
+import { crockfordId } from "../../ids/crockford.js";
+import { owed } from "../../durable/outbox.js";
+import type { Sql } from "../../durable/sql.js";
+import { iso } from "./iso.js";
+import { RUN_MAX_MS, RUN_PENDING_MAX_MS, SCHEDULE_BATCH, SCHEDULE_MISSED_MAX, SCHEDULE_RUNNING_MAX } from "./limits.js";
+import { Changes } from "./mutations/changes.js";
+import { parse } from "./parse-json.js";
+import { placeRefusal } from "./placement.js";
+import { readSession, type SessionRec } from "./records.js";
+import { armSchedules } from "./schedule-active.js";
+import { endRun, runNotTaken } from "./schedule-result.js";
+import { readRun, readSchedule, whenOf, type RunRec, type ScheduleRec } from "./schedule-rows.js";
+import { nextOf } from "./schedule-time.js";
+import { startThread } from "./start-thread.js";
+import { emptySummary } from "./summary.js";
+import { transact, type Tx } from "./tx.js";
+
+/** A schedule whose claim fails, and whose failure cannot be recorded either, is tried again after this, not at once. */
+const STUCK_RETRY_MS = 60_000;
+
+// ------------------------------------------------------------------ the alarm
+
+/** Everything due at `now`, each schedule in its own transaction: one that throws stops no other. */
+export function runSchedules(sql: Sql, now: number, failed: (what: string, error: unknown) => void): void {
+  sweep(sql, now, failed);
+  let stuck = false;
+  for (const { id } of sql.exec<{ id: string }>("SELECT id FROM schedule WHERE status = 'active' AND next_at <= ? ORDER BY next_at, id LIMIT ?", now, SCHEDULE_BATCH)) {
+    try {
+      transact(sql, now, (tx) => claim(tx, id, startRun));
+    } catch (error) {
+      failed(id, error);
+      try {
+        transact(sql, now, (tx) => claim(tx, id, (t, s, slot) => endRun(t, addRun(t, s, { ...slot, status: "pending" }), "failed", { code: "internal", message: "It could not be started." })));
+      } catch (again) {
+        stuck = true;
+        failed(id, again);
+      }
+    }
+  }
+  sql.transaction(() => armSchedules(sql, stuck ? now + STUCK_RETRY_MS : 0));
+}
+
+/** Runs that will not end by themselves: a turn never taken in, and one that never ended. */
+function sweep(sql: Sql, now: number, failed: (what: string, error: unknown) => void): void {
+  const late = sql.exec<{ id: string }>("SELECT id FROM schedule_run WHERE (status = 'pending' AND created_at <= ?) OR (status = 'running' AND started_at <= ?)", now - RUN_PENDING_MAX_MS, now - RUN_MAX_MS);
+  for (const { id } of late) {
+    try {
+      transact(sql, now, (tx) => {
+        const run = readRun(tx.sql, id)!;
+        if (run.status === "running") return endRun(tx, run, "failed", { code: "abandoned", message: "It was still running after 24 hours." });
+        owed.drop(tx.sql, { key: `run:${id}` });
+        runNotTaken(tx, id, { code: "undelivered", message: "It could not be started within 10 minutes." });
+      });
+    } catch (error) {
+      failed(id, error);
+    }
+  }
+}
+
+// ------------------------------------------------------------------ one slot
+
+type Slot = { at: number | null; manual: boolean; attended?: boolean };
+
+/** Take the latest of a schedule's due slots, move it to its next, and `start` a run. */
+function claim(tx: Tx, id: string, start: (tx: Tx, s: ScheduleRec, slot: Slot) => unknown): void {
+  const s = readSchedule(tx.sql, id);
+  if (s?.status !== "active" || s.next_at === null || s.next_at > tx.now) return;
+  const when = whenOf(s);
+  const missed: number[] = [];
+  let at = s.next_at;
+  for (let next = nextOf(when, at, s.ends_at); next !== null && next <= tx.now; next = nextOf(when, at, s.ends_at)) {
+    missed.push(at);
+    at = next;
+  }
+  const next = nextOf(when, at, s.ends_at);
+  // Before the run, which may pause it.
+  if (next === null) endFired(tx, s);
+  else {
+    tx.sql.exec("UPDATE schedule SET next_at = ? WHERE id = ?", next, s.id);
+    tx.stamp("schedule", s.id);
+  }
+  for (const slot of missed.slice(-SCHEDULE_MISSED_MAX)) if (!claimed(tx, s, slot)) addRun(tx, s, { at: slot, manual: false, status: "missed" });
+  if (claimed(tx, s, at)) return;
+  const underWay = tx.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM schedule_run WHERE schedule_id = ? AND status IN ('pending', 'running')", s.id)[0]!.n;
+  if (underWay >= (s.overlap === "skip" ? 1 : SCHEDULE_RUNNING_MAX)) addRun(tx, s, { at, manual: false, status: "skipped" });
+  else start(tx, readSchedule(tx.sql, s.id)!, { at, manual: false });
+}
+
+const claimed = (tx: Tx, s: ScheduleRec, slot: number): boolean => tx.sql.exec("SELECT 1 FROM schedule_run WHERE schedule_id = ? AND slot_at = ?", s.id, slot).length > 0;
+
+/** It has no slot left: it ends itself. */
+const endFired = (tx: Tx, s: ScheduleRec): void => void new Changes(tx, "platform").set("schedule", s.id, { status: "ended", status_by: "platform", status_reason: "fired" });
+
+/** A run's row. One that never was to run (`skipped`, `missed`) is over at once, and is not the schedule's last. */
+function addRun(tx: Tx, s: ScheduleRec, slot: Slot & { status: Extract<RunStatus, "pending" | "skipped" | "missed"> }): RunRec {
+  const id = crockfordId("run", 16);
+  tx.sql.exec(
+    "INSERT INTO schedule_run (id, schedule_id, slot_at, manual, status, created_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    id,
+    s.id,
+    slot.at,
+    slot.manual ? 1 : 0,
+    slot.status,
+    tx.now,
+    slot.status === "pending" ? null : tx.now,
+  );
+  if (slot.status === "pending") {
+    tx.sql.exec("UPDATE schedule SET last_run = ? WHERE id = ?", id, s.id);
+    tx.stamp("schedule", s.id);
+  }
+  return readRun(tx.sql, id)!;
+}
+
+// ------------------------------------------------------------------ what a run starts
+
+/** Start a run: a thread of its own under the schedule's, or a turn in it. Its id. */
+export function startRun(tx: Tx, s: ScheduleRec, slot: Slot): string {
+  const run = addRun(tx, s, { ...slot, status: "pending" });
+  const at = readSession(tx.sql, s.session_id);
+  const turnId = crockfordId("tn", 12);
+  if (!at || at.done_at !== null) {
+    endRun(tx, run, "failed", { code: "session_done", message: "Its thread is Done." });
+  } else if (s.action === "turn") {
+    tx.sql.exec("UPDATE schedule_run SET run_session = ?, turn_id = ? WHERE id = ?", at.id, turnId, run.id);
+    tx.accept(at.id, { id: turnId, kind: "turn", body: { input: turnInput(s, run), ifBusy: "queue" }, runId: run.id, ...(slot.attended ? { attended: true } : {}) });
+  } else if (placeRefusal(tx.sql, null, at.id) === "too_deep") {
+    endRun(tx, run, "failed", { code: "too_deep", message: "Its thread is too deep for a thread under it." });
+  } else {
+    const id = mintId("cs");
+    // The run is the thread's from the start, so its row says so wherever it is read.
+    tx.sql.exec("UPDATE schedule_run SET run_session = ?, turn_id = ? WHERE id = ?", id, turnId, run.id);
+    startThread(
+      tx,
+      {
+        id,
+        owner: at.owner,
+        ownerName: at.owner_name,
+        ownerEmail: at.owner_email,
+        origin: { type: parse<{ type?: string }>(at.origin, {}).type === "api" ? "api" : "app", client: null, slack: null },
+        audience: at.audience,
+        machine: at.machine,
+        createdBy: "platform",
+        writers: parse<"members" | string[]>(at.writers, "members"),
+        summary: emptySummary({}, null),
+        parentSession: at.id,
+        runOf: run.id,
+      },
+      { firstInput: threadInput(tx, s, run, at), turnId, runId: run.id },
+    );
+  }
+  armSchedules(tx.sql);
+  return run.id;
+}
+
+const block = (lines: string[]): string => ["<platform-notice>", ...lines, "</platform-notice>"].join("\n");
+
+/** An instant, and as the schedule's own timezone says it. */
+function instant(s: ScheduleRec, ms: number): string {
+  const when = whenOf(s);
+  if (when.type !== "cron") return iso(ms);
+  return `${iso(ms)} (${new Intl.DateTimeFormat("en-US", { timeZone: when.timezone, weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(ms)} ${when.timezone})`;
+}
+
+/** Why it runs now: the slot, or who asked. */
+function whyNow(s: ScheduleRec, run: RunRec, now: number): string {
+  if (run.manual === 1) return `A person asked for this run, at ${instant(s, now)}.`;
+  if (run.slot_at === null) return "The pull request it waits for changed state.";
+  const late = Math.round((now - run.slot_at) / 60_000);
+  return `This run is for ${instant(s, run.slot_at)}${late >= 5 ? `, and is ${late} minutes late` : ""}.`;
+}
+
+const SAID: Partial<Record<RunStatus, string>> = { quiet: "had nothing to report", reported: "reported something", failed: "failed", pending: "has not started yet", running: "is still under way" };
+
+/** A run thread's first input (5.5): the instruction, word for word, then what the platform has to say of the run. */
+function threadInput(tx: Tx, s: ScheduleRec, run: RunRec, at: SessionRec): string {
+  const before = tx.sql.exec<RunRec>("SELECT * FROM schedule_run WHERE schedule_id = ? AND id != ? AND status NOT IN ('skipped', 'missed') ORDER BY created_at DESC, id DESC LIMIT 1", s.id, run.id)[0];
+  return `${s.input}\n\n${block([
+    `This thread is a run of schedule ${s.id}, set in thread ${at.id}. The words above are its instruction.`,
+    whyNow(s, run, tx.now),
+    before ? `The run before it, at ${instant(s, before.slot_at ?? before.created_at)}, ${SAID[before.status]}${before.run_session !== null ? ` (thread ${before.run_session})` : ""}.` : "It is the first run.",
+    "What earlier runs saw is in the Doc; write there what the next run needs to know, such as what you saw this time.",
+    "If there is nothing the person asked to hear, end your turn without raising anything: this thread then closes itself.",
+    "To tell them something, call mark_ready; to ask them something, need_you. Words in your reply alone reach nobody.",
+    "If the schedule has done its job, end it with schedule_edit.",
+  ])}`;
+}
+
+/** A `turn` run's input: nobody just typed it, and it says so. */
+const turnInput = (s: ScheduleRec, run: RunRec): string =>
+  block([
+    `Schedule ${s.id}, set in this thread on ${instant(s, s.created_at)}, is due. ${whyNow(s, run, run.created_at)}`,
+    "Its instruction:",
+    s.input,
+    "",
+    "If there is something for the person, call mark_ready or need_you; if not, end your turn. If the schedule has done its job, end it with schedule_edit.",
+  ]);
+
+// ------------------------------------------------------------------ events
+
+/** A pull request of a thread moved into a state (6): each schedule waiting for that runs once. Whether any did. */
+export function runOnEvent(tx: Tx, sessionId: string, resultId: string, event: PullEvent): boolean {
+  let any = false;
+  for (const s of tx.sql.exec<ScheduleRec>("SELECT * FROM schedule WHERE session_id = ? AND status = 'active' AND next_at IS NULL", sessionId)) {
+    const when = whenOf(s);
+    if (when.type !== "event" || when.event !== event || when.resultId !== resultId) continue;
+    endFired(tx, s);
+    if (s.ends_at !== null && s.ends_at <= tx.now) continue;
+    startRun(tx, readSchedule(tx.sql, s.id)!, { at: null, manual: false });
+    any = true;
+  }
+  return any;
+}

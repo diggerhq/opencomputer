@@ -3,6 +3,7 @@
 import { appSurfaceNow } from "../../ids/surface-ids.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
 import type { SessionRec } from "./records.js";
+import { raised } from "./schedule-result.js";
 import { connectNew } from "./surfaces.js";
 import type { NewSession, StartInput, Tx } from "./tx.js";
 
@@ -21,5 +22,7 @@ export function startThread(tx: Tx, n: NewSession, start: StartInput = {}, surfa
   if (made.role !== "actor") tx.owe({ group: `usage:${made.id}`, call: "usage.created", body: { sessionId: made.id, createdAt: tx.now } });
   // The thread it is under may now be told by this one (design 026 5.6).
   if (made.parent_session) tx.sendAccess(made.parent_session);
+  // A thread started under a quiet run is something it raised; a run itself is not.
+  if (made.parent_session && made.run_of === null) raised(tx, made.parent_session);
   return made;
 }

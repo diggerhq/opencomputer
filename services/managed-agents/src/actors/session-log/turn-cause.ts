@@ -1,0 +1,42 @@
+// Why a turn ran (design 026 5.7), and the one cause the public API shows: a schedule's run (design 027 8.3).
+
+import type { ApiEvent, Turn } from "../../api-objects/objects.js";
+import type { Principal } from "../../auth/principal.js";
+import { answersOne } from "../org/contract.js";
+
+/** What a person's actor is woken with (org/actor.ts). */
+export const ACTOR_CAUSES: ReadonlySet<string> = new Set(["platform:asked", "platform:began"]);
+
+/** Why turn `id` ran: the cause its inbox entry was accepted with; null when no entry asked for it. */
+export function causeOfTurn(sql: SqlStorage, id: string): string | null {
+  return sql.exec<{ cause: string | null }>("SELECT cause FROM inbox WHERE id = ?", id).toArray()[0]?.cause ?? null;
+}
+
+/**
+ * The cause an entry is stored with (design 026 5.7): the platform says its own; anyone else's is who they are. A
+ * person's is `person`, or `answer:<need>` when Org sends their answer to one need (org/mutations/need.ts); the API's
+ * routes pass no cause.
+ */
+export function causeOf(p: Principal, said: string | undefined): string {
+  if (p.kind === "platform") return said ?? "platform:system";
+  if (p.kind === "agent") return `agent:${p.session ?? p.subject}`;
+  return answersOne(said) ? said! : "person";
+}
+
+/** The run a cause names, or null. */
+const runOfCause = (cause: string | null | undefined): string | null => (cause?.startsWith("run:") ? cause.slice(4) : null);
+
+/** A schedule's turn says it is one: nobody sent it. Its input is the platform's, and stays readable. */
+export function sayRun(turn: Turn): Turn {
+  const runId = runOfCause(turn.cause);
+  return runId === null ? turn : { ...turn, trigger: "schedule", runId, author: null };
+}
+
+/** The same on the events that begin a turn. What the host journalled is stored as it came; this is for readers. */
+export function sayRuns(events: ApiEvent[], cause: (turnId: string) => string | null | undefined): ApiEvent[] {
+  return events.map((e) => {
+    if ((e.type !== "turn.queued" && e.type !== "turn.started") || !e.turnId) return e;
+    const runId = runOfCause(cause(e.turnId));
+    return runId === null ? e : { ...e, data: { ...(e.data as object), trigger: "schedule", runId } };
+  });
+}

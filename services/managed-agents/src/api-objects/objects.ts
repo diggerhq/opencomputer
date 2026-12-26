@@ -70,10 +70,12 @@ export interface Turn {
   id: string;
   sessionId: string;
   status: TurnStatus;
-  /** `message`, or `subagent` for a turn the harness started when a background subagent ended (open enum). */
+  /** `message`; `subagent` for a turn the harness started when a background subagent ended; `schedule` for a run of one (open enum). */
   trigger: string;
   /** With `trigger: "subagent"`: the subagent whose end started it. */
   subagentId: string | null;
+  /** With `trigger: "schedule"`: the run this turn is. */
+  runId?: string;
   ifBusy: IfBusy;
   /** null when the turn was not started by a message. */
   input: string | null;

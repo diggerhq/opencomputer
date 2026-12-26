@@ -8,6 +8,8 @@
 import { crockfordId } from "../../ids/crockford.js";
 import type { Sql } from "../../durable/sql.js";
 import type { Raw } from "./records.js";
+import { raised } from "./schedule-result.js";
+import { IS_SCHEDULE_NEED } from "./schedule-rows.js";
 import type { Tx } from "./tx.js";
 
 export interface NeedRec extends Raw {
@@ -32,8 +34,12 @@ export type NeedAnswer = { option?: number; text?: string; via: "choice" | "repl
 
 export const readNeed = (sql: Sql, id: string): NeedRec | null => sql.exec<NeedRec>("SELECT * FROM need WHERE id = ?", id)[0] ?? null;
 
-/** A thread's open needs, oldest first. */
+/** A thread's open needs, oldest first: what its agent asks. The platform's own need about a schedule is not among them (schedule-need.ts). */
 export const openNeeds = (sql: Sql, sessionId: string): NeedRec[] =>
+  sql.exec<NeedRec>(`SELECT * FROM need WHERE session_id = ? AND state = 'open' AND NOT ${IS_SCHEDULE_NEED} ORDER BY created_at, id`, sessionId);
+
+/** All a thread shows as open: with the platform's own. */
+export const shownNeeds = (sql: Sql, sessionId: string): NeedRec[] =>
   sql.exec<NeedRec>("SELECT * FROM need WHERE session_id = ? AND state = 'open' ORDER BY created_at, id", sessionId);
 
 /** After a thread's needs changed: `blocked`. */
@@ -63,6 +69,7 @@ export function addNeed(
     n.audience,
   );
   settle(tx, n.sessionId);
+  raised(tx, n.sessionId);
   return id;
 }
 
@@ -105,6 +112,7 @@ export function addNote(tx: Tx, n: { sessionId: string; what: string; resultId: 
     tx.version(),
     n.audience,
   );
+  raised(tx, n.sessionId);
   return id;
 }
 
@@ -139,7 +147,7 @@ export function answerNotice({ need, choice }: CardAnswer, open: readonly NeedRe
 
 /** The needs of a thread its owner put away that its agent has not heard of, marked as told. */
 export function takeDismissed(tx: Tx, sessionId: string): NeedRec[] {
-  const rows = tx.sql.exec<NeedRec>("SELECT * FROM need WHERE session_id = ? AND state = 'void' AND json_extract(answer, '$.via') = 'dismiss' AND json_extract(answer, '$.told') IS NULL ORDER BY created_at, id", sessionId);
+  const rows = tx.sql.exec<NeedRec>(`SELECT * FROM need WHERE session_id = ? AND state = 'void' AND json_extract(answer, '$.via') = 'dismiss' AND json_extract(answer, '$.told') IS NULL AND NOT ${IS_SCHEDULE_NEED} ORDER BY created_at, id`, sessionId);
   for (const n of rows) {
     tx.sql.exec("UPDATE need SET answer = ? WHERE id = ?", JSON.stringify({ via: "dismiss", told: true } satisfies NeedAnswer), n.id);
     tx.stamp("need", n.id);

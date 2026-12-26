@@ -5,7 +5,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 import { alarms } from "../../durable/alarms.js";
-import { computerOf, liveOf, logOf, slackOf, type ActorEnv } from "../addresses.js";
+import type { ActorEnv } from "../addresses.js";
 import { emitter } from "../../telemetry/log-emitter.js";
 import type { TelemetryEnv } from "../../telemetry/gateway.js";
 import { hashOf } from "../../encoding/canonical-json.js";
@@ -14,19 +14,19 @@ import { errorText, owed, type Dead } from "../../durable/outbox.js";
 import { platformPrincipal, type Access, type Principal } from "../../auth/principal.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
-import { type ComputerRpc, type StartSpec } from "../computer/contract.js";
-import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgCiSettings, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type ResultRow, type ReviewRow, type Row, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type SummaryPub, type ThreadLinks } from "./contract.js";
-import { type LiveRpc } from "../live/contract.js";
+import { type StartSpec } from "../computer/contract.js";
+import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgCiSettings, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type SummaryPub, type ThreadLinks } from "./contract.js";
 import { type Reply } from "../../durable/rpc-reply.js";
-import { type SessionLogRpc } from "../session-log/contract.js";
-import { type SlackRpc } from "../slack/contract.js";
-import { computerSessionId } from "../../host-protocol/session-key.js";
 import { memberId, mintId } from "../../ids/session-ids.js";
 import { begunOf, begunText, begunTold, begunTurn, ROUTE_DUE, routesDue } from "./actor.js";
 import { cursor } from "../../durable/cursor.js";
 import * as feeds from "./feed.js";
 import * as repositories from "./repository.js";
-import type { Fetch, StoredRepository, TokenMinter } from "./repository.js";
+import { orgOut, type OrgOut } from "./out.js";
+import { SCHEDULE_DUE } from "./schedule-active.js";
+import * as reads from "./schedule-reads.js";
+import { ownerGone, runAccepted, unattended } from "./schedule-turns.js";
+import { runSchedules } from "./schedules.js";
 import { completeFolded, START_PURGE, STEPS, turnless } from "./schema.js";
 import * as sessions from "./sessions.js";
 import * as surfaces from "./surfaces.js";
@@ -36,13 +36,15 @@ import { accessOf } from "./access.js";
 import { sessionCreatedFact, shareFact } from "./session-analytics.js";
 import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
-import { attachmentKey, attachmentPrefix, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
+import { attachmentKey, attachmentPrefix, type AttachmentsEnv } from "../../attachments/store.js";
 import { readSession, type SessionRec } from "./records.js";
-import { transact, type PublishOwed } from "./tx.js";
+import { transact, type PublishOwed, type Tx } from "./tx.js";
 import { deleteThread } from "./mutations/thread.js";
 import { LINKS_DUE, linksOf, readLinks } from "./links.js";
 import { pageOf } from "./page.js";
 import * as work from "./work.js";
+
+export type { OrgOut } from "./out.js";
 
 export type OrgEnv = ActorEnv & TelemetryEnv & AttachmentsEnv & {
   SERVERLESS_AGENTS_DB?: D1Database;
@@ -57,28 +59,6 @@ async function memberIds(access: unknown): Promise<CreateSession["access"]> {
   const a = access as CreateSession["access"];
   if (!a || typeof a !== "object" || !Array.isArray(a.people)) return a;
   return { ...a, people: await Promise.all(a.people.map((e) => (typeof e === "string" && /^user_[0-9A-Za-z]{1,64}$/.test(e) ? memberId(e) : e))) };
-}
-
-/** Every call Org makes out. A test replaces members of it. */
-export interface OrgOut {
-  computer(machine: string): Pick<ComputerRpc, "start" | "stop" | "setAccess" | "setSurfaces" | "changed" | "accessCarry">;
-  log(sessionId: string): Pick<SessionLogRpc, "setAccess" | "accept" | "destroy" | "events">;
-  slack(): Pick<SlackRpc, "announce" | "notify">;
-  live(): Pick<LiveRpc, "publish">;
-  /** The usage row of a created session (D1 `session_creations`). */
-  created(sessionId: string, createdAt: number): Promise<void>;
-  /**
-   * D1 `github_installation_orgs`: the organization uses this GitHub installation, so the App's pull request
-   * webhooks reach its Org (spec 40.9). Throws when it could not be written; the owed call is tried again.
-   */
-  installationIndexed(installationId: string): Promise<void>;
-  /** The knowledge repository setting the retired Work board held, read once (the `board` alarm). */
-  boardRepository(): Promise<StoredRepository | null>;
-  /** The organization's Account object, or null where it is not bound. */
-  account(): TokenMinter | null;
-  /** The attachments' object store, or null where none is configured: a delete is then nothing to do. */
-  attachments(): Attachments | null;
-  fetch: Fetch;
 }
 
 const AGE_EVERY_MS = 60 * 60 * 1_000;
@@ -99,33 +79,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return name;
   }
 
-  out: OrgOut = {
-    computer: (machine) => computerOf(this.env, machine),
-    log: (sessionId) => logOf(this.env, sessionId),
-    slack: () => slackOf(this.env, this.org),
-    live: () => liveOf(this.env, this.org),
-    created: async (sessionId, createdAt) => {
-      await this.env.SERVERLESS_AGENTS_DB?.prepare("INSERT INTO session_creations (session_id, account_id, source, created_at) VALUES (?, ?, 'computer', ?) ON CONFLICT(session_id) DO NOTHING")
-        .bind(computerSessionId(sessionId), this.org, new Date(createdAt).toISOString())
-        .run();
-    },
-    installationIndexed: async (installationId) => {
-      const db = this.env.SERVERLESS_AGENTS_DB;
-      const account = this.out.account();
-      if (!db || !account) return;
-      const installation = await account.getGitHubInstallation(installationId);
-      // Removed since: nothing to index; choosing a repository again checks it.
-      if (!installation?.githubInstallationId) return;
-      await db.prepare("INSERT OR REPLACE INTO github_installation_orgs (github_installation_id, account_id, installation_id) VALUES (?, ?, ?)")
-        .bind(installation.githubInstallationId, this.org, installationId)
-        .run();
-    },
-    boardRepository: async () =>
-      this.env.WORK_INDEX ? ((this.env.WORK_INDEX.getByName(this.org) as unknown as { repository(): Promise<StoredRepository | null> }).repository()) : null,
-    account: () => (this.env.ACCOUNTS ? (this.env.ACCOUNTS.getByName(this.org) as unknown as TokenMinter) : null),
-    attachments: () => attachmentsOf(this.env),
-    fetch: (url, init) => fetch(url, init),
-  };
+  out: OrgOut = orgOut(() => this.env, () => this.org);
 
   /** The object's SQL, migrated on first use. */
   protected get sql(): Sql {
@@ -199,13 +153,24 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       }
       case "SessionLog.accept": {
         if (!readSession(sql, sessionId)) return;
+        const runId = body.runId as string | undefined;
+        if (runId !== undefined && !reads.runPending(sql, runId)) return;
+        const log = this.out.log(sessionId);
+        if (body.attended) await log.attended();
         // From whom the transaction owed it (a session's creator, a patch's caller), else the platform.
         const as = (body.principal as Principal | undefined) ?? platformPrincipal(this.org);
-        const result = await this.out.log(sessionId).accept(as, { id: body.id as string, kind: body.kind as never, body: body.body, ...(body.trace ? { trace: body.trace as string } : {}), ...(body.cause ? { cause: body.cause as string } : {}) });
+        const result = await log.accept(as, { id: body.id as string, kind: body.kind as never, body: body.body, ...(body.trace ? { trace: body.trace as string } : {}), ...(body.cause ? { cause: body.cause as string } : {}) });
+        if (runId !== undefined) return this.settle((tx) => runAccepted(tx, runId, result));
         // Not there or not allowed: nothing a retry changes. Full: later.
-        if (!result.ok && result.code !== "not_found" && result.code !== "forbidden" && result.code !== "idempotency_conflict") throw new Error(result.code);
+        if (!result.ok && result.code !== "not_found" && result.code !== "forbidden" && result.code !== "idempotency_conflict") {
+          // Reports nobody reads, to a thread whose schedules send them: they stop until a person is back (design 027 5.1).
+          if (result.code === "agent_turns" && body.report && this.settle((tx) => unattended(tx, sessionId))) return;
+          throw new Error(result.code);
+        }
         return;
       }
+      case "SessionLog.attended":
+        return this.out.log(sessionId).attended();
       case "SessionLog.destroy":
         return this.out.log(sessionId).destroy();
       case "Slack.announce": {
@@ -223,7 +188,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const { text, from } = work.digest(sql, sessionId, body.fromN as number, body.toN as number);
         if (from.length === 0) return;
         const cause = from.length === 1 ? `report:${from[0]}` : "platform:report";
-        return this.send("SessionLog.accept", { sessionId, id: body.id, kind: "turn", body: { input: text, ifBusy: "queue" }, cause });
+        return this.send("SessionLog.accept", { sessionId, id: body.id, kind: "turn", body: { input: text, ifBusy: "queue" }, cause, report: true });
       }
       case "Actor.began": {
         // Threads that began outside the app with no place: each one's first message, read from its log now (org/actor.ts).
@@ -269,6 +234,13 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   /** Send what is owed. Awaited by tests; a method leaves it to `waitUntil`. */
   drain(): Promise<void> {
     return owed.run(this.sql, (call, body) => this.send(call, body), Date.now(), this.emit);
+  }
+
+  /** Write what a call's answer means, and send what that owes. */
+  private settle<T>(fn: (tx: Tx) => T): T {
+    const out = transact(this.sql, Date.now(), fn);
+    this.flush();
+    return out;
   }
 
   private flush(): void {
@@ -318,6 +290,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       // Armed when something is written in a thread, and once by the migration step for those there already (links.ts).
       [LINKS_DUE]: async () => {
         await readLinks(sql, (id, query) => this.out.log(id).events(query, platformPrincipal(this.org)));
+        this.flush();
+      },
+      [SCHEDULE_DUE]: () => {
+        runSchedules(sql, Date.now(), (schedule, error) => this.emit("org.schedule_failed", { schedule, error: errorText(error) }, "error"));
         this.flush();
       },
       age: () => {
@@ -548,6 +524,30 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async review(p: Principal, resultId: string): Promise<ReviewRow | null> {
     this.seen(p);
     return work.review(this.sql, p, resultId);
+  }
+
+  async listSchedules(p: Principal, q: SchedulesQuery): ReturnType<OrgRpc["listSchedules"]> {
+    this.seen(p);
+    return reads.listSchedules(this.sql, p, q);
+  }
+
+  async getSchedule(p: Principal, sessionId: string, id: string): ReturnType<OrgRpc["getSchedule"]> {
+    this.seen(p);
+    return reads.getSchedule(this.sql, p, sessionId, id);
+  }
+
+  async listRuns(p: Principal, sessionId: string, id: string, q: RunsQuery): ReturnType<OrgRpc["listRuns"]> {
+    this.seen(p);
+    return reads.listRuns(this.sql, p, sessionId, id, q);
+  }
+
+  async getRun(p: Principal, sessionId: string, id: string, runId: string): ReturnType<OrgRpc["getRun"]> {
+    this.seen(p);
+    return reads.getRun(this.sql, p, sessionId, id, runId);
+  }
+
+  async memberLeft(member: string): Promise<void> {
+    this.settle((tx) => ownerGone(tx, member));
   }
 
   // ------------------------------------------------------------------ the occurrence stream

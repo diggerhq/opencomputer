@@ -337,16 +337,16 @@ export class Tx {
    * An entry to a session's inbox, from `as` (else the platform): `SessionLog.accept`, owed. `cause`: why a
    * turn the platform sends runs (design 026 5.7); one sent as a person or an agent says so by its principal.
    * `runId`: the run of a schedule it is the turn of. It goes on its own, not behind what else is owed the thread,
-   * tried for less than RUN_PENDING_MAX_MS, and the sender writes back what became of it (schedule-result.ts).
+   * tried for less than RUN_PENDING_MAX_MS, and the sender writes back what became of it (schedule-result.ts). `attended`: a person asked for it.
    */
-  accept(sessionId: string, entry: { id: string; kind: string; body: unknown; trace?: string; cause?: string; runId?: string }, as?: Principal): void {
+  accept(sessionId: string, entry: { id: string; kind: string; body: unknown; trace?: string; cause?: string; runId?: string; attended?: boolean }, as?: Principal): void {
     const run = entry.runId === undefined ? null : `run:${entry.runId}`;
     const cause = run ?? entry.cause;
     this.owe({
       group: run ?? sessionId,
       ...(run === null ? {} : { key: run, schedule: NOTICE_RETRY_MS }),
       call: "SessionLog.accept",
-      body: { sessionId, id: entry.id, kind: entry.kind, body: entry.body, ...(entry.trace ? { trace: entry.trace } : {}), ...(cause ? { cause } : {}), ...(entry.runId ? { runId: entry.runId } : {}), ...(as ? { principal: as } : {}) },
+      body: { sessionId, id: entry.id, kind: entry.kind, body: entry.body, ...(entry.trace ? { trace: entry.trace } : {}), ...(cause ? { cause } : {}), ...(entry.runId ? { runId: entry.runId } : {}), ...(entry.attended ? { attended: true } : {}), ...(as ? { principal: as } : {}) },
     });
   }
 

@@ -88,6 +88,8 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   // A merge is undone on GitHub, by `result.revert`.
   if (op.name === "result.merge" || op.name === "result.revert") return refuse("refused", "on_github");
 
+  // A run cannot be taken back.
+  if (op.name === "schedule.fire") return refuse("refused", "no_inverse");
   // Where a message went is corrected by `route.correct`: what was delivered has no inverse over the rows.
   if (op.name === "route") return refuse("refused", "no_inverse");
 
@@ -110,6 +112,8 @@ const undo: MutationFn = (tx, p: Principal, args) => {
     const back = { ...values };
     // Where it was may be gone, or under it by now: then it goes to the top level.
     if (table === "session" && typeof back.parent_session === "string" && (!readSession(tx.sql, back.parent_session) || placeRefusal(tx.sql, key, back.parent_session) === "cycle")) back.parent_session = null;
+    // The schedule an op set is ended by who undid it, not by who set it.
+    if (table === "schedule" && back.status_reason === "undone") back.status_by = by;
     ch.set(table, key, back);
   }
 
