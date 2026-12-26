@@ -12,7 +12,6 @@ export function ThemeToggle() {
       onClick={() => setDark(!dark)}
       aria-label={label}
       title={label}
-      tone="muted"
     >
       {dark ? (
         <Sun className="size-4" strokeWidth={1.5} aria-hidden />

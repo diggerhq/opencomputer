@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
-import { Radio } from '@/components/ui/radio'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Textarea } from '@/components/ui/textarea'
 import { Kbd } from '@/components/ui/kbd'
 import { Mk } from '@/surface/ui/Mark'
@@ -282,23 +282,24 @@ export function Gallery() {
               <option value="member">Member</option>
               <option value="admin">Admin</option>
             </NativeSelect>
-            <NativeSelect
-              variant="bare"
-              size="none"
-              aria-label="Team"
-              defaultValue="a"
-            >
+            <NativeSelect bare aria-label="Team" defaultValue="a">
               <option value="a">Acme</option>
               <option value="b">Globex</option>
             </NativeSelect>
           </Line>
-          <Line label="Radio">
-            <label className="flex cursor-pointer items-center gap-2">
-              <Radio name="gallery-radio" defaultChecked /> This thread
-            </label>
-            <label className="flex cursor-pointer items-center gap-2">
-              <Radio name="gallery-radio" /> All my threads
-            </label>
+          <Line label="RadioGroup">
+            <RadioGroup
+              aria-label="Grant to"
+              defaultValue="session"
+              className="flex w-auto gap-4"
+            >
+              <label className="flex cursor-pointer items-center gap-2">
+                <RadioGroupItem value="session" /> This thread
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <RadioGroupItem value="user" /> All my threads
+              </label>
+            </RadioGroup>
           </Line>
         </Section>
 

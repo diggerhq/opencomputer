@@ -6,6 +6,7 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import jsxA11y from 'eslint-plugin-jsx-a11y'
 import prettier from 'eslint-config-prettier'
 import designSystem from './eslint-design-system.js'
+import betterTailwindcss from 'eslint-plugin-better-tailwindcss'
 
 export default tseslint.config(
   {
@@ -78,17 +79,65 @@ export default tseslint.config(
       'src/components/form.tsx',
       'src/**/*.test.tsx',
     ],
-    plugins: { 'design-system': designSystem },
+    plugins: {
+      'design-system': designSystem,
+      'better-tailwindcss': betterTailwindcss,
+    },
+    settings: { 'better-tailwindcss': { entryPoint: 'src/index.css' } },
     rules: {
       // The shared fields are controls too: a label wrapped around one is associated with it.
       'jsx-a11y/label-has-associated-control': [
         'error',
         {
-          controlComponents: ['Input', 'Textarea', 'NativeSelect', 'Radio'],
+          controlComponents: [
+            'Input',
+            'Textarea',
+            'NativeSelect',
+            'RadioGroupItem',
+          ],
         },
       ],
       'design-system/button-look': 'error',
-      'design-system/scale-values': 'error',
+      // One-off values, from eslint-plugin-better-tailwindcss, which reads the classes wherever
+      // they are written (className, cn, cva) and knows the theme in src/index.css.
+      'better-tailwindcss/no-restricted-classes': [
+        'error',
+        {
+          restrict: [
+            {
+              pattern: '^(.*:)?text-\\[\\d[\\d.]*(px|rem)\\]$',
+              message:
+                'A one-off size: use a step of the scale (text-3xs, text-2xs, text-xs, text-meta, text-sm), or add the step in src/index.css if one is missing.',
+            },
+            {
+              pattern: '^(.*:)?rounded(-[a-z]+)?-\\[\\d[\\d.]*(px|rem|em)\\]$',
+              message:
+                'A one-off radius: use rounded-sm, rounded-md or another step, or add the step in src/index.css.',
+            },
+            {
+              pattern: '^(.*:)?[a-z-]+-\\[#[0-9a-fA-F]{3,8}\\]$',
+              message: 'A one-off colour: use a colour from src/index.css.',
+            },
+          ],
+        },
+      ],
+      // A class that is misspelt or not ours does nothing, silently; the ignored ones are
+      // plain CSS classes of src/index.css.
+      'better-tailwindcss/no-unknown-classes': [
+        'error',
+        {
+          ignore: [
+            'surface',
+            'inspect',
+            'dark',
+            'caret-end',
+            '^oc-.*',
+            '^group(/.+)?$',
+            '^peer(/.+)?$',
+          ],
+        },
+      ],
+      'better-tailwindcss/no-conflicting-classes': 'error',
       'no-restricted-syntax': [
         'error',
         {
@@ -101,7 +150,7 @@ export default tseslint.config(
           selector:
             "JSXOpeningElement[name.name=/^(input|textarea|select)$/]:not(:has(JSXAttribute[name.name='type'][value.value=/^(file|hidden)$/]))",
           message:
-            'Use the field from src/components/ui (Input, Textarea, NativeSelect, Radio, Checkbox, Switch; `bare` on Input and Textarea when what holds it draws the box) so it looks and focuses as the others do.',
+            'Use the field from src/components/ui (Input, Textarea, NativeSelect, RadioGroup, Checkbox, Switch; `bare` on Input, Textarea and NativeSelect when what holds it draws the box) so it looks and focuses as the others do.',
         },
       ],
     },

@@ -210,7 +210,7 @@ export function RepositoryCombobox({
             // Dressed as the Input beside it: same height, border and
             // (transparent) background.
             className={cn(
-              'border-input h-8 w-full justify-between gap-2 bg-transparent px-2.5 font-normal hover:bg-transparent aria-expanded:bg-transparent',
+              'border-input h-8 w-full justify-between gap-2 rounded-md bg-transparent px-2.5 font-normal hover:bg-transparent aria-expanded:bg-transparent',
               !prominent && 'max-w-80',
             )}
           >
@@ -525,7 +525,6 @@ function RepositoryList({
             type="button"
             size="xs"
             variant="ghost"
-            tone="muted"
             onClick={onRefresh}
             disabled={fetching}
             aria-label={grouped ? undefined : 'Refresh the list'}

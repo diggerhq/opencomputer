@@ -1,8 +1,8 @@
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import type { Ask } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
-import { Radio } from '@/components/ui/radio'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { useSurface } from '../hooks'
 import { ACTS } from './pane-classes'
 
@@ -15,7 +15,6 @@ type Scope = 'session' | 'user'
 
 export function ConnectionForm({ ask }: { ask: Ask }) {
   const surface = useSurface()
-  const id = useId()
   const service = ask.connection?.service ?? null
   const reason = ask.connection?.reason ?? null
   const open = ask.status === 'open'
@@ -92,25 +91,29 @@ export function ConnectionForm({ ask }: { ask: Ask }) {
           You have no {name} connection yet. Connect one, then come back here.
         </p>
       ) : (
-        <fieldset className="mt-2 space-y-1">
-          <legend className="sr-only">Connection</legend>
+        <RadioGroup
+          aria-label="Connection"
+          className="mt-2 gap-1"
+          value={chosen ?? ''}
+          onValueChange={setPicked}
+          disabled={grant.isPending}
+        >
           {connections.map((c) => (
             <label key={c.id} className="flex items-center gap-2 text-sm">
-              <Radio
-                name={`${id}-connection`}
-                value={c.id}
-                checked={chosen === c.id}
-                disabled={grant.isPending}
-                onChange={() => setPicked(c.id)}
-              />
+              <RadioGroupItem value={c.id} />
               {c.displayName ?? c.label}
             </label>
           ))}
-        </fieldset>
+        </RadioGroup>
       )}
       {connections.length > 0 && scopes.includes('user') && (
-        <fieldset className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-          <legend className="sr-only">Grant to</legend>
+        <RadioGroup
+          aria-label="Grant to"
+          className="mt-2 flex flex-wrap gap-x-4 gap-y-1"
+          value={scope}
+          onValueChange={(value) => setScope(value as typeof scope)}
+          disabled={grant.isPending}
+        >
           {(
             [
               ['session', 'This thread'],
@@ -118,17 +121,11 @@ export function ConnectionForm({ ask }: { ask: Ask }) {
             ] as const
           ).map(([value, text]) => (
             <label key={value} className="flex items-center gap-2 text-sm">
-              <Radio
-                name={`${id}-scope`}
-                value={value}
-                checked={scope === value}
-                disabled={grant.isPending}
-                onChange={() => setScope(value)}
-              />
+              <RadioGroupItem value={value} />
               {text}
             </label>
           ))}
-        </fieldset>
+        </RadioGroup>
       )}
       {grant.isError && (
         <p role="alert" className="text-destructive text-meta mt-1">

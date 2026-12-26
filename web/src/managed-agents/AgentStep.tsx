@@ -36,7 +36,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
-import { Radio } from '@/components/ui/radio'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { AuthContext } from '@/hooks/useAuth'
 import { OFFER_CREDITS, TRIAL_CREDITS_USD } from '@/lib/billing-onramp'
 import { SELFHOST } from '@/lib/selfhost'
@@ -1229,8 +1229,14 @@ export function AgentManage({
           ) : null}
         </div>
       ) : null}
-      <fieldset className="space-y-2" aria-busy={select.isPending}>
-        <legend className="sr-only">Agent for your threads</legend>
+      <RadioGroup
+        aria-label="Agent for your threads"
+        aria-busy={select.isPending}
+        value={agent.subscription?.provider ?? ''}
+        onValueChange={(provider) =>
+          select.mutate(provider as SubscriptionProvider)
+        }
+      >
         {subscriptionProviderSchema.options.map((provider) => (
           <ProviderRow
             key={provider}
@@ -1241,10 +1247,9 @@ export function AgentManage({
             groupName={groupName}
             switching={select.isPending}
             selecting={select.isPending && select.variables === provider}
-            onSelect={() => select.mutate(provider)}
           />
         ))}
-      </fieldset>
+      </RadioGroup>
     </div>
   )
 }
@@ -1257,7 +1262,6 @@ function ProviderRow({
   groupName,
   switching,
   selecting,
-  onSelect,
 }: {
   agent: ComputerAgent
   provider: SubscriptionProvider
@@ -1266,7 +1270,6 @@ function ProviderRow({
   groupName: string
   switching: boolean
   selecting: boolean
-  onSelect: () => void
 }) {
   const { setAgent, reread } = useAgentCache()
   const [connecting, setConnecting] = useState(false)
@@ -1314,17 +1317,13 @@ function ProviderRow({
     >
       <div className="flex items-center gap-2">
         <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 has-disabled:cursor-default">
-          <Radio
-            name={groupName}
+          <RadioGroupItem
             value={provider}
             aria-label={name}
             aria-describedby={`${groupName}-${provider}-status`}
-            checked={runs}
             disabled={
               locked || connecting || switching || !subscription || !available
             }
-            onChange={onSelect}
-            className="accent-foreground focus-visible:outline-ring size-4 focus-visible:outline-2 focus-visible:outline-offset-4"
           />
           <span className="bg-background flex size-9 shrink-0 items-center justify-center rounded-md border">
             <ServiceLogo
@@ -1391,7 +1390,6 @@ function ProviderRow({
                   <Button
                     size="icon-sm"
                     variant="ghost"
-                    tone="muted"
                     aria-label={`Manage ${name} subscription`}
                     disabled={switching || resume.isPending}
                   >
@@ -1449,12 +1447,7 @@ export function AgentChangeAction({ agent }: { agent: ComputerAgent }) {
   )
   return (
     <>
-      <Button
-        variant="ghost"
-        size="sm"
-        tone="muted"
-        onClick={() => setOpen(true)}
-      >
+      <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
         Change
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
