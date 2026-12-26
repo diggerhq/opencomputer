@@ -50,6 +50,8 @@ export function seen(sql: Sql, p: Principal): void {
   if (meta.org === null && p.org) sql.exec("UPDATE meta SET org = ? WHERE k = 1", p.org);
   // A Slack principal never says whether its member is an admin: it neither makes nor unmakes one.
   if (p.kind !== "member" || !p.subject.startsWith("usr_") || p.via === "slack") return;
+  // Back in the organization: what they own may run again (schedule-turns.ts).
+  sql.exec("DELETE FROM departed WHERE member = ?", p.subject);
   const admins = parse<string[]>(meta.admins, []);
   if (p.admin === admins.includes(p.subject)) return;
   const next = p.admin ? [...admins, p.subject] : admins.filter((a) => a !== p.subject);

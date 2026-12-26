@@ -89,7 +89,7 @@ export function demoSchedules(o: { like: SessionRow; pull: { sessionId: string; 
   const events: Record<string, unknown> = {
     [`/sessions/${PRICING}/events`]: log(PRICING, 'tn_demo0price1', now - 20 * DAY, { actor: me }, 'Keep an eye on the pricing of Acme, Borealis and Cinder. Check every weekday at 9, only tell me if something changed.', [...pages, 'Write the Doc'],
       'I read the three pages and wrote today’s prices in the Doc.\n\nI’ll look again every weekday at 9:00 and only tell you if a price, a plan or a limit changed. Say so when you want it to stop.'),
-    [`/sessions/${RUN}/events`]: log(RUN, 'tn_demo0acme1', nines[0], { actor: system }, `${WATCH}\n\n<platform-notice>\nThis thread is a run.\n</platform-notice>`, ['Read the Doc', ...pages, 'Write the Doc'],
+    [`/sessions/${RUN}/events`]: log(RUN, 'tn_demo0acme1', nines[0], { actor: system }, WATCH, ['Read the Doc', ...pages, 'Write the Doc'],
       'Acme changed one price since the last look.\n\n| Plan | Before | Now |\n|---|---|---|\n| Starter | $15 | $15 |\n| **Pro** | **$39** | **$49** |\n| Enterprise | Talk to us | Talk to us |\n\nThe limits on Pro are the same. The page doesn’t say what happens to customers already on $39. Borealis and Cinder are unchanged.', watch.lastRun!.id),
     [`/sessions/${DEPS}/events`]: log(DEPS, 'tn_demo0deps01', now - 20 * DAY, { actor: me }, 'Every night at 2, update the dependencies that have a patch release and open a pull request.', ['Run `npm outdated`'], 'Done: it runs every night at 2:00. You’ll see a pull request when there is one.'),
   }

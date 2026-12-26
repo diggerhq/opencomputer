@@ -29,7 +29,7 @@ A schedule's id is `sch_` followed by 16 characters, a run's is `run_` followed 
 
 The result is the `schedule`, with `nextAt`, its next time. A schedule set by the agent in the app may also have `when.type` of `event`: once, when a pull request the session made is merged or closed. It can be read here, not created.
 
-A clock change moves no slot: 9:00 stays 9:00 in the schedule's timezone.
+A clock change moves no slot: 9:00 stays 9:00 in the schedule's timezone. A time that the change skips runs an hour later that day.
 
 ## Read, change and end
 

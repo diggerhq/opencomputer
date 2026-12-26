@@ -120,8 +120,6 @@ const PAGE_TOOL = /(?:^|_|\.|\/)page_(?:edit|read)$/
 const withoutSlackHeader = (text: string | null): string | null =>
   text && text.replace(/^\[Slack: from [^\n]*\]\n?/gm, '').trim()
 
-const withoutNotice = (text: string): string => text.replace(/\n*<platform-notice>[^]*<\/platform-notice>\s*$/, '')
-
 // One rule for what a turn shows (work 133, 187): every message the agent
 // writes stays in view, in order, from its first streamed token; what it does
 // between its messages (steps, thinking) is one line for the whole turn, last
@@ -196,10 +194,10 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
     switch (e.type) {
       case 'message.received': {
         // Input the platform writes is not drawn as a message (R15).
-        // A schedule's run is: the person wrote its words, and what the platform adds after them is not theirs.
+        // A schedule's run is: the person wrote its words.
         const run = str(d.runId) ?? undefined
         if (!run && (e.actor?.via === 'platform' || e.actor?.id === 'platform')) break
-        const said = run ? withoutNotice(str(d.input) ?? '') : (withoutSlackHeader(str(d.input)) ?? '')
+        const said = run ? (str(d.input) ?? '') : (withoutSlackHeader(str(d.input)) ?? '')
         const text = answered?.get(said) ?? said
         // The event's own array is kept: an unchanged item compares equal by field.
         const attachments = Array.isArray(d.attachments) && d.attachments.length ? (d.attachments as ItemAttachment[]) : undefined

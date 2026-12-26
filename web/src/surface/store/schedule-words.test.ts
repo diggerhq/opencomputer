@@ -56,9 +56,11 @@ describe('words read as a trigger', () => {
     ['every monday, wednesday and friday at 5:30 pm', '30 17 * * 1,3,5'],
     ['daily at 12am', '0 0 * * *'],
     ['tue 18:00', '0 18 * * 2'],
+    ['every evening at 8pm', '0 20 * * *'],
+    ['every night at 21:30', '30 21 * * *'],
   ])('"%s" is %s', (words, expr) => expect(read(words)).toEqual(cron(expr)))
 
-  it.each(['', 'soon', 'weekdays', 'weekdays at 25', 'every 7 minutes', 'today at 9', 'once, 31 nov at 9:00', 'someday at 9', 'mondays at 13pm', '99 9 * * *', 'weekdays at 9 (Nowhere/Land)', '0 0 9 * * 1'])(
+  it.each(['', 'soon', 'every evening at 8', 'every night at 9', 'until 14 dec at 9', 'every 14 dec at 9', 'tue 14 dec at 9', 'weekdays', 'weekdays at 25', 'every 7 minutes', 'today at 9', 'once, 31 nov at 9:00', 'someday at 9', 'mondays at 13pm', '99 9 * * *', 'weekdays at 9 (Nowhere/Land)', '0 0 9 * * 1'])(
     'does not guess at "%s"',
     (words) => expect(read(words)).toBeNull(),
   )

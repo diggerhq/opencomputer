@@ -5,12 +5,13 @@ import type { Schedule, ScheduleRun } from "../src/api-objects/schedule.js";
 import type { MutateReply, SummaryPub } from "../src/actors/org/contract.js";
 import type { Summary } from "../src/actors/session-log/contract.js";
 import { acceptSummary, feed, mutate } from "../src/actors/org/feed.js";
-import { age } from "../src/actors/org/work.js";
+import { acceptPull, age } from "../src/actors/org/work.js";
 import { RUN_MAX_MS, RUN_PENDING_MAX_MS, SCHEDULES_MAX } from "../src/actors/org/limits.js";
 import { STEPS } from "../src/actors/org/schema.js";
 import { listRuns, listSchedules } from "../src/actors/org/schedule-reads.js";
-import { runAccepted, unattended } from "../src/actors/org/schedule-turns.js";
+import { ownerGone, runAccepted, unattended } from "../src/actors/org/schedule-turns.js";
 import { runSchedules } from "../src/actors/org/schedules.js";
+import { seen } from "../src/actors/org/sessions.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
 import { migrate } from "../src/durable/migrations.js";
@@ -111,6 +112,8 @@ async function world(fn: (w: World) => void): Promise<void> {
     }
   });
 }
+/** What a harness asks for, as its thread's log says it. */
+const ask = (w: World, status: "open" | "answered" = "open") => ({ asks: [{ id: "ask_1", status, kind: "secret", createdAt: new Date(w.now).toISOString() }] }) as unknown as Partial<Summary>;
 const reason = (r: MutateReply) => (r as { error?: { reason?: string; code: string } }).error?.reason;
 
 describe("one run for one slot", () => {
@@ -161,6 +164,59 @@ describe("one run for one slot", () => {
       w.tick(NINE + MIN);
       expect(w.schedule(s.id)).toMatchObject({ status: "ended", statusReason: "fired", nextAt: null });
       expect(w.turns().map((t) => t.sessionId)).toEqual([T]);
+    }));
+
+  it("runs its one time even beside a run a person asked for", () =>
+    world((w) => {
+      const s = w.set({ when: { type: "at", at: new Date(NINE).toISOString() } });
+      w.taken(w.ok<ScheduleRun>(A, "schedule.fire", { sid: T, scheduleId: s.id }));
+      w.tick(NINE);
+      expect(w.runs(s.id).map((r) => [r.manual, r.status]).sort()).toEqual([[false, "pending"], [true, "running"]]);
+      expect(w.schedule(s.id)).toMatchObject({ status: "ended", statusReason: "fired" });
+    }));
+});
+
+describe("a pull request's event", () => {
+  const URL = "https://github.com/acme/app/pull/7";
+  const RES = "res_0000000000000007";
+  const pull = (w: World, state: "open" | "merged" | "closed") => {
+    w.now += 1;
+    acceptPull(w.sql, w.now, { url: URL, state, checks: null, title: "Fix", at: w.now, head: "a".repeat(40), draft: false, base: "main", sha: null });
+  };
+  const waits = (w: World, event: string) => w.set({ when: { type: "event", event, resultId: RES }, action: { type: "turn" } });
+  const withPull = (fn: (w: World) => void) =>
+    world((w) => {
+      w.ok(agent(T), "result.add", { resultId: RES, sid: T, kind: "pr", ref: URL, title: "Fix" });
+      pull(w, "open");
+      fn(w);
+    });
+
+  it("runs once for a merge made in the app, which its webhook then repeats, and the merge itself is not what the run raised", () =>
+    withPull((w) => {
+      const s = waits(w, "pull_request.merged");
+      w.now += 1;
+      const merge = { number: 7, base: "main", head: "a".repeat(40), method: "squash" as const, sha: "b".repeat(40), branchDeleted: false };
+      expect(mutate(w.sql, w.now, A, { name: "result.merge", args: { resultId: RES }, merge }, "merge")).not.toHaveProperty("error");
+      pull(w, "merged");
+      expect(w.runs(s.id)).toHaveLength(1);
+      expect(w.schedule(s.id)).toMatchObject({ status: "ended", statusReason: "fired" });
+      w.taken(w.runs(s.id)[0]!);
+      w.end(w.runs(s.id)[0]!);
+      expect(w.runs(s.id)[0]).toMatchObject({ status: "quiet" });
+    }));
+
+  it("ends without a run when it can no longer come, or came while the schedule was paused", () =>
+    withPull((w) => {
+      // Another still open, so that the merge does not make the thread Done.
+      w.ok(agent(T), "result.add", { resultId: "res_0000000000000008", sid: T, kind: "pr", ref: "https://github.com/acme/app/pull/8", title: "Next" });
+      const closed = waits(w, "pull_request.closed");
+      const paused = waits(w, "pull_request.merged");
+      w.ok(A, "schedule.change", { sid: T, scheduleId: paused.id, status: "paused" });
+      pull(w, "merged");
+      expect(w.schedule(closed.id)).toMatchObject({ status: "ended", statusReason: "passed" });
+      w.ok(A, "schedule.change", { sid: T, scheduleId: paused.id, status: "active" });
+      expect(w.schedule(paused.id)).toMatchObject({ status: "ended", statusReason: "passed" });
+      expect(w.turns()).toEqual([]);
     }));
 });
 
@@ -229,6 +285,24 @@ describe("quiet, or reported", () => {
       w.end(run);
       w.ok(agent(at), "thread.ready", { sid: at, what: "It failed after all" });
       expect(w.runs(s.id)[0]).toMatchObject({ status: "reported" });
+      expect(w.session(at).done_at).toBeNull();
+    }));
+
+  it("is never quiet while its harness asks for something, before its turn ends or after", () =>
+    world((w) => {
+      const first = running(w);
+      w.end(first.run, "completed", ask(w));
+      expect(w.runs(first.s.id)[0]).toMatchObject({ status: "reported" });
+      expect(w.session(first.at).done_at).toBeNull();
+
+      w.tick(NINE + HOUR);
+      const run = w.runs(first.s.id)[0]!;
+      const at = run.started!.sessionId!;
+      w.taken(run);
+      w.end(run);
+      expect(w.runs(first.s.id)[0]).toMatchObject({ status: "quiet" });
+      w.reports(at, ask(w));
+      expect(w.runs(first.s.id)[0]).toMatchObject({ status: "reported" });
       expect(w.session(at).done_at).toBeNull();
     }));
 });
@@ -313,6 +387,32 @@ describe("runs that fail, or never end", () => {
       expect(w.schedule(s.id)).toMatchObject({ status: "paused", statusReason: "unattended" });
       w.ok(A, "schedule.change", { sid: T, scheduleId: s.id, status: "active" });
       expect(w.sql.exec("SELECT call FROM _owed WHERE call = 'SessionLog.attended'")).toHaveLength(1);
+      // So does Run now, though the run is another thread's.
+      w.ok(A, "schedule.fire", { sid: T, scheduleId: s.id });
+      expect(w.sql.exec("SELECT call FROM _owed WHERE call = 'SessionLog.attended'")).toHaveLength(2);
+    }));
+
+  it("runs nothing as someone who left, whatever makes it active, until they are back", () =>
+    world((w) => {
+      const s = w.set();
+      transact(w.sql, w.now, (tx) => ownerGone(tx, "usr_a"));
+      expect(w.schedule(s.id)).toMatchObject({ status: "paused", statusReason: "owner_gone" });
+      expect(w.needs()).toMatchObject([{ options: JSON.stringify([{ label: "Stop it" }]) }]);
+      const when = { type: "cron", cron: "0 9 * * *", timezone: "UTC" };
+      const own = agent(T);
+      expect(reason(w.send(own, "schedule.set", { sid: T, when, input: "x", action: { type: "turn" } }))).toBe("owner_gone");
+      expect(reason(w.send(own, "schedule.fire", { sid: T, scheduleId: s.id }))).toBe("owner_gone");
+      expect(reason(w.send(A, "schedule.change", { sid: T, scheduleId: s.id, status: "active" }))).toBe("owner_gone");
+      // As an Undo would.
+      w.sql.exec("UPDATE schedule SET status = 'active', next_at = ? WHERE id = ?", NINE, s.id);
+      w.tick(NINE);
+      expect(w.schedule(s.id).status).toBe("paused");
+      expect(w.runs(s.id)).toEqual([]);
+
+      seen(w.sql, A);
+      w.ok(A, "schedule.change", { sid: T, scheduleId: s.id, status: "active" });
+      w.tick(NINE + HOUR);
+      expect(w.runs(s.id)).toHaveLength(1);
     }));
 });
 
@@ -354,6 +454,8 @@ describe("who changes a schedule, and what a thread's Done does to it", () => {
       expect(set({ type: "at", at: new Date(START - HOUR).toISOString() })).toHaveProperty("error");
       expect(set({ type: "cron", cron: "0 9 * * *", timezone: "UTC" }, { endsAt: new Date(START + MIN).toISOString() })).toHaveProperty("error");
       expect(w.sql.exec("SELECT id FROM schedule")).toHaveLength(before);
+      expect(reason(w.send(A, "schedule.change", { sid: T, scheduleId: s.id, endsAt: new Date(START + MIN).toISOString() }))).toBe("endsAt");
+      expect(w.schedule(s.id)).toMatchObject({ status: "active", endsAt: null });
       for (let i = 1; i < SCHEDULES_MAX; i++) w.set({ input: `n${i}` });
       expect(reason(set({ type: "cron", cron: "0 9 * * *", timezone: "UTC" }))).toBe("schedule_limit");
     }));

@@ -67,6 +67,7 @@ export function scheduleTables(sql: Sql): void {
   sql.exec("CREATE INDEX IF NOT EXISTS schedule_run_recent ON schedule_run (schedule_id, created_at)");
   sql.exec("CREATE INDEX IF NOT EXISTS schedule_run_open ON schedule_run (status) WHERE status IN ('pending', 'running')");
   sql.exec("CREATE INDEX IF NOT EXISTS schedule_run_turn ON schedule_run (turn_id) WHERE status IN ('pending', 'running', 'quiet')");
+  sql.exec("CREATE TABLE IF NOT EXISTS departed (member TEXT PRIMARY KEY, at INTEGER NOT NULL)");
   if (!sql.exec<{ name: string }>("PRAGMA table_info(session)").some((column) => column.name === "run_of")) sql.exec("ALTER TABLE session ADD COLUMN run_of TEXT");
 }
 
@@ -76,6 +77,8 @@ export const whenOf = (s: Pick<ScheduleRec, "when_json">): ScheduleWhen => JSON.
 
 /** SQL: whether the thread `id` (an expression) has a schedule still to run or paused: it is standing, and does not age (`hasLiveSchedule` of derive.ts). */
 export const HAS_LIVE_SCHEDULE = (id: string): string => `EXISTS (SELECT 1 FROM schedule l WHERE l.session_id = ${id} AND l.status != 'ended')`;
+/** Whether a thread's owner left the organization: nothing runs as them any more (`departed`, until they are seen again). */
+export const ownerLeft = (sql: Sql, sessionId: string): boolean => sql.exec("SELECT 1 FROM departed d JOIN session s ON s.owner = d.member WHERE s.id = ?", sessionId).length > 0;
 /** A thread's schedules that are not ended, oldest first. */
 export const liveSchedules = (sql: Sql, sessionId: string): ScheduleRec[] =>
   sql.exec<ScheduleRec>("SELECT * FROM schedule WHERE session_id = ? AND status != 'ended' ORDER BY created_at, id", sessionId);

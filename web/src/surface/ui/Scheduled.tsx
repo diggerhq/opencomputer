@@ -39,7 +39,7 @@ export function Scheduled() {
         {none ? (
           <p className="text-muted-foreground px-3.5 text-sm">Nothing is scheduled. Ask for it in a thread: “check this every weekday at 9, only tell me if something changed”.</p>
         ) : (
-          <div className={LIST}>
+          mine.length + automations.length > 0 && <div className={LIST}>
             {mine.map((s) => (
               <Mine key={s.id} s={s} />
             ))}

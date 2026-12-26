@@ -20,7 +20,7 @@ export function shortOf(input: string): string {
 
 function said(s: ScheduleRec, error: { code: string; message: string } | null): string {
   const name = `"${shortOf(s.input)}"`;
-  const why = error ? ` ${error.message.slice(0, 200)}` : "";
+  const why = error ? ` ${error.message.charAt(0).toUpperCase()}${error.message.slice(1, 200)}` : "";
   if (s.status === "paused") {
     if (s.status_reason === "failures") return `Paused after ${s.failures} failed runs in a row: ${name}.${why}`;
     if (s.status_reason === "unattended") return `Paused, as it kept reporting here without a word from you: ${name}.`;
@@ -33,7 +33,7 @@ function said(s: ScheduleRec, error: { code: string; message: string } | null): 
 export function raiseNeed(tx: Tx, s: ScheduleRec, error: { code: string; message: string } | null): void {
   const session = readSession(tx.sql, s.session_id);
   if (!session) return;
-  const options = s.status === "ended" ? null : [...(s.status === "paused" ? [{ label: RESUME }] : []), { label: STOP }];
+  const options = s.status === "ended" ? null : [...(s.status === "paused" && s.status_reason !== "owner_gone" ? [{ label: RESUME }] : []), { label: STOP }];
   const at = tx.anchorFor(s.session_id);
   tx.sql.exec(
     `INSERT INTO need (id, session_id, what, options, recommend, holds, state, at_seq, at_call, turn_id, created_at, version, audience)

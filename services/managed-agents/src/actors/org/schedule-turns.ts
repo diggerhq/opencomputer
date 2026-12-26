@@ -24,8 +24,9 @@ export function runAccepted(tx: Tx, runId: string, result: AcceptResult): void {
 /** The thread takes no more turns until a person writes in it: whether schedules were what filled it, and are now paused. */
 export const unattended = (tx: Tx, sessionId: string): boolean => brake(tx, sessionId);
 
-/** A person left the organization: what they had running stops, for whoever takes it over to resume. */
+/** A person left the organization: nothing runs as them until they are back (sessions.ts `seen`). */
 export function ownerGone(tx: Tx, member: string): void {
+  tx.sql.exec("INSERT OR IGNORE INTO departed (member, at) VALUES (?, ?)", member, tx.now);
   for (const s of tx.sql.exec<ScheduleRec>("SELECT l.* FROM schedule l JOIN session s ON s.id = l.session_id WHERE s.owner = ? AND l.status = 'active'", member)) {
     pauseByPlatform(tx, s, "owner_gone");
   }

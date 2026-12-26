@@ -3,7 +3,7 @@ import type { Failure, Pending } from '@opencomputer/sdk/computer'
 // How a refused write is told to the person (R42): what did not go through,
 // and why.
 
-// What a refusal's code means to the person, when the server gave no reason.
+// What a refusal's reason or code means to the person; a reason not here is the server's own words.
 const CODES: Record<string, string> = {
   insufficient_credits: 'you are out of credits',
   http_402: 'you are out of credits',
@@ -40,13 +40,18 @@ const CODES: Record<string, string> = {
   schedule_limit: 'there are as many schedules as there can be',
   too_deep: 'this thread is too far under others for a run to start a thread',
   schedule_ended: 'the schedule has ended',
+  ended: 'it has ended',
   session_done: 'the thread is done',
+  done: 'the thread is done',
+  owner_gone: 'the owner of this thread left the organization',
+  endsAt: 'it would end before it runs',
+  'when.at': 'that time has passed',
   too_many_attachments: 'a message can carry at most 10 files',
 }
 
 export const OUT_OF_CREDITS = new Set(['insufficient_credits', 'http_402'])
 export function sayFailure(f: Pick<Failure, 'code' | 'reason'>): string {
-  return f.reason || CODES[f.code] || f.code
+  return CODES[f.reason] || f.reason || CODES[f.code] || f.code
 }
 
 // Why a pull request was not merged, or its merge not reverted (work 118).

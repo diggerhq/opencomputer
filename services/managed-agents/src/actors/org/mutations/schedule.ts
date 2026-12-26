@@ -8,8 +8,8 @@ import { crockfordId } from "../../../ids/crockford.js";
 import { iso } from "../iso.js";
 import { OWNER_SCHEDULES_MAX, SCHEDULES_MAX } from "../limits.js";
 import { placeRefusal } from "../placement.js";
-import { readRun, readSchedule, runObject, scheduleObject, type ScheduleRec } from "../schedule-rows.js";
-import { tooFrequent } from "../schedule-time.js";
+import { ownerLeft, readRun, readSchedule, runObject, scheduleObject, whenOf, type ScheduleRec } from "../schedule-rows.js";
+import { nextOf, tooFrequent } from "../schedule-time.js";
 import { startRun } from "../schedules.js";
 import type { SessionRec } from "../records.js";
 import type { Tx } from "../tx.js";
@@ -114,6 +114,7 @@ const scheduleSet: MutationFn = (tx, p, args) => {
   const no = maySchedule(tx, p, s);
   if (no) return no;
   if (s.done_at !== null) return refuse("refused", "done");
+  if (ownerLeft(tx.sql, s.id)) return refuse("forbidden", "owner_gone");
   for (const field of ["when", "input", "action"]) if (args[field] === undefined) return refuse("invalid_request", field);
   const def = definition(tx, s.id, args);
   if (isRefusal(def)) return def;
@@ -171,8 +172,15 @@ export const scheduleChange: MutationFn = (tx, p, args) => {
   if (l.status === "ended") return refuse("refused", "ended");
   if (p.kind === "agent" && ((fields.length > 0 && l.user_set === 1) || (status === "active" && l.status === "paused" && byPerson(l.status_by)))) return refuse("refused", "user_set");
   if (status === "active" && s.done_at !== null) return refuse("refused", "done");
+  if (status === "active" && ownerLeft(tx.sql, s.id)) return refuse("forbidden", "owner_gone");
   const def = definition(tx, s.id, args);
   if (isRefusal(def)) return def;
+  if (def.when_json !== undefined || def.ends_at !== undefined) {
+    const when = whenOf({ when_json: (def.when_json as string | undefined) ?? l.when_json });
+    const ends = def.ends_at === undefined ? l.ends_at : (def.ends_at as number | null);
+    // Told, not taken and ended for it.
+    if (when.type !== "event" && nextOf(when, tx.now, ends) === null) return refuse("invalid_request", ends === null ? "when.cron" : "endsAt");
+  }
 
   const by = byFor(p, args);
   const values: Values = { ...def };
@@ -207,6 +215,7 @@ const scheduleFire: MutationFn = (tx, p, args) => {
   if (no) return no;
   if (s.done_at !== null) return refuse("refused", "done");
   if (l.status === "ended") return refuse("refused", "ended");
+  if (ownerLeft(tx.sql, s.id)) return refuse("forbidden", "owner_gone");
   const by = byFor(p, args);
   const runId = startRun(tx, l, { at: null, manual: true, attended: byPerson(by) });
   tx.op({ by, name: "schedule.fire", args: { sid: s.id, scheduleId: l.id, runId }, fields: { rows: {} }, inverse: null, sessionId: s.id, audience: s.audience });

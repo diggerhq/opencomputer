@@ -35,9 +35,9 @@ async function post(
   userID: string | null,
   path: string,
   body: unknown,
-): Promise<void> {
+): Promise<boolean> {
   const base = env.MANAGED_AGENTS_API_URL?.replace(/\/+$/, "");
-  if (!base || !env.OC_MANAGED_AGENTS_SECRET) return;
+  if (!base || !env.OC_MANAGED_AGENTS_SECRET) return true;
   try {
     const assertion = await mintManagedAgentsAssertion(
       env.OC_MANAGED_AGENTS_SECRET,
@@ -62,6 +62,7 @@ async function post(
       );
     }
     await response.body?.cancel();
+    return response.ok;
   } catch (error) {
     console.error(
       JSON.stringify({
@@ -72,6 +73,7 @@ async function post(
       }),
     );
   }
+  return false;
 }
 
 /** A key was created: asserted as its organization and creator. */
@@ -80,7 +82,7 @@ export function syncComputerKey(
   orgID: string,
   key: SyncedComputerKey,
 ): Promise<void> {
-  return post(env, orgID, key.userId, "/v1/computer/keys/sync", { key });
+  return post(env, orgID, key.userId, "/v1/computer/keys/sync", { key }).then(() => {});
 }
 
 /**
@@ -97,9 +99,15 @@ export async function revokeComputerKey(
   await revokeLiveCredential(env, orgID, keyID);
 }
 
-/** A member left the organization: their threads' schedules pause (design 027 5.1). Asserted as whoever removed them. */
-export function memberLeft(env: SyncEnv, orgID: string, actingUserID: string, userID: string): Promise<void> {
-  return post(env, orgID, actingUserID, "/v1/computer/members/left", { userId: userID });
+/**
+ * A member left the organization: their threads' schedules pause (design 027 5.1). Asserted as whoever removed them.
+ * Nothing else tells managed agents of it, so a call that fails is made again, a few times.
+ */
+export async function memberLeft(env: SyncEnv, orgID: string, actingUserID: string, userID: string): Promise<void> {
+  for (const wait of [0, 1_000, 5_000, 15_000]) {
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+    if (await post(env, orgID, actingUserID, "/v1/computer/members/left", { userId: userID })) return;
+  }
 }
 
 /**
@@ -113,7 +121,7 @@ export function revokeLiveCredential(
   orgID: string,
   credentialId: string,
 ): Promise<void> {
-  return post(env, orgID, null, "/v1/internal/live/revoke", { org: orgID, credentialId });
+  return post(env, orgID, null, "/v1/internal/live/revoke", { org: orgID, credentialId }).then(() => {});
 }
 
 /** The sync shape of a key just created, from what createAPIKey returned. */

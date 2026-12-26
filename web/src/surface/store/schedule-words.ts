@@ -85,32 +85,36 @@ function timeIn(h: string, m: string | undefined, half: string | undefined): [nu
   return hour > 23 || min > 59 ? null : [hour, min]
 }
 
+const dayNamed = (w: string) => DAYS.findIndex((d) => new RegExp(`^${d.slice(0, 3)}(${d.slice(3)})?s?$`, 'i').test(w))
+
 // "weekdays", "every monday and thursday", "fridays": the cron's day of the week.
 function daysFrom(s: string): string | null {
   const t = s.replace(/^(every|on|each)\s+/, '').trim()
   if (/^(day|daily|night|morning|evening)$/.test(t)) return '*'
   if (/^(weekdays?|workdays?)$/.test(t)) return '1-5'
   if (/^weekends?$/.test(t)) return '0,6'
-  const days = t.split(/\s*,\s*(?:and\s+)?|\s+and\s+|\s+/).map((w) => DAYS.findIndex((d) => new RegExp(`^${d.slice(0, 3)}(${d.slice(3)})?s?$`, 'i').test(w)))
+  const days = t.split(/\s*,\s*(?:and\s+)?|\s+and\s+|\s+/).map(dayNamed)
   return days.length && days.every((d) => d >= 0) ? [...new Set(days)].sort().join() : null
 }
 
 function onceFrom(s: string, now: number): ScheduleWhen | null {
-  const m = new RegExp(`^(?:once,?\\s+)?(?:(today|tomorrow)|(?:[a-z]{3,9}\\s+)?(\\d{1,2})\\s+([a-z]{3})[a-z]*(?:\\s+(\\d{4}))?),?\\s+(?:at\\s+)?${TIME}$`).exec(s)
+  const m = new RegExp(`^(?:once,?\\s+)?(?:(today|tomorrow)|(?:([a-z]{3,9})\\s+)?(\\d{1,2})\\s+([a-z]{3})[a-z]*(?:\\s+(\\d{4}))?),?\\s+(?:at\\s+)?${TIME}$`).exec(s)
   if (!m) return null
-  const time = timeIn(m[5], m[6], m[7])
+  const time = timeIn(m[6], m[7], m[8])
   if (!time) return null
   const d = new Date(now)
   d.setHours(time[0], time[1], 0, 0)
   if (m[1]) d.setDate(d.getDate() + (m[1] === 'tomorrow' ? 1 : 0))
   else {
-    const month = MONTHS.findIndex((x) => x.toLowerCase() === m[3])
-    const year = m[4] ? Number(m[4]) : d.getFullYear()
+    const month = MONTHS.findIndex((x) => x.toLowerCase() === m[4])
+    const year = m[5] ? Number(m[5]) : d.getFullYear()
     if (month < 0) return null
-    d.setFullYear(year, month, Number(m[2]))
+    d.setFullYear(year, month, Number(m[3]))
     // The 31st of a month without one.
     if (d.getMonth() !== month) return null
-    if (!m[4] && d.getTime() <= now) d.setFullYear(year + 1)
+    if (!m[5] && d.getTime() <= now) d.setFullYear(year + 1)
+    // A word before the date is its day, and the right one.
+    if (m[2] && dayNamed(m[2]) !== d.getDay()) return null
   }
   return d.getTime() > now ? { type: 'at', at: d.toISOString() } : null
 }
@@ -132,6 +136,8 @@ function cronFrom(s: string): string | null {
   if (!time) return null
   const date = /^(?:on )?the (\d{1,2})(?:st|nd|rd|th) of (?:every|each|the) month$/.exec(at[1])
   if (date) return Number(date[1]) >= 1 && Number(date[1]) <= 31 ? `${time[1]} ${time[0]} ${Number(date[1])} * *` : null
+  // "Every evening at 8" is 20:00 to most and 8:00 as written: only one that says which is read.
+  if (/\b(night|evening)$/.test(at[1]) && !at[4] && time[0] < 12) return null
   const days = daysFrom(at[1])
   return days && `${time[1]} ${time[0]} * * ${days}`
 }
@@ -162,7 +168,17 @@ export function nextTimes(when: ScheduleWhen, n: number, now = Date.now()): numb
   }
 }
 
+// The server's own limit (SCHEDULE_GAP_MIN_MS).
+export const tooOften = (when: ScheduleWhen): boolean => nextTimes(when, 6).some((t, i, all) => i > 0 && t - all[i - 1] < 15 * 60_000)
+
 // ------------------------------------------------------------------ where it stands
+
+/** Whether nothing is left for it to do, so that it ends when it is resumed. `pull`: the state of the pull request an event waits on. */
+export function over(s: Pick<ScheduleRow, 'when' | 'endsAt'>, pull: string | null | undefined, now = Date.now()): boolean {
+  const ends = s.endsAt ? Date.parse(s.endsAt) : Infinity
+  if (s.when.type === 'event') return ends <= now || pull === undefined || pull === 'merged' || (pull === 'closed' && s.when.event === 'pull_request.closed')
+  return !(nextTimes(s.when, 1, now)[0] < ends)
+}
 
 /** Paused by the platform, or its last run failed: what Scheduled puts first, with the alert dot. */
 export const broken = (s: ScheduleRow): boolean =>

@@ -19,6 +19,9 @@ const QUIET_RULE = "rule:quiet-run";
 /** Failures that say nothing of the schedule: a person stopped the run, or deleted its thread. */
 const UNCOUNTED: ReadonlySet<string> = new Set(["cancelled", "deleted"]);
 
+/** Whether the thread's harness itself waits for the person: a secret, a connection, an approval. Read from its log's summary, as it has no need. */
+const asks = (s: SessionRec | null, since = 0): boolean => s !== null && summaryOf(s).asks.some((a) => a.status === "open" && Date.parse(a.createdAt) >= since);
+
 const any = (tx: Tx, query: string, ...args: (string | number)[]): boolean => tx.sql.exec(`${query} LIMIT 1`, ...args).length > 0;
 
 /** Its schedule's row shows its last run: stamped when that run changed. */
@@ -86,15 +89,16 @@ export function runNotTaken(tx: Tx, runId: string, error: RunError): void {
 function raisedBy(tx: Tx, run: RunRec, s: Pick<ScheduleRec, "action">): boolean {
   const at = run.run_session!;
   if (s.action === "session") {
-    return descendantsOf(tx.sql, at).length > 0 || ["need", "note", "result"].some((table) => any(tx, `SELECT 1 FROM ${table} WHERE session_id = ?`, at));
+    return asks(readSession(tx.sql, at)) || descendantsOf(tx.sql, at).length > 0 || ["need", "note", "result"].some((table) => any(tx, `SELECT 1 FROM ${table} WHERE session_id = ?`, at));
   }
-  // By time, as what the platform records of a pull request names no turn.
+  // By time, as what the platform records of a pull request names no turn. The change an event run was started by has the run's own time.
   const since = run.created_at;
   return (
+    asks(readSession(tx.sql, at), since) ||
     any(tx, `SELECT 1 FROM need WHERE session_id = ? AND created_at >= ? AND NOT ${IS_SCHEDULE_NEED}`, at, since) ||
     any(tx, "SELECT 1 FROM note WHERE session_id = ? AND created_at >= ?", at, since) ||
     any(tx, "SELECT 1 FROM result WHERE session_id = ? AND created_at >= ?", at, since) ||
-    any(tx, "SELECT 1 FROM occurrence WHERE session_id = ? AND kind = 'result.changed' AND at >= ?", at, since) ||
+    any(tx, "SELECT 1 FROM occurrence WHERE session_id = ? AND kind = 'result.changed' AND at > ?", at, since) ||
     any(tx, "SELECT 1 FROM session WHERE parent_session = ? AND created_at >= ? AND run_of IS NULL", at, since)
   );
 }
@@ -124,7 +128,10 @@ export function turnsOver(tx: Tx, s: SessionRec, ended: { kind: string; turnId: 
     const failed = o.kind === "turn.failed" && summary.lastTurn?.id === o.turnId ? (summary.lastTurn as { error?: RunError | null }).error : null;
     turnOver(tx, o.turnId, o.kind.slice(5) as "completed", refused ?? failed ?? null);
   }
-  if (s.run_of !== null && s.done_at === null) closeRun(tx, s.id);
+  if (s.run_of === null) return;
+  // It can ask after its turn is said to have ended.
+  if (asks(s)) raised(tx, s.id);
+  if (s.done_at === null) closeRun(tx, s.id);
 }
 
 /**
@@ -147,7 +154,7 @@ function closeRun(tx: Tx, sessionId: string): void {
 }
 
 /**
- * Something was raised in a thread: a need, a note, a result, a thread under it. In a quiet run's, or under one, the run
+ * Something was raised in a thread: a need, an ask, a note, a result, a thread under it. In a quiet run's, or under one, the run
  * reported after all: its thread is open again, and the thread above hears of it.
  */
 export function raised(tx: Tx, sessionId: string): void {

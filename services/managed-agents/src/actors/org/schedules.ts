@@ -16,8 +16,8 @@ import { parse } from "./parse-json.js";
 import { placeRefusal } from "./placement.js";
 import { readSession, type SessionRec } from "./records.js";
 import { armSchedules } from "./schedule-active.js";
-import { endRun, runNotTaken } from "./schedule-result.js";
-import { readRun, readSchedule, whenOf, type RunRec, type ScheduleRec } from "./schedule-rows.js";
+import { endRun, pauseByPlatform, runNotTaken } from "./schedule-result.js";
+import { ownerLeft, readRun, readSchedule, whenOf, type RunRec, type ScheduleRec } from "./schedule-rows.js";
 import { nextOf } from "./schedule-time.js";
 import { startThread } from "./start-thread.js";
 import { emptySummary } from "./summary.js";
@@ -30,8 +30,7 @@ const STUCK_RETRY_MS = 60_000;
 
 /** Everything due at `now`, each schedule in its own transaction: one that throws stops no other. */
 export function runSchedules(sql: Sql, now: number, failed: (what: string, error: unknown) => void): void {
-  sweep(sql, now, failed);
-  let stuck = false;
+  let stuck = !sweep(sql, now, failed);
   for (const { id } of sql.exec<{ id: string }>("SELECT id FROM schedule WHERE status = 'active' AND next_at <= ? ORDER BY next_at, id LIMIT ?", now, SCHEDULE_BATCH)) {
     try {
       transact(sql, now, (tx) => claim(tx, id, startRun));
@@ -48,8 +47,9 @@ export function runSchedules(sql: Sql, now: number, failed: (what: string, error
   sql.transaction(() => armSchedules(sql, stuck ? now + STUCK_RETRY_MS : 0));
 }
 
-/** Runs that will not end by themselves: a turn never taken in, and one that never ended. */
-function sweep(sql: Sql, now: number, failed: (what: string, error: unknown) => void): void {
+/** Runs that will not end by themselves: a turn never taken in, and one that never ended. False when one could not be ended. */
+function sweep(sql: Sql, now: number, failed: (what: string, error: unknown) => void): boolean {
+  let all = true;
   const late = sql.exec<{ id: string }>("SELECT id FROM schedule_run WHERE (status = 'pending' AND created_at <= ?) OR (status = 'running' AND started_at <= ?)", now - RUN_PENDING_MAX_MS, now - RUN_MAX_MS);
   for (const { id } of late) {
     try {
@@ -60,9 +60,11 @@ function sweep(sql: Sql, now: number, failed: (what: string, error: unknown) => 
         runNotTaken(tx, id, { code: "undelivered", message: "It could not be started within 10 minutes." });
       });
     } catch (error) {
+      all = false;
       failed(id, error);
     }
   }
+  return all;
 }
 
 // ------------------------------------------------------------------ one slot
@@ -73,6 +75,7 @@ type Slot = { at: number | null; manual: boolean; attended?: boolean };
 function claim(tx: Tx, id: string, start: (tx: Tx, s: ScheduleRec, slot: Slot) => unknown): void {
   const s = readSchedule(tx.sql, id);
   if (s?.status !== "active" || s.next_at === null || s.next_at > tx.now) return;
+  if (ownerGone(tx, s)) return;
   const when = whenOf(s);
   const missed: number[] = [];
   let at = s.next_at;
@@ -90,8 +93,16 @@ function claim(tx: Tx, id: string, start: (tx: Tx, s: ScheduleRec, slot: Slot) =
   for (const slot of missed.slice(-SCHEDULE_MISSED_MAX)) if (!claimed(tx, s, slot)) addRun(tx, s, { at: slot, manual: false, status: "missed" });
   if (claimed(tx, s, at)) return;
   const underWay = tx.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM schedule_run WHERE schedule_id = ? AND status IN ('pending', 'running')", s.id)[0]!.n;
-  if (underWay >= (s.overlap === "skip" ? 1 : SCHEDULE_RUNNING_MAX)) addRun(tx, s, { at, manual: false, status: "skipped" });
+  // Its one time is never given up to a run a person asked for.
+  if (when.type !== "at" && underWay >= (s.overlap === "skip" ? 1 : SCHEDULE_RUNNING_MAX)) addRun(tx, s, { at, manual: false, status: "skipped" });
   else start(tx, readSchedule(tx.sql, s.id)!, { at, manual: false });
+}
+
+/** Whether its thread's owner left the organization: it is then paused, however it came to be active (an Undo). */
+function ownerGone(tx: Tx, s: ScheduleRec): boolean {
+  if (!ownerLeft(tx.sql, s.session_id)) return false;
+  pauseByPlatform(tx, s, "owner_gone");
+  return true;
 }
 
 const claimed = (tx: Tx, s: ScheduleRec, slot: number): boolean => tx.sql.exec("SELECT 1 FROM schedule_run WHERE schedule_id = ? AND slot_at = ?", s.id, slot).length > 0;
@@ -155,6 +166,8 @@ export function startRun(tx: Tx, s: ScheduleRec, slot: Slot): string {
       },
       { firstInput: threadInput(tx, s, run, at), turnId, runId: run.id },
     );
+    // The turn is in another thread, and the person who asked for it is in this one: it counts as one attending here too.
+    if (slot.attended) tx.owe({ group: at.id, call: "SessionLog.attended", body: { sessionId: at.id } });
   }
   armSchedules(tx.sql);
   return run.id;
@@ -207,7 +220,13 @@ export function runOnEvent(tx: Tx, sessionId: string, resultId: string, event: P
   let any = false;
   for (const s of tx.sql.exec<ScheduleRec>("SELECT * FROM schedule WHERE session_id = ? AND status = 'active' AND next_at IS NULL", sessionId)) {
     const when = whenOf(s);
-    if (when.type !== "event" || when.event !== event || when.resultId !== resultId) continue;
+    if (when.type !== "event" || when.resultId !== resultId) continue;
+    if (when.event !== event) {
+      // Merged, it will not be closed any more: there is nothing left to wait for.
+      if (event === "pull_request.merged") new Changes(tx, "platform").set("schedule", s.id, { status: "ended", status_by: "platform", status_reason: "passed" });
+      continue;
+    }
+    if (ownerGone(tx, s)) continue;
     endFired(tx, s);
     if (s.ends_at !== null && s.ends_at <= tx.now) continue;
     startRun(tx, readSchedule(tx.sql, s.id)!, { at: null, manual: false });

@@ -27,6 +27,7 @@ import { watchConversations } from './conversations'
 import { hotPathMeter, appTurnFact } from './hot-path'
 import { saveMerged } from './doc-save'
 import { OUT_OF_CREDITS, sayFailure, sayMergeFailure, whatFailed } from './failure-text'
+import { over } from './schedule-words'
 import { appOpenFact, navigationStart, openMeter } from './open-meter'
 import { preparer, typingMeter, type ComputerAhead } from './prepare'
 import { mergeable, pullNumber, revertOf, underWay } from './pulls'
@@ -685,15 +686,22 @@ export function createSurface(o: SurfaceOptions) {
     },
     changeSchedule(s: ScheduleRow, change: Omit<MutationArgs['schedule.change'], 'sid' | 'scheduleId'>) {
       const sent = mutate('schedule.change', { sid: s.sessionId, scheduleId: s.id, ...change })
-      if (change.status) toast({ text: change.status === 'paused' ? 'Schedule paused' : 'Schedule resumed', undo: () => undoOf(sent) })
+      const ended = change.status === 'active' && over(s, s.when.type === 'event' ? get().rows.result.get(s.when.resultId)?.state : null)
+      if (change.status) toast({ text: change.status === 'paused' ? 'Schedule paused' : ended ? 'Its time has passed, so the schedule ended' : 'Schedule resumed', undo: () => undoOf(sent) })
     },
     stopSchedule(s: ScheduleRow) {
       const sent = mutate('schedule.end', { sid: s.sessionId, scheduleId: s.id })
       if (get().schedule?.id === s.id) set({ schedule: null })
       toast({ text: 'Schedule stopped', undo: () => undoOf(sent) })
     },
-    runSchedule(s: ScheduleRow) {
-      mutate('schedule.fire', { sid: s.sessionId, scheduleId: s.id })
+    // Resolved when it has started, or was refused, which is said.
+    async runSchedule(s: ScheduleRow) {
+      try {
+        await mutate('schedule.fire', { sid: s.sessionId, scheduleId: s.id }).settled
+        toast({ text: 'Run started' })
+      } catch {
+        // onFailure
+      }
     },
     // Its runs, newest first: read when shown, as the feed carries only the last (design 027 7.3).
     scheduleRuns: (s: ScheduleRow, cursor?: string | null) => client.schedules.runs.list(s.sessionId, s.id, { limit: 50, ...(cursor ? { cursor } : {}) }),

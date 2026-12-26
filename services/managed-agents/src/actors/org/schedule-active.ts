@@ -1,6 +1,7 @@
 // What follows when a schedule's definition or status changes (design 027 5.2, 6), whoever changed it: a person, an agent,
 // a Done, an Undo or the platform. `Changes` calls it for every such write, so there is one way a schedule becomes active.
 
+import type { ScheduleWhen } from "../../api-objects/schedule.js";
 import type { Sql } from "../../durable/sql.js";
 import { alarms } from "../../durable/alarms.js";
 import { RUN_MAX_MS, RUN_PENDING_MAX_MS } from "./limits.js";
@@ -22,6 +23,12 @@ export function armSchedules(sql: Sql, from = 0): void {
   if (due.length > 0) alarms.set(sql, SCHEDULE_DUE, Math.max(from, Math.min(...due)));
 }
 
+/** Whether what an event trigger waits for came while nothing waited, or cannot come: its pull request was merged, or is gone. */
+function happened(sql: Sql, when: Extract<ScheduleWhen, { type: "event" }>): boolean {
+  const pr = sql.exec<{ state: string | null }>("SELECT state FROM result WHERE id = ?", when.resultId)[0];
+  return !pr || pr.state === "merged" || (pr.state === "closed" && when.event === "pull_request.closed");
+}
+
 /** Its definition or status was written: `was` is the row before. */
 export function scheduleChanged(ch: Changes, id: string, was: Pick<ScheduleRec, "status" | "when_json" | "ends_at" | "action" | "status_reason">): void {
   const { sql, now } = ch.tx;
@@ -33,7 +40,7 @@ export function scheduleChanged(ch: Changes, id: string, was: Pick<ScheduleRec, 
     const when = whenOf(s);
     // From now: slots that passed while it was not active are not caught up.
     const next = nextOf(when, now, s.ends_at);
-    if (next === null && (when.type !== "event" || (s.ends_at !== null && s.ends_at <= now))) {
+    if (next === null && (when.type !== "event" || happened(sql, when) || (s.ends_at !== null && s.ends_at <= now))) {
       ch.set("schedule", id, { status: "ended", status_by: "platform", status_reason: "passed" });
       return;
     }
