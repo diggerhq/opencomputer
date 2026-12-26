@@ -581,7 +581,7 @@ export function List() {
           className="bg-popover shadow-overlay absolute bottom-13 left-1/2 z-[4] -translate-x-1/2 rounded-full px-2.5"
           onClick={() => v.scrollToIndex(below[0], { align: 'center', behavior: 'smooth' })}
         >
-          <Mk mark="needs" />
+          <Mk mark="needs" className={DOT_CLASS} />
           {below.length} below
         </Button>
       )}
