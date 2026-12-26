@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { derive, type NeedRow, type SettingsPatch } from '@opencomputer/sdk/computer'
+import { derive, type NeedRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/form'
 import { cn } from '@/lib/utils'
@@ -146,7 +146,7 @@ function Box() {
   const surface = useSurface()
   const scope = useS((s) => s.scope)
   const things = useList().things
-  const [settings, setSettings] = useState<SettingsPatch>({})
+  const settings = useS((s) => s.startSettings)
   const target = things.find((t) => t.id === scope) ?? null
   return (
     <Composer
@@ -180,10 +180,7 @@ function Box() {
             />
           )}
           {!target && (
-            <SettingsPickers
-              value={settings}
-              onChange={(p) => setSettings({ ...settings, ...p })}
-            />
+            <SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />
           )}
         </div>
       }

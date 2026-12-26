@@ -216,7 +216,7 @@ export function MessageFile({ a, sending }: { a: ItemAttachment; sending: boolea
     setBusy(true)
     try {
       const url = await surface.client.attachmentUrl(sid, a.id, { download: true })
-      if (surface.host.platform === 'desktop') surface.openExternal(url)
+      if (surface.host.platform !== 'web') surface.openExternal(url)
       else {
         const link = document.createElement('a')
         link.href = url
@@ -278,7 +278,7 @@ export function SlackFileChip({ a, at }: { a: ItemAttachment & { external: { url
       data-slot="slack-file"
       onClick={(e) => {
         // The Mac app does not navigate away from itself: Slack opens in the browser.
-        if (surface.host.platform !== 'desktop') return
+        if (surface.host.platform === 'web') return
         e.preventDefault()
         surface.openExternal(url)
       }}
