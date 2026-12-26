@@ -1045,9 +1045,9 @@ function Transcript(props: {
   // opens: the turns before the last message the person had sent by then, so none closes under a reader.
   const view = useSyncExternalStore(turnView.subscribe, () => turnView.get(sid))
   // Settled once for each thread, when its conversation is first here: this pane outlives the thread it shows.
-  const [seen, setSeen] = useState<{ sid: string; key: string } | null>(null)
-  const edge = seen?.sid === sid ? seen.key : null
-  if (convo.loaded && edge === null && whole.length > 0) setSeen({ sid, key: whole.filter((i) => i.kind === 'user' && !i.state).pop()?.key ?? '' })
+  const [settled, setSettled] = useState<{ sid: string; key: string } | null>(null)
+  const edge = settled?.sid === sid ? settled.key : null
+  if (convo.loaded && edge === null && whole.length > 0) setSettled({ sid, key: whole.filter((i) => i.kind === 'user' && !i.state).pop()?.key ?? '' })
   const turns = useMemo(() => summarised(whole, edge, view), [whole, edge, view])
   const items = turns.items
   const some = turns.inside.size > 0
