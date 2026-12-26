@@ -33,6 +33,7 @@ import {
   type Item,
   type Step,
   type SubRow,
+  takesBack,
 } from '../store/transcript'
 import { lookOf, seqOf, threadRef } from '../store/passage'
 import { routeView, sentFrom } from '../store/routes'
@@ -745,7 +746,8 @@ function dock(
 }
 
 // Above the composer, in the order sent: each message the agent will read,
-// with what it waits on and a way to send it now.
+// with what it waits on, a way to send it now, and to take it back to edit
+// or remove before the agent reads it.
 function Dock({ sid, items }: { sid: string; items: UserItem[] }) {
   const surface = useSurface()
   const now = useNow(items.some((i) => i.behind))
@@ -763,6 +765,11 @@ function Dock({ sid, items }: { sid: string; items: UserItem[] }) {
           now={now}
           action={item === last && item.state !== 'sending'}
           onSendNow={() => surface.stop(sid)}
+          onWithdraw={
+            takesBack(item)
+              ? (edit) => surface.withdraw(sid, item, { edit })
+              : undefined
+          }
         />
       ))}
     </div>
@@ -774,12 +781,20 @@ function Waiting({
   now,
   action,
   onSendNow,
+  onWithdraw,
 }: {
   item: UserItem
   now: number
   action: boolean
   onSendNow: () => void
+  onWithdraw?: (edit: boolean) => Promise<void>
 }) {
+  const [taking, setTaking] = useState(false)
+  const takeBack = (edit: boolean) => {
+    if (!onWithdraw || taking) return
+    setTaking(true)
+    void onWithdraw(edit).finally(() => setTaking(false))
+  }
   const slow = useLate(item.state === 'sending', SLOW_SEND_MS)
   const box = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -835,6 +850,32 @@ function Waiting({
             </>
           )}
         </span>
+        {onWithdraw && (
+          <>
+            <Tip label="Back to the box to change it (↑ in an empty box)">
+              <Button
+                size="xs"
+                variant="ghost"
+                className="flex-none"
+                disabled={taking}
+                onClick={() => takeBack(true)}
+              >
+                Edit
+              </Button>
+            </Tip>
+            <Tip label="Take it back before the agent reads it">
+              <Button
+                size="xs"
+                variant="ghost"
+                className="flex-none"
+                disabled={taking}
+                onClick={() => takeBack(false)}
+              >
+                Remove
+              </Button>
+            </Tip>
+          </>
+        )}
         {action && (
           <Tip label="Stop the current step so the agent reads this now (⌘↵ or Ctrl+↵ when sending)">
             <Button

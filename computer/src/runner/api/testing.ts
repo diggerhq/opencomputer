@@ -46,6 +46,8 @@ export class FakeHarness {
   private wake?: () => void;
   private err?: Error;
   onInterrupt?: () => void;
+  /** What withdrawing an unread steer answers (Claude Code's cancel_async_message). */
+  withdrawable = true;
   /** While set, the harness's interrupt resolves only when it does (a slow stop). */
   stall?: Promise<void>;
   push(...es: HarnessEvent[]) {
@@ -85,6 +87,7 @@ export function fakeSession(rec: Rec, o: SetupOptions = {}) {
           events: Stream.fromAsyncIterable(h, (e) => new HarnessFailed({ reason: 'exit', message: (e as Error).message })),
           ready: Effect.void,
           send: (input, how) => log('send', { text: input.text, how }),
+          withdraw: (id) => Effect.sync(() => (rec.push({ harness: 'withdraw', v: id }), h.withdrawable)),
           interrupt: Effect.sync(() => (rec.push({ harness: 'interrupt' }), h.onInterrupt?.())).pipe(
             Effect.andThen(Effect.suspend(() => (h.stall ? Effect.promise(() => h.stall!) : Effect.void))),
           ),

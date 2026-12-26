@@ -302,6 +302,13 @@ function write(path: string, init?: RequestInit): Promise<Response> {
   if (heard) return Promise.resolve(json(200, heard))
   const turn = /^\/sessions\/([^/]+)\/turns$/.exec(path)
   const interrupt = /^\/sessions\/([^/]+)\/interrupt$/.exec(path)
+  const cancel = /^\/sessions\/([^/]+)\/turns\/([^/]+)\/cancel$/.exec(path)
+  if (cancel)
+    return Promise.resolve(
+      playing.get(cancel[1])?.withdraw(cancel[2])
+        ? json(200, {})
+        : json(409, { error: { code: 'turn_not_cancellable', message: 'The agent has already read the message.' } }),
+    )
   const file = attachment(path, init)
   if (file) return Promise.resolve(file)
   if (interrupt) playing.get(interrupt[1])?.stop()
