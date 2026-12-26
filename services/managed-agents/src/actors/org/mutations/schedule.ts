@@ -142,8 +142,8 @@ const scheduleSet: MutationFn = (tx, p, args) => {
   );
   new Changes(tx, by).set("schedule", id, { ...def, status: "active" });
   const made = readSchedule(tx.sql, id)!;
-  // An end before its first time leaves it nothing to do.
-  if (made.status === "ended") return refuse("invalid_request", "endsAt");
+  // An end before its first time, or an expression that names none (30 February), leaves it nothing to do.
+  if (made.status === "ended") return refuse("invalid_request", made.ends_at === null ? "when.cron" : "endsAt");
   const rk = `schedule:${id}`;
   tx.op({
     by,
