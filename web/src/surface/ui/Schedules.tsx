@@ -3,6 +3,7 @@ import type { ScheduleRow, ScheduleRun } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Kbd } from '@/components/ui/kbd'
 import { Pressable } from '@/components/ui/pressable'
 import { Textarea } from '@/components/ui/textarea'
 import { Select } from '@/components/form'
@@ -13,6 +14,7 @@ import { broken, daysInRange, END_EXAMPLES, endFromWords, endInWords, foldQuiet,
 import { reportOf } from '../store/views'
 import { I } from './icons'
 import { TitleMk } from './Mark'
+import { MarkdownInput } from './MarkdownInput'
 import { oneLayer } from './one-layer'
 import { usePress } from './press'
 import { Tip } from './Tip'
@@ -77,50 +79,77 @@ type Help = {
   read: (text: string) => { ok: boolean; says: ReactNode }
 }
 
-// A long text on its own, as wide as the conversation. It is written in for a while, so only Save and Cancel are
-// taken at their word: Escape, or a press beside it, asks before it drops what was changed.
-function WideEditor(props: { title: string; value: string; max?: number; save: (text: string) => boolean; close: () => void }) {
+// A long text on its own, as wide as the conversation, written as in the composer. It is written in for a while, so
+// only Save and Cancel are taken at their word: Escape, or a press beside it, asks before it drops what was changed.
+function WideEditor(props: { title: string; value: string; max: number; save: (text: string) => boolean; close: () => void }) {
+  const phone = useIsPhone()
   const [text, setText] = useState(props.value)
   const [confirm, asking] = useConfirm()
   const changed = text.trim() !== props.value.trim()
+  const over = text.trim().length - props.max
+  const ready = changed && !!text.trim() && over <= 0
   const save = () => {
-    if (!changed || props.save(text.trim())) props.close()
+    if (!changed || (ready && props.save(text.trim()))) props.close()
   }
   const leave = () => (changed ? confirm({ title: 'Discard your changes?', confirmLabel: 'Discard', destructive: true, onConfirm: props.close }) : props.close())
+  const title = <DialogTitle className="text-muted-foreground text-meta phone:text-foreground phone:text-base">{props.title}</DialogTitle>
+  const says = (
+    <span role="status" className={cn('text-meta min-w-0 flex-1', over > 0 ? 'text-status-error' : 'text-muted-foreground')}>
+      {over > 0 ? `${over.toLocaleString()} characters too long` : changed && 'Used from the next run'}
+    </span>
+  )
+  const cancel = (
+    <Button size="choice" variant="ghost" onClick={props.close}>
+      Cancel
+    </Button>
+  )
+  // Filled once there is something to save, as Send is.
+  const commit = (
+    <Button size="choice" variant={ready ? 'default' : 'secondary'} disabled={!ready} onClick={save}>
+      Save
+      <Kbd className="phone:hidden pointer-coarse:hidden">⌘↵</Kbd>
+    </Button>
+  )
   return (
     <Dialog open onOpenChange={(open) => !open && leave()}>
       <DialogContent
         showCloseButton={false}
         aria-describedby={undefined}
-        className="flex max-h-[80vh] flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-180 phone:inset-0 phone:h-dvh phone:max-h-none phone:max-w-none phone:translate-x-0 phone:translate-y-0 phone:rounded-none phone:border-0 phone:pt-[env(safe-area-inset-top)]"
+        // Held by its top, so it grows downwards only as it is written in.
+        className="top-[12vh] flex max-h-[76vh] translate-y-0 flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-180 phone:inset-0 phone:h-dvh phone:max-h-none phone:max-w-none phone:translate-x-0 phone:rounded-none phone:border-0 phone:pt-[env(safe-area-inset-top)]"
         onEscapeKeyDown={oneLayer}
       >
-        {/* The buttons are at the top, where a phone's keyboard does not cover them. */}
-        <div className="flex flex-none items-center gap-2 border-b py-2.5 pr-3 pl-5">
-          <DialogTitle className="mr-auto text-sm">{props.title}</DialogTitle>
-          <Button size="choice" variant="ghost" onClick={props.close}>
-            Cancel
-          </Button>
-          <Button size="choice" variant="secondary" disabled={!text.trim()} onClick={save}>
-            Save
-          </Button>
-        </div>
-        <Textarea
-          // Opened to be written in.
-          // eslint-disable-next-line jsx-a11y/no-autofocus
-          autoFocus
-          aria-label={props.title}
-          className="text-reading min-h-60 flex-1 resize-none overflow-y-auto rounded-none border-0 bg-transparent px-5 py-4 leading-relaxed dark:bg-transparent"
+        {phone ? (
+          // At the top, where the keyboard does not cover them.
+          <div className="grid flex-none grid-cols-[1fr_auto_1fr] items-center px-2 py-2">
+            <span>{cancel}</span>
+            {title}
+            <span className="text-right">{commit}</span>
+          </div>
+        ) : (
+          <div className="flex-none px-5 pt-4 pb-1">{title}</div>
+        )}
+        <MarkdownInput
+          draftKey="schedule"
+          placeholder="What it should do when it runs"
+          rows={8}
+          // On a phone it opens to be read: the keyboard would cover half of it.
+          focus={!phone}
+          returns
           value={text}
-          maxLength={props.max}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.nativeEvent.isComposing || !text.trim()) return
-            e.preventDefault()
-            e.stopPropagation()
-            save()
-          }}
+          onChange={setText}
+          onSend={save}
+          className="flex min-h-0 flex-col px-2.5 [--composer-max:none] phone:flex-1 [&_.cm-editor]:min-h-0 [&_.cm-editor]:flex-1"
         />
+        {phone ? (
+          <div className="flex-none px-5 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{says}</div>
+        ) : (
+          <div className="flex flex-none items-center gap-1 pt-2 pr-3 pb-3 pl-5">
+            {says}
+            {cancel}
+            {commit}
+          </div>
+        )}
         {asking}
       </DialogContent>
     </Dialog>
@@ -159,7 +188,7 @@ function TextField(props: { label: string; value: string; long?: string; max?: n
           </Pressable>
           {props.under}
         </span>
-        {props.long && wide && <WideEditor title={props.long} value={props.value} max={props.max} save={props.save} close={() => setWide(false)} />}
+        {props.long && wide && <WideEditor title={props.long} value={props.value} max={props.max ?? Infinity} save={props.save} close={() => setWide(false)} />}
         {props.help && (
           <Tip label="What you can write">
             <Pressable aria-label={`${props.label}: what you can write`} className="text-faint hover:text-foreground relative flex h-lh flex-none items-center self-start rounded-sm after:absolute after:-inset-2 phone:after:-inset-3.5 [&_svg]:size-3.5" onClick={open}>
