@@ -66,13 +66,14 @@ const noParent = (e: unknown) => e instanceof CloudError && e.code === 'invalid_
 export function startThreadTool(cwd: () => string, w: Work) {
   return tool(
     'start_thread',
-    'Start a new thread that works on a task in parallel, as the same person, in its own fresh workspace fork. ' +
+    'Start a new thread: a piece of the person\'s work that they see in their list, can follow and steer on its own, and hold until they mark it done. ' +
+      'It runs as the same person in a fresh workspace fork, without your uncommitted files. ' +
       'For anything beyond a one-line task, put what the thread needs (goal, constraints, sources, done criteria, where to report) in a ' +
       'Markdown brief in the knowledge repository work doc that owns the topic, commit and push it to the default branch, and pass its path: ' +
       'the new thread gets the task and a link to the brief, and claims and reports there. Give it a short `name`, which is what the person sees in their list. It starts under this thread, and you are told when it stops; ' +
       '`under: "top"` starts it at the top level, `under: <cs_…>` under another top-level thread of the person\'s, for work that belongs there. ' +
       'Give `model` (and `effort`) when the person asks for one, e.g. a Fable thread; without them it runs on the default, as a thread started in the app does. ' +
-      'Never use a subagent instead of a thread on the model asked for. ' +
+      'When the person asks for a thread, start one, on the model they named. ' +
       'Returns the new thread\'s id, which read_thread reads.',
     {
       task: z.string().min(3).max(150).describe('One line, imperative: what the new thread should do'),
