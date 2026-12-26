@@ -152,8 +152,9 @@ function takeWhole(e: MouseEvent<HTMLElement>) {
   window.getSelection()?.selectAllChildren(e.currentTarget)
 }
 
-// A code block with Copy in its top right corner, shown on hover (always on a
-// touch screen), the same as a diagram's.
+// A code block with Copy in its top right corner, shown on hover, the same as a
+// diagram's. A touch screen has no hover, and a button always shown there would
+// sit on the first line, so it goes under the block's right corner instead.
 function CopyableBlock({
   source,
   children,
@@ -163,12 +164,12 @@ function CopyableBlock({
 }) {
   const [copied, copy] = useCopy(source.replace(/\n$/, ''))
   return (
-    <div className="group/code relative my-3 [&>div:first-child]:my-0">
+    <div className="group/code relative my-3 flex flex-col [&>div:first-child]:my-0">
       {children}
       <Button
         variant="ghost"
         size="xs"
-        className="bg-background/80 absolute top-1.5 right-1.5 opacity-0 transition-opacity group-hover/code:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+        className="bg-background/80 absolute top-1.5 right-1.5 opacity-0 transition-opacity group-hover/code:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:mt-1 [@media(hover:none)]:self-end [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100"
         onClick={copy}
         aria-label="Copy code"
       >
