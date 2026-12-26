@@ -1,4 +1,4 @@
-import type { ApiEvent, Pending, PendingAttachment, Storage } from '@opencomputer/sdk/computer'
+import type { ApiEvent, Pending, PendingAttachment, SettingsPatch, Storage } from '@opencomputer/sdk/computer'
 import type { Host, Location } from '../host'
 import type { Refusal } from './pulls'
 import type { Rows } from './rows'
@@ -60,6 +60,8 @@ export interface Kept {
   // The session the start box's attachments were uploaded to (D8): made when
   // its first file is attached, and the one `start` then creates.
   startSession: string | null
+  // The model and effort picked in home's box: they stay with its words until those are sent.
+  startSettings: SettingsPatch
   theme: Theme
   reviewMode: 'summary' | 'full'
   // The thread's strip of image and page previews is folded away.
@@ -131,6 +133,7 @@ export const KEPT: (keyof Kept)[] = [
   'drafts',
   'draftAttachments',
   'startSession',
+  'startSettings',
   'theme',
   'reviewMode',
   'previewsHidden',

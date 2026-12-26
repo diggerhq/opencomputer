@@ -1,15 +1,15 @@
-import { useRef, type MouseEvent, type ReactNode } from 'react'
-import { ArrowUp } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
+import { PhoneSend } from '../phone/PhoneSend'
 import { AttachButton, DraftChips } from './Attachments'
 import { useFileDrop } from './file-drop'
 import { I } from './icons'
 import { threadRef } from '../store/passage'
 import { MarkdownInput } from './MarkdownInput'
-import { once } from './press'
+import { keepFocus } from './press'
 import { Tip } from './Tip'
 
 // ---- the composer: the dashboard's chat box, whose draft is kept (R44) ----
@@ -22,9 +22,6 @@ import { Tip } from './Tip'
 
 const NONE: string[] = []
 const FRAME = 'bg-card focus-within:border-input flex flex-none flex-col rounded-xl border shadow-raised transition-[border-color,box-shadow] duration-150'
-// A phone's button in it, pressed at a thumb's size.
-const HIT = 'relative after:absolute after:-inset-1.5'
-const keepFocus = (e: MouseEvent) => e.preventDefault()
 
 export function Composer({
   draftKey,
@@ -65,18 +62,20 @@ export function Composer({
   const held = useS((s) => s.attachments.filter((a) => ids.includes(a.id)).length)
   const failed = useS((s) => s.attachments.some((a) => a.state === 'failed' && ids.includes(a.id)))
   const canAttach = useS((s) => s.canAttach !== false) && !noFiles
-  const meta = useRef(false)
   const ready = (!!text.trim() || held > 0) && !failed
   const stops = !!onStop && !ready && !failed && !text.trim()
-  const send = () => {
-    if (!ready) return
-    onSend(text.trim(), { meta: meta.current })
-    meta.current = false
+  // `meta`: sent with ⌘ held, which does not wait for the agent's next step (work 134).
+  const send = (meta = false) => {
+    if (ready) onSend(text.trim(), { meta })
   }
   const attach = (files: FileList | File[] | null | undefined) => {
     if (canAttach && files?.length) surface.attach(draftKey, [...files])
   }
   const drop = useFileDrop(canAttach, attach)
+  const goElsewhere = () => {
+    surface.setDraft(draftKey, '')
+    onElsewhere?.(text.trim())
+  }
   const button = (
     // Filled once there is something to send: text, or a file that uploaded.
     <Button
@@ -86,10 +85,7 @@ export function Composer({
       aria-label="Send"
       title={failed ? 'Remove the failed file to send' : 'Send (Enter)'}
       disabled={!ready}
-      onClick={() => {
-        meta.current = false
-        send()
-      }}
+      onClick={() => send()}
     >
       {I.up}
     </Button>
@@ -102,25 +98,20 @@ export function Composer({
       focus={autoFocus}
       value={text}
       onChange={(t) => surface.setDraft(draftKey, t)}
-      // Only the Enter that sends says whether ⌘ was held: a ⌘V before a
-      // click on Send must not interrupt the agent (work 134).
-      onSend={(e) => {
-        meta.current = e.meta
-        send()
-      }}
+      onSend={(e) => send(e.meta)}
       onFiles={canAttach ? attach : undefined}
       linkName={(url) => surface.get().rows.session.get(threadRef(url)?.id ?? '')?.title ?? null}
       // A phone has no Shift for a new line, and a Send under the thumb.
       returns={phone}
-      className={phone ? 'order-2 min-w-0 flex-1 group-has-[.cm-focused]/box:order-1 group-has-[.cm-focused]/box:basis-full group-data-written/box:order-1 group-data-written/box:basis-full' : undefined}
+      className={phone ? 'order-2 min-w-0 flex-1 writing:order-1 writing:basis-full' : undefined}
     />
   )
-  // On a phone, one line at rest: the paperclip, the text and Send. Written in, the text has the
-  // width and the rest goes under it, as on the wide layout. The buttons do not take the focus, so
-  // the keyboard and the box's shape stay as they are under the finger.
+  // On a phone, one line at rest: the paperclip, the text and Send. Written in, the text has the width and the
+  // rest goes under it, as on the wide layout, with what the message is sent with between the two. The buttons
+  // do not take the focus, so the keyboard and the box's shape stay as they are under the finger.
   if (phone)
     return (
-      <div className={cn('group/box', FRAME, 'rounded-2xl p-1.5', className)} data-composer data-written={!!text || undefined}>
+      <div className={cn(FRAME, 'relative rounded-2xl p-1.5', className)} data-composer data-written={!!text || undefined}>
         {above}
         <DraftChips draftKey={draftKey} ids={ids} />
         {/* Between the buttons is the box too: a tap there writes. The text itself is what a keyboard goes to. */}
@@ -131,29 +122,17 @@ export function Composer({
           onClick={(e) => e.target === e.currentTarget && e.currentTarget.querySelector<HTMLElement>('[data-draft]')?.focus()}
         >
           {canAttach && (
-            <AttachButton
-              onFiles={attach}
-              className={cn(HIT, 'order-1 size-9 group-has-[.cm-focused]/box:order-2 group-data-written/box:order-2')}
-              onMouseDown={keepFocus}
-            />
+            <AttachButton onFiles={attach} className="relative order-1 size-9 after:absolute after:-inset-1.5 writing:order-2" onMouseDown={keepFocus} />
           )}
           {input}
-          <Button
-            variant={ready ? 'default' : 'secondary'}
-            className={cn(HIT, 'order-3 m-0.5 ml-auto size-8 rounded-full')}
-            aria-label={stops ? 'Stop' : 'Send'}
-            disabled={!ready && !stops}
-            onMouseDown={keepFocus}
-            onClick={() =>
-              once(() => {
-                meta.current = false
-                if (stops) onStop?.()
-                else send()
-              })
-            }
-          >
-            {stops ? I.stop : <ArrowUp />}
-          </Button>
+          {tools && <div className="order-2 hidden max-w-[calc(100%-5rem)] min-w-0 writing:flex">{tools}</div>}
+          <PhoneSend
+            ready={ready}
+            stops={stops}
+            onSend={send}
+            onStop={onStop}
+            onElsewhere={onElsewhere && !ids.length ? goElsewhere : undefined}
+          />
         </div>
       </div>
     )
@@ -183,10 +162,7 @@ export function Composer({
               size="sm"
               className="text-muted-foreground h-7 px-2 text-xs font-normal"
               disabled={!ready || ids.length > 0}
-              onClick={() => {
-                surface.setDraft(draftKey, '')
-                onElsewhere(text.trim())
-              }}
+              onClick={goElsewhere}
             >
               Elsewhere
             </Button>
