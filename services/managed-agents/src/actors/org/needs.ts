@@ -17,6 +17,8 @@ export interface NeedRec extends Raw {
   options: string | null;
   recommend: number | null;
   holds: string | null;
+  /** Markdown: what the person needs in order to answer or act, shown with the need on its thread. */
+  detail: string | null;
   state: "open" | "answered" | "withdrawn" | "void";
   answer: string | null;
   answered_by: string | null;
@@ -43,18 +45,19 @@ export function settle(tx: Tx, sessionId: string): void {
 
 export function addNeed(
   tx: Tx,
-  n: { sessionId: string; what: string; options: unknown[] | null; recommend: number | null; holds: string | null; audience: string },
+  n: { sessionId: string; what: string; options: unknown[] | null; recommend: number | null; holds: string | null; detail?: string | null; audience: string },
 ): string {
   const id = crockfordId("nd");
   const at = tx.anchorFor(n.sessionId);
   tx.sql.exec(
-    "INSERT INTO need (id, session_id, what, options, recommend, holds, state, at_seq, at_call, turn_id, created_at, version, audience) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO need (id, session_id, what, options, recommend, holds, detail, state, at_seq, at_call, turn_id, created_at, version, audience) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)",
     id,
     n.sessionId,
     n.what,
     n.options ? JSON.stringify(n.options) : null,
     n.recommend,
     n.holds,
+    n.detail ?? null,
     at.seq,
     at.call,
     at.turn,

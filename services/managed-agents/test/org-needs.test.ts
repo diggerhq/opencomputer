@@ -5,7 +5,7 @@ import { sqlOf, type Sql } from "../src/durable/sql.js";
 import { type Principal } from "../src/auth/principal.js";
 import type { Summary } from "../src/actors/session-log/contract.js";
 import type { MutateReply, MutateRequest } from "../src/actors/org/contract.js";
-import { STEPS, completeFolded } from "../src/actors/org/schema.js";
+import { STEPS, addNeedDetail, completeFolded } from "../src/actors/org/schema.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
 import { acceptSummary, feed, mutate } from "../src/actors/org/feed.js";
@@ -91,6 +91,38 @@ describe("thread.attention opens a need", () => {
       // The feed carries it.
       const frame = feed(sql, Date.now(), A, {}) as { rows: { kind: string; id: string; [k: string]: unknown }[] };
       expect(frame.rows.find((row) => row.kind === "need")).toMatchObject({ id: needId, sessionId: T, state: "open", atSeq: 37, atCall: "call_9", turnId: "tn_1", options: [{ label: "Postgres", then: "I migrate tonight" }, { label: "Keep SQLite" }], answer: null });
+    });
+  });
+
+  it("keeps a need's detail and carries it in the feed; none is null, one too long is refused, and asking again changes it", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T, "usr_a", { lastSeq: 40 });
+      const detail = "Run this and paste what it prints:\n\n```sh\nlog show --last 1h\n```";
+      const { needId } = value<{ needId: string }>(send(sql, agent(T), "thread.attention", { sid: T, what: "Run the log command", detail }));
+      expect(needs(sql)[0]).toMatchObject({ id: needId, detail });
+      const rows = () => (feed(sql, Date.now(), A, {}) as { rows: { kind: string; id: string; [k: string]: unknown }[] }).rows.filter((row) => row.kind === "need");
+      expect(rows()).toEqual([expect.objectContaining({ id: needId, detail })]);
+      // The same question again with other words under it is the same need, showing the newer ones; with none, it keeps them.
+      expect(value<{ needId: string }>(send(sql, agent(T), "thread.attention", { sid: T, what: "Run the log command", detail: "Or attach the file." })).needId).toBe(needId);
+      expect(value<{ needId: string }>(send(sql, agent(T), "thread.attention", { sid: T, what: "Run the log command" })).needId).toBe(needId);
+      expect(needs(sql)).toEqual([expect.objectContaining({ id: needId, detail: "Or attach the file." })]);
+      expect(rows()).toEqual([expect.objectContaining({ id: needId, detail: "Or attach the file." })]);
+      value(send(sql, agent(T), "thread.attention", { sid: T, what: "Which?", options: [{ label: "A" }], detail: "" }));
+      expect(needs(sql)[1]).toMatchObject({ what: "Which?", detail: null });
+      expect(refusal(send(sql, agent(T), "thread.attention", { sid: T, what: "Long", detail: "x".repeat(4001) }))).toMatchObject({ code: "invalid_request" });
+      expect(refusal(send(sql, agent(T), "thread.attention", { sid: T, what: "Odd", detail: 3 }))).toMatchObject({ code: "invalid_request" });
+      expect(needs(sql)).toHaveLength(2);
+    });
+  });
+
+  it("gives a store from before `detail` the column, once, keeping its needs", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T, "usr_a", { lastSeq: 40 });
+      sql.exec("ALTER TABLE need DROP COLUMN detail");
+      sql.exec("INSERT INTO need (id, session_id, what, state, at_seq, created_at, version, audience) VALUES ('nd_old', ?, 'Which?', 'open', 1, 1, 1, 'org')", T);
+      addNeedDetail(sql);
+      completeFolded(sql);
+      expect(needs(sql)).toEqual([expect.objectContaining({ id: "nd_old", what: "Which?", detail: null })]);
     });
   });
 

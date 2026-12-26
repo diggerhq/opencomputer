@@ -222,6 +222,8 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
   const refused = useS((s) => (pull ? refusalOf(pull, s.unmerged) : null))
   let ask: ReactNode = null
   let more: ReactNode = null
+  // What a need says under its question: read in place, and scrolled when it is long, so the box stays in view.
+  let detail: ReactNode = null
   let acts: ReactNode = null
 
   if (step.kind === 'approval') {
@@ -230,6 +232,7 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
   } else if (step.kind === 'need') {
     const { need, at, of } = step
     ask = <Rich text={need.what} />
+    if (need.detail) detail = <Rich text={need.detail} />
     if (need.holds) more = `Waiting on this: ${need.holds}`
     acts = (
       <>
@@ -296,8 +299,13 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-3" data-next={step.kind} data-need={step.kind === 'need' ? step.need.id : undefined}>
       {(ask || more) && (
         // Said when it changes: a question can come while the person is in the box.
-        <div aria-live="polite" className={cn('min-w-0 break-words', step.kind === 'approval' && 'w-full', inset && 'pr-8')}>
+        <div aria-live="polite" className={cn('min-w-0 break-words', (step.kind === 'approval' || detail) && 'w-full', inset && 'pr-8')}>
           {ask && <div className={cn(step.kind !== 'approval' && 'text-reading font-medium text-pretty')}>{ask}</div>}
+          {detail && (
+            <div className="text-muted-foreground mt-1.5 max-h-[40vh] overflow-y-auto text-sm" data-need-detail>
+              {detail}
+            </div>
+          )}
           {more && <p className="text-muted-foreground text-meta mt-0.5">{more}</p>}
         </div>
       )}

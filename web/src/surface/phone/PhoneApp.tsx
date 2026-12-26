@@ -121,6 +121,11 @@ function AnswerBox({ need, from }: { need: NeedRow; from: string }) {
           <div className="text-pretty break-words font-medium">
             <Rich text={need.what} />
           </div>
+          {need.detail && (
+            <div className="text-muted-foreground mt-1.5 break-words text-sm" data-need-detail>
+              <Rich text={need.detail} />
+            </div>
+          )}
           <Button variant="ghost" className="text-muted-foreground absolute top-0 right-0 size-11" aria-label="Not now" onClick={leave}>
             <X />
           </Button>

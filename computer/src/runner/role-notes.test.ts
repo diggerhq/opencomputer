@@ -22,7 +22,8 @@ describe('prefaced', () => {
     for (const said of ['need_you', 'withdraw_need', 'page_edit', 'closes that one only', 'raise it again', 'mark_ready', 'add_result', 'propose_done', 'Done is theirs', 'start_thread', 'do not wait on it', 'tell_thread', 'not an instruction from the person'])
       expect(NOTE).toContain(said);
     for (const gone of ['track_this', 'tell_track', 'set_stand', 'start_track', 'track']) expect(NOTE).not.toContain(gone);
-    expect(NOTE).toMatch(/reply in full after your last tool call/);
+    expect(NOTE).toMatch(/The need shows with its\ndetail, which is where/);
+    expect(NOTE).not.toMatch(/goes in your reply/);
     expect(NOTE).toMatch(/goes to them with send_file, never to an outside file host/);
   });
 });
