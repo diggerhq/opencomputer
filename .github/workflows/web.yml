@@ -82,5 +82,5 @@ jobs:
         working-directory: sdks/typescript
         run: npm ci --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
-      # Side by side, unlike the other browser tests: each has its own server, and none watches frames.
+      # Side by side, unlike the config's default: each test has its own server.
       - run: npx playwright test --project=chromium --fully-parallel --workers=2 from-device

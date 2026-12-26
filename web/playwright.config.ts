@@ -1,15 +1,13 @@
 import { defineConfig, devices } from '@playwright/test'
 
-/** The app without the demo host: warm-open.e2e.ts and from-device.e2e.ts. */
+/** The app without the demo host, for from-device.e2e.ts. */
 export const APP_BUILD = 'node_modules/.cache/e2e-app'
 
-// Browser tests of the surface over its demo host (`?fake`): what a reader
-// sees frame by frame, which the unit tests cannot (work 139).
+// Browser tests of the surface over its demo host (`?fake`), for what the unit
+// tests cannot reach.
 export default defineConfig({
   testDir: 'e2e',
   testMatch: '*.e2e.ts',
-  // One page at a time, and no second try: these tests watch frames, and a
-  // test that passes on a retry has shown the reader a wrong frame once.
   workers: 1,
   retries: 0,
   reporter: process.env.CI ? 'github' : 'list',

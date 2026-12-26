@@ -88,7 +88,7 @@ function relay() {
 
 /** How a decision closes its ask (a decision made in Slack, or by the session). */
 function closeAs(res: GateDecision, said?: string, reply?: Reply): [AskStatus, AskAnswer | DeclineAnswer | null] {
-  if (res.behavior === 'allow') return ['answered', { decision: res.remember || res.mode ? 'always' : 'allow', ...(res.mode ? { mode: res.mode } : {}) }];
+  if (res.behavior === 'allow') return ['answered', { decision: res.remember || res.mode === 'acceptEdits' ? 'always' : 'allow', ...(res.mode ? { mode: res.mode } : {}) }];
   if (res.interrupt || res.message === 'aborted') return ['interrupted', null];
   // A message typed while the prompt was open declined it (work 084 A6).
   if (said !== undefined) return ['declined', { message: said, messageSeq: reply?.messageSeq ?? 0 }];
@@ -98,12 +98,19 @@ function closeAs(res: GateDecision, said?: string, reply?: Reply): [AskStatus, A
 const nameOf = (r: Resolution) => r.actor.name || r.actor.id;
 
 /** How a plan approval names the mode it switched to. */
-const MODE_LABEL: Record<string, string> = { acceptEdits: 'auto-accepting edits', auto: 'auto mode', bypassPermissions: 'bypassing permissions' };
+const MODE_LABEL: Record<string, string> = { default: 'asking before edits', acceptEdits: 'auto-accepting edits', auto: 'auto mode', bypassPermissions: 'bypassing permissions' };
+
+/** The mode an approved plan continues in. A thread that was not asking before its plan does not ask after it. */
+export function modeAfterPlan(info: Pick<SessionInfo, 'mode' | 'modeBeforePlan'>, acceptEdits: boolean): SessionInfo['mode'] {
+  const before = info.mode === 'plan' ? info.modeBeforePlan : info.mode;
+  return before === 'bypassPermissions' ? before : acceptEdits ? 'acceptEdits' : 'default';
+}
 
 export async function permissionPrompt(host: PromptHost, name: string, input: Record<string, unknown>, ask: GateAsk): Promise<GateDecision> {
   const local = randomUUID().slice(0, 8);
   const asked = host.driver;
   const isPlan = ask.kind === 'plan';
+  const bypass = isPlan && modeAfterPlan(host.info, false) === 'bypassPermissions';
   if (!isPlan) host.patchTask(ask.id, { details: 'waiting for approval ↓', waiting: true });
   const title = isPlan
     ? 'Plan ready for review'
@@ -119,8 +126,12 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
   const preview = previewFor(name, input, host.info.cwd);
   const buttons: { text: string; value: string; style?: 'primary' | 'danger' }[] = isPlan
     ? [
-        { text: 'Approve · auto-accept edits', value: 'accept', style: 'primary' },
-        { text: 'Approve · ask before edits', value: 'allow' },
+        ...(bypass
+          ? [{ text: 'Approve', value: 'allow', style: 'primary' as const }]
+          : [
+              { text: 'Approve · auto-accept edits', value: 'accept', style: 'primary' as const },
+              { text: 'Approve · ask before edits', value: 'allow' },
+            ]),
         { text: 'Keep planning', value: 'deny' },
       ]
     : [
@@ -134,7 +145,7 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
   ];
   const api = relay();
   const tracked = host.asks?.open(
-    { kind: 'approval', approval: { toolName: name, callId: ask.id, input: input as never, title, alwaysAllows: isPlan ? 'acceptEdits' : ask.canRemember ? name : null } },
+    { kind: 'approval', approval: { toolName: name, callId: ask.id, input: input as never, title, alwaysAllows: isPlan ? (bypass ? null : 'acceptEdits') : ask.canRemember ? name : null } },
     api.resolve,
   );
   const pid = tracked?.id ?? local; // the ask's id, so a button names its ask (work 118, section 40.11)
@@ -173,13 +184,14 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
       await host.thread.delete(ts, 'delete prompt');
     };
     const act = async (value: string, user?: string, by?: string) => {
-        if (value === 'allow') return finish({ behavior: 'allow', updatedInput: input }, isPlan ? '✅ plan approved' : 'allowed', user, by);
+        if (value === 'allow' && !isPlan) return finish({ behavior: 'allow', updatedInput: input }, 'allowed', user, by);
         if (value === 'always')
           return finish({ behavior: 'allow', updatedInput: input, remember: true }, `allowed for session`, user, by);
         // `accept` (Slack's button), or `mode:<mode>` (an API plan approval's `mode`).
-        const mode = value === 'accept' ? 'acceptEdits' : value.startsWith('mode:') ? value.slice(5) : undefined;
+        const mode = value === 'accept' || (isPlan && value === 'allow') ? modeAfterPlan(host.info, value === 'accept') : value.startsWith('mode:') ? value.slice(5) : undefined;
         if (mode) {
           host.info.mode = mode as SessionInfo['mode'];
+          host.info.modeBeforePlan = undefined;
           host.persist();
           return finish(
             {
@@ -225,7 +237,7 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
       if (r.how === 'dismissed') return void finish({ behavior: 'deny', message: r.message ? `The user dismissed this and said: ${r.message}` : 'The user denied this action.' }, 'dismissed', undefined, nameOf(r));
       const a = r.answer as Extract<AskAnswer, { decision: unknown }>;
       if (a.decision === 'deny' && a.message) return void declined(a.message, undefined, nameOf(r));
-      if (isPlan && a.mode && a.mode !== 'default') return void act(`mode:${a.mode}`, undefined, nameOf(r));
+      if (isPlan && a.mode) return void act(`mode:${a.mode}`, undefined, nameOf(r));
       void act(a.decision === 'always' && isPlan ? 'accept' : a.decision, undefined, nameOf(r));
     });
   });

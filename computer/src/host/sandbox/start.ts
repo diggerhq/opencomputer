@@ -84,6 +84,8 @@ export interface SandboxStartDeps {
   mint(spec: SessionSpec, runnerId: string, run: RunRoot): Promise<RunnerApi | undefined>;
   /** `snapshots.pullHistory` (work 183): the thread's saved transcripts into the home just created; `restored…` when it brought them. Never rejects. */
   pullHistory?(r: SandboxRecord): Promise<string | undefined>;
+  /** Work 183: link the thread's toolchain, building it first when this computer lacks it; not waited for. */
+  toolchain?(id: string, r: SandboxRecord): void;
   /** The thread's files: directories, mounts, worktrees (workspace.ts). */
   workspace: Pick<SandboxWorkspace, 'repos' | 'there' | 'dirs' | 'binds' | 'mount' | 'prepare'>;
   /** True when a workspace definition is in effect (`workspacesEnabled`). */
@@ -200,6 +202,7 @@ export function sandboxStarts(d: SandboxStartDeps) {
           const binds = d.workspace.binds(record, names, api && path.dirname(api.journal));
           const up = await c.up(id, rs, record, (pid) => d.workspace.mount(id, pid, record.person, binds));
           tokens = up.tokens;
+          d.toolchain?.(id, record);
           data['container.start_ms'] = up.startMs;
           if (up.mountMs !== undefined) data['container.mount_ms'] = up.mountMs;
           launch = { at: Date.now(), ms: Date.now() - began };

@@ -89,6 +89,9 @@ function shared(h: SpareSpec, fast = true): Options {
     mcpServers: { calvin: h.calvin },
     // Reading a thread or its links, which the gateway already checked, never asks (021 D9); posting does, outside bypass.
     allowedTools: [...READ_TOOLS],
+    // Only a person changes a thread's mode. In plan mode Claude Code asks before nearly every command,
+    // and it lets the agent enter it unasked, even from bypass. `!mode plan` still plans.
+    disallowedTools: ['EnterPlanMode'],
   };
 }
 
