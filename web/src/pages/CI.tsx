@@ -9,11 +9,11 @@ import {
   Gauge,
   GitPullRequest,
   Layers,
-  Loader2,
   type LucideIcon,
 } from 'lucide-react'
 import { getAutumnBilling } from '@/api/client'
 import { ApiError } from '@/api/errors'
+import { Spinner } from '@/components/ui/spinner'
 import { GithubMark } from '@/components/github-mark'
 import { PageHeader } from '@/components/page-header'
 import { Panel } from '@/components/panel'
@@ -115,7 +115,7 @@ export default function CI() {
         <CiMax turnOn={returning} onTurnedOn={turnedOn} />
       ) : returning ? (
         <p role="status" className="inline-flex items-center gap-2 text-sm">
-          <Loader2 className="size-4 animate-spin" aria-hidden />
+          <Spinner />
           Payment received. Activating Max, this takes a few seconds.
         </p>
       ) : (
@@ -218,7 +218,7 @@ function CiUpgrade({ usagePlan }: { usagePlan: UsagePlanId | undefined }) {
               }}
             >
               {actions.subscribe.isPending ? (
-                <Loader2 className="size-4 animate-spin" aria-hidden />
+                <Spinner />
               ) : null}
               {maxUpgradeLabel(firstMonth)}
               {actions.subscribe.isPending ? null : (
@@ -291,7 +291,7 @@ function ConnectGitHubButton({
       }}
     >
       {starting ? (
-        <Loader2 className="size-4 animate-spin" aria-hidden />
+        <Spinner />
       ) : (
         <GithubMark className="size-4" />
       )}
@@ -905,7 +905,7 @@ function SwitchSection() {
         )}
       </SettingsRow>
       <div className="relative px-5 py-4">
-        <pre className="bg-panel-2 text-foreground max-h-64 overflow-auto rounded-md border px-3 py-2 pr-20 font-mono text-[12px] whitespace-pre-wrap [font-variant-ligatures:none]">
+        <pre className="bg-panel-2 text-foreground max-h-64 overflow-auto rounded-md border px-3 py-2 pr-20 font-mono text-xs whitespace-pre-wrap [font-variant-ligatures:none]">
           {SWITCH_WORKFLOWS_PROMPT}
         </pre>
         <Button

@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, Grid3x3, Loader2, Network, Radar } from 'lucide-react'
+import { ArrowLeft, Grid3x3, Network, Radar } from 'lucide-react'
+import { Loading } from '@/components/loading'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
@@ -88,9 +89,7 @@ export default function ProjectSwarm() {
       </header>
       <div className="mx-auto max-w-6xl px-4 py-6">
         {manifest.isPending ? (
-          <div className="text-muted-foreground inline-flex items-center gap-2 text-sm">
-            <Loader2 className="size-4 animate-spin" /> Loading the run…
-          </div>
+          <Loading>Loading the run…</Loading>
         ) : manifest.data ? (
           <RunView projectId={projectId} manifest={manifest.data} />
         ) : (
@@ -140,9 +139,7 @@ function RunView({
 
   if (report.isPending) {
     return (
-      <div className="text-muted-foreground inline-flex items-center gap-2 text-sm">
-        <Loader2 className="size-4 animate-spin" /> Loading the run…
-      </div>
+      <Loading>Loading the run…</Loading>
     )
   }
 

@@ -38,7 +38,7 @@ export function CopyRow({
         className,
       )}
     >
-      <code className="text-foreground flex-1 font-mono text-[13px] break-all [font-variant-ligatures:none]">
+      <code className="text-foreground text-mono flex-1 font-mono break-all [font-variant-ligatures:none]">
         {displayText}
       </code>
       {maskable ? (
@@ -87,7 +87,7 @@ export function CopyCommand({
           <CopyLabel copied={copied} />
         </Button>
       </div>
-      <code className="bg-panel-2 text-foreground block overflow-x-auto rounded-md border px-3 py-2 font-mono text-[11.5px] whitespace-nowrap [font-variant-ligatures:none]">
+      <code className="bg-panel-2 text-foreground text-2xs block overflow-x-auto rounded-md border px-3 py-2 font-mono whitespace-nowrap [font-variant-ligatures:none]">
         {value}
       </code>
     </div>
@@ -100,5 +100,36 @@ export function CopyLabel({ copied }: { copied: boolean }) {
       {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
       {copied ? 'Copied' : 'Copy'}
     </>
+  )
+}
+
+/**
+ * Copy in the top right corner of what it copies (a code block, a diagram),
+ * shown on hover. The parent is `group/copy relative`. A touch screen has no
+ * hover: there it is always shown, or `below` the block's corner when it would
+ * lie on the first line; the parent is then `flex flex-col` too.
+ */
+export function CopyOver({
+  value,
+  label,
+  below = false,
+}: {
+  value: string
+  label: string
+  below?: boolean
+}) {
+  const [copied, copy] = useCopy(value)
+  return (
+    <div
+      className={cn(
+        'bg-background/80 rounded-button-sm absolute top-1.5 right-1.5 flex opacity-0 transition-opacity group-hover/copy:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100',
+        below &&
+          '[@media(hover:none)]:static [@media(hover:none)]:mt-1 [@media(hover:none)]:self-end [@media(hover:none)]:bg-transparent',
+      )}
+    >
+      <Button variant="ghost" size="xs" onClick={copy} aria-label={label}>
+        <CopyLabel copied={copied} />
+      </Button>
+    </div>
   )
 }

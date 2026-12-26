@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BrainCircuit, Link2, LockKeyhole, Loader2, Trash2 } from 'lucide-react'
+import { BrainCircuit, Link2, LockKeyhole, Trash2 } from 'lucide-react'
 import { getAutumnBilling, getBilling } from '@/api/client'
+import { Loading } from '@/components/loading'
+import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState } from '@/components/empty-state'
 import {
@@ -156,8 +158,8 @@ export function ManagedProjectBYOK({
   ) {
     return (
       <Panel>
-        <PanelContent className="text-muted-foreground flex items-center gap-2 text-sm">
-          <Loader2 className="size-4 animate-spin" /> Loading BYOK status…
+        <PanelContent>
+          <Loading>Loading BYOK status…</Loading>
         </PanelContent>
       </Panel>
     )
@@ -276,11 +278,7 @@ export function ManagedProjectBYOK({
                   disabled={removeRoute.isPending}
                   onClick={() => setConfirmRemoveRoute(true)}
                 >
-                  {removeRoute.isPending ? (
-                    <Loader2 className="animate-spin" />
-                  ) : (
-                    <Trash2 />
-                  )}
+                  {removeRoute.isPending ? <Spinner /> : <Trash2 />}
                   Remove route
                 </Button>
               ) : null}
@@ -388,11 +386,7 @@ export function ManagedProjectBYOK({
                   }
                   onClick={() => configureApiRoute.mutate()}
                 >
-                  {configureApiRoute.isPending ? (
-                    <Loader2 className="animate-spin" />
-                  ) : (
-                    <Link2 />
-                  )}
+                  {configureApiRoute.isPending ? <Spinner /> : <Link2 />}
                   Connect and save route
                 </Button>
               </div>

@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate } from 'react-router-dom'
+import { Loading } from '@/components/loading'
 import { WorkSkeleton } from '@/components/work-skeleton'
 import { AccountMenu } from '@/surface/AccountMenu'
 import {
@@ -9,7 +10,6 @@ import {
   CheckSquare,
   ChevronRight,
   FolderKanban,
-  Loader2,
   Plus,
   RotateCcw,
 } from 'lucide-react'
@@ -257,11 +257,7 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
   if (followArrival) return <Navigate to="/computer/work" replace />
 
   if (projects.isLoading || archivedProjects.isLoading) {
-    return (
-      <div className="flex min-h-64 items-center justify-center">
-        <Loader2 className="text-muted-foreground size-5 animate-spin" />
-      </div>
-    )
+    return <Loading center className="min-h-64" />
   }
 
   if (projects.isError || archivedProjects.isError) {
@@ -312,11 +308,7 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
       computerEnabled &&
       (projects.isFetching || archivedProjects.isFetching)
     ) {
-      return (
-        <div className="flex min-h-64 items-center justify-center">
-          <Loader2 className="text-muted-foreground size-5 animate-spin" />
-        </div>
-      )
+      return <Loading center className="min-h-64" />
     }
     return computerEnabled ? (
       <Navigate to="/computer/work" replace />
@@ -443,7 +435,7 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
                     isSelected ? (
                       <Check className="size-4" />
                     ) : (
-                      <span className="border-muted-foreground/60 size-4 rounded-[4px] border" />
+                      <span className="border-muted-foreground/60 size-4 rounded-sm border" />
                     )
                   ) : (
                     <FolderKanban className="size-4" aria-hidden />

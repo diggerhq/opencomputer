@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ComponentProps } from 'react'
-import { Textarea } from '@/components/form'
+import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 
 type ChatTextareaProps = ComponentProps<typeof Textarea> & {
@@ -43,7 +43,10 @@ export function ChatTextarea({
           onSend?.()
         }
       }}
-      className={cn('max-h-40 overflow-y-auto', className)}
+      className={cn(
+        'field-sizing-fixed max-h-40 min-h-20 resize-none overflow-y-auto py-1.5',
+        className,
+      )}
       {...props}
     />
   )

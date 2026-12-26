@@ -26,7 +26,6 @@ import {
   ChevronRight,
   Copy,
   GitBranch,
-  Loader2,
   MessagesSquare,
   Plug,
   RotateCcw,
@@ -37,6 +36,7 @@ import {
   UsersRound,
   X,
 } from 'lucide-react'
+import { Spinner } from '@/components/ui/spinner'
 import { EmptyState } from '@/components/empty-state'
 import { GithubMark } from '@/components/github-mark'
 import { CopyRow } from '@/components/copy-row'
@@ -533,7 +533,7 @@ function RetryButton({
   return (
     <Button className={className} disabled={creating} onClick={onRetry}>
       {creating ? (
-        <Loader2 className="size-4 animate-spin" aria-hidden />
+        <Spinner />
       ) : (
         <RotateCcw className="size-4" aria-hidden />
       )}
@@ -1141,7 +1141,7 @@ function FirstTaskComposer({ example }: { example: string }) {
         <div className="flex justify-end px-2 pb-2">
           <Button disabled={!input.trim() || start.isPending} onClick={send}>
             {start.isPending ? (
-              <Loader2 className="size-4 animate-spin" aria-hidden />
+              <Spinner />
             ) : (
               <ArrowRight className="size-4" aria-hidden />
             )}
@@ -1176,7 +1176,7 @@ function PayStep() {
   if (returning) {
     return (
       <p role="status" className="inline-flex items-center gap-2">
-        <Loader2 className="size-4 animate-spin" aria-hidden />
+        <Spinner />
         Payment received. Activating Max, this takes a few seconds.
       </p>
     )
@@ -1219,7 +1219,7 @@ function PayStep() {
           onClick={() => actions.subscribe.mutate('max')}
         >
           {actions.subscribe.isPending ? (
-            <Loader2 className="size-4 animate-spin" aria-hidden />
+            <Spinner />
           ) : null}
           Subscribe to Max
           {actions.subscribe.isPending ? null : (
@@ -1629,7 +1629,7 @@ function GitHubAction({
       }}
     >
       {starting ? (
-        <Loader2 className="size-4 animate-spin" aria-hidden />
+        <Spinner />
       ) : (
         <GithubMark className="size-4" />
       )}

@@ -1,7 +1,9 @@
 import { useState, type ComponentProps } from 'react'
-import { Copy, MoreHorizontal } from 'lucide-react'
+import { ChevronDown, Copy, MoreHorizontal, RefreshCw } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ButtonGroup } from '@/components/ui/button-group'
+import { Spinner } from '@/components/ui/spinner'
 import { Pressable } from '@/components/ui/pressable'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
@@ -29,6 +31,7 @@ const VARIANTS: [NonNullable<ButtonProps['variant']>, string, string][] = [
   ['destructive', 'Delete', 'Cannot be taken back.'],
   ['link', 'Learn more', 'Goes somewhere, inside text.'],
   ['float', 'Jump to latest', 'Lies over what scrolls.'],
+  ['chip', 'Fix login #42', 'A named thing that opens.'],
 ]
 const TYPE = [
   ['text-reading', '15 / 24', 'What is read: messages, documents'],
@@ -147,12 +150,75 @@ export function Gallery() {
               </Button>
             ))}
           </Line>
+          <Line
+            label="solid red"
+            note="default with the destructive tone: the commit of a dialog."
+          >
+            <Button size="sm" tone="destructive">
+              Delete thread
+            </Button>
+          </Line>
           <Line label="shape">
             <Button size="sm" variant="outline" shape="pill">
               pill
             </Button>
             <Button size="xs" variant="float" shape="pill">
               +3 more
+            </Button>
+          </Line>
+          <Line label="flush" note="Fills a card from edge to edge.">
+            <div className="bg-card w-64 overflow-hidden rounded-lg border pt-4">
+              <Button
+                size="sm"
+                variant="ghost"
+                shape="flush"
+                className="w-full justify-start"
+              >
+                Show 4 more
+              </Button>
+            </div>
+          </Line>
+          <Line label="row" note="A size: one of a list, over its whole width.">
+            <div className="bg-popover w-64 rounded-lg border p-1">
+              <Button
+                size="row"
+                variant="ghost"
+                className="justify-start"
+                aria-current="page"
+              >
+                Home
+              </Button>
+              <Button
+                size="row"
+                variant="ghost"
+                className="flex-col items-start gap-0"
+              >
+                Send later
+                <span className="text-muted-foreground text-meta">
+                  Pick a time
+                </span>
+              </Button>
+            </div>
+          </Line>
+          <Line label="group" note="ButtonGroup: two that are one shape.">
+            <ButtonGroup>
+              <Button size="xs" variant="chip">
+                Fix login #42
+              </Button>
+              <Button size="xs" variant="secondary">
+                Merge
+              </Button>
+            </ButtonGroup>
+          </Line>
+          <Line
+            label="busy"
+            note="A Spinner takes the size of the button’s icons."
+          >
+            <Button size="sm" disabled>
+              <Spinner /> Saving
+            </Button>
+            <Button size="xs" variant="outline">
+              <Spinner icon={RefreshCw} active={false} /> Refresh
             </Button>
           </Line>
           <Line
@@ -275,6 +341,14 @@ export function Gallery() {
               <option value="a">Acme</option>
               <option value="b">Globex</option>
             </NativeSelect>
+          </Line>
+          <Line
+            label="field"
+            note="A Button beside inputs that opens a list to pick from."
+          >
+            <Button variant="field" className="w-64" aria-haspopup="listbox">
+              acme/website <ChevronDown />
+            </Button>
           </Line>
           <Line label="RadioGroup">
             <RadioGroup

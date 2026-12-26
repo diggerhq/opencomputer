@@ -5,11 +5,12 @@ import {
   ExternalLink,
   GitBranch,
   GitPullRequest,
-  Loader2,
   RefreshCw,
   Trash2,
   Unplug,
 } from 'lucide-react'
+import { Loading } from '@/components/loading'
+import { Spinner } from '@/components/ui/spinner'
 import { EmptyState } from '@/components/empty-state'
 import { GithubMark } from '@/components/github-mark'
 import {
@@ -220,9 +221,8 @@ export function ManagedProjectSettings({ projectId }: { projectId: string }) {
   if (status.isLoading) {
     return (
       <Panel>
-        <PanelContent className="text-muted-foreground flex items-center gap-2 text-sm">
-          <Loader2 className="size-4 animate-spin" /> Loading deployment
-          settings…
+        <PanelContent>
+          <Loading>Loading deployment settings…</Loading>
         </PanelContent>
       </Panel>
     )
@@ -307,11 +307,7 @@ export function ManagedProjectSettings({ projectId }: { projectId: string }) {
                   disabled={deploy.isPending}
                   onClick={() => deploy.mutate()}
                 >
-                  {deploy.isPending ? (
-                    <Loader2 className="animate-spin" />
-                  ) : (
-                    <RefreshCw />
-                  )}
+                  {deploy.isPending ? <Spinner /> : <RefreshCw />}
                   Deploy now
                 </Button>
                 <Button
@@ -332,11 +328,7 @@ export function ManagedProjectSettings({ projectId }: { projectId: string }) {
                   disabled={disconnect.isPending}
                   onClick={() => disconnect.mutate()}
                 >
-                  {disconnect.isPending ? (
-                    <Loader2 className="animate-spin" />
-                  ) : (
-                    <Unplug />
-                  )}
+                  {disconnect.isPending ? <Spinner /> : <Unplug />}
                   Turn off
                 </Button>
               </div>
@@ -369,7 +361,7 @@ export function ManagedProjectSettings({ projectId }: { projectId: string }) {
                 }}
               >
                 {addingConnection ? (
-                  <Loader2 className="size-4 animate-spin" />
+                  <Spinner />
                 ) : (
                   <GithubMark className="size-4" />
                 )}
@@ -499,11 +491,7 @@ export function ManagedProjectSettings({ projectId }: { projectId: string }) {
                     save.isPending || !selectedRepository || !branch.trim()
                   }
                 >
-                  {save.isPending ? (
-                    <Loader2 className="animate-spin" />
-                  ) : (
-                    <GitBranch />
-                  )}
+                  {save.isPending ? <Spinner /> : <GitBranch />}
                   {source ? 'Save and deploy' : 'Connect and deploy'}
                 </Button>
                 {source ? (

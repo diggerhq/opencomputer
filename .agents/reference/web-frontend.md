@@ -189,11 +189,14 @@ under "Not shown yet". It is not in the production build.
 | `ghost` | Acts that should not draw the eye |
 | `destructive` | It cannot be taken back |
 | `link` | It goes somewhere, inside text |
+| `chip` | A named thing that opens: a result, a pull request in a line |
+| `field` | Among inputs, opens a list to pick from |
 | `float` | It lies over what scrolls: Jump to latest, a count of more |
 
 Beside the variant, a button can take a `tone` (another ink for a ghost or a
 link: `muted`, `faint`, `strong`, `danger` which turns red under the pointer,
-`destructive`), a `shape` (`pill`) and `phone="act"`, which makes it the small
+`destructive`, which on `default` is solid red: the commit of a dialog), a
+`shape` (`pill`, `flush`) and `phone="act"`, which makes it the small
 button of a phone at a phone's width. Phone is a mode of the part: do not ask
 "am I on a phone?" to pick classes, only to pick a different variant.
 
@@ -203,11 +206,20 @@ phone is not a second answer.
 
 Sizes run `xs`, `sm`, `default`, `lg`, and the same with `icon-` for a button
 that is only an icon; `touch` and `icon-touch` are the ones under a thumb on a
-phone, and `meta` is the small act at the end of a line of a list.
+phone, `meta` is the small act at the end of a line of a list, and `row` is one of
+a list, across its whole width. `shape="flush"` fills a card edge to edge.
+`ButtonGroup` joins two buttons into one shape (a result and its Merge).
 
 Fields: `Input`, `Textarea` (with `bare` when what holds it draws the box),
 `NativeSelect` for the browser's own select, `RadioGroup`, `Checkbox`, `Switch`; and
 `components/form.tsx` for a labelled field and the styled `Select`.
+
+**Waiting.** `Loading` (`components/loading.tsx`) is where content is on its way:
+a spinner with or without words, `center` for a page or a pane. `Spinner`
+(`components/ui/spinner.tsx`) is the turning icon alone, in a button or a line; it
+takes the button's icon size, and `icon` with `active` turns another icon while it
+works (Refresh). `Skeleton` is for rows whose shape is known, `EmptyState` for when
+there is nothing.
 
 `Pressable` (`components/ui/pressable.tsx`) is for what is pressed and is not a
 button in look: a row, a chip, a fold's head, words in a line. It has no look of
@@ -236,10 +248,10 @@ value fails too: a text size or a radius in px or rem (`text-[13px]`,
 `index.css` (text runs `3xs`, `2xs`, `xs`, `meta`, `sm`, `reading`), or add the
 step there; so does a class that is misspelt or unknown, and two classes that
 set the same property; so does a colour of Tailwind's palette, a stock shadow or
-a layer without a name. Classes kept in an ALL_CAPS constant are read too (these
-are `eslint-plugin-better-tailwindcss`, set up in `eslint.config.js`). What broke a rule before it existed is counted per file in
-`web/eslint-suppressions.json`; that file only shrinks. After fixing some, run `npx eslint . --prune-suppressions`.
-Never add to it to get a new control past the checks.
+a
+layer without a name, or `animate-spin` outside `Spinner`. Classes kept in an ALL_CAPS constant are read too (these
+are `eslint-plugin-better-tailwindcss`, set up in `eslint.config.js`). Nothing is
+excused: there is no list of old cases to add to.
 
 The work app and the dashboard share the parts and one look for them: the
 `--button-*` variables in `:root` of `web/src/index.css`. To change how buttons

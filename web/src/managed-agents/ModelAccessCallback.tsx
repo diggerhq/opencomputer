@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { CheckCircle2, CircleAlert, Loader2 } from 'lucide-react'
+import { CheckCircle2, CircleAlert } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Spinner } from '@/components/ui/spinner'
 import { Panel, PanelContent } from '@/components/panel'
 import { Button } from '@/components/ui/button'
 import {
@@ -82,7 +83,7 @@ export default function ModelAccessCallback() {
       <Panel>
         <PanelContent className="flex flex-col items-center py-12 text-center">
           {status === 'completing' ? (
-            <Loader2 className="text-muted-foreground mb-4 size-8 animate-spin" />
+            <Spinner size={32} className="text-muted-foreground mb-4" />
           ) : (
             <CircleAlert className="text-destructive mb-4 size-8" />
           )}

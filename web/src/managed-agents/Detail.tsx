@@ -21,13 +21,14 @@ import {
   Clipboard,
   GitCommitHorizontal,
   GitPullRequest,
-  Loader2,
   Pencil,
   Plus,
   Send,
   TerminalSquare,
   Wrench,
 } from 'lucide-react'
+import { Loading } from '@/components/loading'
+import { Spinner } from '@/components/ui/spinner'
 import { ChatTextarea } from '@/components/chat-textarea'
 import { EmptyState } from '@/components/empty-state'
 import { PageHeader } from '@/components/page-header'
@@ -205,7 +206,7 @@ function MessageActivity({
     >
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs select-none [&::-webkit-details-marker]:hidden">
         {running ? (
-          <Loader2 className="size-3.5 animate-spin" aria-hidden />
+          <Spinner size={14} />
         ) : (
           <Wrench className="size-3.5" aria-hidden />
         )}
@@ -229,7 +230,7 @@ function MessageActivity({
             className="flex items-center gap-2 text-xs"
           >
             {toolStatus(tool) === 'Running' ? (
-              <Loader2 className="size-3 animate-spin" aria-hidden />
+              <Spinner size={12} />
             ) : (
               <Wrench className="size-3" aria-hidden />
             )}
@@ -479,10 +480,7 @@ function PlaygroundChat({
                       <AgentMarkdown>{text}</AgentMarkdown>
                     )
                   ) : messageRunning ? (
-                    <div className="text-muted-foreground flex items-center gap-2 text-sm">
-                      <Loader2 className="size-4 animate-spin" />
-                      Starting the agent…
-                    </div>
+                    <Loading>Starting the agent…</Loading>
                   ) : null}
                 </div>
               )
@@ -537,7 +535,7 @@ function PlaygroundChat({
               onChange={(event) => setPrompt(event.target.value)}
               onSend={send}
               placeholder="Message this agent…"
-              className="min-h-12 border-0 px-2 shadow-none focus-visible:border-transparent"
+              className="min-h-12 border-0 px-2 shadow-none focus-visible:border-transparent dark:bg-transparent"
             />
             <div className="flex items-center justify-between gap-3 px-1 pt-1">
               <p className="text-muted-foreground text-3xs">
@@ -565,11 +563,7 @@ function PlaygroundChat({
                     disabled={!prompt.trim() || admitting || halted}
                     onClick={send}
                   >
-                    {admitting ? (
-                      <Loader2 className="animate-spin" />
-                    ) : (
-                      <Send />
-                    )}
+                    {admitting ? <Spinner /> : <Send />}
                     {inputMode === 'interrupt' ? 'Interrupt' : 'Send'}
                   </Button>
                 </div>
@@ -1046,7 +1040,7 @@ export default function ManagedAgentDetail({
             </Dialog>
           ) : project && continuationPreparing ? (
             <Button variant="outline" size="sm" disabled>
-              <Loader2 className="animate-spin" /> Preparing local checkout
+              <Spinner /> Preparing local checkout
             </Button>
           ) : !project ? (
             <Button asChild variant="outline" size="sm">
@@ -1241,9 +1235,9 @@ export default function ManagedAgentDetail({
             selectedPlaygroundId !== adoptedPlaygroundId &&
             (selectedPlaygroundEvents.isLoading ||
               selectedPlaygroundSession.isLoading) ? (
-              <div className="text-muted-foreground flex min-h-0 items-center justify-center gap-2 text-sm">
-                <Loader2 className="size-4 animate-spin" /> Loading session…
-              </div>
+              <Loading center className="min-h-0">
+                Loading session…
+              </Loading>
             ) : (
               <PlaygroundChat
                 key={`${playgroundAlias}:${playgroundChatId}`}
@@ -1390,9 +1384,7 @@ export default function ManagedAgentDetail({
                 disabled={projectSessions.isFetchingNextPage}
                 onClick={() => void loadMoreProjectSessions()}
               >
-                {projectSessions.isFetchingNextPage ? (
-                  <Loader2 className="animate-spin" />
-                ) : null}
+                {projectSessions.isFetchingNextPage ? <Spinner /> : null}
                 Load more
               </Button>
             </PanelFooter>

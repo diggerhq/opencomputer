@@ -6,10 +6,10 @@ import {
   Check,
   Copy,
   ExternalLink,
-  LoaderCircle,
   MessageSquare,
   TriangleAlert,
 } from 'lucide-react'
+import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Field, Input } from '@/components/form'
 import {
@@ -667,7 +667,7 @@ export function ManagedSlackWizard({
                 </div>
               ) : (
                 <div className="flex items-start gap-3">
-                  <LoaderCircle className="mt-0.5 size-5 animate-spin" />
+                  <Spinner size={20} className="mt-0.5" />
                   <div>
                     <p className="text-sm font-medium">
                       Listening for a Slack event…

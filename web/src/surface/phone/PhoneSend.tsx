@@ -30,7 +30,8 @@ export function PhoneSend({ ready, stops, onSend, onStop, onElsewhere }: {
   const way = (label: string, hint: string, run: () => void) => (
     <Button
       variant="ghost"
-      className="h-auto w-full flex-col items-start gap-0 rounded-lg px-3 py-2 text-left font-normal whitespace-normal"
+      size="row"
+      className="flex-col items-start gap-0"
       onClick={() =>
         once(() => {
           setOpen(false)

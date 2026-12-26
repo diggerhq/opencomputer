@@ -67,7 +67,7 @@ function RuntimeActivity({ events }: { events: ManagedAgentEvent[] }) {
     <details open className="group bg-background rounded-md border">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs font-medium [&::-webkit-details-marker]:hidden">
         <Cable className="size-3.5" /> Runtime logs
-        <span className="text-muted-foreground font-mono text-[9px]">
+        <span className="text-muted-foreground text-3xs font-mono">
           {events.length}
         </span>
         <ChevronRight className="ml-auto size-3.5 transition-transform group-open:rotate-90" />
@@ -80,7 +80,7 @@ function RuntimeActivity({ events }: { events: ManagedAgentEvent[] }) {
                 <div className="flex items-center gap-2">
                   <span
                     className={cn(
-                      'font-mono text-[9px]',
+                      'text-3xs font-mono',
                       event.type === 'turn.failed' ||
                         event.type === 'session.failed' ||
                         event.data.level === 'error'
@@ -90,7 +90,7 @@ function RuntimeActivity({ events }: { events: ManagedAgentEvent[] }) {
                   >
                     {event.type}
                   </span>
-                  <span className="text-muted-foreground ml-auto text-[9px]">
+                  <span className="text-muted-foreground text-3xs ml-auto">
                     {event.timestamp
                       ? new Date(event.timestamp).toLocaleTimeString()
                       : ''}

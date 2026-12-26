@@ -121,15 +121,13 @@ function Shell({
       }
       side="right"
     >
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        className={cn(OVER, 'w-10.5 border-0')}
+      <Pressable
+        className={cn(OVER, 'flex w-10.5 items-center justify-center [&_svg]:size-4')}
         aria-label={listHidden ? 'Show list' : 'Hide list'}
         onClick={() => surface.toggleList()}
       >
         {I.side}
-      </Button>
+      </Pressable>
     </Tip>
   )
 

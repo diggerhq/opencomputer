@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Loader2 } from 'lucide-react'
+import { Spinner } from '@/components/ui/spinner'
 import { Button } from '@/components/ui/button'
 import { notifyError } from '@/lib/errors'
 import { launchAuthorizationWindow } from '@/managed-agents/authorization-window'
@@ -49,7 +49,7 @@ export function ConnectCard() {
               .finally(() => setStarting(false))
           }}
         >
-          {starting ? <Loader2 className="size-4 animate-spin" /> : null}
+          {starting ? <Spinner /> : null}
           Connect GitHub
         </Button>
         <Button

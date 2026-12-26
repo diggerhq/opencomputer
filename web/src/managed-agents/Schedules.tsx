@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CalendarClock, Loader2, Play } from 'lucide-react'
+import { CalendarClock, Play } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { Spinner } from '@/components/ui/spinner'
 import { EmptyState } from '@/components/empty-state'
 import {
   Panel,
@@ -164,7 +165,7 @@ export function ManagedAgentSchedules({
           }}
         >
           {runNow.isPending && runNow.variables === schedule.id ? (
-            <Loader2 className="animate-spin" />
+            <Spinner />
           ) : (
             <Play />
           )}
