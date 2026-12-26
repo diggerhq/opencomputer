@@ -14,6 +14,8 @@
 // not a stale chunk (a genuinely broken/unreachable build), in which case the
 // error surfaces normally for a manual retry.
 
+import { reloadFromServer } from '@/from-device/page'
+
 const RELOAD_AT_KEY = 'oc:chunk-reload-at'
 const RELOAD_WINDOW_MS = 10_000
 
@@ -42,6 +44,6 @@ export function reloadForStaleChunk(): boolean {
     // against a loop, so don't auto-reload; let the error surface instead.
     return false
   }
-  window.location.reload()
+  reloadFromServer()
   return true
 }

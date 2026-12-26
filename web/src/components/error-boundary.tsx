@@ -2,6 +2,7 @@ import { Component, type ReactNode } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/empty-state'
+import { reloadFromServer } from '@/from-device/page'
 import { isChunkLoadError, reloadForStaleChunk } from '@/lib/chunk-reload'
 
 interface Props {
@@ -68,7 +69,7 @@ export function DefaultErrorFallback({ onRetry }: { onRetry: () => void }) {
           <Button variant="outline" size="sm" onClick={onRetry}>
             Try again
           </Button>
-          <Button size="sm" onClick={() => window.location.reload()}>
+          <Button size="sm" onClick={reloadFromServer}>
             Reload
           </Button>
         </div>
