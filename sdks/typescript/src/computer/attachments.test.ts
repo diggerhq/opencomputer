@@ -26,7 +26,7 @@ function stepOf(path: string, method: string): Step {
 
 /** What the server and the store answer when the test does not say. */
 function usual(c: Call): Response {
-  const id = c.path.split("/")[4];
+  const id = c.path.split("/")[2];
   if (c.step === "create") {
     const upload = { url: `${STORE}${id}?sig=1`, method: "PUT", headers: { "content-type": JSON.parse(String(c.init.body)).mimetype }, expiresAt: new Date(Date.now() + 900_000).toISOString() };
     return json(201, { attachment: { id, state: "uploading" }, upload });

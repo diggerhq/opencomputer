@@ -105,7 +105,7 @@ describe('copyPersonFiles', () => {
     await copyPersonFiles(w, deps(cwd, api, counts));
     expect(calls.map((c) => c.method)).toEqual(['PUT', 'POST']);
     expect(calls[0]!.body).toEqual({
-      name: 'F1.png',
+      sessionId: 'cs_x', name: 'F1.png',
       mimetype: 'image/png',
       bytes: PNG.length,
       eventId: 'ev_1',
