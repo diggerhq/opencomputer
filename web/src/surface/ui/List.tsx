@@ -44,10 +44,10 @@ const markAt = (depth: number) => PAD + (depth - 1) * STEP // depth 1 is the top
 const titleAt = (depth: number) => markAt(depth) + STEP
 const chevAt = (depth: number) => markAt(depth) + DOT / 2 - CHEV / 2
 const DOT_CLASS = 'size-2'
-// A thread that holds others and has nothing to say keeps a dim dot, so what is
-// under it has something to hang from.
-const QUIET = 'bg-quiet'
-const QUIET_IN = '[&>span]:bg-quiet'
+// A thread on a line with no state to show has a hollow mark in the line's own
+// ink, barely there: a place on the line, not a status.
+const QUIET = 'shadow-[inset_0_0_0_1px_var(--guide)]'
+const QUIET_IN = '[&>span]:shadow-[inset_0_0_0_1px_var(--guide)]'
 
 // A barely visible dashed line from a thread's mark down to the last thread
 // under it, the way an editor draws indent guides: which thread a row is under,
@@ -352,7 +352,7 @@ function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
     >
       <Guides n={t.depth - 1} on={on} />
       {kids && <Stem level={t.depth} className="h-1 max-[700px]:h-3" />}
-      <Mk mark={t.mark} className={cn(DOT_CLASS, kids && !t.mark && QUIET)} />
+      <Mk mark={t.mark} className={cn(DOT_CLASS, !t.mark && QUIET)} />
       <span
         className={cn('min-w-0 flex-1 truncate', UNDER, t.unread && 'text-strong font-semibold')}
         style={over(surface.canLink ? LINK : 0)}
@@ -371,11 +371,13 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
+  const finished = t.mark === 'finished'
+  const marked = finished || guides > 0
   const s = t.session
   return (
     <button
       className={cn(ROW, 'text-muted-foreground h-7 max-[700px]:h-11')}
-      style={{ paddingLeft: t.mark === 'finished' ? markAt(depth) : titleAt(depth) }}
+      style={{ paddingLeft: marked ? markAt(depth) : titleAt(depth) }}
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}
       onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
@@ -383,7 +385,7 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
       {...dragProps(t.id)}
     >
       <Guides n={guides} on={on} />
-      {t.mark === 'finished' && <Mk mark="finished" className={DOT_CLASS} />}
+      {marked && <Mk mark={finished ? 'finished' : null} className={cn(DOT_CLASS, !finished && QUIET)} />}
       {/* A done thread's outcome is free text; it is the title's tip, so the title keeps its room. */}
       <span className="min-w-0 flex-1 truncate" title={t.done && t.outcome !== 'done' ? (t.outcome ?? undefined) : undefined}>
         {t.title}
