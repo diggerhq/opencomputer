@@ -35,13 +35,13 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
   usePaneFocus(pane, useS((s) => s.loc.pane === 'threads'))
   return (
     <div className="contents" inert={!open}>
-      <Pressable type="button" aria-label="Close" data-scrim-of="threads" className={cn(scrimMoves(open), 'z-20')} onClick={() => surface.closePane()} />
+      <Pressable type="button" aria-label="Close" data-scrim-of="threads" className={cn(scrimMoves(open), 'z-chrome')} onClick={() => surface.closePane()} />
       <div
         ref={pane}
         {...paneRole(open)}
         aria-label="Threads"
         data-pane-of="threads"
-        className={cn('bg-sidebar absolute inset-y-0 left-0 z-20 flex flex-col pt-[env(safe-area-inset-top)] outline-none select-none', PANE_WIDTH, paneMoves('threads', open))}
+        className={cn('bg-sidebar absolute inset-y-0 left-0 z-chrome flex flex-col pt-[env(safe-area-inset-top)] outline-none select-none', PANE_WIDTH, paneMoves('threads', open))}
       >
         <div className="text-muted-foreground text-meta flex h-12 flex-none items-center gap-1 pr-1 pl-3">
           {me ??

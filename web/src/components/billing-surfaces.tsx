@@ -90,7 +90,7 @@ function BillingWarningBannerImpl() {
         'flex items-center justify-center gap-2 border-b px-4 py-2.5 text-center text-sm font-medium sm:px-8',
         urgent
           ? 'border-destructive/40 bg-status-error-bg text-destructive'
-          : 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400',
+          : 'border-status-pending/40 bg-status-pending-bg text-status-pending',
       )}
     >
       <CircleAlert className="size-4 shrink-0" />

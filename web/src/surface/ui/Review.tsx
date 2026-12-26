@@ -984,7 +984,7 @@ const isHttp = (ref: string) => /^https?:\/\//.test(ref)
 const SUB =
   'text-muted-foreground min-w-0 overflow-hidden text-meta text-ellipsis select-text phone:hidden'
 const SEG =
-  'relative text-muted-foreground h-6 gap-1.5 rounded-sm px-2.5 text-meta font-normal phone:after:absolute phone:after:-inset-y-2.5 phone:after:inset-x-0 hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm'
+  'relative text-muted-foreground h-6 gap-1.5 rounded-sm px-2.5 text-meta font-normal phone:after:absolute phone:after:-inset-y-2.5 phone:after:inset-x-0 hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-control'
 // The last button keeps 8px from the edge.
 const BTN = 'text-meta last:mr-2'
 
@@ -1259,7 +1259,7 @@ export default function Review({ resultId }: { resultId: string }) {
       className={cn(
         'bg-background absolute inset-0 flex flex-col',
         // A phone's screens have their own way in (phone/nav.ts), and there the box lies under it too.
-        phone ? 'z-[15] pt-[env(safe-area-inset-top)]' : 'z-[5] animate-in fade-in-0 slide-in-from-bottom-1 duration-200',
+        phone ? 'z-15 pt-[env(safe-area-inset-top)]' : 'z-5 animate-in fade-in-0 slide-in-from-bottom-1 duration-200',
       )}
       data-pane="review"
     >

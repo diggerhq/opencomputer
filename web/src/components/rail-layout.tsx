@@ -17,7 +17,7 @@ export default function RailLayout() {
     <div className="bg-background text-foreground flex h-dvh overflow-hidden">
       <Rail />
       <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-        <div className="sticky top-0 z-20">
+        <div className="sticky top-0 z-chrome">
           <BillingWarningBanner />
         </div>
         <HaltModal />

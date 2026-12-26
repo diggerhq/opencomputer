@@ -47,7 +47,7 @@ export function PhoneRowMenu() {
         <DropdownMenuTrigger asChild>
           <span
             aria-hidden
-            className="bg-foreground/8 pointer-events-none fixed z-20 rounded-md opacity-0 transition-opacity duration-150 data-[state=open]:opacity-100"
+            className="bg-foreground/8 pointer-events-none fixed z-chrome rounded-md opacity-0 transition-opacity duration-150 data-[state=open]:opacity-100"
             style={at ? { top: at.top, left: at.left, width: at.width, height: at.height } : undefined}
           />
         </DropdownMenuTrigger>

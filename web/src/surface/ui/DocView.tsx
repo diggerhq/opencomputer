@@ -93,7 +93,7 @@ export function DocView({ thread }: { thread: ThreadView }) {
 
   return (
     <div className={cn(NOTES, editing && 'flex flex-col overflow-hidden pb-4')}>
-      <div className="bg-background sticky top-0 z-[1] flex max-w-180 items-center gap-1.5 pt-2.5 pb-2 select-none">
+      <div className="bg-background sticky top-0 z-1 flex max-w-180 items-center gap-1.5 pt-2.5 pb-2 select-none">
         <span className="text-muted-foreground flex min-w-0 flex-1 items-center gap-1.5 truncate font-mono text-xs">
           {I.doc}
           {file}

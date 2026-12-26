@@ -178,7 +178,8 @@ The parts are shadcn's, in `web/src/components/ui`, with its own names for
 variants and sizes. In development, `/gallery.html` shows them all in every
 state, for the work app and the dashboard, light and dark
 (`web/src/gallery/Gallery.tsx`). Look there before writing a class, and add a
-part there when you add one. It is not in the production build.
+part there when you add one: a part it does not show is listed at its end,
+under "Not shown yet". It is not in the production build.
 
 | Button variant | When |
 |---|---|
@@ -212,6 +213,18 @@ Fields: `Input`, `Textarea` (with `bare` when what holds it draws the box),
 button in look: a row, a chip, a fold's head, words in a line. It has no look of
 its own, never submits a form, and shows the keyboard's focus.
 
+**Colour, shadow and layer have names, and only those exist.** Tailwind's own
+palette and shadows are taken out of the theme in `web/src/index.css`, so
+`text-emerald-500` or `shadow-md` writes nothing.
+
+- Colour: the names in the gallery's Colour section. How something went is
+  `status-*`, never a green or a red picked by hand.
+- Shadow, by how far a thing stands off the page: `control`, `primary`,
+  `raised`, `float`, `overlay` (a menu), `modal` (a dialog). Each has a light
+  and a dark value, the `--elevation-*` variables: change those.
+- Layer: `z-chrome` (a bar over what scrolls), `z-sidebar`, `z-overlay` (menus
+  and dialogs). `z-1` to `z-10` are for order inside one part.
+
 **Lint holds this** (`web/eslint-design-system.js`). A bare `<button>`,
 `<input>`, `<textarea>` or `<select>` outside `components/ui` fails, and so does
 a `Button` whose `className` sets its look (colour, fill, radius, height,
@@ -222,8 +235,9 @@ value fails too: a text size or a radius in px or rem (`text-[13px]`,
 `rounded-[5px]`) or a hex colour in a class; use a step of the scale in
 `index.css` (text runs `3xs`, `2xs`, `xs`, `meta`, `sm`, `reading`), or add the
 step there; so does a class that is misspelt or unknown, and two classes that
-set the same property (these three are `eslint-plugin-better-tailwindcss`, set
-up in `eslint.config.js`). What broke a rule before it existed is counted per file in
+set the same property; so does a colour of Tailwind's palette, a stock shadow or
+a layer without a name. Classes kept in an ALL_CAPS constant are read too (these
+are `eslint-plugin-better-tailwindcss`, set up in `eslint.config.js`). What broke a rule before it existed is counted per file in
 `web/eslint-suppressions.json`; that file only shrinks. After fixing some, run `npx eslint . --prune-suppressions`.
 Never add to it to get a new control past the checks.
 
@@ -234,8 +248,8 @@ still differs under `html:has(.surface)` is the work app's own type and accent
 (Inter, the blue of `--live`), not its controls.
 
 On a pull request that touches `web/`, the Gallery job pictures the gallery
-before and after the change, and says in its summary whether any pixel moved,
-with the pictures attached. It never blocks a merge: a part that changed on
+before and after the change, with each menu and dialog opened, and says in its
+summary whether any pixel moved, with the pictures attached. It never blocks a merge: a part that changed on
 purpose is expected to differ.
 
 ## Separate mechanical change from behavioral change

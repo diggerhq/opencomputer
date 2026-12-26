@@ -1050,7 +1050,7 @@ function RepoPicker({
       </div>
 
       {open && (matches.length > 0 || canAddRaw) ? (
-        <ul className="bg-popover text-popover-foreground absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-md border p-1 shadow-md">
+        <ul className="bg-popover text-popover-foreground absolute z-chrome mt-1 max-h-56 w-full overflow-auto rounded-md border p-1 shadow-overlay">
           {matches.map((repo) => (
             <li key={repo}>
               <Pressable

@@ -33,7 +33,7 @@ const DISPOSITION_META: Record<
   'needs-review': {
     label: 'Needs review',
     icon: ShieldQuestion,
-    className: 'text-amber-600 border-amber-500/40 bg-amber-500/10',
+    className: 'text-status-pending border-status-pending/40 bg-status-pending/10',
   },
 }
 
