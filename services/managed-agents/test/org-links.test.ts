@@ -6,7 +6,7 @@ import { acceptSummary, mutate } from "../src/actors/org/feed.js";
 import { linksIn, linksOf, readLinks } from "../src/actors/org/links.js";
 import { removeSession } from "../src/actors/org/mutations/remove-session.js";
 import { readSession } from "../src/actors/org/records.js";
-import { STEPS } from "../src/actors/org/schema.js";
+import { STEPS, linkTables } from "../src/actors/org/schema.js";
 import { patchSession } from "../src/actors/org/sessions.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
@@ -175,7 +175,7 @@ describe("the links of a thread's messages", () => {
       sql.exec("UPDATE session SET page_summary = ?, page_summary_at = 5 WHERE id = ?", `About ${to(U)}`, T);
       sql.exec("DROP TABLE link");
       sql.exec("DROP TABLE linked");
-      STEPS.at(-1)!(sql);
+      linkTables(sql);
       const logs = new Logs();
       logs.say(T, { seq: 1, by: A, text: to(U) });
       logs.say(U);

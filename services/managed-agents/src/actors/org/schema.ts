@@ -134,7 +134,7 @@ export const STEPS: ((sql: Sql) => void)[] = [
 ];
 
 /** The links' tables, none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
-function linkTables(sql: Sql): void {
+export function linkTables(sql: Sql): void {
   if (columnsOf(sql, "link").size > 0) return;
   // `from_seq`: the message it is in, 0 for the summary. `grants`: the agent of `from_session` may read `to_session` for it.
   sql.exec(`CREATE TABLE link (from_session TEXT NOT NULL, from_seq INTEGER NOT NULL, to_session TEXT NOT NULL, to_seq INTEGER, passage TEXT,
