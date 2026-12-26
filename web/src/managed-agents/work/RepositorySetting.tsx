@@ -25,6 +25,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { Input } from '@/components/ui/input'
 import { notifyError, notifySuccess } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { addManagedGitHubConnection } from '../api'
@@ -484,7 +485,8 @@ function RepositoryList({
           className="text-muted-foreground size-3.5 shrink-0"
           aria-hidden
         />
-        <input
+        <Input
+          bare
           ref={searchRef}
           value={q}
           onChange={(e) => {
@@ -501,7 +503,7 @@ function RepositoryList({
           aria-activedescendant={activeId}
           autoComplete="off"
           spellCheck={false}
-          className="placeholder:text-muted-foreground h-9 min-w-0 flex-1 bg-transparent text-sm outline-none"
+          className="h-9 flex-1 text-sm"
         />
       </div>
       <div className="max-h-[260px] overflow-y-auto p-1">{body}</div>
@@ -523,7 +525,7 @@ function RepositoryList({
             type="button"
             size="xs"
             variant="ghost"
-            className="text-muted-foreground hover:text-foreground"
+            tone="muted"
             onClick={onRefresh}
             disabled={fetching}
             aria-label={grouped ? undefined : 'Refresh the list'}

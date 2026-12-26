@@ -43,8 +43,8 @@ export function Palette() {
         {on && <Open />}
         <Button
           variant="ghost"
-          size="icon-sm"
-          className="wide:hidden absolute top-[calc(env(safe-area-inset-top)+0.625rem)] right-2.5 size-11"
+          size="icon-touch"
+          className="wide:hidden absolute top-[calc(env(safe-area-inset-top)+0.625rem)] right-2.5"
           aria-label="Close"
           onClick={() => surface.setPalette(false)}
         >

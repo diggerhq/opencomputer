@@ -12,6 +12,7 @@ import {
 } from '@/components/panel'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
+import { NativeSelect } from '@/components/ui/native-select'
 import { notifyError, notifySuccess } from '@/lib/errors'
 import {
   attachManagedGitHub,
@@ -147,19 +148,18 @@ export function ManagedProjectGitHub({
               {availableConnections.length ? (
                 <div className="flex flex-wrap items-center gap-2">
                   {availableConnections.length > 1 ? (
-                    <select
+                    <NativeSelect
                       value={connectionId}
                       onChange={(event) =>
                         setSelectedConnectionId(event.target.value)
                       }
-                      className="border-input bg-background h-9 rounded-md border px-3 text-sm"
                     >
                       {availableConnections.map((connection) => (
                         <option key={connection.id} value={connection.id}>
                           {githubConnectionLabel(connection)}
                         </option>
                       ))}
-                    </select>
+                    </NativeSelect>
                   ) : (
                     <span className="text-sm font-medium">
                       {githubConnectionLabel(availableConnections[0])}

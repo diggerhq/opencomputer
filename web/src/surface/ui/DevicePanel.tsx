@@ -196,7 +196,7 @@ export function DeviceLabel() {
       Device
       <Badge
         variant="outline"
-        className="text-muted-foreground h-4 px-1.5 text-[10px] font-normal"
+        className="text-muted-foreground text-3xs h-4 px-1.5 font-normal"
       >
         Beta
       </Badge>

@@ -188,31 +188,52 @@ part there when you add one. It is not in the production build.
 | `ghost` | Acts that should not draw the eye |
 | `destructive` | It cannot be taken back |
 | `link` | It goes somewhere, inside text |
+| `float` | It lies over what scrolls: Jump to latest, a count of more |
+
+Beside the variant, a button can take a `tone` (another ink for a ghost or a
+link: `muted`, `faint`, `strong`, `danger` which turns red under the pointer,
+`destructive`), a `shape` (`pill`) and `phone="act"`, which makes it the small
+button of a phone at a phone's width. Phone is a mode of the part: do not ask
+"am I on a phone?" to pick classes, only to pick a different variant.
 
 `size="choice"` is for an answer that may be a sentence, and wraps.
 Pass its act through `usePress()` (`surface/ui/press.ts`), so a thumb's bounce on a
 phone is not a second answer.
 
 Sizes run `xs`, `sm`, `default`, `lg`, and the same with `icon-` for a button
-that is only an icon; `icon-touch` is the one under a thumb on a phone.
+that is only an icon; `touch` and `icon-touch` are the ones under a thumb on a
+phone, and `meta` is the small act at the end of a line of a list.
+
+Fields: `Input`, `Textarea` (with `bare` when what holds it draws the box),
+`NativeSelect` for the browser's own select, `Radio`, `Checkbox`, `Switch`; and
+`components/form.tsx` for a labelled field and the styled `Select`.
 
 `Pressable` (`components/ui/pressable.tsx`) is for what is pressed and is not a
 button in look: a row, a chip, a fold's head, words in a line. It has no look of
 its own, never submits a form, and shows the keyboard's focus.
 
-**Lint holds this.** A bare `<button>`, `<input>`, `<textarea>` or `<select>`
-outside `components/ui` fails, and so does a `Button` whose `className` sets its
-look (colour, fill, radius, height, padding, weight, shadow, edge): pick a
-variant and a size, or add the missing one to `button.tsx` and the gallery.
-Classes where a button is used are for where it sits. What broke the rule
-before it existed is counted per file in `web/eslint-suppressions.json`; that
-file only shrinks. After fixing some, run `npx eslint . --prune-suppressions`.
+**Lint holds this** (`web/eslint-design-system.js`). A bare `<button>`,
+`<input>`, `<textarea>` or `<select>` outside `components/ui` fails, and so does
+a `Button` whose `className` sets its look (colour, fill, radius, height,
+padding, weight, shadow, edge), whether written there or kept in a constant in
+the file: pick a variant and a size, or add the missing one to `button.tsx` and
+the gallery. Classes where a button is used are for where it sits. A one-off
+value fails too: a text size or a radius in px or rem (`text-[13px]`,
+`rounded-[5px]`) or a hex colour in a class; use a step of the scale in
+`index.css` (text runs `3xs`, `2xs`, `xs`, `meta`, `sm`, `reading`), or add the
+step there. What broke a rule before it existed is counted per file in
+`web/eslint-suppressions.json`; that file only shrinks. After fixing some, run `npx eslint . --prune-suppressions`.
 Never add to it to get a new control past the checks.
 
 The work app and the dashboard share the parts and differ in values only: the
 `--button-*` variables in `web/src/index.css`, set in `:root` for the dashboard
 and under `html:has(.surface)` for the work app. To change how buttons look in
 one of them, change the values there, not the classes where a button is used.
+
+On a pull request that touches `web/`, the Gallery job pictures the gallery
+before and after the change, and says in its summary whether any pixel moved,
+with the pictures attached. It never blocks a merge: a part that changed on
+purpose is expected to differ.
 
 ## Separate mechanical change from behavioral change
 

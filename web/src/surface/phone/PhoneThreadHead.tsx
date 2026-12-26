@@ -6,7 +6,7 @@ import type { ThreadView } from '../store/views'
 import { I } from '../ui/icons'
 import { MenuButton, type MenuItem } from '../ui/MenuButton'
 import { goBack } from './nav'
-import { ACT, once } from '../ui/press'
+import { once } from '../ui/press'
 
 // A thread's head on a phone (work 195), the wide layout's bar: back, its name, which opens what is
 // in it, and what is done with the thread itself, which the wide layout has under the box. Stop is in
@@ -40,7 +40,7 @@ export function PhoneThreadHead({ thread, working, side, onSide, menu, onDone }:
       </div>
       <div role="group" aria-label="This thread" className="flex flex-none items-center" data-thread-line>
         {thread.done ? (
-          <Button variant="ghost" className={ACT} onClick={() => once(() => surface.reopen(thread.id))}>
+          <Button variant="ghost" phone="act" onClick={() => once(() => surface.reopen(thread.id))}>
             {I.reopen}Bring back
           </Button>
         ) : (

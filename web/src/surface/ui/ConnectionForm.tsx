@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import type { Ask } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Radio } from '@/components/ui/radio'
 import { useSurface } from '../hooks'
 import { ACTS } from './pane-classes'
 
@@ -95,8 +96,7 @@ export function ConnectionForm({ ask }: { ask: Ask }) {
           <legend className="sr-only">Connection</legend>
           {connections.map((c) => (
             <label key={c.id} className="flex items-center gap-2 text-sm">
-              <input
-                type="radio"
+              <Radio
                 name={`${id}-connection`}
                 value={c.id}
                 checked={chosen === c.id}
@@ -118,8 +118,7 @@ export function ConnectionForm({ ask }: { ask: Ask }) {
             ] as const
           ).map(([value, text]) => (
             <label key={value} className="flex items-center gap-2 text-sm">
-              <input
-                type="radio"
+              <Radio
                 name={`${id}-scope`}
                 value={value}
                 checked={scope === value}

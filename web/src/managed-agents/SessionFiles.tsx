@@ -237,7 +237,7 @@ export function WorkspaceFilesInspector({
             />
           </Button>
         </div>
-        <p className="text-muted-foreground border-t px-3 py-1.5 text-[10px]">
+        <p className="text-muted-foreground text-3xs border-t px-3 py-1.5">
           Newly written files appear gradually and may take a few moments to
           finish syncing.
         </p>
@@ -263,12 +263,12 @@ export function WorkspaceFilesInspector({
                     className="flex items-center gap-2 px-3 py-1.5"
                   >
                     <span
-                      className="min-w-0 flex-1 truncate font-mono text-[10px]"
+                      className="text-3xs min-w-0 flex-1 truncate font-mono"
                       title={file.path}
                     >
                       {file.path}
                     </span>
-                    <span className="text-muted-foreground text-[10px] tabular-nums">
+                    <span className="text-muted-foreground text-3xs tabular-nums">
                       {formatBytes(file.size)}
                     </span>
                     <Button asChild variant="ghost" size="sm">

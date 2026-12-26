@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { derive, type NeedRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
+import { Textarea } from '@/components/ui/textarea'
 import { Select } from '@/components/form'
 import { cn } from '@/lib/utils'
 import { computerQueryKey, getComputer } from '@/managed-agents/computer-api'
@@ -401,7 +402,8 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
             </ul>
           )}
           <div className="flex items-end gap-2">
-            <textarea
+            <Textarea
+              bare
               aria-label="Answer"
               rows={1}
               value={reply}
@@ -413,7 +415,7 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
                   send()
                 }
               }}
-              className="bg-background focus-visible:focus-ring min-h-8 flex-1 resize-none rounded-md border px-2.5 py-1.5 text-sm outline-none"
+              className="bg-background focus-visible:focus-ring min-h-8 flex-1 rounded-md border px-2.5 py-1.5 text-sm"
             />
             <Button size="sm" disabled={!reply.trim()} onClick={send}>
               Answer

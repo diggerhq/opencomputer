@@ -25,7 +25,6 @@ import {
 import { useS, useSurface, useThread } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { goBack } from '../phone/nav'
-import { ACT, LEAD } from './press'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
 import { Kbd } from '@/components/ui/kbd'
@@ -996,8 +995,8 @@ function Out({ label, icon = I.out, onClick, ...a }: { label: string; icon?: Rea
   return (
     <Button
       variant={phone ? 'ghost' : 'outline'}
-      size="sm"
-      className={phone ? 'text-muted-foreground size-11 [&_svg]:size-4' : cn(BTN, 'ml-3')}
+      size={phone ? 'icon-touch' : 'sm'}
+      className={phone ? '[&_svg]:size-4' : cn(BTN, 'ml-3')}
       aria-label={phone ? label : undefined}
       onClick={onClick}
       asChild={!!a.href}
@@ -1062,9 +1061,10 @@ function Changes({ result }: { result: ResultRow }) {
         {/* Merging is its own act, not Done: offered first, as in the thread pane. */}
         <MergeButton
           result={result}
-          variant={phone ? 'ghost' : 'secondary'}
+          variant="secondary"
           size="sm"
-          className={phone ? cn(ACT, LEAD, 'mr-1') : cn(BTN, 'ml-2')}
+          phone="act"
+          className={phone ? 'mr-1' : cn(BTN, 'ml-2')}
         />
         {!phone && thread && !thread.done && (
           <Button

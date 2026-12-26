@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
-import { ACT, LEAD, REST, usePress } from './press'
+import { usePress } from './press'
 import { heldKey, useAnswer, useHeld } from '../held'
 import { ACTS, BLOCK } from './pane-classes'
 import { Rich } from './Rich'
@@ -262,16 +262,8 @@ function Questions({ ask }: { ask: Ask }) {
                     <Button
                       key={o.label}
                       size="sm"
-                      variant={
-                        phone
-                          ? on
-                            ? 'default'
-                            : 'ghost'
-                          : on
-                            ? 'secondary'
-                            : 'outline'
-                      }
-                      className={phone ? cn(ACT, on ? 'rounded-2xl' : REST) : undefined}
+                      variant={on ? (phone ? 'default' : 'secondary') : 'outline'}
+                      phone="act"
                       title={o.description}
                       onClick={() => pick(q, o.label)}
                     >
@@ -304,8 +296,8 @@ function Questions({ ask }: { ask: Ask }) {
           {(!direct || anyTyped) && (
             <Button
               size="sm"
-              variant={phone ? 'ghost' : 'default'}
-              className={phone ? cn(ACT, LEAD) : undefined}
+              variant={phone ? 'secondary' : 'default'}
+              phone="act"
               disabled={!qs.every(said)}
               onClick={() => send(picked)}
             >
@@ -315,7 +307,7 @@ function Questions({ ask }: { ask: Ask }) {
           <Button
             size="sm"
             variant="ghost"
-            className={cn('text-muted-foreground', phone && ACT)}
+            phone="act"
             onClick={() => surface.dismissAsk(ask.sessionId, ask.id)}
           >
             Skip

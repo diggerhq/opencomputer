@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { derive, type ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
+import { Input } from '@/components/ui/input'
 import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
 import { useConversation, useS, useSurface, useThread } from '../hooks'
@@ -70,11 +71,12 @@ function Name({
       </h1>
     )
   return (
-    <input
+    <Input
+      bare
       ref={(el) => el?.focus()}
       aria-label="Name"
       // The name's own type, so editing it does not move anything.
-      className="text-reading min-w-20 flex-[0_1_320px] bg-transparent p-0 font-semibold outline-none"
+      className="text-reading min-w-20 flex-[0_1_320px] p-0 font-semibold"
       defaultValue={thread.title}
       onFocus={(e) => e.currentTarget.select()}
       onBlur={() => setEditing(false)}
@@ -168,7 +170,6 @@ export function Results({
           <Button
             variant="ghost"
             size="xs"
-            className="font-normal"
             onClick={() => setAll(false)}
           >
             Less
@@ -177,10 +178,10 @@ export function Results({
       </div>
       {!all && hidden > 0 && (
         <Button
-          variant="outline"
+          variant="float"
           size="xs"
           data-more
-          className="bg-popover hover:bg-panel-2 active:bg-panel-2 absolute right-4 bottom-2 shadow-sm"
+          className="absolute right-4 bottom-2"
           onClick={() => setAll(true)}
         >
           +{hidden} more

@@ -11,6 +11,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { NativeSelect } from '@/components/ui/native-select'
 import { notifyError, notifySuccess } from '@/lib/errors'
 import {
   deleteAgentRuntimeVariable,
@@ -122,11 +123,12 @@ export function ManagedProjectSecrets({
             </div>
             <div className="space-y-2">
               <Label htmlFor="secret-scope">Scope</Label>
-              <select
+              <NativeSelect
                 id="secret-scope"
                 value={agentId}
                 onChange={(event) => setAgentId(event.target.value)}
-                className="border-input bg-background h-8 w-full rounded-md border px-2.5 text-sm outline-none"
+                size="sm"
+                className="w-full"
               >
                 <option value="">Entire project</option>
                 {agents.map((agent) => (
@@ -134,7 +136,7 @@ export function ManagedProjectSecrets({
                     Agent: {agent.name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </div>
             <div className="space-y-2">
               <Label htmlFor="secret-value">Value</Label>
@@ -370,11 +372,12 @@ function AgentRuntimeVariables({
             </div>
             <div className="space-y-2">
               <Label htmlFor="runtime-variable-scope">Scope</Label>
-              <select
+              <NativeSelect
                 id="runtime-variable-scope"
                 value={agentId}
                 onChange={(event) => setAgentId(event.target.value)}
-                className="border-input bg-background h-8 w-full rounded-md border px-2.5 text-sm outline-none"
+                size="sm"
+                className="w-full"
               >
                 <option value="">Entire project</option>
                 {agents.map((agent) => (
@@ -382,7 +385,7 @@ function AgentRuntimeVariables({
                     Agent: {agent.name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </div>
             <div className="space-y-2 lg:col-span-2">
               <Label htmlFor="runtime-variable-value">Value</Label>

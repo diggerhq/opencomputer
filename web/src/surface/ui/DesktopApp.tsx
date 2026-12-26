@@ -117,7 +117,8 @@ export function DesktopApp() {
         <Button
           variant="link"
           size="sm"
-          className="text-muted-foreground mt-1 h-auto px-0"
+          tone="muted"
+          className="mt-1"
           onClick={() => {
             localStorage.setItem(KEY, 'hidden')
             setHidden(true)

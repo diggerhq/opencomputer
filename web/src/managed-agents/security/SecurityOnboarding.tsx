@@ -1253,7 +1253,7 @@ function CvePicker({
                 <span className="flex items-center gap-2">
                   <span className="font-mono text-xs">{cve.id}</span>
                   {cve.kev ? (
-                    <span className="text-destructive text-[10px] font-semibold uppercase">
+                    <span className="text-destructive text-3xs font-semibold uppercase">
                       KEV
                     </span>
                   ) : null}

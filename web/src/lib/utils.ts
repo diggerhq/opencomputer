@@ -7,7 +7,7 @@ import { extendTailwindMerge } from 'tailwind-merge'
 const twMerge = extendTailwindMerge({
   extend: {
     theme: {
-      text: ['meta', 'reading', 'mono'],
+      text: ['meta', 'reading', 'mono', '2xs', '3xs'],
       radius: ['button', 'button-sm'],
     },
   },

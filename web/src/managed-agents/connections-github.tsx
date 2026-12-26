@@ -80,7 +80,7 @@ export function GitHubConnection() {
             <Button
               variant="ghost"
               size="sm"
-              className="text-muted-foreground"
+              tone="muted"
               title="Pick up installations made on GitHub"
               disabled={Boolean(starting)}
               onClick={() => start('existing')}
@@ -136,12 +136,7 @@ export function GitHubConnection() {
                       }
                     />
                   )}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-muted-foreground"
-                    asChild
-                  >
+                  <Button variant="ghost" size="sm" tone="muted" asChild>
                     <a
                       href={githubInstallationSettingsUrl(installation)}
                       target="_blank"
