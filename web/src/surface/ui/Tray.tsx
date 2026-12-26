@@ -183,7 +183,7 @@ function BlockView({ block }: { block: Block }) {
 
 // ---- the next step ----
 
-const KEY = 'pointer-coarse:hidden'
+const KEY = 'phone:hidden pointer-coarse:hidden'
 
 function MergeAct({ pull }: { pull: ResultRow }) {
   const merge = useMerge()

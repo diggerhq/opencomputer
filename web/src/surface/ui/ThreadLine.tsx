@@ -60,7 +60,7 @@ export function ThreadLine({
         <>
           <Button key="done" variant="ghost" className={cn(ACT, proposed && 'text-foreground font-medium')} onClick={onDone}>
             {I.check}Done
-            <Kbd className="pointer-coarse:hidden @max-[25rem]:hidden">⌘E</Kbd>
+            <Kbd className="phone:hidden pointer-coarse:hidden @max-[25rem]:hidden">⌘E</Kbd>
           </Button>
           {proposed && (
             <span className="text-faint min-w-0 truncate">
