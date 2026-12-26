@@ -23,6 +23,8 @@ export interface SessionInfo {
   /** A person set the title (the API's sessions.update): the computer's naming (work 093) leaves it alone. */
   renamed?: boolean;
   mode: PermissionMode;
+  /** While `mode` is `plan`: the mode it was before, which approving the plan goes back to. Not kept across a restart: then the plan's approval asks. */
+  modeBeforePlan?: PermissionMode;
   model?: string;
   effort?: EffortLevel; // `!effort` (model-switch.ts); DEFAULT_EFFORT without
   speed?: Speed; // `!speed` (model-switch.ts); fast without
