@@ -133,7 +133,7 @@ it happens and can steer at any moment.
 | todo list | the `TodoWrite` step shows `☑ ◐ ☐` items |
 | permission dialog | buttons: Allow / Allow for session / Deny. The prompt message is deleted after the click, like a dialog closing, and the step shows `allowed by <name>`. Replying in the thread instead declines and passes your text to the agent as instructions |
 | `AskUserQuestion` | one button per option. A typed reply counts as the "Other" answer when one question is left; otherwise it closes the prompt and goes to the agent as your words |
-| plan mode → `ExitPlanMode` | the plan stays posted, with Approve (auto-accept edits) / Approve (keep asking) / Keep planning |
+| plan mode → `ExitPlanMode` | the plan stays posted, with Approve (back to bypass) or, in a thread that asks, Approve (auto-accept edits) / Approve (ask before edits); and Keep planning. Only `!mode plan` starts it, never the agent |
 | typing while it works | the message is queued into the running turn and picked up at the next tool boundary. Your message gets 👀 and the output continues in a new message below it, so the thread reads in order |
 | Esc | Slack's native stop button (`agent_session_stopped`) or `!stop` |
 | Esc + type | `!! <text>` interrupts within about 1 s and starts a new turn with your text |

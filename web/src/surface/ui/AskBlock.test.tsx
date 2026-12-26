@@ -116,7 +116,11 @@ describe('approval', () => {
   it('shows a plan and approves it accepting edits', () => {
     draw(
       ask({
-        approval: { toolName: 'ExitPlanMode', input: { plan: 'Step one' } },
+        approval: {
+          toolName: 'ExitPlanMode',
+          input: { plan: 'Step one' },
+          alwaysAllows: 'acceptEdits',
+        },
       }),
       'step',
     )
@@ -125,6 +129,24 @@ describe('approval', () => {
     act(() => button('Approve, accept edits').click())
     expect(surface.answer).toHaveBeenCalledWith('cs_1', 'ask_1', {
       decision: 'always',
+    })
+  })
+
+  it('approves a plan one way when the thread does not ask', () => {
+    draw(
+      ask({
+        approval: {
+          toolName: 'ExitPlanMode',
+          input: { plan: 'p' },
+          alwaysAllows: null,
+        },
+      }),
+      'step',
+    )
+    expect(el.textContent).not.toContain('edits')
+    act(() => button('Approve').click())
+    expect(surface.answer).toHaveBeenCalledWith('cs_1', 'ask_1', {
+      decision: 'allow',
     })
   })
 
