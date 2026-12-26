@@ -1,5 +1,6 @@
 import { Check, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { useSurface } from '../hooks'
 import type { ThreadView } from '../store/views'
 import { I } from '../ui/icons'
@@ -24,15 +25,15 @@ export function PhoneThreadHead({ thread, working, side, onSide, menu, onDone }:
   const name = <h1 className="text-strong text-reading truncate font-medium">{thread.title}</h1>
   return (
     <header className="flex h-12 flex-none items-center px-1 select-none">
-      <Button variant="ghost" className="text-muted-foreground size-11" aria-label="Back" onClick={() => goBack(surface)}>
+      <Button variant="ghost" size="icon-touch" aria-label="Back" onClick={() => goBack(surface)}>
         <ChevronLeft className="size-5" />
       </Button>
       <div className="flex min-w-0 flex-1">
         {side ? (
-          <button type="button" className="focus-visible:focus-ring flex h-11 max-w-full min-w-0 items-center gap-1 rounded-md pr-2 text-left outline-none active:opacity-60" aria-label={`${thread.title}: what is in it`} onClick={onSide}>
+          <Pressable type="button" className="focus-visible:focus-ring flex h-11 max-w-full min-w-0 items-center gap-1 rounded-md pr-2 text-left outline-none active:opacity-60" aria-label={`${thread.title}: what is in it`} onClick={onSide}>
             {name}
             <ChevronRight className="text-faint size-3.5 flex-none" />
-          </button>
+          </Pressable>
         ) : (
           name
         )}
@@ -46,7 +47,7 @@ export function PhoneThreadHead({ thread, working, side, onSide, menu, onDone }:
           // While it works, Done would stop it too: it is in the menu. Where the thread looks finished it
           // is by the box as well (Tray).
           !working && (
-            <Button variant="ghost" className="text-muted-foreground size-11" aria-label="Done" onClick={() => once(onDone)}>
+            <Button variant="ghost" size="icon-touch" aria-label="Done" onClick={() => once(onDone)}>
               <Check className="size-[1.125rem]" />
             </Button>
           )

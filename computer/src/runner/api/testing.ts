@@ -1,6 +1,5 @@
 // Test helpers for the runner's API (work 084): a Session over a scripted
-// harness and a Slack client that logs every call, as the Slack golden and the
-// API tests drive it. Imported by *.test.ts only, after their mocks
+// harness and a Slack client that logs every call. Imported by *.test.ts only, after their mocks
 // (vi.resetModules gives each scenario fresh module state).
 
 import { mkdirSync } from 'node:fs';
@@ -182,4 +181,3 @@ export const tool = (id: string, name: string, input: unknown, parent?: string):
 export const result = (id: string, output: string, ok = true): HarnessEvent => ({ t: 'tool_result', id, ok, output });
 export const done = (cost = 0.0123): HarnessEvent => ({ t: 'turn_ended', reason: 'done', usage: { input: 1200, output: 80 }, costTotalUsd: cost });
 
-export type FakeSession = ReturnType<typeof fakeSession>;

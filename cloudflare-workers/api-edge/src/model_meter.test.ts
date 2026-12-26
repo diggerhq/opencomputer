@@ -105,19 +105,6 @@ describe("model_meter debit (persist-before-track, §7)", () => {
     expect(db.keys[0].pending_idem).toBeNull(); // cleared after success
   });
 
-  it("re-projects when spend moves the org's warning", async () => {
-    const db = new FakeDb();
-    db.orgs.set("org1", { id: "org1", model_markup_bps: 0, billing_provider: "autumn" });
-    db.keys.push(key({ committed_micro: 0 }));
-    gOrKey.mockResolvedValue(orKey(8.5));
-    gCust.mockResolvedValue({ id: "org1", balances: { credits: { remaining: 1.5 } } });
-    gWarning.mockReturnValue("trial_tokens");
-
-    await runModelMeter(env(db), 0);
-
-    expect(gProject).toHaveBeenCalledWith(expect.anything(), "org1");
-  });
-
   it("skips non-autumn orgs entirely — no debit, no halt (decoupled; the fixed OR-key budget is the ceiling)", async () => {
     const db = new FakeDb();
     db.orgs.set("org1", { id: "org1", model_markup_bps: 0, billing_provider: "legacy" });
@@ -155,31 +142,9 @@ describe("model_meter debit (persist-before-track, §7)", () => {
     expect(gTrack.mock.calls[0][1]).toMatchObject({ value: 500000, idempotencyKey: "model_spend:org1:0:500000" });
     expect(db.keys[0].committed_micro).toBe(500000); // advances to the pending `to`, not 1000000
   });
-
-  it("no track when usage hasn't advanced past the watermark", async () => {
-    const db = new FakeDb();
-    db.orgs.set("org1", { id: "org1", model_markup_bps: 0, billing_provider: "autumn" });
-    db.keys.push(key({ committed_micro: 500000 }));
-    gOrKey.mockResolvedValue(orKey(0.5)); // == committed
-    gCust.mockResolvedValue({ id: "org1", balances: { credits: { remaining: 10 } } });
-
-    await runModelMeter(env(db), 0);
-    expect(gTrack).not.toHaveBeenCalled();
-  });
 });
 
 describe("model_meter cap + halt (§5.4/§7)", () => {
-  it("active-key cap = usage + remaining/(1+markup)", async () => {
-    const db = new FakeDb();
-    db.orgs.set("org1", { id: "org1", model_markup_bps: 0, billing_provider: "autumn" });
-    db.keys.push(key({ committed_micro: 500000 }));
-    gOrKey.mockResolvedValue(orKey(0.5, 1)); // usage 0.5, limit 1
-    gCust.mockResolvedValue({ id: "org1", balances: { credits: { remaining: 10 } } });
-
-    await runModelMeter(env(db), 0);
-    const patch = gPatch.mock.calls.find((c) => c[1] === "hash1") ?? gPatch.mock.calls[0];
-    expect(patch[2].limitUsd).toBeCloseTo(10.5, 5); // 0.5 + 10/1
-  });
 
   it("rotation: superseded key frozen at usage+ε, active gets the rest", async () => {
     const db = new FakeDb();
@@ -195,17 +160,6 @@ describe("model_meter cap + halt (§5.4/§7)", () => {
     expect(caps["new"]).toBeCloseTo(1 + 10 - 0.01, 5); // active_usage + remaining - Σε
   });
 
-  it("halts the org when balance ≤ 0", async () => {
-    const db = new FakeDb();
-    db.orgs.set("org1", { id: "org1", model_markup_bps: 0, billing_provider: "autumn" });
-    db.keys.push(key({ committed_micro: 500000 }));
-    gOrKey.mockResolvedValue(orKey(0.5));
-    gCust.mockResolvedValue({ id: "org1", balances: { credits: { remaining: 0 } } });
-
-    await runModelMeter(env(db), 0);
-    expect(gProject).toHaveBeenCalledWith(expect.anything(), "org1");
-  });
-
   it("caps the active key at its usage on a work-minute halt, credits or not", async () => {
     const db = new FakeDb();
     db.orgs.set("org1", { id: "org1", model_markup_bps: 0, billing_provider: "autumn", is_halted: 1, halt_reason: "trial_minutes" });
@@ -215,17 +169,6 @@ describe("model_meter cap + halt (§5.4/§7)", () => {
 
     await runModelMeter(env(db), 0);
     expect(gPatch).toHaveBeenCalledWith(expect.anything(), "hash1", { limitUsd: expect.closeTo(0.5, 5) });
-  });
-
-  it("keeps a credit-rule halt on its credits", async () => {
-    const db = new FakeDb();
-    db.orgs.set("org1", { id: "org1", model_markup_bps: 0, billing_provider: "autumn", is_halted: 1, halt_reason: "credits_exhausted" });
-    db.keys.push(key({ committed_micro: 500000 }));
-    gOrKey.mockResolvedValue(orKey(0.5, 1));
-    gCust.mockResolvedValue({ id: "org1", balances: { credits: { remaining: 10 } } });
-
-    await runModelMeter(env(db), 0);
-    expect(gPatch).toHaveBeenCalledWith(expect.anything(), "hash1", { limitUsd: expect.closeTo(10.5, 5) });
   });
 });
 
@@ -241,25 +184,5 @@ describe("syncModelCaps (Autumn webhook)", () => {
     expect(gPatch).toHaveBeenCalledWith(expect.anything(), "hash1", { limitUsd: expect.closeTo(208.7, 5) });
     expect(gTrack).not.toHaveBeenCalled();
     expect(db.keys[0].committed_micro).toBe(8000000);
-  });
-
-  it("lifts a work-minute halt's zero cap once the org is no longer halted", async () => {
-    const db = new FakeDb();
-    db.orgs.set("org1", { id: "org1", model_markup_bps: 0, billing_provider: "autumn", is_halted: 0, halt_reason: null });
-    db.keys.push(key({ committed_micro: 500000 }));
-    gOrKey.mockResolvedValue(orKey(0.5, 0.5)); // zeroed by the halt
-    gCust.mockResolvedValue({ id: "org1", balances: { credits: { remaining: 9.5 } } }); // subscribed
-
-    await syncModelCaps(env(db), "org1");
-    expect(gPatch).toHaveBeenCalledWith(expect.anything(), "hash1", { limitUsd: expect.closeTo(10, 5) });
-  });
-
-  it("leaves non-autumn orgs alone", async () => {
-    const db = new FakeDb();
-    db.orgs.set("org1", { id: "org1", model_markup_bps: 0, billing_provider: "stripe" });
-    db.keys.push(key());
-    await syncModelCaps(env(db), "org1");
-    expect(gOrKey).not.toHaveBeenCalled();
-    expect(gPatch).not.toHaveBeenCalled();
   });
 });

@@ -172,6 +172,48 @@ as one-offs.
 8. **Figures read as figures.** Numbers are tabular and right-aligned in
    columns.
 
+### Parts, and the page that shows them
+
+The parts are shadcn's, in `web/src/components/ui`, with its own names for
+variants and sizes. In development, `/gallery.html` shows them all in every
+state, for the work app and the dashboard, light and dark
+(`web/src/gallery/Gallery.tsx`). Look there before writing a class, and add a
+part there when you add one. It is not in the production build.
+
+| Button variant | When |
+|---|---|
+| `default` | It commits: a form, a dialog, Send |
+| `secondary` | The one most likely wanted, at most one in a row |
+| `outline` | The others beside it |
+| `ghost` | Acts that should not draw the eye |
+| `destructive` | It cannot be taken back |
+| `link` | It goes somewhere, inside text |
+
+`size="choice"` is for an answer that may be a sentence, and wraps.
+Pass its act through `usePress()` (`surface/ui/press.ts`), so a thumb's bounce on a
+phone is not a second answer.
+
+Sizes run `xs`, `sm`, `default`, `lg`, and the same with `icon-` for a button
+that is only an icon; `icon-touch` is the one under a thumb on a phone.
+
+`Pressable` (`components/ui/pressable.tsx`) is for what is pressed and is not a
+button in look: a row, a chip, a fold's head, words in a line. It has no look of
+its own, never submits a form, and shows the keyboard's focus.
+
+**Lint holds this.** A bare `<button>`, `<input>`, `<textarea>` or `<select>`
+outside `components/ui` fails, and so does a `Button` whose `className` sets its
+look (colour, fill, radius, height, padding, weight, shadow, edge): pick a
+variant and a size, or add the missing one to `button.tsx` and the gallery.
+Classes where a button is used are for where it sits. What broke the rule
+before it existed is counted per file in `web/eslint-suppressions.json`; that
+file only shrinks. After fixing some, run `npx eslint . --prune-suppressions`.
+Never add to it to get a new control past the checks.
+
+The work app and the dashboard share the parts and differ in values only: the
+`--button-*` variables in `web/src/index.css`, set in `:root` for the dashboard
+and under `html:has(.surface)` for the work app. To change how buttons look in
+one of them, change the values there, not the classes where a button is used.
+
 ## Separate mechanical change from behavioral change
 
 A reskin is not a refactor and a refactor is not a feature. Bundling them hides

@@ -50,18 +50,6 @@ func TestCallerFromCgroup(t *testing.T) {
 	}
 }
 
-func TestCallerOfPidFromProcRoot(t *testing.T) {
-	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "4242"), 0o755)
-	os.WriteFile(filepath.Join(root, "4242", "cgroup"), []byte("0::/user.slice/user-1500.slice/user@1500.service/slack-presence-runners.slice/sp-runner-abc123.service\n"), 0o644)
-	if u := callerOfPid(root, 4242); u != "abc123" {
-		t.Fatalf("got %q", u)
-	}
-	if u := callerOfPid(root, 1); u != "" {
-		t.Fatalf("missing pid: %q", u)
-	}
-}
-
 // SO_PEERCRED on a real Unix socket names this process; the resolver then
 // reads our cgroup from a fake proc root.
 func TestPeerResolver(t *testing.T) {

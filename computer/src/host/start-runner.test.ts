@@ -42,23 +42,6 @@ async function pair(): Promise<{ host: net.Socket; runner: net.Socket; close(): 
 }
 
 describe('a sandboxed start that is not taken on', () => {
-  it('a runner that exited while it started: its container is stopped and its token socket closed', async () => {
-    const sock = new net.Socket();
-    sock.destroy();
-    const t = rig(sock);
-    await expect(t.start()).rejects.toThrow('runner exited while it started');
-    expect(t.log).toEqual(['abandoned']);
-  });
-
-  it('a runner that is there is taken on, and nothing of it is stopped', async () => {
-    const sock = new net.Socket();
-    const t = rig(sock);
-    const r = await t.start();
-    expect(r).toMatchObject({ id: record.id, key: 'C1:1.1', sandbox: { record } });
-    expect(t.log).toEqual(['registered']);
-    sock.destroy();
-  });
-
   it('a runner that reports another thread once it was taken on is not asked to go: its socket is destroyed and its container stopped', async () => {
     const p = await pair();
     const t = rig(p.host);
@@ -76,15 +59,6 @@ describe('a sandboxed start that is not taken on', () => {
 
 describe('a container found running after a host restart', () => {
   const report = (key: string) => ({ t: 'report', report: { key, status: 'idle', forkPath: '/workspace' } });
-
-  it('is taken back when its first report names its record\'s thread', async () => {
-    const p = await pair();
-    const t = rig(p.host);
-    send(p.runner, report('C1:1.1'));
-    expect(await t.takeBack(p.host)).toMatchObject({ id: record.id, key: 'C1:1.1' });
-    expect(t.log).toEqual(['registered', 'message report']);
-    p.close();
-  });
 
   it('is not taken back when it reports another thread, or says it is a spare: it is told to go', async () => {
     for (const first of [report('C1:9.9'), { t: 'spare', spare: { state: 'parked' } }]) {

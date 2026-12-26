@@ -1,6 +1,7 @@
 import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEventHandler, type ReactNode, type RefObject } from 'react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import type { ItemAttachment } from '../store/transcript'
@@ -265,7 +266,7 @@ function Thumb({ a, sending, alt, size = 'thumb' }: { a: ItemAttachment; sending
     )
   const box = imageBox(size, seen)
   return (
-    <button
+    <Pressable
       ref={thumb}
       type="button"
       className={cn(FRAME, 'group cursor-zoom-in outline-none focus-visible:focus-ring')}
@@ -302,12 +303,13 @@ function Thumb({ a, sending, alt, size = 'thumb' }: { a: ItemAttachment; sending
         onError={retry}
       />
       {uploading && <Progress a={a} />}
-    </button>
+    </Pressable>
   )
 }
 
+// The white ring alone: Pressable's own is the page's color, for the page's ground.
 const CHROME =
-  'text-white/80 hover:text-white hover:bg-white/10 flex size-9 flex-none items-center justify-center rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/70'
+  'text-white/80 hover:text-white hover:bg-white/10 flex size-9 flex-none items-center justify-center rounded-full transition-colors outline-none! focus-visible:ring-2 focus-visible:ring-white/70'
 const STEP = cn(CHROME, 'absolute top-1/2 size-10 -translate-y-1/2 bg-neutral-800/80 ring-1 ring-white/15 hover:bg-neutral-700/90 max-sm:top-auto max-sm:bottom-3 max-sm:translate-y-0')
 const FADE = 'data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 fixed inset-0 z-50 duration-150 motion-reduce:animate-none'
 
@@ -368,13 +370,13 @@ function Viewer({ open, items, index, onIndex, onClose }: { open: boolean; items
             </span>
             <div className="ml-auto flex flex-none items-center gap-1">
               {(zoom || larger === a.id) && (
-                <button type="button" className={CHROME} aria-label={zoom ? 'Fit to window' : 'Actual size'} title={zoom ? 'Fit to window' : 'Actual size'} onClick={() => setZoomed(zoom ? null : a.id)}>
+                <Pressable className={CHROME} aria-label={zoom ? 'Fit to window' : 'Actual size'} title={zoom ? 'Fit to window' : 'Actual size'} onClick={() => setZoomed(zoom ? null : a.id)}>
                   {zoom ? I.zoomOut : I.zoomIn}
-                </button>
+                </Pressable>
               )}
-              <button type="button" className={cn(CHROME, 'disabled:opacity-50')} aria-label={`Download ${a.name}`} title="Download" disabled={busy} onClick={() => void download()}>
+              <Pressable className={cn(CHROME, 'disabled:opacity-50')} aria-label={`Download ${a.name}`} title="Download" disabled={busy} onClick={() => void download()}>
                 {I.downloadLg}
-              </button>
+              </Pressable>
               <DialogPrimitive.Close className={CHROME} aria-label="Close" title="Close">
                 {I.closeLg}
               </DialogPrimitive.Close>
@@ -393,12 +395,12 @@ function Viewer({ open, items, index, onIndex, onClose }: { open: boolean; items
             />
             {many && (
               <>
-                <button type="button" className={cn(STEP, 'left-3')} aria-label="Previous image" onClick={() => step(-1)}>
+                <Pressable className={cn(STEP, 'left-3')} aria-label="Previous image" onClick={() => step(-1)}>
                   {I.prev}
-                </button>
-                <button type="button" className={cn(STEP, 'right-3')} aria-label="Next image" onClick={() => step(1)}>
+                </Pressable>
+                <Pressable className={cn(STEP, 'right-3')} aria-label="Next image" onClick={() => step(1)}>
                   {I.next}
-                </button>
+                </Pressable>
               </>
             )}
           </div>
@@ -554,7 +556,7 @@ export function MessageFile({ a, sending }: { a: ItemAttachment; sending: boolea
   const { busy, download } = useDownload(a)
   const failed = sending && a.upload === 'failed'
   return (
-    <button
+    <Pressable
       type="button"
       className={cn(CHIP, 'hover:bg-background relative overflow-hidden outline-none focus-visible:focus-ring', failed && 'border-destructive/50 text-destructive')}
       title={failed ? `${a.name}: ${a.error ?? 'the upload failed'}` : sending ? a.name : `Download ${a.name}`}
@@ -568,7 +570,7 @@ export function MessageFile({ a, sending }: { a: ItemAttachment; sending: boolea
       </span>
       {!sending && <span className="text-muted-foreground flex-none">{I.download}</span>}
       {sending && a.upload !== 'ready' && !failed && <Progress a={a} />}
-    </button>
+    </Pressable>
   )
 }
 

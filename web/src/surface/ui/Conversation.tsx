@@ -12,6 +12,7 @@ import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 import { ChevronRight } from 'lucide-react'
 import { PaintMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import {
   Collapsible,
   CollapsibleContent,
@@ -104,17 +105,17 @@ function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
         {item.open && (
           <>
             {' · '}
-            <button className={LINK} onClick={() => surface.openThread(item.open!)}>
+            <Pressable className={LINK} onClick={() => surface.openThread(item.open!)}>
               Open
-            </button>
+            </Pressable>
           </>
         )}
         {item.undo && (
           <>
             {' · '}
-            <button className={LINK} onClick={() => surface.undo(item.undo!)}>
+            <Pressable className={LINK} onClick={() => surface.undo(item.undo!)}>
               Undo
-            </button>
+            </Pressable>
           </>
         )}
         {item.undone && (
@@ -287,7 +288,7 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
   const nowEntry = entries[entries.length - 1]
   // Only the latest few stay in view, so a long turn holds its height.
   const [all, setAll] = useState(false)
-  const hidden = all ? 0 : Math.max(0, entries.length - LIVE_TAIL)
+  const before = Math.max(0, entries.length - LIVE_TAIL)
   const spoken =
     nowEntry?.kind === 'step'
       ? nowEntry.title
@@ -298,7 +299,7 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
           : 'Starting'
   return (
     <div className="max-w-180" data-live="running">
-      <div data-nocopy="" className={cn('text-muted-foreground text-meta flex items-center gap-1.5', HANG.fold)}>
+      <div data-nocopy="" className={cn('relative z-[2] text-muted-foreground text-meta flex items-center gap-1.5', HANG.fold)}>
         <span className={SLOT}>
           <Mk mark="working" small />
         </span>
@@ -310,20 +311,23 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
       </div>
       {entries.length > 0 && (
         <div className={cn(STEPS, HANG.steps)}>
-          {hidden > 0 && (
-            <button
+          {before > 0 && (
+            <Pressable
               type="button"
-              className={cn(FOLD, 'self-start')}
-              onClick={() => setAll(true)}
+              aria-expanded={all}
+              // Open, it stays in view down a long turn, so it can be closed from anywhere in it.
+              // The steps going past it are covered in the pane's padding above too.
+              className={cn(FOLD, 'self-start', all && "bg-background before:bg-background sticky top-0 z-[1] self-stretch py-1 before:absolute before:inset-x-0 before:bottom-full before:h-6 before:content-['']")}
+              onClick={() => setAll(!all)}
             >
               <span className={SLOT}>
-                <ChevronRight className="size-3.5" />
+                <ChevronRight className={cn('size-3.5 transition-transform', all && 'rotate-90')} />
               </span>
-              {amount(hidden)}
+              {all ? 'Hide' : ''} {amount(before)}
               {item.whole ? '' : '+'} earlier
-            </button>
+            </Pressable>
           )}
-          {entries.slice(hidden).map((en) => (
+          {entries.slice(all ? 0 : before).map((en) => (
             <EntryView key={en.key} entry={en} />
           ))}
         </div>
@@ -635,9 +639,9 @@ function SentFrom({ turn, text }: { turn: string; text: string }) {
   const title = useS((s) => (from ? s.rows.session.get(from)?.title : null))
   if (!from || text.includes(`/t/${from}`)) return null
   return (
-    <button type="button" className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openThread(from)}>
+    <Pressable type="button" className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openThread(from)}>
       From <span className="underline underline-offset-2">{title || 'another thread'}</span>
-    </button>
+    </Pressable>
   )
 }
 
@@ -1341,7 +1345,7 @@ function Transcript(props: {
             size="sm"
             variant="outline"
             // Not over the few lines a phone's keyboard leaves: it is back once the keyboard is down.
-            className="bg-popover shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full in-data-[keyboard]:hidden"
+            className="bg-popover hover:bg-panel-2 active:bg-panel-2 shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full in-data-[keyboard]:hidden"
             onClick={() => {
               const el = ref.current
               if (!el) return

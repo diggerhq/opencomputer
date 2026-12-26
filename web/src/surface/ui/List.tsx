@@ -6,6 +6,7 @@ import {
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { PaintMark, WaitMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
@@ -235,7 +236,7 @@ function RowMenu() {
       className="bg-popover text-popover-foreground border-foreground/12 animate-in fade-in-0 fixed z-50 min-w-44 rounded-lg border p-1 shadow-[0_2px_10px_rgb(0_0_0/0.1)] duration-100"
       style={{ top: Math.min(at.y, innerHeight - 90), left: Math.min(at.x, innerWidth - 200) }}
     >
-      <button
+      <Pressable
         type="button"
         role="menuitem"
         className={ITEM}
@@ -246,12 +247,12 @@ function RowMenu() {
       >
         <span className="text-muted-foreground">{I.link}</span>
         Copy link
-      </button>
+      </Pressable>
       {open && open !== at.id && (
-        <button type="button" role="menuitem" className={ITEM} onClick={put}>
+        <Pressable type="button" role="menuitem" className={ITEM} onClick={put}>
           <span className="text-muted-foreground">{I.link}</span>
           Link it in the box
-        </button>
+        </Pressable>
       )}
     </div>
   )
@@ -345,7 +346,7 @@ function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
   const drag = useDrag(t.id)
   const drop = useDrop(t.id, (sid) => surface.place(sid, t.id))
   return (
-    <button
+    <Pressable
       className={cn(ROW, 'h-7 phone:h-11')}
       style={{ paddingLeft: markAt(t.depth) }}
       data-nav={`thread:${t.id}`}
@@ -368,7 +369,7 @@ function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
         {t.title}
       </span>
       <RowLink id={t.id} />
-    </button>
+    </Pressable>
   )
 }
 
@@ -383,7 +384,7 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
   const s = t.session
   const outcome = t.done && t.outcome !== 'done' ? (t.outcome ?? undefined) : undefined
   return (
-    <button
+    <Pressable
       className={cn(ROW, 'text-muted-foreground h-7 phone:h-11')}
       style={{ paddingLeft: markAt(depth) }}
       data-nav={`thread:${t.id}`}
@@ -403,7 +404,7 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
         {when(t.done ? s.doneAt : (s.earlierAt ?? s.lastActiveAt))}
       </span>
       <RowLink id={t.id} />
-    </button>
+    </Pressable>
   )
 }
 
@@ -639,7 +640,7 @@ export function List() {
         return <OldRow t={r.t} depth={r.depth} guides={r.guides} on={on} />
       case 'finished':
         return (
-          <button
+          <Pressable
             className={cn(FOLD, 'relative h-7')}
             style={{ paddingLeft: chevAt(r.depth + 1) }}
             aria-expanded={r.open}
@@ -648,11 +649,11 @@ export function List() {
             <Guides n={r.depth} on={on} />
             <span className={cn('flex transition-transform', !r.open && '-rotate-90')}>{I.chev}</span>
             {r.n} finished
-          </button>
+          </Pressable>
         )
       case 'fold':
         return (
-          <button
+          <Pressable
             className={cn(FOLD, 'h-8')}
             style={{ paddingLeft: chevAt(1) }}
             aria-expanded={r.open}
@@ -660,13 +661,13 @@ export function List() {
           >
             <span className={cn('flex transition-transform', !r.open && '-rotate-90')}>{I.chev}</span>
             {r.what === 'earlier' ? 'Earlier' : 'Done'} · {r.n}
-          </button>
+          </Pressable>
         )
       case 'more':
         return (
-          <button className={cn(FOLD, 'h-7')} style={{ paddingLeft: titleAt(1) }} onClick={() => void (r.what === 'earlier' ? surface.loadEarlier() : surface.loadDone())}>
+          <Pressable className={cn(FOLD, 'h-7')} style={{ paddingLeft: titleAt(1) }} onClick={() => void (r.what === 'earlier' ? surface.loadEarlier() : surface.loadDone())}>
             {r.n} more
-          </button>
+          </Pressable>
         )
     }
   }
@@ -709,7 +710,7 @@ export function List() {
         <Button
           variant="outline"
           size="xs"
-          className="bg-popover shadow-overlay absolute bottom-13 left-1/2 z-[4] -translate-x-1/2 rounded-full px-2.5"
+          className="bg-popover hover:bg-panel-2 active:bg-panel-2 shadow-overlay absolute bottom-13 left-1/2 z-[4] -translate-x-1/2 rounded-full px-2.5"
           onClick={() => v.scrollToIndex(below[0], { align: 'center', behavior: 'smooth' })}
         >
           <Mk mark="needs" className={DOT_CLASS} />

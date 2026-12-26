@@ -19,6 +19,7 @@ import {
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { GithubMark } from '@/components/github-mark'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import {
   Popover,
   PopoverContent,
@@ -373,13 +374,13 @@ function RepositoryList({
     body = (
       <p className="text-muted-foreground px-3 py-8 text-center text-sm">
         Could not load repositories ·{' '}
-        <button
+        <Pressable
           type="button"
           onClick={onRefresh}
           className="text-foreground underline underline-offset-4"
         >
           Try again
-        </button>
+        </Pressable>
       </p>
     )
   } else {

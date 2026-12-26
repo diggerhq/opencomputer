@@ -1,3 +1,4 @@
+import { Pressable } from '@/components/ui/pressable'
 import { useState, type ReactNode } from 'react'
 import { Bot, Terminal } from 'lucide-react'
 import { CopyRow } from '@/components/copy-row'
@@ -143,7 +144,7 @@ export default function ProjectOnboarding() {
         {PATHS.map(({ id, title, description, icon: Icon }) => {
           const selected = path === id
           return (
-            <button
+            <Pressable
               key={id}
               type="button"
               role="tab"
@@ -168,7 +169,7 @@ export default function ProjectOnboarding() {
                   {description}
                 </span>
               </span>
-            </button>
+            </Pressable>
           )
         })}
       </div>

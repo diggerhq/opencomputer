@@ -1,5 +1,6 @@
 import { useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { useTheme } from '@/hooks/useTheme'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
@@ -34,7 +35,7 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
   usePaneFocus(pane, useS((s) => s.loc.pane === 'threads'))
   return (
     <div className="contents" inert={!open}>
-      <button type="button" aria-label="Close" data-scrim-of="threads" className={cn(scrimMoves(open), 'z-20')} onClick={() => surface.closePane()} />
+      <Pressable type="button" aria-label="Close" data-scrim-of="threads" className={cn(scrimMoves(open), 'z-20')} onClick={() => surface.closePane()} />
       <div
         ref={pane}
         {...paneRole(open)}
@@ -52,11 +53,11 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
             ))}
           {offline && <span className="text-faint ml-1">Offline</span>}
           <span className="flex-1" />
-          <Button variant="ghost" className="size-11" aria-label="Theme" onClick={() => setDark(!dark)}>
+          <Button variant="ghost" size="icon-touch" aria-label="Theme" onClick={() => setDark(!dark)}>
             {I.theme}
           </Button>
           {surface.host.signOut && (
-            <Button variant="ghost" className="size-11" aria-label="Sign out" onClick={() => surface.host.signOut?.()}>
+            <Button variant="ghost" size="icon-touch" aria-label="Sign out" onClick={() => surface.host.signOut?.()}>
               {I.signOut}
             </Button>
           )}
@@ -67,7 +68,7 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
         <div className="flex flex-none gap-1.5 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <Button
             variant="ghost"
-            className={cn('h-11 min-w-0 flex-1 justify-start gap-2 rounded-xl px-3', home && 'bg-row-selected text-strong')}
+            className={cn('text-foreground h-11 min-w-0 flex-1 justify-start gap-2 rounded-xl px-3 font-medium', home && 'bg-row-selected text-strong')}
             aria-current={home ? 'page' : undefined}
             onClick={() => surface.openHome()}
           >
@@ -78,7 +79,7 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
               </span>
             )}
           </Button>
-          <Button variant="ghost" className="text-muted-foreground size-11 flex-none rounded-xl [&_svg]:size-4" aria-label="Search" onClick={() => search(surface)}>
+          <Button variant="ghost" size="icon-touch" className="flex-none rounded-xl [&_svg]:size-4" aria-label="Search" onClick={() => search(surface)}>
             {I.search}
           </Button>
           {/* The keyboard comes up only for a focus given within the tap. */}
