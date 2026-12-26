@@ -1,3 +1,4 @@
+import { plain } from '../ui/find-text'
 import {
   derive,
   type Ask,
@@ -100,6 +101,11 @@ export function machineLine(rows: Rows, session: SessionRow): string | null {
 }
 
 export const firstLine = (s: string | null | undefined) => (s ? (s.split('\n').find((l) => l.trim()) ?? null) : null)
+
+// The first line as it reads, without its markdown. The last text is a prefix of
+// the message, so a link at its end may be cut before it closes.
+const readLine = (s: string | null | undefined) =>
+  s ? (firstLine(plain(s.replace(/!?\[([^\]\n]*)\]\([^)\s]*$/, '$1')))?.trim() ?? null) : null
 
 export const askLine = (ask: Ask): string => {
   if (ask.kind === 'approval') return headline(ask)
@@ -221,7 +227,7 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
     state,
     mark,
     unread: (session.lastAgentSeq ?? 0) > derive.readSeq(ix, me, sid),
-    line:
+    line: readLine(
       needs[0]?.what ??
       (ask ? askLine(ask) : null) ??
       failure ??
@@ -229,7 +235,8 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
       notes[notes.length - 1]?.what ??
       waiting ??
       (subagents && session.status !== 'running' ? `${subagents} ${subagents === 1 ? 'subagent' : 'subagents'} running` : null) ??
-      firstLine(session.lastText),
+      session.lastText,
+    ),
     waiting,
     subagents,
     parent,
