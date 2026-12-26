@@ -1422,11 +1422,13 @@ function ViewLine({ open, onClick, what }: { open: boolean; onClick: () => void;
       onClick={onClick}
       className={cn(FOLD, HANG.fold, "relative pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-top-3 pointer-coarse:before:-bottom-2 pointer-coarse:before:content-['']")}
     >
-      <span className={SLOT}>
-        <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+      <span className={cn(SLOT, 'text-faint group-hover/turn:text-muted-foreground opacity-60 group-hover/turn:opacity-100 group-focus-visible:opacity-100')}>
+        <ChevronRight className="size-3 transition-transform group-data-[state=open]:rotate-90" />
       </span>
-      <span className="min-w-0 truncate text-left">{open ? 'Original' : `In brief · ${what}`}</span>
-      <span className="text-faint group-hover:text-foreground flex-none underline-offset-2 group-hover:underline">· {open ? 'Show brief' : 'Show original'}</span>
+      <span className="min-w-0 truncate text-left opacity-0 transition-opacity group-hover/turn:opacity-100 group-focus-visible:opacity-100">
+        {open ? 'Original' : `Summarised · ${what}`}
+        <span className="text-faint group-hover:text-foreground"> · {open ? 'Show summary' : 'Show original'}</span>
+      </span>
     </button>
   )
 }
@@ -1438,10 +1440,10 @@ function FoldView({ data }: { data: FoldData }) {
     const full = v.all === 'full'
     return (
       <div className="text-muted-foreground text-meta flex max-w-180 items-center gap-3">
-        <span className="flex-none">{full ? 'Earlier turns in full' : 'Earlier turns in brief'}</span>
+        <span className="flex-none">{full ? 'Earlier turns as written' : 'Earlier turns summarised'}</span>
         <span className="bg-border h-px min-w-4 flex-1" />
         <button type="button" data-view-all className="hover:text-foreground flex-none rounded-sm underline-offset-2 outline-none hover:underline" onClick={() => view.all(full ? 'brief' : 'full')}>
-          {full ? 'Show in brief' : 'Show in full'}
+          {full ? 'Show summaries' : 'Show originals'}
         </button>
       </div>
     )
@@ -1450,18 +1452,19 @@ function FoldView({ data }: { data: FoldData }) {
     const open = v.turn[data.user.key] ?? v.all === 'full'
     const what = `${plural(data.messages, 'message')}${data.steps ? `, ${data.steps} steps` : ''}`
     return (
-      <div className="flex flex-col">
+      <div className="group/turn flex flex-col">
         {open ? <div className={BESIDE}><UserTurn item={data.user} /></div> : <Clamped item={data.user} lines={2} />}
-        <div className="mt-4 max-w-180">
-          <ViewLine open={open} onClick={() => view.turn(data.user.key, !open)} what={what} />
-        </div>
+        <div className="relative mt-7">
+          <div className="absolute -top-6 left-0 max-w-180">
+            <ViewLine open={open} onClick={() => view.turn(data.user.key, !open)} what={what} />
+          </div>
         {open ? (
-          <div className="mt-3">
+          <div>
             <Run items={data.originals} />
           </div>
         ) : (
           <>
-            <div className="text-reading mt-2 grid max-w-180 gap-2 text-pretty [&_strong]:font-medium">
+            <div className="text-reading grid max-w-180 gap-2 text-pretty [&_strong]:font-medium">
               <Rich text={data.text} size="reading" />
             </div>
             {data.kept.length > 0 && (
@@ -1478,6 +1481,7 @@ function FoldView({ data }: { data: FoldData }) {
             )}
           </>
         )}
+        </div>
       </div>
     )
   }
