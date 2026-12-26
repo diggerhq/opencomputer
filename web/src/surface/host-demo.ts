@@ -355,6 +355,15 @@ export function demoHost(o: {
   long = o.long
     ? { sid: LONG, events: demoLog(LONG, o.long, recording.principal.subject) }
     : null
+  // MOCK 204: the story thread takes 187's name.
+  if (o.long === 'story')
+    for (const from of ['/work/threads', '/feed'])
+      for (const r of (replies[from] as { rows?: Row[] })?.rows ?? [])
+        if (r.kind === 'session' && r.id === LONG) Object.assign(r, {
+            title: 'Quiet transcript',
+            lastText: 'Two small things, neither blocking.',
+            page: { ...((r as { page?: object }).page ?? {}), summary: 'One line per turn is **live on the web** (#1571); compaction and lone thoughts are off the page.\n\n- **Desktop app** Ships with its next release\n- **Safari, phone** Not tried yet', replies: ['Check it on a phone'] },
+          })
   return {
     platform: o.platform ?? 'web',
     principal: recording.principal,

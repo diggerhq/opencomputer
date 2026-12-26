@@ -11,7 +11,7 @@ const TURN = 28
 /** What a row draws: an item, or a day's name. */
 export type RowKind = Item['kind'] | 'day'
 
-const mine = (k?: RowKind) => k === 'user' || k === 'sent'
+const mine = (k?: RowKind) => k === 'user' || k === 'sent' || k === 'fold'
 const boxed = (k?: RowKind) => k === 'ask' || k === 'file' || k === 'subagents'
 
 /**

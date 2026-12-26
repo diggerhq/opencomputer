@@ -38,7 +38,7 @@ async function makeHost(fake: string | null, user: AuthUser): Promise<Host> {
     return demoHost({
       base: BASE,
       empty: fake === 'empty',
-      long: fake === 'long' || fake === 'tools' ? fake : undefined,
+      long: fake === 'long' || fake === 'tools' || fake === 'story' ? fake : undefined,
     })
   }
   const [principal, { webHost }] = await Promise.all([

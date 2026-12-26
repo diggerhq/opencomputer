@@ -45,6 +45,8 @@ export type Item =
   | { kind: 'sent'; key: string; op: OpRow; at: string }
   // A line that is not a message: a structural change, "Stopped", a failure.
   | { kind: 'line'; key: string; text: string; tone: 'muted' | 'error'; at: string; undo?: string; undone?: boolean; fix?: Fix; open?: string }
+  // MOCK 204: an older turn or episode in brief (store/fold-mock.ts).
+  | { kind: 'fold'; key: string; at: string; data: unknown }
 
 // The way out a failure line offers (work 164): `credits`, out of credits (add
 // credits, or connect the organization's own key); `keys`, the model refused

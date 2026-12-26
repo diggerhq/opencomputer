@@ -134,7 +134,7 @@ function SummaryRow({ row, states, last }: { row: Row; states: boolean; last: bo
   )
 }
 
-function BlockView({ block }: { block: Block }) {
+export function BlockView({ block }: { block: Block }) {
   if (block.kind === 'text')
     return (
       <p className="text-pretty break-words">

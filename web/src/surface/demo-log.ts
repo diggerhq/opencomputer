@@ -1,4 +1,5 @@
 import type { ApiEvent } from '@opencomputer/sdk/computer'
+import { STORY } from './demo-story'
 
 // A long thread for the demo host (`?fake=long`, `?fake=tools`), and the
 // events read over it as SessionLog answers it (spec 37.1): forward from a
@@ -6,7 +7,7 @@ import type { ApiEvent } from '@opencomputer/sdk/computer'
 // It is what opening and paging a long thread are looked at and tested with,
 // so its pages are the server's: the same bounds, cursors and flags.
 
-export type DemoShape = 'long' | 'tools'
+export type DemoShape = 'long' | 'tools' | 'story'
 
 const cur = (seq: number) => `e1.0.${seq}`
 const seqOf = (cursor: string) => Number(cursor.slice(cursor.lastIndexOf('.') + 1))
@@ -70,6 +71,24 @@ export function demoLog(sid: string, shape: DemoShape, me: string): ApiEvent[] {
     add(id, 'message.completed', { text: `${ANSWERS[i % ANSWERS.length]} (${i + 1})` })
     add(id, 'turn.completed', {})
     add(null, 'session.status_changed', { from: 'running', to: 'idle' })
+  }
+  if (shape === 'story') {
+    STORY.forEach((t, i) => {
+      const id = `tn_story_${i}`
+      at = Date.parse(t.at) - 1500
+      add(id, 'message.received', { input: t.ask, ifBusy: 'queue', delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [] }, { id: me, name: null, via: 'app', client: null })
+      add(id, 'turn.started', { turn: { trigger: 'message' } })
+      const per = Math.ceil(t.steps / t.said.length)
+      t.said.forEach((text) => {
+        for (let n = 0; n < per; n++) tool(id, n)
+        at += 60_000
+        add(id, 'message.completed', { text })
+      })
+      for (const [k, name] of (t.files ?? []).entries())
+        add(id, 'attachment.shared', { attachment: { id: `at_story_${i}_${k}`, name, mimetype: 'image/png', bytes: 210_000 + k * 7_000 } })
+      add(id, 'turn.completed', {})
+    })
+    return events
   }
   if (shape === 'long') for (let i = 0; i < 1000; i++) turn(i, i % 5 === 4 ? 2 : 0)
   else {

@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Paperclip } from 'lucide-react'
 import { PaintMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
 import {
@@ -51,6 +51,9 @@ import { SentElsewhere } from './Receipts'
 import { Rich } from './Rich'
 import { isFresh, useRevealedText } from './reveal'
 import { gapAbove, type RowKind } from './spacing'
+import { foldMock, foldMode, type FoldData } from '../store/fold-mock'
+import { BlockView } from './Tray'
+import { parseSummary } from './summary'
 import { ThreadLink } from './ThreadLink'
 import { Tip } from './Tip'
 import type { Target } from './use-point'
@@ -858,6 +861,8 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
       return <SubagentGroup subs={item.subs} />
     case 'line':
       return <Line item={item} />
+    case 'fold':
+      return <FoldView data={item.data as FoldData} />
   }
 }, sameItem)
 
@@ -956,10 +961,11 @@ function Transcript(props: {
   const convo = useConversation(sid)
   // What the agent has not read yet waits by the composer, and joins the
   // conversation where the agent reads it (work 134).
-  const { items, waiting } = useMemo(
+  const { items: docked, waiting } = useMemo(
     () => dock(convo.items, convo.working),
     [convo.items, convo.working],
   )
+  const items = useMemo(() => foldMock(docked, foldMode()), [docked])
   const ref = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   const [atEnd, setAtEnd] = useState(true)
@@ -1354,6 +1360,116 @@ function Transcript(props: {
         )}
       </div>
       {waiting.length > 0 && <Dock sid={sid} items={waiting} />}
+    </div>
+  )
+}
+
+// ---- MOCK 204: older turns in brief (store/fold-mock.ts) ----
+
+// A brief: its first line as said, its statements one size down, each led by its kind.
+const BRIEF = 'grid gap-2 text-reading [&_ul]:text-[0.9375rem] [&_ul]:leading-6 [&_ul]:@min-[481px]:grid-cols-[5.5rem_minmax(0,1fr)_auto] [&_ul]:@min-[481px]:gap-x-3 [&_ul]:@min-[481px]:gap-y-1 [&_ul_li>span:first-child]:text-faint [&_ul_li>span:first-child]:text-meta [&_ul_li>span:first-child]:leading-6'
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
+// Items drawn one after another with the transcript's own gaps.
+function Run({ items }: { items: Item[] }) {
+  let prev: RowKind | undefined
+  return (
+    <>
+      {items.map((it) => {
+        const gap = prev === undefined ? 0 : gapAbove(prev, it.kind)
+        prev = it.kind
+        return (
+          <div key={it.key} style={{ paddingTop: gap }} className={cn((it.kind === 'agent' || it.kind === 'user') && BESIDE)}>
+            <ItemView item={it} />
+          </div>
+        )
+      })}
+    </>
+  )
+}
+
+// The fold's own line: what is shown, and the way to the other.
+function FoldLine({ open, onClick, said }: { open: boolean; onClick: () => void; said: string }) {
+  return (
+    <button
+      type="button"
+      data-state={open ? 'open' : 'closed'}
+      onClick={onClick}
+      className={cn(FOLD, HANG.fold, "relative pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-top-3 pointer-coarse:before:bottom-0 pointer-coarse:before:content-['']")}
+    >
+      <span className={SLOT}>
+        <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+      </span>
+      <span className="min-w-0 text-left">{said}</span>
+    </button>
+  )
+}
+
+function Clamped({ item, lines }: { item: Extract<Item, { kind: 'user' }>; lines: number }) {
+  return (
+    <div className={cn(BESIDE, lines === 1 ? '[&_[data-find]]:line-clamp-1' : '[&_[data-find]]:line-clamp-2', '[&_[data-find]_p+p]:hidden')}>
+      <UserTurn item={item} />
+    </div>
+  )
+}
+
+function FoldView({ data }: { data: FoldData }) {
+  const [open, setOpen] = useState(false)
+  if (data.mode === 'b') {
+    const from = dayLabel(data.from)
+    const to = dayLabel(data.to)
+    return (
+      <div className="flex max-w-180 flex-col gap-2">
+        <div className="text-reading text-pretty [&_strong]:font-medium">
+          <Rich text={data.text} size="reading" />
+        </div>
+        <FoldLine open={open} onClick={() => setOpen(!open)} said={`${from === to ? from : `${from} – ${to}`} · ${plural(data.turns, 'turn')}`} />
+        {open && (
+          <div className={cn('mt-2 mb-2 ml-1.5 border-l pl-[0.8125rem]', HANG.body)}>
+            <Run items={data.inner} />
+          </div>
+        )}
+      </div>
+    )
+  }
+  const what = `${plural(data.messages, 'message')}${data.steps ? `, ${data.steps} steps` : ''}`
+  const said = open ? `Original · ${what}` : data.mode === 'a' ? `In brief · ${what}` : `First lines · ${what}`
+  return (
+    <div className="flex flex-col">
+      {open ? <div className={BESIDE}><UserTurn item={data.user} /></div> : <Clamped item={data.user} lines={2} />}
+      <div className="mt-4 max-w-180">
+        <FoldLine open={open} onClick={() => setOpen(!open)} said={said} />
+      </div>
+      {open ? (
+        <div className="mt-2">
+          <Run items={data.originals} />
+        </div>
+      ) : (
+        <>
+          <div className={cn('mt-2 max-w-180', data.mode === 'a' && BRIEF)}>
+            {data.mode === 'a' ? (
+              parseSummary(data.text).map((b, i) => <BlockView key={i} block={b} />)
+            ) : (
+              <div className="[&_p]:line-clamp-3">
+                <Rich text={data.text} size="reading" />
+              </div>
+            )}
+          </div>
+          {data.kept.length > 0 && (
+            <div className="text-muted-foreground text-meta mt-2 flex max-w-180 flex-wrap items-center gap-x-3 gap-y-1">
+              {data.kept.map((k) =>
+                k.kind === 'file' ? (
+                  <span key={k.key} className="inline-flex items-center gap-1.5">
+                    <Paperclip className="text-faint size-3.5" />
+                    {k.file.attachment.name}
+                  </span>
+                ) : null,
+              )}
+            </div>
+          )}
+        </>
+      )}
     </div>
   )
 }
