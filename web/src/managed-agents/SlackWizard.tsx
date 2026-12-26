@@ -643,7 +643,7 @@ export function ManagedSlackWizard({
             <div className="space-y-4">
               {eventVerified ? (
                 <div className="flex items-start gap-3">
-                  <Check className="mt-0.5 size-5 text-emerald-600" />
+                  <Check className="mt-0.5 size-5 text-status-running" />
                   <div>
                     <p className="text-sm font-medium">Event received</p>
                     <p className="text-muted-foreground text-sm">

@@ -1,4 +1,4 @@
-import { useState, type ComponentProps, type ReactNode } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { Copy, MoreHorizontal } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -10,6 +10,10 @@ import { Textarea } from '@/components/ui/textarea'
 import { Kbd } from '@/components/ui/kbd'
 import { Mk } from '@/surface/ui/Mark'
 import { cn } from '@/lib/utils'
+import { Line, Section } from './kit'
+import { MISSING } from './missing'
+import { Overlays } from './Overlays'
+import { Content, Forms } from './Parts'
 
 // The parts screens are built from, on one page: the real components, so it cannot fall behind
 // them. Demo data only, and dev only: reached from gallery.html, never from index.html.
@@ -51,38 +55,23 @@ const COLOURS = [
   ['status-running', 'bg-status-running'],
   ['status-pending', 'bg-status-pending'],
   ['status-error', 'bg-status-error'],
+  ['status-stopped', 'bg-status-stopped'],
+  ['status-hibernated', 'bg-status-hibernated'],
 ]
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="grid gap-x-10 gap-y-4 py-8 md:grid-cols-[7rem_minmax(0,1fr)]">
-      <h2 className="text-sm font-medium">{title}</h2>
-      <div className="min-w-0 space-y-3">{children}</div>
-    </section>
-  )
-}
-
-function Line({
-  label,
-  note,
-  children,
-}: {
-  label: string
-  note?: string
-  children: ReactNode
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <code className="text-muted-foreground w-24 flex-none text-xs">
-        {label}
-      </code>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        {children}
-      </div>
-      {note && <span className="text-muted-foreground text-meta">{note}</span>}
-    </div>
-  )
-}
+const SHADOWS = [
+  ['control', 'shadow-control', 'A switch, a chosen segment'],
+  ['raised', 'shadow-raised', 'Cards, the composer'],
+  ['float', 'shadow-float', 'The bar over selected text'],
+  ['overlay', 'shadow-overlay', 'Menus, popovers'],
+  ['modal', 'shadow-modal', 'Dialogs, sheets'],
+]
+const LAYERS = [
+  ['z-1 … z-10', 'The pieces inside one part'],
+  ['z-chrome', 'A page’s bars'],
+  ['z-sidebar', 'The sidebar'],
+  ['z-overlay', 'What opens over everything'],
+]
 
 export function Gallery() {
   const [dark, setDark] = useState(() =>
@@ -303,6 +292,10 @@ export function Gallery() {
           </Line>
         </Section>
 
+        <Forms />
+        <Overlays />
+        <Content />
+
         <Section title="Marks">
           <Line label="Mk">
             {(['needs', 'failed', 'finished', 'working'] as const).map(
@@ -354,6 +347,34 @@ export function Gallery() {
             ))}
           </div>
         </Section>
+
+        <Section title="Shadow">
+          <div className="grid grid-cols-2 gap-6 sm:grid-cols-3">
+            {SHADOWS.map(([name, shadow, use]) => (
+              <div key={name}>
+                <div className={cn('bg-card h-14 rounded-lg', shadow)} />
+                <code className="text-muted-foreground mt-2 block text-xs">
+                  {name}
+                </code>
+                <span className="text-muted-foreground text-xs">{use}</span>
+              </div>
+            ))}
+          </div>
+        </Section>
+
+        <Section title="Layers">
+          {LAYERS.map(([name, use]) => (
+            <Line key={name} label={name}>
+              {use}
+            </Line>
+          ))}
+        </Section>
+
+        {MISSING.length > 0 && (
+          <Section title="Not shown yet">
+            <p className="text-status-error">{MISSING.join(', ')}</p>
+          </Section>
+        )}
       </div>
     </div>
   )

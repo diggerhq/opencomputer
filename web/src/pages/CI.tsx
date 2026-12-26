@@ -156,10 +156,10 @@ function CiUpgrade({ usagePlan }: { usagePlan: UsagePlanId | undefined }) {
         </div>
         <pre className="bg-muted/60 text-meta overflow-x-auto rounded-md border font-mono leading-6">
           <code className="block px-4 py-2">
-            <span className="block text-red-600 dark:text-red-400">
+            <span className="block text-status-error">
               - runs-on: ubuntu-latest
             </span>
-            <span className="block text-emerald-700 dark:text-emerald-400">
+            <span className="block text-status-running">
               + runs-on: {CI_LABELS.small}
             </span>
           </code>
@@ -251,7 +251,7 @@ function SignupStep({
         <span
           className={cn(
             'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border text-xs',
-            done && 'border-emerald-600 bg-emerald-600 text-white',
+            done && 'border-status-running bg-status-running text-background',
           )}
         >
           {done ? <Check className="size-3" aria-label="Done" /> : n}

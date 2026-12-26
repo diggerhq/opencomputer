@@ -393,17 +393,17 @@ function PulseDot({ tone, className }: { tone: DotTone; className?: string }) {
   return (
     <span className={cn('relative flex size-2', className)} aria-hidden>
       {tone === 'busy' ? (
-        <span className="absolute inline-flex size-full rounded-full bg-amber-500 opacity-75 motion-safe:animate-ping" />
+        <span className="absolute inline-flex size-full rounded-full bg-status-pending opacity-75 motion-safe:animate-ping" />
       ) : null}
       <span
         className={cn(
           'relative inline-flex size-full rounded-full',
           tone === 'alive'
-            ? 'bg-emerald-500'
+            ? 'bg-status-running'
             : tone === 'busy'
-              ? 'bg-amber-500'
+              ? 'bg-status-pending'
               : tone === 'failed'
-                ? 'bg-red-500'
+                ? 'bg-status-error'
                 : 'bg-muted-foreground',
         )}
       />
@@ -488,7 +488,7 @@ function BootProgress({
                 online && index === stage ? (
                   <PulseDot tone="alive" />
                 ) : (
-                  <Check className="size-3.5 text-emerald-600" aria-hidden />
+                  <Check className="size-3.5 text-status-running" aria-hidden />
                 )
               ) : current ? (
                 <PulseDot tone="busy" />
@@ -722,7 +722,7 @@ function FirstTask({
     <section
       aria-labelledby="first-task-title"
       aria-live="polite"
-      className="bg-panel relative rounded-xl border px-6 py-5 shadow-sm"
+      className="bg-panel relative rounded-xl border px-6 py-5 shadow-raised"
     >
       {live ? null : (
         <Button
@@ -742,7 +742,7 @@ function FirstTask({
             session.status === 'error'
               ? 'bg-destructive/10 text-destructive'
               : live
-                ? 'bg-amber-500/10'
+                ? 'bg-status-pending-bg'
                 : 'bg-primary/15 text-primary',
           )}
           aria-hidden
@@ -967,7 +967,7 @@ function Setup({
               : "xl:[grid-template-areas:'steps_context'_'scene_scene']",
           )}
         >
-          <ol className="bg-panel divide-y self-start overflow-hidden rounded-xl border shadow-sm xl:[grid-area:steps]">
+          <ol className="bg-panel divide-y self-start overflow-hidden rounded-xl border shadow-raised xl:[grid-area:steps]">
             {agent ? (
               <SetupItem
                 number={number('agent')}
@@ -1297,7 +1297,7 @@ function SlackNudge() {
   return (
     <section
       aria-label="Connect Slack"
-      className="bg-panel text-muted-foreground flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl border px-5 py-4 text-sm shadow-sm"
+      className="bg-panel text-muted-foreground flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl border px-5 py-4 text-sm shadow-raised"
     >
       <div className="min-w-0">
         <p className="text-foreground font-medium">
@@ -1334,7 +1334,7 @@ function SetupContext({
       className={cn('relative self-start text-sm', className)}
     >
       {step === 'agent' ? (
-        <div className="bg-panel rounded-xl border p-5 shadow-sm">
+        <div className="bg-panel rounded-xl border p-5 shadow-raised">
           <h2 className="font-semibold">Your agent, in the cloud</h2>
           <p className="text-muted-foreground mt-2">
             {agentCard === 'codex'
@@ -1347,7 +1347,7 @@ function SetupContext({
           </p>
         </div>
       ) : step === 'pay' ? (
-        <div className="bg-panel rounded-xl border p-5 shadow-sm">
+        <div className="bg-panel rounded-xl border p-5 shadow-raised">
           <h2 className="font-semibold">What Max includes</h2>
           <ContextPoints
             points={[
@@ -1426,7 +1426,7 @@ function TerminalPreview() {
         {'pnpm test cart'}
       </p>
       <p>
-        <span className="text-emerald-700 dark:text-emerald-400">{'✓ '}</span>
+        <span className="text-status-running">{'✓ '}</span>
         {'214 passed '}
         <span className="text-muted-foreground">{'· 50 runs · 3.1s'}</span>
       </p>
@@ -1461,7 +1461,7 @@ function AskItem({ ask }: { ask: string }) {
         </span>
         {copied ? (
           <Check
-            className="mt-0.5 size-3.5 shrink-0 text-emerald-600"
+            className="mt-0.5 size-3.5 shrink-0 text-status-running"
             aria-hidden
           />
         ) : (

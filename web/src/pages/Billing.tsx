@@ -577,7 +577,7 @@ function UsageSummary({ autumn }: { autumn: AutumnBilling }) {
                   halted
                     ? 'bg-destructive'
                     : low
-                      ? 'bg-amber-500'
+                      ? 'bg-status-pending'
                       : 'bg-primary',
                 )}
                 style={{ width: `${pct}%` }}

@@ -47,9 +47,9 @@ function GitHubStarBonusImpl() {
   const data = star.data
   if (!data?.eligible) return null
   return (
-    <div className="bg-panel rounded-xl border p-5 text-sm shadow-sm">
+    <div className="bg-panel rounded-xl border p-5 text-sm shadow-raised">
       <h2 className="flex items-center gap-2 font-semibold">
-        <Star className="size-4 fill-amber-400 text-amber-400" aria-hidden />
+        <Star className="size-4 fill-mark text-mark" aria-hidden />
         Get ${data.bonusUsd} in credits
       </h2>
       <p className="text-muted-foreground mt-2">

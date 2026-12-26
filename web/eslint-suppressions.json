@@ -136,9 +136,6 @@
     }
   },
   "src/surface/ui/List.tsx": {
-    "better-tailwindcss/no-restricted-classes": {
-      "count": 1
-    },
     "design-system/button-look": {
       "count": 1
     }

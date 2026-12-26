@@ -169,7 +169,7 @@ export function ManagedProjectSecrets({
                 allowed. Leave blank to allow every public HTTPS host.
               </p>
               {!origins.trim() ? (
-                <p className="text-xs text-amber-700 dark:text-amber-400">
+                <p className="text-xs text-status-pending">
                   All hosts — not recommended. Prefer limiting this secret to
                   the external APIs that need it.
                 </p>
@@ -237,7 +237,7 @@ export function ManagedProjectSecrets({
                     Allowed origins
                   </p>
                   {secret.allowedOrigins.includes('*') ? (
-                    <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                    <p className="mt-1 text-xs text-status-pending">
                       All hosts — not recommended
                     </p>
                   ) : (

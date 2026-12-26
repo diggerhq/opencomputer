@@ -301,7 +301,7 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
           : 'Starting'
   return (
     <div className="max-w-180" data-live="running">
-      <div data-nocopy="" className={cn('relative z-[2] text-muted-foreground text-meta flex items-center gap-1.5', HANG.fold)}>
+      <div data-nocopy="" className={cn('relative z-2 text-muted-foreground text-meta flex items-center gap-1.5', HANG.fold)}>
         <span className={SLOT}>
           <Mk mark="working" small />
         </span>
@@ -319,7 +319,7 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
               aria-expanded={all}
               // Open, it stays in view down a long turn, so it can be closed from anywhere in it.
               // The steps going past it are covered in the pane's padding above too.
-              className={cn(FOLD, 'self-start', all && "bg-background before:bg-background sticky top-0 z-[1] self-stretch py-1 before:absolute before:inset-x-0 before:bottom-full before:h-6 before:content-['']")}
+              className={cn(FOLD, 'self-start', all && "bg-background before:bg-background sticky top-0 z-1 self-stretch py-1 before:absolute before:inset-x-0 before:bottom-full before:h-6 before:content-['']")}
               onClick={() => setAll(!all)}
             >
               <span className={SLOT}>
@@ -1367,7 +1367,7 @@ function Transcript(props: {
             variant="float"
             shape="pill"
             // Not over the few lines a phone's keyboard leaves: it is back once the keyboard is down.
-            className="absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 in-data-[keyboard]:hidden"
+            className="absolute bottom-3 left-1/2 z-2 -translate-x-1/2 in-data-[keyboard]:hidden"
             onClick={() => {
               const el = ref.current
               if (!el) return

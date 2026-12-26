@@ -244,7 +244,7 @@ export function RepositoryCombobox({
           </Button>
         </PopoverTrigger>
         <PopoverContent
-          className="w-(--radix-popover-trigger-width) rounded-lg border p-0 shadow-md ring-0"
+          className="w-(--radix-popover-trigger-width) rounded-lg border p-0 ring-0"
           // The search takes focus, not the first link.
           onOpenAutoFocus={(e) => e.preventDefault()}
         >
