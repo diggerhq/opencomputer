@@ -15,7 +15,7 @@ import { type CanUseTool, type EffortLevel, type HookCallbackMatcher, type HookE
 import type { Inbox } from './inbox.js';
 import { DEFAULT_EFFORT } from '../../../tiers.js';
 import { SYSTEM_APPEND } from '../../system-prompt.js';
-import { READ_THREAD_TOOL } from '../../threads.js';
+import { READ_TOOLS } from '../../threads.js';
 import { workspacePrompt } from './workspace-prompt.js';
 
 export interface HarnessSpec {
@@ -87,8 +87,11 @@ function shared(h: SpareSpec, fast = true): Options {
     },
     hooks: h.hooks,
     mcpServers: { calvin: h.calvin },
-    // Reading a thread the gateway already checked never asks (021 D9); posting does, outside bypass.
-    allowedTools: [READ_THREAD_TOOL],
+    // Reading a thread or its links, which the gateway already checked, never asks (021 D9); posting does, outside bypass.
+    allowedTools: [...READ_TOOLS],
+    // Only a person changes a thread's mode. In plan mode Claude Code asks before nearly every command,
+    // and it lets the agent enter it unasked, even from bypass. `!mode plan` still plans.
+    disallowedTools: ['EnterPlanMode'],
   };
 }
 

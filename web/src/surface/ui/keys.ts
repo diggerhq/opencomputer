@@ -107,9 +107,22 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
       k: plain(() => move(-1)),
       '$mod+Shift+o': mod(() => startThread(surface)),
       '$mod+Shift+h': mod(() => surface.openHome()),
+      '$mod+Shift+l': mod(() => {
+        const sid = surface.get().loc.thread
+        if (sid) surface.copyLink({ thread: sid })
+      }),
       '$mod+k': (e) => {
         e.preventDefault()
         surface.setPalette(!surface.get().palette)
+      },
+      // Find in the open thread, also while typing. With no thread or a review open, the browser's own find.
+      '$mod+f': (e) => {
+        const s = surface.get()
+        if (!s.loc.thread || s.loc.result || s.palette || s.keysSheet) return
+        // Asked for again from the bar: the browser's own.
+        if (e.target instanceof Element && e.target.closest('[data-find-bar]')) return
+        e.preventDefault()
+        surface.openFind()
       },
       '$mod+r': mod(() => {
         const s = surface.get()
@@ -165,7 +178,10 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         const s = surface.get()
         if (s.keysSheet) return surface.setKeysSheet(false)
         if (s.palette) return surface.setPalette(false)
+        if (s.find) return surface.closeFind()
         if (typing(e)) return (e.target as HTMLElement).blur()
+        // A phone's pane, unless a dialog over it was what closed.
+        if (s.loc.pane) return e.defaultPrevented ? undefined : surface.closePane()
         if (s.loc.result) return surface.closeResult()
       },
       // Each handler decides about fields itself: ⌘K and Escape work while typing.

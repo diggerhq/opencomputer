@@ -3,6 +3,7 @@ import {
   ArrowUp,
   ArrowUpRight,
   ChevronRight,
+  ChevronUp,
   CornerDownRight,
   Check,
   ChevronDown,
@@ -18,7 +19,6 @@ import {
   GitPullRequest,
   Globe,
   House,
-  Link,
   ListTree,
   LogOut,
   Maximize2,
@@ -27,6 +27,7 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
+  Search,
   Smartphone,
   Square,
   SquareTerminal,
@@ -38,6 +39,13 @@ import {
 // The surface's icons, at the sizes it shows them.
 
 const ic = 'size-3.5'
+
+// What is done with a passage, a message or a thread (work 194), drawn as one set: one light line.
+const act = (d: string) => (
+  <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d={d} />
+  </svg>
+)
 export const I = {
   pr: <GitPullRequest className={ic} />,
   files: <FileDiff className={ic} />,
@@ -45,8 +53,12 @@ export const I = {
   device: <Smartphone className={ic} />,
   doc: <FileText className={ic} />,
   chev: <ChevronDown className="size-3" />,
+  chevUp: <ChevronUp className={ic} />,
+  chevDown: <ChevronDown className={ic} />,
+  close: <X className={ic} />,
   chevR: <ChevronRight className="size-3.5" />,
   home: <House className="size-4" />,
+  search: <Search className={ic} />,
   move: <CornerDownRight className={ic} />,
   out: <ArrowUpRight className={ic} />,
   threads: <ListTree className={ic} />,
@@ -55,7 +67,6 @@ export const I = {
   check: <Check className={ic} />,
   reopen: <Undo2 className={ic} />,
   keep: <Pin className={ic} />,
-  link: <Link className={ic} />,
   clock: <Clock className={ic} />,
   up: <ArrowUp className={ic} />,
   show: <Eye className={ic} />,
@@ -73,4 +84,9 @@ export const I = {
   expand: <Maximize2 className={ic} />,
   file: <File className={ic} />,
   download: <Download className={ic} />,
+  link: act('M6.7 9.3a2.6 2.6 0 0 0 3.7 0l2.3-2.3a2.6 2.6 0 0 0-3.7-3.7l-.9.9M9.3 6.7a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.9-.9'),
+  // Passed on to someone, as mail is forwarded.
+  look: act('M10 4.25 13.25 7.5 10 10.75M13.25 7.5H6.5A3.75 3.75 0 0 0 2.75 11.25V12'),
+  // A highlight is its colour.
+  swatch: <span className="bg-mark ring-mark-edge block size-3 rounded-full ring-1 ring-inset" />,
 }

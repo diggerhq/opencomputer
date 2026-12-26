@@ -29,9 +29,11 @@ export type Item =
     }
   // `streaming`: still being written; its key is the one it keeps once whole.
   | { kind: 'agent'; key: string; text: string; at: string; streaming?: boolean }
-  // A run of a turn's work between its messages: its steps and thinking, in
-  // order, drawn as one line (see buildTranscript).
-  | { kind: 'work'; key: string; entries: Entry[]; settled: boolean; ms: number | null; at: string }
+  // All of a turn's work, its steps and thinking in order, drawn as one line
+  // (see placed). `since`: when it began, moved on by what it waited for the
+  // person; `ms`: how long it worked, once settled. Either is null when that
+  // is not known. `whole`: the turn's start is here, so nothing is missing.
+  | { kind: 'work'; key: string; entries: Entry[]; settled: boolean; whole: boolean; since: string | null; ms: number | null; at: string }
   | { kind: 'ask'; key: string; ask: Ask; at: string }
   // A file the agent sent (design 022 5.1), drawn where it was sent; one from a
   // subagent names its run. Whether its bytes can be read is the store's row.
@@ -60,21 +62,34 @@ export type Delivery = 'sending' | 'queued' | 'waiting' | 'next' | 'failed'
 export type Behind = { title: string; since: string }
 
 // A subagent: its latest state, and its steps so far. `activity`: what it is
-// doing now, while it runs. `before`: what the parent thought before launching
-// it, when that was all it did between this one and the one before.
-export type SubRow = { key: string; sub: Subagent; steps: Step[]; activity: string | null; before: Entry[]; at: string }
+// doing now, while it runs.
+export type SubRow = { key: string; sub: Subagent; steps: Step[]; activity: string | null; at: string }
 
-// What the fold makes before work and subagents are grouped: each subagent on
-// its own, and each of a turn's steps and thinking on its own (`entry`), or
-// where the turn started (no `entry`). `key`: the line's, if it begins one.
+// A subagent before those launched one after another are grouped.
 type Lone = SubRow & { kind: 'subagent' }
-type Run = { kind: 'run'; key: string; turnId: string; entry?: Entry; page?: true; at: string }
-type Built = Item | Lone | Run
+type Built = Item | Lone
+
+// What is known of a turn while its events are read. Places are indexes into
+// the items: `answer` of its last message, `end` of where it ended.
+type Turn = {
+  id: string
+  entries: Entry[]
+  // Its first event is here, and when that was.
+  whole: boolean
+  from: string
+  answer: number | null
+  end: { at: string; place: number; completed: boolean; ms: number | null } | null
+  // How long it waited for the person, and since when it does now.
+  waited: number
+  asks: Set<string>
+  asking: string | null
+}
 
 export type Step = { kind: 'step'; key: string; title: string; status: 'running' | 'done' | 'failed' }
 
-// `text` of thinking is empty when the model hid it.
-export type Entry = Step | { kind: 'thinking'; key: string; text: string; ms: number | null }
+// `text` of thinking is empty when the model hid it. `said`: where a message
+// of the turn, drawn in the conversation, falls among its steps.
+export type Entry = Step | { kind: 'thinking'; key: string; text: string; ms: number | null } | { kind: 'said'; key: string; text: string }
 
 export type OpenBlock = { blockId: string; type: string; turnId: string; text: string }
 
@@ -103,15 +118,17 @@ const PAGE_TOOL = /(?:^|_|\.|\/)page_(?:edit|read)$/
 const withoutSlackHeader = (text: string | null): string | null =>
   text && text.replace(/^\[Slack: from [^\n]*\]\n?/gm, '').trim()
 
-// One rule for what a turn shows (work 133): every message the agent writes
-// stays in view, in place, from its first streamed token; what it does between
-// its messages (steps, thinking) is work, one line per run (see lines). A turn
-// is laid out in order as it goes, so nothing it does later moves what is drawn.
+// One rule for what a turn shows (work 133, 187): every message the agent
+// writes stays in view, in order, from its first streamed token; what it does
+// between its messages (steps, thinking) is one line for the whole turn, last
+// while the turn runs and above its answer once it has ended (see placed).
 //
 // An item is created, keyed and placed by its first event; later events only
 // update it (work 139). So the events may be the log's end, starting anywhere:
 // what is built from them is the end of what the whole log builds, and the
-// events before them, arriving later, add items above and move none.
+// events before them, arriving later, add items above and move none. A turn's
+// line is placed by the turn's end, so that holds for it too; what it says of
+// the turn grows as more of it is read.
 //
 // `me`: the person looking. `open`: the text still streaming, drawn as the
 // message it will become, under the same key.
@@ -143,11 +160,32 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
   }
   // Steps running in each turn, by when they began, for what a steer waits behind.
   const running = new Map<string, { title: string; since: string; turnId: string }>()
-  const addEntry = (e: ApiEvent, key: string, entry: Entry) => {
-    items.push({ kind: 'run', key, turnId: e.turnId ?? '', entry, at: e.createdAt })
+  const turns = new Map<string, Turn>()
+  // Turns whose first message is here.
+  const begun = new Set<string>()
+  // The turn an event of its own belongs to. One turn runs at a time: a new
+  // one leaves an earlier one that never said it ended.
+  const turnOf = (e: ApiEvent): Turn => {
+    const id = e.turnId ?? ''
+    let t = turns.get(id)
+    if (!t) {
+      for (const o of turns.values()) o.end ??= { at: e.createdAt, place: items.length, completed: false, ms: null }
+      t = { id, entries: [], whole: begun.has(id), from: e.createdAt, answer: null, end: null, waited: 0, asks: new Set(), asking: null }
+      turns.set(id, t)
+    }
+    return t
   }
-  const settle = (turnId: string | null | undefined, at: string) => {
-    if (!ended.has(turnId ?? '')) ended.set(turnId ?? '', at)
+  const resume = (t: Turn, at: string) => {
+    if (t.asking) t.waited += Date.parse(at) - Date.parse(t.asking)
+    t.asking = null
+  }
+  const settle = (e: ApiEvent, ms: number | null = null) => {
+    const id = e.turnId ?? ''
+    if (!ended.has(id)) ended.set(id, e.createdAt)
+    const t = turns.get(id)
+    if (!t || t.end) return
+    resume(t, e.createdAt)
+    t.end = { at: e.createdAt, place: items.length, completed: e.type === 'turn.completed', ms }
   }
   for (const e of events) {
     const d = (e.data ?? {}) as Record<string, unknown>
@@ -176,6 +214,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
             ...(attachments && { attachments }),
           }
           const delivery = str(d.delivery)
+          if (e.turnId && delivery !== 'steered') begun.add(e.turnId)
           if ((delivery === 'steered' || delivery === 'queued') && e.turnId && !ended.has(e.turnId))
             unread.push({ item, seq: e.seq, turnId: e.turnId, queued: delivery === 'queued' })
           else items.push(item)
@@ -187,6 +226,9 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         const text = str(d.text)
         if (!text) break
         const item: Agent = { kind: 'agent', key: str(d.blockId) ?? e.id, text, at: e.createdAt }
+        const turn = turnOf(e)
+        turn.answer = items.length
+        turn.entries.push({ kind: 'said', key: `said-${item.key}`, text })
         items.push(item)
         break
       }
@@ -195,12 +237,13 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       case 'tool.failed': {
         // Keeping the summary above the box is not a step of the work: the box shows it (work 189).
         if (PAGE_TOOL.test(str(d.toolName) ?? '') && !d.subagentId) {
-          if (e.type === 'tool.started') items.push({ kind: 'run', key: `work-${str(d.callId) ?? e.id}`, turnId: e.turnId ?? '', page: true, at: e.createdAt })
+          turnOf(e)
           break
         }
         // A subagent's steps are its own; other nested calls are not shown.
         const sub = subs.get(str(d.subagentId) ?? '')
         if (!sub && (d.parentCallId || d.subagentId)) break
+        const turn = sub ? null : turnOf(e)
         const callId = str(d.callId) ?? e.id
         const status = e.type === 'tool.started' ? 'running' : e.type === 'tool.completed' ? 'done' : 'failed'
         if (!sub && status === 'running') running.set(callId, { title: str(d.title) ?? str(d.toolName) ?? 'Tool', since: e.createdAt, turnId: e.turnId ?? '' })
@@ -213,7 +256,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
           step = { kind: 'step', key: `step-${callId}`, title: str(d.title) ?? str(d.toolName) ?? 'Tool', status }
           steps.set(callId, step)
           if (sub) sub.steps.push(step)
-          else addEntry(e, `work-${callId}`, step)
+          else turn?.entries.push(step)
         }
         if (sub) {
           if (status === 'running') sub.activity = step.title
@@ -233,7 +276,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
             for (const s of seen.steps) if (s.status === 'running') s.status = 'done'
           }
         } else if (e.type === 'subagent.started') {
-          const item: Sub = { kind: 'subagent', key: `sa-${a.id}`, sub: a, steps: [], activity: a.activity ?? null, before: [], at: e.createdAt }
+          const item: Sub = { kind: 'subagent', key: `sa-${a.id}`, sub: a, steps: [], activity: a.activity ?? null, at: e.createdAt }
           subs.set(a.id, item)
           items.push(item)
         }
@@ -244,6 +287,13 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         const ask = d.ask as Ask | undefined
         if (!ask) break
         const seen = asks.get(ask.id)
+        const turn = turns.get(ask.turnId ?? e.turnId ?? '') ?? (e.type === 'ask.opened' ? turnOf(e) : undefined)
+        if (turn && !turn.end) {
+          if (e.type === 'ask.opened') {
+            turn.asks.add(ask.id)
+            turn.asking ??= e.createdAt
+          } else if (turn.asks.delete(ask.id) && !turn.asks.size) resume(turn, e.createdAt)
+        }
         if (seen) seen.ask = ask
         else if (e.type === 'ask.opened') {
           const item = { kind: 'ask' as const, key: `ask-${ask.id}`, ask, at: e.createdAt }
@@ -255,18 +305,16 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       case 'attachment.shared': {
         const file = d as unknown as AttachmentShared
         if (!file.attachment?.id) break
+        if (!file.subagentId) turnOf(e)
         const run = file.subagentId ? (subs.get(file.subagentId)?.sub.name ?? 'a subagent') : null
         items.push({ kind: 'file', key: `fl-${file.attachment.id}`, file, run, at: e.createdAt })
         break
       }
       case 'reasoning.completed': {
         if (d.parentCallId) break
-        addEntry(e, `work-${e.id}`, { kind: 'thinking', key: e.id, text: str(d.text) ?? '', ms: typeof d.durationMs === 'number' ? d.durationMs : null })
+        turnOf(e).entries.push({ kind: 'thinking', key: e.id, text: str(d.text) ?? '', ms: typeof d.durationMs === 'number' ? d.durationMs : null })
         break
       }
-      case 'session.compacted':
-        items.push({ kind: 'line', key: e.id, text: 'Context compacted', tone: 'muted', at: e.createdAt })
-        break
       // Written by a track's agent before tracks went (design 026): old journals still hold them.
       case 'track.note': {
         const text = str(d.text)
@@ -274,7 +322,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         break
       }
       case 'turn.failed': {
-        settle(e.turnId, e.createdAt)
+        settle(e)
         const err = d.error as { message?: unknown } | undefined
         const message = str(err?.message)
         // The harness's own word for a key the provider refused (work 164).
@@ -286,7 +334,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         break
       }
       case 'turn.cancelled':
-        settle(e.turnId, e.createdAt)
+        settle(e)
         // A queued message whose turn is withdrawn before it starts comes
         // first; steers the stopped turn did not take start the next one.
         read((u) => u.queued && u.turnId === e.turnId, e.createdAt)
@@ -294,10 +342,11 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         read((u) => u.turnId === e.turnId, e.createdAt)
         break
       case 'turn.completed':
-        settle(e.turnId, e.createdAt)
+        settle(e, typeof d.durationMs === 'number' ? d.durationMs : null)
         read((u) => !u.queued && u.turnId === e.turnId, e.createdAt)
         break
       case 'turn.steered': {
+        turnOf(e)
         const seq = d.messageSeq
         read((u) => u.seq === seq, e.createdAt)
         break
@@ -305,8 +354,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       case 'turn.started': {
         const id = e.turnId ?? ''
         read((u) => u.queued && u.turnId === id, e.createdAt)
-        // The turn's work line is drawn from its start, so what comes later does not move it.
-        if (!ended.has(id)) items.push({ kind: 'run', key: `work-${id}`, turnId: id, at: e.createdAt })
+        if (!ended.has(id)) Object.assign(turnOf(e), { whole: true, from: e.createdAt })
         break
       }
     }
@@ -316,7 +364,8 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
     const last = events[events.length - 1]
     items.push({ kind: 'agent', key: open.blockId, text: open.text, at: last?.createdAt ?? new Date(0).toISOString(), streaming: true })
   }
-  const out = lines(items, ended)
+  const launches = new Set([...subs.values()].map((s) => `step-${s.sub.callId}`))
+  const out = placed(items, [...turns.values()], launches, events[events.length - 1]?.createdAt ?? '')
   // Not read yet: last, with where each waits.
   for (const u of unread) {
     let behind: Behind | undefined
@@ -324,81 +373,74 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       for (const r of running.values()) if (r.turnId === u.turnId && (!behind || r.since < behind.since)) behind = { title: r.title, since: r.since }
     out.push({ ...u.item, state: u.queued ? 'next' : 'waiting', ...(behind ? { behind } : {}) })
   }
-  return grouped(out, new Set([...subs.values()].map((s) => `step-${s.sub.callId}`)))
+  return grouped(out)
 }
 
-// A turn's steps and thinking with nothing else between them are one work
-// line. It is settled once anything follows it or its turn ends, having worked
-// until then, from the turn's start or its first entry. A line reserved at the
-// turn's start that nothing came to goes once the turn moves on.
-function lines(items: Built[], ended: ReadonlyMap<string, string>): (Item | Lone)[] {
-  const out: (Item | Lone)[] = []
-  for (let i = 0; i < items.length; ) {
-    const first = items[i]
-    if (first.kind !== 'run') {
-      out.push(first)
-      i++
-      continue
-    }
-    const run: Run[] = []
-    for (let it = items[i]; it?.kind === 'run' && it.turnId === first.turnId; it = items[++i]) run.push(it)
-    const end = ended.get(first.turnId)
-    const until = [items[i]?.at, end].filter((t) => t !== undefined).sort()[0]
-    const entries = run.flatMap((r) => (r.entry ? [r.entry] : []))
-    if (!entries.length && until !== undefined) continue
-    // After its answer the agent may think, write the summary and end: the answer stays the last thing said.
-    const opens = run.some((r) => !r.entry && !r.page)
-    if (end !== undefined && !opens && run.some((r) => r.page) && entries.every((en) => en.kind === 'thinking')) continue
-    out.push({
-      kind: 'work',
-      key: first.key,
-      entries: end === undefined ? entries : entries.map((en) => (en.kind === 'step' && en.status === 'running' ? { ...en, status: 'done' } : en)),
-      settled: until !== undefined,
-      ms: until === undefined ? null : Date.parse(until) - Date.parse(first.at),
-      at: first.at,
-    })
+// Each turn's work, in its one place (work 187). While the turn runs it is the
+// last thing drawn, so messages come in above it and none moves. Once the turn
+// has ended it is right above the answer, the turn's last message; a turn that
+// was stopped, failed or said nothing has it where it ended. A turn waiting
+// for the person has it above what it asks, which stays the last thing said.
+//
+// A turn that only talked has no line, nor does one that only thought and
+// keeps those thoughts hidden. One whose start is not here has a line, since
+// what it did may be up there: it must not appear between items already drawn.
+function placed(items: Built[], turns: readonly Turn[], launches: ReadonlySet<string>, last: string): Built[] {
+  const before = new Map<number, Item[]>()
+  for (const t of turns) {
+    // What waits for the person, if nothing came after it.
+    let asked = items.length
+    if (!t.end)
+      for (let it = items[asked - 1]; it?.kind === 'ask' && it.ask.status === 'open'; it = items[asked - 1]) asked--
+    const ask = asked < items.length ? items[asked] : undefined
+    const settled = !!t.end || !!ask
+    const did = t.entries.some((en) => en.kind === 'step' || (en.kind === 'thinking' && en.text))
+    if (settled && t.whole && !did) continue
+    // A launch is its subagent's row, so it is not also a step; what was said
+    // last divides nothing.
+    let entries = t.entries.filter((en) => !launches.has(en.key))
+    while (entries[entries.length - 1]?.kind === 'said') entries = entries.slice(0, -1)
+    if (t.end) entries = entries.map((en) => (en.kind === 'step' && en.status === 'running' ? { ...en, status: 'done' } : en))
+    const from = t.whole ? t.from : null
+    const until = t.end?.at ?? ask?.at
+    const span = from && until ? Date.parse(until) - Date.parse(from) : (t.end?.ms ?? null)
+    const place = !t.end ? asked : t.end.completed ? (t.answer ?? t.end.place) : t.end.place
+    before.set(place, [
+      ...(before.get(place) ?? []),
+      {
+        kind: 'work',
+        key: `work-${t.id}`,
+        entries,
+        settled,
+        whole: t.whole,
+        since: from && new Date(Date.parse(from) + t.waited).toISOString(),
+        ms: settled && span !== null ? Math.max(0, span - t.waited) : null,
+        // Where it is drawn: items are put in order by their time.
+        at: place < items.length ? items[place].at : (t.end?.at ?? last),
+      },
+    ])
+  }
+  if (!before.size) return items
+  const out: Built[] = []
+  for (let i = 0; i <= items.length; i++) {
+    out.push(...(before.get(i) ?? []))
+    if (i < items.length) out.push(items[i])
   }
   return out
 }
 
-// Subagents launched one after another are one group (work 148). A launch is
-// its row, so it is not also a step of the parent's line. The parent's work
-// between two of them, when it only thought and launched the next, is not a
-// line of its own: the thinking goes with the next row. Anything else the
-// parent did between (another step, a message, an ask) ends the group, and
-// keeps its line.
-function grouped(items: (Item | Lone)[], launches: Set<string>): Item[] {
+// Subagents with nothing drawn between them are one group (work 148).
+function grouped(items: Built[]): Item[] {
   const out: Item[] = []
-  const row = (r: Lone): SubRow => ({ key: r.key, sub: r.sub, steps: r.steps, activity: r.activity, before: r.before, at: r.at })
-  const onlyLaunch = (w: Item | Lone | undefined): w is Extract<Item, { kind: 'work' }> =>
-    w?.kind === 'work' && w.entries.every((en) => en.kind === 'thinking' || (en.kind === 'step' && launches.has(en.key)))
-  for (let i = 0; i < items.length; i++) {
-    const it = items[i]
-    if (it.kind === 'work') {
-      const entries = it.entries.filter((en) => !launches.has(en.key))
-      // A line that only launched: the rows say it.
-      if (entries.length < it.entries.length) {
-        if (entries.length) out.push({ ...it, entries })
-        continue
-      }
-    }
+  for (const it of items) {
     if (it.kind !== 'subagent') {
       out.push(it)
       continue
     }
-    const subs = [row(it)]
-    for (;;) {
-      const next = items[i + 1]
-      if (next?.kind === 'subagent') {
-        subs.push(row(next))
-        i++
-      } else if (onlyLaunch(next) && items[i + 2]?.kind === 'subagent') {
-        const after = items[i + 2] as Lone
-        subs.push({ ...row(after), before: next.entries.filter((en) => en.kind === 'thinking') })
-        i += 2
-      } else break
-    }
-    out.push({ kind: 'subagents', key: subs[0].key, subs, at: subs[0].at })
+    const row: SubRow = { key: it.key, sub: it.sub, steps: it.steps, activity: it.activity, at: it.at }
+    const group = out[out.length - 1]
+    if (group?.kind === 'subagents') group.subs.push(row)
+    else out.push({ kind: 'subagents', key: row.key, subs: [row], at: row.at })
   }
   return out
 }
@@ -409,6 +451,13 @@ function grouped(items: (Item | Lone)[], launches: Set<string>): Item[] {
 const messageKey = (e: ApiEvent): string => {
   const id = (e.data as { messageId?: unknown } | undefined)?.messageId
   return typeof id === 'string' ? id : (e.turnId ?? e.id)
+}
+
+/** The key the message of event `e` is drawn under; null for an event that is not a message. */
+export function messageKeyOf(e: ApiEvent): string | null {
+  if (e.type === 'message.received') return messageKey(e)
+  if (e.type === 'message.completed') return str((e.data as Record<string, unknown> | undefined)?.blockId) ?? e.id
+  return null
 }
 
 // The person's own messages that no event shows yet: queued here, waiting in
@@ -581,6 +630,9 @@ export function anchorKey(items: readonly Item[], events: readonly ApiEvent[], a
         ? events.find((x) => str((x.data as Record<string, unknown> | undefined)?.callId) === call)
         : undefined
   if (!e) return null
+  // A message is itself, wherever it is drawn: one the agent read later is not where it was sent.
+  const said = messageKeyOf(e)
+  if (said && e.seq === at && items.some((i) => i.key === said)) return said
   const c = str((e.data as Record<string, unknown> | undefined)?.callId)
   const k = c ? holding(c) : null
   if (k) return k

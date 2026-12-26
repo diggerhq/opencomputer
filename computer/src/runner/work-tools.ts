@@ -35,6 +35,10 @@ export function needArgs(sid: string, a: { what: string; options?: Array<{ label
   return { sid, what: a.what, ...(options ? { options } : {}), ...(recommend !== undefined ? { recommend } : {}), ...(a.holds?.trim() ? { holds: a.holds.trim() } : {}) };
 }
 
+/** Models may return text written between tool calls only as condensed thinking, which is not saved as a message. */
+const REPLY_LAST =
+  'When your other tool calls are done, write your full reply as your last message, with everything they need to answer. Text you wrote before this call may not have reached them, so do not refer back to it.';
+
 export function workTools(w: Work): CalvinTool[] {
   const own = () => w.session().id;
   const tools = [
@@ -43,7 +47,8 @@ export function workTools(w: Work): CalvinTool[] {
       'Say this thread cannot go on with something until the person decides or does it: `what`, in one line, as they read it on their home. Call it before you end a turn that asks them to ' +
         'approve, choose or answer (a spec or plan to approve, a question): nothing else raises it, and a question left only in your reply goes unseen. ' +
         'The need shows only `what`: what they need to answer or act on (the command to run, the plan, the choices) goes in your reply, never only here. ' +
-        `Give up to ${NEED_OPTIONS_MAX} \`options\` when the answer is a choice (each a short label and, optionally, what it leads to), \`recommend\` the one you would pick, and say in \`holds\` what waits on the answer. ` +
+        'Write that reply in full after this call, as your last message, with no tool call after it: text written before a tool call may not reach the person. ' +
+        `Give up to ${NEED_OPTIONS_MAX} \`options\` when the answer is a choice (each a short label, without a link to a thread, and, optionally, what it leads to), \`recommend\` the one you would pick, and say in \`holds\` what waits on the answer. ` +
         'Do not go on with what it holds until they answer. You may have more than one open; each stays open until they answer or you withdraw it (withdraw_need). Returns the need\'s id.',
       {
         what: z.string().min(1).max(500).describe('One line: what you need from the person'),
@@ -65,7 +70,8 @@ export function workTools(w: Work): CalvinTool[] {
         answer('not raised', async () => {
           const r = await mutate(w, 'thread.attention', needArgs(own(), a), { key: keyOf(call) });
           const id = r?.value?.needId;
-          return typeof id === 'string' ? `Raised the need ${id}; it stays open until the person answers or you withdraw it.` : 'Marked as needing the person.';
+          const raised = typeof id === 'string' ? `Raised the need ${id}; it stays open until the person answers or you withdraw it.` : 'Marked as needing the person.';
+          return `${raised} ${REPLY_LAST}`;
         }),
       always,
     ),
@@ -92,7 +98,9 @@ export function workTools(w: Work): CalvinTool[] {
     ),
     tool(
       'propose_done',
-      'Say this thread\'s work is finished: it shows as finished, not confirmed, and the person marks it Done or tells you more. `outcome`: what was achieved, in one line. Done is theirs; you never mark it yourself.',
+      'Say this thread\'s work is finished: it shows as finished, not confirmed, and the person marks it Done or tells you more. ' +
+        'Finished is when the person can stop holding it, not when your part is: a pull request still to merge, a rollout to check or a question still open is work left, which the thread should keep showing. ' +
+        '`outcome`: what was achieved, in one line. Done is theirs; you never mark it yourself.',
       { outcome: z.string().min(1).max(500).optional().describe('One line: what was done') },
       ({ outcome }, call) =>
         answer('not proposed', async () => {

@@ -197,7 +197,7 @@ const sandbox = LAUNCH === 'podman'
   ? sandboxHost({ env, image: config.image, abi: config.imageAbi, systemdRun: config.systemdRun, run: HOST_RUN, data: HOST_DATA, root: ROOT, version: VERSION, tm,
       modelSocket: config.modelSocket ?? MODEL_SOCKET, models: subs,
       mint: (spec, id, run) => api.mint(spec, id, run), serveTokens: runnerSockets,
-      serveHelper: (socket, allowed, memory) => tokens.serveHelper(socket, allowed, memory), running: (id) => allRunners().some((r) => r.id === id),
+      serveHelper: (socket, allowed, memory) => tokens.serveHelper(socket, allowed, memory), historyUrls: (object) => tokens.request(undefined, undefined, 'thread-history', object), running: (id) => allRunners().some((r) => r.id === id),
       adopt: (record, run, sock) => starts.adopt(record.id, sock, { verify: true, sandbox: { record, run } }),
       unpreview: (name, from) => previews.forget(name, from), sweepAgeMs: config.sweepAgeMs })
   : undefined;
@@ -265,6 +265,8 @@ async function onRunner(r: Runner, m: RunnerToHost) {
       return telemetry.relay(m.batch);
     case 'report':
       if (r.sandbox) m.report.forkPath = sandboxWorkspace(r.sandbox.record); // the runner says /workspace; the gateway keeps seeing host paths
+      // Work 183: busy, then not: a turn ended, and what it left in the worktrees goes to the thread mirror.
+      if (r.sandbox && r.key && r.report?.status === 'busy' && m.report.status !== 'busy') sandbox?.turnEnded(r.id);
       r.report = m.report;
       // A spare reports as it is claimed, before the host has it as the session's runner (startRunner forwards it then).
       return runners.get(r.key) === r && toGateway({ t: 'session', report: m.report });
@@ -294,6 +296,14 @@ async function onRunner(r: Runner, m: RunnerToHost) {
       // A container's worktrees are added inside it, from its record (sandbox/workspace.ts); the reported path is never used.
       return (r.sandbox ? sandbox!.checkout(r.id, m.repos) : checkoutRepos(forkPath!, m.repos)).then(
         (result) => send(r.sock, { t: 'checked-out', id: m.id, result } satisfies HostToRunner),
+        (e) => fail(String(e?.message ?? e)),
+      );
+    }
+    case 'deps-add': {
+      const fail = (error: string) => send(r.sock, { t: 'deps-added', id: m.id, error } satisfies HostToRunner);
+      if (!r.sandbox) return fail('only a sandboxed thread has a toolchain');
+      return sandbox!.toolchains.add(r.id, r.sandbox.record, m.packages).then(
+        ({ packages, saved }) => send(r.sock, { t: 'deps-added', id: m.id, result: { packages, saved } } satisfies HostToRunner),
         (e) => fail(String(e?.message ?? e)),
       );
     }

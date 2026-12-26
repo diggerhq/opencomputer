@@ -42,6 +42,13 @@ export function byOf(p: Principal): string {
   return `user:${p.subject}`;
 }
 
+/** The `by` of an event's actor (spec 34.1), or null without one. */
+export function byOfActor(actor: { id: string; via: string } | null): string | null {
+  if (!actor) return null;
+  if (actor.id === "platform" || actor.id === "system" || (actor.via as string) === "platform" || actor.via === "system") return "platform";
+  return actor.id.startsWith("cs_") ? `agent:${actor.id}` : `user:${actor.id}`;
+}
+
 export function platformPrincipal(org: string): Principal {
   return { org, subject: "platform", kind: "platform", via: "agent", scopes: [], audiences: [], admin: false, credential: { id: "platform", expiresAt: null } };
 }

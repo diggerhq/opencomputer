@@ -33,6 +33,8 @@ import { Palette } from './ui/Palette'
 import { Home } from './ui/Home'
 import { HomeAndNew } from './ui/HomeAndNew'
 import { ThreadPane } from './ui/ThreadPane'
+import { PhoneApp, PhoneFrame } from './phone/PhoneApp'
+import { usePhone } from './phone/use-phone'
 
 // The surface (spec part one, design 026 4): the list, then home or a thread's
 // page, and what opens over them. The same tree in the web tab and the Mac
@@ -40,15 +42,47 @@ import { ThreadPane } from './ui/ThreadPane'
 
 const Review = lazy(() => import('./ui/Review'))
 
+// The list's button and search, the two over Home and New, keep to that block's lines: its edges, its corners,
+// Home's icon under the first's, and New's last letter under the end of the second (12px and the border).
+const OVER =
+  'text-muted-foreground hover:bg-row-hover hover:text-foreground h-8 rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-0 focus-visible:ring-inset'
+
+// The way into search that is seen (work 193): it opens the box ⌘K opens. Beside the list's button it says
+// its name while there is room, and stays where it is when the list goes.
+function SearchButton({ short, className }: { short?: boolean; className?: string }) {
+  const surface = useSurface()
+  const button = (
+    <button
+      type="button"
+      className={cn(
+        OVER,
+        'flex items-center gap-2 pl-2 text-left transition-colors outline-none [&_svg]:size-4',
+        short ? 'pr-2' : 'pr-3.25',
+        className,
+      )}
+      aria-label="Search"
+      onClick={() => surface.setPalette(true)}
+    >
+      {I.search}
+      {!short && (
+        <>
+          <span className="flex-1">Search</span>
+          <Kbd className="text-faint min-w-0 bg-transparent px-0 shadow-none">⌘K</Kbd>
+        </>
+      )}
+    </button>
+  )
+  return short ? <Tip label={<>Search <Kbd>⌘K</Kbd></>}>{button}</Tip> : button
+}
+
 function Shell({
-  account,
   me: meSlot,
   banner,
 }: {
-  account?: ReactNode
   me?: ReactNode
   banner?: ReactNode
 }) {
+  const phone = usePhone()
   const surface = useSurface()
   const root = useRef<HTMLDivElement>(null)
   const loc = useS((s) => s.loc)
@@ -66,26 +100,6 @@ function Shell({
     () => (root.current ? bindKeys(root.current, surface) : undefined),
     [surface],
   )
-  // On a phone the list and the composer stack, so the composer is never
-  // covered. A thread steps the list aside; a deep link that is
-  // already open does that on the first paint too. The start box keeps the
-  // list, the same shape as the loading skeleton.
-  const where = `${loc.thread}|${loc.result}|${loc.start}`
-  const lastWhere = useRef(where)
-  const phoneSeen = useRef(false)
-  useEffect(() => {
-    const phone = window.matchMedia('(max-width: 700px)').matches
-    if (!phone) return
-    const open = Boolean(loc.thread)
-    if (!phoneSeen.current) {
-      phoneSeen.current = true
-      if (open && !listHidden) surface.toggleList()
-      return
-    }
-    if (lastWhere.current === where) return
-    lastWhere.current = where
-    if (open && !listHidden) surface.toggleList()
-  }, [where, listHidden, surface, loc.thread])
   // The tab says when something needs the person (R27).
   useEffect(() => {
     document.title = `${needsYou ? '● ' : ''}OpenComputer`
@@ -108,10 +122,7 @@ function Shell({
       <Button
         variant="ghost"
         size="icon-sm"
-        className={cn(
-          'text-muted-foreground max-[700px]:hidden',
-          listHidden && 'fixed top-2.5 left-2 z-10',
-        )}
+        className={cn(OVER, 'w-10.5 border-0')}
         aria-label={listHidden ? 'Show list' : 'Hide list'}
         onClick={() => surface.toggleList()}
       >
@@ -128,39 +139,47 @@ function Shell({
         data-list={listHidden ? 'hidden' : 'shown'}
         ref={root}
       >
+        {phone ? (
+          <PhoneFrame root={root}>
+            {banner}
+            <PhoneApp me={meSlot} />
+          </PhoneFrame>
+        ) : (
         <div className="flex h-full flex-col">
           {banner}
-          <div className="hidden h-14 shrink-0 items-center border-b px-2 max-[700px]:flex">
-            {meSlot}
-          </div>
-          <div className="flex min-h-0 flex-1 max-[700px]:flex-col">
+          <div className="flex min-h-0 flex-1">
             <aside
               className={cn(
-                'bg-sidebar relative flex w-68 flex-none flex-col border-r select-none max-[700px]:max-h-[42%] max-[700px]:min-h-0 max-[700px]:w-full max-[700px]:flex-1 max-[700px]:border-r-0 max-[700px]:border-b',
-                listHidden && '-ml-68 max-[700px]:ml-0 max-[700px]:hidden',
+                'bg-sidebar relative flex w-68 flex-none flex-col border-r select-none',
+                listHidden && '-ml-68',
               )}
             >
               <div
                 className={cn(
-                  'flex h-12 flex-none items-center gap-2 px-3',
+                  'flex h-12 flex-none items-center px-2',
                   DRAG,
                 )}
               >
-                {/* The window's own buttons sit at the left in the Mac app. */}
-                {desktop && <span className="flex-1" />}
-                {account && (
-                  <div className="flex min-w-0 flex-1 items-center">
-                    {account}
-                  </div>
-                )}
-                {sideButton}
+                {/* These two stay where they are when the list goes. */}
+                <div
+                  className={cn(
+                    'flex items-center',
+                    listHidden ? 'fixed top-2 left-2 z-10' : 'min-w-0 flex-1',
+                  )}
+                >
+                  {sideButton}
+                  <SearchButton
+                    short={listHidden}
+                    className={cn(!listHidden && 'min-w-0 flex-1')}
+                  />
+                </div>
               </div>
               <HomeAndNew />
               {ready ? <List /> : <div className="flex-1" />}
               {!listHidden && (
                 <AppUpdatePill className="mx-3 mb-2 self-start" />
               )}
-              <div className="text-muted-foreground text-meta flex items-center gap-1 border-t px-2 py-2 max-[700px]:hidden">
+              <div className="text-muted-foreground text-meta flex items-center gap-1 border-t px-2 py-2">
                 {meSlot ?? (
                   <>
                     {me && (
@@ -239,7 +258,7 @@ function Shell({
               </div>
             </aside>
             <main
-              className="relative flex min-w-0 flex-1 max-[700px]:min-h-0 max-[700px]:overflow-clip"
+              className="relative flex min-w-0 flex-1"
               data-mode={home ? 'home' : 'thread'}
             >
               <section
@@ -260,6 +279,7 @@ function Shell({
           </div>
           {listHidden && <AppUpdatePill className="mb-2 self-center" />}
         </div>
+        )}
         <Palette />
         <KeysSheet />
         <Toasts />
@@ -268,18 +288,14 @@ function Shell({
   )
 }
 
-// `account`: what the host shows of where the person is (the web tab's
-// organization and its switcher); `me`, who they are and the way out to the
-// rest of the host; `banner`, what the host must say over everything
-// (billing).
+// `me`: who the person is and the way out to the rest of the host; `banner`,
+// what the host must say over everything (billing).
 export function Surface({
   host,
-  account,
   me,
   banner,
 }: {
   host: Host
-  account?: ReactNode
   me?: ReactNode
   banner?: ReactNode
 }) {
@@ -305,7 +321,7 @@ export function Surface({
   if (!surface) return <WorkSkeleton wait="surface" />
   return (
     <SurfaceContext.Provider value={surface}>
-      <Shell account={account} me={me} banner={banner} />
+      <Shell me={me} banner={banner} />
       <PaintMark of="shell" />
     </SurfaceContext.Provider>
   )

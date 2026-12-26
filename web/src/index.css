@@ -55,6 +55,10 @@
 }
 
 @custom-variant dark (&:is(.dark *));
+/* The work surface's phone layout, and all the rest. The width is `PHONE` in surface/phone/use-phone.ts;
+   what is written here, below and in index.html is a copy of it, to be changed with it. */
+@custom-variant phone (@media (max-width: 700px));
+@custom-variant wide (@media not all and (max-width: 700px));
 
 @theme inline {
   /* Type */
@@ -85,6 +89,7 @@
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
+  --color-scrim: var(--scrim);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
@@ -121,6 +126,8 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
 
   /* Session lifecycle status (solid = dot/icon/text; -bg = badge tint) */
+  --color-mark: var(--mark);
+  --color-mark-edge: var(--mark-edge);
   --color-status-running: var(--status-running);
   --color-status-running-bg: var(--status-running-bg);
   --color-status-stopped: var(--status-stopped);
@@ -194,6 +201,10 @@
   --shadow-overlay:
     0 0 0 1px rgb(20 19 17 / 0.03), 0 12px 32px -12px rgb(20 19 17 / 0.12),
     0 2px 6px -2px rgb(20 19 17 / 0.04);
+  /* What takes over the page (dialogs, sheets) stands further off it than a menu does. */
+  --shadow-modal:
+    0 0 0 1px rgb(20 19 17 / 0.06), 0 24px 64px -12px rgb(20 19 17 / 0.35),
+    0 4px 12px -2px rgb(20 19 17 / 0.12);
   /* raised surfaces (composer, cards) and raised controls (outline,
      primary). Two layers: a tight contact shadow and a soft ambient one. */
   --shadow-raised:
@@ -227,6 +238,10 @@
   --panel: #fcfaf6;
   --panel-2: #efece4;
 
+  /* Over the page while a dialog or a sheet is open. A mid tone, not black: it fades the page's ink as
+     well as its paper, so what is behind stops competing with what is in front. */
+  --scrim: rgb(104 99 90 / 0.42);
+
   /* Subtle fills (hover, secondary buttons, muted chips) */
   --secondary: #efece4;
   --secondary-foreground: #1c1b16;
@@ -250,6 +265,8 @@
      sidebar, card) instead of a fixed colour that matches one of them. */
   --row-hover: color-mix(in oklab, var(--foreground) 3.5%, transparent);
   --row-selected: color-mix(in oklab, var(--foreground) 7%, transparent);
+  /* The list's indent guides: there when looked for, never read first. */
+  --guide: color-mix(in oklab, var(--foreground) 6%, transparent);
 
   /* Destructive (solid button bg; darker than site 60% for AA white text) */
   --destructive: hsl(0 70% 45%);
@@ -316,6 +333,7 @@
   --popover: hsl(40 5% 11.5%);
   --popover-foreground: hsl(38 13% 84%);
   --panel: hsl(40 6% 10%);
+  --scrim: rgb(10 9 8 / 0.64);
   --panel-2: hsl(40 5% 12.7%);
 
   --secondary: hsl(40 5% 12.7%);
@@ -374,6 +392,9 @@
   --shadow-overlay:
     inset 0 1px 0 rgb(255 255 255 / 0.04), 0 16px 40px -12px rgb(0 0 0 / 0.6),
     0 2px 6px -1px rgb(0 0 0 / 0.3);
+  --shadow-modal:
+    inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.05),
+    0 24px 64px -8px rgb(0 0 0 / 0.8), 0 4px 12px -2px rgb(0 0 0 / 0.5);
   /* Dark raises with light, not shadow: a 1px top highlight. */
   --shadow-raised:
     inset 0 1px 0 rgb(255 255 255 / 0.025), 0 1px 2px rgb(0 0 0 / 0.3),
@@ -506,11 +527,6 @@ html.dark:has(.surface) {
   caret-color: var(--live);
   font-family: var(--font-mono);
 }
-@media (min-width: 701px) {
-  [data-phone-only] {
-    display: none !important;
-  }
-}
 html:has(.surface) :where(p, li, h1, h2, h3) {
   overflow-wrap: anywhere;
 }
@@ -522,6 +538,100 @@ html:has(.surface) :where(p, li, h1, h2, h3) {
   color-scheme: dark;
   caret-color: var(--live);
   font-family: var(--font-mono);
+}
+/* iOS zooms the page when a field under 16px takes the focus. */
+@media (max-width: 700px) and (pointer: coarse) {
+  html:has(.surface) .cm-editor {
+    font-size: 1rem;
+  }
+}
+/* On a phone a toast is set in the surface's type, not sonner's own, and stands clear of the foot,
+   and of the keyboard under it (phone/viewport.ts). */
+@media (max-width: 700px) {
+  html:has(.surface) [data-sonner-toaster] {
+    font-family: var(--font-sans);
+    --mobile-offset-bottom: calc(var(--foot, 4.5rem) + 0.5rem) !important;
+    --mobile-offset-left: 0.75rem !important;
+    --mobile-offset-right: 0.75rem !important;
+  }
+  /* The words, then Undo, pressed at a thumb's size. */
+  html:has(.surface) [data-sonner-toast][data-styled='true'] {
+    padding: 0.375rem 0.375rem 0.375rem 0.875rem;
+    min-height: 2.75rem;
+    border-radius: 0.75rem;
+    font-size: var(--text-meta);
+  }
+  html:has(.surface) [data-sonner-toast][data-styled='true'] [data-button] {
+    background: var(--secondary);
+    color: var(--foreground);
+    border-radius: 0.5rem;
+    height: 2rem;
+    padding: 0 0.75rem;
+    font-size: var(--text-meta);
+    font-weight: 500;
+  }
+  html:has(.surface) :is([data-slot='dropdown-menu-item'], [data-slot='dropdown-menu-sub-trigger']) {
+    min-height: 2.5rem;
+    padding-inline: 0.75rem;
+  }
+  html:has(.surface) :is([data-slot='alert-dialog-action'], [data-slot='alert-dialog-cancel']) {
+    min-height: 2.75rem;
+  }
+}
+/* A phone's screen is the app, not a page in a browser: nothing flashes under the finger, a second
+   tap is not a zoom, and the page does not pull away from its edges. */
+@media (max-width: 700px) {
+  html:has(.surface) {
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+    touch-action: manipulation;
+  }
+}
+/* Into a thread and back out of it (phone/nav.ts): the screen comes in from the right over the one
+   it leaves, which gives way a little, and goes back the same way. */
+@media (max-width: 700px) {
+  html[data-nav]::view-transition-old(root),
+  html[data-nav]::view-transition-new(root) {
+    animation-duration: 0.36s;
+    animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+    animation-fill-mode: both;
+    mix-blend-mode: normal;
+  }
+  html[data-nav='push']::view-transition-old(root) {
+    animation-name: nav-under-out;
+  }
+  html[data-nav='push']::view-transition-new(root) {
+    animation-name: nav-over-in;
+  }
+  html[data-nav='pop']::view-transition-old(root) {
+    animation-name: nav-over-out;
+    z-index: 1;
+  }
+  html[data-nav='pop']::view-transition-new(root) {
+    animation-name: nav-under-in;
+  }
+}
+@keyframes nav-over-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes nav-over-out {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes nav-under-out {
+  to {
+    transform: translateX(-28%);
+    opacity: 0.6;
+  }
+}
+@keyframes nav-under-in {
+  from {
+    transform: translateX(-28%);
+    opacity: 0.6;
+  }
 }
 html:has(.surface) pre {
   overflow-wrap: normal;
@@ -623,4 +733,49 @@ html:has(.surface) * {
     #000 calc(100% - var(--edge)),
     transparent
   );
+}
+
+/* A highlighted passage (work 194, surface PassageMarks.tsx): a highlighter's wash, warm and faint.
+   It is read through, and is not the selection's blue. */
+:root {
+  --mark: #f3d277;
+  --mark-edge: rgb(120 84 0 / 0.22);
+}
+.dark {
+  --mark: #cf9f2e;
+  --mark-edge: rgb(255 255 255 / 0.16);
+}
+::highlight(point) {
+  background-color: rgb(244 200 74 / 0.3);
+}
+.dark ::highlight(point) {
+  background-color: rgb(234 179 8 / 0.24);
+}
+[data-point-open] [data-msg-acts] {
+  display: none;
+}
+/* Arriving at a passage by a link: it shows itself once, then rests. */
+.point-pulse {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 3px;
+  background-color: rgb(250 190 30 / 0.42);
+  animation: point-pulse 2s ease-out forwards;
+}
+@keyframes point-pulse {
+  0%,
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+/* Finding in a thread (work 193, surface Find.tsx): every match, and the one the reader is at. */
+::highlight(find) {
+  background-color: color-mix(in oklab, var(--live) 20%, transparent);
+}
+::highlight(find-now) {
+  background-color: var(--live);
+  color: var(--background);
 }

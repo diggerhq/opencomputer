@@ -23,6 +23,7 @@ import {
 import { tags } from '@lezer/highlight'
 import { GFM, parser } from '@lezer/markdown'
 import { cn } from '@/lib/utils'
+import { linked } from '../store/passage'
 
 // ---- the composer's text: markdown that formats as it is typed ----
 //
@@ -172,9 +173,16 @@ const wrap = (mark: string) => (view: EditorView) => {
 
 // A link pasted over selected text links that text (Slack's and GitHub's way).
 const url = /^https?:\/\/\S+$/
-function pasteLink(view: EditorView, text: string): boolean {
+function pasteLink(view: EditorView, text: string, nameOf?: (url: string) => string | null): boolean {
   const { state } = view
   const r = state.selection.main
+  // A thread's address pasted on its own becomes that thread's name, linked (work 194).
+  const name = r.empty && state.selection.ranges.length === 1 && url.test(text) && !inCodeBlock(state) ? nameOf?.(text) : null
+  if (name) {
+    const link = linked(name, text)
+    view.dispatch({ changes: { from: r.from, insert: link }, selection: { anchor: r.from + link.length }, userEvent: 'input.paste' })
+    return true
+  }
   if (state.selection.ranges.length > 1 || r.empty || !url.test(text)) return false
   const label = state.sliceDoc(r.from, r.to)
   if (label.includes('\n') || url.test(label)) return false
@@ -280,10 +288,12 @@ export function MarkdownInput({
   onChange,
   onSend,
   onFiles,
+  linkName,
   placeholder,
   draftKey,
   rows = 1,
   focus,
+  returns = false,
   className,
 }: {
   value: string
@@ -292,20 +302,24 @@ export function MarkdownInput({
   onSend: (e: { meta: boolean }) => void
   // Files pasted or dropped on the text: the composer attaches them.
   onFiles?: (files: File[]) => void
+  // The name a pasted address is shown by, when it is one of the app's own (a thread's).
+  linkName?: (url: string) => string | null
   placeholder: string
   draftKey: string
   rows?: number
   // Take the focus when it opens, and on each new draft.
   focus?: boolean
+  // Enter is a new line, not Send.
+  returns?: boolean
   className?: string
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   // The latest props, for handlers made once with the editor.
   const said = useRef(new Compartment())
-  const live = useRef({ onChange, onSend, onFiles })
+  const live = useRef({ onChange, onSend, onFiles, returns, linkName })
   useLayoutEffect(() => {
-    live.current = { onChange, onSend, onFiles }
+    live.current = { onChange, onSend, onFiles, returns, linkName }
   })
 
   useEffect(() => {
@@ -321,7 +335,7 @@ export function MarkdownInput({
         { key: 'Mod-b', run: wrap('**') },
         { key: 'Mod-i', run: wrap('_') },
         { key: 'Mod-e', run: wrap('`') },
-        { key: 'Enter', run: (v) => (inCodeBlock(v.state) ? insertNewline(v) : send(false)()) },
+        { key: 'Enter', run: (v) => (live.current.returns ? continueList(v) || insertNewline(v) : inCodeBlock(v.state) ? insertNewline(v) : send(false)()) },
         // Either ⌘ or Ctrl, on any platform, as the textarea took it.
         { key: 'Meta-Enter', run: send(true) },
         { key: 'Ctrl-Enter', run: send(true) },
@@ -351,7 +365,7 @@ export function MarkdownInput({
         // Files become attachments; CodeMirror would read a dropped file in as text.
         paste: (e, view) => {
           const files = [...(e.clipboardData?.files ?? [])]
-          if (!files.length) return pasteLink(view, e.clipboardData?.getData('text/plain').trim() ?? '')
+          if (!files.length) return pasteLink(view, e.clipboardData?.getData('text/plain').trim() ?? '', live.current.linkName)
           if (!live.current.onFiles) return false
           e.preventDefault()
           live.current.onFiles(files)
