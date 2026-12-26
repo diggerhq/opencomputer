@@ -1,7 +1,8 @@
 // After every turn of a sandboxed thread, its worktrees to the organization's
-// private mirror on Code.Storage (work 183): one commit per repository at
-// `refs/threads/<thread>`, HEAD as its parent and the worktree as its tree,
-// gitignored files left on the VM (bin/ws-snapshot.sh). The branch is never
+// private mirror on Code.Storage (work 183): per repository, at
+// `refs/threads/<thread>`, only what GitHub does not have, the files that
+// differ from the newest commit of HEAD's line it holds (nothing when none
+// do), gitignored files left on the VM (bin/ws-snapshot.sh). The branch is never
 // pushed: that stays the person's call. What it gives the prune that comes
 // next (work 183, PR 4) is `state/snapshots/<id>.json`: when the last one
 // ran and what each repository's ended as, which a thread is never deleted
@@ -39,12 +40,16 @@ import { CLONES, type Mounts, WORKSPACE } from './mounts.js';
 import type { Bind } from './podman-args.js';
 import type { Records, SandboxRecord } from './records.js';
 
-/** As HELPER_SECONDS: the first push of a repository sends its history. */
+/** As HELPER_SECONDS. */
 const SNAPSHOT_TIMEOUT_MS = 600_000;
 
-/** A repository's snapshot: `none` when it has no GitHub origin or no commit. */
+/**
+ * A repository's snapshot: `none` when it has no GitHub origin or no commit. `base`: the newest commit of HEAD's line
+ * that GitHub has (null: none), which a snapshot holds the changes from; the snapshot is the base itself when there
+ * were none, and nothing was pushed. Absent in a snapshot of before, which was one commit on HEAD.
+ */
 export type RepoSnapshot =
-  | { ok: true; snapshot: string | 'none'; head: string; branch: string | null; leftOut: number }
+  | { ok: true; snapshot: string | 'none'; head: string; branch: string | null; leftOut: number; base?: string | null }
   | { ok: false; error: string };
 
 export interface SnapshotState {
@@ -108,6 +113,11 @@ const HOME = '/home/agent';
 
 export type SandboxSnapshots = ReturnType<typeof sandboxSnapshots>;
 
+/** The commit a snapshot is laid on: its base; HEAD for a snapshot of before; null when GitHub had none. */
+function startOf(x: { head: string; base?: string | null }): string | null {
+  return x.base === undefined ? x.head : x.base;
+}
+
 /** Read the script's lines, by the worktree's position, into each repository's snapshot. */
 export function parseSnapshot(out: string, names: string[]): Record<string, RepoSnapshot> {
   const by = rows(out);
@@ -115,8 +125,8 @@ export function parseSnapshot(out: string, names: string[]): Record<string, Repo
     names.map((name, i) => {
       const [status, ...f] = by.get(String(i + 1)) ?? ['failed', 'no result'];
       if (status !== 'ok') return [name, { ok: false, error: f[0] || 'failed' }];
-      const [snapshot = 'none', head = '-', branch = '-', left = '0'] = f;
-      return [name, { ok: true, snapshot, head, branch: branch === '-' ? null : branch, leftOut: Number(left) || 0 }];
+      const [snapshot = 'none', head = '-', branch = '-', left = '0', base = '-'] = f;
+      return [name, { ok: true, snapshot, head, branch: branch === '-' ? null : branch, leftOut: Number(left) || 0, base: base === '-' ? null : base }];
     }),
   );
 }
@@ -303,7 +313,7 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
 
   /**
    * Bring back what the thread's last snapshot holds into worktrees `names` that ws-add.sh just made (a thread whose
-   * workspace was pruned): the snapshot fetched from the mirror in a helper, then laid over HEAD in the thread's
+   * workspace was pruned): the snapshot fetched from the mirror in a helper, then laid over its base in the thread's
    * container (bin/ws-restore-fetch.sh, bin/ws-restore.sh). Resolves with what each repository with a snapshot came
    * to; never rejects. A worktree with changes of its own is left as it is.
    */
@@ -312,20 +322,24 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
     const last = read(r.person, r.key);
     const want = names.flatMap((name) => {
       const x = last?.repos[name];
-      return x?.ok && x.snapshot !== 'none' ? [{ name, ...x }] : [];
+      return x?.ok && x.snapshot !== 'none' ? [{ name, ...x, start: startOf(x) }] : [];
     });
+    for (const x of want) if (!x.start) out.set(x.name, 'not restored: GitHub has no commit to lay its changes on');
+    const pushed = want.filter((x) => x.start && x.snapshot !== x.start);
     if (!want.length) return out;
     const thread = safeKey(r.key);
     try {
       const binds: Bind[] = [{ src: d.mounts.workspace(r), dst: WORKSPACE }];
-      const fetched = rows(await d.helper(r.person, binds).run('ws-restore-fetch.sh', [WORKSPACE, thread, ...want.map((x) => `${x.name}=${x.snapshot}`)], { timeoutMs: RESTORE_FETCH_TIMEOUT_MS }));
-      for (const x of want) {
-        const [status, why] = fetched.get(x.name) ?? ['failed', 'no result'];
-        if (status !== 'ok') out.set(x.name, `not restored: ${why || 'failed'}`);
+      if (pushed.length) {
+        const fetched = rows(await d.helper(r.person, binds).run('ws-restore-fetch.sh', [WORKSPACE, thread, ...pushed.map((x) => `${x.name}=${x.snapshot}`)], { timeoutMs: RESTORE_FETCH_TIMEOUT_MS }));
+        for (const x of pushed) {
+          const [status, why] = fetched.get(x.name) ?? ['failed', 'no result'];
+          if (status !== 'ok') out.set(x.name, `not restored: ${why || 'failed'}`);
+        }
       }
       const ready = want.filter((x) => !out.has(x.name));
       if (ready.length) {
-        const args = ready.map((x) => `${x.name}=${x.snapshot}:${x.head}:${x.branch ?? '-'}`);
+        const args = ready.map((x) => `${x.name}=${x.snapshot}:${x.start}:${x.branch ?? '-'}`);
         const done = rows(await d.scripts(id).run('ws-restore.sh', [WORKSPACE, thread, ...args], { timeoutMs: RESTORE_TIMEOUT_MS }));
         for (const x of ready) {
           const [status, ...f] = done.get(x.name) ?? ['failed', 'no result'];
@@ -341,8 +355,9 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
 
   /**
    * Why the thread's worktrees are not known to be in the mirror as they are now; undefined when they are. The last
-   * snapshot must be newer than `since` (else one runs now), ok for every repository of the record, and read back:
-   * the mirror's ref fetched in a helper (into its own /tmp, nothing written to the workspace) must be that snapshot.
+   * snapshot must be newer than `since` (else one runs now), ok for every repository of the record, on a commit
+   * GitHub has, and, where it pushed changes, read back: the mirror's ref fetched in a helper (into its own /tmp,
+   * nothing written to the workspace) must be that snapshot.
    */
   async function verify(r: SandboxRecord, since: number): Promise<string | undefined> {
     const names = Object.keys(r.repos ?? {});
@@ -360,7 +375,8 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
       if (!x) not.push(`${name} has no snapshot`);
       else if (!x.ok) not.push(`${name}'s snapshot failed: ${x.error}`);
       else if (x.snapshot === 'none') not.push(`${name} has no GitHub origin to mirror`);
-      else want.push(`${name}=${x.snapshot}`);
+      else if (!startOf(x)) not.push(`${name} has no commit on GitHub to lay its changes on`);
+      else if (x.snapshot !== startOf(x)) want.push(`${name}=${x.snapshot}`);
     }
     if (not.length || !want.length) return not.join(', ') || undefined;
     try {
