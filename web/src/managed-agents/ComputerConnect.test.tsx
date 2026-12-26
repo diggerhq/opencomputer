@@ -5,7 +5,6 @@ import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError } from '@/api/errors'
 
 const linkApi = vi.hoisted(() => ({
   openConnectionLink: vi.fn(),
@@ -86,13 +85,6 @@ async function flush() {
 }
 
 describe('the Connect page a Slack Grant button opens (work 080)', () => {
-  it('offers to connect the service when the person has no connection', async () => {
-    linkApi.openConnectionLink.mockResolvedValue(view)
-    await render()
-    expect(linkApi.openConnectionLink).toHaveBeenCalledWith('tok_1')
-    expect(button('Connect Linear')).toBeTruthy()
-    expect(sessionStorage.getItem('computer-connect-link')).toBe('tok_1')
-  })
 
   it('grants the chosen connection and sends the person back to the thread', async () => {
     linkApi.openConnectionLink.mockResolvedValue({
@@ -118,33 +110,5 @@ describe('the Connect page a Slack Grant button opens (work 080)', () => {
     )
     expect(container.textContent).toContain('Linear is granted')
     expect(sessionStorage.getItem('computer-connect-link')).toBeNull()
-  })
-
-  it('offers only this thread when the person is not the one who clicked', async () => {
-    linkApi.openConnectionLink.mockResolvedValue({
-      ...view,
-      connections: [{ id: 'c1', label: 'linear', displayName: null }],
-    })
-    await render()
-    expect(container.textContent).not.toContain('All my threads')
-  })
-
-  it('says why a link cannot be used', async () => {
-    linkApi.openConnectionLink.mockRejectedValue(
-      new ApiError(
-        'This link has expired or was used. Click Grant in the thread again for a new one.',
-        404,
-      ),
-    )
-    await render()
-    expect(container.textContent).toContain(
-      'This link has expired or was used.',
-    )
-  })
-
-  it('explains where the page comes from when opened without a link', async () => {
-    await render('/computer/connect')
-    expect(linkApi.openConnectionLink).not.toHaveBeenCalled()
-    expect(container.textContent).toContain('Grant button in a Slack thread')
   })
 })

@@ -82,6 +82,10 @@ export interface SandboxStartDeps {
   version: string;
   /** The session's journal, socket (below `run`) and token for this runner; undefined off the API. */
   mint(spec: SessionSpec, runnerId: string, run: RunRoot): Promise<RunnerApi | undefined>;
+  /** `snapshots.pullHistory` (work 183): the thread's saved transcripts into the home just created; `restored…` when it brought them. Never rejects. */
+  pullHistory?(r: SandboxRecord): Promise<string | undefined>;
+  /** Work 183: link the thread's toolchain, building it first when this computer lacks it; not waited for. */
+  toolchain?(id: string, r: SandboxRecord): void;
   /** The thread's files: directories, mounts, worktrees (workspace.ts). */
   workspace: Pick<SandboxWorkspace, 'repos' | 'there' | 'dirs' | 'binds' | 'mount' | 'prepare'>;
   /** True when a workspace definition is in effect (`workspacesEnabled`). */
@@ -171,10 +175,8 @@ export function sandboxStarts(d: SandboxStartDeps) {
           names = d.workspace.repos(record);
           await d.workspace.dirs(record, names);
           const inventory = found && !found.unclaimed && (await c.inventory());
-          // The transcript is in the home: resumed only into one that was there before this start.
+          // The transcript is in the home: resumed only into one that was there before this start, or that got it back.
           if (sdkSessionId && inventory && inventory.volumes.some((v) => v.id === id)) session = { ...fresh, sdkSessionId };
-          api = await d.mint(session, id, run);
-          rs = { ...rs, session: { ...session, forkPath: WORKSPACE }, api: api && { ...api, token: '' } };
           if (inventory) {
             const r = await ready(id, inventory);
             data['container.recreated'] = r.recreated;
@@ -190,10 +192,17 @@ export function sandboxStarts(d: SandboxStartDeps) {
               await c.remove(id); // whatever a failed Create left; the record stays
               throw e;
             });
+            // A new home: the conversation's transcripts back from the bucket when they were saved (a pruned thread).
+            const history = await d.pullHistory?.(record);
+            if (history) data['history.pull'] = history.startsWith('restored') ? 'restored' : history.startsWith('not') ? 'failed' : history;
+            if (sdkSessionId && history?.startsWith('restored')) session = { ...fresh, sdkSessionId };
           }
+          api = await d.mint(session, id, run);
+          rs = { ...rs, session: { ...session, forkPath: WORKSPACE }, api: api && { ...api, token: '' } };
           const binds = d.workspace.binds(record, names, api && path.dirname(api.journal));
           const up = await c.up(id, rs, record, (pid) => d.workspace.mount(id, pid, record.person, binds));
           tokens = up.tokens;
+          d.toolchain?.(id, record);
           data['container.start_ms'] = up.startMs;
           if (up.mountMs !== undefined) data['container.mount_ms'] = up.mountMs;
           launch = { at: Date.now(), ms: Date.now() - began };

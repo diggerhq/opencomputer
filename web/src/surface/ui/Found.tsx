@@ -19,7 +19,7 @@ export function FoundList({ id, found, sel, onPick }: { id: string; found: Found
               <span className="min-w-0 truncate">
                 <Hl text={h.name} words={found.words} />
               </span>
-              {h.within && <span className="text-faint max-w-2/5 flex-none truncate text-xs max-[700px]:hidden">{h.within}</span>}
+              {h.within && <span className="text-faint max-w-2/5 flex-none truncate text-xs phone:hidden">{h.within}</span>}
             </Option>
           ))}
         </Group>
@@ -31,7 +31,7 @@ export function FoundList({ id, found, sel, onPick }: { id: string; found: Found
               <span className="min-w-0 truncate">
                 <Hl text={resultTitle(h.result)} words={found.words} />
               </span>
-              <span className="text-faint min-w-0 truncate text-xs max-[700px]:hidden">{h.thread}</span>
+              <span className="text-faint min-w-0 truncate text-xs phone:hidden">{h.thread}</span>
             </Option>
           ))}
         </Group>
@@ -83,7 +83,7 @@ export function Option({
       onMouseDown={(e) => e.preventDefault()}
       onClick={onPick}
       className={cn(
-        'flex min-h-10 cursor-default items-center gap-3 rounded-lg px-3 py-2 text-sm select-none max-[700px]:min-h-12',
+        'flex min-h-10 cursor-default items-center gap-3 rounded-lg px-3 py-2 text-sm select-none phone:min-h-12',
         on ? 'bg-row-selected text-strong' : 'hover:bg-row-hover',
         className,
       )}

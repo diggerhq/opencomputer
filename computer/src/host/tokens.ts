@@ -1,7 +1,8 @@
 // GitHub tokens for sessions, relayed through the host (work 045), one-hour
 // OpenComputer keys for the opencomputer shim (work 067, kind 'opencomputer'),
 // and push credentials for the organization's automations repository (kind
-// 'automation-repo') and its memory repository ('memory-repo', work 170): the git credential helper and the shims ask on the host's token socket, runners
+// 'automation-repo'), its memory repository ('memory-repo', work 170) and, for
+// the helpers only, the private mirror of one of its repositories ('thread-mirror', work 183): the git credential helper and the shims ask on the host's token socket, runners
 // ask over their own sockets, and the host asks the gateway once per session
 // and repository set, caching the answer until 5 minutes before it expires.
 //
@@ -25,7 +26,7 @@ import type { Telemetry } from '../telemetry/emitter.js';
 
 export interface TokenRelay {
   /** A token from the gateway, cached until 5 minutes before it expires. */
-  request(sessionKey?: string, repos?: string[], kind?: TokenKind): Promise<GitHubToken>;
+  request(sessionKey?: string, repos?: string[], kind?: TokenKind, history?: string): Promise<GitHubToken>;
   /** The gateway's `token` answer. */
   answer(m: { id: string; result?: GitHubToken; error?: string }): void;
   /**
@@ -72,8 +73,8 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
   const waiters = new Map<string, (m: { result?: GitHubToken; error?: string }) => void>();
   const tokens = new Map<string, Promise<GitHubToken>>();
 
-  function request(sessionKey?: string, repos?: string[], kind: TokenKind = 'github'): Promise<GitHubToken> {
-    const k = `${kind}|${sessionKey ?? ''}|${[...(repos ?? [])].sort().join(',')}`;
+  function request(sessionKey?: string, repos?: string[], kind: TokenKind = 'github', history?: string): Promise<GitHubToken> {
+    const k = `${kind}|${sessionKey ?? ''}|${[...(repos ?? [])].sort().join(',')}|${history ?? ''}`;
     const data = { repos: repos?.length ?? 0, kind };
     const cached = tokens.get(k);
     if (cached) {
@@ -92,7 +93,7 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
         waiters.delete(id);
         m.result ? resolve(m.result) : reject(new Error(m.error ?? 'no token'));
       });
-      if (!ask({ t: 'token', id, sessionKey, repos, ...(kind !== 'github' && { kind }) })) {
+      if (!ask({ t: 'token', id, sessionKey, repos, ...(kind !== 'github' && { kind }), ...(history && { history }) })) {
         clearTimeout(timer);
         waiters.delete(id);
         reject(new Error('gateway not connected'));
@@ -136,11 +137,18 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
       listen(socket, async (req) => {
         // The organization's memory (work 170) is org-wide, as the clones of its repositories: never a person's.
         if (req.kind === 'memory-repo' && memory()) return request(undefined, undefined, 'memory-repo');
-        if (req.kind !== undefined && req.kind !== 'github') throw new Error('this socket gives GitHub tokens and the organization memory\'s credential only');
+        if (req.kind !== undefined && req.kind !== 'github' && req.kind !== 'thread-mirror') {
+          throw new Error('this socket gives GitHub tokens, thread mirrors\' and the organization memory\'s credential only');
+        }
         const slug = (r: string) => r.replace(/\.git$/, '').toLowerCase();
         const granted = new Set(allowed().map(slug));
         const repos = Array.isArray(req.repos) ? req.repos.filter((r): r is string => typeof r === 'string') : [];
         if (!repos.length || !repos.every((r) => granted.has(slug(r)))) throw new Error('not a repository of this workspace');
+        // Work 183: the private mirror of one repository, for ws-snapshot.sh. Only helpers get it: it holds every thread's unfinished work.
+        if (req.kind === 'thread-mirror') {
+          if (repos.length !== 1) throw new Error('a thread mirror is for one repository');
+          return request(undefined, [slug(repos[0]!)], 'thread-mirror');
+        }
         return request(undefined, repos, 'github');
       }),
   };

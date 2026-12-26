@@ -1,12 +1,15 @@
-import { useRef, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
+import { useIsPhone } from '../phone/context'
+import { PhoneSend } from '../phone/PhoneSend'
 import { AttachButton, DraftChips } from './Attachments'
 import { useFileDrop } from './file-drop'
 import { I } from './icons'
 import { threadRef } from '../store/passage'
 import { MarkdownInput } from './MarkdownInput'
+import { keepFocus } from './press'
 import { Tip } from './Tip'
 
 // ---- the composer: the dashboard's chat box, whose draft is kept (R44) ----
@@ -18,6 +21,7 @@ import { Tip } from './Tip'
 // paperclip, and a dropped or pasted file is ignored.
 
 const NONE: string[] = []
+const FRAME = 'bg-card focus-within:border-input flex flex-none flex-col rounded-xl border shadow-raised transition-[border-color,box-shadow] duration-150'
 
 export function Composer({
   draftKey,
@@ -29,6 +33,8 @@ export function Composer({
   tools,
   onElsewhere,
   above,
+  noFiles,
+  onStop,
 }: {
   draftKey: string
   placeholder: string
@@ -43,25 +49,33 @@ export function Composer({
   onElsewhere?: (text: string) => void
   // Over the text, in the same frame: a thread's tray.
   above?: ReactNode
+  // What is written here carries no files: an answer to a question.
+  noFiles?: boolean
+  // While the agent works: on a phone Stop stands where Send does, until there is something to send.
+  onStop?: () => void
 }) {
   const surface = useSurface()
+  const phone = useIsPhone()
   const text = useS((s) => s.drafts[draftKey] ?? '')
   const ids = useS((s) => s.draftAttachments[draftKey] ?? NONE)
   // Of the draft's files, how many the client still holds, and whether one failed.
   const held = useS((s) => s.attachments.filter((a) => ids.includes(a.id)).length)
   const failed = useS((s) => s.attachments.some((a) => a.state === 'failed' && ids.includes(a.id)))
-  const canAttach = useS((s) => s.canAttach !== false)
-  const meta = useRef(false)
+  const canAttach = useS((s) => s.canAttach !== false) && !noFiles
   const ready = (!!text.trim() || held > 0) && !failed
-  const send = () => {
-    if (!ready) return
-    onSend(text.trim(), { meta: meta.current })
-    meta.current = false
+  const stops = !!onStop && !ready && !failed && !text.trim()
+  // `meta`: sent with ⌘ held, which does not wait for the agent's next step (work 134).
+  const send = (meta = false) => {
+    if (ready) onSend(text.trim(), { meta })
   }
   const attach = (files: FileList | File[] | null | undefined) => {
     if (canAttach && files?.length) surface.attach(draftKey, [...files])
   }
   const drop = useFileDrop(canAttach, attach)
+  const goElsewhere = () => {
+    surface.setDraft(draftKey, '')
+    onElsewhere?.(text.trim())
+  }
   const button = (
     // Filled once there is something to send: text, or a file that uploaded.
     <Button
@@ -71,19 +85,63 @@ export function Composer({
       aria-label="Send"
       title={failed ? 'Remove the failed file to send' : 'Send (Enter)'}
       disabled={!ready}
-      onClick={() => {
-        meta.current = false
-        send()
-      }}
+      onClick={() => send()}
     >
       {I.up}
     </Button>
   )
+  const input = (
+    <MarkdownInput
+      draftKey={draftKey}
+      placeholder={placeholder}
+      rows={rows}
+      focus={autoFocus}
+      value={text}
+      onChange={(t) => surface.setDraft(draftKey, t)}
+      onSend={(e) => send(e.meta)}
+      onFiles={canAttach ? attach : undefined}
+      linkName={(url) => surface.get().rows.session.get(threadRef(url)?.id ?? '')?.title ?? null}
+      // A phone has no Shift for a new line, and a Send under the thumb.
+      returns={phone}
+      className={phone ? 'order-2 min-w-0 flex-1 writing:order-1 writing:basis-full' : undefined}
+    />
+  )
+  // On a phone, one line at rest: the paperclip, the text and Send. Written in, the text has the width and the
+  // rest goes under it, as on the wide layout, with what the message is sent with between the two. The buttons
+  // do not take the focus, so the keyboard and the box's shape stay as they are under the finger.
+  if (phone)
+    return (
+      <div className={cn(FRAME, 'relative rounded-2xl p-1.5', className)} data-composer data-written={!!text || undefined}>
+        {above}
+        <DraftChips draftKey={draftKey} ids={ids} />
+        {/* Between the buttons is the box too: a tap there writes. The text itself is what a keyboard goes to. */}
+        {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
+        <div
+          className="flex flex-wrap items-center"
+          onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}
+          onClick={(e) => e.target === e.currentTarget && e.currentTarget.querySelector<HTMLElement>('[data-draft]')?.focus()}
+        >
+          {canAttach && (
+            <AttachButton onFiles={attach} className="relative order-1 size-9 after:absolute after:-inset-1.5 writing:order-2" onMouseDown={keepFocus} />
+          )}
+          {input}
+          {tools && <div className="order-2 hidden max-w-[calc(100%-5rem)] min-w-0 writing:flex">{tools}</div>}
+          <PhoneSend
+            ready={ready}
+            stops={stops}
+            onSend={send}
+            onStop={onStop}
+            onElsewhere={onElsewhere && !ids.length ? goElsewhere : undefined}
+          />
+        </div>
+      </div>
+    )
   return (
     <div
       className={cn(
         // Always a column: the paperclip's row is under the text.
-        'bg-card focus-within:border-input flex flex-none flex-col gap-1 rounded-xl border p-1.5 shadow-raised transition-[border-color,box-shadow] duration-150',
+        FRAME,
+        'gap-1 p-1.5',
         drop.over && 'border-ring ring-ring/30 ring-3',
         className,
       )}
@@ -92,22 +150,7 @@ export function Composer({
       {...drop.handlers}
     >
       {above}
-      <MarkdownInput
-        draftKey={draftKey}
-        placeholder={placeholder}
-        rows={rows}
-        focus={autoFocus}
-        value={text}
-        onChange={(t) => surface.setDraft(draftKey, t)}
-        // Only the Enter that sends says whether ⌘ was held: a ⌘V before a
-        // click on Send must not interrupt the agent (work 134).
-        onSend={(e) => {
-          meta.current = e.meta
-          send()
-        }}
-        onFiles={canAttach ? attach : undefined}
-        linkName={(url) => surface.get().rows.session.get(threadRef(url)?.id ?? '')?.title ?? null}
-      />
+      {input}
       <DraftChips draftKey={draftKey} ids={ids} />
       <div className="flex items-center gap-1">
         {canAttach && <AttachButton onFiles={attach} />}
@@ -119,10 +162,7 @@ export function Composer({
               size="sm"
               className="text-muted-foreground h-7 px-2 text-xs font-normal"
               disabled={!ready || ids.length > 0}
-              onClick={() => {
-                surface.setDraft(draftKey, '')
-                onElsewhere(text.trim())
-              }}
+              onClick={goElsewhere}
             >
               Elsewhere
             </Button>

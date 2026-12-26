@@ -1,7 +1,7 @@
 // The shape of a Session (session.ts): what it persists about its
 // conversation, and the observers a hosting process gives it.
 
-import type { CheckoutResult, ConnectionRequest, EffortLevel, PermissionMode, SecretRequest, Speed } from '../protocol.js';
+import type { CheckoutResult, ConnectionRequest, DepsResult, EffortLevel, PermissionMode, SecretRequest, Speed } from '../protocol.js';
 import type { SessionTap } from './api/tap.js';
 import type { HarnessEvent } from './harness/types.js';
 import type { Page } from './page.js';
@@ -23,6 +23,8 @@ export interface SessionInfo {
   /** A person set the title (the API's sessions.update): the computer's naming (work 093) leaves it alone. */
   renamed?: boolean;
   mode: PermissionMode;
+  /** While `mode` is `plan`: the mode it was before, which approving the plan goes back to. Not kept across a restart: then the plan's approval asks. */
+  modeBeforePlan?: PermissionMode;
   model?: string;
   effort?: EffortLevel; // `!effort` (model-switch.ts); DEFAULT_EFFORT without
   speed?: Speed; // `!speed` (model-switch.ts); fast without
@@ -49,6 +51,8 @@ export interface SessionHooks {
   requestConnection?(req: ConnectionRequest): Promise<void>;
   /** Check out workspace repositories through the host (work 056); offers the checkout_repo tool when set. */
   checkout?(repos: string[]): Promise<CheckoutResult[]>;
+  /** Add nixpkgs packages to a sandboxed thread's toolchain through the host (work 183); offers the deps_add tool when set. */
+  depsAdd?(packages: string[]): Promise<DepsResult>;
   /** `!restart`: exit once the turn is over, so the next message starts on the deployed code and resumes. */
   restart?(): void;
   event?(e: HarnessEvent): void; // every harness record, as the runner watches for refusals (out of credits, a denied model)

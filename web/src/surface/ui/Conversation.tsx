@@ -7,7 +7,6 @@ import {
   useReducer,
   useRef,
   useState,
-  type ReactNode,
 } from 'react'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 import { ChevronRight } from 'lucide-react'
@@ -51,6 +50,7 @@ import { PullLink } from './PullLink'
 import { SentElsewhere } from './Receipts'
 import { Rich } from './Rich'
 import { isFresh, useRevealedText } from './reveal'
+import { gapAbove, type RowKind } from './spacing'
 import { ThreadLink } from './ThreadLink'
 import { Tip } from './Tip'
 import type { Target } from './use-point'
@@ -152,11 +152,14 @@ function Fixes({ fix }: { fix: Fix }) {
   )
 }
 
-// ---- a turn's work: one line, open to see its steps, thinking and messages ----
+// ---- a turn's work: one line, open to see its steps and thinking ----
 
-// Inside a fold: a step's arguments read as plain mono, not as chips.
-const FOLD_BODY =
-  'mt-1.5 ml-1.5 flex flex-col gap-1.5 border-l pl-3.5 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-foreground'
+// A turn's steps, running or folded: their arguments read as plain mono, not as chips.
+const STEPS =
+  'mt-1.5 flex flex-col gap-1 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-foreground'
+
+// Opened, the fold has the room of two things between it and what follows.
+const FOLD_BODY = cn(STEPS, 'mb-2 ml-1.5 border-l pl-[0.8125rem]')
 
 // One fixed slot for a row's status icon, so the small working dot and the
 // chevron or check that replaces it take the same room and the text holds still.
@@ -172,7 +175,6 @@ const HANG = {
   marks: '@min-[49rem]:[--marks:0rem]',
   fold: '@min-[49rem]:-ml-5',
   body: '@min-[49rem]:-ml-[0.8125rem] @min-[49rem]:pl-3',
-  live: '@min-[49rem]:-ml-5.5',
   steps: 'pl-5 @min-[49rem]:pl-0',
 }
 
@@ -180,15 +182,15 @@ function StepLine({ step }: { step: Step }) {
   return (
     <div
       className={cn(
-        'text-muted-foreground text-meta flex items-start gap-2',
-        step.status === 'failed' && 'text-status-error',
+        'text-muted-foreground text-meta flex items-start gap-1.5',
+        step.status === 'failed' && WARN,
       )}
     >
       <span
         className={cn(
           SLOT,
           '[&>svg]:text-faint h-lh',
-          step.status === 'failed' && '[&>svg]:text-status-error',
+          step.status === 'failed' && '[&>svg]:text-status-pending',
         )}
       >
         {step.status === 'running' ? (
@@ -211,6 +213,13 @@ const seconds = (ms: number) => `${Math.max(1, Math.round(ms / 1000))}s`
 
 function EntryView({ entry }: { entry: Entry }) {
   if (entry.kind === 'step') return <StepLine step={entry} />
+  // A message drawn in the conversation: its first line, to tell which steps led to it.
+  if (entry.kind === 'said')
+    return (
+      <div className="text-foreground text-meta mt-2 truncate first:mt-0">
+        {firstLine(entry.text)}
+      </div>
+    )
   // Thinking the model hid has nothing to show but its length.
   return (
     <div className="text-faint text-meta">
@@ -223,37 +232,25 @@ function EntryView({ entry }: { entry: Entry }) {
   )
 }
 
-// What a running turn is doing: its latest step or thinking.
-const current = (item: Extract<Item, { kind: 'work' }>) =>
-  item.entries[item.entries.length - 1]
+const firstLine = (text: string) =>
+  (text.split('\n').find((l) => l.trim()) ?? '')
+    .replace(/^[#>*\-\s]+/, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/[*`]/g, '')
 
-// What the line says: once settled, how long the turn worked; while running,
-// what it is doing now.
-function workLabel(item: Extract<Item, { kind: 'work' }>): ReactNode {
+const amount = (n: number) => n.toLocaleString()
+
+const failures = (entries: Entry[]) =>
+  entries.filter((en) => en.kind === 'step' && en.status === 'failed').length
+
+// What the line says: how long the turn worked, and in how many steps; "+"
+// when its start is not read yet, so there are more.
+function workLabel(item: Extract<Item, { kind: 'work' }>): string {
   const n = item.entries.filter((en) => en.kind === 'step').length
-  const counted = n > 1 ? ` · ${n} steps` : ''
-  if (item.settled) {
-    if (item.ms !== null && item.ms >= 1000)
-      return `Worked for ${formatDuration(item.ms)}`
-    return n ? `Ran ${n} ${n === 1 ? 'step' : 'steps'}` : 'Thought'
-  }
-  const now = current(item)
-  return (
-    <>
-      <span className="truncate">
-        {now?.kind === 'step' ? (
-          <Rich text={now.title} />
-        ) : now?.kind === 'thinking' && now.ms !== null ? (
-          `Thought for ${seconds(now.ms)}`
-        ) : now ? (
-          'Thought'
-        ) : (
-          'Thinking'
-        )}
-      </span>
-      <span className="flex-none">{counted}</span>
-    </>
-  )
+  const steps = n ? `${amount(n)}${item.whole ? '' : '+'} ${n === 1 && item.whole ? 'step' : 'steps'}` : null
+  if (item.ms !== null && item.ms >= 1000)
+    return [`Worked for ${formatDuration(item.ms)}`, steps].filter(Boolean).join(' · ')
+  return steps ? `Ran ${steps}` : 'Worked'
 }
 
 // m:ss, growing to h:mm:ss. Tabular figures keep the header from shifting.
@@ -266,62 +263,71 @@ function liveClock(ms: number): string {
   return `${m}:${pad(s)}`
 }
 
+// The same words, in the same colour, while the turn runs and after.
+function Failed({ n }: { n: number }) {
+  if (!n) return null
+  return (
+    <>
+      {' · '}
+      <span className={WARN}>{amount(n)} failed</span>
+    </>
+  )
+}
+
 // While a turn is running its steps stay in view: a closed line reads as an
 // idle page. Settling collapses them, once, to the summary.
 const LIVE_TAIL = 3
 
 function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
   const now = useNow(true)
-  const elapsed = Math.max(0, now - Date.parse(item.at))
-  const failed = item.entries.filter(
-    (en) => en.kind === 'step' && en.status === 'failed',
-  ).length
-  const nowEntry = current(item)
+  const elapsed = item.since && Math.max(0, now - Date.parse(item.since))
+  const failed = failures(item.entries)
+  // Its messages are drawn above it.
+  const entries = item.entries.filter((en) => en.kind !== 'said')
+  const nowEntry = entries[entries.length - 1]
   // Only the latest few stay in view, so a long turn holds its height.
   const [all, setAll] = useState(false)
-  const hidden = all ? 0 : Math.max(0, item.entries.length - LIVE_TAIL)
+  const hidden = all ? 0 : Math.max(0, entries.length - LIVE_TAIL)
   const spoken =
     nowEntry?.kind === 'step'
       ? nowEntry.title
       : nowEntry?.kind === 'thinking'
         ? 'Thinking'
-        : item.entries.length
+        : entries.length
           ? 'Working'
           : 'Starting'
   return (
     <div className="max-w-180" data-live="running">
-      <div data-nocopy="" className={cn('text-meta flex h-6 items-center gap-2', HANG.live)}>
+      <div data-nocopy="" className={cn('text-muted-foreground text-meta flex items-center gap-1.5', HANG.fold)}>
         <span className={SLOT}>
           <Mk mark="working" small />
         </span>
-        <span className="font-medium text-[var(--live)]">Running</span>
-        {failed > 0 && (
-          <span className="text-status-error flex-none">{failed} failed</span>
-        )}
-        <span className="text-muted-foreground ml-auto w-12 flex-none text-right tabular-nums">
-          {liveClock(Number.isNaN(elapsed) ? 0 : elapsed)}
+        <span className="min-w-0 tabular-nums">
+          <span className="font-medium text-[var(--live)]">Running</span>
+          {elapsed !== null && ` · ${liveClock(elapsed || 0)}`}
+          <Failed n={failed} />
         </span>
       </div>
-      <div className={cn('mt-1.5 flex flex-col gap-1.5', HANG.steps)}>
-        {item.entries.length === 0 ? (
-          <div className="text-muted-foreground text-meta">Starting</div>
-        ) : (
-          <>
-            {hidden > 0 && (
-              <button
-                type="button"
-                className={cn(FOLD, 'self-start')}
-                onClick={() => setAll(true)}
-              >
-                {hidden} earlier
-              </button>
-            )}
-            {item.entries.slice(hidden).map((en) => (
-              <EntryView key={en.key} entry={en} />
-            ))}
-          </>
-        )}
-      </div>
+      {entries.length > 0 && (
+        <div className={cn(STEPS, HANG.steps)}>
+          {hidden > 0 && (
+            <button
+              type="button"
+              className={cn(FOLD, 'self-start')}
+              onClick={() => setAll(true)}
+            >
+              <span className={SLOT}>
+                <ChevronRight className="size-3.5" />
+              </span>
+              {amount(hidden)}
+              {item.whole ? '' : '+'} earlier
+            </button>
+          )}
+          {entries.slice(hidden).map((en) => (
+            <EntryView key={en.key} entry={en} />
+          ))}
+        </div>
+      )}
       <span className="sr-only" role="status">
         Running. {spoken}
         {failed > 0 ? `. ${failed} failed` : ''}
@@ -336,27 +342,30 @@ function Work({ item }: { item: Extract<Item, { kind: 'work' }> }) {
 }
 
 function SettledWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
-  const failed = item.entries.filter(
-    (en) => en.kind === 'step' && en.status === 'failed',
-  ).length
-  // The working mark is for a step running now, not for a turn that is waiting.
-  const now = current(item)
-  const running =
-    !item.settled && now?.kind === 'step' && now.status === 'running'
+  const said = (
+    <span className="min-w-0 text-left">
+      {workLabel(item)}
+      <Failed n={failures(item.entries)} />
+    </span>
+  )
+  // Its steps were all subagents, which have their own rows, or are not read yet.
+  if (!item.entries.length)
+    return (
+      <div className="text-muted-foreground text-meta max-w-180">
+        {said}
+      </div>
+    )
   return (
-    <Collapsible className="-my-1 max-w-180">
-      <CollapsibleTrigger className={cn(FOLD, HANG.fold)}>
+    <Collapsible className="max-w-180">
+      {/* A finger's reach is taller than the line: the space above it counts too. */}
+      <CollapsibleTrigger
+        data-fold
+        className={cn(FOLD, HANG.fold, "relative pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-top-3 pointer-coarse:before:bottom-0 pointer-coarse:before:content-['']")}
+      >
         <span className={SLOT}>
-          {running ? (
-            <Mk mark="working" small />
-          ) : (
-            <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
-          )}
+          <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
         </span>
-        {workLabel(item)}
-        {failed > 0 && (
-          <span className={cn(WARN, 'flex-none')}>· {failed} failed</span>
-        )}
+        {said}
       </CollapsibleTrigger>
       <CollapsibleContent className={cn(FOLD_BODY, HANG.body)}>
         {item.entries.map((en) => (
@@ -410,7 +419,7 @@ function SubagentRow({ row: r }: { row: SubRow }) {
   const answer = sub.error?.message ?? sub.result
   return (
     <Collapsible data-subagent={sub.status}>
-      <CollapsibleTrigger className="hover:bg-accent focus-visible:bg-accent flex h-9 w-full cursor-default items-center gap-2 px-3 text-left transition-colors outline-none">
+      <CollapsibleTrigger data-fold className="hover:bg-accent focus-visible:bg-accent flex h-9 w-full cursor-default items-center gap-2 px-3 text-left transition-colors outline-none">
         <span
           className={cn(
             'text-faint flex w-4 flex-none justify-center',
@@ -452,9 +461,6 @@ function SubagentRow({ row: r }: { row: SubRow }) {
         {meta.length > 0 && (
           <div className="text-faint tabular-nums">{meta.join(' · ')}</div>
         )}
-        {r.before.map((en) => (
-          <EntryView key={en.key} entry={en} />
-        ))}
         {steps.map((st) => (
           <StepLine key={st.key} step={st} />
         ))}
@@ -487,13 +493,15 @@ const PENDING: Record<string, string> = {
   queued: 'Queued',
 }
 
-// Rows' one-line heights by kind, as drawn (with the gap between rows).
-const ESTIMATE: Partial<Record<Item['kind'], number>> = {
-  user: 60,
-  agent: 40,
-  work: 28,
-  file: 160,
-  sent: 90,
+// Rows' one-line heights by kind, as drawn, without the space above them (spacing.ts).
+const ESTIMATE: Partial<Record<RowKind, number>> = {
+  day: 20,
+  user: 44,
+  agent: 24,
+  work: 20,
+  line: 20,
+  file: 144,
+  sent: 74,
 }
 
 // A reply, with a caret at the end of its last line while it streams: inside
@@ -857,8 +865,13 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
 const pointable = (item: Item) =>
   (item.kind === 'agent' && !item.streaming) || (item.kind === 'user' && !item.state)
 
-// What can be done with a whole message, at its corner while the pointer is on it. Nothing shows at
-// rest. A phone has no hover: there a passage is selected.
+// A message ends short of the pane's edge by what its acts need beside it (4.25rem): the pane, less the
+// margin before it (MEASURE) and that. The widest panes have the room outside the measure.
+const BESIDE = 'max-w-180 [@media(hover:hover)]:max-w-[min(45rem,100cqw-5.25rem,50cqw+18.25rem)]'
+
+// What can be done with a whole message, right beside it while the pointer is on it: level with its first
+// line, and with the top of the view once that has scrolled away, so they are straight across from any
+// line. Nothing shows at rest. A phone has no hover: there a passage is selected.
 function MsgActs({ sid, mine }: { sid: string; mine: boolean }) {
   const surface = useSurface()
   const ref = useRef<HTMLDivElement>(null)
@@ -876,13 +889,17 @@ function MsgActs({ sid, mine }: { sid: string; mine: boolean }) {
       ref={ref}
       data-msg-acts
       data-nocopy=""
-      className={cn(
-        // Over the empty end of the first line; beside a message of the person's, or on its end when it fills the width.
-        mine ? 'top-1.5 left-[min(100%+4px,100cqw-54px)]' : '-top-0.5 left-[min(36.5rem,100%-4.75rem)]',
-        'bg-background invisible absolute z-[1] flex items-center rounded-md opacity-0 transition-opacity delay-75 duration-100 group-hover/msg:visible group-hover/msg:opacity-100 has-focus-visible:visible has-focus-visible:opacity-100 [@media(hover:none)]:hidden',
-      )}
+      // As high as the message and touching it: a pointer that goes across from any line keeps them.
+      className="absolute inset-y-0 left-full w-15 pl-1 [@media(hover:none)]:hidden"
     >
-      <MessageActs sid={sid} target={target} />
+      <div
+        className={cn(
+          'invisible sticky top-0 flex w-fit opacity-0 transition-opacity delay-75 duration-100 group-hover/msg:visible group-hover/msg:opacity-100',
+          mine && 'mt-2.5',
+        )}
+      >
+        <MessageActs sid={sid} target={target} />
+      </div>
     </div>
   )
 }
@@ -890,7 +907,7 @@ function MsgActs({ sid, mine }: { sid: string; mine: boolean }) {
 // ---- the scroll area ----
 
 // A day's first item, or the item itself: what the virtual list draws.
-type Row = { key: string; day?: string; item?: Item }
+type Row = { key: string; gap: number; day?: string; item?: Item }
 
 function DayLine({ at, fresh }: { at: string; fresh?: boolean }) {
   return (
@@ -950,6 +967,8 @@ function Transcript(props: {
     pinned.current = next
     setAtEnd((prev) => (prev === next ? prev : next))
   }
+  // How tall the rows were when a fold was opened, until they have grown by it.
+  const opened = useRef<number | null>(null)
   // The first row drawn: a new one means earlier items arrived above (work 139).
   const firstKey = useRef<string | undefined>(undefined)
   // The content's height at the last render.
@@ -966,11 +985,16 @@ function Transcript(props: {
 
   const rows: Row[] = []
   let day = ''
+  let prev: RowKind | undefined
   items.forEach((item, i) => {
     const d = dayOf(item.at)
-    if (i > 0 && d !== day) rows.push({ key: `day-${item.key}`, day: item.at })
+    if (i > 0 && d !== day) {
+      rows.push({ key: `day-${item.key}`, gap: gapAbove(prev, 'day'), day: item.at })
+      prev = 'day'
+    }
     day = d
-    rows.push({ key: item.key, item })
+    rows.push({ key: item.key, gap: gapAbove(prev, item.kind), item })
+    prev = item.kind
   })
 
   const v = useVirtualizer({
@@ -981,12 +1005,14 @@ function Transcript(props: {
     // the end does not overshoot and come back once it is measured.
     estimateSize: (i) => {
       const r = rows[i]
-      if (r.day) return 36
+      let size = ESTIMATE[r.item?.kind ?? 'day'] ?? 56
       // A running turn is as tall as its steps, so following the end does not
       // jump when the row is measured.
-      if (r.item?.kind === 'work' && !r.item.settled)
-        return 32 + Math.max(1, r.item.entries.length) * 26
-      return (r.item && ESTIMATE[r.item.kind]) || 72
+      if (r.item?.kind === 'work' && !r.item.settled) {
+        const n = r.item.entries.filter((en) => en.kind !== 'said').length
+        if (n) size += 2 + Math.min(LIVE_TAIL + 1, n) * 24
+      }
+      return r.gap + size
     },
     getItemKey: (i) => rows[i].key,
     // The list starts below the pane's padding and the "Earlier messages"
@@ -1043,12 +1069,12 @@ function Transcript(props: {
     if (!row || !still.current.on) return false
     const css = getComputedStyle(el)
     // The rows' own part of the view: without its padding, and with the space
-    // above the first row, which is taken back.
+    // above the message, which goes past the top.
     const view =
       el.clientHeight -
       parseFloat(css.paddingTop) -
-      parseFloat(css.paddingBottom) -
-      parseFloat(getComputedStyle(box).marginTop)
+      parseFloat(css.paddingBottom) +
+      rows[i].gap
     const least = stillHeight(row, view)
     box.style.minHeight = `${least}px`
     const over = v.getTotalSize() > least + 1
@@ -1059,6 +1085,9 @@ function Transcript(props: {
         take.current = true
       }
     }
+    // The view growing back gives the room back (a phone's keyboard going down, a waiting message
+    // read): the page left the end for a reader who has not moved since, so it follows again.
+    if (!over && still.current.over && take.current && !pinned.current) pin(true)
     // Steps folding to one line can bring the end back into view.
     if (!over && pinned.current) still.current.over = false
     return fresh
@@ -1121,6 +1150,12 @@ function Transcript(props: {
     const el = ref.current
     if (!el) return
     look(el)
+    // What is opened is read from its top: the page holds still and it grows
+    // below, where following the end would take its line out of view.
+    if (opened.current !== null && v.getTotalSize() > opened.current) {
+      opened.current = null
+      if (seen.current.bottom > 1) pin(false)
+    }
     const last = items[items.length - 1]
     // The person's own new message takes them to it.
     if (
@@ -1216,7 +1251,7 @@ function Transcript(props: {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {find.on && <FindBar find={find} />}
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="@container relative flex min-h-0 flex-1 flex-col">
         <div
           className={cn(
             'scroll-edges flex min-h-0 w-full min-w-0 flex-1 outline-none [scrollbar-width:thin] flex-col gap-4 overflow-x-hidden overflow-y-auto pt-6 pb-8 [overflow-anchor:none]',
@@ -1227,6 +1262,10 @@ function Transcript(props: {
           // Takes the focus from the reading keys (keys.ts), not from Tab.
           tabIndex={-1}
           onCopy={copyFrom}
+          onClickCapture={(e) => {
+            if ((e.target as Element).closest('[data-fold][aria-expanded=false]'))
+              opened.current = v.getTotalSize()
+          }}
           ref={ref}
           onScroll={onScroll}
         >
@@ -1257,8 +1296,8 @@ function Transcript(props: {
             // that stops being the first when earlier ones land keeps its height.
             <div
               ref={list}
-              className="relative -mt-4 flex-none"
-              style={{ height: v.getTotalSize() }}
+              className="relative flex-none"
+              style={{ height: v.getTotalSize(), marginTop: -rows[0].gap }}
             >
               {v.getVirtualItems().map((it) => {
                 const row = rows[it.index]
@@ -1269,15 +1308,18 @@ function Transcript(props: {
                     data-index={it.index}
                     data-row-key={row.key}
                     data-msg={row.item && pointable(row.item) ? row.item.key : undefined}
-                    className={cn('absolute top-0 left-0 flex w-full flex-col pt-4', row.item?.kind === 'user' && '@container')}
+                    className="absolute left-0 flex w-full flex-col"
                     data-arrived={flash === row.key || undefined}
-                    style={{ transform: `translateY(${it.start}px)` }}
+                    // By top, not a transform: what sticks to the view inside a row (MsgActs) does not see a transform.
+                    style={{ paddingTop: row.gap, top: it.start }}
                   >
                     {row.item ? (
                       <div
                         data-msg-body={pointable(row.item) || undefined}
                         className={cn(
-                          pointable(row.item) && cn('group/msg relative', row.item.kind === 'user' ? 'w-fit max-w-180' : 'max-w-180'),
+                          (row.item.kind === 'agent' || row.item.kind === 'user') && BESIDE,
+                          // As wide as its words, so its acts stand near them; a block that fills the measure still does.
+                          pointable(row.item) && 'group/msg relative w-fit has-[pre,table,hr]:w-full',
                           flash === row.key &&
                             'animate-arrive -mx-2 rounded-md px-2',
                         )}
@@ -1298,7 +1340,8 @@ function Transcript(props: {
           <Button
             size="sm"
             variant="outline"
-            className="bg-popover shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full"
+            // Not over the few lines a phone's keyboard leaves: it is back once the keyboard is down.
+            className="bg-popover shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full in-data-[keyboard]:hidden"
             onClick={() => {
               const el = ref.current
               if (!el) return

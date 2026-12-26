@@ -24,13 +24,13 @@ export function Hint({ label, k, children, side = 'top' }: { label: ReactNode; k
 
 // On a message, ink alone.
 const INK =
-  'text-muted-foreground hover:text-foreground focus-visible:focus-ring grid size-6 flex-none cursor-pointer place-items-center rounded-md outline-none transition-colors duration-100 [&_svg]:size-3.5'
+  'text-muted-foreground hover:text-foreground focus-visible:focus-ring hover:bg-foreground/6 active:bg-foreground/10 grid h-6 w-7 flex-none cursor-pointer place-items-center rounded-md outline-none transition-colors duration-100 [&_svg]:size-3.5'
 
 // A part of the bar, filling its height and meeting its neighbours; the bar's own edge clips it.
 const PART =
   'text-muted-foreground hover:text-foreground hover:bg-foreground/6 active:bg-foreground/10 focus-visible:bg-foreground/8 focus-visible:text-foreground grid h-8 flex-none cursor-pointer place-items-center outline-none transition-colors duration-100 [@media(pointer:coarse)]:h-10'
 
-// The acts on a whole message: icons, shown under a passing pointer.
+// The acts on a whole message: icons, shown beside it under a passing pointer.
 export function MessageActs({ sid, target }: { sid: string; target: () => Target | null }) {
   const surface = useSurface()
   const point = usePoint(sid)

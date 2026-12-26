@@ -1,3 +1,4 @@
+import { plain } from '../ui/find-text'
 import {
   derive,
   type Ask,
@@ -7,6 +8,7 @@ import {
   type ResultRow,
   type SessionRow,
 } from '@opencomputer/sdk/computer'
+import { headline } from './approval'
 import type { Rows } from './rows'
 
 // What the screen reads, derived from the rows by `derive` (design 026 3.2), the one derivation the
@@ -100,12 +102,13 @@ export function machineLine(rows: Rows, session: SessionRow): string | null {
 
 export const firstLine = (s: string | null | undefined) => (s ? (s.split('\n').find((l) => l.trim()) ?? null) : null)
 
+// The first line as it reads, without its markdown. The last text is a prefix of
+// the message, so a link at its end may be cut before it closes.
+const readLine = (s: string | null | undefined) =>
+  s ? (firstLine(plain(s.replace(/!?\[([^\]\n]*)\]\([^)\s]*$/, '$1')))?.trim() ?? null) : null
+
 export const askLine = (ask: Ask): string => {
-  if (ask.kind === 'approval') {
-    const a = ask.approval ?? {}
-    const line = [a.title, a.command, a.toolName].find((v) => typeof v === 'string')
-    return typeof line === 'string' ? line : 'Needs your OK'
-  }
+  if (ask.kind === 'approval') return headline(ask)
   if (ask.kind === 'question') {
     const qs = (ask.question?.questions ?? []) as { text?: string }[]
     return qs[0]?.text ?? 'Has a question'
@@ -224,7 +227,7 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
     state,
     mark,
     unread: (session.lastAgentSeq ?? 0) > derive.readSeq(ix, me, sid),
-    line:
+    line: readLine(
       needs[0]?.what ??
       (ask ? askLine(ask) : null) ??
       failure ??
@@ -232,7 +235,8 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
       notes[notes.length - 1]?.what ??
       waiting ??
       (subagents && session.status !== 'running' ? `${subagents} ${subagents === 1 ? 'subagent' : 'subagents'} running` : null) ??
-      firstLine(session.lastText),
+      session.lastText,
+    ),
     waiting,
     subagents,
     parent,
