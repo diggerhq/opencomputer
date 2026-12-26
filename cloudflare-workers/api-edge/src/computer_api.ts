@@ -89,6 +89,13 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
     methods: new Set(["POST"]),
     pattern: route(`/sessions/${SEG}/subagents/${SEG}/stop`),
   },
+  // Schedules on threads and their runs (docs/api/http/schedules.mdx).
+  { methods: new Set(["GET"]), pattern: route("/schedules") },
+  { methods: new Set(["GET", "POST"]), pattern: route(`/sessions/${SEG}/schedules`) },
+  { methods: new Set(["GET", "PATCH"]), pattern: route(`/sessions/${SEG}/schedules/${SEG}`) },
+  { methods: new Set(["POST"]), pattern: route(`/sessions/${SEG}/schedules/${SEG}/end`) },
+  { methods: new Set(["GET", "POST"]), pattern: route(`/sessions/${SEG}/schedules/${SEG}/runs`) },
+  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/schedules/${SEG}/runs/${SEG}`) },
   // A session's connection ask (work 080): the caller's connections for a service, and a grant of one.
   { methods: new Set(["GET", "POST"]), pattern: route(`/sessions/${SEG}/connections/${SEG}`) },
   // Secrets (docs/api/http/secrets.mdx).
@@ -149,6 +156,12 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   },
   { methods: new Set(["POST"]), pattern: route(`/work/threads/${SEG}/page/dismiss`), scope: "work:write" },
   { methods: new Set(["PUT", "DELETE"]), pattern: route(`/work/threads/${SEG}/done`), scope: "work:write" },
+  // A thread's schedules (design 027): set, change, end, run now.
+  {
+    methods: new Set(["POST"]),
+    pattern: route(`/work/threads/${SEG}/schedules(?:/${SEG}(?:/(?:end|runs))?)?`),
+    scope: "work:write",
+  },
   { methods: new Set(["DELETE"]), pattern: route(`/work/threads/${SEG}`), scope: "work:write" },
   { methods: new Set(["POST"]), pattern: route("/work/tracks"), scope: "work:write" },
   {

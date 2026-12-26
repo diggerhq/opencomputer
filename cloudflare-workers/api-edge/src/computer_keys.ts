@@ -97,6 +97,11 @@ export async function revokeComputerKey(
   await revokeLiveCredential(env, orgID, keyID);
 }
 
+/** A member left the organization: their threads' schedules pause (design 027 5.1). Asserted as whoever removed them. */
+export function memberLeft(env: SyncEnv, orgID: string, actingUserID: string, userID: string): Promise<void> {
+  return post(env, orgID, actingUserID, "/v1/computer/members/left", { userId: userID });
+}
+
 /**
  * A credential ended (a key deleted, a device revoked, a sign-out): managed
  * agents tells the organization's Live to close the sockets it opened

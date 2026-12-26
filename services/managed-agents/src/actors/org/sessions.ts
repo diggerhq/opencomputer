@@ -33,9 +33,14 @@ import { isMember, ownsSession, reach, seesSession, visible } from "./who-may.js
 export const refusal = (code: string, status: number, message?: string, more: Record<string, unknown> = {}): Refusal => ({ ...more, ok: false, code, status, ...(message ? { message } : {}) });
 const notFound = (): Refusal => refusal("session_not_found", 404, "No such session.");
 
-/** The API's `Session` of a stored row: the feed's row less what only the feed carries; with `p`, whether it may change `access`. */
+/**
+ * The API's `Session` of a stored row: the feed's row less what only the feed carries, its thread as `parent` and
+ * the schedule's run it is as `run`; with `p`, whether it may change `access`. `parentSession` stays, for a runner
+ * that reads it.
+ */
 export function apiSession(sql: Sql, s: SessionRec, p?: Principal): SessionRow {
-  const { kind: _kind, version: _version, audience: _audience, ...session } = sessionRow(sql, s);
+  const { kind: _kind, version: _version, audience: _audience, runOf, ...row } = sessionRow(sql, s);
+  const session = { ...row, parent: s.parent_session, run: runOf };
   return (p ? { ...session, canManageAccess: managesAccess(p, s) } : session) as unknown as SessionRow;
 }
 

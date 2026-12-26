@@ -1,7 +1,7 @@
 // The bodies of the HTTP API (spec section 37) as a client sees them; no runtime code here.
 
 import type { PlaceRow, ResultRow, Row, SessionRow, TrackRow } from "./feed-rows.js";
-import type { AccessInput, ApiEvent } from "./session-objects.js";
+import type { AccessInput, ApiEvent, Schedule, ScheduleAction, ScheduleRun, ScheduleRunStatus, ScheduleStatus, ScheduleWhen } from "./session-objects.js";
 
 export interface FeedFrame {
   protocol: 1;
@@ -140,6 +140,46 @@ export interface CreateSessionBody {
   access?: AccessInput;
   /** Ids of `ready` attachments (work 126), at most `ATTACHMENTS_PER_MESSAGE`. */
   attachments?: string[];
+}
+
+/** `POST /sessions/{id}/schedules`. */
+export interface CreateScheduleBody {
+  when: Exclude<ScheduleWhen, { type: "event" }>;
+  action: ScheduleAction;
+  /** The instruction, 1 to 10,000 characters. */
+  input: string;
+  /** Default: `skip`. */
+  overlap?: Schedule["overlap"];
+  endsAt?: string | null;
+}
+
+/** `PATCH /sessions/{id}/schedules/{scheduleId}`: at least one. `status` pauses or resumes. */
+export type UpdateScheduleBody = Partial<CreateScheduleBody> & { status?: "active" | "paused" };
+
+/** The reply to a write. `opId`: what `undo` takes back; null when nothing changed. */
+export interface ScheduleChange {
+  schedule: Schedule;
+  opId: string | null;
+  version: number;
+  /** The reply an earlier request with this idempotency key got. */
+  duplicate: boolean;
+}
+
+export interface ScheduleRunMade extends Omit<ScheduleChange, "schedule"> {
+  run: ScheduleRun;
+}
+
+/** `status` defaults to those not ended; `limit` to 50, at most 100. */
+export interface SchedulesQuery {
+  status?: ScheduleStatus[];
+  limit?: number;
+  cursor?: string;
+}
+
+export interface ScheduleRunsQuery {
+  status?: ScheduleRunStatus[];
+  limit?: number;
+  cursor?: string;
 }
 
 /** A change of a session's model, effort or mode (`PATCH /sessions/{id}`, spec 19.1). */

@@ -552,7 +552,7 @@ describe("Org.mutate", () => {
 
       // A retry, from a new sign-in too, is the first reply; nothing is applied again.
       const again = { ...a, credential: { id: "ses_other", expiresAt: null } };
-      expect(await org.mutate(again, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "Tab A" }, idem: "ib_a" })).toEqual(renamed);
+      expect(await org.mutate(again, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "Tab A" }, idem: "ib_a" })).toEqual({ ...renamed, replayed: true });
       expect(sql.exec("SELECT version FROM meta")).toEqual([{ version: 4 }]);
 
       // A refusal is the reply and leaves nothing behind: the next mutation applies.
@@ -567,7 +567,7 @@ describe("Org.mutate", () => {
       const key = { ...a, kind: "key" as const, credential: { id: "key_1", expiresAt: null } };
       const once = await org.mutate(key, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "By key" }, idem: "k1" });
       expect(once).toMatchObject({ protocol: 1 });
-      expect(await org.mutate(key, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "By key" }, idem: "k1" })).toEqual(once);
+      expect(await org.mutate(key, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "By key" }, idem: "k1" })).toEqual({ ...once, replayed: true });
       expect(sql.exec("SELECT version FROM meta")).toEqual([{ version: 6 }]);
       expect(await org.mutate(key, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "Other" }, idem: "k1" })).toEqual({ error: { code: "idempotency_conflict" } });
     });
@@ -794,7 +794,7 @@ describe("Org: a merge made with the button (work 118)", () => {
       expect(lines(sql)).toMatchObject([{ name: "result.merge", by: "user:usr_a" }]);
       const reply = await org.mutate(a, { ...start, merge: facts });
       expect(reply).toMatchObject({ protocol: 1, value: { op: lines(sql)[0]!.id, method: "squash", base: "main", branchDeleted: true } });
-      expect(await org.mutate(a, { ...start, merge: facts })).toEqual(reply);
+      expect(await org.mutate(a, { ...start, merge: facts })).toEqual({ ...reply, replayed: true });
       expect(await org.mergeStart(a, id, start)).toMatchObject({ ok: true, replay: reply });
       const row = (await org.result(a, id))!;
       expect(row).toMatchObject({ state: "merged", pull: { merge: { by: "user:usr_a", method: "squash", base: "main", branchDeleted: true, sha: "b".repeat(40) } } });

@@ -48,7 +48,7 @@ import { initialFoldState, type AskRecord, type FoldState, type FoldStore, type 
 import { applyEvent } from "./fold.js";
 import { foldEvents, type MemoryFoldStore } from "./memory-fold.js";
 import { summarize } from "./summary.js";
-import { SYSTEM_ACTOR } from "./system-actor.js";
+import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
 import { MIGRATIONS, SCHEMA } from "./schema.js";
 import { ACTOR_CAUSES, causeOf, causeOfTurn, sayRun, sayRuns } from "./turn-cause.js";
 import { publicTurn } from "./turns.js";

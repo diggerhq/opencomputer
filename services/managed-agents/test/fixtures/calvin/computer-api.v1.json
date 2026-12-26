@@ -58,7 +58,16 @@
     "terminals.resize": "-",
     "terminals.eof": "-",
     "terminals.close": "-",
-    "ping": "-"
+    "ping": "-",
+    "schedules.create": "POST /sessions/{id}/schedules",
+    "schedules.list": "GET /sessions/{id}/schedules",
+    "schedules.listAll": "GET /schedules",
+    "schedules.get": "GET /sessions/{id}/schedules/{scheduleId}",
+    "schedules.update": "PATCH /sessions/{id}/schedules/{scheduleId}",
+    "schedules.end": "POST /sessions/{id}/schedules/{scheduleId}/end",
+    "schedules.runs.create": "POST /sessions/{id}/schedules/{scheduleId}/runs",
+    "schedules.runs.list": "GET /sessions/{id}/schedules/{scheduleId}/runs",
+    "schedules.runs.get": "GET /sessions/{id}/schedules/{scheduleId}/runs/{runId}"
   },
   "type": "object",
   "properties": {
@@ -95,6 +104,12 @@
         "Secret": {
           "$ref": "#/$defs/Secret"
         },
+        "Schedule": {
+          "$ref": "#/$defs/Schedule"
+        },
+        "ScheduleRun": {
+          "$ref": "#/$defs/ScheduleRun"
+        },
         "Result": {
           "$ref": "#/$defs/Result"
         },
@@ -119,6 +134,8 @@
         "Person",
         "Capabilities",
         "Secret",
+        "Schedule",
+        "ScheduleRun",
         "Result",
         "Error",
         "Event",
@@ -1193,6 +1210,643 @@
             "result"
           ],
           "additionalProperties": true
+        },
+        "schedules.create": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "sessionId": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "idempotencyKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "when": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/ScheduleAt"
+                    },
+                    {
+                      "$ref": "#/$defs/ScheduleCron"
+                    }
+                  ]
+                },
+                "action": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "session",
+                        "turn"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ],
+                  "additionalProperties": true
+                },
+                "input": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 10000
+                },
+                "overlap": {
+                  "type": "string",
+                  "enum": [
+                    "skip",
+                    "allow"
+                  ]
+                },
+                "endsAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "description": "ISO 8601, UTC, milliseconds",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "sessionId",
+                "when",
+                "action",
+                "input"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "schedule": {
+                  "$ref": "#/$defs/Schedule"
+                },
+                "opId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "duplicate": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "schedule",
+                "opId",
+                "version",
+                "duplicate"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "schedules.list": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "sessionId": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "cursor": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "description": "Of `active`, `paused`, `ended`, comma separated; omitted: not ended"
+                }
+              },
+              "required": [
+                "sessionId"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "schedules": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Schedule"
+                  }
+                },
+                "nextCursor": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "schedules",
+                "nextCursor"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "schedules.listAll": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "cursor": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "description": "Of `active`, `paused`, `ended`, comma separated; omitted: not ended"
+                },
+                "owner": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "schedules": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Schedule"
+                  }
+                },
+                "nextCursor": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "schedules",
+                "nextCursor"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "schedules.get": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "sessionId": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "scheduleId": {
+                  "type": "string",
+                  "pattern": "^sch_[0-9a-hjkmnp-tv-z]{16}$",
+                  "description": "`sch_` + 16 lowercase Crockford base32"
+                }
+              },
+              "required": [
+                "sessionId",
+                "scheduleId"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "schedule": {
+                  "$ref": "#/$defs/Schedule"
+                }
+              },
+              "required": [
+                "schedule"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "schedules.update": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "sessionId": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "scheduleId": {
+                  "type": "string",
+                  "pattern": "^sch_[0-9a-hjkmnp-tv-z]{16}$",
+                  "description": "`sch_` + 16 lowercase Crockford base32"
+                },
+                "idempotencyKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "when": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/ScheduleAt"
+                    },
+                    {
+                      "$ref": "#/$defs/ScheduleCron"
+                    }
+                  ]
+                },
+                "action": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "session",
+                        "turn"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ],
+                  "additionalProperties": true
+                },
+                "input": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 10000
+                },
+                "overlap": {
+                  "type": "string",
+                  "enum": [
+                    "skip",
+                    "allow"
+                  ]
+                },
+                "endsAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "description": "ISO 8601, UTC, milliseconds",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "active",
+                    "paused"
+                  ]
+                }
+              },
+              "required": [
+                "sessionId",
+                "scheduleId"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "schedule": {
+                  "$ref": "#/$defs/Schedule"
+                },
+                "opId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "duplicate": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "schedule",
+                "opId",
+                "version",
+                "duplicate"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "schedules.end": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "sessionId": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "scheduleId": {
+                  "type": "string",
+                  "pattern": "^sch_[0-9a-hjkmnp-tv-z]{16}$",
+                  "description": "`sch_` + 16 lowercase Crockford base32"
+                },
+                "idempotencyKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                }
+              },
+              "required": [
+                "sessionId",
+                "scheduleId"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "schedule": {
+                  "$ref": "#/$defs/Schedule"
+                },
+                "opId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "duplicate": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "schedule",
+                "opId",
+                "version",
+                "duplicate"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "schedules.runs.create": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "sessionId": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "scheduleId": {
+                  "type": "string",
+                  "pattern": "^sch_[0-9a-hjkmnp-tv-z]{16}$",
+                  "description": "`sch_` + 16 lowercase Crockford base32"
+                },
+                "idempotencyKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                }
+              },
+              "required": [
+                "sessionId",
+                "scheduleId"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "run": {
+                  "$ref": "#/$defs/ScheduleRun"
+                },
+                "opId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "duplicate": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "run",
+                "opId",
+                "version",
+                "duplicate"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "schedules.runs.list": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "sessionId": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "scheduleId": {
+                  "type": "string",
+                  "pattern": "^sch_[0-9a-hjkmnp-tv-z]{16}$",
+                  "description": "`sch_` + 16 lowercase Crockford base32"
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "cursor": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "description": "Of a run's statuses, comma separated; omitted: all"
+                }
+              },
+              "required": [
+                "sessionId",
+                "scheduleId"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "runs": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/ScheduleRun"
+                  }
+                },
+                "nextCursor": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "runs",
+                "nextCursor"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "schedules.runs.get": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "sessionId": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "scheduleId": {
+                  "type": "string",
+                  "pattern": "^sch_[0-9a-hjkmnp-tv-z]{16}$",
+                  "description": "`sch_` + 16 lowercase Crockford base32"
+                },
+                "runId": {
+                  "type": "string",
+                  "pattern": "^run_[0-9a-hjkmnp-tv-z]{16}$",
+                  "description": "`run_` + 16 lowercase Crockford base32"
+                }
+              },
+              "required": [
+                "sessionId",
+                "scheduleId",
+                "runId"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "run": {
+                  "$ref": "#/$defs/ScheduleRun"
+                }
+              },
+              "required": [
+                "run"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
         }
       },
       "required": [
@@ -1217,7 +1871,16 @@
         "terminals.resize",
         "terminals.eof",
         "terminals.close",
-        "ping"
+        "ping",
+        "schedules.create",
+        "schedules.list",
+        "schedules.listAll",
+        "schedules.get",
+        "schedules.update",
+        "schedules.end",
+        "schedules.runs.create",
+        "schedules.runs.list",
+        "schedules.runs.get"
       ],
       "additionalProperties": true
     },
@@ -1482,6 +2145,12 @@
         "updateSession": {
           "$ref": "#/$defs/UpdateSessionBody"
         },
+        "createSchedule": {
+          "$ref": "#/$defs/CreateScheduleBody"
+        },
+        "updateSchedule": {
+          "$ref": "#/$defs/UpdateScheduleBody"
+        },
         "settings": {
           "$ref": "#/$defs/OrganizationSettings"
         }
@@ -1489,6 +2158,8 @@
       "required": [
         "createSession",
         "updateSession",
+        "createSchedule",
+        "updateSchedule",
         "settings"
       ],
       "additionalProperties": true
@@ -1895,7 +2566,7 @@
         },
         "trigger": {
           "type": "string",
-          "description": "One of `message`, `subagent`; may gain values.",
+          "description": "One of `message`, `subagent`, `schedule`; may gain values.",
           "examples": [
             "message"
           ]
@@ -1911,6 +2582,11 @@
               "type": "null"
             }
           ]
+        },
+        "runId": {
+          "type": "string",
+          "pattern": "^run_[0-9a-hjkmnp-tv-z]{16}$",
+          "description": "`run_` + 16 lowercase Crockford base32"
         },
         "ifBusy": {
           "type": "string",
@@ -1928,7 +2604,7 @@
               "type": "null"
             }
           ],
-          "description": "null when the turn was not started by a message (`trigger` other than `message`)"
+          "description": "null when nothing was sent (`trigger` `subagent`); a schedule's instruction when `trigger` is `schedule`"
         },
         "author": {
           "anyOf": [
@@ -1939,7 +2615,7 @@
               "type": "null"
             }
           ],
-          "description": "null when `trigger` is `subagent`"
+          "description": "null when no one sent it: `trigger` is `subagent` or `schedule`"
         },
         "steering": {
           "type": "array",
@@ -2187,6 +2863,22 @@
       ],
       "additionalProperties": true
     },
+    "ConnectionAsk": {
+      "type": "object",
+      "properties": {
+        "service": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "service",
+        "reason"
+      ],
+      "additionalProperties": true
+    },
     "Ask": {
       "type": "object",
       "properties": {
@@ -2205,7 +2897,7 @@
         },
         "kind": {
           "type": "string",
-          "description": "One of `approval`, `question`, `secret`; may gain values.",
+          "description": "One of `approval`, `question`, `secret`, `connection`; may gain values.",
           "examples": [
             "approval"
           ]
@@ -2277,6 +2969,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/SecretRequest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "connection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConnectionAsk"
             },
             {
               "type": "null"
@@ -2577,6 +3279,43 @@
           "items": {
             "$ref": "#/$defs/SessionSurface"
           }
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "run": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "scheduleId": {
+                  "type": "string",
+                  "pattern": "^sch_[0-9a-hjkmnp-tv-z]{16}$",
+                  "description": "`sch_` + 16 lowercase Crockford base32"
+                },
+                "runId": {
+                  "type": "string",
+                  "pattern": "^run_[0-9a-hjkmnp-tv-z]{16}$",
+                  "description": "`run_` + 16 lowercase Crockford base32"
+                }
+              },
+              "required": [
+                "scheduleId",
+                "runId"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "owner": {
           "$ref": "#/$defs/Person"
@@ -2914,6 +3653,386 @@
       ],
       "additionalProperties": true
     },
+    "ScheduleAt": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "at"
+          ]
+        },
+        "at": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "type",
+        "at"
+      ],
+      "additionalProperties": true
+    },
+    "ScheduleCron": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "cron"
+          ]
+        },
+        "cron": {
+          "type": "string",
+          "description": "A cron expression of exactly five fields"
+        },
+        "timezone": {
+          "type": "string",
+          "description": "An IANA timezone, such as `Europe/London`"
+        }
+      },
+      "required": [
+        "type",
+        "cron",
+        "timezone"
+      ],
+      "additionalProperties": true
+    },
+    "ScheduleWhen": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ScheduleAt"
+        },
+        {
+          "$ref": "#/$defs/ScheduleCron"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "description": "One of `event`; may gain values.",
+              "examples": [
+                "event"
+              ]
+            },
+            "event": {
+              "type": "string",
+              "description": "One of `pull_request.merged`, `pull_request.closed`; may gain values.",
+              "examples": [
+                "pull_request.merged"
+              ]
+            },
+            "resultId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "event",
+            "resultId"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "ScheduleAction": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "One of `session`, `turn`; may gain values.",
+          "examples": [
+            "session"
+          ]
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": true
+    },
+    "ScheduleRun": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^run_[0-9a-hjkmnp-tv-z]{16}$",
+          "description": "`run_` + 16 lowercase Crockford base32"
+        },
+        "scheduleId": {
+          "type": "string",
+          "pattern": "^sch_[0-9a-hjkmnp-tv-z]{16}$",
+          "description": "`sch_` + 16 lowercase Crockford base32"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "status": {
+          "type": "string",
+          "description": "One of `pending`, `running`, `quiet`, `reported`, `failed`, `skipped`, `missed`; may gain values.",
+          "examples": [
+            "pending"
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "started": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "sessionId": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/SessionId"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "turnId": {
+                  "type": "string",
+                  "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
+                  "description": "`tn_` + 12 lowercase Crockford base32"
+                }
+              },
+              "required": [
+                "sessionId",
+                "turnId"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scheduledAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "ISO 8601, UTC, milliseconds",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The instant it was for; null when asked for by hand, or for an event"
+        },
+        "manual": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        },
+        "startedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "ISO 8601, UTC, milliseconds",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "ISO 8601, UTC, milliseconds",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "scheduleId",
+        "sessionId",
+        "status",
+        "error",
+        "started",
+        "scheduledAt",
+        "manual",
+        "createdAt",
+        "startedAt",
+        "endedAt"
+      ],
+      "additionalProperties": true
+    },
+    "Schedule": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^sch_[0-9a-hjkmnp-tv-z]{16}$",
+          "description": "`sch_` + 16 lowercase Crockford base32"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "when": {
+          "$ref": "#/$defs/ScheduleWhen"
+        },
+        "action": {
+          "$ref": "#/$defs/ScheduleAction"
+        },
+        "input": {
+          "type": "string"
+        },
+        "overlap": {
+          "type": "string",
+          "description": "One of `skip`, `allow`; may gain values.",
+          "examples": [
+            "skip"
+          ]
+        },
+        "endsAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "ISO 8601, UTC, milliseconds",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "No run is started at or after it"
+        },
+        "status": {
+          "type": "string",
+          "description": "One of `active`, `paused`, `ended`; may gain values.",
+          "examples": [
+            "active"
+          ]
+        },
+        "statusBy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Actor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "statusReason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "One of `failures`, `unattended`, `owner_gone`, `done`, `fired`, `passed`, `undone`; may gain values.",
+              "examples": [
+                "failures"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the platform or a rule paused or ended it; null when a person or an agent did"
+        },
+        "nextAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "ISO 8601, UTC, milliseconds",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null when not active, and for an event"
+        },
+        "lastRun": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScheduleRun"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "createdBy": {
+          "$ref": "#/$defs/Actor"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        },
+        "endedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "ISO 8601, UTC, milliseconds",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "sessionId",
+        "when",
+        "action",
+        "input",
+        "overlap",
+        "endsAt",
+        "status",
+        "statusBy",
+        "statusReason",
+        "nextAt",
+        "lastRun",
+        "createdBy",
+        "createdAt",
+        "updatedAt",
+        "endedAt"
+      ],
+      "additionalProperties": true
+    },
     "SubagentSummary": {
       "type": "object",
       "properties": {
@@ -3074,7 +4193,7 @@
       "properties": {
         "code": {
           "type": "string",
-          "description": "One of `invalid_request`, `unsupported_model`, `unsupported_effort`, `unsupported_mode`, `invalid_answer`, `answer_with_secret`, `invalid_path`, `invalid_archive`, `invalid_cursor`, `unauthenticated`, `insufficient_credits`, `forbidden`, `admin_required`, `not_found`, `session_not_found`, `turn_not_found`, `ask_not_found`, `path_not_found`, `secret_not_found`, `id_conflict`, `idempotency_conflict`, `ask_closed`, `session_busy`, `turn_not_cancellable`, `queue_full`, `path_exists`, `feature_unavailable`, `computer_not_set_up`, `too_large`, `upgrade_required`, `rate_limited`, `internal`, `computer_unavailable`, `unavailable`, `terminal_not_found`, `too_far_behind`, `too_many_terminals`, `subagent_not_found`, `subagent_ended`; may gain values.",
+          "description": "One of `invalid_request`, `unsupported_model`, `unsupported_effort`, `unsupported_mode`, `invalid_answer`, `answer_with_secret`, `answer_with_connection`, `invalid_path`, `invalid_archive`, `invalid_cursor`, `unauthenticated`, `insufficient_credits`, `forbidden`, `admin_required`, `not_found`, `session_not_found`, `turn_not_found`, `ask_not_found`, `path_not_found`, `secret_not_found`, `id_conflict`, `idempotency_conflict`, `ask_closed`, `session_busy`, `turn_not_cancellable`, `queue_full`, `path_exists`, `feature_unavailable`, `computer_not_set_up`, `too_large`, `upgrade_required`, `rate_limited`, `internal`, `computer_unavailable`, `unavailable`, `terminal_not_found`, `too_far_behind`, `too_many_terminals`, `subagent_not_found`, `subagent_ended`, `schedule_not_found`, `run_not_found`, `schedule_ended`, `schedule_limit`, `too_frequent`, `too_deep`, `session_done`, `user_set`, `in_run`; may gain values.",
           "examples": [
             "invalid_request"
           ]
@@ -3734,6 +4853,11 @@
                   "type": "null"
                 }
               ]
+            },
+            "runId": {
+              "type": "string",
+              "pattern": "^run_[0-9a-hjkmnp-tv-z]{16}$",
+              "description": "`run_` + 16 lowercase Crockford base32"
             }
           },
           "required": [
@@ -3932,6 +5056,11 @@
                   "type": "null"
                 }
               ]
+            },
+            "runId": {
+              "type": "string",
+              "pattern": "^run_[0-9a-hjkmnp-tv-z]{16}$",
+              "description": "`run_` + 16 lowercase Crockford base32"
             }
           },
           "required": [
@@ -4743,7 +5872,8 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "description": "Deprecated: always null"
             },
             "durationMs": {
               "anyOf": [
@@ -4869,6 +5999,10 @@
             },
             "message": {
               "type": "string"
+            },
+            "messageTruncated": {
+              "type": "boolean",
+              "description": "The message was cut at 64 KiB, as tool.completed's outputTruncated; absent from a runner before it"
             },
             "settledBy": {
               "anyOf": [
@@ -7028,6 +8162,16 @@
           "type": "object",
           "additionalProperties": true
         },
+        "parent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "access": {
           "$ref": "#/$defs/AccessBody"
         }
@@ -7067,6 +8211,130 @@
         },
         "access": {
           "$ref": "#/$defs/AccessBody"
+        }
+      },
+      "additionalProperties": true
+    },
+    "CreateScheduleBody": {
+      "type": "object",
+      "properties": {
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScheduleAt"
+            },
+            {
+              "$ref": "#/$defs/ScheduleCron"
+            }
+          ]
+        },
+        "action": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "session",
+                "turn"
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": true
+        },
+        "input": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000
+        },
+        "overlap": {
+          "type": "string",
+          "enum": [
+            "skip",
+            "allow"
+          ]
+        },
+        "endsAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "ISO 8601, UTC, milliseconds",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "when",
+        "action",
+        "input"
+      ],
+      "additionalProperties": true
+    },
+    "UpdateScheduleBody": {
+      "type": "object",
+      "properties": {
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScheduleAt"
+            },
+            {
+              "$ref": "#/$defs/ScheduleCron"
+            }
+          ]
+        },
+        "action": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "session",
+                "turn"
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": true
+        },
+        "input": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000
+        },
+        "overlap": {
+          "type": "string",
+          "enum": [
+            "skip",
+            "allow"
+          ]
+        },
+        "endsAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "ISO 8601, UTC, milliseconds",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "paused"
+          ]
         }
       },
       "additionalProperties": true

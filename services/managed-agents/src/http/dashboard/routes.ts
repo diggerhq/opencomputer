@@ -48,7 +48,7 @@ import { type ComputerEdgeEnv } from "../../actors/computer/config.js";
 import type { ComputerOverview } from "../../actors/computer/durable-object.js";
 import type { OrgKeyProvider } from "../../actors/computer/contract.js";
 import { isPoolId } from "../../ids/computer-names.js";
-import { liveOf } from "../../actors/addresses.js";
+import { liveOf, orgOf } from "../../actors/addresses.js";
 import { apiRefusal, type ComputerApiStub, routeComputerApi } from "../api/dispatch.js";
 import { memberId } from "../../ids/session-ids.js";
 import { agentBody, CODEX_BODY_MAX_BYTES } from "../agent-body.js";
@@ -169,6 +169,16 @@ export async function routeComputerDashboard(
     // The member is the asserted caller's; the body's userId may only repeat it.
     if (key.userId !== null && key.userId !== identity.userId) return problem(403, "forbidden", "key.userId is not the asserted user");
     await computer.keysSync(identity.accountId, { ...key, member: await memberId(identity.userId) });
+    return new Response(null, { status: 204 });
+  }
+  // Design 027 5.1: a member was removed, told by the edge as a key's revocation is.
+  if (route === "POST /v1/computer/members/left") {
+    if (identity.kind !== "user" || identity.projectId || identity.apiKey) return problem(403, "forbidden", "Member events come from the edge");
+    if (reservedName(identity.accountId) || isPoolId(identity.accountId)) return problem(403, "forbidden", "Not an organization");
+    const input = await agentBody(request);
+    if (input instanceof Response) return input;
+    if (typeof input.userId !== "string" || !input.userId) return problem(400, "invalid_request", "userId is required");
+    await orgOf(env, identity.accountId).memberLeft(await memberId(input.userId));
     return new Response(null, { status: 204 });
   }
   const known = [

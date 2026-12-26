@@ -33,7 +33,7 @@ export interface OrgOut {
 }
 
 export function orgOut(env: () => OrgEnv, org: () => string): OrgOut {
-  const out: OrgOut = {
+  return {
     computer: (machine) => computerOf(env(), machine),
     log: (sessionId) => logOf(env(), sessionId),
     slack: () => slackOf(env(), org()),
@@ -43,9 +43,9 @@ export function orgOut(env: () => OrgEnv, org: () => string): OrgOut {
         .bind(computerSessionId(sessionId), org(), new Date(createdAt).toISOString())
         .run();
     },
-    installationIndexed: async (installationId) => {
+    async installationIndexed(installationId) {
       const db = env().SERVERLESS_AGENTS_DB;
-      const account = out.account();
+      const account = this.account();
       if (!db || !account) return;
       const installation = await account.getGitHubInstallation(installationId);
       // Removed since: nothing to index; choosing a repository again checks it.
@@ -60,5 +60,4 @@ export function orgOut(env: () => OrgEnv, org: () => string): OrgOut {
     attachments: () => attachmentsOf(env()),
     fetch: (url, init) => fetch(url, init),
   };
-  return out;
 }

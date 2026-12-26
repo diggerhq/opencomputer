@@ -207,6 +207,10 @@ export interface Session {
   canManageAccess?: boolean;
   /** The surfaces connected to it, oldest first; `app` is always one (design 022 3.1). This service always sends it. */
   surfaces?: SessionSurface[];
+  /** The thread it is under, or null (design 027 8.1). This service always sends it. */
+  parent?: string | null;
+  /** The schedule's run it is, or null (design 027 8.1). This service always sends it. */
+  run?: { scheduleId: string; runId: string } | null;
 }
 
 /**

@@ -136,7 +136,22 @@ export interface MutationArgs {
    * Each change is answered on its own (`WorkEditResult`). `refused` `too_late` past the route's deadline.
    */
   "work.edit": { items: WorkEditItem[]; why: string; opId?: string };
+  /**
+   * Sets a schedule on a thread (design 027). By anyone who may write to it, and its own agent unless the thread is a run (`refused` `in_run`).
+   * `refused`: `too_frequent`, `schedule_limit`, `too_deep`, `done`. `endsAt`: null for none. Its Undo ends it.
+   */
+  "schedule.set": { sid: string; when: WhenInput; input: string; action: ActionInput; overlap?: "skip" | "allow"; endsAt?: string | null };
+  /** Changes what is given; `status` pauses or resumes. `refused`: `ended`, and to an agent `user_set`, where a person set or paused it. */
+  "schedule.change": { sid: string; scheduleId: string; when?: WhenInput; input?: string; action?: ActionInput; overlap?: "skip" | "allow"; endsAt?: string | null; status?: "active" | "paused" };
+  "schedule.end": { sid: string; scheduleId: string };
+  /** Runs it now, beside its slots. No Undo. */
+  "schedule.fire": { sid: string; scheduleId: string };
 }
+
+/** When a schedule runs: once at an instant, at each time a five-field expression names, or once when a pull request of the thread is merged or closed. */
+export type WhenInput = { type: "at"; at: string } | { type: "cron"; cron: string; timezone: string } | { type: "event"; event: "pull_request.merged" | "pull_request.closed"; resultId: string };
+/** A new thread under the schedule's for each run, or a turn in it. */
+export type ActionInput = { type: "session" | "turn" };
 
 /** One thread in a `work.edit`, and what is to be true of it: under which thread (null: the top level), its name, in Earlier or not, done or not. */
 export interface WorkEditItem {
@@ -163,6 +178,21 @@ export interface MutationValues {
   /** The `route` op, whose `args` say where it went and why, once that is known. */
   say: { opId: string };
   "work.edit": { op: string | null; /** Whether the message it was for is answered by it. */ answered: boolean; items: WorkEditResult[] };
+  /** The schedule (the feed's `schedule` row says the rest). */
+  "schedule.set": ScheduleValue;
+  "schedule.change": ScheduleValue;
+  "schedule.end": ScheduleValue;
+  /** The run it started; `failed` when it could not. */
+  "schedule.fire": { id: string; scheduleId: string; status: string; error: { code: string; message: string } | null; started: { sessionId: string | null; turnId: string } | null };
+}
+
+export interface ScheduleValue {
+  id: string;
+  when: WhenInput;
+  action: ActionInput;
+  input: string;
+  status: "active" | "paused" | "ended";
+  nextAt: string | null;
 }
 
 export type MutationName = keyof MutationArgs;
@@ -207,6 +237,10 @@ export const MUTATION_ROUTES: Record<MutationName, readonly [method: string, pat
   "route.confirm": ["POST", "/work/routes/{opId}/confirm"],
   "route.correct": ["POST", "/work/routes/{opId}/correct"],
   "work.edit": ["POST", "/work/edits"],
+  "schedule.set": ["POST", "/work/threads/{sid}/schedules"],
+  "schedule.change": ["POST", "/work/threads/{sid}/schedules/{scheduleId}"],
+  "schedule.end": ["POST", "/work/threads/{sid}/schedules/{scheduleId}/end"],
+  "schedule.fire": ["POST", "/work/threads/{sid}/schedules/{scheduleId}/runs"],
 };
 
 /**

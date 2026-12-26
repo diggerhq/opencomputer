@@ -3,7 +3,7 @@
 import type { Actor } from "../../api-objects/objects.js";
 import type { RunStatus, Schedule, ScheduleReason, ScheduleRun, ScheduleStatus, ScheduleWhen } from "../../api-objects/schedule.js";
 import type { Sql } from "../../durable/sql.js";
-import { SYSTEM_ACTOR } from "../session-log/system-actor.js";
+import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
 import type { Row } from "./contract.js";
 import { iso, isoOrNull } from "./iso.js";
 import { parse } from "./parse-json.js";

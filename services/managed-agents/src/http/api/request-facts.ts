@@ -37,6 +37,7 @@ export function routeFamily(op: string): string {
   if (op.startsWith("work.") || op === "mutate") return "work";
   if (op === "feed" || op === "occurrences" || op === "live") return "feed";
   if (op.startsWith("attachments.")) return "attachments";
+  if (op.startsWith("schedules.")) return "schedules";
   return "other";
 }
 
@@ -49,6 +50,7 @@ const OPS = new Set([
   "work.repository.get", "work.repository.put", "work.repositories",
   "feed", "occurrences", "telemetry", "mutate", "work.threads", "work.thread", "work.overview", "work.page", "work.links", "work.doc", "work.doc.revisions", "work.review", "work.search",
   "attachments.list", "attachments.get", "attachments.delete", "attachments.put", "attachments.complete", "attachments.fail", "attachments.url",
+  "schedules.create", "schedules.list", "schedules.listAll", "schedules.get", "schedules.update", "schedules.end", "schedules.runs.create", "schedules.runs.list", "schedules.runs.get",
 ]);
 
 /** The request's one `httpapi.request`; never throws, never awaited. */

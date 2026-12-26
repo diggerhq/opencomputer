@@ -1,0 +1,362 @@
+import { env, runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import type { Principal } from "../src/auth/principal.js";
+import type { Schedule, ScheduleRun } from "../src/api-objects/schedule.js";
+import type { MutateReply, SummaryPub } from "../src/actors/org/contract.js";
+import type { Summary } from "../src/actors/session-log/contract.js";
+import { acceptSummary, feed, mutate } from "../src/actors/org/feed.js";
+import { age } from "../src/actors/org/work.js";
+import { RUN_MAX_MS, RUN_PENDING_MAX_MS, SCHEDULES_MAX } from "../src/actors/org/limits.js";
+import { STEPS } from "../src/actors/org/schema.js";
+import { listRuns, listSchedules } from "../src/actors/org/schedule-reads.js";
+import { runAccepted, unattended } from "../src/actors/org/schedule-turns.js";
+import { runSchedules } from "../src/actors/org/schedules.js";
+import { emptySummary } from "../src/actors/org/summary.js";
+import { transact } from "../src/actors/org/tx.js";
+import { migrate } from "../src/durable/migrations.js";
+import { sqlOf, type Sql } from "../src/durable/sql.js";
+
+/** Schedules on threads (design 027), on a real Durable Object's storage, with a clock the test holds. */
+
+const ORGS = (env as unknown as { ORGS: DurableObjectNamespace }).ORGS;
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+// A Monday, ten to nine in the morning.
+const START = Date.UTC(2027, 0, 4, 8, 50);
+const NINE = START + 10 * MIN;
+const T = "cs_0000000000000001";
+
+const base = { org: "org_t", admin: false, credential: { id: "c", expiresAt: null } };
+const member = (subject: string): Principal => ({ ...base, subject, kind: "member", via: "app", scopes: ["sessions:read", "sessions:write", "work:read", "work:write"] as Principal["scopes"], audiences: ["org", `member:${subject}`] });
+const agent = (session: string): Principal => ({ ...base, subject: session, session, kind: "agent", via: "agent", scopes: ["work:read", "work:write"] as Principal["scopes"], audiences: [] });
+const A = member("usr_a");
+
+type Owed = { sessionId: string; id: string; kind: string; body: { input: string }; runId?: string };
+
+/** One organization with thread T, and the few things its neighbours do to it. */
+class World {
+  now = START;
+  private revision = 0;
+  private seq = 0;
+  constructor(readonly sql: Sql) {}
+
+  thread(id: string): void {
+    transact(this.sql, this.now, (tx) => tx.addSession({ id, owner: "usr_a", origin: { type: "app", client: null, slack: null }, machine: "org_t", createdBy: "user:usr_a", summary: emptySummary({}, "First words") }));
+  }
+  send(p: Principal, name: string, args: Record<string, unknown>): MutateReply {
+    this.now += 1;
+    return mutate(this.sql, this.now, p, { name, args }, `${name}:${JSON.stringify(args)}`);
+  }
+  ok<V>(p: Principal, name: string, args: Record<string, unknown>): V {
+    const r = this.send(p, name, args);
+    expect(r).not.toHaveProperty("error");
+    return (r as { value: V }).value;
+  }
+  set(over: Record<string, unknown> = {}, p = A): Schedule {
+    return this.ok<Schedule>(p, "schedule.set", { sid: T, when: { type: "cron", cron: "0 * * * *", timezone: "UTC" }, input: "Check the deploys", action: { type: "session" }, ...over });
+  }
+  /** The alarm, at `at`; what failed. */
+  tick(at: number): unknown[] {
+    this.now = at;
+    const failed: unknown[] = [];
+    runSchedules(this.sql, at, (_what, error) => failed.push(error));
+    return failed;
+  }
+  schedule(id: string): Schedule {
+    const r = listSchedules(this.sql, A, { session: T, status: ["active", "paused", "ended"] });
+    return (r as unknown as { schedules: Schedule[] }).schedules.find((s) => s.id === id)!;
+  }
+  runs(id: string): ScheduleRun[] {
+    return (listRuns(this.sql, A, T, id, {}) as unknown as { runs: ScheduleRun[] }).runs;
+  }
+  turns(): Owed[] {
+    return this.sql.exec<{ body: string }>("SELECT body FROM _owed WHERE call = 'SessionLog.accept' ORDER BY n").map((r) => JSON.parse(r.body) as Owed);
+  }
+  taken(run: ScheduleRun): void {
+    transact(this.sql, this.now, (tx) => runAccepted(tx, run.id, { ok: true } as never));
+  }
+  /** The run's turn ends, as its thread's log says. */
+  end(run: ScheduleRun, kind = "completed", summary: Partial<Summary> = {}): void {
+    this.revision += 1;
+    this.seq += 1;
+    this.now += 1;
+    const sessionId = run.started!.sessionId!;
+    const pub: SummaryPub = {
+      sessionId,
+      revision: this.revision,
+      summary: { ...emptySummary({}, null), revision: this.revision, lastSeq: this.seq, ...summary },
+      occurrences: [{ epoch: 1, seq: this.seq, kind: `turn.${kind}`, by: "platform", at: this.now, cause: `run:${run.id}`, turnId: run.started!.turnId }],
+    };
+    expect(acceptSummary(this.sql, this.now, pub).accepted).toBe(true);
+  }
+  needs(): { what: string; options: string | null; state: string; id: string }[] {
+    return this.sql.exec("SELECT id, what, options, state FROM need WHERE session_id = ? AND state = 'open'", T);
+  }
+  session(id: string): Record<string, unknown> {
+    return this.sql.exec<Record<string, unknown>>("SELECT * FROM session WHERE id = ?", id)[0]!;
+  }
+}
+
+let n = 0;
+async function world(fn: (w: World) => void): Promise<void> {
+  n += 1;
+  await runInDurableObject(ORGS.getByName(`schedules-${n}-${Math.random()}`), async (_instance, state) => {
+    const sql = sqlOf(state.storage);
+    migrate(sql, STEPS);
+    sql.exec("UPDATE meta SET org = 'org_t'");
+    const w = new World(sql);
+    w.thread(T);
+    try {
+      fn(w);
+    } finally {
+      await state.storage.deleteAlarm();
+    }
+  });
+}
+const reason = (r: MutateReply) => (r as { error?: { reason?: string; code: string } }).error?.reason;
+
+describe("one run for one slot", () => {
+  it("starts one, whatever fires twice, and moves on from the slot it took", () =>
+    world((w) => {
+      const s = w.set();
+      expect(s).toMatchObject({ status: "active", nextAt: new Date(NINE).toISOString() });
+      w.tick(NINE - 1);
+      expect(w.runs(s.id)).toEqual([]);
+      expect(w.tick(NINE + 5)).toEqual([]);
+      w.tick(NINE + 5);
+      // As if the alarm had run on state from before the claim.
+      w.sql.exec("UPDATE schedule SET next_at = ? WHERE id = ?", NINE, s.id);
+      expect(w.tick(NINE + 6)).toEqual([]);
+      const runs = w.runs(s.id);
+      expect(runs).toHaveLength(1);
+      expect(runs[0]).toMatchObject({ status: "pending", scheduledAt: new Date(NINE).toISOString(), manual: false });
+      expect(w.turns()).toHaveLength(1);
+      expect(w.turns()[0]).toMatchObject({ sessionId: runs[0]!.started!.sessionId, id: runs[0]!.started!.turnId, runId: runs[0]!.id });
+      expect(w.turns()[0]!.body.input).toMatch(/^Check the deploys\n/);
+      expect(w.session(runs[0]!.started!.sessionId!)).toMatchObject({ parent_session: T, run_of: runs[0]!.id, owner: "usr_a" });
+      expect(w.schedule(s.id).nextAt).toBe(new Date(NINE + HOUR).toISOString());
+    }));
+
+  it("runs the latest of the slots it was down for, and records the others as missed", () =>
+    world((w) => {
+      const s = w.set();
+      w.tick(NINE + 3 * HOUR + MIN);
+      expect(w.runs(s.id).map((r) => r.status).sort()).toEqual(["missed", "missed", "missed", "pending"]);
+      expect(w.runs(s.id).find((r) => r.status === "pending")!.scheduledAt).toBe(new Date(NINE + 3 * HOUR).toISOString());
+      expect(w.turns()).toHaveLength(1);
+    }));
+
+  it("skips a slot while the last run is under way", () =>
+    world((w) => {
+      const s = w.set();
+      w.tick(NINE);
+      w.taken(w.runs(s.id)[0]!);
+      w.tick(NINE + HOUR);
+      expect(w.runs(s.id).map((r) => r.status).sort()).toEqual(["running", "skipped"]);
+      expect(w.schedule(s.id).lastRun!.status).toBe("running");
+    }));
+
+  it("runs once at a time, and has then ended", () =>
+    world((w) => {
+      const s = w.set({ when: { type: "at", at: new Date(NINE).toISOString() }, action: { type: "turn" } });
+      w.tick(NINE);
+      w.tick(NINE + MIN);
+      expect(w.schedule(s.id)).toMatchObject({ status: "ended", statusReason: "fired", nextAt: null });
+      expect(w.turns().map((t) => t.sessionId)).toEqual([T]);
+    }));
+});
+
+describe("quiet, or reported", () => {
+  /** A run under way, of a schedule of threads or of turns. */
+  const running = (w: World, type = "session") => {
+    const s = w.set({ action: { type } });
+    w.tick(NINE);
+    const run = w.runs(s.id)[0]!;
+    w.taken(run);
+    w.now += MIN;
+    return { s, run, at: run.started!.sessionId! };
+  };
+
+  it("closes the thread of a run that raised nothing, and says nothing", () =>
+    world((w) => {
+      const { s, run, at } = running(w);
+      w.end(run);
+      expect(w.runs(s.id)[0]).toMatchObject({ status: "quiet" });
+      expect(w.session(at).done_at).not.toBeNull();
+      expect(w.needs()).toEqual([]);
+    }));
+
+  const raises: [string, (w: World, at: string) => void][] = [
+    ["a need", (w, at) => void w.ok(agent(at), "thread.attention", { sid: at, what: "Roll it back?" })],
+    ["a note", (w, at) => void w.ok(agent(at), "thread.ready", { sid: at, what: "The deploy failed" })],
+    ["a result", (w, at) => void w.ok(agent(at), "result.add", { resultId: "res_0000000000000001", sid: at, kind: "preview", ref: "https://x.example.com", title: "A page" })],
+  ];
+  for (const type of ["session", "turn"]) {
+    for (const [what, raise] of raises) {
+      it(`is never quiet about ${what} of a ${type} run`, () =>
+        world((w) => {
+          const { s, run, at } = running(w, type);
+          raise(w, at);
+          w.end(run);
+          expect(w.runs(s.id)[0]).toMatchObject({ status: "reported" });
+          expect(w.session(at).done_at).toBeNull();
+        }));
+    }
+  }
+
+  it("does not take what the thread said before for what a turn run says", () =>
+    world((w) => {
+      w.ok(agent(T), "thread.ready", { sid: T, what: "Done with the first part" });
+      const { s, run } = running(w, "turn");
+      w.end(run);
+      expect(w.runs(s.id)[0]).toMatchObject({ status: "quiet" });
+      expect(w.session(T).done_at).toBeNull();
+    }));
+
+  it("is reported after all when a quiet run's thread raises something later", () =>
+    world((w) => {
+      const { s, run, at } = running(w);
+      w.end(run);
+      w.ok(agent(at), "thread.ready", { sid: at, what: "It failed after all" });
+      expect(w.runs(s.id)[0]).toMatchObject({ status: "reported" });
+      expect(w.session(at).done_at).toBeNull();
+    }));
+});
+
+describe("runs that fail, or never end", () => {
+  const fail = (w: World, id: string, at: number) => {
+    w.tick(at);
+    const run = w.runs(id)[0]!;
+    w.taken(run);
+    w.end(run, "failed");
+    return run;
+  };
+
+  it("says each failure in one need, pauses at the third, and starts again on Resume", () =>
+    world((w) => {
+      const s = w.set();
+      fail(w, s.id, NINE);
+      expect(w.needs()).toMatchObject([{ options: JSON.stringify([{ label: "Stop it" }]) }]);
+      fail(w, s.id, NINE + HOUR);
+      expect(w.schedule(s.id).status).toBe("active");
+      fail(w, s.id, NINE + 2 * HOUR);
+      expect(w.schedule(s.id)).toMatchObject({ status: "paused", statusReason: "failures", nextAt: null });
+      const needs = w.needs();
+      expect(needs).toHaveLength(1);
+      expect(needs[0]!.what).toMatch(/^Paused after 3 failed runs/);
+      w.tick(NINE + 3 * HOUR);
+      expect(w.runs(s.id)).toHaveLength(3);
+
+      w.ok(A, "need.answer", { needId: needs[0]!.id, option: 0 });
+      expect(w.schedule(s.id)).toMatchObject({ status: "active", nextAt: new Date(NINE + 4 * HOUR).toISOString() });
+      expect(w.needs()).toEqual([]);
+      // The count starts over.
+      fail(w, s.id, NINE + 4 * HOUR);
+      expect(w.schedule(s.id).status).toBe("active");
+    }));
+
+  it("forgets failures after a run that worked", () =>
+    world((w) => {
+      const s = w.set();
+      fail(w, s.id, NINE);
+      fail(w, s.id, NINE + HOUR);
+      w.tick(NINE + 2 * HOUR);
+      w.taken(w.runs(s.id)[0]!);
+      w.end(w.runs(s.id)[0]!);
+      expect(w.needs()).toEqual([]);
+      fail(w, s.id, NINE + 3 * HOUR);
+      expect(w.schedule(s.id).status).toBe("active");
+    }));
+
+  it("gives up a turn nobody took in, and one that never ends, so that the next slot runs", () =>
+    world((w) => {
+      const s = w.set();
+      w.tick(NINE);
+      w.tick(NINE + RUN_PENDING_MAX_MS);
+      expect(w.runs(s.id)[0]).toMatchObject({ status: "failed", error: { code: "undelivered" } });
+      expect(w.turns()).toEqual([]);
+      w.tick(NINE + HOUR);
+      const run = w.runs(s.id)[0]!;
+      w.taken(run);
+      w.tick(NINE + HOUR + RUN_MAX_MS);
+      expect(w.runs(s.id).find((r) => r.id === run.id)).toMatchObject({ status: "failed", error: { code: "abandoned" } });
+      expect(w.runs(s.id)[0]).toMatchObject({ status: "pending" });
+      // Its turn ending after all changes nothing.
+      w.end(run);
+      expect(w.runs(s.id).find((r) => r.id === run.id)).toMatchObject({ status: "failed" });
+    }));
+
+  it("does not count a run a person stopped", () =>
+    world((w) => {
+      const s = w.set();
+      w.tick(NINE);
+      w.taken(w.runs(s.id)[0]!);
+      w.end(w.runs(s.id)[0]!, "cancelled");
+      expect(w.runs(s.id)[0]).toMatchObject({ status: "failed", error: { code: "cancelled" } });
+      expect(w.needs()).toEqual([]);
+    }));
+
+  it("pauses what fills a thread nobody writes in, and a person's Resume counts as one attending", () =>
+    world((w) => {
+      const s = w.set();
+      transact(w.sql, w.now, (tx) => expect(unattended(tx, T)).toBe(true));
+      expect(w.schedule(s.id)).toMatchObject({ status: "paused", statusReason: "unattended" });
+      w.ok(A, "schedule.change", { sid: T, scheduleId: s.id, status: "active" });
+      expect(w.sql.exec("SELECT call FROM _owed WHERE call = 'SessionLog.attended'")).toHaveLength(1);
+    }));
+});
+
+describe("who changes a schedule, and what a thread's Done does to it", () => {
+  it("ends with its thread's Done, and is back with its Undo", () =>
+    world((w) => {
+      const s = w.set();
+      const done = w.send(A, "thread.done", { sid: T }) as { opId: string };
+      expect(w.schedule(s.id)).toMatchObject({ status: "ended", statusReason: "done", nextAt: null });
+      expect(reason(w.send(A, "schedule.set", { sid: T, when: { type: "cron", cron: "0 9 * * *", timezone: "UTC" }, input: "x", action: { type: "turn" } }))).toBe("done");
+      w.ok(A, "undo", { opId: done.opId });
+      expect(w.schedule(s.id)).toMatchObject({ status: "active", nextAt: new Date(NINE).toISOString() });
+    }));
+
+  it("keeps a person's words from an agent, which may still pause it; a run may stop it and set none", () =>
+    world((w) => {
+      const s = w.set();
+      w.tick(NINE);
+      const run = agent(w.runs(s.id)[0]!.started!.sessionId!);
+      expect(reason(w.send(agent(T), "schedule.change", { sid: T, scheduleId: s.id, input: "Other" }))).toBe("user_set");
+      expect(reason(w.send(run, "schedule.set", { sid: run.session, when: { type: "cron", cron: "0 9 * * *", timezone: "UTC" }, input: "x", action: { type: "turn" } }))).toBe("in_run");
+      w.ok(agent(T), "schedule.change", { sid: T, scheduleId: s.id, status: "paused" });
+      w.ok(A, "schedule.change", { sid: T, scheduleId: s.id, status: "paused" });
+      w.ok(run, "schedule.end", { sid: T, scheduleId: s.id });
+      expect(w.schedule(s.id)).toMatchObject({ status: "ended", statusReason: null });
+      expect(reason(w.send(A, "schedule.fire", { sid: T, scheduleId: s.id }))).toBe("ended");
+    }));
+
+  it("runs now beside the slot, and refuses what it cannot keep", () =>
+    world((w) => {
+      const s = w.set();
+      const run = w.ok<ScheduleRun>(A, "schedule.fire", { sid: T, scheduleId: s.id });
+      expect(run).toMatchObject({ manual: true, scheduledAt: null, status: "pending" });
+      expect(w.schedule(s.id).nextAt).toBe(new Date(NINE).toISOString());
+      const before = w.sql.exec("SELECT id FROM schedule").length;
+      const set = (when: unknown, more = {}) => w.send(A, "schedule.set", { sid: T, when, input: "x", action: { type: "turn" }, ...more });
+      expect(reason(set({ type: "cron", cron: "*/5 * * * *", timezone: "UTC" }))).toBe("too_frequent");
+      expect(set({ type: "cron", cron: "0 9 * * *", timezone: "Nowhere/City" })).toHaveProperty("error");
+      expect(set({ type: "at", at: new Date(START - HOUR).toISOString() })).toHaveProperty("error");
+      expect(set({ type: "cron", cron: "0 9 * * *", timezone: "UTC" }, { endsAt: new Date(START + MIN).toISOString() })).toHaveProperty("error");
+      expect(w.sql.exec("SELECT id FROM schedule")).toHaveLength(before);
+      for (let i = 1; i < SCHEDULES_MAX; i++) w.set({ input: `n${i}` });
+      expect(reason(set({ type: "cron", cron: "0 9 * * *", timezone: "UTC" }))).toBe("schedule_limit");
+    }));
+
+  it("keeps its thread from ageing, and is in the feed", () =>
+    world((w) => {
+      const s = w.set();
+      w.thread("cs_0000000000000002");
+      const later = START + 400 * 24 * HOUR;
+      age(w.sql, later);
+      expect(w.session(T).earlier_at).toBeNull();
+      expect(w.session("cs_0000000000000002").earlier_at).not.toBeNull();
+      const frame = feed(w.sql, later, A, {}) as { rows: { kind: string; id: string }[] };
+      expect(frame.rows.filter((r) => r.kind === "schedule").map((r) => r.id)).toEqual([s.id]);
+    }));
+});

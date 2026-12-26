@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `@opencomputer/sdk/computer`: schedules (design 027), an instruction a
+  session runs at set times. `client.schedules` sets, lists, changes, ends and
+  runs them (`Schedule`, `ScheduleRun`); the feed has a new kind, `schedule`
+  (`ScheduleRow`), and `SessionRow.runOf` names the run a session was started
+  for. A turn a schedule started has the cause `run:<id>`.
 - `@opencomputer/sdk/computer`: a thread's page can be arranged (design 026
   4.3). Mutation `page.set` (`PUT /work/threads/{sid}/page`) takes
   `items`, which set what is `visible` on it, and the new row `arrangement` (`ArrangementRow`) says how a
