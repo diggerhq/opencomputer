@@ -55,8 +55,7 @@ export function foldMock(items: Item[], mode: FoldMode | null): Item[] {
   const old = turns.slice(0, Math.max(0, turns.length - keep))
   const recent = turns.slice(old.length).flat()
   if (mode === 'v') {
-    const edge = { kind: 'fold', key: 'fold-edge', at: old[old.length - 1]?.[0].at ?? '', data: { mode: 'edge', turns: old.length } as FoldData } as unknown as Item
-    return [...old.flatMap((t) => briefOf(t, mode)), ...(old.length ? [edge] : []), ...recent]
+    return [...old.flatMap((t) => briefOf(t, mode)), ...recent]
   }
   if (mode !== 'b') return [...old.flatMap((t) => briefOf(t, mode)), ...recent]
   const out: Item[] = []

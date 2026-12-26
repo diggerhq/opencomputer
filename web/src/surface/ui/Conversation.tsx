@@ -1425,7 +1425,7 @@ function ViewLine({ open, onClick, what }: { open: boolean; onClick: () => void;
       <span className={cn(SLOT, 'text-faint group-hover/turn:text-muted-foreground opacity-60 group-hover/turn:opacity-100 group-focus-visible:opacity-100')}>
         <ChevronRight className="size-3 transition-transform group-data-[state=open]:rotate-90" />
       </span>
-      <span className="min-w-0 truncate text-left opacity-0 transition-opacity group-hover/turn:opacity-100 group-focus-visible:opacity-100">
+      <span className="min-w-0 truncate text-left opacity-0 pointer-coarse:opacity-100 transition-opacity group-hover/turn:opacity-100 group-focus-visible:opacity-100">
         {open ? 'Original' : `Summarised · ${what}`}
         <span className="text-faint group-hover:text-foreground"> · {open ? 'Show summary' : 'Show original'}</span>
       </span>
