@@ -10,8 +10,7 @@
     "build": "node build.mjs",
     "start": "node build.mjs && electron .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run test/unit",
-    "test:e2e": "node build.mjs && vitest run test/e2e",
+    "test": "vitest run",
     "pack": "node build.mjs && electron-builder --dir",
     "dist": "node build.mjs && electron-builder --mac",
     "dist:mac": "node build.mjs && electron-builder --mac",
@@ -23,14 +22,12 @@
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "@types/ws": "^8.5.13",
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.25.0",
     "playwright-core": "^1.50.0",
     "typescript": "^5.7.0",
-    "vitest": "^3.0.0",
-    "ws": "^8.18.0"
+    "vitest": "^3.0.0"
   },
   "homepage": "https://opencomputer.dev",
   "desktopName": "opencomputer.desktop"

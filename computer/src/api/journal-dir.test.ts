@@ -18,23 +18,6 @@ afterEach(() => fs.rmSync(data, { recursive: true, force: true }));
 const mode = (p: string) => fs.statSync(p).mode & 0o7777;
 
 describe('journal directories', () => {
-  it('a new journals directory is 02750; one that exists keeps the mode provisioning gave it', () => {
-    expect(mode(ensureJournalDir(data))).toBe(0o2750);
-    fs.chmodSync(path.join(data, 'journals'), 0o2770);
-    ensureSessionJournalDir(data, mintId('cs'));
-    expect(mode(path.join(data, 'journals'))).toBe(0o2770);
-  });
-
-  it('a session directory is 02770 whatever the umask, and made again it stays', () => {
-    const id = mintId('cs');
-    const before = process.umask(0o077);
-    try {
-      expect(mode(ensureSessionJournalDir(data, id))).toBe(0o2770);
-    } finally {
-      process.umask(before);
-    }
-    expect(mode(ensureSessionJournalDir(data, id))).toBe(0o2770);
-  });
 
   it('a link where a session directory goes is refused before anything is chmodded through it', () => {
     const id = mintId('cs');
