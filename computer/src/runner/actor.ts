@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { NAME_RULE } from './harness/title.js';
 import { LIST_PAGE, listRow, type Listed } from './reach-tools.js';
 import type { SessionHooks } from './session.js';
-import { readThreadTool } from './threads.js';
+import { linksTool, readThreadTool } from './threads.js';
 import { tool, type CalvinTool } from './tool.js';
 import { answer, keyOf, mutate, type Work } from './work.js';
 
@@ -22,7 +22,7 @@ most 12 plain words, to them ("About the same login bug").
 You are woken for two things.
 
 "Asked": they sent a message without saying which thread it is for. They are waiting, so answer at once, from what the
-question already tells you. Look further (list_work, read_thread) only when the answer hangs on it. Read the message as
+question already tells you. Look further (list_work, read_thread, links) only when the answer hangs on it. Read the message as
 one of two kinds:
 
 1. Work, a question, a thought: something for an agent. Deliver it with send, once.
@@ -164,6 +164,7 @@ export function actorTools(w: Work): CalvinTool[] {
       { alwaysLoad: true },
     ),
     readThreadTool(w),
+    linksTool(w),
   ];
   return tools as unknown as CalvinTool[];
 }

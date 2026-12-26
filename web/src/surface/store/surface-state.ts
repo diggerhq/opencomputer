@@ -1,4 +1,4 @@
-import type { ApiEvent, Pending, PendingAttachment, Storage } from '@opencomputer/sdk/computer'
+import type { ApiEvent, Pending, PendingAttachment, SettingsPatch, Storage } from '@opencomputer/sdk/computer'
 import type { Host, Location } from '../host'
 import type { Refusal } from './pulls'
 import type { Rows } from './rows'
@@ -16,6 +16,8 @@ export const SIDE_MIN = 240
 export type Theme = 'system' | 'light' | 'dark'
 
 export interface Toast {
+  // How long it stays, when not the usual time.
+  ms?: number
   id: string
   text: string
   tone?: 'error'
@@ -58,6 +60,8 @@ export interface Kept {
   // The session the start box's attachments were uploaded to (D8): made when
   // its first file is attached, and the one `start` then creates.
   startSession: string | null
+  // The model and effort picked in home's box: they stay with its words until those are sent.
+  startSettings: SettingsPatch
   theme: Theme
   reviewMode: 'summary' | 'full'
   // The thread's strip of image and page previews is folded away.
@@ -65,6 +69,9 @@ export interface Kept {
   // Receipts of messages sent elsewhere that the person dismissed, by op id.
   routesSeen: string[]
 }
+
+// What stands above the box of the thread the person lands in: this question, of several.
+export type Landing = { need?: string }
 
 export interface State extends Kept {
   me: string
@@ -100,7 +107,9 @@ export interface State extends Kept {
   // shown as not opened, with Try again.
   unopened: Record<string, true>
   // The last arrival at a place in a thread: the page scrolls there and marks it, once per `n`.
-  arrive: { sid: string; at: number | null; call: string | null; n: number } | null
+  arrive: ({ sid: string; at: number | null; call: string | null; q: string | null; n: number } & Landing) | null
+  // Finding in the open thread (work 193): the words; `n` moves when ⌘F asks for the bar again.
+  find: { sid: string; q: string; n: number } | null
   // Home's box sends to this thing, not to a new thread.
   scope: string | null
   // The device shown in a thread page's side column, in place of its sections: the page's id and the device's session.
@@ -124,6 +133,7 @@ export const KEPT: (keyof Kept)[] = [
   'drafts',
   'draftAttachments',
   'startSession',
+  'startSettings',
   'theme',
   'reviewMode',
   'previewsHidden',

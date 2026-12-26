@@ -26,11 +26,23 @@ export const NEEDS_OPEN_MAX = 5;
 export const SUMMARY_MAX = { characters: 600, first: 200, bullets: 8, labels: 3 } as const;
 /** A thread's suggested replies: how many, and how long each may be. */
 export const REPLIES_MAX = { count: 3, characters: 40 } as const;
+/** A highlight (work 194): how long its passage's key may be, and how many a thread holds (`refused` `too_many_highlights`). */
+export const HIGHLIGHT_MAX = { passage: 400, count: 500 } as const;
 /** The depth of a thread under a top-level one, which is depth 1 (`refused` `too_deep`, 026 5.5). */
 export const THREAD_DEPTH_MAX = 3;
 
 /** The reasons of `refused` that the parent rules add (026 5.2, 5.4, 5.5). */
 export type ThingRefusal = "cycle" | "too_deep" | "too_many_needs" | "choose_threads";
+
+/** A page takes at most this many changes in one `page.set`. */
+export const PAGE_ITEMS_MAX = 200;
+
+/** How one thing sits on a page (026 4.3); what is left out stays as it is. */
+export interface PageItem {
+  /** The thing's id: a result's (`res_…`). */
+  id: string;
+  visible?: boolean;
+}
 
 /** The arguments of each mutation, path ids included. */
 export interface MutationArgs {
@@ -85,11 +97,20 @@ export interface MutationArgs {
   /** Answer a need with one of its options (its index), with words, or both; the thread's other needs stay open. By anyone who may write to the thread. */
   "need.answer": { needId: string; option?: number; text?: string };
   /**
+   * Marks a passage of a thread, or with `on: false` unmarks it. `seq` is the event it is in, `passage` its words (or their
+   * start and end, as a link names them). The same passage is one highlight: marking it again changes nothing.
+   */
+  "highlight.set": { highlightId: string; sid: string; seq: number; passage: string; on: boolean };
+  /**
    * What stands above the thread's text box: `summary`, where the thread stands, in a small subset of markdown, and
    * `replies`, up to three a person can press to send. Each replaces what was there; one left out stays, and neither
    * says the summary still holds. `refused` says what is over the limits. By the thread's own agent.
+   *
+   * `items` arranges the lists beside the conversation: the things on them are not changed, nor is any other page. By
+   * the thread's own agent, or a person who may write to it. `refused`: `always_visible` (a need, a thread),
+   * `user_set` (an agent, where a person set it); both with the `items` it was refused for. All of a call or none.
    */
-  "page.set": { sid: string; summary?: string; replies?: string[] };
+  "page.set": { sid: string; summary?: string; replies?: string[]; items?: PageItem[] };
   /**
    * Put away what stands above the thread's text box, saying nothing to the agent now. `needId`, `proposalId`: the
    * question or the proposal shown there, closed with it. While others are open the rest stays. By the thread's owner.
@@ -178,6 +199,7 @@ export const MUTATION_ROUTES: Record<MutationName, readonly [method: string, pat
   undo: ["POST", "/work/ops/{opId}/undo"],
   "need.answer": ["POST", "/work/needs/{needId}/answer"],
   "need.withdraw": ["POST", "/work/needs/{needId}/withdraw"],
+  "highlight.set": ["PUT", "/work/highlights/{highlightId}"],
   "page.set": ["PUT", "/work/threads/{sid}/page"],
   "page.dismiss": ["POST", "/work/threads/{sid}/page/dismiss"],
   say: ["POST", "/work/say"],

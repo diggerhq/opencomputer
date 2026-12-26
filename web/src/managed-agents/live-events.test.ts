@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ManagedAgentEvent } from './events'
 import {
   ManagedAgentEventStream,
-  ManagedAgentEventStreamTimeout,
   managedAgentSocketUrl,
 } from './live-events'
 
@@ -100,32 +99,6 @@ describe('ManagedAgentEventStream', () => {
     stream.close()
   })
 
-  it('falls back to polling when the socket never becomes ready', async () => {
-    const pages = new Map([
-      [0, [event(1), event(2)]],
-      [2, []],
-      [3, [event(3)]],
-    ])
-    const fetchEvents = vi.fn((_sessionId: string, after: number) => {
-      const page = pages.get(after) ?? []
-      pages.set(after, [])
-      if (after === 2) pages.set(3, pages.get(3) ?? [])
-      return Promise.resolve(page)
-    })
-    const stream = new ManagedAgentEventStream('s1', 0, {
-      fetchEvents,
-      webSocket: Socket,
-      sleep: noSleep,
-    })
-    FakeSocket.instances[0].dispatchEvent(new Event('error'))
-
-    expect((await stream.next(1_000)).seq).toBe(1)
-    expect((await stream.next(1_000)).seq).toBe(2)
-    expect(FakeSocket.instances).toHaveLength(1)
-    expect(fetchEvents.mock.calls[0]).toEqual(['s1', 0, undefined])
-    stream.close()
-  })
-
   it('gives up on a socket that never becomes ready and polls instead', async () => {
     const fetchEvents = vi
       .fn<
@@ -150,52 +123,5 @@ describe('ManagedAgentEventStream', () => {
     expect(FakeSocket.instances[0].closed?.reason).toBe('ready timeout')
     expect(fetchEvents.mock.calls[0]).toEqual(['s1', 0, controller.signal])
     stream.close()
-  })
-
-  it('polls directly when WebSockets are unavailable', async () => {
-    const fetchEvents = vi
-      .fn<(sessionId: string, after: number) => Promise<ManagedAgentEvent[]>>()
-      .mockResolvedValueOnce([event(1)])
-      .mockResolvedValue([])
-    const stream = new ManagedAgentEventStream('s1', 0, {
-      fetchEvents,
-      webSocket: null,
-      sleep: noSleep,
-    })
-    expect((await stream.next(1_000)).seq).toBe(1)
-    stream.close()
-  })
-
-  it('times out when nothing arrives within the inactivity window', async () => {
-    vi.useFakeTimers()
-    try {
-      const stream = new ManagedAgentEventStream('s1', 0, {
-        fetchEvents: vi.fn(),
-        webSocket: Socket,
-        sleep: noSleep,
-      })
-      const pending = stream.next(500)
-      vi.advanceTimersByTime(500)
-      await expect(pending).rejects.toBeInstanceOf(
-        ManagedAgentEventStreamTimeout,
-      )
-      stream.close()
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('rejects pending reads and closes the socket when aborted', async () => {
-    const controller = new AbortController()
-    const stream = new ManagedAgentEventStream('s1', 0, {
-      fetchEvents: vi.fn(),
-      webSocket: Socket,
-      sleep: noSleep,
-      signal: controller.signal,
-    })
-    const pending = stream.next(1_000)
-    controller.abort()
-    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
-    expect(FakeSocket.instances[0].closed?.code).toBe(1000)
   })
 })

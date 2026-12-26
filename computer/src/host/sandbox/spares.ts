@@ -90,6 +90,8 @@ export interface SpareDeps {
   containers: Pick<Containers, 'create' | 'up' | 'pid' | 'stop' | 'remove' | 'diagnose'>;
   /** Delete a run directory (sweep.ts); never rejects. */
   deleteRun(id: string): Promise<unknown>;
+  /** True when the thread was snapshotted before (work 183): one whose sandbox was pruned comes back cold, so its saved transcripts reach the home before its harness starts. */
+  saved?(person: string, key: string): boolean;
   runRoot(id: string): RunRoot;
   /** The model proxy's binding of a spare (model-access.ts): `spare` before it is made, rejecting when it was not bound; `closed` when it did not come up. */
   models: { spare(id: string): Promise<void>; closed(key: string, id: string): void };
@@ -269,7 +271,7 @@ export function sandboxSpares(d: SpareDeps) {
     wake(); // the pool has one fewer: a refill that waited for the settle may not have to
     const { sdkSessionId: _transcript, forkPath: _fork, ...session } = spec; // a new home has no transcript; the runner's fork is /workspace
     const now = new Date().toISOString();
-    const record: SandboxRecord = { id, person: spec.owner.dir, key: spec.key, createdAt: now, usedAt: now, unclaimed: true };
+    const record: SandboxRecord = { id, person: spec.owner.dir, key: spec.key, ...(spec.sessionId && { sessionId: spec.sessionId }), createdAt: now, usedAt: now, unclaimed: true };
     const t00 = Date.now();
     d.records.write(record);
     const run = d.runRoot(id);
@@ -306,7 +308,7 @@ export function sandboxSpares(d: SpareDeps) {
     turn: <T>(spec: SessionSpec, fn: () => Promise<T>): Promise<T> => d.locks.run(spec.owner.dir, spec.key, fn),
     /** True when the thread has a record: it resumes, and never takes a spare. */
     // ONE-TIME systemd->podman migration (work 103): a `systemd` fork with no record is migrated by its start, never given a spare. Delete `there` in step 11.
-    known: (spec: SessionSpec) => !!d.records.find(spec.owner.dir, spec.key) || d.workspace.there(spec.owner.dir, spec.key),
+    known: (spec: SessionSpec) => !!d.records.find(spec.owner.dir, spec.key) || d.workspace.there(spec.owner.dir, spec.key) || !!d.saved?.(spec.owner.dir, spec.key),
     /** A spare's connection closed (it exited, was evicted, the host told it to go): Remove. Nothing for a container that is a thread's. */
     gone: (id: string): Promise<void> => (mine.has(id) || leaving.has(id) ? drop(id) : Promise.resolve()),
     /** A spare that was taken and not claimed: Remove; its record, if written, stays. */

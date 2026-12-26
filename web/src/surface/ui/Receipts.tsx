@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useS, useSurface, useThread } from '../hooks'
 import { LATELY_MS, receipts, routeView, type RouteEdit, type RouteView } from '../store/routes'
+import { lookOf } from '../store/passage'
 import { I } from './icons'
 import { Mk } from './Mark'
 import { ToPicker } from './ToPicker'
@@ -12,6 +13,12 @@ import { ToPicker } from './ToPicker'
 // that. One for a thread that more people read waits for the person's yes. One about their threads
 // themselves says what was changed, with its Undo, and what waits for their yes.
 
+// A passage sent with Look at this (work 194) is those words, without the address the agent needs.
+function said(text: string): string {
+  const look = lookOf(text)
+  return look ? ['Look at this', look.passage].filter(Boolean).join('\n') : text
+}
+
 // In the conversation it was written in, the message itself, which stays and says so under its words.
 export function SentElsewhere({ op }: { op: OpRow }) {
   const r = useMemo(() => routeView(op), [op])
@@ -19,7 +26,7 @@ export function SentElsewhere({ op }: { op: OpRow }) {
   const settled = r.state === 'sent' || r.state === 'arranged'
   return (
     <div className="bg-foreground/[4.5%] dark:bg-muted/50 w-fit max-w-180 min-w-72 rounded-lg px-3.5 py-2.5">
-      <div className={cn('text-reading text-muted-foreground break-words whitespace-pre-wrap', settled && 'line-clamp-6')}>{r.text}</div>
+      <div className={cn('text-reading text-muted-foreground break-words whitespace-pre-wrap', settled && 'line-clamp-6')}>{said(r.text)}</div>
       <div className="text-meta mt-2 flex flex-wrap items-start gap-x-3 gap-y-1 border-t pt-2">
         <Status r={r} sid={r.from} />
         <Actions r={r} sid={r.from} late={settled && now - r.at > LATELY_MS} />
@@ -41,7 +48,7 @@ export function Receipts({ sid, className = 'mx-[max(1rem,calc(50%-22.5rem))] mt
       {shown.map((r) => (
         <div key={r.id} className="bg-muted/50 text-meta flex flex-wrap items-start gap-x-2 gap-y-1 rounded-lg px-3 py-2">
           <div className="min-w-48 flex-1">
-            <div className="text-muted-foreground truncate">“{r.text}”</div>
+            <div className="text-muted-foreground truncate">“{said(r.text)}”</div>
             <Status r={r} sid={sid} />
           </div>
           <Actions r={r} sid={sid}>
