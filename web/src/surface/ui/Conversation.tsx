@@ -289,7 +289,7 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
   const nowEntry = entries[entries.length - 1]
   // Only the latest few stay in view, so a long turn holds its height.
   const [all, setAll] = useState(false)
-  const hidden = all ? 0 : Math.max(0, entries.length - LIVE_TAIL)
+  const before = Math.max(0, entries.length - LIVE_TAIL)
   const spoken =
     nowEntry?.kind === 'step'
       ? nowEntry.title
@@ -300,7 +300,7 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
           : 'Starting'
   return (
     <div className="max-w-180" data-live="running">
-      <div data-nocopy="" className={cn('text-muted-foreground text-meta flex items-center gap-1.5', HANG.fold)}>
+      <div data-nocopy="" className={cn('relative z-[2] text-muted-foreground text-meta flex items-center gap-1.5', HANG.fold)}>
         <span className={SLOT}>
           <Mk mark="working" small />
         </span>
@@ -312,20 +312,23 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
       </div>
       {entries.length > 0 && (
         <div className={cn(STEPS, HANG.steps)}>
-          {hidden > 0 && (
+          {before > 0 && (
             <button
               type="button"
-              className={cn(FOLD, 'self-start')}
-              onClick={() => setAll(true)}
+              aria-expanded={all}
+              // Open, it stays in view down a long turn, so it can be closed from anywhere in it.
+              // The steps going past it are covered in the pane's padding above too.
+              className={cn(FOLD, 'self-start', all && "bg-background before:bg-background sticky top-0 z-[1] self-stretch py-1 before:absolute before:inset-x-0 before:bottom-full before:h-6 before:content-['']")}
+              onClick={() => setAll(!all)}
             >
               <span className={SLOT}>
-                <ChevronRight className="size-3.5" />
+                <ChevronRight className={cn('size-3.5 transition-transform', all && 'rotate-90')} />
               </span>
-              {amount(hidden)}
+              {all ? 'Hide' : ''} {amount(before)}
               {item.whole ? '' : '+'} earlier
             </button>
           )}
-          {entries.slice(hidden).map((en) => (
+          {entries.slice(all ? 0 : before).map((en) => (
             <EntryView key={en.key} entry={en} />
           ))}
         </div>
