@@ -419,7 +419,8 @@ function LooseLabel() {
   )
 }
 
-// The way to Scheduled (design 027 4.3): a place, lit while it is open.
+// The way to Scheduled (design 027 4.3): a place, lit while it is open. There with nothing scheduled
+// too, as that is where a person finds out that a thread can be.
 function Scheduled({ n }: { n: number }) {
   const surface = useSurface()
   const on = useS((s) => s.loc.scheduled)
@@ -432,7 +433,7 @@ function Scheduled({ n }: { n: number }) {
       onClick={() => surface.openScheduled()}
     >
       <span className="-ml-0.5 flex [&_svg]:size-3.5">{I.clock}</span>
-      Scheduled <span className="text-faint tabular-nums">{n}</span>
+      Scheduled {n > 0 && <span className="text-faint tabular-nums">{n}</span>}
     </Pressable>
   )
 }
@@ -491,8 +492,7 @@ function rowsOf(list: ListView, s: Shown): Row[] {
   for (const t of list.things) top(t)
   if (list.loose.length) rows.push({ kind: 'loose', key: 'sec:loose' })
   for (const t of list.loose) top(t, true)
-  const scheduled = scheduledView(s.rows, s.me).length
-  if (scheduled) rows.push({ kind: 'gap', key: 'gap:scheduled' }, { kind: 'scheduled', key: 'scheduled', n: scheduled })
+  rows.push({ kind: 'gap', key: 'gap:scheduled' }, { kind: 'scheduled', key: 'scheduled', n: scheduledView(s.rows, s.me).length })
   if (list.earlier.length + list.earlierMore + list.done.length + list.doneMore) rows.push({ kind: 'gap', key: 'gap' })
   const earlier = list.earlier.length + list.earlierMore
   if (earlier > 0) {
@@ -597,11 +597,12 @@ export function List() {
   const synced = useS((s) => s.synced)
   const ref = useRef<HTMLDivElement>(null)
   const rows = rowsOf(list, shown)
+  const threads = rows.some((r) => r.kind !== 'gap' && r.kind !== 'scheduled')
 
   const folds = rows.flatMap((r) => ('open' in r && r.open ? [r.key] : [])).join(' ')
-  const [ease, setEase] = useState({ folds, on: false, drawn: rows.length > 0 })
-  if (ease.folds !== folds || ease.drawn !== rows.length > 0)
-    setEase({ folds, on: ease.drawn && rows.length > 0, drawn: rows.length > 0 })
+  const [ease, setEase] = useState({ folds, on: false, drawn: threads })
+  if (ease.folds !== folds || ease.drawn !== threads)
+    setEase({ folds, on: ease.drawn && threads, drawn: threads })
   useEffect(() => {
     if (!ease.on) return
     const id = setTimeout(() => setEase((e) => ({ ...e, on: false })), EASE + 40)
@@ -696,17 +697,18 @@ export function List() {
     }
   }
 
-  if (!rows.length)
+  if (!threads)
     return (
-      <div className="flex-1 px-4 pt-3" data-slot="surface-list">
+      <div className="flex-1 px-2 pt-3" data-slot="surface-list">
         {synced ? (
           <>
             <PaintMark of="list" />
-            <p className="text-muted-foreground text-meta">Threads you start show up here.</p>
+            <p className="text-muted-foreground mb-2.5 px-2 text-meta">Threads you start show up here.</p>
+            <Scheduled n={0} />
           </>
         ) : (
           // Held rows are drawn at once; this is only a first visit.
-          <div className="space-y-2 pt-1" aria-label="Loading">
+          <div className="space-y-2 px-2 pt-1" aria-label="Loading">
             <WaitMark on="list" />
             {[70, 55, 62].map((w) => (
               <Skeleton key={w} className="h-4" style={{ width: `${w}%` }} />
