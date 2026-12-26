@@ -93,8 +93,8 @@ export function serverReads({
     },
     // The store's row of a file (design 022 5.1): null while there is none (the
     // agent's upload has not made it yet). Read by refetch until piece 7 pushes it.
-    async attachment(sid: string, id: string): Promise<Attachment | null> {
-      const reply = await fetch(`/sessions/${sid}/attachments/${id}`)
+    async attachment(id: string): Promise<Attachment | null> {
+      const reply = await fetch(`/attachments/${id}`)
       if (reply.status === 404) return null
       if (!reply.ok) throw new Error(`attachment ${id}: HTTP ${reply.status}`)
       return ((await reply.json()) as { attachment: Attachment }).attachment

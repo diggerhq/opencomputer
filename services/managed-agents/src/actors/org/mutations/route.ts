@@ -4,6 +4,8 @@
 
 import { byOf, type Principal } from "../../../auth/principal.js";
 import { actorOwner, ask, correction, deliver, holdForConfirm, nameOf, readRoute, takeBack, targetOf, wider, withdraw, type Person, type Route, type RouteEdit } from "../actor.js";
+import { claim, type AttachmentMeta } from "../attachments.js";
+import { isId } from "../../../ids/session-ids.js";
 import { placeRefusal } from "../placement.js";
 import { readSession } from "../records.js";
 import type { Tx } from "../tx.js";
@@ -15,6 +17,9 @@ import { markDone } from "./done.js";
 import { applied, refuse, type MutationFn, type MutationRefusal } from "./outcome.js";
 import { runMutation } from "./run.js";
 import type { MutationName } from "./table.js";
+
+/** As a turn's (http/api/session-input.ts ATTACHMENTS_PER_MESSAGE_MAX). */
+const FILES_MAX = 10;
 
 const personOf = (edge: EdgeFacts): Person => ({ name: edge.person?.name ?? null, email: edge.person?.email ?? null });
 
@@ -29,7 +34,19 @@ const say: MutationFn = (tx, p, args, edge) => {
     if (!s || !seesSession(tx.sql, p, s)) return refuse("not_found");
     from = { sid, seq: typeof seq === "number" ? seq : null };
   }
-  return applied({ opId: ask(tx, p, personOf(edge), args.text, from).id });
+  // The draft's files (work 126) go with it: uploaded for the thread it was written in, moved where it is delivered.
+  let files: AttachmentMeta[] = [];
+  if (args.attachments !== undefined && args.attachments !== null) {
+    const ids = args.attachments;
+    if (!Array.isArray(ids) || ids.length > FILES_MAX || !ids.every((id) => isId("at", id))) return refuse("invalid_request", "attachments");
+    if (ids.length) {
+      if (!from) return refuse("invalid_request", "attachments");
+      const claimed = claim(tx.sql, tx.now, p, from.sid, ids as string[]);
+      if (!claimed.ok) return refuse(claimed.code === "attachment_not_ready" || claimed.code === "attachment_in_use" ? "refused" : "not_found", "attachments");
+      files = claimed.attachments;
+    }
+  }
+  return applied({ opId: ask(tx, p, personOf(edge), args.text, from, files).id });
 };
 
 /** The route `opId`, when it is `owner`'s. */

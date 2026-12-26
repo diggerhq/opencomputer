@@ -244,7 +244,7 @@ describe('fetchAttachments from the API', () => {
   it("asks the session's route for a signed URL, then fetches it with no credential and no redirect followed", async () => {
     const { api, call, fetch } = apiOf(() => bytesOf(PNG, 'image/png'));
     const [a] = await fetchAttachments([att('at_1', 'shot.png', 'image/png', PNG.length)], { api }, DIR);
-    expect(call.mock.calls).toEqual([['GET', '/sessions/ses_1/attachments/at_1/url']]);
+    expect(call.mock.calls).toEqual([['GET', '/attachments/at_1/url']]);
     expect(fetch).toHaveBeenCalledTimes(1);
     const [url, init] = fetch.mock.calls[0];
     expect(String(url)).toBe(SIGNED);
@@ -347,7 +347,7 @@ describe('restoreAttachments', () => {
   const world = (rows: unknown[]) => {
     const fetch = vi.fn(async (_u: URL | string, _init: RequestInit) => new Response(new Uint8Array(3)));
     vi.stubGlobal('fetch', fetch);
-    const call = vi.fn(async (_m: string, route: string): Promise<unknown> => (route.endsWith('/url') ? { url: `${SIGNED}&for=${route.split('/')[4]}` } : { attachments: rows }));
+    const call = vi.fn(async (_m: string, route: string): Promise<unknown> => (route.endsWith('/url') ? { url: `${SIGNED}&for=${route.split('/')[2]}` } : { attachments: rows }));
     return { api: { call }, call, fetch };
   };
 
@@ -362,7 +362,7 @@ describe('restoreAttachments', () => {
     const started = await restoreAttachments('ses_1', { api: w.api }, dir, LIMITS);
     expect(started).toHaveLength(1);
     await Promise.all(started);
-    expect(w.call.mock.calls.map((c) => c[1])).toEqual(['/sessions/ses_1/attachments', '/sessions/ses_1/attachments/at_r1/url']);
+    expect(w.call.mock.calls.map((c) => c[1])).toEqual(['/sessions/ses_1/attachments', '/attachments/at_r1/url']);
     expect(w.fetch).toHaveBeenCalledTimes(1);
     expect(w.fetch.mock.calls[0][1].headers).toBeUndefined();
     expect(statSync(named.path).size).toBe(3);

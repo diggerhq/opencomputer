@@ -141,7 +141,7 @@ export interface AttachmentRef {
 
 export type AttachmentState = "uploading" | "ready" | "attached" | "failed" | "deleted";
 
-/** The server's `Attachment` object (`GET` and `PUT /sessions/{sid}/attachments/{id}`, `POST …/complete`, `POST …/fail`). */
+/** The server's `Attachment` object (`GET` and `PUT /attachments/{id}`, `POST …/complete`, `POST …/fail`). */
 export interface Attachment {
   id: string;
   name: string;

@@ -33,7 +33,10 @@ vi.mock('@opencomputer/sdk/computer', async (actual) => {
         },
       }),
       read: (path: string) => Promise.resolve(path === '/capabilities' ? { capabilities } : { rows: [] }),
-      mutate: () => ({ settled: Promise.resolve() }),
+      mutate: (name: string, args: unknown) => {
+        calls.push({ name: `mutate:${name}`, args: [args] })
+        return { settled: Promise.resolve() }
+      },
       events: () => ({ subscribe: () => () => {} }),
       deltas: () => ({ subscribe: () => () => {} }),
       attach: (sessionId: string, file: Blob) => {
@@ -87,6 +90,19 @@ async function open(kept?: string) {
 }
 
 describe('attaching', () => {
+
+  it("in a thread's composer go Elsewhere with the words, and leave the box", async () => {
+    const { s, hold } = await open()
+    s.attach('t:cs_1', [file('a.txt')])
+    hold()
+    s.elsewhere('cs_1', 'for the other one', 't:cs_1')
+    expect(calls[calls.length - 1]).toMatchObject({ name: 'mutate:say', args: [{ text: 'for the other one', from: { sid: 'cs_1' }, attachments: ['at_1'] }] })
+    expect(s.get().draftAttachments['t:cs_1']).toBeUndefined()
+    // Without files, the words alone.
+    s.elsewhere('cs_1', 'and this')
+    expect(calls[calls.length - 1].args[0]).not.toHaveProperty('attachments')
+    s.close()
+  })
 
   it("from the start box to an existing thread: the files go up again for that thread, and the send carries them", async () => {
     const { s, hold } = await open()

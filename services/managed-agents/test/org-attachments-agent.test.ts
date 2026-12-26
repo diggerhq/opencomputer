@@ -34,15 +34,14 @@ const agentOf = (session: string): Principal => ({ ...member(session, ORG), subj
 const platform = (): Principal => ({ ...member("platform", ORG), kind: "platform", audiences: ["org"] });
 const own = (): Principal => agentOf(SID);
 
-function store(): Attachments & { deleted: string[]; removed: string[] } {
+function store(): Attachments & { deleted: string[] } {
   const s = {
     deleted: [] as string[],
-    removed: [] as string[],
     uploadUrl: vi.fn(async () => ({ url: "https://store.test/put", headers: {} })),
     downloadUrl: vi.fn(async () => "https://store.test/get"),
     head: vi.fn(async () => null),
     delete: async (key: string) => void s.deleted.push(key),
-    removeAll: async (prefix: string) => void s.removed.push(prefix),
+    removeAll: async () => undefined,
   };
   return s;
 }
@@ -186,7 +185,7 @@ describe("an agent's files: complete, fail, upload again (design 022, 5.1)", () 
       for (const p of [agentOf(PARENT), agentOf(TRACK_AGENT), a]) {
         expect(await org.attachmentReady(p, AT1, '"x"')).toMatchObject({ ok: false, code: "forbidden", status: 403, reason: "not_creator" });
       }
-      expect(await org.attachmentRead(a, SID, AT1)).toMatchObject({ ok: true, attachment: { state: "uploading", etag: null } });
+      expect(await org.attachmentRead(a, AT1)).toMatchObject({ ok: true, attachment: { state: "uploading", etag: null } });
       expect(await org.attachmentReady(own(), AT1, '"e"')).toMatchObject({ ok: true, attachment: { state: "attached" } });
       await org.attachmentCreate(a, SID, AT2, { name: "n.txt", mimetype: "text/plain", bytes: 1 });
       expect(await org.attachmentReady(agentOf(PARENT), AT2, '"c"')).toMatchObject({ ok: true, attachment: { state: "ready" } });
@@ -214,7 +213,7 @@ describe("an agent's files: complete, fail, upload again (design 022, 5.1)", () 
       await org.attachmentCreate(own(), SID, AT3, file());
       await org.attachmentReady(own(), AT3, '"e"');
       expect(await org.attachmentFail(own(), SID, AT3, failure())).toMatchObject({ ok: false, code: "invalid_state", status: 409, state: "attached" });
-      await org.attachmentDelete(member("usr_a", ORG), SID, AT3);
+      await org.attachmentDelete(member("usr_a", ORG), AT3);
       expect(await org.attachmentFail(own(), SID, AT3, failure())).toMatchObject({ ok: false, status: 409, state: "deleted" });
       // A member's ready row.
       const a = member("usr_a", ORG);
@@ -247,12 +246,12 @@ describe("an agent's files: complete, fail, upload again (design 022, 5.1)", () 
       // Over the quota, the failed row stays failed.
       await org.attachmentFail(own(), SID, AT2, failure({ bytes: ATTACHMENT_SESSION_BYTES_MAX }));
       expect(await org.attachmentCreate(own(), SID, AT2, file({ bytes: ATTACHMENT_SESSION_BYTES_MAX }))).toMatchObject({ ok: false, code: "attachment_quota", status: 429 });
-      expect(await org.attachmentRead(own(), SID, AT2)).toMatchObject({ ok: true, attachment: { state: "failed" } });
+      expect(await org.attachmentRead(own(), AT2)).toMatchObject({ ok: true, attachment: { state: "failed" } });
       // Another event is not the same row.
       expect(await org.attachmentCreate(own(), SID, AT2, file({ eventId: "ev_0000000000000002" }))).toMatchObject({ ok: false, code: "content_mismatch" });      // What the row was created with is kept: another turn is refused on the first call, not on its retry.
       await org.attachmentFail(own(), SID, AT3, failure());
       expect(await org.attachmentCreate(own(), SID, AT3, file({ turnId: "tn_000000000002" }))).toMatchObject({ ok: false, code: "content_mismatch", status: 400 });
-      expect(await org.attachmentRead(own(), SID, AT3)).toMatchObject({ ok: true, attachment: { state: "failed", attachedTo: { turnId: TURN } } });
+      expect(await org.attachmentRead(own(), AT3)).toMatchObject({ ok: true, attachment: { state: "failed", attachedTo: { turnId: TURN } } });
     });
   });
 
@@ -285,7 +284,7 @@ describe("an agent's files: complete, fail, upload again (design 022, 5.1)", () 
         // The sweep's failed row owes its delete too.
         sql.exec("UPDATE attachment SET state_at = ? WHERE id = ?", Date.now() - ATTACHMENT_UPLOADING_TTL_MS - 1, AT1);
         sweep(sql as never, Date.now());
-        expect(await org.attachmentRead(own(), SID, AT1)).toMatchObject({ ok: true, attachment: { state: "failed" } });
+        expect(await org.attachmentRead(own(), AT1)).toMatchObject({ ok: true, attachment: { state: "failed" } });
         expect(owedCalls(sql)).toEqual([{ call: "Attachments.delete", key: `attachment:${AT1}` }]);
         // A replayed PUT may have signed a URL that lands after the sweep: a second delete once it has run out.
         const swept = sql.exec<{ purge_at: number }>("SELECT purge_at FROM attachment WHERE id = ?", AT1)[0]!.purge_at;
@@ -334,7 +333,7 @@ describe("an agent's files: the sweep (design 022, 5.1)", () => {
         await org.attachmentCreate(own(), SID, AT1, file()); // stays uploading
         await org.attachmentCreate(own(), SID, AT2, file()); // retracted below
         await org.attachmentReady(own(), AT2, '"e"');
-        expect(await org.attachmentDelete(a, SID, AT2)).toMatchObject({ ok: true });
+        expect(await org.attachmentDelete(a, AT2)).toMatchObject({ ok: true });
         // A composer file, for comparison: swept to deleted, then dropped.
         await org.attachmentCreate(a, SID, AT3, { name: "n.txt", mimetype: "text/plain", bytes: 1 });
         const sweep = async () => {
@@ -346,8 +345,8 @@ describe("an agent's files: the sweep (design 022, 5.1)", () => {
         sql.exec("UPDATE attachment SET state_at = ?, created_at = ? WHERE state = 'uploading'", past, past);
         sql.exec("UPDATE attachment SET purge_at = 1 WHERE id = ?", AT2);
         await sweep();
-        expect(await org.attachmentRead(a, SID, AT1)).toMatchObject({ ok: true, attachment: { state: "failed", note: "The upload did not finish.", attachedTo: { eventId: EV } } });
-        expect(await org.attachmentRead(a, SID, AT3)).toMatchObject({ ok: false, code: "attachment_deleted" });
+        expect(await org.attachmentRead(a, AT1)).toMatchObject({ ok: true, attachment: { state: "failed", note: "The upload did not finish.", attachedTo: { eventId: EV } } });
+        expect(await org.attachmentRead(a, AT3)).toMatchObject({ ok: false, code: "attachment_deleted" });
         // The retracted row's second delete was owed once no upload could land.
         expect(sql.exec<{ purge_at: number | null }>("SELECT purge_at FROM attachment WHERE id = ?", AT2)[0]!.purge_at).toBeNull();
         await org.drain();
@@ -361,7 +360,7 @@ describe("an agent's files: the sweep (design 022, 5.1)", () => {
           { id: AT1, state: "failed" },
           { id: AT2, state: "deleted" },
         ]);
-        expect(await org.attachmentRead(a, SID, AT2)).toMatchObject({ ok: true, attachment: { state: "deleted", attachedTo: { turnId: TURN, eventId: EV } } });
+        expect(await org.attachmentRead(a, AT2)).toMatchObject({ ok: true, attachment: { state: "deleted", attachedTo: { turnId: TURN, eventId: EV } } });
         // Nothing is left due: a purged failed row and a purged deleted one arm no alarm.
         expect(sql.exec("SELECT at FROM _alarm WHERE purpose = 'attachments'")).toEqual([]);
       },
@@ -374,9 +373,9 @@ describe("an agent's files: the sweep (design 022, 5.1)", () => {
       const a = await seeded(org, sql);
       await org.attachmentFail(own(), SID, AT1, failure());
       await org.attachmentCreate(own(), SID, AT2, file());
-      await org.attachmentDelete(a, SID, AT2);
+      await org.attachmentDelete(a, AT2);
       await org.attachmentCreate(a, SID, AT3, { name: "n.txt", mimetype: "text/plain", bytes: 1 });
-      await org.attachmentDelete(a, SID, AT3);
+      await org.attachmentDelete(a, AT3);
       const listed = await org.attachmentList(a, SID);
       expect(listed.ok && listed.attachments.map((x) => [x.id, x.state]).sort()).toEqual([
         [AT1, "failed"],
@@ -395,23 +394,23 @@ describe("an agent's files: retract (design 022, 5.1, 9)", () => {
         const a = await seeded(org, sql);
         await org.attachmentCreate(own(), SID, AT1, file());
         await org.attachmentReady(own(), AT1, '"e"');
-        expect(await org.attachmentDelete(a, SID, AT1)).toMatchObject({ ok: true });
-        expect(await org.attachmentRead(a, SID, AT1)).toMatchObject({ ok: true, attachment: { state: "deleted", attachedTo: { eventId: EV } } });
+        expect(await org.attachmentDelete(a, AT1)).toMatchObject({ ok: true });
+        expect(await org.attachmentRead(a, AT1)).toMatchObject({ ok: true, attachment: { state: "deleted", attachedTo: { eventId: EV } } });
         expect(owedCalls(sql)).toContainEqual({ call: "Attachments.delete", key: `attachment:${AT1}` });
         // Again: answered, nothing new.
-        expect(await org.attachmentDelete(a, SID, AT1)).toMatchObject({ ok: true });
+        expect(await org.attachmentDelete(a, AT1)).toMatchObject({ ok: true });
         // Uploading and failed rows too.
         await org.attachmentCreate(own(), SID, AT2, file());
-        expect(await org.attachmentDelete(a, SID, AT2)).toMatchObject({ ok: true });
+        expect(await org.attachmentDelete(a, AT2)).toMatchObject({ ok: true });
         await org.attachmentFail(own(), SID, AT3, failure());
-        expect(await org.attachmentDelete(a, SID, AT3)).toMatchObject({ ok: true });
-        expect(await org.attachmentRead(a, SID, AT3)).toMatchObject({ ok: true, attachment: { state: "deleted", note: null } });
+        expect(await org.attachmentDelete(a, AT3)).toMatchObject({ ok: true });
+        expect(await org.attachmentRead(a, AT3)).toMatchObject({ ok: true, attachment: { state: "deleted", note: null } });
         // A composer file attached to a message: refused as before.
         const composer = "at_0000000000000015";
         await org.attachmentCreate(a, SID, composer, { name: "n.txt", mimetype: "text/plain", bytes: 1 });
         await org.attachmentReady(a, composer, '"c"');
         expect(await org.attachmentReserve(a, SID, TURN, "msg_1", [composer])).toMatchObject({ ok: true });
-        expect(await org.attachmentDelete(a, SID, composer)).toMatchObject({ ok: false, code: "attachment_in_use", status: 409 });
+        expect(await org.attachmentDelete(a, composer)).toMatchObject({ ok: false, code: "attachment_in_use", status: 409 });
       },
       f,
     );
@@ -424,11 +423,11 @@ describe("an agent's files: retract (design 022, 5.1, 9)", () => {
       await org.mutate(a, { name: "thread.writers", args: { sid: SID, writers: ["user:usr_a"] } });
       await org.attachmentCreate(own(), SID, AT1, slackFile());
       await org.attachmentReady(own(), AT1, '"e"');
-      for (const p of [own(), agentOf(PARENT), reader]) expect(await org.attachmentDelete(p, SID, AT1)).toMatchObject({ ok: false, code: "forbidden", status: 403 });
+      for (const p of [own(), agentOf(PARENT), reader]) expect(await org.attachmentDelete(p, AT1)).toMatchObject({ ok: false, code: "forbidden", status: 403 });
       // A deletion in Slack: the platform, by the row its index finds.
       const [row] = rowsOfSlack(sql as never, { fileId: "F0123ABC" });
-      expect(await org.attachmentDelete(platform(), row!.session_id, row!.id)).toMatchObject({ ok: true });
-      expect(await org.attachmentRead(a, SID, AT1)).toMatchObject({ ok: true, attachment: { state: "deleted", external: { surfaceId: SURFACE } } });
+      expect(await org.attachmentDelete(platform(), row!.id)).toMatchObject({ ok: true });
+      expect(await org.attachmentRead(a, AT1)).toMatchObject({ ok: true, attachment: { state: "deleted", external: { surfaceId: SURFACE } } });
     });
   });
 });
@@ -439,9 +438,9 @@ describe("an agent's files: the read rule for a row with external (design 022, 5
       const a = await seeded(org, sql);
       await org.attachmentCreate(own(), SID, AT1, slackFile());
       await org.attachmentCreate(own(), SID, AT2, file());
-      const copy = await org.attachmentRead(agentOf(PARENT), SID, AT1);
+      const copy = await org.attachmentRead(agentOf(PARENT), AT1);
       expect(copy).toMatchObject({ ok: true, attachment: { external: { surfaceId: SURFACE } } });
-      const sent = await org.attachmentRead(agentOf(PARENT), SID, AT2);
+      const sent = await org.attachmentRead(agentOf(PARENT), AT2);
       if (!copy.ok || !sent.ok) throw new Error("unread");
       for (const other of [PARENT, TRACK_AGENT]) expect(urlRefused(agentOf(other), copy.attachment)).toBe(true);
       expect(urlRefused(own(), copy.attachment)).toBe(false);
@@ -487,7 +486,7 @@ describe("an agent's files: the late upload of a retracted row", () => {
     await withActor(ORG, async (org, _f, sql) => {
       const a = await seeded(org, sql);
       await org.attachmentCreate(own(), SID, AT1, file());
-      await org.attachmentDelete(a, SID, AT1);
+      await org.attachmentDelete(a, AT1);
       const purge = sql.exec<{ purge_at: number }>("SELECT purge_at FROM attachment WHERE id = ?", AT1)[0]!.purge_at;
       expect(purge).toBeGreaterThan(Date.now() + ATTACHMENT_LATE_UPLOAD_MS - 60_000);
       expect(sql.exec<{ at: number }>("SELECT at FROM _alarm WHERE purpose = 'attachments'")[0]?.at).toBe(purge);

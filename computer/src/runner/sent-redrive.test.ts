@@ -38,8 +38,8 @@ describe('redriveSent', () => {
     await redriveSent(cwd, files, api, uploading);
     expect(calls.sort()).toEqual([
       'GET /sessions/cs_x/attachments',
-      `POST /sessions/cs_x/attachments/${B}/fail`,
-      `PUT /sessions/cs_x/attachments/${A}`,
+      `POST /attachments/${B}/fail`,
+      `PUT /attachments/${A}`,
     ]);
     expect(uploading.mock.calls).toEqual([[1], [-1]]);
     expect(existsSync(path.dirname(c.copy))).toBe(false);
@@ -56,7 +56,7 @@ describe('redriveSent', () => {
     const api: CloudApi = { call: async (method, route) => (calls.push(`${method} ${route}`), method === 'GET' ? { attachments: [] } : {}) };
     const files: FileLog = { sessionId: 'cs_x', record: () => undefined, find: () => undefined, recent: () => [], started: () => true };
     await redriveSent(cwd, files, api);
-    expect(calls).toContain(`POST /sessions/cs_x/attachments/${A}/fail`);
+    expect(calls).toContain(`POST /attachments/${A}/fail`);
     expect(calls.some((c) => c.startsWith('PUT'))).toBe(false);
   });
 });
@@ -138,7 +138,7 @@ describe("redriveSent, when a row cannot settle or a copy is not this session's"
       },
     };
     await redriveSent(cwd, files, api);
-    expect(calls).toContain('POST /sessions/cs_x/attachments/at_9123456789abcdef/fail');
+    expect(calls).toContain('POST /attachments/at_9123456789abcdef/fail');
   });
 
   it('a re-driven copy whose rows list did not load, and whose fail answers 409 (attached already), is dropped and not reported unstored', async () => {

@@ -21,15 +21,14 @@ const agentOf = (session: string, org: string): Principal => ({ ...member(sessio
 const platform = (org: string): Principal => ({ ...member("platform", org), kind: "platform", audiences: ["org"] });
 
 /** A store that records what Org asks of it. */
-function store(): Attachments & { deleted: string[]; removed: string[] } {
+function store(): Attachments & { deleted: string[] } {
   const s = {
     deleted: [] as string[],
-    removed: [] as string[],
     uploadUrl: vi.fn(async () => ({ url: "https://store.test/put", headers: {} })),
     downloadUrl: vi.fn(async () => "https://store.test/get"),
     head: vi.fn(async () => null),
     delete: async (key: string) => void s.deleted.push(key),
-    removeAll: async (prefix: string) => void s.removed.push(prefix),
+    removeAll: async () => undefined,
   };
   return s;
 }
@@ -85,12 +84,12 @@ describe("Org's attachment rows: one upload's states (work 126, section 3)", () 
       seedThread(sql, SID, "usr_a");
       await org.attachmentCreate(a, SID, AT1, spec());
       await org.attachmentReady(a, AT1, '"e"');
-      expect(await org.attachmentDelete(a, SID, AT1)).toEqual({ ok: true });
+      expect(await org.attachmentDelete(a, AT1)).toEqual({ ok: true });
       expect(owedCalls(sql)).toEqual([{ call: "Attachments.delete", key: `attachment:${AT1}` }]);
       await org.drain();
-      expect(f.attachments.deleted).toEqual([`at-delete/${SID}/${AT1}`]);
-      expect(await org.attachmentRead(a, SID, AT1)).toMatchObject({ ok: false, code: "attachment_deleted", status: 410 });
-      expect(await org.attachmentDelete(a, SID, AT1)).toMatchObject({ ok: false, code: "attachment_deleted" });
+      expect(f.attachments.deleted).toEqual([`at-delete/${AT1}`]);
+      expect(await org.attachmentRead(a, AT1)).toMatchObject({ ok: false, code: "attachment_deleted", status: 410 });
+      expect(await org.attachmentDelete(a, AT1)).toMatchObject({ ok: false, code: "attachment_deleted" });
       expect(await org.attachmentCreate(a, SID, AT1, spec())).toMatchObject({ ok: false, code: "attachment_deleted" });
       expect(await org.attachmentReserve(a, SID, TURN, null, [AT1])).toMatchObject({ ok: false, code: "attachment_deleted", attachmentId: AT1 });
       expect(await org.attachmentList(a, SID)).toEqual({ ok: true, attachments: [] });
@@ -102,9 +101,31 @@ describe("Org's attachment rows: one upload's states (work 126, section 3)", () 
       sql.exec("UPDATE _alarm SET at = 0 WHERE purpose = 'attachments'");
       await org.alarm();
       await org.drain();
-      expect(f.attachments.deleted).toEqual([`at-delete/${SID}/${AT1}`]);
+      expect(f.attachments.deleted).toEqual([`at-delete/${AT1}`]);
       // The deleted row is kept for its retention, then dropped by the sweep.
       expect(alarmAt(sql)).toBeGreaterThan(Date.now() + ATTACHMENT_DELETED_KEEP_MS - 60_000);
+    }, f);
+  });
+});
+
+describe("an attachment stored under its session, before a row kept its object's key", () => {
+  it("is read and deleted at that key, by a delete owed before the key was named too", async () => {
+    const f = fakes();
+    await withActor("at-old-key", async (org, _f, sql) => {
+      const a = member("usr_a", "at-old-key");
+      await org.feed(a, {}); // the actor migrates on its first use
+      seedThread(sql, SID, "usr_a");
+      for (const id of [AT1, AT2]) {
+        await org.attachmentCreate(a, SID, id, spec());
+        await org.attachmentReady(a, id, '"e"');
+        sql.exec("UPDATE attachment SET object_key = ? WHERE id = ?", `${SID}/${id}`, id);
+      }
+      expect(await org.attachmentRead(a, AT1)).toMatchObject({ ok: true, key: `${SID}/${AT1}` });
+      await org.attachmentDelete(a, AT1);
+      await org.attachmentDelete(a, AT2);
+      sql.exec("UPDATE _owed SET body = json_remove(body, '$.key') WHERE key = ?", `attachment:${AT2}`);
+      await org.drain();
+      expect(f.attachments.deleted.sort()).toEqual([`at-old-key/${SID}/${AT1}`, `at-old-key/${SID}/${AT2}`]);
     }, f);
   });
 });
@@ -146,17 +167,15 @@ describe("who may (section 6)", () => {
       await org.attachmentReady(a, AT2, '"2"');
       // b is no longer on the session; its own upload stays visible to it, a's does not.
       await org.mutate(a, { name: "thread.writers", args: { sid: SID, writers: ["user:usr_a"] } });
-      expect(await org.attachmentRead(b, SID, AT2)).toMatchObject({ ok: true, attachment: { id: AT2 } });
-      expect(await org.attachmentRead(b, SID, AT1)).toMatchObject({ ok: false, code: "attachment_not_found", status: 404 });
+      expect(await org.attachmentRead(b, AT2)).toMatchObject({ ok: true, attachment: { id: AT2 } });
+      expect(await org.attachmentRead(b, AT1)).toMatchObject({ ok: false, code: "attachment_not_found", status: 404 });
       expect((await org.attachmentList(b, SID)) as { attachments: { id: string }[] }).toMatchObject({ attachments: [{ id: AT2 }] });
       // The owner reads both; a stranger neither; the session's own agent both, another session's agent none.
       expect(((await org.attachmentList(a, SID)) as { attachments: { id: string }[] }).attachments.map((x) => x.id)).toEqual([AT2, AT1]);
-      expect(await org.attachmentRead(c, SID, AT1)).toMatchObject({ ok: false, code: "attachment_not_found" });
+      expect(await org.attachmentRead(c, AT1)).toMatchObject({ ok: false, code: "attachment_not_found" });
       expect(await org.attachmentList(c, SID)).toEqual({ ok: true, attachments: [] });
-      expect(await org.attachmentRead(agentOf(SID, "at-who-read"), SID, AT1)).toMatchObject({ ok: true });
-      expect(await org.attachmentRead(agentOf(DRAFT, "at-who-read"), SID, AT1)).toMatchObject({ ok: false, code: "attachment_not_found" });
-      // Under another session's id the row is not found.
-      expect(await org.attachmentRead(a, DRAFT, AT1)).toMatchObject({ ok: false, code: "attachment_not_found" });
+      expect(await org.attachmentRead(agentOf(SID, "at-who-read"), AT1)).toMatchObject({ ok: true });
+      expect(await org.attachmentRead(agentOf(DRAFT, "at-who-read"), AT1)).toMatchObject({ ok: false, code: "attachment_not_found" });
     });
   });
 
@@ -171,17 +190,17 @@ describe("who may (section 6)", () => {
       await org.attachmentCreate(b, SID, AT2, spec());
       await org.attachmentReady(a, AT2, '"2"');
       // The owner (a writer) deletes b's upload.
-      expect(await org.attachmentDelete(a, SID, AT1)).toEqual({ ok: true });
+      expect(await org.attachmentDelete(a, AT1)).toEqual({ ok: true });
       // A reader who is not a writer may not delete another's; its own, yes.
       await readersOnly(org, a);
       await org.attachmentCreate(a, SID, AT3, spec());
       await org.attachmentReady(a, AT3, '"3"');
-      expect(await org.attachmentDelete(b, SID, AT3)).toMatchObject({ ok: false, code: "forbidden", status: 403, reason: "not_a_writer" });
-      expect(await org.attachmentDelete(b, SID, AT2)).toEqual({ ok: true });
+      expect(await org.attachmentDelete(b, AT3)).toMatchObject({ ok: false, code: "forbidden", status: 403, reason: "not_a_writer" });
+      expect(await org.attachmentDelete(b, AT2)).toEqual({ ok: true });
       await org.attachmentCreate(a, SID, "at_0000000000000004", spec());
       await org.attachmentReady(a, "at_0000000000000004", '"4"');
       expect(await org.attachmentReserve(a, SID, TURN, "msg_1", ["at_0000000000000004"])).toMatchObject({ ok: true });
-      expect(await org.attachmentDelete(a, SID, "at_0000000000000004")).toMatchObject({ ok: false, code: "attachment_in_use", status: 409 });
+      expect(await org.attachmentDelete(a, "at_0000000000000004")).toMatchObject({ ok: false, code: "attachment_in_use", status: 409 });
     });
   });
 });
@@ -200,7 +219,7 @@ describe("the quotas (section 8)", () => {
         expect(await org.attachmentCreate(a, `cs_1${String(n).padStart(15, "0")}`, `at_1${String(n).padStart(15, "0")}`, spec({ bytes: ATTACHMENT_SESSION_BYTES_MAX }))).toMatchObject({ ok: true });
       }
       expect(await org.attachmentCreate(a, DRAFT, AT3, spec({ bytes: 1 }))).toMatchObject({ ok: false, code: "attachment_quota", limit: "organization" });
-      expect(await org.attachmentDelete(a, SID, AT1)).toEqual({ ok: true });
+      expect(await org.attachmentDelete(a, AT1)).toEqual({ ok: true });
       expect(bytesOf(sql, SID)).toBe(0);
       expect(await org.attachmentCreate(a, DRAFT, AT3, spec({ bytes: 1 }))).toMatchObject({ ok: true });
     });
@@ -218,7 +237,7 @@ describe("a turn's attachments: reserve (section 6, D5)", () => {
       await org.attachmentCreate(a, SID, AT2, spec({ name: "two.txt" }));
       // Not ready yet: nothing is attached.
       expect(await org.attachmentReserve(a, SID, TURN, null, [AT1, AT2])).toMatchObject({ ok: false, code: "attachment_not_ready", status: 409, attachmentId: AT2 });
-      expect(await org.attachmentRead(a, SID, AT1)).toMatchObject({ ok: true, attachment: { state: "ready" } });
+      expect(await org.attachmentRead(a, AT1)).toMatchObject({ ok: true, attachment: { state: "ready" } });
       await org.attachmentReady(a, AT2, '"2"');
       expect(await org.attachmentReserve(a, SID, TURN, "msg_1", [AT2, AT1])).toEqual({
         ok: true,
@@ -227,12 +246,12 @@ describe("a turn's attachments: reserve (section 6, D5)", () => {
           { id: AT1, name: "one.png", mimetype: "image/png", bytes: 3 },
         ],
       });
-      expect(await org.attachmentRead(a, SID, AT1)).toMatchObject({ ok: true, attachment: { state: "attached", attachedTo: { turnId: TURN, messageId: "msg_1" } } });
+      expect(await org.attachmentRead(a, AT1)).toMatchObject({ ok: true, attachment: { state: "attached", attachedTo: { turnId: TURN, messageId: "msg_1" } } });
       // The same turn again is a retry. Another turn carries it as well (a send that was not accepted is sent
       // again under a new id, a forwarded file): it stays with the first turn that named it.
       expect(await org.attachmentReserve(a, SID, TURN, "msg_1", [AT1])).toMatchObject({ ok: true });
       expect(await org.attachmentReserve(a, SID, "tn_000000000002", null, [AT1])).toEqual({ ok: true, attachments: [{ id: AT1, name: "one.png", mimetype: "image/png", bytes: 3 }] });
-      expect(await org.attachmentRead(a, SID, AT1)).toMatchObject({ ok: true, attachment: { state: "attached", attachedTo: { turnId: TURN, messageId: "msg_1" } } });
+      expect(await org.attachmentRead(a, AT1)).toMatchObject({ ok: true, attachment: { state: "attached", attachedTo: { turnId: TURN, messageId: "msg_1" } } });
       // Attached: `ready` and the same create answer the row as it is.
       expect(await org.attachmentReady(a, AT1, '"3"')).toMatchObject({ ok: true, attachment: { state: "attached", etag: '"1"' } });
       expect(await org.attachmentCreate(a, SID, AT1, spec({ name: "one.png", mimetype: "image/png", bytes: 3 }))).toMatchObject({ ok: true, created: false, attachment: { state: "attached" } });
@@ -240,7 +259,7 @@ describe("a turn's attachments: reserve (section 6, D5)", () => {
       await org.attachmentCreate(a, SID, AT3, spec({ name: "three.txt" }));
       await org.attachmentReady(a, AT3, '"3"');
       expect(await org.attachmentReserve(a, SID, "tn_000000000002", null, [AT3, "at_0000000000000009"])).toMatchObject({ ok: false, code: "attachment_not_found", attachmentId: "at_0000000000000009" });
-      expect(await org.attachmentRead(a, SID, AT3)).toMatchObject({ ok: true, attachment: { state: "ready", attachedTo: null } });
+      expect(await org.attachmentRead(a, AT3)).toMatchObject({ ok: true, attachment: { state: "ready", attachedTo: null } });
       expect(sql.exec("SELECT purpose FROM _alarm WHERE purpose = 'attachments'")).toEqual([]);
     });
   });
@@ -263,7 +282,7 @@ describe("a turn's attachments: reserve (section 6, D5)", () => {
       await org.attachmentCreate(a, SID, AT2, spec());
       await org.attachmentReady(a, AT2, '"2"');
       // The session's own agent reads its attachments (section 6) but is no writer of its own turns.
-      expect(await org.attachmentRead(agentOf(SID, "at-reserve-who"), SID, AT2)).toMatchObject({ ok: true });
+      expect(await org.attachmentRead(agentOf(SID, "at-reserve-who"), AT2)).toMatchObject({ ok: true });
       expect(await org.attachmentReserve(agentOf(SID, "at-reserve-who"), SID, TURN, null, [AT2])).toMatchObject({ ok: false, code: "forbidden", reason: "not_a_writer" });
       await org.attachmentCreate(a, DRAFT, AT3, spec());
       await org.attachmentReady(a, AT3, '"3"');
@@ -287,7 +306,7 @@ describe("a turn's attachments: reserve (section 6, D5)", () => {
       // The reserve armed the sweep for a row whose session did not exist yet; the session now does: the sweep leaves it and disarms.
       sql.exec("UPDATE _alarm SET at = 0 WHERE purpose = 'attachments'");
       await org.alarm();
-      expect(await org.attachmentRead(a, SID, AT1)).toMatchObject({ ok: true, attachment: { state: "attached" } });
+      expect(await org.attachmentRead(a, AT1)).toMatchObject({ ok: true, attachment: { state: "attached" } });
       expect(sql.exec("SELECT purpose FROM _alarm WHERE purpose = 'attachments'")).toEqual([]);
     }, f);
   });
@@ -308,7 +327,7 @@ describe("the sweep on Org's alarm, and a session's removal (sections 3, 8)", ()
       await org.attachmentReady(a, AT3, '"3"');
       await org.attachmentCreate(a, SID, "at_0000000000000004", spec()); // deleted, past its keep
       await org.attachmentReady(a, "at_0000000000000004", '"4"');
-      await org.attachmentDelete(a, SID, "at_0000000000000004");
+      await org.attachmentDelete(a, "at_0000000000000004");
       await org.drain();
       f.attachments.deleted.length = 0;
       sql.exec("UPDATE attachment SET state_at = ? WHERE id = ?", now - ATTACHMENT_UPLOADING_TTL_MS - 1, AT1);
@@ -323,14 +342,14 @@ describe("the sweep on Org's alarm, and a session's removal (sections 3, 8)", ()
         { id: AT3, state: "ready" },
       ]);
       await org.drain();
-      expect(f.attachments.deleted.sort()).toEqual([`at-sweep/${SID}/${AT1}`, `at-sweep/${DRAFT}/${AT2}`]);
+      expect(f.attachments.deleted.sort()).toEqual([`at-sweep/${AT1}`, `at-sweep/${AT2}`]);
       // Re-armed for the swept rows' second delete.
       expect(alarmAt(sql)).toBeGreaterThan(now + ATTACHMENT_LATE_UPLOAD_MS - 60_000);
       expect(alarmAt(sql)).toBeLessThan(now + ATTACHMENT_LATE_UPLOAD_MS + 60_000);
     }, f);
   });
 
-  it("removes a session's rows with the session and owes one delete of all its objects", async () => {
+  it("removes a session's rows with the session and owes the delete of each object", async () => {
     const f = fakes();
     await withActor("at-remove", async (org, _f, sql) => {
       const a = member("usr_a", "at-remove");
@@ -340,7 +359,7 @@ describe("the sweep on Org's alarm, and a session's removal (sections 3, 8)", ()
       await org.attachmentReady(a, AT1, '"1"');
       await org.attachmentCreate(a, SID, AT2, spec());
       await org.attachmentReady(a, AT2, '"2"');
-      await org.attachmentDelete(a, SID, AT2);
+      await org.attachmentDelete(a, AT2);
       // The write's own flush drains the delete it owed; what follows is the session's removal alone.
       await org.drain();
       f.attachments.deleted.length = 0;
@@ -350,18 +369,18 @@ describe("the sweep on Org's alarm, and a session's removal (sections 3, 8)", ()
       sql.exec("UPDATE attachment SET state_at = 1, purge_at = NULL WHERE id IN (?, ?)", AT1, AT2);
       expect(await org.mutate(a, { name: "thread.delete", args: { sid: SID } })).toMatchObject({ protocol: 1 });
       expect(sql.exec("SELECT id, state FROM attachment WHERE session_id = ?", SID)).toEqual([{ id: AT3, state: "deleted" }]);
-      // The single row's delete is dropped for the session's one removeAll.
-      expect(owedCalls(sql)).toEqual([{ call: "Attachments.removeAll", key: `attachments:${SID}` }]);
+      // Not the second's: its delete was sent when it was deleted.
+      expect(owedCalls(sql)).toEqual([AT1, AT3].map((id) => ({ call: "Attachments.delete", key: `attachment:${id}` })));
       await org.drain();
-      expect(f.attachments.deleted).toEqual([]);
-      expect(f.attachments.removed).toEqual([`at-remove/${SID}/`]);
-      expect(await org.attachmentRead(a, SID, AT1)).toMatchObject({ ok: false, code: "attachment_not_found" });
+      expect(f.attachments.deleted.sort()).toEqual([`at-remove/${AT1}`, `at-remove/${AT3}`]);
+      f.attachments.deleted.length = 0;
+      expect(await org.attachmentRead(a, AT1)).toMatchObject({ ok: false, code: "attachment_not_found" });
       // The upload that lands late is deleted by the kept row's second delete.
       sql.exec("UPDATE attachment SET purge_at = 1 WHERE id = ?", AT3);
       sql.exec("UPDATE _alarm SET at = 0 WHERE purpose = 'attachments'");
       await org.alarm();
       await org.drain();
-      expect(f.attachments.deleted).toEqual([`at-remove/${SID}/${AT3}`]);
+      expect(f.attachments.deleted).toEqual([`at-remove/${AT3}`]);
     }, f);
   });
 });

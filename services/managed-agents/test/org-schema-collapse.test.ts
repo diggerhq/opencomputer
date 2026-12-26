@@ -62,6 +62,27 @@ async function same(name: string, before: Step[], after: Step[], first?: string)
   expect(now.shape).toEqual(old.shape);
 }
 
+describe("attachment.object_key", () => {
+  it("is filled for the rows there already with where their object is, and leaves a row that has one", async () => {
+    await runInDurableObject(ORGS.getByName("object-key"), (_instance, state) => {
+      const sql = sqlOf(state.storage);
+      migrate(sql, ORG);
+      sql.exec("ALTER TABLE attachment DROP COLUMN object_key");
+      const add = (id: string) =>
+        sql.exec("INSERT INTO attachment (id, session_id, by, name, mimetype, bytes, state, created_at, state_at) VALUES (?, 'cs_1', 'user:u', 'a', 'text/plain', 1, 'ready', 1, 1)", id);
+      add("at_1");
+      completeFolded(sql);
+      add("at_2");
+      sql.exec("UPDATE attachment SET object_key = 'at_2' WHERE id = 'at_2'");
+      completeFolded(sql);
+      expect(sql.exec("SELECT id, object_key FROM attachment ORDER BY id")).toEqual([
+        { id: "at_1", object_key: "cs_1/at_1" },
+        { id: "at_2", object_key: "at_2" },
+      ]);
+    });
+  });
+});
+
 describe("storage steps collapsed before the first deploy", () => {
   // The folded step alone: the attachment table (work 126) is a step of its own, after the fold.
   it("Org: a fresh store has the schema and the carry-over alarms the eight steps gave it", () => same("collapse-org", ORG_STEPS, ORG.slice(0, 1)));

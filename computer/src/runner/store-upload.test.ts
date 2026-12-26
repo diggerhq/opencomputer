@@ -18,7 +18,7 @@ function fakeApi(put: (n: number) => unknown, post: (route: string, n: number) =
   let posts = 0;
   const api: CloudApi = {
     call: async (method, route, o) => {
-      const r0 = route.replace('/sessions/cs_x/attachments/at_0123456789abcdef', '');
+      const r0 = route.replace('/attachments/at_0123456789abcdef', '');
       calls.push({ method, route: r0, body: o?.body });
       const r = method === 'PUT' ? put(puts++) : post(r0, posts++);
       if (r instanceof Error) throw r;
@@ -38,7 +38,7 @@ describe('uploadToStore', () => {
     expect(o).toEqual({ ok: true, ms: { create: expect.any(Number), bytes: expect.any(Number), complete: expect.any(Number) } });
     expect(sent).toBe(4);
     expect(calls.map((c) => `${c.method} ${c.route}`)).toEqual(['PUT ', 'POST /complete']);
-    expect(calls[0].body).toEqual({ name: 'f.png', mimetype: 'image/png', bytes: 4, eventId: 'ev_1', turnId: 'tu_1' });
+    expect(calls[0].body).toEqual({ sessionId: 'cs_x', name: 'f.png', mimetype: 'image/png', bytes: 4, eventId: 'ev_1', turnId: 'tu_1' });
   });
 
   it('a row already stored costs one call', async () => {
@@ -51,7 +51,7 @@ describe('uploadToStore', () => {
     const { api, calls } = fakeApi(() => new CloudError(503, 'unavailable', 'down'));
     expect(await uploadToStore(api, 'cs_x', meta, copy, { sleep })).toEqual({ ok: false, reason: 'down', rowFailed: true });
     expect(calls.map((c) => `${c.method} ${c.route}`)).toEqual(['PUT ', 'PUT ', 'PUT ', 'POST /fail']);
-    expect(calls[3].body).toEqual({ reason: 'down', name: 'f.png', mimetype: 'image/png', bytes: 4, eventId: 'ev_1', turnId: 'tu_1' });
+    expect(calls[3].body).toEqual({ sessionId: 'cs_x', reason: 'down', name: 'f.png', mimetype: 'image/png', bytes: 4, eventId: 'ev_1', turnId: 'tu_1' });
   });
 
   it('a quota refusal is not retried, and says which limit', async () => {
@@ -95,6 +95,13 @@ describe('uploadToStore', () => {
     expect(calls.filter((c) => c.route === '/fail')).toHaveLength(3);
   });
 
+  it('a service without the route yet (a deploy under way) is tried again, and the copy kept', async () => {
+    const none = new CloudError(404, 'not_found', 'No such route.');
+    const { api, calls } = fakeApi(() => none, () => none);
+    expect(await uploadToStore(api, 'cs_x', meta, copy, { sleep })).toMatchObject({ ok: false, rowFailed: false });
+    expect(calls.map((c) => c.method)).toEqual(['PUT', 'PUT', 'PUT', 'POST', 'POST', 'POST']);
+  });
+
   it('a copy gone fails the row without calling the store', async () => {
     const { api, calls } = fakeApi(() => uploading);
     expect(await uploadToStore(api, 'cs_x', meta, path.join(dir, 'gone.png'), { sleep })).toMatchObject({ ok: false, reason: 'the copy of the file to upload is gone' });
@@ -109,7 +116,7 @@ describe('failRow', () => {
   });
 
   it('a fail refused for good (403, 404) leaves nothing to try, so the copy can go', async () => {
-    const { api, calls } = fakeApi(() => ({}), () => new CloudError(404, 'not_found', 'no route'));
+    const { api, calls } = fakeApi(() => ({}), () => new CloudError(404, 'session_not_found', 'no such session'));
     expect(await failRow(api, 'cs_x', meta, 'x', sleep)).toBe('failed');
     expect(calls).toHaveLength(1);
   });

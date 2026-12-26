@@ -39,7 +39,7 @@ export function Composer({
   className?: string
   // Beside the send button, under the text: the settings pickers.
   tools?: ReactNode
-  // The other way to send: not to this thread, to wherever it belongs.
+  // The other way to send: not to this thread, to wherever it belongs. The draft's files go with it.
   onElsewhere?: (text: string) => void
   // Over the text, in the same frame: a thread's tray.
   above?: ReactNode
@@ -50,6 +50,8 @@ export function Composer({
   // Of the draft's files, how many the client still holds, and whether one failed.
   const held = useS((s) => s.attachments.filter((a) => ids.includes(a.id)).length)
   const failed = useS((s) => s.attachments.some((a) => a.state === 'failed' && ids.includes(a.id)))
+  // Elsewhere names its files at once, so they must be stored first (work 182).
+  const uploading = useS((s) => s.attachments.some((a) => a.state !== 'ready' && a.state !== 'failed' && ids.includes(a.id)))
   const canAttach = useS((s) => s.canAttach !== false)
   const meta = useRef(false)
   const ready = (!!text.trim() || held > 0) && !failed
@@ -113,12 +115,20 @@ export function Composer({
         {canAttach && <AttachButton onFiles={attach} />}
         <div className="min-w-0 flex-1">{tools}</div>
         {onElsewhere && (
-          <Tip label={ids.length ? 'Files cannot go elsewhere yet' : 'Not for this thread: a model picks one, or starts one'}>
+          <Tip
+            label={
+              failed
+                ? 'Remove the failed file to send'
+                : uploading
+                  ? 'Waiting for the files to upload'
+                  : 'Not for this thread: a model picks one, or starts one'
+            }
+          >
             <Button
               variant="ghost"
               size="sm"
               className="text-muted-foreground h-7 px-2 text-xs font-normal"
-              disabled={!ready || ids.length > 0}
+              disabled={!text.trim() || failed || uploading}
               onClick={() => {
                 surface.setDraft(draftKey, '')
                 onElsewhere(text.trim())

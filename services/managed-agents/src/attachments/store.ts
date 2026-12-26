@@ -1,5 +1,5 @@
-// The object store of attachments (work 126, section 5): the bytes, keyed `<org>/<session>/<id>`,
-// beside Org's rows. No code of ours carries an attachment's bytes: the store hands out signed
+// The object store of attachments (work 126, section 5): the bytes, keyed `<org>/<id>`, or as the row's
+// `object_key` says (org/attachments.ts), beside Org's rows. No code of ours carries an attachment's bytes: the store hands out signed
 // URLs (s3-presign.ts), the uploader sends the file to one and a reader fetches it from one.
 //
 // Two stores, one client contract. `s3Attachments` is anything that speaks S3 (R2 in production,
@@ -100,7 +100,7 @@ const unxml = (s: string) => s.replace(/&(amp|lt|gt|quot|apos);/g, (_, e: string
 
 // ------------------------------------------------------------------ the bucket store
 
-/** Where the bucket store's URLs point: `<origin>/v1/computer/attachment-objects/<org>/<session>/<id>`. */
+/** Where the bucket store's URLs point: `<origin>/v1/computer/attachment-objects/<org>/<object key>`. */
 export const OBJECT_ROUTE = "/v1/computer/attachment-objects";
 
 /** What one signed URL grants. The origin is not part of it: one deployment is reached by more than one. */
@@ -241,7 +241,7 @@ export function bucketAttachments(bucket: R2Bucket, opts: { key: string; origin?
   };
 }
 
-/** The key of one attachment's object. */
-export const attachmentKey = (org: string, sessionId: string, id: string): string => `${org}/${sessionId}/${id}`;
-/** The prefix of a session's objects. */
+/** The key of one attachment's object: its row's `object_key`, below the organization's prefix. */
+export const attachmentKey = (org: string, objectKey: string): string => `${org}/${objectKey}`;
+/** The prefix objects were stored under by session, before a row kept its key; for an `Attachments.removeAll` owed since then. */
 export const attachmentPrefix = (org: string, sessionId: string): string => `${org}/${sessionId}/`;

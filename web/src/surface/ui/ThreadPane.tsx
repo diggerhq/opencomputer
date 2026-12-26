@@ -454,7 +454,7 @@ export function ThreadPane({ sid }: { sid: string }) {
           above={<Tray key={sid} thread={thread} step={step} onTurn={setTurned} />}
           onSend={reply}
           onElsewhere={(text) => {
-            surface.elsewhere(sid, text)
+            surface.elsewhere(sid, text, `t:${sid}`)
             document.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)?.focus()
           }}
           className={cn(COMPOSER, 'mb-0')}

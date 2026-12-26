@@ -78,8 +78,12 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   // here: `PUT` makes the row and answers a signed URL of the store, and
   // `/url` answers one to read it from.
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/attachments`) },
-  { methods: new Set(["GET", "PUT", "DELETE"]), pattern: route(`/sessions/${SEG}/attachments/${SEG}`) },
+  { methods: new Set(["GET", "PUT", "DELETE"]), pattern: route(`/attachments/${SEG}`) },
   // `/fail` is the session's own agent's (design 022, 5.1): its file could not be stored.
+  { methods: new Set(["POST"]), pattern: route(`/attachments/${SEG}/(?:complete|fail)`) },
+  { methods: new Set(["GET"]), pattern: route(`/attachments/${SEG}/url`) },
+  // The same under a session, for clients from before (blue's route-table.ts says when these go).
+  { methods: new Set(["GET", "PUT", "DELETE"]), pattern: route(`/sessions/${SEG}/attachments/${SEG}`) },
   { methods: new Set(["POST"]), pattern: route(`/sessions/${SEG}/attachments/${SEG}/(?:complete|fail)`) },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/attachments/${SEG}/url`) },
   // Subagents (docs/api/http/subagents.mdx).

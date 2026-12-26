@@ -197,16 +197,16 @@ function slackSource(f: SlackWanted, token: string | undefined, mimetype: string
 }
 
 /**
- * An API attachment's fetch, in two hops (work 126): the session's own route, with its credential (cloud.ts holds the
+ * An API attachment's fetch, in two hops (work 126): the file's own route, with the session's credential (cloud.ts holds the
  * key), answers `{ url, expiresAt }`; the bytes come from that URL with no credential, since its signature is the
  * authority. It is the store's host, or on a self-hosted stack the API's own origin: the code is the same either way,
  * and the key goes to neither. A redirect is not followed: nobody signed for where it leads. A 403 there is an expired
  * URL (it lives about five minutes): one fresh URL, one more try. No header of the second hop is trusted for the inline
  * decision (the row's `mimetype` and the magic bytes are), and the byte count holds the cap.
  */
-function apiSource(f: Pick<ApiWanted, 'id' | 'sessionId'>, api: Credentials['api']): Open {
+function apiSource(f: Pick<ApiWanted, 'id'>, api: Credentials['api']): Open {
   if (!api) throw new Error('no session credential');
-  const route = `/sessions/${encodeURIComponent(f.sessionId)}/attachments/${encodeURIComponent(f.id)}/url`;
+  const route = `/attachments/${encodeURIComponent(f.id)}/url`;
   const get = async (signal: AbortSignal) => {
     const signed = await api.call('GET', route).catch((e) => {
       throw new Error(e instanceof CloudError ? (e.code.startsWith('http_') ? `HTTP ${e.status}` : `HTTP ${e.status} (${e.code})`) : String(e?.message ?? e));
@@ -249,7 +249,7 @@ export async function restoreAttachments(sessionId: string, creds: Credentials, 
     if (downloading(file) || (await stat(file).catch(() => undefined))) continue;
     if (a.bytes > limits.maxBytes || a.bytes > room) continue;
     room -= a.bytes;
-    started.push(later(transfer(apiSource({ id: a.id, sessionId }, creds.api), file, limits), file, safeName(a.name, a.id)));
+    started.push(later(transfer(apiSource({ id: a.id }, creds.api), file, limits), file, safeName(a.name, a.id)));
   }
   if (started.length) log.info(`attachments: restoring ${started.length} missing from ${dir}`);
   return started;

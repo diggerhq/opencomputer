@@ -314,7 +314,7 @@ export const CATALOG = {
   // starting | asleep | not_set_up | not_member: whether the machine was asked to fetch their clones, or woken to (telemetry/api.ts).
   'prepare.asked': gateway('result'),
   'httpapi.request': gateway(
-    'route', 'op', 'method', 'status', 'do_ms', 'log_ms', 'events', 'empty', 'oldest_age_ms', 'newest_age_ms', 'replayed',
+    'route', 'op', 'method', 'status', 'do_ms', 'log_ms', 'events', 'empty', 'oldest_age_ms', 'newest_age_ms', 'replayed', 'old_path',
   ),
   // One per wire Worker request (Q5): kind upgrade|files|other, via key|ticket|both|none, result accepted|refused|
   // unavailable|failed|not_found, reason (closed), code (close code or HTTP status), kv/tunnel hops. duration_ms ends at

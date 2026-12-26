@@ -256,9 +256,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         return this.out.created(sessionId, body.createdAt as number);
       case "installation.indexed":
         return this.out.installationIndexed(body.installationId as string);
-      // The attachments' objects (work 126): a deleted row's, or every one of a removed session.
+      // A deleted attachment's object (work 126). Owed before a row kept its key, the body has none: it is under the session.
       case "Attachments.delete":
-        return this.out.attachments()?.delete(attachmentKey(this.org, sessionId, body.id as string));
+        return this.out.attachments()?.delete(attachmentKey(this.org, (body.key as string | undefined) ?? `${sessionId}/${body.id as string}`));
+      // A removed session's objects, owed before each was deleted by its key. Not owed any more: goes once none is left (a day's tries).
       case "Attachments.removeAll":
         return this.out.attachments()?.removeAll(attachmentPrefix(this.org, sessionId));
       default:
@@ -631,7 +632,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   // ------------------------------------------------------------------ attachments (work 126, org/attachments.ts)
 
-  async attachmentCreate(p: Principal, sessionId: string, id: string, spec: AttachmentSpec): Promise<Reply<{ attachment: Attachment; created: boolean }>> {
+  async attachmentCreate(p: Principal, sessionId: string, id: string, spec: AttachmentSpec): Promise<Reply<{ attachment: Attachment; key: string; created: boolean }>> {
     this.seen(p);
     const out = attachments.create(this.sql, Date.now(), p, sessionId, id, spec);
     this.flush();
@@ -650,9 +651,9 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return out;
   }
 
-  async attachmentRead(p: Principal, sessionId: string, id: string): Promise<Reply<{ attachment: Attachment }>> {
+  async attachmentRead(p: Principal, id: string): Promise<Reply<{ attachment: Attachment; key: string }>> {
     this.seen(p);
-    return attachments.read(this.sql, p, sessionId, id);
+    return attachments.read(this.sql, p, id);
   }
 
   async attachmentList(p: Principal, sessionId: string): Promise<Reply<{ attachments: Attachment[] }>> {
@@ -660,9 +661,9 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return attachments.list(this.sql, p, sessionId);
   }
 
-  async attachmentDelete(p: Principal, sessionId: string, id: string): Promise<Reply<Record<never, never>>> {
+  async attachmentDelete(p: Principal, id: string): Promise<Reply<Record<never, never>>> {
     this.seen(p);
-    const out = attachments.remove(this.sql, Date.now(), p, sessionId, id);
+    const out = attachments.remove(this.sql, Date.now(), p, id);
     this.flush();
     return out;
   }

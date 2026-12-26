@@ -79,6 +79,7 @@ async function routeApi(
   if (!route) return out.error(404, "not_found", "No such route.");
   out.facts.op = route.op;
   if (route.sessionId) out.facts.sessionId = route.sessionId;
+  if (route.oldPath) out.facts.oldPath = true;
   const p = identity.ocPrincipal;
   if (!p) return out.error(401, "unauthenticated", "The request names no principal.");
   out.facts.via = p.via;

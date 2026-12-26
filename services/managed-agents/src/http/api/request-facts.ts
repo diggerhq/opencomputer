@@ -20,6 +20,8 @@ export interface RequestFacts {
   oldestAgeMs?: number;
   newestAgeMs?: number;
   replayed?: boolean;
+  /** The request used an address kept only for old clients (route-table.ts `oldPath`). */
+  oldPath?: boolean;
   errorCode?: string;
 }
 
@@ -77,6 +79,7 @@ export function requestFact(env: TelemetryEnv, identity: RequestIdentity, method
         ...(f.oldestAgeMs !== undefined ? { oldest_age_ms: f.oldestAgeMs } : {}),
         ...(f.newestAgeMs !== undefined ? { newest_age_ms: f.newestAgeMs } : {}),
         ...(f.replayed ? { replayed: true } : {}),
+        ...(f.oldPath ? { old_path: true } : {}),
       },
     });
     const done = t.done();

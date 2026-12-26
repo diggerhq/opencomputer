@@ -3,13 +3,18 @@
 // URL of the store and a reader fetches it from one; these routes make the row, hand out the URLs
 // and check what arrived.
 //
-//   PUT    /sessions/{sid}/attachments/{id}            the row from `{name, mimetype, bytes}`, and where to upload
-//   POST   /sessions/{sid}/attachments/{id}/complete   the object is there and of the declared size: `ready` (`attached` when tied to an event)
-//   POST   /sessions/{sid}/attachments/{id}/fail       the session's own agent could not store it: `failed` (design 022, 5.1)
-//   GET    /sessions/{sid}/attachments                 the session's rows
-//   GET    /sessions/{sid}/attachments/{id}            one row
-//   GET    /sessions/{sid}/attachments/{id}/url        a signed URL of the bytes; inline only for raster images
-//   DELETE /sessions/{sid}/attachments/{id}            the row `deleted`, the object's delete owed; a row tied to an event retracted
+//   PUT    /attachments/{id}              the row from `{sessionId, name, mimetype, bytes}`, and where to upload
+//   POST   /attachments/{id}/complete     the object is there and of the declared size: `ready` (`attached` when tied to an event)
+//   POST   /attachments/{id}/fail         the session's own agent could not store it: `failed` (design 022, 5.1); names its `sessionId`
+//   GET    /attachments/{id}              one row
+//   GET    /attachments/{id}/url          a signed URL of the bytes; inline only for raster images
+//   DELETE /attachments/{id}              the row `deleted`, the object's delete owed; a row tied to an event retracted
+//   GET    /sessions/{sid}/attachments    the session's rows
+//
+// A file is a resource of its own: `sessionId` is a field of it, which changes when its message is sent
+// elsewhere (work 182), so its address does not name one. The addresses that did
+// (`/sessions/{sid}/attachments/{id}…`) are read as these (route-table.ts), the session in them only
+// for a create or a fail whose body names none.
 //
 // The session's own agent's create also names the event (design 022, 7.2): `eventId`, `turnId`, `author`,
 // `external` and `slack`, passed on when present; Org checks them and who may give them.
@@ -18,7 +23,7 @@ import type { ActorEnv } from "../../actors/addresses.js";
 import { callerOrigin } from "./attachment-objects.js";
 import { AGENT_FIELDS, ATTACHMENT_BYTES_MAX, attachmentKey, attachmentsOf, completeRefused, notCreator, urlRefused, type Attachment, type Attachments, type AttachmentsEnv as StoreEnv, type AttachmentSpec, type OrgRpc } from "../../actors/org/contract.js";
 import type { Principal } from "../../auth/principal.js";
-import { isId } from "../../ids/session-ids.js";
+import { isId, isSessionId } from "../../ids/session-ids.js";
 import { asObject, bodyOf } from "./request-body.js";
 import { refusalOf, type Reply } from "./reply.js";
 import type { Route } from "./route-table.js";
@@ -58,30 +63,29 @@ const expiresAt = (seconds: number) => new Date(Date.now() + seconds * 1000).toI
 
 // ------------------------------------------------------------------ the routes
 
-/** An attachment route (`attachments.*`); `routeApi` checked its scope, `actorRoute` the session id's shape. */
+/** An attachment route (`attachments.*`); `routeApi` checked its scope, `actorRoute` a listing's session id. */
 export async function attachmentRoute(request: Request, env: AttachmentsEnv, p: Principal, route: Route, org: () => OrgRpc, out: Reply): Promise<Response> {
-  const sessionId = route.sessionId!;
   if (route.op === "attachments.list") {
-    const r = await org().attachmentList(p, sessionId);
+    const r = await org().attachmentList(p, route.sessionId!);
     return r.ok ? out.send(200, { attachments: r.attachments }) : refusalOf(out, r);
   }
   const id = route.sub!;
   if (!isId("at", id)) return out.error(404, "attachment_not_found", "No such attachment.");
   switch (route.op) {
     case "attachments.put":
-      return put(request, env, p, sessionId, id, org, out);
+      return put(request, env, p, route.sessionId, id, org, out);
     case "attachments.complete":
-      return complete(request, env, p, sessionId, id, org, out);
+      return complete(request, env, p, id, org, out);
     case "attachments.fail":
-      return fail(request, p, sessionId, id, org, out);
+      return fail(request, p, route.sessionId, id, org, out);
     case "attachments.get": {
-      const r = await org().attachmentRead(p, sessionId, id);
+      const r = await org().attachmentRead(p, id);
       return r.ok ? out.send(200, { attachment: r.attachment }) : refusalOf(out, r);
     }
     case "attachments.url":
-      return url(request, env, p, sessionId, id, org, out);
+      return url(request, env, p, id, org, out);
     case "attachments.delete": {
-      const r = await org().attachmentDelete(p, sessionId, id);
+      const r = await org().attachmentDelete(p, id);
       return r.ok ? out.send(204, null) : refusalOf(out, r);
     }
     default:
@@ -89,15 +93,26 @@ export async function attachmentRoute(request: Request, env: AttachmentsEnv, p: 
   }
 }
 
+/** The session a create or a fail is for: the body's `sessionId`, or an old address's (route-table.ts). Null: neither is one. */
+function sessionOf(body: Record<string, unknown>, inPath: string | undefined, out: Reply): string | null {
+  const id = body.sessionId ?? inPath;
+  if (!isSessionId(id)) return null;
+  out.facts.sessionId = id;
+  return id;
+}
+const noSession = (out: Reply) => out.error(400, "invalid_request", "sessionId is the session the file is for.", { field: "sessionId" });
+
 /**
  * `PUT …/{id}`: the row from the body (Org checks who may, takes the quota) and a signed URL that
  * takes the file. The same body again answers the same row, with a new URL while it is `uploading`.
  */
-async function put(request: Request, env: AttachmentsEnv, p: Principal, sessionId: string, id: string, org: () => OrgRpc, out: Reply): Promise<Response> {
+async function put(request: Request, env: AttachmentsEnv, p: Principal, inPath: string | undefined, id: string, org: () => OrgRpc, out: Reply): Promise<Response> {
   const parsed = await bodyOf(request);
   if ("error" in parsed) return out.error(...parsed.error);
   const body = asObject(parsed.value);
   if (!body) return out.error(400, "invalid_request", "The body must be a JSON object.", { field: "" });
+  const sessionId = sessionOf(body, inPath, out);
+  if (!sessionId) return noSession(out);
   const mimetype = mediaTypeOf(body.mimetype);
   if (!mimetype) return out.error(400, "invalid_request", "mimetype is the attachment's media type.", { field: "mimetype" });
   const bytes = body.bytes;
@@ -117,7 +132,7 @@ async function put(request: Request, env: AttachmentsEnv, p: Principal, sessionI
   if (!made.ok) return refusalOf(out, made);
   if (!made.created) out.facts.replayed = true;
   if (made.attachment.state !== "uploading") return out.send(200, { attachment: made.attachment });
-  const signed = await store.uploadUrl(attachmentKey(p.org, sessionId, id), { bytes, contentType: mimetype }, UPLOAD_URL_S);
+  const signed = await store.uploadUrl(attachmentKey(p.org, made.key), { bytes, contentType: mimetype }, UPLOAD_URL_S);
   return out.send(made.created ? 201 : 200, { attachment: made.attachment, upload: { url: signed.url, method: "PUT", headers: signed.headers, expiresAt: expiresAt(UPLOAD_URL_S) } });
 }
 
@@ -125,18 +140,16 @@ async function put(request: Request, env: AttachmentsEnv, p: Principal, sessionI
  * `POST …/{id}/complete`: the uploader says the file is sent. The store is asked: an object of the
  * declared size makes the row `ready`; one of another size is deleted. The upload URL is signed
  * for the declared length, so the second is a store that does not hold to it. A refusal touches the
- * object only when the row is deleted: one who cannot see the row, or a row tied to an event that
+ * object only when the row was deleted while we looked: one who cannot see the row, or a row tied to an event that
  * is not theirs (design 022, 5.1), leaves it as it is.
  */
-async function complete(request: Request, env: AttachmentsEnv, p: Principal, sessionId: string, id: string, org: () => OrgRpc, out: Reply): Promise<Response> {
+async function complete(request: Request, env: AttachmentsEnv, p: Principal, id: string, org: () => OrgRpc, out: Reply): Promise<Response> {
   const store = storeOf(env, request);
-  const key = attachmentKey(p.org, sessionId, id);
-  const r = await org().attachmentRead(p, sessionId, id);
-  if (!r.ok) {
-    // Deleted while it uploaded: Org's owed delete may have run before the object arrived.
-    if (r.code === "attachment_deleted") await store?.delete(key).catch(() => undefined);
-    return refusalOf(out, r);
-  }
+  const r = await org().attachmentRead(p, id);
+  // Deleted while it uploaded: Org deletes the object again once no upload can land (`purge_at`).
+  if (!r.ok) return refusalOf(out, r);
+  const key = attachmentKey(p.org, r.key);
+  out.facts.sessionId = r.attachment.sessionId;
   if (completeRefused(p, r.attachment)) return refusalOf(out, notCreator());
   // A row tied to an event reads as deleted rather than refused.
   if (r.attachment.state === "deleted") {
@@ -166,14 +179,16 @@ async function complete(request: Request, env: AttachmentsEnv, p: Principal, ses
 }
 
 /**
- * `POST …/{id}/fail { reason, name, mimetype, bytes, eventId, turnId }`: the session's own agent could not
+ * `POST …/{id}/fail { sessionId, reason, name, mimetype, bytes, eventId, turnId }`: the session's own agent could not
  * store the file (design 022, 5.1); Org checks who and the row, and cuts `reason` to the note's length.
  */
-async function fail(request: Request, p: Principal, sessionId: string, id: string, org: () => OrgRpc, out: Reply): Promise<Response> {
+async function fail(request: Request, p: Principal, inPath: string | undefined, id: string, org: () => OrgRpc, out: Reply): Promise<Response> {
   const parsed = await bodyOf(request);
   if ("error" in parsed) return out.error(...parsed.error);
   const body = asObject(parsed.value);
   if (!body) return out.error(400, "invalid_request", "The body must be a JSON object.", { field: "" });
+  const sessionId = sessionOf(body, inPath, out);
+  if (!sessionId) return noSession(out);
   const reason = body.reason;
   if (typeof reason !== "string" || !reason.trim()) return out.error(400, "invalid_request", "reason says why the file could not be stored.", { field: "reason" });
   const name = body.name;
@@ -194,10 +209,11 @@ async function fail(request: Request, p: Principal, sessionId: string, id: strin
  * `GET …/{id}/url`: the row (Org judges who may read; a copy from Slack is not another agent's, design 022, 5.3), then a signed URL that serves the object
  * with the row's `content-type`, `inline` for raster images only, `attachment` when asked.
  */
-async function url(request: Request, env: AttachmentsEnv, p: Principal, sessionId: string, id: string, org: () => OrgRpc, out: Reply): Promise<Response> {
-  const r = await org().attachmentRead(p, sessionId, id);
+async function url(request: Request, env: AttachmentsEnv, p: Principal, id: string, org: () => OrgRpc, out: Reply): Promise<Response> {
+  const r = await org().attachmentRead(p, id);
   if (!r.ok) return refusalOf(out, r);
   const a = r.attachment;
+  out.facts.sessionId = a.sessionId;
   if (urlRefused(p, a)) return out.error(403, "forbidden", "A file copied from Slack is for the session's people and its own agent.", { reason: "external" });
   if (a.state === "deleted") return out.error(410, "attachment_deleted", "The attachment was deleted.");
   if (a.state === "failed") return out.error(409, "attachment_failed", "The attachment could not be stored.", { attachmentId: id });
@@ -205,7 +221,7 @@ async function url(request: Request, env: AttachmentsEnv, p: Principal, sessionI
   const store = storeOf(env, request);
   if (!store) return noStore(out);
   const download = new URL(request.url).searchParams.get("disposition") === "attachment";
-  const signed = await store.downloadUrl(attachmentKey(p.org, sessionId, id), { contentType: a.mimetype, disposition: dispositionOf(a, download) }, DOWNLOAD_URL_S);
+  const signed = await store.downloadUrl(attachmentKey(p.org, r.key), { contentType: a.mimetype, disposition: dispositionOf(a, download) }, DOWNLOAD_URL_S);
   return out.send(200, { url: signed, expiresAt: expiresAt(DOWNLOAD_URL_S) });
 }
 

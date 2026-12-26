@@ -10,6 +10,7 @@
 
 import { fromJson, type Json } from "./actor-json.js";
 import { accessRows, audienceOf, sharedWith } from "./audience.js";
+import { move as moveFiles, type AttachmentMeta } from "./attachments.js";
 import { appSurfaceNow } from "../../ids/surface-ids.js";
 import { crockfordId } from "../../ids/crockford.js";
 import { isMemberId, mintId } from "../../ids/session-ids.js";
@@ -59,6 +60,8 @@ export interface RouteArgs {
   asked?: string;
   /** `sent` to a thread at work, whose agent has not come to it yet. */
   waits?: boolean;
+  /** The files that go with it (work 126), claimed in the thread it was written in and moved where it is delivered. */
+  files?: AttachmentMeta[];
   edit?: RouteEdit;
 }
 
@@ -173,6 +176,7 @@ function askedTurn(sql: Sql, r: Route): string {
   return [
     `Asked: message ${r.id}. Deliver it with send, or, if it asks for something about their threads themselves, do that with work_edit. Nothing else answers it.`,
     quoted("The message", r.args.text, 10_000),
+    ...(r.args.files?.length ? [`With files, which go where it does: ${r.args.files.map((f) => `"${f.name}" (${f.mimetype})`).join(", ")}.`] : []),
     source ? `They wrote it while in thread ${source.id} ${titled(source)}, and sent it elsewhere: not to that thread.` : "They wrote it outside any thread.",
     ...(last ? [quoted("That thread's agent had last said", last, 1_500)] : []),
     ...corrections(sql, r.owner),
@@ -254,7 +258,7 @@ function update(tx: Tx, r: Route, change: Partial<RouteArgs>): void {
 }
 
 /** Take a message to send elsewhere, and ask the person's actor where it goes. */
-export function ask(tx: Tx, as: Principal, person: Person, text: string, from: RouteArgs["from"]): Route {
+export function ask(tx: Tx, as: Principal, person: Person, text: string, from: RouteArgs["from"], files: AttachmentMeta[] = []): Route {
   const owner = as.subject;
   const actor = ensureActor(tx, owner, person);
   // A turn about new threads gives way to an asked one; an asked one is let finish.
@@ -265,7 +269,7 @@ export function ask(tx: Tx, as: Principal, person: Person, text: string, from: R
   }
 
   const asked = crockfordId("tn", 12);
-  const args: RouteArgs = { text, from, state: "asking", to: null, started: false, turnId: null, why: null, asked };
+  const args: RouteArgs = { text, from, state: "asking", to: null, started: false, turnId: null, why: null, asked, ...(files.length ? { files } : {}) };
   const id = tx.op({ by: `user:${owner}`, name: "route", args, inverse: null, fields: {}, sessionId: from?.sid ?? null, audience: `member:${owner}` });
   const deadline = tx.now + ROUTE_DEADLINE_MS;
   tx.sql.exec("INSERT INTO route (op_id, owner, principal, person, deadline, at) VALUES (?, ?, ?, ?, ?, ?)", id, owner, JSON.stringify(as), JSON.stringify(person), deadline, tx.now);
@@ -365,13 +369,15 @@ export function deliver(tx: Tx, r: Route, where: { to: SessionRec } | { under: S
   const turnId = crockfordId("tn", 12);
   let to: SessionRec;
   let waits = false;
+  const ids = r.args.files?.map((f) => f.id) ?? [];
   if ("to" in where) {
     to = where.to;
     waits = working(summaryOf(to));
-    tx.accept(to.id, { id: turnId, kind: "turn", body: { input: r.args.text, ifBusy: "queue" } }, r.as);
+    const attachments = ids.length ? moveFiles(tx.sql, tx.now, ids, to.id, turnId) : [];
+    tx.accept(to.id, { id: turnId, kind: "turn", body: { input: r.args.text, ifBusy: "queue", ...(attachments.length ? { attachments } : {}) } }, r.as);
   } else {
     const under = where.under && !placeRefusal(tx.sql, null, where.under.id) ? where.under : null;
-    to = newThread(tx, r, under, turnId);
+    to = newThread(tx, r, under, turnId, ids);
   }
   const from = letReadSource(tx, r, to);
   // A thread at work comes to the words later: told then, not in the middle of something else.
@@ -380,7 +386,7 @@ export function deliver(tx: Tx, r: Route, where: { to: SessionRec } | { under: S
   update(tx, r, { state: "sent", to: to.id, started: !("to" in where), turnId, why, waits, edit: undefined });
 }
 
-function newThread(tx: Tx, r: Route, under: SessionRec | null, turnId: string): SessionRec {
+function newThread(tx: Tx, r: Route, under: SessionRec | null, turnId: string, files: string[]): SessionRec {
   const origin = { type: "app", client: null, slack: null } as const;
   const rows = under
     ? { audience: under.audience ?? audienceOf(r.owner, origin), writers: fromJson(under.writers as Json<"members" | string[]>) }
@@ -402,7 +408,8 @@ function newThread(tx: Tx, r: Route, under: SessionRec | null, turnId: string): 
     placedBy: null,
   });
   connectNew(tx, s.id, [appSurfaceNow(s.id)]);
-  tx.start(s.id, { firstInput: r.args.text, turnId, as: r.as });
+  const attachments = files.length ? moveFiles(tx.sql, tx.now, files, s.id, turnId) : [];
+  tx.start(s.id, { firstInput: r.args.text, turnId, as: r.as, ...(attachments.length ? { attachments } : {}) });
   tx.sendAccess(s.id);
   if (under) tx.sendAccess(under.id);
   tx.owe({ group: `usage:${s.id}`, call: "usage.created", body: { sessionId: s.id, createdAt: tx.now } });
