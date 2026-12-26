@@ -6,11 +6,13 @@ import { createRoot } from 'react-dom/client'
 import { Toaster } from '@/components/ui/sonner'
 import type { Host } from './host'
 import { PHONE_TOUCH } from './phone/use-phone'
+import { SignIn, Unreachable } from './SignIn'
 import { Surface } from './Surface'
 
 // The desktop bundle's entry (spec 25): the same surface, given the shell's
-// bridge. Opened in a browser, where there is no bridge, it shows recorded
-// data (host-demo.ts) so the bundle can be looked at on its own.
+// bridge. The phone app (work 195) runs this same bundle, with its own host.
+// Opened in a browser, where there is neither, it shows recorded data
+// (host-demo.ts) so the bundle can be looked at on its own.
 
 // The dashboard's theme, before the first paint (index.html does this inline;
 // the app's CSP has no inline scripts). A phone is dark until told otherwise.
@@ -22,24 +24,42 @@ document.documentElement.classList.toggle(
     : matchMedia(`(prefers-color-scheme: dark), ${PHONE_TOUCH}`).matches,
 )
 
-async function host(): Promise<Host> {
+const phone = !!(window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
+
+async function host(): Promise<Host | { signIn: () => Promise<void> }> {
   if (window.oc) return (await import('./host-desktop')).desktopHost(window.oc)
+  if (phone) {
+    const m = await import('./host-mobile')
+    m.fitShell()
+    // VITE_OC_DEMO: a build that shows recorded data in the real shell, to try its feel without an account.
+    if (!import.meta.env.VITE_OC_DEMO) return (await m.mobileHost()) ?? { signIn: m.signIn }
+  }
   return (await import('./host-demo')).demoHost({
     base: '',
-    platform: 'desktop',
+    platform: phone ? 'mobile' : 'desktop',
   })
 }
 
 // The dashboard gives the web tab its query client; the desktop has its own.
 const queries = new QueryClient()
 
-void host().then((h) =>
-  createRoot(document.getElementById('root')!).render(
-    <StrictMode>
-      <QueryClientProvider client={queries}>
-        <Surface host={h} />
-        <Toaster />
-      </QueryClientProvider>
-    </StrictMode>,
-  ),
+const root = createRoot(document.getElementById('root')!)
+void host().then(
+  (h) =>
+    root.render(
+      <StrictMode>
+        {'signIn' in h ? (
+          <SignIn signIn={h.signIn} />
+        ) : (
+          <QueryClientProvider client={queries}>
+            <Surface host={h} />
+            <Toaster />
+          </QueryClientProvider>
+        )}
+      </StrictMode>,
+    ),
+  (e) => {
+    if (!phone) throw e
+    root.render(<Unreachable />)
+  },
 )

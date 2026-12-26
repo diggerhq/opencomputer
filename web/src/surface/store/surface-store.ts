@@ -111,6 +111,7 @@ export function createSurface(o: SurfaceOptions) {
     drafts: {},
     draftAttachments: {},
     startSession: null,
+    startSettings: {},
     theme: 'system',
     reviewMode: 'summary',
     previewsHidden: false,
@@ -690,6 +691,9 @@ export function createSurface(o: SurfaceOptions) {
     setScope(scope: string | null) {
       set({ scope })
     },
+    setStartSettings(patch: SettingsPatch) {
+      set({ startSettings: { ...get().startSettings, ...patch } })
+    },
     setDraft(key: string, text: string) {
       typing.changed(key, get().drafts[key] ?? '', text)
       if (text && startsThread(key)) prepare.ask()
@@ -768,7 +772,7 @@ export function createSurface(o: SurfaceOptions) {
       const r = client.createSession({ id, input, ...(opt.parent ? { parent: opt.parent } : {}), ...opt.settings, attachments })
       meter.sent(r.id, r.turnId, { newThread: true, typingMs: opt.draftKey ? takeDraft(opt.draftKey) : undefined, ...prepare.started() })
       setDraftAttachments('new', [])
-      set({ startSession: null })
+      set({ startSession: null, ...(opt.draftKey === 'new' && { startSettings: {} }) })
       settle(r)
       if (opt.open) go({ ...NOWHERE, thread: r.id }, { started: true, replace: opt.replace })
       return r.id

@@ -272,7 +272,7 @@ function Start({
 }) {
   const open = on && tools
   return (
-    <div className={cn('flex items-center rounded-lg phone:flex-wrap', open && 'bg-row-selected')}>
+    <div className={cn('relative flex items-center rounded-lg phone:flex-wrap', open && 'bg-row-selected')}>
       <Option
         id={id}
         on={on}
