@@ -52,7 +52,6 @@ import { NullSurface } from './api/surface.js';
 import { RunningSubagents } from './api/running.js';
 import { workspacesEnabled } from '../workspaces/index.js';
 import type {
-  CheckoutResult,
   HostCredentials,
   TraceContext,
   HostToRunner,
@@ -79,6 +78,8 @@ import { meteredClient } from './surface-meter.js';
 import { serveFiles } from './send-file-socket.js';
 import { servedPreviews } from './preview-socket.js';
 import { Waiters } from './waiters.js';
+import { depsAvailable, depsRequests } from './deps-add.js';
+import { checkoutRequests } from './checkout-requests.js';
 import { TurnEvents } from './turn-events.js';
 import { sampleLoopLag } from './loop-lag.js';
 import { presetTtls } from './cache-ttl.js';
@@ -124,7 +125,9 @@ configureCompaction(env); // between turns in a fork (shadow.ts), Claude Code's 
 const bin = path.join(ROOT, 'bin');
 const helper = path.join(bin, 'git-credential-slack-presence');
 if (existsSync(helper)) {
-  env.PATH = `${bin}${path.delimiter}${env.PATH ?? ''}`;
+  // Work 183: then the thread's Nix toolchain (deps_add), a link the host points at its env; absent until it has one.
+  const toolchain = depsAvailable() ? [path.join(HOST_RUN, 'toolchain', 'bin')] : [];
+  env.PATH = [bin, ...toolchain, env.PATH ?? ''].join(path.delimiter);
   if (workspacesEnabled()) {
     // Appended to any GIT_CONFIG_* already set. The empty value drops other helpers;
     // useHttpPath sends owner/name, so the token can be narrowed to the repository.
@@ -251,7 +254,8 @@ const hooks: SessionHooks = {
   },
   work, page: new Page(work),
   previews,
-  ...(workspacesEnabled() && { checkout }),
+  ...(workspacesEnabled() && { checkout: (repos: string[]) => checkouts.ask(repos) }),
+  ...(depsAvailable() && { depsAdd: (p: string[]) => deps.add(p) }),
   restart: () => {
     restarting = true;
     if (!s!.isBusy) setImmediate(quit); // after the reply to this `!restart` goes out
@@ -483,15 +487,8 @@ const answered = <T>(m: { result?: T; error?: string }, otherwise: string): T =>
 const gateway = new Waiters<RunnerToHost, { result?: unknown; error?: string }>({ send: toHost, ms: 30_000, late: 'no answer from the gateway within 30 s' });
 const askGateway = <T>(frame: (id: string) => RunnerToHost) => gateway.ask(frame, (m) => answered(m, 'no answer') as T);
 
-// checkout_repo: the host clones if needed and adds the worktree; a first clone of a large repository takes a while.
-const checkouts = new Waiters<RunnerToHost, { result?: CheckoutResult[]; error?: string }>({
-  send: toHost,
-  ms: 10 * 60_000,
-  late: 'no answer from the host within 10 minutes; the clone may still finish, try again shortly',
-});
-function checkout(repos: string[]) {
-  return checkouts.ask((id) => ({ t: 'checkout', id, repos }), (m) => answered(m, 'checkout failed'));
-}
+const checkouts = checkoutRequests(toHost);
+const deps = depsRequests(toHost);
 
 // request_secret and request_connection: the gateway posts a button in the thread and answers through the host.
 const asks = new Waiters<RunnerToHost, { error?: string }>({ send: toHost, ms: 30_000, late: 'no answer from the gateway within 30 s' });
@@ -543,7 +540,9 @@ async function onHost(m: HostToRunner) {
     case 'connection-asked':
       return asks.answer(m.id, m);
     case 'checked-out':
-      return checkouts.answer(m.id, m);
+      return checkouts.answer(m);
+    case 'deps-added':
+      return deps.answer(m);
     case 'exit': // with `ms` (retired): its turn is interrupted, and it quits after `ms` even if busy, ending its own harness (the host may not signal it)
       exiting = true;
       if (m.ms !== undefined) void s?.interrupt().catch(() => {});
@@ -582,8 +581,8 @@ const server = net.createServer((sock) => {
   sock.on('error', () => {});
   sock.on('close', () => {
     if (host === sock) host = undefined;
-    // The host restarted: its answer will never come (the clone may still finish; checking out again joins it).
-    checkouts.answerAll({ error: 'the host restarted during the checkout; check out again' });
+    checkouts.hostGone();
+    deps.hostGone();
   });
   lines(sock, onHost);
   if (s) out({ t: 'report', report: report(), writes });

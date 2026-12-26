@@ -13,6 +13,8 @@
 // - A helper container sees one person's clones, the helpers' run directory
 //   and the releases, and whatever its caller binds besides; never another
 //   person's files.
+// - Of the host's Nix store a container gets read access, nothing else of Nix:
+//   it can run what the host built and cannot build or change anything.
 // - Of the model proxy a container gets its API socket alone, the file and
 //   not its directory: the control socket beside it stays outside. Create
 //   fails while that socket is absent, and without the proxy no session starts.
@@ -24,6 +26,8 @@ import { type RunRoot, previewSocketFor, tokenSocketFor } from '../../ipc.js';
 export const SESSION_USER = '1500:1500';
 /** Where releases live, mounted read-only at the same path. */
 export const RELEASES_DIR = '/opt/slack-presence';
+/** The host's Nix store (work 183), mounted read-only at the same path when the host has one. */
+export const NIX_STORE = '/nix/store';
 
 export const containerName = (id: string) => `sp-runner-${id}`;
 export const volumeName = (id: string) => `sp-home-${id}`;
@@ -41,6 +45,8 @@ export interface CreateSpec {
   abi: string;
   /** The model proxy's API socket (the host's SP_MODEL_SOCKET): the one thing of the proxy's a session sees. */
   modelSocket: string;
+  /** Work 183: the host has Nix; its store is every container's, read-only, for the threads' toolchains (toolchains.ts). */
+  nixStore?: boolean;
 }
 
 export function createArgs(c: CreateSpec): string[] {
@@ -65,6 +71,7 @@ export function createArgs(c: CreateSpec): string[] {
     '-v', `${c.run}:${c.run}`,
     '-v', `${c.modelSocket}:${c.modelSocket}`,
     '-v', `${RELEASES_DIR}:${RELEASES_DIR}:ro`,
+    ...(c.nixStore ? ['-v', `${NIX_STORE}:${NIX_STORE}:ro`] : []),
     c.image,
   ];
 }
