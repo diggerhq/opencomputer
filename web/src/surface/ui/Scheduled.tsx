@@ -6,14 +6,26 @@ import { Pressable } from '@/components/ui/pressable'
 import { cn } from '@/lib/utils'
 import { useLast, usePull, useS, useScheduled, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
+import { atOnce } from '../phone/nav'
 import { broken, moment, nextInWords, whenInWords } from '../store/schedule-words'
 import { threadView } from '../store/views'
 import { readAutomations, type Automation } from './automations'
-import { LIST } from './home-row'
+import { ASK, LIST } from './home-row'
 import { I } from './icons'
 import { TitleMk } from './Mark'
 import { IN, MEASURE } from './pane-classes'
 import { usePress } from './press'
+import { startWith } from './start-thread'
+
+// Said in a thread, never a form: each is put in the box of a new thread, to edit and send.
+const EXAMPLES = [
+  'Every weekday at 9, check our competitors’ pricing pages. Only tell me if something changed.',
+  'Every Monday at 8, summarize what was merged last week.',
+  'Every hour until Friday, check that our status page is green. Tell me when it isn’t.',
+  'Tomorrow at 10, remind me to follow up on the proposal.',
+]
+const NEW = 'Set a schedule: '
+const OURS = [...EXAMPLES, NEW]
 
 // Scheduled (design 027 4.3): every schedule the person owns, the ones to look at first, then the
 // code-defined ones of the organization's agent projects. A row is a schedule and opens its thread there.
@@ -30,18 +42,33 @@ export function Scheduled() {
     staleTime: 60_000,
     retry: false,
   })
-  const none = synced && !mine.length && !automations.length
+  const start = (text: string) => startWith(surface, text, OURS, phone ? atOnce : undefined)
   return (
     <div className={cn(IN, 'animate-in fade-in-0 duration-200 phone:animate-none')} data-pane="scheduled">
       <div className={cn(!phone && MEASURE, 'flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pt-[max(8vh,2rem)] pb-6 phone:pt-1 phone:pb-[max(1.5rem,env(safe-area-inset-bottom))]')}>
-        <h2 className="text-muted-foreground px-3.5 text-meta font-medium">
-          Scheduled
-          {mine.length > 0 && <span className="text-muted-foreground/60 ml-1.5 tabular-nums">{mine.length}</span>}
-        </h2>
-        {none ? (
-          <p className="text-muted-foreground px-3.5 text-sm">Nothing is scheduled. Ask for it in a thread: “check this every weekday at 9, only tell me if something changed”.</p>
-        ) : (
-          mine.length + automations.length > 0 && <div className={LIST}>
+        <div className="flex items-center justify-between gap-3 px-3.5">
+          <h2 className="text-muted-foreground text-meta font-medium">
+            Scheduled
+            {mine.length > 0 && <span className="text-muted-foreground/60 ml-1.5 tabular-nums">{mine.length}</span>}
+          </h2>
+          <Button variant="outline" size={phone ? 'default' : 'sm'} onClick={() => start(NEW)}>
+            {I.plus}New schedule
+          </Button>
+        </div>
+        {synced && !mine.length && (
+          <>
+            <p className="mt-1 px-3.5 text-sm">Have a thread do something later, or again and again. Say what and when:</p>
+            <div className="mb-4 flex flex-col gap-2 phone:px-3.5">
+              {EXAMPLES.map((text) => (
+                <Pressable key={text} className={ASK} onClick={() => start(text)}>
+                  {text}
+                </Pressable>
+              ))}
+            </div>
+          </>
+        )}
+        {mine.length + automations.length > 0 && (
+          <div className={LIST}>
             {mine.map((s) => (
               <Mine key={s.id} s={s} />
             ))}

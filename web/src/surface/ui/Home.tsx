@@ -13,7 +13,7 @@ import { useHome, useList, useS, useSurface, useWorkingCount } from '../hooks'
 import { askLine, failureLine, ixOf } from '../store/views'
 import { choices } from './ask-choices'
 import { Composer } from './Composer'
-import { accepts, LIST, meta, since, suggests, usePath } from './home-row'
+import { ASK, accepts, LIST, meta, since, suggests, usePath } from './home-row'
 import { I } from './icons'
 import { InspectLink } from './InspectLink'
 import { TitleMk } from './Mark'
@@ -216,7 +216,7 @@ export function Examples() {
         <Pressable
           key={ask}
           type="button"
-          className="border-border bg-card text-foreground hover:bg-muted focus-visible:ring-ring/50 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors outline-none focus-visible:ring-3"
+          className={ASK}
           onClick={() => {
             trackSuggestionUsed(repoConnected)
             surface.setDraft('new', ask)
