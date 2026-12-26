@@ -62,7 +62,7 @@ export function demoSchedules(o: { like: SessionRow; pull: { sessionId: string; 
   const thread = (id: string, title: string, more: Partial<SessionRow>): SessionRow =>
     ({ ...o.like, ...base, id, title, agentTitle: title, lastTurn: null, blocked: false, status: 'idle', page: null, lastSeq: 6, lastAgentSeq: 4, createdAt: iso(now - 20 * DAY), lastActiveAt: iso(nines[0] + 50_000), position: now, ...more }) as SessionRow
   const rows: Row[] = [
-    thread(PRICING, 'Competitor pricing', { page: { summary: 'Watching the pricing of Acme, Borealis and Cinder. Acme raised Pro from $39 to $49; the others have not moved.', at: iso(nines[0] + 60_000), replies: [], hiddenAt: null } }),
+    thread(PRICING, 'Competitor pricing', { thingSince: iso(now - 20 * DAY), page: { summary: 'Watching the pricing of Acme, Borealis and Cinder. Acme raised Pro from $39 to $49; the others have not moved.', at: iso(nines[0] + 60_000), replies: [], hiddenAt: null } }),
     thread(RUN, 'Acme raised Pro', { parentSession: PRICING, runOf: { scheduleId: watch.id, runId: watch.lastRun!.id }, createdAt: iso(nines[0]) }),
     thread(DEPS, 'Dependency updates', { blocked: true, position: now - 1 }),
     { kind: 'note', ...base, id: 'nt_demo0acme00', sessionId: RUN, what: 'Acme raised Pro from $39 to $49', resultId: null, atSeq: 4, atCall: 'call_acme_note', turnId: 'tn_demo0acme1', createdAt: iso(nines[0] + 45_000) } as unknown as Row,

@@ -201,8 +201,8 @@ export function SchedulePanel({ s }: { s: ScheduleRow }) {
             value={s.action.type}
             onValueChange={(type) => surface.changeSchedule(s, { action: { type: type as 'session' | 'turn' } })}
             options={[
-              { value: 'session', label: 'A new thread under this one' },
-              { value: 'turn', label: 'Here, in this thread' },
+              { value: 'session', label: 'A new thread each time' },
+              { value: 'turn', label: 'This thread' },
             ]}
             className="hover:bg-hover -mx-1.5 -my-0.5 h-7 w-auto border-transparent px-1.5"
             onEscapeKeyDown={oneLayer}

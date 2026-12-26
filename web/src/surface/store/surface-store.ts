@@ -72,7 +72,7 @@ export function createSurface(o: SurfaceOptions) {
     // A cache that does not parse is dropped.
   }
   const here = host.location.get()
-  const somewhere = here.thread || here.track || here.start
+  const somewhere = here.thread || here.track || here.start || here.scheduled
 
   const store: StoreApi<State> = createStore<State>(() => ({
     me,
