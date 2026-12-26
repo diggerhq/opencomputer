@@ -50,7 +50,9 @@ export function PhoneSend({ ready, stops, onSend, onStop, onElsewhere }: {
       trigger={
         <Button
           variant={ready ? 'default' : 'secondary'}
-          className="relative order-3 m-0.5 ml-auto size-8 flex-none touch-manipulation rounded-full select-none [-webkit-touch-callout:none] after:absolute after:-inset-1.5"
+          size="icon"
+          shape="pill"
+          className="relative order-3 m-0.5 ml-auto flex-none touch-manipulation select-none [-webkit-touch-callout:none] after:absolute after:-inset-1.5"
           aria-label={stops ? 'Stop' : 'Send'}
           data-more-ways={more || undefined}
           disabled={!ready && !stops}

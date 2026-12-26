@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { NativeSelect } from '@/components/ui/native-select'
 import { notifyError, notifySuccess } from '@/lib/errors'
 import {
   addManagedGitHubConnection,
@@ -41,8 +42,7 @@ import {
 import { launchAuthorizationWindow } from './authorization-window'
 import { githubInstallationSettingsUrl } from './github-connection'
 
-const selectClassName =
-  'border-input bg-background h-9 min-w-48 rounded-md border px-3 text-sm disabled:opacity-50'
+const selectClassName = 'min-w-48'
 
 async function listAllRepositories(input: {
   projectId: string
@@ -388,7 +388,7 @@ export function ManagedProjectSettings({ projectId }: { projectId: string }) {
                 <Label htmlFor="deployment-source-connection">
                   GitHub connection
                 </Label>
-                <select
+                <NativeSelect
                   id="deployment-source-connection"
                   className={selectClassName}
                   value={connectionId}
@@ -403,7 +403,7 @@ export function ManagedProjectSettings({ projectId }: { projectId: string }) {
                       {connection.accountLogin}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </div>
               <div className="grid gap-1.5">
                 <div className="flex items-center justify-between gap-3">
@@ -411,13 +411,7 @@ export function ManagedProjectSettings({ projectId }: { projectId: string }) {
                     Repository
                   </Label>
                   {activeConnection?.repositorySelection === 'selected' ? (
-                    <Button
-                      type="button"
-                      variant="link"
-                      size="sm"
-                      className="h-auto px-0 text-xs"
-                      asChild
-                    >
+                    <Button type="button" variant="link" size="xs" asChild>
                       <a
                         href={githubInstallationSettingsUrl(activeConnection)}
                         target="_blank"
@@ -429,7 +423,7 @@ export function ManagedProjectSettings({ projectId }: { projectId: string }) {
                     </Button>
                   ) : null}
                 </div>
-                <select
+                <NativeSelect
                   id="deployment-source-repository"
                   className={selectClassName}
                   value={repositoryFullName}
@@ -452,11 +446,11 @@ export function ManagedProjectSettings({ projectId }: { projectId: string }) {
                       No repositories granted to this installation
                     </option>
                   )}
-                </select>
+                </NativeSelect>
               </div>
               <div className="grid gap-1.5">
                 <Label htmlFor="deployment-source-branch">Branch</Label>
-                <select
+                <NativeSelect
                   id="deployment-source-branch"
                   className={selectClassName}
                   value={branch}
@@ -474,7 +468,7 @@ export function ManagedProjectSettings({ projectId }: { projectId: string }) {
                   ) : (
                     <option value={branch}>{branch || 'No branches'}</option>
                   )}
-                </select>
+                </NativeSelect>
               </div>
               <div className="grid gap-1.5">
                 <Label htmlFor="deployment-source-path">

@@ -142,12 +142,12 @@ function Fixes({ fix }: { fix: Fix }) {
   return (
     <span className="-my-0.5 flex flex-none gap-1">
       {billing && (
-        <Button size="xs" variant="secondary" className="text-meta h-6" onClick={() => surface.openExternal(billing)}>
+        <Button size="xs" variant="secondary" onClick={() => surface.openExternal(billing)}>
           Add credits
         </Button>
       )}
       {connections && (
-        <Button size="xs" variant="ghost" className="text-meta h-6" onClick={() => surface.openExternal(connections)}>
+        <Button size="xs" variant="ghost" onClick={() => surface.openExternal(connections)}>
           {fix === 'credits' ? 'Use your own key' : 'Check connected keys'}
         </Button>
       )}
@@ -685,7 +685,6 @@ function NotSent({ item }: { item: Extract<Item, { kind: 'user' }> }) {
             <Button
               size="xs"
               variant="secondary"
-              className="text-meta h-6"
               onClick={() => {
                 surface.send(sid, item.text)
                 surface.dismissUnsent(sid, item.key)
@@ -697,7 +696,6 @@ function NotSent({ item }: { item: Extract<Item, { kind: 'user' }> }) {
           <Button
             size="xs"
             variant="ghost"
-            className="text-meta h-6"
             onClick={() => surface.dismissUnsent(sid, item.key)}
           >
             Dismiss
@@ -842,7 +840,7 @@ function Waiting({
             <Button
               size="xs"
               variant={long ? 'secondary' : 'ghost'}
-              className="text-meta h-6 flex-none"
+              className="flex-none"
               onClick={onSendNow}
             >
               Send now
@@ -1366,9 +1364,10 @@ function Transcript(props: {
         {!atEnd && (
           <Button
             size="sm"
-            variant="outline"
+            variant="float"
+            shape="pill"
             // Not over the few lines a phone's keyboard leaves: it is back once the keyboard is down.
-            className="bg-popover hover:bg-panel-2 active:bg-panel-2 shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full in-data-[keyboard]:hidden"
+            className="absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 in-data-[keyboard]:hidden"
             onClick={() => {
               const el = ref.current
               if (!el) return

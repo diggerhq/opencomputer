@@ -25,6 +25,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { NativeSelect } from '@/components/ui/native-select'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { AccountMenu } from '@/surface/AccountMenu'
 import { ThemeToggle } from '@/components/theme-toggle'
@@ -101,20 +102,22 @@ function ManagedProjectContext({
       <span className="text-muted-foreground/50">/</span>
       <label className="border-border bg-background flex h-8 shrink-0 items-center rounded-md border px-2">
         <span className="sr-only">Project environment</span>
-        <select
+        <NativeSelect
           aria-label="Project environment"
           value={environment}
           onChange={(event) =>
             onChange(event.target.value as ProjectEnvironment)
           }
-          className="max-w-[min(70vw,28rem)] bg-transparent text-sm font-medium outline-none"
+          variant="bare"
+          size="none"
+          className="max-w-[min(70vw,28rem)] font-medium"
         >
           {(['development', 'production'] as const).map((candidate) => (
             <option key={candidate} value={candidate}>
               {projectName} ({candidate})
             </option>
           ))}
-        </select>
+        </NativeSelect>
       </label>
     </div>
   )
@@ -239,7 +242,7 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
                   })
                   if (group.landingTo) void navigate(group.landingTo)
                 }}
-                className="text-muted-foreground/70 hover:text-foreground flex w-full items-center gap-1 px-3 pb-1 text-left text-[10px] font-medium tracking-wider uppercase transition-colors"
+                className="text-muted-foreground/70 hover:text-foreground text-3xs flex w-full items-center gap-1 px-3 pb-1 text-left font-medium tracking-wider uppercase transition-colors"
                 aria-expanded={expandedGroups.has(group.label)}
               >
                 <ChevronRight
@@ -251,7 +254,7 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
                 {group.label}
               </Pressable>
             ) : group.label ? (
-              <div className="text-muted-foreground/55 px-3 pb-1 text-[10px] font-medium tracking-wider uppercase">
+              <div className="text-muted-foreground/55 text-3xs px-3 pb-1 font-medium tracking-wider uppercase">
                 {group.label}
               </div>
             ) : null}
@@ -373,8 +376,7 @@ export default function AppShell() {
           <SheetTrigger asChild>
             <Button
               variant="ghost"
-              size="icon"
-              className="size-11"
+              size="icon-touch"
               aria-label="Open navigation"
             >
               <Menu className="size-5" />

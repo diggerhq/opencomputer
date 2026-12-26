@@ -13,6 +13,7 @@ import {
 } from '@/components/panel'
 import { ServiceLogo } from '@/components/service-logo'
 import { Button } from '@/components/ui/button'
+import { Radio } from '@/components/ui/radio'
 import { AuthContext } from '@/hooks/useAuth'
 import { notifyError } from '@/lib/errors'
 import { getManagedAgentConnections, linkManagedAgentConnection } from './api'
@@ -230,8 +231,7 @@ function GrantForm({
             <legend className="mb-2 text-sm font-medium">Connection</legend>
             {view.connections.map((c) => (
               <label key={c.id} className="flex items-center gap-2 text-sm">
-                <input
-                  type="radio"
+                <Radio
                   name="connection"
                   value={c.id}
                   checked={chosen === c.id}
@@ -254,8 +254,7 @@ function GrantForm({
                 ] as const
               ).map(([value, label]) => (
                 <label key={value} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="radio"
+                  <Radio
                     name="scope"
                     value={value}
                     checked={scope === value}

@@ -108,7 +108,7 @@ export function PassageActs({
         onClick={onLook}
       >
         Look at this
-        {keys && <span className="text-muted-foreground/70 translate-y-[0.5px] text-[11px] leading-none font-normal [@media(pointer:coarse)]:hidden">L</span>}
+        {keys && <span className="text-muted-foreground/70 translate-y-[0.5px] text-2xs leading-none font-normal [@media(pointer:coarse)]:hidden">L</span>}
       </Pressable>
     </>
   )

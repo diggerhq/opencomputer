@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { useIsPhone } from '../phone/context'
 import { I } from './icons'
@@ -35,14 +36,15 @@ export function FindBar({ find }: { find: ReturnType<typeof useFind> }) {
     <div className={cn('animate-in fade-in-0 slide-in-from-top-1 flex-none border-b py-1.5 duration-150 phone:border-0 phone:py-0', MEASURE)} data-find-bar role="search">
       <div className="flex h-8 items-center gap-1 phone:h-10">
         <span className="text-muted-foreground mr-1.5">{I.search}</span>
-        <input
+        <Input
+          bare
           ref={input}
           aria-label="Find in this thread"
           placeholder="Find in this thread"
           enterKeyHint="search"
           autoComplete="off"
           spellCheck={false}
-          className="placeholder:text-faint min-w-0 flex-1 bg-transparent text-sm outline-none phone:text-base"
+          className="placeholder:text-faint flex-1 text-sm phone:text-base"
           value={find.q}
           onChange={(e) => find.set(e.target.value)}
           onKeyDown={(e) => {

@@ -221,7 +221,7 @@ export default function ManagedSessionDetail() {
           onClick={() => setActiveTab('events')}
         >
           Events
-          <span className="text-[10px] opacity-70">
+          <span className="text-3xs opacity-70">
             {events.data?.length ?? 0}
           </span>
         </Button>
@@ -264,7 +264,7 @@ export default function ManagedSessionDetail() {
                 return (
                   <div key={turn.id} className="space-y-6">
                     <div>
-                      <p className="text-muted-foreground mb-1.5 text-[10px] font-semibold tracking-wider uppercase">
+                      <p className="text-muted-foreground text-3xs mb-1.5 font-semibold tracking-wider uppercase">
                         You
                       </p>
                       <p className="bg-muted ml-auto max-w-2xl rounded-xl rounded-br-sm px-3.5 py-2.5 text-sm leading-6 whitespace-pre-wrap">
@@ -282,7 +282,7 @@ export default function ManagedSessionDetail() {
                       ) : null}
                     </div>
                     <div className="max-w-3xl">
-                      <p className="text-muted-foreground mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold tracking-wider uppercase">
+                      <p className="text-muted-foreground text-3xs mb-1.5 flex items-center gap-1.5 font-semibold tracking-wider uppercase">
                         <Bot className="size-3" /> Agent
                       </p>
                       {responseText ? (

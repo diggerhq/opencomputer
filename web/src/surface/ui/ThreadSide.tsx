@@ -8,7 +8,6 @@ import { cn } from '@/lib/utils'
 import { useHighlights, useS, useSurface, useUnder } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { paneMoves, paneRole, scrimMoves, usePaneFocus } from '../phone/pane'
-import { ACT, LEAD } from './press'
 import { SIDE_WIDTH } from '../store/surface-state'
 import { askLine, failureLine, type ThreadView } from '../store/views'
 import { foldMade, type SideOf } from './side-of'
@@ -121,8 +120,8 @@ export function ThreadSide({
         <div className={cn('flex h-12 flex-none items-center gap-0.5 pr-2 pl-2.5 select-none', DRAG)}>
           <Button
             variant="ghost"
-            size="icon-sm"
-            className={cn('text-muted-foreground phone:-ml-1.5 phone:size-11', !back && 'hidden')}
+            size={phone ? 'icon-touch' : 'icon-sm'}
+            className={cn('phone:-ml-1.5', !back && 'hidden')}
             aria-label="Back"
             onClick={close}
           >
@@ -197,8 +196,8 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
                 // A thread under this one says it is finished: confirmed here, which is its Done.
                 <Button
                   size="xs"
-                  variant={phone ? 'ghost' : 'outline'}
-                  className={phone ? cn(ACT, LEAD) : undefined}
+                  variant={phone ? 'secondary' : 'outline'}
+                  phone="act"
                   onClick={() => (t.finish ? surface.accept(t.finish.id) : surface.done(t.id, { stay: true }))}
                 >
                   Done
@@ -363,7 +362,6 @@ function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
 // (merged, closed) or hidden from this page is dimmed, so what is still open reads first.
 function Made({ m: { result: r, from, visible }, page }: { m: SideOf['made'][number]; page: string }) {
   const surface = useSurface()
-  const phone = useIsPhone()
   // Which pull request it is, "opencomputer #1490", unless the title already says so.
   const detail = [from, r.title ? pullRef(r) : null, resultDetail(r)].filter(Boolean).join(' · ')
   const label = visible ? 'Hide from this page' : 'Show on this page'
@@ -382,14 +380,15 @@ function Made({ m: { result: r, from, visible }, page }: { m: SideOf['made'][num
           variant="ghost"
           size="icon-xs"
           // A phone has no hover to show it, and a button no one sees is one tapped by mistake.
-          className={cn('text-faint', visible && 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 phone:hidden')}
+          tone="faint"
+        className={cn(visible && 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 phone:hidden')}
           aria-label={label}
           onClick={() => surface.setVisible(page, r.id, !visible)}
         >
           {visible ? I.hide : I.show}
         </Button>
       </Tip>
-      <MergeButton result={r} variant={phone ? 'ghost' : undefined} className={phone ? cn(ACT, LEAD) : undefined} />
+      <MergeButton result={r} phone="act" />
     </span>
   )
 }

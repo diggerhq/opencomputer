@@ -54,7 +54,7 @@ export function Receipts({ sid, className = 'mx-[max(1rem,calc(50%-22.5rem))] mt
           </div>
           <Actions r={r} sid={sid}>
             {r.state !== 'confirm' && (
-              <Button variant="ghost" size="icon-sm" className="size-7" aria-label="Dismiss" onClick={() => surface.dropRoute(r.id)}>
+              <Button variant="ghost" size="icon-sm" aria-label="Dismiss" onClick={() => surface.dropRoute(r.id)}>
                 {I.x}
               </Button>
             )}
@@ -115,7 +115,7 @@ function Actions({ r, sid, late, children }: { r: RouteView; sid: string | null;
         </Button>
       )}
       {r.state === 'arranged' && r.edit?.op && !undone && (
-        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs font-normal" onClick={() => surface.undo(r.edit!.op!)}>
+        <Button variant="ghost" size="xs" onClick={() => surface.undo(r.edit!.op!)}>
           Undo
         </Button>
       )}

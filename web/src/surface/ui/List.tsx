@@ -317,8 +317,9 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
         <Button
           variant="ghost"
           size="icon-xs"
+          tone="faint"
           className={cn(
-            'text-faint absolute top-1/2 right-1.5 -translate-y-1/2 transition-[opacity,rotate]',
+            'absolute top-1/2 right-1.5 -translate-y-1/2 transition-[opacity,rotate]',
             // A phone has no hover to show it by, and a thumb needs more of it.
             'phone:after:absolute phone:after:-inset-2.5',
             open ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 phone:opacity-100 phone:aria-expanded:bg-transparent' : '-rotate-90',
@@ -732,9 +733,10 @@ export function List() {
       </div>
       {below.length > 0 && (
         <Button
-          variant="outline"
+          variant="float"
           size="xs"
-          className="bg-popover hover:bg-panel-2 active:bg-panel-2 shadow-overlay absolute bottom-13 left-1/2 z-[4] -translate-x-1/2 rounded-full px-2.5"
+          shape="pill"
+          className="absolute bottom-13 left-1/2 z-[4] -translate-x-1/2"
           onClick={() => v.scrollToIndex(below[0], { align: 'center', behavior: 'smooth' })}
         >
           <Mk mark="needs" className={DOT_CLASS} />

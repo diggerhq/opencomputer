@@ -14,6 +14,8 @@ import {
 } from '@/components/panel'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { NativeSelect } from '@/components/ui/native-select'
 import { useAuth } from '@/hooks/useAuth'
 import { useBillingPromo } from '@/hooks/useBillingPromo'
 import { notifyError, notifySuccess } from '@/lib/errors'
@@ -293,8 +295,8 @@ export function ManagedProjectBYOK({
             <div className="grid gap-3 border-t pt-4 md:grid-cols-2">
               <label className="space-y-1 text-sm">
                 <span className="font-medium">Provider</span>
-                <select
-                  className="border-input bg-background h-9 w-full rounded-md border px-3"
+                <NativeSelect
+                  className="w-full"
                   value={apiProvider}
                   onChange={(event) => {
                     setApiKey('')
@@ -321,15 +323,15 @@ export function ManagedProjectBYOK({
                       {provider.label}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
                 <span className="text-muted-foreground block text-xs">
                   Codex and Claude subscription connections are coming soon.
                 </span>
               </label>
               <label className="space-y-1 text-sm">
                 <span className="font-medium">Provider model ID</span>
-                <input
-                  className="border-input bg-background h-9 w-full rounded-md border px-3"
+                <Input
+                  className="bg-background dark:bg-background h-9 px-3"
                   value={routeModel}
                   list={`model-route-${apiProvider}-models`}
                   autoComplete="off"
@@ -344,8 +346,8 @@ export function ManagedProjectBYOK({
               {apiProvider === 'openai_compatible' ? (
                 <label className="space-y-1 text-sm">
                   <span className="font-medium">Base URL</span>
-                  <input
-                    className="border-input bg-background h-9 w-full rounded-md border px-3"
+                  <Input
+                    className="bg-background dark:bg-background h-9 px-3"
                     type="url"
                     value={baseUrl}
                     placeholder="https://api.example.com/v1"
@@ -355,8 +357,8 @@ export function ManagedProjectBYOK({
               ) : null}
               <label className="space-y-1 text-sm">
                 <span className="font-medium">API key</span>
-                <input
-                  className="border-input bg-background h-9 w-full rounded-md border px-3"
+                <Input
+                  className="bg-background dark:bg-background h-9 px-3"
                   type="password"
                   autoComplete="off"
                   value={apiKey}
@@ -365,8 +367,8 @@ export function ManagedProjectBYOK({
               </label>
               <label className="space-y-1 text-sm">
                 <span className="font-medium">If unavailable</span>
-                <select
-                  className="border-input bg-background h-9 w-full rounded-md border px-3"
+                <NativeSelect
+                  className="w-full"
                   value={routeFallback}
                   onChange={(event) =>
                     setRouteFallback(event.target.value as 'fail' | 'managed')
@@ -374,7 +376,7 @@ export function ManagedProjectBYOK({
                 >
                   <option value="fail">Fail closed</option>
                   <option value="managed">Use Managed</option>
-                </select>
+                </NativeSelect>
               </label>
               <div className="flex items-end">
                 <Button

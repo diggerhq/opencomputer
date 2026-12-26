@@ -76,7 +76,11 @@
   /* Type sizes beyond Tailwind's scale. reading: agent replies and the
      person's messages in a thread, read for long stretches. meta: secondary
      lines, folds and small controls, between xs and sm. mono: code at the
-     reading size, a step under it. (Register new names in lib/utils.ts.) */
+     reading size, a step under it. 2xs and 3xs: the two steps under xs, for
+     badges, counts and dense tables; they set no line height.
+     (Register new names in lib/utils.ts.) */
+  --text-3xs: 0.625rem;
+  --text-2xs: 0.6875rem;
   --text-reading: 0.9375rem;
   --text-reading--line-height: 1.5rem;
   --text-reading--letter-spacing: -0.005em;

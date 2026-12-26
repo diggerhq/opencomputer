@@ -36,8 +36,7 @@ export function ConnectCard() {
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button
           type="button"
-          size="sm"
-          className="min-h-11"
+          size="touch"
           disabled={starting}
           onClick={() => {
             setStarting(true)
@@ -55,9 +54,8 @@ export function ConnectCard() {
         </Button>
         <Button
           type="button"
-          size="sm"
+          size="touch"
           variant="ghost"
-          className="min-h-11"
           onClick={() => setHidden(true)}
         >
           Not now

@@ -751,8 +751,8 @@ function FallbackCommand({
         )}
         <Button
           variant="link"
-          size="xs"
-          className="text-foreground h-auto px-0 text-sm underline"
+          tone="strong"
+          className="underline"
           disabled={code.isFetching}
           onClick={renew}
         >

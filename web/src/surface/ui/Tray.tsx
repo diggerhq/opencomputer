@@ -212,7 +212,8 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     return mine && (
       <Button
         variant="ghost"
-        className="text-faint hover:text-foreground text-meta h-8 px-2 font-normal pointer-coarse:min-h-11"
+        size="meta"
+        tone="faint"
         aria-label="Dismiss question"
         onClick={phone ? (e) => once(() => go(e)) : go}
       >
@@ -251,7 +252,9 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
             <Tip label="Next question">
               <Button
                 variant="ghost"
-                className="text-faint text-meta h-8 gap-0.5 px-2 font-normal tabular-nums pointer-coarse:min-h-11"
+                size="meta"
+                tone="faint"
+                className="gap-0.5 tabular-nums"
                 aria-label={`Question ${at + 1} of ${of}. Show the next`}
                 onClick={() => onTurn(thread.needs[(at + 1) % of].id)}
               >
@@ -438,7 +441,8 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
             ref={control}
             variant="ghost"
             size="icon-sm"
-            className="text-faint hover:text-foreground absolute top-3.5 right-2 aria-expanded:not-hover:bg-transparent aria-expanded:not-hover:text-faint after:absolute pointer-coarse:after:-inset-2"
+            tone="faint"
+            className="absolute top-3.5 right-2 aria-expanded:not-hover:bg-transparent aria-expanded:not-hover:text-faint after:absolute pointer-coarse:after:-inset-2"
             aria-label="Collapse"
             aria-expanded
             onClick={fold(true)}

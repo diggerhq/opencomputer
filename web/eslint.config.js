@@ -5,6 +5,7 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 import jsxA11y from 'eslint-plugin-jsx-a11y'
 import prettier from 'eslint-config-prettier'
+import designSystem from './eslint-design-system.js'
 
 export default tseslint.config(
   {
@@ -16,7 +17,12 @@ export default tseslint.config(
     languageOptions: {
       parserOptions: {
         projectService: {
-          allowDefaultProject: ['*.config.ts', 'eslint.config.js'],
+          allowDefaultProject: [
+            '*.config.ts',
+            'eslint.config.js',
+            'eslint-design-system.js',
+            'scripts/*.mjs',
+          ],
         },
         tsconfigRootDir: import.meta.dirname,
       },
@@ -24,8 +30,18 @@ export default tseslint.config(
   },
   {
     // Config files aren't part of the app tsconfig → no type-aware linting.
-    files: ['**/*.config.{ts,js}', 'eslint.config.js'],
+    files: [
+      '**/*.config.{ts,js}',
+      'eslint.config.js',
+      'eslint-design-system.js',
+      'scripts/*.mjs',
+    ],
     extends: [tseslint.configs.disableTypeChecked],
+  },
+  {
+    // Run by node; the page code in them runs in the browser they drive.
+    files: ['scripts/*.mjs'],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
   },
   jsxA11y.flatConfigs.recommended,
   reactRefresh.configs.vite,
@@ -53,11 +69,26 @@ export default tseslint.config(
     },
   },
   {
-    // One place for how a control looks (work 200): the parts in src/components/ui.
-    // What was there before the rule is counted in eslint-suppressions.json, which only shrinks.
+    // One place for how a control looks (work 200): the parts in src/components/ui, and
+    // src/components/form.tsx for a labelled field. The rules are in eslint-design-system.js;
+    // what was there before them is counted in eslint-suppressions.json, which only shrinks.
     files: ['src/**/*.tsx'],
-    ignores: ['src/components/ui/**', 'src/**/*.test.tsx'],
+    ignores: [
+      'src/components/ui/**',
+      'src/components/form.tsx',
+      'src/**/*.test.tsx',
+    ],
+    plugins: { 'design-system': designSystem },
     rules: {
+      // The shared fields are controls too: a label wrapped around one is associated with it.
+      'jsx-a11y/label-has-associated-control': [
+        'error',
+        {
+          controlComponents: ['Input', 'Textarea', 'NativeSelect', 'Radio'],
+        },
+      ],
+      'design-system/button-look': 'error',
+      'design-system/scale-values': 'error',
       'no-restricted-syntax': [
         'error',
         {
@@ -66,15 +97,11 @@ export default tseslint.config(
             "Use <Button> for an act with a button's look, or <Pressable> for a row, a chip or words that are pressed (src/components/ui).",
         },
         {
-          selector: 'JSXOpeningElement[name.name=/^(input|textarea|select)$/]',
-          message:
-            'Use the field from src/components/ui (Input, Textarea, Checkbox, Switch) so it looks and focuses as the others do.',
-        },
-        {
+          // A file input or a hidden one has no look to keep.
           selector:
-            "JSXOpeningElement[name.name='Button'] > JSXAttribute[name.name='className'] Literal[value=/(^|\\s)([a-z-]+:)*(bg-|text-(?!left|center|right|start|end)|rounded|h-|min-h-|px-|py-|font-|shadow|border|size-)/]",
+            "JSXOpeningElement[name.name=/^(input|textarea|select)$/]:not(:has(JSXAttribute[name.name='type'][value.value=/^(file|hidden)$/]))",
           message:
-            'A Button gets its look from variant and size, not from classes where it is used: pick one, or add what is missing to src/components/ui/button.tsx. Classes here are for where it sits (margin, width, position, hidden).',
+            'Use the field from src/components/ui (Input, Textarea, NativeSelect, Radio, Checkbox, Switch; `bare` on Input and Textarea when what holds it draws the box) so it looks and focuses as the others do.',
         },
       ],
     },

@@ -584,7 +584,7 @@ function UsageSummary({ autumn }: { autumn: AutumnBilling }) {
               />
             </div>
             {resetLine ? (
-              <p className="text-muted-foreground mt-1.5 font-mono text-[11px]">
+              <p className="text-muted-foreground text-2xs mt-1.5 font-mono">
                 {resetLine}
               </p>
             ) : null}
@@ -745,7 +745,7 @@ function PlanPicker({
               {note ? (
                 <p
                   className={cn(
-                    'mt-1 font-mono text-[11px]',
+                    'text-2xs mt-1 font-mono',
                     cancelling ? 'text-status-error' : 'text-muted-foreground',
                   )}
                 >
@@ -808,7 +808,7 @@ function PlanPicker({
 
 function OfferBadge({ children }: { children: ReactNode }) {
   return (
-    <span className="bg-primary text-primary-foreground inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium">
+    <span className="bg-primary text-primary-foreground text-2xs inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-medium">
       <Tag className="size-3" aria-hidden />
       {children}
     </span>

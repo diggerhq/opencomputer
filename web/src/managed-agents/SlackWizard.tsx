@@ -132,7 +132,7 @@ function WizardSteps({ current, steps }: { current: number; steps: string[] }) {
         <li key={label} className="flex min-w-0 items-center gap-2">
           <span
             className={cn(
-              'flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold',
+              'text-2xs flex size-5 shrink-0 items-center justify-center rounded-full font-semibold',
               index <= current
                 ? 'bg-foreground text-background'
                 : 'bg-secondary text-muted-foreground',

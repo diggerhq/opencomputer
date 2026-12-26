@@ -36,6 +36,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import { Radio } from '@/components/ui/radio'
 import { AuthContext } from '@/hooks/useAuth'
 import { OFFER_CREDITS, TRIAL_CREDITS_USD } from '@/lib/billing-onramp'
 import { SELFHOST } from '@/lib/selfhost'
@@ -696,7 +697,7 @@ function SubscriptionConnect({
             <Button
               variant="link"
               size="sm"
-              className="text-muted-foreground h-auto px-0"
+              tone="muted"
               onClick={() => {
                 setPasting(!pasting)
                 setStarted(true)
@@ -858,8 +859,8 @@ function CommandConnect({
         {!expired && <span>Works once, for 10 minutes.</span>}
         <Button
           variant="link"
-          size="xs"
-          className="text-foreground h-auto px-0 text-sm underline"
+          tone="strong"
+          className="underline"
           disabled={code.isFetching}
           onClick={renew}
         >
@@ -966,8 +967,8 @@ export function LinkSlack() {
             <span>Works once, for 10 minutes.</span>
             <Button
               variant="link"
-              size="xs"
-              className="text-foreground h-auto px-0 text-sm underline"
+              tone="strong"
+              className="underline"
               disabled={code.isFetching}
               onClick={renew}
             >
@@ -1313,8 +1314,7 @@ function ProviderRow({
     >
       <div className="flex items-center gap-2">
         <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 has-disabled:cursor-default">
-          <input
-            type="radio"
+          <Radio
             name={groupName}
             value={provider}
             aria-label={name}
@@ -1324,7 +1324,7 @@ function ProviderRow({
               locked || connecting || switching || !subscription || !available
             }
             onChange={onSelect}
-            className="accent-foreground focus-visible:outline-ring size-4 shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 disabled:cursor-default"
+            className="accent-foreground focus-visible:outline-ring size-4 focus-visible:outline-2 focus-visible:outline-offset-4"
           />
           <span className="bg-background flex size-9 shrink-0 items-center justify-center rounded-md border">
             <ServiceLogo
@@ -1391,7 +1391,7 @@ function ProviderRow({
                   <Button
                     size="icon-sm"
                     variant="ghost"
-                    className="text-muted-foreground"
+                    tone="muted"
                     aria-label={`Manage ${name} subscription`}
                     disabled={switching || resume.isPending}
                   >
@@ -1452,7 +1452,7 @@ export function AgentChangeAction({ agent }: { agent: ComputerAgent }) {
       <Button
         variant="ghost"
         size="sm"
-        className="text-muted-foreground"
+        tone="muted"
         onClick={() => setOpen(true)}
       >
         Change

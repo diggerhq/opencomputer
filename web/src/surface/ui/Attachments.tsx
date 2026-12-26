@@ -67,7 +67,7 @@ export function DraftChip({ id, draftKey }: { id: string; draftKey: string }) {
       <Button
         variant="ghost"
         size="icon-xs"
-        className="text-muted-foreground hover:text-foreground -mr-0.5 flex-none"
+        className="-mr-0.5 flex-none"
         aria-label={`Remove ${a.name}`}
         onClick={() => surface.removeAttachment(draftKey, id)}
       >
@@ -112,7 +112,7 @@ export function AttachButton({ onFiles, className, onMouseDown }: {
         }}
       />
       <Tip label="Attach files">
-        <Button variant="ghost" size="icon-sm" className={cn('text-muted-foreground', className)} aria-label="Attach files" onMouseDown={onMouseDown} onClick={() => input.current?.click()}>
+        <Button variant="ghost" size="icon-sm" className={className} aria-label="Attach files" onMouseDown={onMouseDown} onClick={() => input.current?.click()}>
           {I.attach}
         </Button>
       </Tip>

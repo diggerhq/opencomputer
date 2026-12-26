@@ -4,6 +4,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
 import { Input } from '@/components/ui/input'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Radio } from '@/components/ui/radio'
+import { Textarea } from '@/components/ui/textarea'
 import { Kbd } from '@/components/ui/kbd'
 import { Mk } from '@/surface/ui/Mark'
 import { cn } from '@/lib/utils'
@@ -21,12 +24,15 @@ const VARIANTS: [NonNullable<ButtonProps['variant']>, string, string][] = [
   ['ghost', 'Undo', 'Acts that should not draw the eye.'],
   ['destructive', 'Delete', 'Cannot be taken back.'],
   ['link', 'Learn more', 'Goes somewhere, inside text.'],
+  ['float', 'Jump to latest', 'Lies over what scrolls.'],
 ]
 const TYPE = [
   ['text-reading', '15 / 24', 'What is read: messages, documents'],
   ['text-sm', '14 / 20', 'The default of a screen'],
   ['text-meta', '13 / 20', 'Beside what is read: rows, choices'],
   ['text-xs', '12 / 16', 'Times, counts, section labels'],
+  ['text-2xs', '11', 'Badges and dense tables'],
+  ['text-3xs', '10', 'The smallest: tags, counts in a corner'],
 ]
 const COLOURS = [
   ['background', 'bg-background'],
@@ -143,32 +149,69 @@ export function Gallery() {
               ))}
             </Line>
           ))}
-          <Line label="size">
-            {(['xs', 'sm', 'default', 'lg'] as const).map((size) => (
-              <Button key={size} size={size} variant="outline">
-                {size}
+          <Line label="tone" note="A ghost or a link in another ink.">
+            {(
+              ['muted', 'faint', 'strong', 'danger', 'destructive'] as const
+            ).map((tone) => (
+              <Button key={tone} size="sm" variant="ghost" tone={tone}>
+                {tone}
               </Button>
             ))}
-            {(['icon-xs', 'icon-sm', 'icon', 'icon-lg', 'icon-touch'] as const).map(
-              (size, i) => (
-                <Button
-                  key={size}
-                  size={size}
-                  variant="ghost"
-                  aria-label={size}
-                  title={size}
-                >
-                  {i % 2 ? <Copy /> : <MoreHorizontal />}
+          </Line>
+          <Line label="shape">
+            <Button size="sm" variant="outline" shape="pill">
+              pill
+            </Button>
+            <Button size="xs" variant="float" shape="pill">
+              +3 more
+            </Button>
+          </Line>
+          <Line
+            label="phone"
+            note="On a phone it becomes the small button there; narrow the window."
+          >
+            <Button size="sm" variant="secondary" phone="act">
+              Merge
+            </Button>
+            <Button size="sm" variant="outline" phone="act">
+              Review
+            </Button>
+            <Button size="sm" variant="ghost" phone="act">
+              Dismiss
+            </Button>
+          </Line>
+          <Line label="size">
+            {(['meta', 'xs', 'sm', 'default', 'lg', 'touch'] as const).map(
+              (size) => (
+                <Button key={size} size={size} variant="outline">
+                  {size}
                 </Button>
               ),
             )}
+            {(
+              ['icon-xs', 'icon-sm', 'icon', 'icon-lg', 'icon-touch'] as const
+            ).map((size, i) => (
+              <Button
+                key={size}
+                size={size}
+                variant="ghost"
+                aria-label={size}
+                title={size}
+              >
+                {i % 2 ? <Copy /> : <MoreHorizontal />}
+              </Button>
+            ))}
           </Line>
         </Section>
 
         <Section title="Pressable">
           <Line label="its own look">
-            <Pressable className="hover:bg-row-hover text-meta rounded-md px-2 py-1 text-left">A row that is pressed</Pressable>
-            <Pressable className="text-muted-foreground hover:text-foreground text-meta">Words that are pressed</Pressable>
+            <Pressable className="hover:bg-row-hover text-meta rounded-md px-2 py-1 text-left">
+              A row that is pressed
+            </Pressable>
+            <Pressable className="text-muted-foreground hover:text-foreground text-meta">
+              Words that are pressed
+            </Pressable>
           </Line>
         </Section>
 
@@ -210,6 +253,52 @@ export function Gallery() {
               aria-label="Answer"
             />
             <Button>Send</Button>
+          </Line>
+          <Line label="bare" note="When what holds it draws the box.">
+            <div className="border-input flex w-56 items-center rounded-md border px-2.5 py-1.5">
+              <Input
+                bare
+                className="flex-1"
+                placeholder="Find"
+                aria-label="Find"
+              />
+            </div>
+            <div className="border-input w-56 rounded-md border px-2.5 py-1.5">
+              <Textarea
+                bare
+                rows={2}
+                className="w-full"
+                placeholder="Say what you need"
+                aria-label="Message"
+              />
+            </div>
+          </Line>
+          <Line label="NativeSelect">
+            <NativeSelect aria-label="Region" defaultValue="eu">
+              <option value="eu">Europe</option>
+              <option value="us">United States</option>
+            </NativeSelect>
+            <NativeSelect size="sm" aria-label="Role" defaultValue="member">
+              <option value="member">Member</option>
+              <option value="admin">Admin</option>
+            </NativeSelect>
+            <NativeSelect
+              variant="bare"
+              size="none"
+              aria-label="Team"
+              defaultValue="a"
+            >
+              <option value="a">Acme</option>
+              <option value="b">Globex</option>
+            </NativeSelect>
+          </Line>
+          <Line label="Radio">
+            <label className="flex cursor-pointer items-center gap-2">
+              <Radio name="gallery-radio" defaultChecked /> This thread
+            </label>
+            <label className="flex cursor-pointer items-center gap-2">
+              <Radio name="gallery-radio" /> All my threads
+            </label>
           </Line>
         </Section>
 

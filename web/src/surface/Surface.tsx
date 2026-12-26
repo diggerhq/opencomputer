@@ -208,7 +208,6 @@ function Shell({
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      className="text-muted-foreground"
                       aria-label="Inspect"
                       onClick={() => surface.host.inspect?.(loc.thread)}
                     >
@@ -220,7 +219,6 @@ function Shell({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="text-muted-foreground"
                     aria-label="Theme"
                     onClick={() => setDark(!dark)}
                   >
@@ -237,7 +235,6 @@ function Shell({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="text-muted-foreground"
                     aria-label="Shortcuts"
                     onClick={() => surface.setKeysSheet(true)}
                   >
@@ -249,7 +246,6 @@ function Shell({
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      className="text-muted-foreground"
                       aria-label="Sign out"
                       onClick={() => surface.host.signOut?.()}
                     >

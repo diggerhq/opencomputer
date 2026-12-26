@@ -157,7 +157,7 @@ function SecretsTable({
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="text-destructive"
+                  tone="destructive"
                   onClick={() => onDelete(secret)}
                 >
                   Delete
