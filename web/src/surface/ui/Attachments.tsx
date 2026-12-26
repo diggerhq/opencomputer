@@ -310,8 +310,8 @@ function Thumb({ a, sending, alt, size = 'thumb' }: { a: ItemAttachment; sending
 // The white ring alone: Pressable's own is the page's color, for the page's ground.
 const CHROME =
   'text-white/80 hover:text-white hover:bg-white/10 flex size-9 flex-none items-center justify-center rounded-full transition-colors outline-none! focus-visible:ring-2 focus-visible:ring-white/70'
-const STEP = cn(CHROME, 'absolute top-1/2 size-10 -translate-y-1/2 bg-neutral-800/80 ring-1 ring-white/15 hover:bg-neutral-700/90 max-sm:top-auto max-sm:bottom-3 max-sm:translate-y-0')
-const FADE = 'data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 fixed inset-0 z-50 duration-150 motion-reduce:animate-none'
+const STEP = cn(CHROME, 'absolute top-1/2 size-10 -translate-y-1/2 bg-black/60 ring-1 ring-white/15 hover:bg-black/80 max-sm:top-auto max-sm:bottom-3 max-sm:translate-y-0')
+const FADE = 'data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 fixed inset-0 z-overlay duration-150 motion-reduce:animate-none'
 
 // The image full size, over a dark page: its name and size, a download, and
 // the message's other images a step away (the arrows, the arrow keys, a swipe).
@@ -383,14 +383,17 @@ function Viewer({ open, items, index, onIndex, onClose }: { open: boolean; items
             </div>
           </div>
           <div className="relative flex min-h-0 flex-1">
-            <Stage
+            <ImageStage
               key={a.id}
-              item={item}
-              many={many}
+              src={item.url}
+              alt={alt ?? a.name}
+              className={cn('px-4 pb-6', many && 'max-sm:pb-16 sm:px-20')}
+              imgClassName="rounded-lg shadow-modal"
               zoom={zoom}
               onZoom={(z) => setZoomed(z ? a.id : null)}
               onLarger={(l) => setLarger(l ? a.id : null)}
-              onStep={step}
+              onError={item.retry}
+              onStep={many ? step : undefined}
               onClose={close}
             />
             {many && (
@@ -411,9 +414,21 @@ function Viewer({ open, items, index, onIndex, onClose }: { open: boolean; items
   )
 }
 
-// One image in the viewer: whole, or at its actual size and scrolled or dragged.
-// A click on it goes between the two, at the point clicked; one beside it closes.
-function Stage({ item, many, zoom, onZoom, onLarger, onStep, onClose }: { item: Shown; many: boolean; zoom: boolean; onZoom: (z: boolean) => void; onLarger: (l: boolean) => void; onStep: (d: number) => void; onClose: () => void }) {
+// One image, in the viewer or opened as a result: whole, or at its actual size and scrolled or dragged.
+// A click on it goes between the two, at the point clicked; one beside it closes, where there is something to close.
+// `className` and `imgClassName`: of the box and the picture while it is whole.
+export function ImageStage({ src, alt, className, imgClassName, zoom, onZoom, onLarger, onError, onStep, onClose }: {
+  src: string
+  alt: string
+  className?: string
+  imgClassName?: string
+  zoom: boolean
+  onZoom: (z: boolean) => void
+  onLarger: (l: boolean) => void
+  onError?: () => void
+  onStep?: (d: number) => void
+  onClose?: () => void
+}) {
   const area = useRef<HTMLDivElement>(null)
   const img = useRef<HTMLImageElement>(null)
   // Where in the image to look once it is at its actual size: 0 to 1 each way.
@@ -429,9 +444,12 @@ function Stage({ item, many, zoom, onZoom, onLarger, onStep, onClose }: { item: 
     setLarger(l)
     onLarger(l)
   }, [zoom, onLarger])
+  // The window, or the panes beside it, may change its room.
   useEffect(() => {
-    window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
+    if (!img.current) return
+    const sizes = new ResizeObserver(measure)
+    sizes.observe(img.current)
+    return () => sizes.disconnect()
   }, [measure])
   useLayoutEffect(() => {
     const el = area.current
@@ -445,24 +463,26 @@ function Stage({ item, many, zoom, onZoom, onLarger, onStep, onClose }: { item: 
 
   return (
     // The keyboard has the header's buttons and Escape for both.
-    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
     <div
       ref={area}
       tabIndex={-1}
       data-slot="image-stage"
       className={cn(
         'flex min-w-0 flex-1 outline-none',
-        zoom ? 'cursor-grab overflow-auto overscroll-contain active:cursor-grabbing' : cn('touch-pinch-zoom items-center justify-center overflow-hidden px-4 pb-6', many && 'max-sm:pb-16 sm:px-20'),
+        zoom ? 'cursor-grab overflow-auto overscroll-contain active:cursor-grabbing' : cn('touch-pinch-zoom items-center justify-center overflow-hidden', className),
       )}
       onClick={(e) => {
         if (press.current?.moved) return
-        if (e.target !== img.current) return onClose()
+        if (e.target !== img.current) return onClose?.()
         if (zoom) return onZoom(false)
         if (!larger) return
         const r = img.current.getBoundingClientRect()
         look.current = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }
         onZoom(true)
       }}
+      // Space scrolls the image; to the page it would close the result (keys.ts).
+      onKeyDown={(e) => zoom && e.key === ' ' && e.stopPropagation()}
       onPointerDown={(e) => {
         const el = e.currentTarget
         press.current = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop, moved: false }
@@ -488,21 +508,21 @@ function Stage({ item, many, zoom, onZoom, onLarger, onStep, onClose }: { item: 
         if (!from || (window.visualViewport?.scale ?? 1) > 1.01) return
         const dx = e.changedTouches[0].clientX - from.x
         const dy = e.changedTouches[0].clientY - from.y
-        if (many && Math.abs(dx) > 48 && Math.abs(dx) > 1.5 * Math.abs(dy)) onStep(dx < 0 ? 1 : -1)
-        else if (dy > 96 && dy > 1.5 * Math.abs(dx)) onClose()
+        if (onStep && Math.abs(dx) > 48 && Math.abs(dx) > 1.5 * Math.abs(dy)) onStep(dx < 0 ? 1 : -1)
+        else if (dy > 96 && dy > 1.5 * Math.abs(dx)) onClose?.()
       }}
     >
       <img
         ref={img}
-        src={item.url}
-        alt={item.alt ?? item.a.name}
+        src={src}
+        alt={alt}
         draggable={false}
         onLoad={measure}
-        onError={item.retry}
+        onError={onError}
         // The page's own ground behind it: one drawn for a page, with nothing behind its text, can be read.
         className={cn(
           'animate-in fade-in-0 bg-background duration-150 motion-reduce:animate-none',
-          zoom ? 'm-auto max-w-none flex-none' : cn('max-h-full max-w-full rounded-lg object-contain shadow-2xl', larger && 'cursor-zoom-in'),
+          zoom ? 'm-auto max-w-none flex-none' : cn('max-h-full max-w-full object-contain', imgClassName, larger && 'cursor-zoom-in'),
         )}
       />
     </div>

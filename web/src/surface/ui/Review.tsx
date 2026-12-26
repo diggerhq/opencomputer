@@ -31,6 +31,7 @@ import { Kbd } from '@/components/ui/kbd'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useTheme } from '@/hooks/useTheme'
 import { cn } from '@/lib/utils'
+import { ImageStage } from './Attachments'
 import { I } from './icons'
 import { HD, LEFT } from './pane-classes'
 import { mergeable } from '../store/pulls'
@@ -1001,6 +1002,8 @@ function Out({ label, icon = I.out, onClick, ...a }: { label: string; icon?: Rea
       className={phone ? '[&_svg]:size-4' : cn(BTN, 'ml-3')}
       aria-label={phone ? label : undefined}
       onClick={onClick}
+      // Space presses the button; to the page it would close the result (keys.ts).
+      onKeyDown={onClick && ((e) => e.key === ' ' && e.stopPropagation())}
       asChild={!!a.href}
     >
       {a.href ? <a {...a}>{shown}</a> : shown}
@@ -1160,6 +1163,10 @@ function SentFile({ result }: { result: ResultRow }) {
   const html = file.data ? isHtmlFile(result.ref, file.data.text) : false
   const text = file.data?.text ?? null
   const url = file.data?.url ?? null
+  const image = !file.isError && !!url && !!file.data?.blob.type.startsWith('image/')
+  // At its actual size, and whether it can be: one drawn smaller than it is.
+  const [zoom, setZoom] = useState(false)
+  const [larger, setLarger] = useState(false)
   const phone = useIsPhone()
   return (
     <>
@@ -1172,12 +1179,15 @@ function SentFile({ result }: { result: ResultRow }) {
             <span className={cn(SUB, 'shrink-[99]')}>{name}</span>
           </>
         )}
+        {image && (zoom || larger) && (
+          <Out label={zoom ? 'Fit to window' : 'Actual size'} icon={zoom ? I.zoomOut : I.zoomIn} onClick={() => setZoom(!zoom)} />
+        )}
         {url && <Out label="Download" icon={I.download} href={url} download={result.ref.split('/').pop()} />}
       </Head>
       <div
         className={cn(
           'flex min-h-0 flex-1',
-          html ? 'flex-col' : 'items-center justify-center overflow-auto p-6',
+          html ? 'flex-col' : !image && 'items-center justify-center overflow-auto p-6',
         )}
       >
         {file.isError ? (
@@ -1187,14 +1197,8 @@ function SentFile({ result }: { result: ResultRow }) {
             error={file.error}
             onRetry={() => void file.refetch()}
           />
-        ) : !file.data || !url ? null : file.data.blob.type.startsWith(
-            'image/',
-          ) ? (
-          <img
-            src={url}
-            alt={name}
-            className="max-h-full max-w-full object-contain"
-          />
+        ) : !file.data || !url ? null : image ? (
+          <ImageStage src={url} alt={name} className="p-6" zoom={zoom} onZoom={setZoom} onLarger={setLarger} />
         ) : html && text !== null ? (
           // A document of its own, with no scripts and no access to this page.
           <iframe
