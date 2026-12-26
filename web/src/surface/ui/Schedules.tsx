@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { ScheduleRow, ScheduleRun } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Pressable } from '@/components/ui/pressable'
+import { Textarea } from '@/components/ui/textarea'
 import { Select } from '@/components/form'
 import { cn } from '@/lib/utils'
 import { useLast, usePull, useS, useSurface } from '../hooks'
@@ -22,22 +25,22 @@ export function ScheduleLine({ s, className }: { s: ScheduleRow; className: stri
   const last = useLast(s)
   const next = nextInWords(s, surface.me)
   return (
-    <button type="button" className={cn(className, 'items-start')} data-schedule={s.id} onClick={() => surface.openSchedule(s, phone)}>
+    <Pressable className={cn(className, 'items-start')} data-schedule={s.id} onClick={() => surface.openSchedule(s, phone)}>
       <span className={cn('text-muted-foreground flex h-lh flex-none items-center', broken(s) && 'text-status-error')}>{I.clock}</span>
       <span className="min-w-0 flex-1">
         <span className="block truncate">{whenInWords(s.when, usePull(s))}</span>
         <span className="text-muted-foreground block truncate text-xs">{s.input}</span>
         <span className="text-muted-foreground block truncate text-xs">{last ? `${next} · last: ${last}` : s.status === 'active' ? `${next} · has not run yet` : next}</span>
       </span>
-    </button>
+    </Pressable>
   )
 }
 
 // Label and value on one line, the value's text on one edge down the panel, edited or not.
 const FIELD = 'flex w-full items-baseline gap-3 rounded-md px-2 py-2 text-left text-sm phone:min-h-11 phone:py-2.5'
-const PRESSED = 'hover:bg-row-hover has-[[data-edit]:focus-visible]:bg-row-hover'
+const PRESSED = 'hover:bg-row-hover'
 // Its frame stands around that text, so nothing moves when it opens.
-const INPUT = 'bg-background focus-visible:focus-ring -mx-2 -my-1.5 w-[calc(100%+1rem)] min-w-0 rounded-md border px-[calc(0.5rem-1px)] py-[calc(0.375rem-1px)] text-sm outline-none'
+const INPUT = 'bg-background dark:bg-background -mx-2 -my-1.5 block h-auto w-[calc(100%+1rem)] rounded-md px-[calc(0.5rem-1px)] py-[calc(0.375rem-1px)] text-sm'
 
 const Label = ({ children }: { children: ReactNode }) => <span className="text-muted-foreground w-13 flex-none text-xs">{children}</span>
 const Under = ({ children, bad }: { children: ReactNode; bad?: boolean }) => (
@@ -50,16 +53,15 @@ function Examples({ of, note, pick }: { of: string[]; note?: string; pick: (text
     <div className="mt-2.5 text-xs">
       <p className="text-muted-foreground mb-0.5">You can write</p>
       {of.map((x) => (
-        <button
+        <Pressable
           key={x}
-          type="button"
           tabIndex={-1}
           className="hover:bg-hover -mx-2 block w-[calc(100%+1rem)] rounded-md px-2 py-1 text-left phone:py-2.5"
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => pick(x)}
         >
           {x}
-        </button>
+        </Pressable>
       ))}
       {note && <p className="text-muted-foreground mt-1 leading-relaxed text-pretty">{note}</p>}
     </div>
@@ -96,16 +98,16 @@ function TextField(props: { label: string; value: string; long?: boolean; max?: 
         <Label>{props.label}</Label>
         <span className="min-w-0 flex-1">
           {/* All of the row opens it. */}
-          <button type="button" data-edit="" aria-label={`${props.label}: ${props.value}`} className={cn('block w-full text-left outline-none after:absolute after:inset-0', props.long && 'leading-relaxed')} onClick={open}>
+          <Pressable data-edit="" aria-label={`${props.label}: ${props.value}`} className={cn('block w-full rounded-sm text-left after:absolute after:inset-0', props.long && 'leading-relaxed')} onClick={open}>
             <span className={cn(props.long && 'line-clamp-6 break-words whitespace-pre-wrap')}>{props.value}</span>
-          </button>
+          </Pressable>
           {props.under}
         </span>
         {props.help && (
           <Tip label="What you can write">
-            <button type="button" aria-label={`${props.label}: what you can write`} className="text-faint hover:text-foreground focus-visible:focus-ring relative flex h-lh flex-none items-center self-start rounded-sm outline-none after:absolute after:-inset-2 phone:after:-inset-3.5 [&_svg]:size-3.5" onClick={open}>
+            <Pressable aria-label={`${props.label}: what you can write`} className="text-faint hover:text-foreground relative flex h-lh flex-none items-center self-start rounded-sm after:absolute after:-inset-2 phone:after:-inset-3.5 [&_svg]:size-3.5" onClick={open}>
               {I.help}
-            </button>
+            </Pressable>
           </Tip>
         )}
       </div>
@@ -114,7 +116,7 @@ function TextField(props: { label: string; value: string; long?: boolean; max?: 
   const done = () => same || props.save(text.trim())
   const read = props.help && !same && text.trim() ? props.help.read(text) : null
   const field = {
-    className: cn(INPUT, props.long && 'field-sizing-content min-h-20 resize-none leading-relaxed'),
+    className: cn(INPUT, props.long && 'min-h-20 resize-none leading-relaxed'),
     'aria-label': props.label,
     // Pressed to be edited: the keyboard goes where the person looked, and words that are read are written anew.
     autoFocus: true,
@@ -141,7 +143,7 @@ function TextField(props: { label: string; value: string; long?: boolean; max?: 
     <div className={FIELD}>
       <Label>{props.label}</Label>
       <div className="min-w-0 flex-1">
-        {props.long ? <textarea {...field} /> : <input type="text" {...field} />}
+        {props.long ? <Textarea {...field} /> : <Input type="text" {...field} />}
         {props.help && (
           <>
             <div role="status" className="mt-3">
@@ -302,7 +304,7 @@ export function SchedulePanel({ s }: { s: ScheduleRow }) {
 }
 
 const RUN =
-  'hover:bg-row-hover focus-visible:bg-row-hover flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-sm outline-none phone:min-h-11'
+  'hover:bg-row-hover flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-sm phone:min-h-11'
 
 function Runs({ s }: { s: ScheduleRow }) {
   const surface = useSurface()
@@ -347,14 +349,14 @@ function Runs({ s }: { s: ScheduleRow }) {
       <h3 className="text-muted-foreground px-2 pt-4 pb-1 text-xs font-medium phone:text-meta">Runs</h3>
       {runs && foldQuiet(runs).map((r) => (Array.isArray(r) ? <Quiet key={r[0].id} runs={r} /> : <Run key={r.id} run={r} />))}
       {failed ? (
-        <button type="button" className={cn(RUN, 'text-muted-foreground text-xs')} onClick={() => (failed === 'more' ? void more() : setTries(tries + 1))}>
+        <Pressable className={cn(RUN, 'text-muted-foreground text-xs')} onClick={() => (failed === 'more' ? void more() : setTries(tries + 1))}>
           Could not read its runs. Try again
-        </button>
+        </Pressable>
       ) : (
         cursor && (
-          <button type="button" className={cn(RUN, 'text-muted-foreground text-xs')} onClick={() => void more()}>
+          <Pressable className={cn(RUN, 'text-muted-foreground text-xs')} onClick={() => void more()}>
             Show earlier
-          </button>
+          </Pressable>
         )
       )}
     </>
@@ -366,11 +368,11 @@ function Quiet({ runs }: { runs: ScheduleRun[] }) {
   if (runs.length === 1) return <Run run={runs[0]} />
   return (
     <>
-      <button type="button" className={cn(RUN, 'text-muted-foreground text-xs')} aria-expanded={open} onClick={() => setOpen(!open)}>
+      <Pressable className={cn(RUN, 'text-muted-foreground text-xs')} aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className={cn('grid w-3.5 flex-none place-items-center transition-transform [&_svg]:size-3', open && 'rotate-90')}>{I.chevR}</span>
         <span className="min-w-0 flex-1">{runs.length} quiet</span>
         <span className="text-faint tabular-nums">{daysInRange(runAt(runs[runs.length - 1]), runAt(runs[0]))}</span>
-      </button>
+      </Pressable>
       {open && runs.map((r) => <Run key={r.id} run={r} />)}
     </>
   )
@@ -392,9 +394,9 @@ function Run({ run }: { run: ScheduleRun }) {
     </>
   )
   return opens ? (
-    <button type="button" className={RUN} data-run={run.id} onClick={() => surface.openThread(opens)}>
+    <Pressable className={RUN} data-run={run.id} onClick={() => surface.openThread(opens)}>
       {line}
-    </button>
+    </Pressable>
   ) : (
     <div className={cn(RUN, 'hover:bg-transparent')} data-run={run.id}>
       {line}

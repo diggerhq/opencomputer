@@ -1,5 +1,6 @@
 import { useContext, useEffect, useRef, useState, type MouseEventHandler, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
@@ -170,7 +171,7 @@ export function MessageImage({ a, sending, alt }: { a: ItemAttachment; sending: 
     )
   return (
     <>
-      <button
+      <Pressable
         type="button"
         className={cn(IMAGE_BOX, 'outline-none focus-visible:focus-ring')}
         title={a.name}
@@ -179,7 +180,7 @@ export function MessageImage({ a, sending, alt }: { a: ItemAttachment; sending: 
       >
         <img src={url} alt={alt ?? a.name} loading="lazy" decoding="async" className="size-full object-cover" />
         {sending && a.upload !== 'ready' && <Progress a={a} />}
-      </button>
+      </Pressable>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="flex max-h-[90vh] max-w-[90vw] items-center justify-center bg-transparent p-0 shadow-none sm:max-w-[90vw]" showCloseButton={false}>
           <DialogTitle className="sr-only">{a.name}</DialogTitle>
@@ -232,7 +233,7 @@ export function MessageFile({ a, sending }: { a: ItemAttachment; sending: boolea
   }
   const failed = sending && a.upload === 'failed'
   return (
-    <button
+    <Pressable
       type="button"
       className={cn(CHIP, 'hover:bg-background relative overflow-hidden outline-none focus-visible:focus-ring', failed && 'border-destructive/50 text-destructive')}
       title={failed ? `${a.name}: ${a.error ?? 'the upload failed'}` : sending ? a.name : `Download ${a.name}`}
@@ -246,7 +247,7 @@ export function MessageFile({ a, sending }: { a: ItemAttachment; sending: boolea
       </span>
       {!sending && <span className="text-muted-foreground flex-none">{I.download}</span>}
       {sending && a.upload !== 'ready' && !failed && <Progress a={a} />}
-    </button>
+    </Pressable>
   )
 }
 

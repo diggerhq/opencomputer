@@ -52,5 +52,32 @@ export default tseslint.config(
       'jsx-a11y/no-noninteractive-element-interactions': 'off',
     },
   },
+  {
+    // One place for how a control looks (work 200): the parts in src/components/ui.
+    // What was there before the rule is counted in eslint-suppressions.json, which only shrinks.
+    files: ['src/**/*.tsx'],
+    ignores: ['src/components/ui/**', 'src/**/*.test.tsx'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "JSXOpeningElement[name.name='button']",
+          message:
+            "Use <Button> for an act with a button's look, or <Pressable> for a row, a chip or words that are pressed (src/components/ui).",
+        },
+        {
+          selector: 'JSXOpeningElement[name.name=/^(input|textarea|select)$/]',
+          message:
+            'Use the field from src/components/ui (Input, Textarea, Checkbox, Switch) so it looks and focuses as the others do.',
+        },
+        {
+          selector:
+            "JSXOpeningElement[name.name='Button'] > JSXAttribute[name.name='className'] Literal[value=/(^|\\s)([a-z-]+:)*(bg-|text-(?!left|center|right|start|end)|rounded|h-|min-h-|px-|py-|font-|shadow|border|size-)/]",
+          message:
+            'A Button gets its look from variant and size, not from classes where it is used: pick one, or add what is missing to src/components/ui/button.tsx. Classes here are for where it sits (margin, width, position, hidden).',
+        },
+      ],
+    },
+  },
   prettier,
 )

@@ -10,6 +10,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ChevronsUpDown, Check, Menu, ChevronRight } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import {
   Sheet,
   SheetContent,
@@ -227,7 +228,7 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
         {nav.map((group, gi) => (
           <div key={group.label ?? gi} className="space-y-0.5">
             {group.label && group.collapsible ? (
-              <button
+              <Pressable
                 type="button"
                 onClick={() => {
                   setOpenGroups((current) => {
@@ -248,7 +249,7 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
                   )}
                 />
                 {group.label}
-              </button>
+              </Pressable>
             ) : group.label ? (
               <div className="text-muted-foreground/55 px-3 pb-1 text-[10px] font-medium tracking-wider uppercase">
                 {group.label}

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { ScheduleRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { cn } from '@/lib/utils'
 import { useLast, usePull, useS, useScheduled, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
@@ -86,7 +87,7 @@ function Mine({ s }: { s: ScheduleRow }) {
   const paused = s.status === 'paused'
   return (
     <div className={ROW} data-schedule={s.id}>
-      <button type="button" className={OPEN} onClick={() => surface.openSchedule(s, phone)}>
+      <Pressable className={OPEN} onClick={() => surface.openSchedule(s, phone)}>
         <Line
           does={s.input}
           where={`${title} · ${whenInWords(s.when, usePull(s))}`}
@@ -97,7 +98,7 @@ function Mine({ s }: { s: ScheduleRow }) {
           dim={paused && !broken(s)}
           unread={unread}
         />
-      </button>
+      </Pressable>
       <span className="flex w-24 flex-none justify-end phone:w-auto">
         <Button size="choice" variant={paused ? 'outline' : 'ghost'} onClick={() => press(() => surface.changeSchedule(s, { status: paused ? 'active' : 'paused' }))}>
           {paused ? 'Resume' : 'Pause'}

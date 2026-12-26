@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import type { Answer, Ask } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { useSurface } from '../hooks'
@@ -198,7 +199,7 @@ function ApprovalLine({ ask }: { ask: Ask }) {
         <span className="text-faint shrink-0">
           {held ? 'Answered' : open ? (phone ? 'Waiting on you' : 'Waiting on your OK, above the box') : answered(ask)}
         </span>
-        <button
+        <Pressable
           type="button"
           aria-expanded={shown}
           aria-controls={id}
@@ -206,7 +207,7 @@ function ApprovalLine({ ask }: { ask: Ask }) {
           onClick={() => setShown(!shown)}
         >
           {shown ? 'Hide' : 'Details'}
-        </button>
+        </Pressable>
       </div>
       {shown && (
         <div id={id} className={cn(BLOCK, 'mt-2')}>

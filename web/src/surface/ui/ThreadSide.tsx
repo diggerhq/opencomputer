@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronLeft } from 'lucide-react'
 import type { derive } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useHighlights, useS, useSurface, useUnder } from '../hooks'
@@ -80,7 +81,6 @@ export function ThreadSide({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="text-muted-foreground"
               aria-label="Show side column"
               onClick={() => surface.toggleSide()}
             >
@@ -90,7 +90,7 @@ export function ThreadSide({
         </div>
       )}
       {phone && (
-        <button type="button" aria-label="Close" data-scrim-of="side" inert={!sheet} className={cn(scrimMoves(sheet), 'z-10')} onClick={() => surface.closePane()} />
+        <Pressable type="button" aria-label="Close" data-scrim-of="side" inert={!sheet} className={cn(scrimMoves(sheet), 'z-10')} onClick={() => surface.closePane()} />
       )}
       <Pane
         ref={pane}
@@ -142,7 +142,7 @@ export function ThreadSide({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="text-muted-foreground phone:hidden"
+              className="phone:hidden"
               aria-label="Hide side column"
               onClick={() => surface.toggleSide()}
             >
@@ -207,7 +207,7 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
             />
           ))}
           {under.done.length > 0 && (
-            <button
+            <Pressable
               type="button"
               className={cn(ROW, 'text-muted-foreground text-xs')}
               aria-expanded={doneOpen}
@@ -215,7 +215,7 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
             >
               <span className={cn('transition-transform [&_svg]:size-3', doneOpen && 'rotate-90')}>{I.chevR}</span>
               {under.done.length} done
-            </button>
+            </Pressable>
           )}
           {doneOpen && under.done.map((t) => <Child key={t.id} t={t} />)}
         </Section>
@@ -230,16 +230,16 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
       {(side.made.length > 0 || side.doc) && (
         <Section title="Made">
           {side.doc && (
-            <button type="button" className={ROW} onClick={() => surface.openDoc()}>
+            <Pressable type="button" className={ROW} onClick={() => surface.openDoc()}>
               <span className="text-muted-foreground flex-none">{I.doc}</span>
               <span className="min-w-0 flex-1 truncate">Doc</span>
-            </button>
+            </Pressable>
           )}
           {kept.map((m) => (
             <Made key={m.result.id} m={m} page={thread.id} />
           ))}
           {folded.length > 0 && (
-            <button
+            <Pressable
               type="button"
               className={cn(ROW, 'text-muted-foreground text-xs')}
               aria-expanded={filesOpen}
@@ -247,11 +247,11 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
             >
               <span className={cn('transition-transform [&_svg]:size-3', filesOpen && 'rotate-90')}>{I.chevR}</span>
               {folded.length} files
-            </button>
+            </Pressable>
           )}
           {filesOpen && folded.map((m) => <Made key={m.result.id} m={m} page={thread.id} />)}
           {hidden.length > 0 && (
-            <button
+            <Pressable
               type="button"
               className={cn(ROW, 'text-muted-foreground text-xs')}
               aria-expanded={allOpen}
@@ -259,7 +259,7 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
             >
               <span className={cn('transition-transform [&_svg]:size-3', allOpen && 'rotate-90')}>{I.chevR}</span>
               Show all ({hidden.length} more)
-            </button>
+            </Pressable>
           )}
           {allOpen && hidden.map((m) => <Made key={m.result.id} m={m} page={thread.id} />)}
         </Section>
@@ -278,7 +278,7 @@ function Highlights({ sid }: { sid: string }) {
     <Section title="Highlights">
       {rows.map((h) => (
         <span key={h.id} className="group/hl relative flex min-w-0 items-center">
-          <button
+          <Pressable
             type="button"
             data-side-highlight
             className={cn(ROW, 'flex-1 group-hover/hl:pr-8')}
@@ -286,8 +286,8 @@ function Highlights({ sid }: { sid: string }) {
           >
             <span className="grid size-3.5 flex-none place-items-center [&>span]:size-2">{I.swatch}</span>
             <span className="min-w-0 flex-1 truncate">{h.passage}</span>
-          </button>
-          <button
+          </Pressable>
+          <Pressable
             type="button"
             aria-label="Remove highlight"
             title="Remove highlight"
@@ -295,7 +295,7 @@ function Highlights({ sid }: { sid: string }) {
             onClick={() => surface.highlight(sid, h.atSeq, h.passage, false)}
           >
             {I.x}
-          </button>
+          </Pressable>
         </span>
       ))}
     </Section>
@@ -318,7 +318,7 @@ function Child({ t, end }: { t: ThreadView; end?: ReactNode }) {
   const surface = useSurface()
   return (
     <span className="flex min-w-0 items-center gap-1">
-      <button type="button" className={cn(ROW, 'flex-1')} onClick={() => surface.openThread(t.id)} data-mark={t.mark ?? ''}>
+      <Pressable type="button" className={cn(ROW, 'flex-1')} onClick={() => surface.openThread(t.id)} data-mark={t.mark ?? ''}>
         <TitleMk mark={t.mark} small className={cn(MARK, !(t.under || t.line) && 'self-center')} />
         <span className="min-w-0 flex-1">
           <span className={cn('block truncate', t.unread && 'font-semibold', t.done && 'text-muted-foreground')}>{t.title}</span>
@@ -326,7 +326,7 @@ function Child({ t, end }: { t: ThreadView; end?: ReactNode }) {
             <span className="text-muted-foreground block truncate text-xs">{t.under || t.line}</span>
           )}
         </span>
-      </button>
+      </Pressable>
       {end}
     </span>
   )
@@ -339,7 +339,7 @@ function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
   const text =
     r.what ?? (ask ? askLine(ask) : r.kind === 'failure' ? (s && failureLine(s)) || 'It stopped with an error' : 'Needs you')
   return (
-    <button
+    <Pressable
       type="button"
       className={ROW}
       onClick={() => surface.openThread(r.threadId, { at: r.atSeq, call: r.atCall })}
@@ -355,7 +355,7 @@ function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
           <span className="text-muted-foreground block truncate text-xs">{s?.title || 'New thread'}</span>
         )}
       </span>
-    </button>
+    </Pressable>
   )
 }
 
@@ -370,13 +370,13 @@ function Made({ m: { result: r, from, visible }, page }: { m: SideOf['made'][num
   const over = !visible || (r.type === 'pr' && (r.state === 'merged' || r.state === 'closed'))
   return (
     <span className="group/row flex min-w-0 items-center gap-1">
-      <button type="button" className={cn(ROW, 'flex-1')} onClick={() => surface.openResult(r)}>
+      <Pressable type="button" className={cn(ROW, 'flex-1')} onClick={() => surface.openResult(r)}>
         <ResultIcon result={r} />
         <span className="min-w-0 flex-1">
           <span className={cn('block truncate', over && 'text-muted-foreground')}>{resultTitle(r)}</span>
           {detail && <span className="text-muted-foreground block truncate text-xs">{detail}</span>}
         </span>
-      </button>
+      </Pressable>
       <Tip label={label}>
         <Button
           variant="ghost"

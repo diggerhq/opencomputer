@@ -21,6 +21,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyCommand, CopyRow } from '@/components/copy-row'
 import { ServiceLogo } from '@/components/service-logo'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import {
   Dialog,
   DialogContent,
@@ -435,7 +436,7 @@ function PhoneHandoff({ onSkip }: { onSkip: () => void }) {
           on your computer to finish.
         </p>
       ) : null}
-      <button
+      <Pressable
         type="button"
         onClick={() => {
           trackDesktopLink('skipped')
@@ -444,7 +445,7 @@ function PhoneHandoff({ onSkip }: { onSkip: () => void }) {
         className="text-muted-foreground decoration-muted-foreground/40 hover:text-foreground block text-sm underline underline-offset-4"
       >
         I&apos;m on a computer
-      </button>
+      </Pressable>
     </div>
   )
 }
@@ -484,7 +485,7 @@ function AgentOption({
   mark: ReactNode
 }) {
   return (
-    <button
+    <Pressable
       type="button"
       role="radio"
       aria-checked={checked}
@@ -513,7 +514,7 @@ function AgentOption({
         )}
         aria-hidden
       />
-    </button>
+    </Pressable>
   )
 }
 

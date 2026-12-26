@@ -1,3 +1,4 @@
+import { Pressable } from '@/components/ui/pressable'
 import {
   useCallback,
   useEffect,
@@ -209,14 +210,14 @@ export default function Inspect({ host, base }: { host: Host; base: string }) {
       {/* On a phone the list is a strip above the thread. */}
       <aside className="bg-terminal flex w-[460px] flex-none flex-col border-r max-[900px]:w-[340px] phone:max-h-[30dvh] phone:w-full phone:border-r-0 phone:border-b">
         <div className="flex h-10 flex-none items-center gap-3 border-b px-3">
-          <button
+          <Pressable
             type="button"
             className="text-muted-foreground hover:text-strong"
             title="Back to where you were (esc)"
             onClick={() => leaveInspect(base)}
           >
             ← back
-          </button>
+          </Pressable>
           <b className="text-strong font-medium">Inspect</b>
           <span className="text-faint truncate">
             {list.sessions
@@ -226,14 +227,14 @@ export default function Inspect({ host, base }: { host: Host; base: string }) {
                 : 'listing…'}
           </span>
           <span className="flex-1" />
-          <button
+          <Pressable
             type="button"
             className="text-faint hover:text-strong"
             title="List again: the order is fixed when the list loads"
             onClick={list.reload}
           >
             ↻
-          </button>
+          </Pressable>
         </div>
         <div className="flex flex-none gap-2 border-b px-3 py-2">
           <input
@@ -451,7 +452,7 @@ function Thread({
         <span className="min-w-0 truncate">
           {path.map((p) => (
             <span key={p.id}>
-              <button
+              <Pressable
                 type="button"
                 className="text-muted-foreground hover:text-strong underline-offset-2 hover:underline"
                 onClick={() =>
@@ -459,7 +460,7 @@ function Thread({
                 }
               >
                 {p.title}
-              </button>
+              </Pressable>
               <span className="text-faint"> › </span>
             </span>
           ))}
@@ -470,7 +471,7 @@ function Thread({
         <span className="flex-1" />
         <span className="flex flex-none gap-1" role="tablist">
           {TABS.map((t) => (
-            <button
+            <Pressable
               key={t}
               type="button"
               role="tab"
@@ -484,7 +485,7 @@ function Thread({
               onClick={() => tab(t)}
             >
               {t}
-            </button>
+            </Pressable>
           ))}
         </span>
       </div>
@@ -698,13 +699,13 @@ function Transcript({
   const head = (
     <div className="px-3 pb-1">
       {log.earlier ? (
-        <button
+        <Pressable
           type="button"
           className="text-faint hover:text-strong"
           onClick={older}
         >
           {log.loading ? 'reading earlier events…' : '↑ earlier events'}
-        </button>
+        </Pressable>
       ) : (
         log.events.length > 0 && (
           <span className="text-faint">※ the start of the log</span>
@@ -877,7 +878,7 @@ function Body({
       <pre className={cls}>
         {open ? <Redacted text={body} /> : <Redacted text={fold.head} />}
       </pre>
-      <button
+      <Pressable
         type="button"
         className="text-faint hover:text-strong pl-[2ch] not-italic"
         onClick={toggle}
@@ -885,7 +886,7 @@ function Body({
         {open
           ? `▴ fold back to the first ${FOLD_LINES} lines`
           : `▾ all of it: ${fmt(fold.lines)} ${fold.lines === 1 ? 'line' : 'lines'}, ${kb(body.length)}`}
-      </button>
+      </Pressable>
     </>
   )
 }
@@ -916,14 +917,14 @@ function TermLine({
         on && 'bg-panel-2 shadow-[inset_2px_0_0_var(--live)]',
       )}
     >
-      <button
+      <Pressable
         type="button"
         className="text-faint hover:text-strong w-[6ch] flex-none self-start text-right not-italic"
         title={`seq ${l.seq} · ${l.at}`}
         onClick={pick}
       >
         {l.seq}
-      </button>
+      </Pressable>
       <div className="min-w-0 flex-1">
         <div className="[overflow-wrap:anywhere] whitespace-pre-wrap">
           <Redacted text={l.text} />
@@ -942,15 +943,15 @@ function TermLine({
       </div>
       <span className="bg-background absolute top-0 right-3 hidden gap-3 px-1 not-italic group-hover:flex">
         {pickCall && (
-          <button
+          <Pressable
             type="button"
             className="text-faint hover:text-strong"
             onClick={pickCall}
           >
             this call
-          </button>
+          </Pressable>
         )}
-        <button
+        <Pressable
           type="button"
           className="text-faint hover:text-strong"
           onClick={() =>
@@ -958,7 +959,7 @@ function TermLine({
           }
         >
           copy link
-        </button>
+        </Pressable>
       </span>
     </div>
   )
@@ -1029,13 +1030,13 @@ function Prompt({
           }}
         />
         {running && (
-          <button
+          <Pressable
             type="button"
             className="text-status-error hover:bg-hover flex-none rounded-sm border px-2"
             onClick={interrupt}
           >
             interrupt
-          </button>
+          </Pressable>
         )}
       </div>
     </div>
@@ -1241,13 +1242,13 @@ function Link({
   children: ReactNode
 }) {
   return (
-    <button
+    <Pressable
       type="button"
       className="text-live underline-offset-2 hover:underline"
       onClick={onClick}
     >
       {children}
-    </button>
+    </Pressable>
   )
 }
 

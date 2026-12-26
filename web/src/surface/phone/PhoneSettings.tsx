@@ -34,7 +34,7 @@ export function PhoneSettings({ models, model, effort, onModel, onEffort }: {
             variant="ghost"
             data-settings
             aria-label={`Model ${model.name}, effort ${effort}`}
-            className="text-muted-foreground data-[state=open]:bg-hover relative h-8 min-w-0 shrink gap-1.5 rounded-full px-2.5 text-xs font-normal after:absolute after:-inset-y-1.5 after:inset-x-0"
+            className="data-[state=open]:bg-hover relative h-8 min-w-0 shrink gap-1.5 rounded-full px-2.5 text-xs font-normal after:absolute after:-inset-y-1.5 after:inset-x-0"
             onMouseDown={keepFocus}
           >
             <span className="truncate">{model.name}</span>

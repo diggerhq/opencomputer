@@ -26,6 +26,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyCommand } from '@/components/copy-row'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import {
   Dialog,
   DialogContent,
@@ -505,7 +506,7 @@ function AddFallbackDialog({
                     ],
                   ] as const
                 ).map(([value, Icon, name, note]) => (
-                  <button
+                  <Pressable
                     key={value}
                     type="button"
                     role="radio"
@@ -522,7 +523,7 @@ function AddFallbackDialog({
                     <span className="text-muted-foreground text-xs">
                       {note}
                     </span>
-                  </button>
+                  </Pressable>
                 ))}
               </div>
             ) : null}
@@ -546,13 +547,13 @@ function AddFallbackDialog({
                   {provider === 'anthropic' ? (
                     <>
                       {' '}
-                      <button
+                      <Pressable
                         type="button"
                         className="text-foreground underline"
                         onClick={() => setPaste(true)}
                       >
                         Or paste a setup token
-                      </button>
+                      </Pressable>
                     </>
                   ) : null}
                 </p>
@@ -583,13 +584,13 @@ function AddFallbackDialog({
                   {connect ? (
                     <>
                       {' '}
-                      <button
+                      <Pressable
                         type="button"
                         className="text-foreground underline"
                         onClick={() => setPaste(false)}
                       >
                         Use the command instead
-                      </button>
+                      </Pressable>
                     </>
                   ) : null}
                 </p>

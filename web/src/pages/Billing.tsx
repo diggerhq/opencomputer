@@ -24,6 +24,7 @@ import {
 import { PageHeader } from '@/components/page-header'
 import { Panel } from '@/components/panel'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, Input, Label, Select } from '@/components/form'
@@ -79,7 +80,7 @@ export default function Billing() {
 
       <div className="mb-6 flex gap-1 border-b">
         {(['usage', 'invoices'] as Tab[]).map((t) => (
-          <button
+          <Pressable
             key={t}
             onClick={() => setTab(t)}
             className={cn(
@@ -90,7 +91,7 @@ export default function Billing() {
             )}
           >
             {t}
-          </button>
+          </Pressable>
         ))}
       </div>
 

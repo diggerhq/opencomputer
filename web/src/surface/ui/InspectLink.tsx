@@ -20,13 +20,13 @@ export function InspectLink(at: InspectAt) {
   const go = () => host.inspect?.(at.sid, { call: at.call ?? null, seq: at.seq ?? null })
   if (at.label)
     return (
-      <Button variant="ghost" size="xs" className="text-muted-foreground -ml-2.5 self-start" onClick={go}>
+      <Button variant="ghost" size="xs" className="-ml-2.5 self-start" onClick={go}>
         {I.inspect}Open in Inspect
       </Button>
     )
   return (
     <Tip label="Open in Inspect">
-      <Button variant="ghost" size="icon-sm" className="text-muted-foreground phone:hidden" aria-label="Open in Inspect" onClick={go}>
+      <Button variant="ghost" size="icon-sm" className="phone:hidden" aria-label="Open in Inspect" onClick={go}>
         {I.inspect}
       </Button>
     </Tip>

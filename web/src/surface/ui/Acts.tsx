@@ -1,3 +1,4 @@
+import { Pressable } from '@/components/ui/pressable'
 import type { ReactElement, ReactNode } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
@@ -42,15 +43,15 @@ export function MessageActs({ sid, target }: { sid: string; target: () => Target
     <>
       {surface.canLink && (
         <Hint label="Copy link to message">
-          <button type="button" data-act="copy" aria-label="Copy link to this message" className={INK} onClick={run(point.copy)}>
+          <Pressable type="button" data-act="copy" aria-label="Copy link to this message" className={INK} onClick={run(point.copy)}>
             {I.link}
-          </button>
+          </Pressable>
         </Hint>
       )}
       <Hint label="Look at this">
-        <button type="button" data-act="look" aria-label="Look at this message" className={INK} onClick={run(point.look)}>
+        <Pressable type="button" data-act="look" aria-label="Look at this message" className={INK} onClick={run(point.look)}>
           {I.look}
-        </button>
+        </Pressable>
       </Hint>
     </>
   )
@@ -81,7 +82,7 @@ export function PassageActs({
   return (
     <>
       <Hint label={name} k={keys ? 'H' : undefined} side={side}>
-        <button type="button" data-act={lit ? 'unmark' : 'mark'} aria-label={name} aria-pressed={lit} className={cn(icon, 'group/dot')} onClick={onMark}>
+        <Pressable type="button" data-act={lit ? 'unmark' : 'mark'} aria-label={name} aria-pressed={lit} className={cn(icon, 'group/dot')} onClick={onMark}>
           <span className={cn('relative grid place-items-center rounded-full p-[2px]', lit && 'ring-foreground/45 ring-1 group-hover/dot:ring-transparent')}>
             {I.swatch}
             {lit && (
@@ -90,17 +91,17 @@ export function PassageActs({
               </svg>
             )}
           </span>
-        </button>
+        </Pressable>
       </Hint>
       {surface.canLink && (
         <Hint label="Copy link" k={keys ? 'C' : undefined} side={side}>
-          <button type="button" data-act="copy" aria-label="Copy link to this passage" className={icon} onClick={onCopy}>
+          <Pressable type="button" data-act="copy" aria-label="Copy link to this passage" className={icon} onClick={onCopy}>
             {I.link}
-          </button>
+          </Pressable>
         </Hint>
       )}
       <span className="bg-foreground/10 w-px flex-none" />
-      <button
+      <Pressable
         type="button"
         data-act="look"
         className={cn(PART, 'text-foreground flex items-center gap-1.5 px-3 text-[13px] font-medium whitespace-nowrap')}
@@ -108,7 +109,7 @@ export function PassageActs({
       >
         Look at this
         {keys && <span className="text-muted-foreground/70 translate-y-[0.5px] text-[11px] leading-none font-normal [@media(pointer:coarse)]:hidden">L</span>}
-      </button>
+      </Pressable>
     </>
   )
 }
