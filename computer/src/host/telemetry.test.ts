@@ -81,6 +81,8 @@ describe('host telemetry', () => {
     c.close();
     expect(c.posts.at(-1)?.auth).toBe('Bearer cred-welcome');
     expect(c.posts.flatMap((p) => p.body.events).map((e) => e.event_name)).toContain('fork.done');
+    // Kept for the host's log shipper (deploy/vm/logship.sh), which has no welcome of its own.
+    expect(readFileSync(path.join(dataDir, 'state', 'telemetry', 'url'), 'utf8').trim()).toBe(c.url);
   });
 
   it('with no collector URL, validates and discards: no spool on disk', async () => {
