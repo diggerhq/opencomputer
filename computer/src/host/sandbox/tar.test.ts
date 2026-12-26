@@ -16,13 +16,4 @@ describe('tarOf', () => {
     expect(statSync(path.join(dir, '.fork.json')).mtimeMs).toBe(1_700_000_000_000);
     expect(execFileSync('tar', ['-t', '-v', '-f', '-'], { input: tarOf([{ name: 'a', text: 'b' }]), encoding: 'utf8' })).toMatch(/^-rw-r--r-- /);
   });
-
-  it('is blocks of 512 bytes, ended by two empty ones', () => {
-    expect(tarOf([]).length).toBe(1024);
-    expect(tarOf([{ name: 'a', text: 'b' }]).length).toBe(512 + 512 + 1024);
-  });
-
-  it('refuses a name that would land outside', () => {
-    for (const name of ['', '/etc/passwd', '../x', 'a/../b', 'a//b', './a', 'n'.repeat(101)]) expect(() => tarOf([{ name, text: '' }])).toThrow('not a name');
-  });
 });

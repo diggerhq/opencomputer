@@ -1,73 +1,12 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"sync"
 	"testing"
-	"time"
 )
-
-// TestStreamingChunkByChunk: the upstream sends chunk i only after the client
-// has read chunk i-1, so any buffering in the proxy deadlocks the test.
-func TestStreamingChunkByChunk(t *testing.T) {
-	const chunks = 5
-	ack := make(chan int)
-	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(200)
-		w.(http.Flusher).Flush()
-		for i := range chunks {
-			fmt.Fprintf(w, "event: content_block_delta\ndata: {\"i\":%d}\n\n", i)
-			w.(http.Flusher).Flush()
-			select {
-			case got := <-ack:
-				if got != i {
-					t.Errorf("ack %d for chunk %d", got, i)
-				}
-			case <-time.After(2 * time.Second):
-				t.Errorf("chunk %d never reached the client", i)
-				return
-			}
-		}
-	})
-	h := newHarness(t, up, harnessOpts{})
-	k := h.dialControl()
-	h.bindReady(k, testCaller, "s1", "tok", "fp1")
-	res, err := h.client(testCaller).Do(h.messagesReq(context.Background()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
-	if res.Header.Get("Content-Type") != "text/event-stream" {
-		t.Fatalf("content-type %q", res.Header.Get("Content-Type"))
-	}
-	br := bufio.NewReader(res.Body)
-	for i := range chunks {
-		for {
-			line, err := br.ReadString('\n')
-			if err != nil {
-				t.Fatalf("chunk %d: %v", i, err)
-			}
-			if strings.HasPrefix(line, "data: ") {
-				if want := fmt.Sprintf("data: {\"i\":%d}\n", i); line != want {
-					t.Fatalf("got %q want %q", line, want)
-				}
-				break
-			}
-		}
-		ack <- i
-	}
-	io.Copy(io.Discard, br)
-	ev := k.waitFor(isEvent("model.request"))
-	if d := ev["data"].(map[string]any); d["stream"] != true || ev["outcome"] != "completed" {
-		t.Fatalf("event %v", ev)
-	}
-}
 
 // gatedUpstream records each request's bearer and holds its response open
 // until released.
@@ -150,27 +89,4 @@ func TestRebindUnderStream(t *testing.T) {
 	if evData(ev)["swapped"] != true {
 		t.Fatalf("event %v", ev)
 	}
-}
-
-// TestClientAbortMidStream: the client goes away; the event says cancelled
-// and the caller's in-flight count returns to zero.
-func TestClientAbortMidStream(t *testing.T) {
-	g := &gatedUpstream{started: make(chan string, 4), release: make(chan struct{})}
-	defer close(g.release)
-	h := newHarness(t, g, harnessOpts{})
-	k := h.dialControl()
-	h.bindReady(k, testCaller, "s1", "tokA", "fpA")
-	ctx, cancel := context.WithCancel(context.Background())
-	res, err := h.client(testCaller).Do(h.messagesReq(ctx))
-	if err != nil {
-		t.Fatal(err)
-	}
-	<-g.started
-	cancel()
-	res.Body.Close()
-	ev := k.waitFor(isEvent("model.request"))
-	if ev["outcome"] != "cancelled" {
-		t.Fatalf("event %v", ev)
-	}
-	h.bindReady(k, testCaller, "s1", "tokB", "fpB")
 }

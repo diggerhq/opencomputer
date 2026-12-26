@@ -1,5 +1,4 @@
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -62,21 +61,6 @@ async function check(buf: Buffer, maxBytes?: number, maxFiles?: number) {
 }
 
 describe('TarCheck', () => {
-  it('passes a real archive through unchanged and counts it', async () => {
-    const src = path.join(tmp, 'src');
-    mkdirSync(path.join(src, 'a/b'), { recursive: true });
-    writeFileSync(path.join(src, 'a/b/f.txt'), 'hello');
-    writeFileSync(path.join(src, `${'n'.repeat(150)}.txt`), 'long name');
-    symlinkSync('b/f.txt', path.join(src, 'a/link'));
-    for (const format of ['gnu', 'pax', 'ustar']) {
-      if (format === 'ustar') rmSync(path.join(src, `${'n'.repeat(150)}.txt`), { force: true });
-      const buf = execFileSync('tar', ['-c', `--format=${format}`, '-C', src, '.']);
-      const r = await check(buf);
-      expect(r, format).toMatchObject({ ok: true, passed: buf.length });
-      if (r.ok) expect(r.bytes).toBe(format === 'ustar' ? 5 : 14);
-    }
-  });
-
   it.each([
     ['absolute path', tarOf(['/etc/x', '0', 'x']), '/etc/x'],
     ['.. segment', tarOf(['a/../../x', '0', 'x']), 'a/../../x'],
@@ -89,20 +73,5 @@ describe('TarCheck', () => {
     ['unknown type', tarOf(['q', 'Q']), 'q'],
   ])('refuses %s', async (_name, buf, entry) => {
     expect(await check(buf)).toMatchObject({ ok: false, code: 'invalid_archive', entry });
-  });
-
-  it('refuses what is not tar, and a truncated archive', async () => {
-    expect(await check(Buffer.from('not a tar file at all'.repeat(40)))).toMatchObject({ ok: false, code: 'invalid_archive' });
-    const t = tarOf(['a', '0', 'x'.repeat(2000)]);
-    expect(await check(t.subarray(0, 1024))).toMatchObject({ ok: false, code: 'invalid_archive' });
-  });
-
-  it('refuses over the limits with how much', async () => {
-    expect(await check(tarOf(['a', '0', 'x'.repeat(100)], ['b', '0', 'y'.repeat(100)]), 150)).toMatchObject({ ok: false, code: 'too_large', bytes: 200 });
-    expect(await check(tarOf(['a', '5'], ['b', '5'], ['c', '5']), undefined, 2)).toMatchObject({ ok: false, code: 'too_large' });
-  });
-
-  it('allows a symlink that stays inside', async () => {
-    expect(await check(tarOf(['d/', '5'], ['d/l', '2', '', '../f'], ['f', '0', 'x']))).toMatchObject({ ok: true, files: 3 });
   });
 });

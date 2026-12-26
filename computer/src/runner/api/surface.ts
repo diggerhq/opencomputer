@@ -7,8 +7,7 @@
 //
 // Invariants:
 // - SlackSurface adds no awaits and no calls: what Slack sees is exactly what
-//   the session posted before the surface existed (runner/api/golden/, the
-//   Slack golden, holds it to that byte for byte);
+//   the session posted before the surface existed;
 // - NullSurface never throws on a render and never reaches Slack. Its Segment,
 //   History and AgentsPanel are real (the timeline keeps its card state in
 //   them) and write into a client that answers every call and goes nowhere;

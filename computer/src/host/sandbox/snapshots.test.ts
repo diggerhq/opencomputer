@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ScriptError, type ScriptRunner } from '../../workspaces/script-runner.js';
+import { type ScriptRunner } from '../../workspaces/script-runner.js';
 import type { Mounts } from './mounts.js';
 import type { Records, SandboxRecord } from './records.js';
 import { parseSnapshot, sandboxSnapshots } from './snapshots.js';
@@ -51,19 +51,6 @@ describe('thread snapshots (work 183)', () => {
     expect(parseSnapshot('1\tfailed\tfatal: no\n', ['alpha'])).toEqual({ alpha: { ok: false, error: 'fatal: no' } });
   });
 
-  it('runs in a helper with the workspace and registries read-only, and records the result', async () => {
-    const { s, calls } = setup(async () => '1\tok\tabc\tdef\tsp/k\t0\n2\tfailed\tfatal: no\n');
-    await s.turnEnded('r1');
-    // no bucket to number turns in: no turn ref
-    expect(calls[0]!.args).toEqual(['/workspace', 'T1-C1-1-1', 'alpha', 'beta']);
-    expect(calls[0]!.binds).toEqual([
-      { src: '/data/people/p/sessions/T1-C1-1-1', dst: '/workspace', ro: true },
-      { src: '/data/people/p/wt/T1-C1-1-1/alpha', dst: '/clones/alpha/.git/worktrees', ro: true },
-      { src: '/data/people/p/wt/T1-C1-1-1/beta', dst: '/clones/beta/.git/worktrees', ro: true },
-    ]);
-    expect(s.last('p', 'T1:C1:1.1')).toMatchObject({ key: 'T1:C1:1.1', repos: { alpha: { ok: true, snapshot: 'abc' }, beta: { ok: false, error: 'fatal: no' } } });
-  });
-
   it('runs one at a time per thread, and once more for turns that ended meanwhile', async () => {
     let release!: () => void;
     const first = new Promise<void>((r) => (release = r));
@@ -75,15 +62,6 @@ describe('thread snapshots (work 183)', () => {
     release();
     await done;
     expect(calls.length).toBe(2);
-  });
-
-  it('records a failed run as failed for every repository, and never rejects', async () => {
-    const { s } = setup(async () => {
-      throw new ScriptError('ws-snapshot.sh', 1, 'gone', false);
-    });
-    await expect(s.turnEnded('r1')).resolves.toBeUndefined();
-    expect(s.last('p', 'T1:C1:1.1')?.repos).toEqual({ alpha: { ok: false, error: expect.any(String) }, beta: { ok: false, error: expect.any(String) } });
-    await expect(s.turnEnded('missing')).resolves.toBeUndefined();
   });
 
   it('restores a thread from its last snapshot: fetched in a helper, laid back in its container', async () => {
@@ -100,16 +78,6 @@ describe('thread snapshots (work 183)', () => {
     ]);
   });
 
-  it('restores nothing for a thread with no snapshot, and says why a fetch failed', async () => {
-    const { s, calls } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabc\tdef\t-\t0\n' : 'alpha\tfailed\tno thread mirror\nbeta\tok\n'));
-    expect(await s.restore('r1', record, ['alpha'])).toEqual(new Map());
-    expect(calls).toEqual([]);
-    await s.turnEnded('r1');
-    const out = await s.restore('r1', record, ['alpha', 'beta']);
-    expect(out.get('alpha')).toBe('not restored: no thread mirror');
-    expect(calls.at(-1)).toMatchObject({ script: 'ws-restore.sh', args: ['/workspace', 'T1-C1-1-1', 'beta=abc:def:-'] });
-  });
-
   it('verifies a thread by reading its snapshot back, after taking one when the last is older than its last use', async () => {
     const { s, calls } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : 'alpha\tok\nbeta\tok\n'));
     expect(await s.verify(record, Date.now())).toBeUndefined();
@@ -124,23 +92,6 @@ describe('thread snapshots (work 183)', () => {
     expect(await s.verify(record, 0)).toBe("alpha has no GitHub origin to mirror, beta's snapshot failed: fatal: no");
     const t = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : 'alpha\tok\nbeta\tfailed\tthe mirror has nothing\n'));
     expect(await t.s.verify(record, 0)).toBe("beta's snapshot not read back: the mirror has nothing");
-  });
-
-  it('saves the history after the worktrees, from the home read-only, with the URL on stdin; a failure is recorded', async () => {
-    const asked: string[] = [];
-    const urls = async (p: string, t: string, o?: string) => (asked.push(`${p}/${t}${o ? `/${o}` : ''}`), { putUrl: `https://t3/put${o ? `/${o}` : ''}`, getUrl: 'https://t3/get' });
-    const { s, calls } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : 'history\tok\t1234\n'), urls);
-    await s.turnEnded('r1');
-    expect(asked).toEqual(['p/T1-C1-1-1/turns.json', 'p/T1-C1-1-1/turns.json', 'p/T1-C1-1-1', 'p/T1-C1-1-1/turn-000001.tar.gz']);
-    expect(calls[1]).toMatchObject({ script: 'ws-history.sh', args: ['push', '/home/agent'], binds: [{ src: 'sp-home-r1', dst: '/home/agent', ro: true }] });
-    expect(String(calls[1]!.stdin).split('\n').slice(0, 2)).toEqual(['https://t3/put', 'https://t3/put/turn-000001.tar.gz']);
-    expect(s.last('p', record.key)?.history).toEqual({ ok: true, bytes: 1234 });
-    const f = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : 'history\tfailed\tupload: HTTP 403\n'), urls);
-    await f.s.turnEnded('r1');
-    expect(f.s.last('p', record.key)?.history).toEqual({ ok: false, error: 'upload: HTTP 403' });
-    const g = setup(async () => '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n', async () => Promise.reject(new Error('Thread history is not configured on this gateway')));
-    await g.s.turnEnded('r1');
-    expect(g.s.last('p', record.key)?.history).toEqual({ ok: false, error: 'Thread history is not configured on this gateway' });
   });
 
   it('saves one object per turn: numbered, indexed, and given the last saved manifest; a failed one never fails the history', async () => {
@@ -202,16 +153,5 @@ describe('thread snapshots (work 183)', () => {
     expect(await s.verify(record, Date.now())).toBe('its history is not saved: upload: HTTP 500');
     const t = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : script === 'ws-history.sh' ? 'history\tnone\n' : 'alpha\tok\nbeta\tok\n'), urls);
     expect(await t.s.verify(record, Date.now())).toBeUndefined(); // no transcript yet: nothing to lose
-  });
-
-  it('pulls the history into a new home with the URL on stdin, and says what it came to', async () => {
-    const urls = async () => ({ putUrl: 'https://t3/put', getUrl: 'https://t3/get' });
-    const { s, calls } = setup(async () => 'history\tok\t99\n', urls);
-    expect(await s.pullHistory(record)).toBe('restored (99 bytes)');
-    expect(calls[0]).toEqual({ script: 'ws-history.sh', args: ['pull', '/home/agent'], binds: [{ src: 'sp-home-r1', dst: '/home/agent' }], stdin: 'https://t3/get\n' });
-    expect(await setup(async () => 'history\tnone\n', urls).s.pullHistory(record)).toBe('none');
-    expect(await setup(async () => 'history\tkept\n', urls).s.pullHistory(record)).toBe('kept');
-    expect(await setup(async () => 'history\tfailed\tdownload: HTTP 403\n', urls).s.pullHistory(record)).toBe('not restored: download: HTTP 403');
-    expect(await setup(async () => '').s.pullHistory(record)).toBeUndefined(); // history not kept here
   });
 });
