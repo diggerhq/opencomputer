@@ -35,7 +35,7 @@ Posts a file into the session's Slack thread. PNG, JPEG, GIF and WebP images ren
 
 | Rule | Value |
 | --- | --- |
-| File | Regular, non-empty, at most 100 MiB, inside the session directory or the system temp directory |
+| File | Regular, non-empty, at most 1 GiB, inside the session directory or the system temp directory |
 | Count | 50 files per runner |
 | Secrets | A file that contains the value of one of the session's secrets is refused |
 | Slack scope | `files:write` |

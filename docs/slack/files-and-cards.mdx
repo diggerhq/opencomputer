@@ -33,7 +33,7 @@ calvin-send-file <path> [comment words...] [--title T] [--alt TEXT]
 | Limit | Value |
 | --- | --- |
 | Location | Inside the session's working directory or the temp directory |
-| Type and size | A regular, non-empty file of at most 100 MiB |
+| Type and size | A regular, non-empty file of at most 1 GiB. Slack takes files up to 1,000,000,000 bytes; for a larger one, the session posts a note in the thread instead, with a link to the file in the app when there is one. |
 | Files per runner | 50. The count starts again when the runner does. |
 | Secrets | A file containing a session secret's value is refused; the refusal names the secret. See [Redaction](/slack/secrets-and-variables#redaction). |
 | Slack scope | `files:write` |
@@ -57,4 +57,4 @@ The session posts a table, a chart or a set of labelled fields as a Slack card w
 - A card whose content includes a secret's value is not posted.
 - Buttons on a card are links only; none sends a click back to the session.
 
-{/* Sources: computer/src/runner/attachments.ts; computer/src/runner/send-file.ts; computer/src/runner/send-file-socket.ts; computer/bin/calvin-send-file; computer/src/runner/post-card.ts; computer/src/runner/main.ts (fetchAttachments, serveFiles) */}
+{/* Sources: computer/src/runner/attachments.ts; computer/src/runner/send-file.ts; computer/src/runner/send-file-deliver.ts; computer/src/runner/send-file-socket.ts; computer/bin/calvin-send-file; computer/src/runner/post-card.ts; computer/src/runner/main.ts (fetchAttachments, serveFiles) */}
