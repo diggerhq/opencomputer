@@ -35,6 +35,9 @@ export type AppUpdate = {
 
 export interface Host {
   platform: 'web' | 'desktop' | 'mobile'
+  // Recorded data, not a live account (`?fake`, VITE_PREVIEW): a demo to
+  // look at, so the tab title stays plain.
+  demo?: boolean
   principal: Principal
   // The person's name, where the host knows it.
   name?: string
