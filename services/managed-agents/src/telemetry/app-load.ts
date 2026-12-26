@@ -7,8 +7,9 @@ const REQUESTS = ["script", "me", "principal", "feed", "events"] as const;
 
 /**
  * Each mark and what it can be `on`; none for a mark that stands alone. `navigated`: the page's navigation;
- * `opened`: where its HTML came from, the copy on the device or not; `started`: its script ran; `painted`: on the screen; `waiting`, `waited`: a placeholder came and went; `sent`,
- * `answered`: the first request of its kind, noted once answered; `hidden`: the person left, which ends the load.
+ * `opened`: where its HTML came from, the copy on the device or not; `started`: its script ran; `painted`: on the
+ * screen; `waiting`, `waited`: a placeholder came and went; `sent`, `answered`: the first request of its kind, noted
+ * once answered; `hidden`: the person left, which ends the load.
  */
 export const APP_MARKS: Readonly<Record<string, readonly string[]>> = {
   navigated: ["open", "reload"],

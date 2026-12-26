@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { transformWithOxc, type Plugin, type Rolldown } from 'vite'
+import { build, type Plugin, type Rolldown } from 'vite'
 import { FROM_DEVICE } from '../src/from-device/on'
 
 // Builds `/sw.js` (work 178, src/from-device/worker.ts): the worker, with this
@@ -32,15 +31,25 @@ function filesOf(bundle: Rolldown.OutputBundle): string[] {
     }
   }
   for (const [name, file] of Object.entries(bundle)) {
-    if (file.type === 'chunk' ? file.isEntry : false) add(name)
+    if (file.type === 'chunk' && file.isEntry) add(name)
     if (/\.(css|woff2)$/.test(name)) files.add(name)
   }
   return [...files].sort()
 }
 
-export async function compiled(name: string) {
-  const file = source(name)
-  return (await transformWithOxc(readFileSync(file, 'utf8'), file)).code
+/** A worker and what it imports, as one script. */
+export async function compiled(name: 'worker' | 'worker-off') {
+  const built = await build({
+    configFile: false,
+    logLevel: 'warn',
+    build: {
+      write: false,
+      minify: false,
+      rolldownOptions: { input: source(name), output: { format: 'iife' } },
+    },
+  })
+  const [script] = (built as Rolldown.RolldownOutput).output
+  return script.code
 }
 
 export function fromDevice(): Plugin {

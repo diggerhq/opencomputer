@@ -1,19 +1,19 @@
-import { FROM_DEVICE } from './on'
-
 // The page's side of opening from the device (work 178); see worker.ts.
 
-// Also in worker.ts.
-const STATE = 'oc-from-device'
-const OPENED = '/opened'
-const SETTLE_MS = 5_000
+import { OPENED, STATE } from './names'
+import { FROM_DEVICE } from './on'
+
+/** The worker is registered this long after the app has started, so that it competes with nothing the person waits for. */
+export const SETTLE_MS = 5_000
 const LOOK_MS = 15 * 60_000
+const STORAGE_MS = 500
 
 /** Whether the HTML came from the device. The build marks the copy the worker holds. */
 export const openedFromDevice = () =>
   document.documentElement.dataset.from === 'device'
 
-/** This release runs here: its copy goes on being opened from the device. */
-export function releaseWorks() {
+/** This release runs here: note it, so that its copy goes on being opened from the device. */
+export function noteReleaseWorks() {
   if (openedFromDevice() && 'caches' in window)
     void caches.delete(STATE).catch(() => {})
 }
@@ -26,8 +26,7 @@ export function appStarted() {
   if (import.meta.env.VITE_PREVIEW === '1' || !('serviceWorker' in navigator))
     return
   started = true
-  releaseWorks()
-  // Once the page has settled, so that it competes with nothing the person waits for.
+  noteReleaseWorks()
   setTimeout(() => {
     navigator.serviceWorker
       .register('/sw.js', { updateViaCache: 'none' })
@@ -48,7 +47,11 @@ function keepCurrent(registration: ServiceWorkerRegistration) {
   })
 }
 
-/** Reload with the server's page, not the device's: what is held may be what is wrong. */
+/**
+ * Reload with the server's page, not the device's: what is held may be what is
+ * wrong. It is noted as an open that did not start, so it counts towards the
+ * release no longer being opened from the device (worker.ts).
+ */
 export function reloadFromServer() {
   const told =
     'caches' in window
@@ -56,7 +59,7 @@ export function reloadFromServer() {
       : Promise.resolve()
   const reload = () => window.location.reload()
   // Storage that never answers must not keep the person on a broken page.
-  void Promise.race([told, new Promise((r) => setTimeout(r, 500))]).then(
+  void Promise.race([told, new Promise((r) => setTimeout(r, STORAGE_MS))]).then(
     reload,
     reload,
   )

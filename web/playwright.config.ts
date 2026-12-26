@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test'
 
-const APP_BUILD = 'node_modules/.cache/e2e-app'
+/** The app without the demo host: warm-open.e2e.ts and from-device.e2e.ts. */
+export const APP_BUILD = 'node_modules/.cache/e2e-app'
 
 // Browser tests of the surface over its demo host (`?fake`): what a reader
 // sees frame by frame, which the unit tests cannot (work 139).
@@ -25,7 +26,6 @@ export default defineConfig({
       url: 'http://localhost:5198',
       env: { VITE_PREVIEW: '1' },
     },
-    // Without the demo host, for warm-open.e2e.ts.
     {
       command: `npx vite build --outDir ${APP_BUILD} && npx vite preview --outDir ${APP_BUILD} --port 5199 --strictPort`,
       url: 'http://localhost:5199',

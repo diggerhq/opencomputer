@@ -34,10 +34,11 @@ export async function fetchAsset(req: Request, assets: Fetcher): Promise<Respons
   return out;
 }
 
+const WHO_ATTRIBUTES = "Secure; SameSite=Lax; Path=/";
 const whoCookie = (claims: Pick<SessionClaims, "org_id" | "user_id" | "exp"> | null) =>
   claims
-    ? `${WHO_COOKIE}=${claims.org_id}.${claims.user_id}; Secure; SameSite=Lax; Path=/; Max-Age=${Math.max(0, claims.exp - Math.floor(Date.now() / 1000))}`
-    : `${WHO_COOKIE}=; Secure; SameSite=Lax; Path=/; Max-Age=0`;
+    ? `${WHO_COOKIE}=${claims.org_id}.${claims.user_id}; ${WHO_ATTRIBUTES}; Max-Age=${Math.max(0, claims.exp - Math.floor(Date.now() / 1000))}`
+    : `${WHO_COOKIE}=; ${WHO_ATTRIBUTES}; Max-Age=0`;
 
 /** Each `set-cookie` on its own. The runtime has it; the types this project loads are of an older one. */
 export const setCookies = (headers: Headers) => (headers as Headers & { getSetCookie(): string[] }).getSetCookie();

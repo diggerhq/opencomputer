@@ -1,4 +1,4 @@
-import { releaseWorks } from '@/from-device/page'
+import { noteReleaseWorks } from '@/from-device/page'
 import {
   forgetSession,
   heldAbout,
@@ -20,7 +20,7 @@ export const loadHost = () => import('./host-web')
 
 export function login(): Promise<never> {
   forgetSession()
-  releaseWorks()
+  noteReleaseWorks()
   const returnTo = location.pathname + location.search
   location.replace(`/auth/login?returnTo=${encodeURIComponent(returnTo)}`)
   return new Promise(() => {})

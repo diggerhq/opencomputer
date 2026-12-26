@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { extname, join } from 'node:path'
+import { APP_BUILD } from '../playwright.config'
 import { compiled } from '../scripts/from-device'
+import { CONFIRMED, RELEASES } from '../src/from-device/names'
+import { SETTLE_MS } from '../src/from-device/page'
 import recording from '../src/surface/demo-data.json' with { type: 'json' }
 import { demoLog, readLog } from '../src/surface/demo-log'
 
@@ -13,15 +16,21 @@ import { demoLog, readLog } from '../src/surface/demo-log'
 
 test.use({ serviceWorkers: 'allow' })
 
-const DIST = 'node_modules/.cache/e2e-app'
 const SID = 'cs_0pmnvt9w0pba00an'
 const PATH = `/computer/work/t/${SID}`
 const ROW = '[data-conversation] [data-index]'
-const TYPES: Record<string, string> = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' }
+const TYPES: Record<string, string> = {
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.woff2': 'font/woff2',
+  '.svg': 'image/svg+xml',
+}
 
 const feed = recording.replies['/feed']
 const log = demoLog(SID, 'long', feed.subject)
 const ME = { id: 'user_e2e', email: 'e2e@example.com', orgId: feed.org, computerEnabled: true }
+
+const GARBLED = 'const RELEASE = {'
 
 interface Release {
   html: string
@@ -33,6 +42,8 @@ let live: Release
 let server: Server
 let app: string
 let pages = 0
+// How often what cannot be held was asked for: the missing file, or the worker that does not parse.
+let refused = 0
 let signedIn = true
 
 // The same release under another name, its HTML and worker changed together, as a build does.
@@ -48,7 +59,7 @@ function release(name: string, edit: (html: string) => string = (h) => h, files:
 const broken = (html: string) => html.replace(/<script type="module"[^>]*src="[^"]*"[^>]*>/, '<script type="module">throw new Error("broken")')
 
 test.beforeEach(async ({ context }) => {
-  built = { html: readFileSync(join(DIST, 'index.html'), 'utf8'), worker: readFileSync(join(DIST, 'sw.js'), 'utf8') }
+  built = { html: readFileSync(join(APP_BUILD, 'index.html'), 'utf8'), worker: readFileSync(join(APP_BUILD, 'sw.js'), 'utf8') }
   live = release('one')
   pages = 0
   signedIn = true
@@ -65,11 +76,12 @@ test.beforeEach(async ({ context }) => {
     if (api === `/sessions/${SID}/events`) return json(readLog(log, url.searchParams))
     if (api === `/work/reads/${SID}`) return json({})
     if (url.pathname.startsWith('/api/')) return json({ error: { code: 'not_found', message: 'Not recorded.' } }, 404)
+    if (url.pathname === '/assets/gone.js' || (url.pathname === '/sw.js' && live.worker === GARBLED)) refused++
     if (url.pathname === '/sw.js' && live.worker !== null)
       return res.writeHead(200, { 'content-type': 'text/javascript' }).end(live.worker)
     if (url.pathname.startsWith('/assets/') && url.pathname !== '/assets/gone.js') {
       res.writeHead(200, { 'content-type': TYPES[extname(url.pathname)] ?? 'application/octet-stream', 'cache-control': 'public, max-age=31536000, immutable' })
-      return res.end(readFileSync(join(DIST, url.pathname)))
+      return res.end(readFileSync(join(APP_BUILD, url.pathname)))
     }
     if (req.headers['sec-fetch-dest'] === 'document') pages++
     res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'public, max-age=0, must-revalidate' }).end(live.html)
@@ -86,7 +98,7 @@ test.afterEach(async () => {
 const from = (page: Page) => page.evaluate(() => document.documentElement.dataset.from ?? 'network')
 const name = (page: Page) => page.locator('meta[name="release"]').getAttribute('content')
 const works = (page: Page) => expect(page.locator(ROW).last()).toContainText('(1000)')
-const held = (page: Page) => page.evaluate(async () => (await caches.keys()).filter((n) => n.startsWith('oc-release:')).map((n) => n.slice(11)))
+const held = (page: Page) => page.evaluate(async (releases) => (await caches.keys()).filter((n) => n.startsWith(releases)).map((n) => n.slice(releases.length)), RELEASES)
 // Another open, not a reload: a second reload in a row is asked of the server.
 const open = async (page: Page, path = PATH) => {
   await page.goto('about:blank')
@@ -101,11 +113,17 @@ async function hold(page: Page, id = 'one') {
   await expect.poll(() => ready(page, id), { timeout: 20_000 }).toBe(true)
 }
 const ready = (page: Page, id: string) =>
-  page.evaluate(async (id) => {
+  page.evaluate(async ([name, confirmed]) => {
     const r = await navigator.serviceWorker.getRegistration()
-    const cache = (await caches.has(`oc-release:${id}`)) && (await caches.open(`oc-release:${id}`))
-    return !!cache && !!(await cache.match('/confirmed')) && r?.active?.state === 'activated' && !r.installing && !r.waiting
-  }, id)
+    const cache = (await caches.has(name)) && (await caches.open(name))
+    return !!cache && !!(await cache.match(confirmed)) && r?.active?.state === 'activated' && !r.installing && !r.waiting
+  }, [RELEASES + id, CONFIRMED])
+
+const settled = (page: Page) =>
+  page.evaluate(async () => {
+    const r = await navigator.serviceWorker.getRegistration()
+    return !r!.installing && !r!.waiting
+  })
 
 test('opens from the device, with the server asked for no page and no code', async ({ page }) => {
   await hold(page)
@@ -117,6 +135,8 @@ test('opens from the device, with the server asked for no page and no code', asy
   // Other pages are the server's.
   await open(page, '/billing')
   expect(await from(page)).toBe('network')
+  await open(page, '/')
+  expect(await from(page)).toBe('device')
   await open(page, '/?utm_source=x')
   expect(await from(page)).toBe('network')
 })
@@ -196,11 +216,14 @@ test('a broken release is replaced even when nobody opens it twice: its worker n
 
 test('a release with a missing file, or a worker that does not parse, is never opened from the device', async ({ page }) => {
   await hold(page)
-  for (const next of [release('partial', undefined, ['/assets/gone.js']), { ...release('garbled'), worker: 'const RELEASE = {' }]) {
+  for (const next of [release('partial', undefined, ['/assets/gone.js']), { ...release('garbled'), worker: GARBLED }]) {
     live = next
+    refused = 0
     await open(page)
     await works(page)
-    await page.waitForTimeout(1500)
+    // Asked for by the browser, and dropped.
+    await expect.poll(() => refused).toBeGreaterThan(0)
+    await expect.poll(() => settled(page)).toBe(true)
     expect(await held(page)).toEqual(['one'])
     expect([await from(page), await name(page)]).toEqual(['device', 'one'])
   }
@@ -209,42 +232,82 @@ test('a release with a missing file, or a worker that does not parse, is never o
   await expect.poll(() => ready(page, 'two')).toBe(true)
 })
 
-const gone = (page: Page) =>
-  page.evaluate(async () => [(await navigator.serviceWorker.getRegistrations()).length, (await caches.keys()).length])
+const registrations = (page: Page) => page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)
+const caught = (page: Page) => page.evaluate(async () => (await caches.keys()).length)
 
-test('the off switch removes the worker and all it held', async ({ page }) => {
+test('the off switch removes all that was held, and can be turned on again', async ({ page }) => {
   await hold(page)
   live = { html: live.html, worker: await compiled('worker-off') }
   await open(page)
-  await expect.poll(() => gone(page)).toEqual([0, 0])
-  // The page opened from the device registers `/sw.js` once it has started (page.ts):
-  // that brings back the registration just removed, with the off worker already active.
-  await page.waitForTimeout(6000)
+  expect(await from(page)).toBe('device')
+  await works(page)
+  await expect.poll(() => caught(page)).toBe(0)
+  // The page opened from the device registers `/sw.js` once it has started (page.ts).
+  await page.waitForTimeout(SETTLE_MS + 1000)
   await open(page)
   expect(await from(page)).toBe('network')
-  await expect.poll(() => gone(page)).toEqual([0, 0])
+  await works(page)
+  expect(await caught(page)).toBe(0)
+
+  live = release('two')
+  await open(page)
+  await works(page)
+  await expect.poll(() => ready(page, 'two'), { timeout: 20_000 }).toBe(true)
+  await open(page)
+  await works(page)
+  expect([await from(page), await name(page)]).toEqual(['device', 'two'])
+})
+
+// Storage that neither answers nor fails, in the worker alone.
+const stuck = (code: string) => {
+  const never = '() => new Promise(() => {})'
+  return `for (const name of ['match', 'open', 'has', 'keys', 'delete']) CacheStorage.prototype[name] = ${never};\n${code}`
+}
+
+test('storage that never answers: the server’s page and files, and the off switch still takes over', async ({ page }) => {
+  // It works while the release is held, and hangs once the worker is told to.
+  live = release('one')
+  live.worker += `\nself.addEventListener('message', () => { ${stuck('')} })`
+  await hold(page)
+  await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r!.active!.postMessage('hang')))
+  await open(page)
+  expect(await from(page)).toBe('network')
+  await works(page)
+
+  live = { html: live.html, worker: stuck(await compiled('worker-off')) }
+  await open(page)
+  await works(page)
+  await expect
+    .poll(() => page.evaluate(async () => {
+      const r = await navigator.serviceWorker.getRegistration()
+      return !r!.installing && !r!.waiting && r!.active!.state
+    }), { timeout: 20_000 })
+    .toBe('activated')
+  await open(page)
+  expect(await from(page)).toBe('network')
+  await works(page)
 })
 
 test('a server that has no worker ends it too, as after a rollback', async ({ page }) => {
   await hold(page)
   live = { html: live.html, worker: null }
   await open(page)
-  await expect.poll(() => gone(page)).toEqual([0, 0])
+  await expect.poll(async () => [await registrations(page), await caught(page)]).toEqual([0, 0])
   await open(page)
   expect(await from(page)).toBe('network')
 })
 
 test('a copy not confirmed for three days is not opened', async ({ page }) => {
   await hold(page)
-  await page.evaluate(async () => {
-    const cache = await caches.open('oc-release:one')
-    await cache.put('/confirmed', new Response(String(Date.now() - 3 * 86_400_000 - 1000)))
-  })
+  await page.evaluate(async ([name, confirmed]) => {
+    const cache = await caches.open(name)
+    await cache.put(confirmed, new Response(String(Date.now() - 3 * 86_400_000 - 1000)))
+  }, [RELEASES + 'one', CONFIRMED])
   await open(page)
   expect(await from(page)).toBe('network')
   await works(page)
   // The server still ships it, so it is good again.
-  await expect.poll(() => page.evaluate(async () => Date.now() - Number(await (await caches.match('/confirmed'))!.text()) < 60_000)).toBe(true)
+  await expect.poll(() => page.evaluate(async (confirmed) => Date.now() - Number(await (await caches.match(confirmed))!.text()) < 60_000, CONFIRMED)).toBe(true)
   await open(page)
   expect(await from(page)).toBe('device')
 })
@@ -260,6 +323,7 @@ test('a second reload in a row is the server’s page', async ({ page }) => {
 
 test('nobody else’s threads: the page is drawn for the cookie’s person alone', async ({ page, context }) => {
   await hold(page)
+  // What is kept is written a second after it is read.
   await page.waitForTimeout(2000)
   signedIn = false
   // Another person signed in: the edge names them with their session.
@@ -277,6 +341,7 @@ test('nobody else’s threads: the page is drawn for the cookie’s person alone
   await page.goto('about:blank')
   await page.goto(app + PATH)
   expect(await from(page)).toBe('device')
+  // Long enough for a row to have been drawn, had one been going to be.
   await page.waitForTimeout(1500)
   expect(await page.evaluate(() => (window as unknown as { rows178?: boolean }).rows178)).toBe(false)
 })

@@ -2,9 +2,8 @@ name: Web
 
 # CI for web/ (the dashboard and the surface): ESLint, the TypeScript build
 # check and the unit tests, and the browser tests of the app opened from the
-# device. web/ reads the TypeScript SDK's source through path
-# aliases, so SDK changes run it too. Nothing here deploys, and no job has a
-# secret.
+# device. web/ reads the TypeScript SDK's source through path aliases, so SDK
+# changes run it too. Nothing here deploys, and no job has a secret.
 
 on:
   pull_request:
@@ -83,4 +82,5 @@ jobs:
         working-directory: sdks/typescript
         run: npm ci --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
+      # Side by side, unlike the other browser tests: each has its own server, and none watches frames.
       - run: npx playwright test --project=chromium --fully-parallel --workers=2 from-device

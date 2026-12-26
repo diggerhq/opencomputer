@@ -1,3 +1,6 @@
+import { CONFIRMED, FAILED, OPENED, RELEASES, STATE } from './names'
+import { forgetReleases, inTime, takeOver, worker } from './worker-scope'
+
 // The app opened from the device (work 178): `/sw.js`, built by
 // scripts/from-device.ts for each release, with that release's HTML inside it.
 //
@@ -10,49 +13,22 @@
 //   did not is followed by an open from the network; twice, and the release is
 //   not opened from the device again.
 // - A copy the server has not confirmed for three days is not used.
-// - Whatever fails in here, the network answers.
-//
-// Compiled alone: no imports.
+// - Whatever fails in here, or does not answer in time, the network answers.
 
 /** Written in by the build. */
 declare const RELEASE: { id: string; html: string; files: string[] }
 
-interface Extendable extends Event {
-  waitUntil(p: Promise<unknown>): void
-}
-interface Fetch extends Extendable {
-  request: Request
-  respondWith(r: Promise<Response>): void
-}
-interface Install extends Extendable {
-  // Not in every browser.
-  addRoutes?(rules: unknown[]): Promise<void>
-}
-interface Worker {
-  skipWaiting(): Promise<void>
-  registration: ServiceWorkerRegistration
-  addEventListener(type: 'install', f: (e: Install) => void): void
-  addEventListener(type: 'activate', f: (e: Extendable) => void): void
-  addEventListener(type: 'fetch', f: (e: Fetch) => void): void
-}
-const worker = self as unknown as Worker
-
-const PREFIX = 'oc-release:'
-const HELD = PREFIX + RELEASE.id
-// Also in page.ts.
-const STATE = 'oc-from-device'
-const OPENED = '/opened'
-const FAILED = '/failed'
-const CONFIRMED = '/confirmed'
+const HELD = RELEASES + RELEASE.id
 const KEEP_MS = 3 * 86_400_000
 const AGAIN_MS = 10_000
+const MAX_FAILED = 2
 
 const isCode = (r: Response) =>
   r.ok && !(r.headers.get('content-type') ?? 'text/html').includes('text/html')
 
 const readNumber = async (cache: Cache, key: string) =>
   Number(await (await cache.match(key))?.text()) || 0
-const confirm = (cache: Cache) =>
+const markConfirmed = (cache: Cache) =>
   cache.put(CONFIRMED, new Response(String(Date.now())))
 
 async function install() {
@@ -69,28 +45,24 @@ async function install() {
         await cache.put(file, res)
       }),
     )
-    await confirm(cache)
+    await markConfirmed(cache)
   } catch (error) {
     // The browser drops this worker, keeps the one before, and tries again on a later open.
     await caches.delete(HELD)
     throw error
   }
-  await worker.skipWaiting()
-  // Chrome at times misses the moment the worker before is idle, and leaves
-  // this one waiting until the next open: ask again.
-  let left = 20
-  const again = setInterval(() => {
-    if (!left-- || !worker.registration.waiting) clearInterval(again)
-    else void worker.skipWaiting()
-  }, 500)
+  await takeOver()
 }
 
 async function activate() {
-  // The release before stays, for the tabs still open on it.
-  const older = (await caches.keys()).filter(
-    (name) => name.startsWith(PREFIX) && name !== HELD,
-  )
-  await Promise.all(older.slice(0, -1).map((name) => caches.delete(name)))
+  // The release before stays, for the tabs still open on it: the last one
+  // confirmed, as an install cut short leaves a cache that never was.
+  let kept = false
+  for (const name of (await caches.keys()).reverse()) {
+    if (!name.startsWith(RELEASES) || name === HELD) continue
+    if (!kept && (await (await caches.open(name)).match(CONFIRMED))) kept = true
+    else await caches.delete(name)
+  }
   // What an earlier release did is not held against this one.
   await caches.delete(STATE)
 }
@@ -113,7 +85,7 @@ async function fromDevice(request: Request): Promise<Response | null> {
     await state.delete(OPENED)
     return null
   }
-  if (failed >= 2) return null
+  if (failed >= MAX_FAILED) return null
   // Written before the page is given, so that the page cannot answer first.
   await state.put(OPENED, new Response())
   last = Date.now()
@@ -122,20 +94,41 @@ async function fromDevice(request: Request): Promise<Response | null> {
   })
 }
 
-/** Beside the browser's own check, which a server without this file fails and so never ends. */
+// Storage did not answer in time: until it does, files are not asked of it, so
+// that a page waits once and not for each file in turn.
+let hangs = false
+
+async function heldFile(path: string): Promise<Response | null> {
+  if (hangs) return null
+  let answered = false
+  const asked = caches.match(path, { ignoreVary: true }).finally(() => {
+    answered = true
+    hangs = false
+  })
+  const held = await inTime(asked)
+  hangs = !answered
+  return held ?? null
+}
+
+async function confirmHeld() {
+  if (await caches.has(HELD)) await markConfirmed(await caches.open(HELD))
+}
+
+/**
+ * Beside the browser's own check, which a server without this file fails and so
+ * never ends. It waits for storage no longer than a page does: a worker still
+ * busy is not replaced, not by the off switch either.
+ */
 async function askServer() {
   const res = await fetch('/sw.js', { cache: 'no-store' }).catch(() => null)
   if (!res?.ok) return
   if (!isCode(res)) {
-    const names = await caches.keys()
-    await Promise.all(
-      names
-        .filter((name) => name.startsWith(PREFIX) || name === STATE)
-        .map((name) => caches.delete(name)),
-    )
+    // The server has no worker any more, as after a rollback: this one ends.
+    // Unregistered first, as storage may never answer.
     await worker.registration.unregister()
+    await inTime(forgetReleases())
   } else if ((await res.text()).includes(`"id":"${RELEASE.id}"`)) {
-    if (await caches.has(HELD)) await confirm(await caches.open(HELD))
+    await inTime(confirmHeld())
   } else await worker.registration.update()
 }
 
@@ -152,23 +145,17 @@ worker.addEventListener('install', (e) => {
   ]).catch(() => {})
   e.waitUntil(install())
 })
-worker.addEventListener('activate', (e) => e.waitUntil(activate()))
+// Pages wait until this is over.
+worker.addEventListener('activate', (e) => e.waitUntil(inTime(activate())))
 worker.addEventListener('fetch', (e) => {
   const { request } = e
   const url = new URL(request.url)
   if (request.method !== 'GET' || url.origin !== location.origin) return
   if (url.pathname.startsWith('/assets/')) {
-    e.respondWith(
-      caches
-        .match(url.pathname, { ignoreVary: true })
-        .catch(() => undefined)
-        .then((held) => held ?? fetch(request)),
-    )
+    e.respondWith(heldFile(url.pathname).then((held) => held ?? fetch(request)))
   } else if (request.mode === 'navigate' && isApp(url)) {
     e.respondWith(
-      fromDevice(request)
-        .catch(() => null)
-        .then((page) => page ?? fetch(request)),
+      inTime(fromDevice(request)).then((page) => page ?? fetch(request)),
     )
     e.waitUntil(askServer().catch(() => {}))
   }
