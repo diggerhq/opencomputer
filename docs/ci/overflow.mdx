@@ -1,0 +1,42 @@
+---
+title: "Overflow and billing"
+description: "What happens to a job when the computer is busy, and what overflow costs"
+---
+
+CI on your computer is included with Max. Only overflow costs extra.
+
+## Where a job runs
+
+1. **A free slot on the computer:** the job runs there. A computer that is asleep is woken.
+2. **No free slot, overflow on:** the job starts at once on an on-demand machine, the same image at the size of its label.
+3. **No free slot, overflow off** (or refused, below): the job waits up to 10 minutes for a slot, counted from when GitHub queued it, then fails.
+
+Jobs never fall back to GitHub's runners: GitHub has no fallback for a self-hosted label.
+
+## Price
+
+Overflow costs **$0.0012 a minute per 2 vCPU**, rounded up to whole minutes per job, at least one minute:
+
+| `runs-on` | Per minute |
+|---|---|
+| `opencomputer` | $0.0012 |
+| `opencomputer-4cpu` | $0.0024 |
+| `opencomputer-8cpu` | $0.0048 |
+
+GitHub's own 2-core Linux runner costs $0.006 a minute.
+
+Overflow is paid from your organization's prepaid credits, the same balance as work-minute overage. The CI page suggests turning on auto top-up so overflow doesn't stop when credits run out.
+
+## Monthly cap
+
+Each organization sets a monthly cap on overflow spend, $50 by default. An admin changes it on the CI page; a cap of $0 stops all overflow. Months are calendar months in UTC.
+
+Overflow is refused, and jobs wait for a slot instead, when:
+
+- this month's overflow has reached the cap,
+- the prepaid credits are empty, or
+- billing has paused the organization.
+
+The CI page shows this month's overflow minutes and spend against the cap.
+
+{/* Sources: opencomputer services/managed-agents/src/actors/ci-queue/route.ts (routing order, 10-minute wait from queued, wake); services/managed-agents/src/ci-overflow/launcher.ts (on-demand machine, refusal reasons); cloudflare-workers/api-edge/src/ci_usage.ts (price, rounding, credits, cap, paused, UTC month); scripts/autumn/autumn.config.ts (ci_overflow_minutes); services/managed-agents/src/actors/org/ci-settings.ts ($50 default cap); web/src/pages/CI.tsx (cap input, auto top-up nudge, usage) */}
