@@ -89,7 +89,7 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
     methods: new Set(["POST"]),
     pattern: route(`/sessions/${SEG}/subagents/${SEG}/stop`),
   },
-  // Schedules on threads and their runs (docs/api/http/schedules.mdx).
+  // Schedules on threads and their runs (docs/api/schedules.mdx).
   { methods: new Set(["GET"]), pattern: route("/schedules") },
   { methods: new Set(["GET", "POST"]), pattern: route(`/sessions/${SEG}/schedules`) },
   { methods: new Set(["GET", "PATCH"]), pattern: route(`/sessions/${SEG}/schedules/${SEG}`) },

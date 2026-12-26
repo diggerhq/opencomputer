@@ -12,7 +12,7 @@ description: "Every method, event, object and error code of the Computer API, ve
 
 ## Operations
 
-On an HTTP route, path parameters replace `sessionId`, `turnId`, `askId` and `subagentId`. A `GET` takes the other fields as query parameters, other verbs as a JSON body. Unknown fields are refused with `invalid_request`.
+On an HTTP route, path parameters replace `sessionId`, `turnId`, `askId`, `subagentId`, `scheduleId` and `runId`. A `GET` takes the other fields as query parameters, other verbs as a JSON body. Unknown fields are refused with `invalid_request`.
 
 Every write (a method with `idempotencyKey`) is HTTP only, with the key in the `Idempotency-Key` header. The WebSocket serves `sessions.get`, `turns.get`, `asks.list`, `asks.get`, `subagents.list`, `subagents.get`, `events.list`, terminals and `ping`. New events and deltas are pushed on [Live](/api/live), not here.
 
@@ -34,6 +34,15 @@ Every write (a method with `idempotencyKey`) is HTTP only, with the key in the `
 | `subagents.list` | `GET /sessions/{id}/subagents` | `sessionId`, `status?` (`running`, `all`), `limit?` (1 to 100), `cursor?` | `subagents`, `nextCursor \| null` |
 | `subagents.get` | `GET /sessions/{id}/subagents/{subagentId}` | `sessionId`, `subagentId` | `subagent` |
 | `subagents.stop` | `POST /sessions/{id}/subagents/{subagentId}/stop` | `sessionId`, `subagentId`, `idempotencyKey?` | `subagent`, `seq` |
+| `schedules.create` | `POST /sessions/{id}/schedules` | `sessionId`, `idempotencyKey?`, `when`, `action`, `input` (1 to 10,000 characters), `overlap?` (`skip`, `allow`), `endsAt?` | `schedule`, `opId \| null`, `version`, `duplicate` |
+| `schedules.list` | `GET /sessions/{id}/schedules` | `sessionId`, `status?`, `limit?` (1 to 100, default 50), `cursor?` | `schedules`, `nextCursor \| null` |
+| `schedules.listAll` | `GET /schedules` | `owner?`, `status?`, `limit?`, `cursor?` | `schedules`, `nextCursor \| null` |
+| `schedules.get` | `GET /sessions/{id}/schedules/{scheduleId}` | `sessionId`, `scheduleId` | `schedule` |
+| `schedules.update` | `PATCH /sessions/{id}/schedules/{scheduleId}` | `sessionId`, `scheduleId`, `idempotencyKey?`, `when?`, `action?`, `input?`, `overlap?`, `endsAt?`, `status?` (`active`, `paused`) | as `schedules.create` |
+| `schedules.end` | `POST /sessions/{id}/schedules/{scheduleId}/end` | `sessionId`, `scheduleId`, `idempotencyKey?` | as `schedules.create` |
+| `schedules.runs.create` | `POST /sessions/{id}/schedules/{scheduleId}/runs` | `sessionId`, `scheduleId`, `idempotencyKey?` | `run`, `opId \| null`, `version`, `duplicate` |
+| `schedules.runs.list` | `GET /sessions/{id}/schedules/{scheduleId}/runs` | `sessionId`, `scheduleId`, `status?`, `limit?`, `cursor?` | `runs`, `nextCursor \| null` |
+| `schedules.runs.get` | `GET /sessions/{id}/schedules/{scheduleId}/runs/{runId}` | `sessionId`, `scheduleId`, `runId` | `run` |
 | `events.list` | `GET /sessions/{id}/events` | `sessionId`, `after?` (over HTTP an opaque cursor, and a bare `seq` is `409 reset`; over the WebSocket a `seq`), `limit?` (1 to 500, default 100), `tailTurns?` (1 to 50, not with `after`), `turnId?`, `types?` | `events`, `cursor` (HTTP only), `earlierTurns \| null`, `lastSeq`, `hasMore` |
 | `terminals.open` | WebSocket only | `sessionId`, `cols?`, `rows?` (1 to 1,000 each), `command?` (up to 10,000 characters), `tty?`, `term?` (up to 64 characters) | `terminal.id`, `terminal.channel`, `terminal.stderrChannel \| null` |
 | `terminals.resize` | WebSocket only | `terminalId`, `cols`, `rows` | empty |
@@ -41,7 +50,7 @@ Every write (a method with `idempotencyKey`) is HTTP only, with the key in the `
 | `terminals.close` | WebSocket only | `terminalId` | empty |
 | `ping` | WebSocket only | none | `timing.serverUs` |
 
-Creating a session is HTTP only: `POST /sessions` with `CreateSessionBody`: `id?`, `input?`, `title?` (up to 200 characters), `model?`, `effort?`, `speed?`, `mode?`, `metadata?`.
+Creating a session is HTTP only: `POST /sessions` with `CreateSessionBody`: `id?`, `input?`, `title?` (up to 200 characters), `model?`, `effort?`, `speed?`, `mode?`, `metadata?`, `parent?`.
 
 Setting a session aside is HTTP only: `PUT /sessions/{id}/aside` with `ref` (1 to 255 characters), and `DELETE /sessions/{id}/aside`. Both return `session`. See [Sessions](/api/sessions#set-aside).
 
@@ -95,9 +104,9 @@ Envelope:
 | `session.updated` | `changes`: a map of field name to `{from, to}` |
 | `session.compacted` | `beforeTokens`, `afterTokens`, `auto` |
 | `message.received` | `input`, `ifBusy`, `delivery`, `interruptedTurnIds[]`, `declinedAskIds[]`, `attachments[]` (each `id`, `name`, `mimetype`, `bytes \| null`, `external \| null`), `surfaceId \| null` |
-| `turn.queued` | `position`, `trigger`, `subagentId` |
+| `turn.queued` | `position`, `trigger`, `subagentId`, `runId?` |
 | `turn.steered` | `messageSeq` |
-| `turn.started` | `model`, `effort`, `mode`, `trigger`, `subagentId` |
+| `turn.started` | `model`, `effort`, `mode`, `trigger`, `subagentId`, `runId?` |
 | `turn.status_changed` | `from`, `to` |
 | `turn.completed` | `text`, `durationMs`, `silent` |
 | `turn.failed` | `error` (`code`, `message`) |
@@ -141,12 +150,12 @@ Pushed only on a Live `deltas:` stream; see [Live](/api/live#deltas). Each has `
 
 | Object | Fields |
 | --- | --- |
-| Session | `id` (`cs_` and 16 characters), `title`, `status` (`starting`, `running`, `waiting`, `idle`, `suspended`), `archived`, `aside?` (absent: false), `owner` (Person), `origin` (Origin), `surfaces` (SessionSurface list), `settings` (`model`, `effort`, `mode`, `speed`), `metadata`, `activeTurnId`, `queued` (Turn list), `asks` (Ask list), `subagents` (Subagent list), `lastTurn` (TurnSummary or null), `lastText`, `context` (`usedTokens`, `windowTokens`), `lastSeq`, `createdAt`, `lastActiveAt`, `syncedAt`, `urls.dashboard` |
+| Session | `id` (`cs_` and 16 characters), `title`, `status` (`starting`, `running`, `waiting`, `idle`, `suspended`), `archived`, `aside?` (absent: false), `owner` (Person), `origin` (Origin), `surfaces` (SessionSurface list), `settings` (`model`, `effort`, `mode`, `speed`), `metadata`, `activeTurnId`, `queued` (Turn list), `asks` (Ask list), `subagents` (Subagent list), `lastTurn` (TurnSummary or null), `lastText`, `context` (`usedTokens`, `windowTokens`), `lastSeq`, `createdAt`, `lastActiveAt`, `syncedAt`, `urls.dashboard`, `parent?` (a session id or null), `run?` (`scheduleId`, `runId`, or null) |
 | Person | `id`, `name`, `email` |
 | SessionSurface | `id` (`sf_` and 16 characters), `kind` (`app`, `slack`, `opc`, `api`; open), `link` (`slack`: `team`, `channel`, `ts`, or null; `client`: the API key's id, or null), `since`. See [Surfaces](/api/surfaces) |
 | Origin | `type` (`slack`, `opc`, `app`, `api`; `dashboard` on sessions created before means `app`), `client`, `slack` (`teamId`, `channelId`, `channelName`, `threadTs`, `url`) or null |
 | Actor | `id`, `name`, `via` (`slack`, `opc`, `app`, `api`; `dashboard` on events recorded before means `app`), `client` |
-| Turn | `id` (`tn_` and 12 characters), `sessionId`, `status` (`queued`, `running`, `cancelling`, `completed`, `failed`, `cancelled`), `trigger` (`message`, `subagent`), `subagentId`, `ifBusy`, `input`, `author` (Actor or null), `steering` (list of `input`, `author`, `createdAt`), `createdAt`, `startedAt`, `endedAt`, `text`, `error` (TurnError or null), `reason` (`interrupted`, `withdrawn` or null), `forced`, `usage` (Usage or null) |
+| Turn | `id` (`tn_` and 12 characters), `sessionId`, `status` (`queued`, `running`, `cancelling`, `completed`, `failed`, `cancelled`), `trigger` (`message`, `subagent`, `schedule`), `subagentId`, `runId?`, `ifBusy`, `input`, `author` (Actor or null), `steering` (list of `input`, `author`, `createdAt`), `createdAt`, `startedAt`, `endedAt`, `text`, `error` (TurnError or null), `reason` (`interrupted`, `withdrawn` or null), `forced`, `usage` (Usage or null) |
 | TurnError | `code` (`model_rejected`, `model_unavailable`, `model_stream_failed`, `context_too_long`, `runtime_lost`, `runtime_failed`, `tool_failed`, `agent_failed`), `message` |
 | Usage | `inputTokens`, `outputTokens`, `reasoningTokens`, `cachedTokens`, `cacheWriteTokens`, `costUsd` |
 | Ask | `id` (`ak_` and 12 characters), `sessionId`, `turnId`, `kind` (`approval`, `question`, `secret`), `status` (`open`, `answered`, `dismissed`, `declined`, `interrupted`), `createdAt`, `closedAt`, `closedBy`, `answer`, `approval` (`toolName`, `callId`, `input`, `title`, `alwaysAllows`) or null, `question` (`questions`: each `id`, `header`, `text`, `multiSelect`, `options` of `label` and `description`) or null, `secret` (`name`, `purpose`, `file`) or null |
@@ -154,6 +163,9 @@ Pushed only on a Live `deltas:` stream; see [Live](/api/live#deltas). Each has `
 | QuestionAnswer | `answers`: each `questionId`, `choices[]`, `text \| null` |
 | DeclineAnswer | `message`, `messageSeq` |
 | Subagent | `id` (`sa_` and 12 characters), `sessionId`, `turnId`, `callId`, `name`, `agentType`, `background`, `status` (`running`, `completed`, `failed`, `stopped`), `activity`, `toolCalls`, `tokens`, `createdAt`, `endedAt`, `durationMs`, `result`, `resultTruncated`, `error` (`code`, `message`) or null, `stoppedBy` (Actor or null) |
+| Schedule | `id` (`sch_` and 16 characters), `sessionId`, `when` (ScheduleWhen), `action` (`type`: `session`, `turn`), `input`, `overlap` (`skip`, `allow`), `endsAt`, `status` (`active`, `paused`, `ended`), `statusBy` (Actor or null), `statusReason` (`failures`, `unattended`, `owner_gone`, `done`, `fired`, `passed`, `undone`, or null), `nextAt`, `lastRun` (ScheduleRun or null), `createdBy` (Actor), `createdAt`, `updatedAt`, `endedAt`. See [Schedules](/api/schedules) |
+| ScheduleWhen | `type`: `at` (with `at`), `cron` (with `cron`, `timezone`), or, read only, `event` (with `event`, `resultId`) |
+| ScheduleRun | `id` (`run_` and 16 characters), `scheduleId`, `sessionId`, `status` (`pending`, `running`, `quiet`, `reported`, `failed`, `skipped`, `missed`), `error` (`code`, `message`) or null, `started` (`sessionId`, `turnId`) or null, `scheduledAt`, `manual`, `createdAt`, `startedAt`, `endedAt` |
 | Capabilities | `models` (each `id`, `name`, `efforts[]`, `contextWindow`, `default`), `modes[]`, `features` (`steer`, `compact`, `terminal`, `workspace`, `reasoning`, `subagents`) |
 | Secret | `name`, `scope` (`session`, `me`, `organization`), `sessionId`, `file`, `effective`, `setBy`, `updatedAt` |
 | Result | `type` (`result`), `subtype` (`success`, `error`, `cancelled`, `waiting`), `isError`, `sessionId`, `turnId`, `status`, `result`, `error`, `reason`, `ask`, `url`, `durationMs`, `usage`, `subagents` (SubagentSummary list), `turn` |
@@ -174,10 +186,10 @@ An error body is `code`, `message`, and optionally `status`, `retryable`, `reque
 
 | Group | `code` values |
 | --- | --- |
-| Request | `invalid_request`, `unsupported_model`, `unsupported_effort`, `unsupported_mode`, `invalid_answer`, `answer_with_secret`, `invalid_path`, `invalid_archive`, `invalid_cursor`, `too_large`, `upgrade_required` |
+| Request | `invalid_request`, `unsupported_model`, `unsupported_effort`, `unsupported_mode`, `invalid_answer`, `answer_with_secret`, `invalid_path`, `invalid_archive`, `invalid_cursor`, `too_large`, `too_frequent`, `upgrade_required` |
 | Credential and access | `unauthenticated`, `forbidden`, `admin_required`, `insufficient_credits` |
-| Not found | `not_found`, `session_not_found`, `turn_not_found`, `ask_not_found`, `subagent_not_found`, `terminal_not_found`, `path_not_found`, `secret_not_found` |
-| Conflict | `id_conflict`, `idempotency_conflict`, `ask_closed`, `session_busy`, `turn_not_cancellable`, `queue_full`, `reset` (with `cursor` and `seq?`), `path_exists`, `subagent_ended`, `too_many_terminals`, `feature_unavailable`, `computer_not_set_up` |
+| Not found | `not_found`, `session_not_found`, `turn_not_found`, `ask_not_found`, `subagent_not_found`, `terminal_not_found`, `path_not_found`, `secret_not_found`, `schedule_not_found`, `run_not_found` |
+| Conflict | `id_conflict`, `idempotency_conflict`, `ask_closed`, `session_busy`, `turn_not_cancellable`, `queue_full`, `reset` (with `cursor` and `seq?`), `path_exists`, `subagent_ended`, `too_many_terminals`, `feature_unavailable`, `computer_not_set_up`, `schedule_ended`, `schedule_limit`, `too_deep`, `session_done`, `user_set`, `in_run` |
 | Retry later | `rate_limited`, `unavailable`, `computer_unavailable`, `internal` |
 
 `forbidden` carries a `reason`: `missing_scope`, `read_only`, `owner_only`, `terminal_owner_only` or `aside_owner_only`.
