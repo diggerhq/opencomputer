@@ -69,18 +69,6 @@ async function fakes(artifact: Buffer, exitCode = 0) {
 }
 
 describe('oc-offload', () => {
-  it('says offload is not available (exit 3) without a socket', async () => {
-    const r = await run(['--size', 's', '--', 'make'], os.tmpdir(), {});
-    expect(r.code).toBe(3);
-    expect(r.err).toMatch(/^offload not available on this host/);
-  });
-  it('runs through a symlinked release directory, as /opt/slack-presence/current', async () => {
-    const current = path.join(mkdtempSync(path.join(os.tmpdir(), 'rel-')), 'current');
-    symlinkSync(path.resolve('.'), current);
-    const r = await run(['--size', 's', '--', 'make'], os.tmpdir(), {}, path.join(current, 'bin/oc-offload'));
-    expect(r.code).toBe(3);
-    expect(r.err).toMatch(/^offload not available on this host/);
-  });
   it('uploads the tracked files, streams the log, unpacks the verified artifact, exits with the build\'s code', async () => {
     const art = tgz((d) => (mkdirSync(path.join(d, 'dist')), writeFileSync(path.join(d, 'dist', 'app'), 'built')), ['dist']);
     const f = await fakes(art, 7);

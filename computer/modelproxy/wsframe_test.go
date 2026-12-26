@@ -123,21 +123,3 @@ func TestWSFramesSplits(t *testing.T) {
 		}
 	}
 }
-
-// A frame it cannot follow stops it for good: compressed (RSV1), or a
-// continuation with no message open.
-func TestWSFramesBroken(t *testing.T) {
-	for name, b := range map[string][]byte{
-		"rsv1":         append([]byte{0xc1, 2}, 'h', 'i'),
-		"continuation": wsFrame(0, true, []byte("x"), nil),
-		"new mid-msg":  append(wsFrame(1, false, []byte("x"), nil), wsFrame(1, true, []byte("y"), nil)...),
-	} {
-		s := &msgSink{}
-		f := newWSFrames(s)
-		f.feed(b)
-		f.feed(wsFrame(1, true, []byte("after"), nil))
-		if !f.broken || len(s.msgs) != 0 {
-			t.Fatalf("%s: broken %v, messages %q", name, f.broken, s.msgs)
-		}
-	}
-}

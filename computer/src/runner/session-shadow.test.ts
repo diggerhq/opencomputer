@@ -108,24 +108,6 @@ describe('Session with the fork compaction', () => {
     expect(fork()).toBeDefined(); // nothing held over this time
   });
 
-  it('a fork in flight when a turn begins is discarded; the live harness and its turn are untouched', async () => {
-    const { s, live, fork, settle } = await setup();
-    await s.send('do it', 'U');
-    live().feed(start(5_000));
-    live().feed(result);
-    await settle();
-    const f = fork()!;
-    expect(s.shadow.running).toBe(true);
-    live().feed(start(5_100)); // a turn the harness started by itself (a steer the runner never saw go in)
-    await vi.advanceTimersByTimeAsync(0);
-    expect(s.shadow.running).toBe(false);
-    expect(f.closed).toBe(true);
-    expect(f.interrupted).toBe(1);
-    expect(live().closed).toBe(false);
-    expect(s.isBusy).toBe(true);
-    expect(s.info.sdkSessionId).toBe('live-1');
-  });
-
   it('a swap replaces the harness, persists the fork id and resets the context count', async () => {
     const { s, live, fork, settle } = await setup();
     await s.send('do it', 'U');

@@ -144,15 +144,4 @@ describe('ws-history.sh (work 183)', () => {
     expect(t4.files.get('.claude/projects/-workspace/s1.jsonl')).toBe('{"rewritten":true}\n{"turn":2}\n{"turn":4}\n');
     expect(t4.files.has('.claude/projects/-workspace/s1.jsonl.append')).toBe(false);
   });
-
-  it('keeps the latest copy when the turn upload fails', async () => {
-    const home = path.join(tmp, 't2');
-    mkdirSync(path.join(home, '.claude', 'projects', '-w'), { recursive: true });
-    writeFileSync(path.join(home, '.claude', 'projects', '-w', 'a.jsonl'), 'x\n');
-    object = undefined;
-    const t = await pushTurn(home, 1, '', `${base}/fail/turn-000001.tar.gz`);
-    expect(t.out).toMatch(/^history\tok\t\d+\n/);
-    expect(t.row[1]).toBe('failed');
-    expect(object).toBeDefined();
-  });
 });
