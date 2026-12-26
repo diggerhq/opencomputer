@@ -35,7 +35,7 @@ import { Delivered } from './Delivered'
 import { deleteAsk, markDone, replyTo } from './thread-acts'
 import { InspectLink } from './InspectLink'
 import { useSyncExternalStore } from 'react'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { FoldVertical, UnfoldVertical } from 'lucide-react'
 import { foldMode, view } from '../store/fold-mock'
 import { SettingsPickers } from './SettingsPickers'
 import { deviceOf } from './device-meta'
@@ -545,13 +545,12 @@ export function ThreadPane({ sid, sheet = false }: {
 // MOCK 204, round 2: the whole thread's older turns, in brief or in full.
 function ViewSwitch() {
   const v = useSyncExternalStore(view.subscribe, view.get)
-  const seg = 'text-muted-foreground h-6 rounded-sm px-2.5 text-meta font-normal hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm'
+  const full = v.all === 'full'
   return (
-    <Tip label="Older turns: summarised, or as they were written">
-      <ToggleGroup type="single" value={v.all} spacing={0.25} className="bg-accent mr-1 rounded-md p-0.5" aria-label="Older turns">
-        <ToggleGroupItem value="brief" size="sm" className={seg} onClick={() => view.all('brief')}>Summary</ToggleGroupItem>
-        <ToggleGroupItem value="full" size="sm" className={seg} onClick={() => view.all('full')}>Original</ToggleGroupItem>
-      </ToggleGroup>
+    <Tip label={full ? 'Show summaries of older turns' : 'Show older turns as written'}>
+      <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Older turns" aria-pressed={full} data-view-all onClick={() => view.all(full ? 'brief' : 'full')}>
+        {full ? <FoldVertical className="size-4" /> : <UnfoldVertical className="size-4" />}
+      </Button>
     </Tip>
   )
 }

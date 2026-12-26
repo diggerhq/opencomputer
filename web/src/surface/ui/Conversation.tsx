@@ -1420,7 +1420,7 @@ function ViewLine({ open, onClick, what }: { open: boolean; onClick: () => void;
       type="button"
       data-state={open ? 'open' : 'closed'}
       onClick={onClick}
-      className={cn(FOLD, HANG.fold, "relative pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-top-3 pointer-coarse:before:-bottom-2 pointer-coarse:before:content-['']")}
+      className={cn(FOLD, HANG.fold, "max-w-none relative pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-top-3 pointer-coarse:before:-bottom-2 pointer-coarse:before:content-['']")}
     >
       <span className={cn(SLOT, 'text-faint group-hover/turn:text-muted-foreground opacity-60 group-hover/turn:opacity-100 group-focus-visible:opacity-100')}>
         <ChevronRight className="size-3 transition-transform group-data-[state=open]:rotate-90" />
@@ -1455,7 +1455,7 @@ function FoldView({ data }: { data: FoldData }) {
       <div className="group/turn flex flex-col">
         {open ? <div className={BESIDE}><UserTurn item={data.user} /></div> : <Clamped item={data.user} lines={2} />}
         <div className="relative mt-7">
-          <div className="absolute -top-6 left-0 max-w-180">
+          <div className="absolute -top-6 left-0 w-max max-w-[calc(100vw-2rem)]">
             <ViewLine open={open} onClick={() => view.turn(data.user.key, !open)} what={what} />
           </div>
         {open ? (
