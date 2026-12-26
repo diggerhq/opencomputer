@@ -77,7 +77,7 @@ export interface State extends Kept {
   me: string
   // Storage has been read: what was seen before is on screen (R43).
   ready: boolean
-  // The server has answered since this page opened.
+  // The server's feed has been read whole since this page opened.
   synced: boolean
   status: 'connecting' | 'online' | 'offline'
   // The feed's rows, then those with Earlier's pages beneath and pending writes on top.
