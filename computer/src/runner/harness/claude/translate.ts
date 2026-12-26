@@ -62,14 +62,16 @@ function kindOf(type?: string): BlockKind {
 
 /**
  * The model provider refused a main-turn call for credits: the SDK's
- * `billing_error`, or the 402 it renders as text (OpenRouter refuses a call
- * its key's remaining limit can't cover).
+ * `billing_error`, the 402 it renders as text (OpenRouter refuses a call
+ * its key's remaining limit can't cover), or OpenRouter's 403 once the key's
+ * total limit is spent, which the SDK reports as `authentication_failed`.
  */
 export function isOutOfCredits(m: SDKMessage): boolean {
   if (m.type !== 'assistant' || m.parent_tool_use_id) return false;
   if (m.error === 'billing_error') return true;
   const content = m.message?.content;
-  return Array.isArray(content) && (content as Array<{ type: string; text?: string }>).some((b) => b.type === 'text' && /^API Error: 402\b/m.test(b.text ?? ''));
+  const said = (re: RegExp) => Array.isArray(content) && (content as Array<{ type: string; text?: string }>).some((b) => b.type === 'text' && re.test(b.text ?? ''));
+  return said(/^API Error: 402\b/m) || (m.error === 'authentication_failed' && said(/API Error: 403 Key limit exceeded\b/));
 }
 
 /** The main thread's model was refused for this seat (not a subagent's: those name their own model). */

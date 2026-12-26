@@ -1,6 +1,7 @@
 // A message the runner may not run (work 157): with no model route (model-access.ts's refusal), an API or web turn
 // fails with the reason, `model_unavailable`, instead of starting the harness with no credential; a Slack message is
-// answered with the same reason (main.ts).
+// answered with the same reason (main.ts). A turn the provider refuses for credits fails with what to do, not the
+// provider's raw error.
 
 import { afterEach, expect, it, vi } from 'vitest';
 import { ANN_CTX, assertEvent, openLog, tempSession } from '../../api/testing.js';
@@ -56,4 +57,26 @@ it('a turn whose model route is refused fails with the reason and never starts t
   expect(b.turn.status).toBe('running');
   expect(harness().filter((r) => (r as { harness: string }).harness === 'send')).toHaveLength(1);
   for (const e of log.journal.read(0, 10_000)) assertEvent(e);
+});
+
+it('a turn the provider refuses for credits fails with what to do instead of completing with no reply', async () => {
+  vi.resetModules();
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'], now: new Date('2026-12-04T00:00:00Z') });
+  const T = await import('./testing.js');
+  const { SessionApi } = await import('./api.js');
+  const t = T.fakeSession([]);
+  const tmp = tempSession();
+  const log = await openLog(tmp.file, tmp.sessionId);
+  const api = new SessionApi(log, t.sess, { owner: OWNER, suspend: () => {} });
+  cleanups.push(async () => (t.sess.end(), await log.release(), tmp.cleanup()));
+  const p = api.call('turns.send', { sessionId: tmp.sessionId, input: 'hi' }, ANN_CTX);
+  await t.settle();
+  expect((await p).error).toBeUndefined();
+  await t.feed({ t: 'message' }, { t: 'limit', kind: 'credits' }, T.done(0));
+  const events = log.journal.read(0, 10_000);
+  expect(events.filter((e) => e.type === 'turn.completed')).toEqual([]);
+  expect(events.filter((e) => e.type === 'turn.failed').map((e) => e.data)).toEqual([
+    { error: { code: 'model_rejected', message: expect.stringContaining('Connect your Claude or ChatGPT account under Connections') } },
+  ]);
+  for (const e of events) assertEvent(e);
 });
