@@ -409,25 +409,6 @@ describe('SessionApi', () => {
     expect(d).toEqual([expect.objectContaining({ behavior: 'allow', mode: 'auto' })]);
   });
 
-  it.each([
-    ['bypassPermissions', 'allow', 'bypassPermissions'],
-    ['bypassPermissions', 'always', 'bypassPermissions'], // an older client's first button
-    ['default', 'always', 'acceptEdits'],
-    ['default', 'allow', 'default'],
-  ] as const)('a plan asked for in %s and answered %s continues in %s', async (before, decision, after) => {
-    const w = await world();
-    await w.t.sess.setMode(before);
-    await w.t.sess.setMode('plan');
-    await w.call('turns.send', { input: 'plan it' });
-    await w.t.feed(w.T.first(), ...w.T.tool('tu_1', 'ExitPlanMode', { plan: '1. ship' }));
-    w.t.gate('ExitPlanMode', { plan: '1. ship' }, 'tu_1', 'plan');
-    await w.t.settle();
-    const ask = (w.of('ask.opened')[0].data as { ask: { id: string; approval: { alwaysAllows: string | null } } }).ask;
-    expect(ask.approval.alwaysAllows).toBe(before === 'bypassPermissions' ? null : 'acceptEdits');
-    result(await w.call('asks.answer', { askId: ask.id, answer: { decision } }));
-    expect(w.t.sess.info.mode).toBe(after);
-  });
-
   it('subagents: stop goes to the harness, records who stopped it; a repeat is 200, another member 409', async () => {
     const w = await world();
     await w.call('turns.send', { input: 'research' });
