@@ -334,9 +334,10 @@ if [[ "$(/nix/var/nix/profiles/default/bin/nix --version 2>/dev/null)" != *" $NI
     /nix/var/nix/profiles/default/bin/nix upgrade-nix --nix-store-paths-url "https://releases.nixos.org/nix/nix-$NIX_VERSION/fallback-paths.nix" \
       || warn "Nix not upgraded to $NIX_VERSION"
   else
+    # HOME and USER set here: Azure Run Command (rollout.sh) runs this without them, and the installer stops at "$HOME is not set".
     nix_installer="$(mktemp)"
     curl "${DL[@]}" -fsSL "https://releases.nixos.org/nix/nix-$NIX_VERSION/install" -o "$nix_installer" \
-      && sh "$nix_installer" --daemon --yes --no-channel-add --no-modify-profile </dev/null \
+      && HOME=/root USER=root sh "$nix_installer" --daemon --yes --no-channel-add --no-modify-profile </dev/null \
       || warn "Nix $NIX_VERSION not installed: threads on this computer have no deps_add"
     rm -f "$nix_installer"
   fi
