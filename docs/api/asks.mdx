@@ -61,7 +61,7 @@ The result is the closed ask and the `seq` of its `ask.closed` event. The prompt
 | Answer field | Rule |
 | --- | --- |
 | `decision` | Required on an approval |
-| `always` | Only when the ask's `approval.alwaysAllows` is set |
+| `always` | Only when the ask's `approval.alwaysAllows` is set, or on a plan approval |
 | `mode` | Only on a plan approval (`toolName` is `ExitPlanMode`) with `allow`. Sets the mode after the plan: `default`, `acceptEdits`, `auto` or `bypassPermissions` |
 | `answers` | Required on a question, one per question, each with a choice or `text` |
 | `choices` | Each is the `label` of one of the question's options; more than one only when `multiSelect` is true |

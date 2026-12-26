@@ -10,7 +10,9 @@
 // The access token is the cookie's kind of JWT (HS256, SESSION_JWT_SECRET)
 // with its own issuer, so no cookie verifier accepts it, a `dev` claim naming
 // the device, and a 15 minute life. The refresh token is stored per device
-// (migration 0025) as a hash and rotates on every use.
+// (migration 0025) as a hash and rotates on every use. The one it replaced
+// stays good until the replacement is used: a reply can be lost on the way (a
+// laptop going to sleep), and the app then still holds only the old one.
 
 import { base64url } from "jose";
 import { revokeLiveCredential } from "./computer_keys";
@@ -228,16 +230,21 @@ async function token(req: Request, env: AppAuthEnv): Promise<Response> {
   if (grant === "refresh_token") {
     const oldHash = await sha256Hex(field("refresh_token"));
     const row = await db
-      .prepare(`SELECT id, org_id, user_id FROM app_devices WHERE refresh_hash = ?1`)
+      .prepare(`SELECT id, org_id, user_id, refresh_hash FROM app_devices WHERE refresh_hash = ?1 OR previous_refresh_hash = ?1`)
       .bind(oldHash)
-      .first<{ id: string; org_id: string; user_id: string }>();
+      .first<{ id: string; org_id: string; user_id: string; refresh_hash: string }>();
     if (!row || (await memberRole(db, row.org_id, row.user_id)) === null) {
       return oauthError("invalid_grant", "The refresh token is unknown or revoked.");
     }
     const refresh = `ocr_${randomToken()}`;
+    // Only over the row as read: a cut-off request that finishes late must not
+    // replace the token its retry was given.
     const rotated = await db
-      .prepare(`UPDATE app_devices SET refresh_hash = ?1, last_used_at = ?2 WHERE id = ?3 AND refresh_hash = ?4`)
-      .bind(await sha256Hex(refresh), now, row.id, oldHash)
+      .prepare(
+        `UPDATE app_devices SET refresh_hash = ?1, previous_refresh_hash = ?2, last_used_at = ?3
+          WHERE id = ?4 AND refresh_hash = ?5`,
+      )
+      .bind(await sha256Hex(refresh), oldHash, now, row.id, row.refresh_hash)
       .run();
     if (rotated.meta.changes !== 1) return oauthError("invalid_grant", "The refresh token was already used.");
     return issued(env, row.org_id, row.user_id, row.id, refresh);
