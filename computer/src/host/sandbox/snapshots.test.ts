@@ -14,7 +14,22 @@ const record: SandboxRecord = {
 const records = { get: (id: string) => (id === 'r1' ? record : undefined) } as unknown as Records;
 const mounts = { workspace: () => '/data/people/p/sessions/T1-C1-1-1', registry: (_r: unknown, n: string) => `/data/people/p/wt/T1-C1-1-1/${n}` } as unknown as Mounts;
 
-function setup(answer: (call: number, script: string) => Promise<string>, history?: (person: string, thread: string) => Promise<{ putUrl?: string; getUrl?: string }>) {
+/** The bucket's turns.json, as the presigned URLs reach it: one object, whatever the URL. */
+type Bucket = { turns?: string; fail?: 'get' | 'put'; puts: string[]; fetch: typeof fetch };
+function fakeBucket(turns?: object): Bucket {
+  const b: Bucket = { puts: [], ...(turns && { turns: JSON.stringify(turns) }), fetch: (async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'PUT') {
+      if (b.fail === 'put') return new Response('', { status: 500 });
+      b.puts.push(String(init.body)); b.turns = String(init.body);
+      return new Response('', { status: 200 });
+    }
+    if (b.fail === 'get') return new Response('', { status: 503 });
+    return b.turns === undefined ? new Response('', { status: 404 }) : new Response(b.turns, { status: 200 });
+  }) as typeof fetch };
+  return b;
+}
+
+function setup(answer: (call: number, script: string) => Promise<string>, history?: (person: string, thread: string, object?: string) => Promise<{ putUrl?: string; getUrl?: string }>, toolchain?: (person: string, key: string) => { packages: string[]; lock?: string } | undefined, bucket: Bucket = fakeBucket()) {
   const calls: { script: string; args: string[]; binds?: unknown[]; in?: string; stdin?: unknown }[] = [];
   const helper = (_person: string, binds: unknown[]): ScriptRunner => ({
     run: async (script: string, args: string[], o: { stdin?: unknown }) => (calls.push({ script, args, binds, ...(o.stdin !== undefined && { stdin: o.stdin }) }), answer(calls.length, script)),
@@ -22,8 +37,8 @@ function setup(answer: (call: number, script: string) => Promise<string>, histor
   const scripts = (id: string): ScriptRunner => ({
     run: async (script: string, args: string[]) => (calls.push({ script, args, in: id }), answer(calls.length, script)),
   }) as unknown as ScriptRunner;
-  const s = sandboxSnapshots({ records, mounts, helper, scripts, home: (id) => `sp-home-${id}`, history, dir: mkdtempSync(path.join(tmpdir(), 'snapshots-')) });
-  return { s, calls };
+  const s = sandboxSnapshots({ records, mounts, helper, scripts, home: (id) => `sp-home-${id}`, history, toolchain, fetch: bucket.fetch, dir: mkdtempSync(path.join(tmpdir(), 'snapshots-')) });
+  return { s, calls, bucket };
 }
 
 describe('thread snapshots (work 183)', () => {
@@ -39,6 +54,7 @@ describe('thread snapshots (work 183)', () => {
   it('runs in a helper with the workspace and registries read-only, and records the result', async () => {
     const { s, calls } = setup(async () => '1\tok\tabc\tdef\tsp/k\t0\n2\tfailed\tfatal: no\n');
     await s.turnEnded('r1');
+    // no bucket to number turns in: no turn ref
     expect(calls[0]!.args).toEqual(['/workspace', 'T1-C1-1-1', 'alpha', 'beta']);
     expect(calls[0]!.binds).toEqual([
       { src: '/data/people/p/sessions/T1-C1-1-1', dst: '/workspace', ro: true },
@@ -112,11 +128,12 @@ describe('thread snapshots (work 183)', () => {
 
   it('saves the history after the worktrees, from the home read-only, with the URL on stdin; a failure is recorded', async () => {
     const asked: string[] = [];
-    const urls = async (p: string, t: string) => (asked.push(`${p}/${t}`), { putUrl: 'https://t3/put', getUrl: 'https://t3/get' });
+    const urls = async (p: string, t: string, o?: string) => (asked.push(`${p}/${t}${o ? `/${o}` : ''}`), { putUrl: `https://t3/put${o ? `/${o}` : ''}`, getUrl: 'https://t3/get' });
     const { s, calls } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : 'history\tok\t1234\n'), urls);
     await s.turnEnded('r1');
-    expect(asked).toEqual(['p/T1-C1-1-1']);
-    expect(calls[1]).toEqual({ script: 'ws-history.sh', args: ['push', '/home/agent'], binds: [{ src: 'sp-home-r1', dst: '/home/agent', ro: true }], stdin: 'https://t3/put\n' });
+    expect(asked).toEqual(['p/T1-C1-1-1/turns.json', 'p/T1-C1-1-1/turns.json', 'p/T1-C1-1-1', 'p/T1-C1-1-1/turn-000001.tar.gz']);
+    expect(calls[1]).toMatchObject({ script: 'ws-history.sh', args: ['push', '/home/agent'], binds: [{ src: 'sp-home-r1', dst: '/home/agent', ro: true }] });
+    expect(String(calls[1]!.stdin).split('\n').slice(0, 2)).toEqual(['https://t3/put', 'https://t3/put/turn-000001.tar.gz']);
     expect(s.last('p', record.key)?.history).toEqual({ ok: true, bytes: 1234 });
     const f = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : 'history\tfailed\tupload: HTTP 403\n'), urls);
     await f.s.turnEnded('r1');
@@ -124,6 +141,59 @@ describe('thread snapshots (work 183)', () => {
     const g = setup(async () => '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n', async () => Promise.reject(new Error('Thread history is not configured on this gateway')));
     await g.s.turnEnded('r1');
     expect(g.s.last('p', record.key)?.history).toEqual({ ok: false, error: 'Thread history is not configured on this gateway' });
+  });
+
+  it('saves one object per turn: numbered, indexed, and given the last saved manifest; a failed one never fails the history', async () => {
+    const urls = async (_p: string, _t: string, o?: string) => ({ putUrl: `https://t3/${o ?? 'claude.tar.gz'}`, getUrl: 'https://t3/get' });
+    let turnRow = `turn\tok\t99\t${Buffer.from('5 aa .claude/x.jsonl\n').toString('base64')}\n`;
+    const { s, calls } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tnone\t-\t-\t0\n' : `history\tok\t1234\n${turnRow}`), urls,
+      () => ({ packages: ['ripgrep'], lock: 'L' }));
+    await s.turnEnded('r1');
+    const [full, turnUrl, index, ...old] = String(calls[1]!.stdin).split('\n');
+    expect([full, turnUrl, old.join('\n')]).toEqual(['https://t3/claude.tar.gz', 'https://t3/turn-000001.tar.gz', '']);
+    expect(JSON.parse(index!)).toMatchObject({ turn: 1, repos: { alpha: 'abc', beta: null }, toolchain: { packages: ['ripgrep'], lock: 'L' } });
+    expect(s.last('p', record.key)).toMatchObject({ turn: 1, turnObject: { ok: true, bytes: 99 } });
+    turnRow = 'turn\tfailed\tupload: HTTP 500\n';
+    await s.turnEnded('r1');
+    expect(calls[2]!.args[0]).toBe('--turn=2');
+    expect(String(calls[3]!.stdin).split('\n').slice(1, 2)).toEqual(['https://t3/turn-000002.tar.gz']);
+    expect(String(calls[3]!.stdin).split('\n').slice(3).join('\n')).toBe('5 aa .claude/x.jsonl\n');
+    expect(s.last('p', record.key)).toMatchObject({ turn: 2, history: { ok: true, bytes: 1234 }, turnObject: { ok: false, error: 'upload: HTTP 500' } });
+    turnRow = '';
+    await s.turnEnded('r1');
+    // the failed turn's changes go in the next: the manifest stayed where turn 1 left it
+    expect(String(calls[5]!.stdin).split('\n').slice(3).join('\n')).toBe('5 aa .claude/x.jsonl\n');
+    expect(s.last('p', record.key)).toMatchObject({ turn: 3, history: { ok: true }, turnObject: { ok: false, error: 'no result' } });
+  });
+
+  it('numbers turns from the bucket, so a thread that moves to another computer never writes a turn twice', async () => {
+    const urls = async (_p: string, _t: string, o?: string) => ({ putUrl: `https://t3/${o ?? 'claude.tar.gz'}`, getUrl: `https://t3/${o ?? 'claude.tar.gz'}` });
+    const m = Buffer.from('5 aa .claude/x.jsonl\n').toString('base64');
+    const answer = async (_n: number, script: string) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tnone\t-\t-\t0\n' : `history\tok\t1234\nturn\tok\t99\t${m}\n`);
+    // another computer saved turns 1 to 7: this one, with no state of its own, goes on at 8 from its manifest
+    const { s, calls, bucket } = setup(answer, urls, undefined, fakeBucket({ turn: 7, manifest: Buffer.from('3 bb .claude/x.jsonl\n').toString('base64') }));
+    await s.turnEnded('r1');
+    expect(calls[0]!.args[0]).toBe('--turn=8');
+    expect(String(calls[1]!.stdin).split('\n').slice(1, 2)).toEqual(['https://t3/turn-000008.tar.gz']);
+    expect(String(calls[1]!.stdin).split('\n').slice(3).join('\n')).toBe('3 bb .claude/x.jsonl\n');
+    // claimed before anything of turn 8 is written, then the new manifest once its object is saved
+    expect(bucket.puts.map((x) => JSON.parse(x))).toEqual([{ turn: 8, manifest: Buffer.from('3 bb .claude/x.jsonl\n').toString('base64') }, { turn: 8, manifest: m }]);
+    expect(s.last('p', record.key)).toMatchObject({ turn: 8, turnObject: { ok: true }, manifest: m });
+    // the bucket cannot be read: no turn numbered, no turn ref or object, the latest copy still saved
+    bucket.fail = 'get';
+    await s.turnEnded('r1');
+    expect(calls[2]!.args[0]).toBe('/workspace');
+    expect(String(calls[3]!.stdin).split('\n').slice(1, 2)).toEqual(['']);
+    expect(s.last('p', record.key)).toMatchObject({ turn: 8, history: { ok: true }, turnObject: { ok: false, error: 'turn not numbered: download: HTTP 503' } });
+    // nor claimed
+    bucket.fail = 'put';
+    await s.turnEnded('r1');
+    expect(calls[4]!.args[0]).toBe('/workspace');
+    expect(s.last('p', record.key)).toMatchObject({ turn: 8, turnObject: { ok: false, error: 'turn not numbered: upload: HTTP 500' } });
+    // back: turn 9
+    delete bucket.fail;
+    await s.turnEnded('r1');
+    expect(calls[6]!.args[0]).toBe('--turn=9');
   });
 
   it('does not verify a thread whose history was not saved', async () => {

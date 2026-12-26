@@ -17,7 +17,7 @@ export const LEFT = 'in-data-[list=hidden]:pl-22.5'
 
 // A pane's column, which keeps its width while the pane animates.
 export const IN =
-  'flex h-full min-w-0 flex-col max-[700px]:max-w-full sm:min-w-[340px]'
+  'flex h-full min-w-0 flex-col phone:max-w-full sm:min-w-[340px]'
 // The conversation's measure, 45rem (max-w-180), centered in the pane with at
 // least 1rem either side. As padding on a scroll area it holds the content;
 // as margin it places a composer under it.
@@ -31,3 +31,6 @@ export const UNDER =
 // A block in a conversation: a proposal or an ask, with its buttons.
 export const BLOCK = 'bg-card max-w-140 rounded-lg border px-4 py-3'
 export const ACTS = 'mt-3 flex flex-wrap items-center gap-2'
+// What stands over the text in the composer's frame. The frame is padded for the input; this fills it to the edges.
+export const TRAY =
+  'bg-[color-mix(in_oklab,var(--card),var(--foreground)_2.5%)] text-reading @container relative -mx-1.5 -mt-1.5 rounded-t-[11px] border-b'

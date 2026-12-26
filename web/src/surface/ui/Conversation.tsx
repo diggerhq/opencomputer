@@ -865,10 +865,14 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
 const pointable = (item: Item) =>
   (item.kind === 'agent' && !item.streaming) || (item.kind === 'user' && !item.state)
 
-// What can be done with a whole message, under its end while the pointer is on it: in the space before
-// the next one, the only place no line of text can reach. Nothing shows at rest. A phone has no hover:
-// there a passage is selected.
-function MsgActs({ sid }: { sid: string }) {
+// A message ends short of the pane's edge by what its acts need beside it (4.25rem): the pane, less the
+// margin before it (MEASURE) and that. The widest panes have the room outside the measure.
+const BESIDE = 'max-w-180 [@media(hover:hover)]:max-w-[min(45rem,100cqw-5.25rem,50cqw+18.25rem)]'
+
+// What can be done with a whole message, right beside it while the pointer is on it: level with its first
+// line, and with the top of the view once that has scrolled away, so they are straight across from any
+// line. Nothing shows at rest. A phone has no hover: there a passage is selected.
+function MsgActs({ sid, mine }: { sid: string; mine: boolean }) {
   const surface = useSurface()
   const ref = useRef<HTMLDivElement>(null)
   const target = (): Target | null => {
@@ -885,13 +889,17 @@ function MsgActs({ sid }: { sid: string }) {
       ref={ref}
       data-msg-acts
       data-nocopy=""
-      className={cn(
-        // As high as the least space under a message (see gapAbove); the first icon's ink stands under the text's edge.
-        // As wide as the message, so a pointer on its way there from anywhere in it does not lose them.
-        'invisible absolute top-full right-0 -left-[5px] flex h-3 items-center opacity-0 transition-opacity delay-75 duration-100 group-hover/msg:visible group-hover/msg:opacity-100 has-focus-visible:visible has-focus-visible:opacity-100 [@media(hover:none)]:hidden',
-      )}
+      // As high as the message and touching it: a pointer that goes across from any line keeps them.
+      className="absolute inset-y-0 left-full w-15 pl-1 [@media(hover:none)]:hidden"
     >
-      <MessageActs sid={sid} target={target} />
+      <div
+        className={cn(
+          'invisible sticky top-0 flex w-fit opacity-0 transition-opacity delay-75 duration-100 group-hover/msg:visible group-hover/msg:opacity-100',
+          mine && 'mt-2.5',
+        )}
+      >
+        <MessageActs sid={sid} target={target} />
+      </div>
     </div>
   )
 }
@@ -1077,6 +1085,9 @@ function Transcript(props: {
         take.current = true
       }
     }
+    // The view growing back gives the room back (a phone's keyboard going down, a waiting message
+    // read): the page left the end for a reader who has not moved since, so it follows again.
+    if (!over && still.current.over && take.current && !pinned.current) pin(true)
     // Steps folding to one line can bring the end back into view.
     if (!over && pinned.current) still.current.over = false
     return fresh
@@ -1240,7 +1251,7 @@ function Transcript(props: {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {find.on && <FindBar find={find} />}
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="@container relative flex min-h-0 flex-1 flex-col">
         <div
           className={cn(
             'scroll-edges flex min-h-0 w-full min-w-0 flex-1 outline-none [scrollbar-width:thin] flex-col gap-4 overflow-x-hidden overflow-y-auto pt-6 pb-8 [overflow-anchor:none]',
@@ -1297,22 +1308,24 @@ function Transcript(props: {
                     data-index={it.index}
                     data-row-key={row.key}
                     data-msg={row.item && pointable(row.item) ? row.item.key : undefined}
-                    // Over the next row while pointed at: its acts stand in that row's space.
-                    className="absolute top-0 left-0 flex w-full flex-col hover:z-[1] has-focus-visible:z-[1]"
+                    className="absolute left-0 flex w-full flex-col"
                     data-arrived={flash === row.key || undefined}
-                    style={{ paddingTop: row.gap, transform: `translateY(${it.start}px)` }}
+                    // By top, not a transform: what sticks to the view inside a row (MsgActs) does not see a transform.
+                    style={{ paddingTop: row.gap, top: it.start }}
                   >
                     {row.item ? (
                       <div
                         data-msg-body={pointable(row.item) || undefined}
                         className={cn(
-                          pointable(row.item) && cn('group/msg relative', row.item.kind === 'user' ? 'w-fit max-w-180' : 'max-w-180'),
+                          (row.item.kind === 'agent' || row.item.kind === 'user') && BESIDE,
+                          // As wide as its words, so its acts stand near them; a block that fills the measure still does.
+                          pointable(row.item) && 'group/msg relative w-fit has-[pre,table,hr]:w-full',
                           flash === row.key &&
                             'animate-arrive -mx-2 rounded-md px-2',
                         )}
                       >
                         <ItemView item={row.item} />
-                        {pointable(row.item) && <MsgActs sid={sid} />}
+                        {pointable(row.item) && <MsgActs sid={sid} mine={row.item.kind === 'user'} />}
                       </div>
                     ) : (
                       <DayLine at={row.day!} fresh={leftDock.has(row.key.slice(4))} />
@@ -1327,7 +1340,8 @@ function Transcript(props: {
           <Button
             size="sm"
             variant="outline"
-            className="bg-popover shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full"
+            // Not over the few lines a phone's keyboard leaves: it is back once the keyboard is down.
+            className="bg-popover shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full in-data-[keyboard]:hidden"
             onClick={() => {
               const el = ref.current
               if (!el) return

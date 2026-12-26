@@ -122,6 +122,8 @@ NODE_MAJOR="${NODE_MAJOR:-24}"
 PLAYWRIGHT_VERSION="${PLAYWRIGHT_VERSION:-1.64.1}"
 # Pinned: the Codex harness speaks this version's app-server protocol (work 082; src/runner/harness/codex/).
 CODEX_VERSION="${CODEX_VERSION:-0.179.0}"
+# Work 183: the Nix the host builds the threads' toolchains with (deps_add).
+NIX_VERSION="${NIX_VERSION:-2.36.1}"
 INSTALL_DOCKER="${INSTALL_DOCKER:-0}"
 CODE_ONLY="${CODE_ONLY:-0}"
 
@@ -319,6 +321,41 @@ if ! command -v cloudflared >/dev/null; then
   apt-get install -y -q cloudflared
 fi
 cloudflared --version || warn "cloudflared --version failed"
+
+# --------------------------------------------------------------------------- nix
+# Nix, multi-user, for the threads' toolchains (work 183, host/sandbox/toolchains.ts):
+# the host builds what a thread asked for with deps_add, every container sees
+# /nix/store read-only. Outside CODE_ONLY, like visuals. Pinned; an install that
+# fails leaves the computer without deps_add, never without sessions. The daemon
+# builds in its own sandbox; only the binary cache is trusted.
+if [[ "$(/nix/var/nix/profiles/default/bin/nix --version 2>/dev/null)" != *" $NIX_VERSION" ]]; then
+  log "Nix $NIX_VERSION"
+  if [[ -x /nix/var/nix/profiles/default/bin/nix ]]; then
+    /nix/var/nix/profiles/default/bin/nix upgrade-nix --nix-store-paths-url "https://releases.nixos.org/nix/nix-$NIX_VERSION/fallback-paths.nix" \
+      || warn "Nix not upgraded to $NIX_VERSION"
+  else
+    # HOME and USER set here: Azure Run Command (rollout.sh) runs this without them, and the installer stops at "$HOME is not set".
+    nix_installer="$(mktemp)"
+    curl "${DL[@]}" -fsSL "https://releases.nixos.org/nix/nix-$NIX_VERSION/install" -o "$nix_installer" \
+      && HOME=/root USER=root sh "$nix_installer" --daemon --yes --no-channel-add --no-modify-profile </dev/null \
+      || warn "Nix $NIX_VERSION not installed: threads on this computer have no deps_add"
+    rm -f "$nix_installer"
+  fi
+  install -d -m 0755 /etc/nix
+  cat > /etc/nix/nix.conf <<'NIXCONF'
+# provision.sh (work 183): the host's builds of threads' toolchains.
+build-users-group = nixbld
+sandbox = true
+experimental-features = nix-command flakes
+accept-flake-config = false
+allow-import-from-derivation = false
+substituters = https://cache.nixos.org/
+trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+max-jobs = auto
+NIXCONF
+  systemctl restart nix-daemon.service 2>/dev/null || true
+fi
+/nix/var/nix/profiles/default/bin/nix --version || warn "nix --version failed"
 
 # --------------------------------------------------------------------------- codex
 # Codex CLI, which a `harness: 'codex'` session runs as `codex app-server`

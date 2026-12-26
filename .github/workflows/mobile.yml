@@ -1,0 +1,116 @@
+name: Mobile
+
+# The iPhone app (mobile/): an unsigned archive as the check, and on main the
+# same archive signed and uploaded to TestFlight (mobile/README.md, "TestFlight").
+
+on:
+  pull_request:
+    paths:
+      - mobile/**
+      - .github/workflows/mobile.yml
+  push:
+    branches: [main]
+    paths:
+      - mobile/**
+      - .github/workflows/mobile.yml
+  # To ship a change made only in web/.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  archive:
+    name: iPhone archive
+    # Apple takes uploads built with Xcode 26 or later, the default on this image.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # Capacitor's CLI needs 24.
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            mobile/package-lock.json
+            sdks/typescript/package-lock.json
+            web/package-lock.json
+      - name: Dependencies
+        run: |
+          (cd mobile && npm ci --no-audit --no-fund) & a=$!
+          (cd sdks/typescript && npm ci --no-audit --no-fund) & b=$!
+          (cd web && npm ci --no-audit --no-fund) & c=$!
+          wait $a; wait $b; wait $c
+      - name: The surface's desktop bundle
+        working-directory: web
+        run: npm run build:desktop
+      - name: Into the iOS project
+        working-directory: mobile
+        run: npm run bundle && npx cap sync ios
+      # Unsigned: signing here would want a development certificate and a
+      # registered device. The export below signs for distribution. Once the app
+      # has entitlements (push), an unsigned archive would lose them.
+      - name: Archive
+        working-directory: mobile/ios/App
+        run: |
+          xcodebuild archive -project App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }}.${{ github.run_attempt }}
+      - name: What was built
+        run: |
+          plutil -p "$RUNNER_TEMP/App.xcarchive/Info.plist"
+          app="$RUNNER_TEMP/App.xcarchive/Products/Applications/App.app"
+          test -f "$app/public/index.html"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = dev.opencomputer.app.beta
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/App.xcarchive.tgz" App.xcarchive
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone-archive
+          path: ${{ runner.temp }}/App.xcarchive.tgz
+          retention-days: 7
+
+  testflight:
+    name: TestFlight
+    needs: archive
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 30
+    environment: mobile-release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: iphone-archive
+          path: ${{ runner.temp }}
+      - name: Sign and upload
+        env:
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for name in ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID APPLE_TEAM_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::warning::Not uploaded to TestFlight: $name is not set (mobile/README.md)"
+              exit 0
+            fi
+          done
+          cd "$RUNNER_TEMP"
+          tar -xzf App.xcarchive.tgz
+          trap 'rm -f "$RUNNER_TEMP/asc.p8"' EXIT
+          (umask 077; printf '%s\n' "$ASC_API_KEY_P8" > asc.p8)
+          plutil -create xml1 export.plist
+          plutil -insert method -string app-store-connect export.plist
+          plutil -insert destination -string upload export.plist
+          plutil -insert signingStyle -string automatic export.plist
+          plutil -insert teamID -string "$APPLE_TEAM_ID" export.plist
+          plutil -insert manageAppVersionAndBuildNumber -bool NO export.plist
+          xcodebuild -exportArchive -archivePath App.xcarchive -exportPath export \
+            -exportOptionsPlist export.plist -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc.p8" \
+            -authenticationKeyID "$ASC_API_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_API_ISSUER_ID"

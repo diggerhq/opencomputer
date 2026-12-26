@@ -251,6 +251,8 @@ export class Session {
   }
 
   async setMode(mode: PermissionMode) {
+    if (mode !== 'plan') this.info.modeBeforePlan = undefined;
+    else if (this.info.mode !== 'plan') this.info.modeBeforePlan = this.info.mode;
     this.info.mode = mode;
     this.persist();
     if (this.run) await Effect.runPromise(this.run.harness.setMode(mode));

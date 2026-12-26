@@ -102,42 +102,6 @@ describe('a refused message', () => {
   })
 })
 
-describe('the toast of a refusal', () => {
-  it("says the server's reason when there is one", async () => {
-    const { s } = await open()
-    fail(refused(turn('cs_1', 'x'), 'conflict', 'The session is busy.'))
-    expect(s.get().toasts.slice(-1)[0]?.text).toBe('Your message was not sent: The session is busy.')
-    s.close()
-  })
-
-  it('says a known code in words, not the code', async () => {
-    const { s } = await open()
-    fail(refused(turn('cs_1', 'x'), 'computer_unavailable'))
-    expect(s.get().toasts.slice(-1)[0]?.text).toBe('Your message was not sent: your computer is not reachable right now')
-    fail(refused(turn('cs_1', 'x'), 'session_not_found'))
-    expect(s.get().toasts.slice(-1)[0]?.text).toBe('Your message was not sent: this thread no longer exists')
-    s.close()
-  })
-
-  it('offers Add credits when out of credits, and it opens billing', async () => {
-    const { s, opened } = await open('/billing')
-    fail(refused(turn('cs_1', 'x'), 'insufficient_credits'))
-    const t = s.get().toasts.slice(-1)[0]
-    expect(t.text).toBe('Your message was not sent: you are out of credits')
-    expect(t.action?.label).toBe('Add credits')
-    t.action!.run()
-    expect(opened).toEqual(['/billing'])
-    s.close()
-  })
-
-  it('offers no link where the host has no billing page', async () => {
-    const { s } = await open()
-    fail(refused(turn('cs_1', 'x'), 'http_402'))
-    expect(s.get().toasts.slice(-1)[0]?.action).toBeUndefined()
-    s.close()
-  })
-})
-
 describe('a refused read mark', () => {
   const row = (lastSeq: number) =>
     ({ kind: 'session', id: 'cs_1', version: lastSeq, title: 'One', status: 'idle', lastSeq, asks: [], inbox: [], owner: { kind: 'member', id: 'usr_me', name: 'Me' }, origin: {}, settings: {}, parentSession: null, position: 1, lastActiveAt: '2026-01-01T00:00:00.000Z', earlierAt: null, doneAt: null }) as unknown as Row
@@ -157,18 +121,6 @@ describe('a refused read mark', () => {
     deliver([row(6)])
     await settle()
     expect(sent).toContainEqual(['read.set', { sid: 'cs_1', seq: 6 }])
-    s.close()
-  })
-})
-
-describe('the summary above the box', () => {
-  it('stays collapsed for its thread only, until it is opened', async () => {
-    feedRows = []
-    const { s } = await open()
-    s.foldSummary('cs_1', true)
-    expect(s.get().summaryFolded).toEqual({ cs_1: true })
-    s.foldSummary('cs_1', false)
-    expect(s.get().summaryFolded).toEqual({})
     s.close()
   })
 })

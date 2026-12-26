@@ -90,6 +90,7 @@ describe('the marks a thread makes on itself', () => {
       { id: 'toolu_1' },
     );
     expect(r.content[0].text).toMatch(/^Raised the need nd_0000000000000001/);
+    expect(r.content[0].text).toContain('write your full reply as your last message');
     expect(t.calls).toEqual([
       {
         method: 'PUT',
@@ -106,7 +107,7 @@ describe('the marks a thread makes on itself', () => {
     expect((await invoke(t.tools.need_you!, { what: 'Pick', options: five })).isError).toBe(true);
     expect((await invoke(t.tools.need_you!, { what: 'Pick', options: [{ label: 'a' }], recommend: 'b' })).isError).toBe(true);
     expect(t.calls).toEqual([]);
-    expect((await invoke(t.tools.need_you!, { what: 'Approve the plan?' })).content[0].text).toBe('Marked as needing the person.');
+    expect((await invoke(t.tools.need_you!, { what: 'Approve the plan?' })).content[0].text).toMatch(/^Marked as needing the person\. When your other tool calls are done, write your full reply/);
     expect(t.calls[0]!.o?.body).toEqual({ what: 'Approve the plan?' });
   });
 

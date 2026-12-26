@@ -7,9 +7,9 @@ const TEXT = (type: string) =>
   type.startsWith('text/') || /json|yaml|xml/.test(type)
 
 /** The address the web app requests for a result's bytes. Same origin, so the dashboard cookie goes with it. */
-export function rawFileHref(platform: 'web' | 'desktop', id: string): string {
+export function rawFileHref(platform: 'web' | 'desktop' | 'mobile', id: string): string {
   const path = `/work/results/${encodeURIComponent(id)}/file`
-  return platform === 'desktop'
+  return platform !== 'web'
     ? `/api${path}`
     : `/api/managed-agents/computer${path}`
 }
