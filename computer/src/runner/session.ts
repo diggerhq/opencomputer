@@ -241,16 +241,8 @@ export class Session {
     if (this.busy) await (this.hooks.turns?.interrupting('cancelled'), this.stopTurn());
   }
 
-  /**
-   * Takes back the steer sent as `id` if the agent has not read it yet (the app's Edit and Remove
-   * on a waiting message): true when it is gone.
-   */
-  async withdraw(id: string): Promise<boolean> {
-    const h = this.run?.harness;
-    if (!this.busy || !h?.withdraw) return false;
-    return Effect.runPromise(h.withdraw(id));
-  }
-
+  /** Takes back the steer sent as `id` if the agent has not read it (the app's Edit and Remove): true when gone. */
+  async withdraw(id: string) { const h = this.busy ? this.run?.harness : undefined; return h?.withdraw ? Effect.runPromise(h.withdraw(id)) : false; }
   /** The harness would not stop (the API's 10 s): its process ends, and the pump ends the turn `crashed`. */
   kill() { this.run && close(this.run); }
   get asks() { return this.hooks.api?.asks; }
