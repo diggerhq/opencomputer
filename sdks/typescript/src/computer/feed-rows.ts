@@ -31,6 +31,8 @@ export interface SessionRow extends RowBase<"session">, Omit<Session, "id"> {
   lastAgentSeq: number;
   blocked: boolean;
   inbox: InboxEntry[];
+  /** Which of the session's summaries `inbox` is from, as a write's 202 names it; absent on a row from a server without it. */
+  revision?: number;
   machine: string;
   /** No longer written once threads have parents (design 026 6.1): null until the field is removed. */
   role: null | "track" | "start";

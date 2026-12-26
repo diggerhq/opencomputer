@@ -46,3 +46,20 @@ it("a turn asks to be answered once stored, and is marked stored until its messa
   queue.onEvents("cs_1", [{ type: "message.received", turnId: "tn_1" } as never])();
   expect(queue.pending.get()).toEqual([]);
 });
+
+it("a row from before the session took the turn does not end it; one of its 202's revision does", async () => {
+  const o = { storage: memoryStorage(), fetch: async () => new Response(JSON.stringify({ accepted: true, id: "tn_1", revision: 7 }), { status: 202 }) } as unknown as ClientOptions;
+  const at = (version: number, revision: number) => ({ kind: "session", id: "cs_1", version, revision, inbox: [] });
+  let version = 1;
+  // The row moves while the request is out, as a running agent's does.
+  const feed = { active: () => true, version: () => 1, row: () => at(version++, 5), catchUp: () => {} } as unknown as FeedView;
+  const queue = createQueue(createCtx(o), feed, {} as Attachments);
+  queue.load([]);
+  await queue.add({ kind: "turn", sessionId: "cs_1", turnId: "tn_1", input: "hi" }).settled;
+  const frame = (row: unknown) => queue.onFeed({ rows: [row], gone: [], version: 1 } as never)();
+  frame(at(8, 6));
+  expect(queue.pending.get()).toMatchObject([{ turnId: "tn_1", stored: true }]);
+  // Delivered before any row showed it in the inbox.
+  frame(at(9, 8));
+  expect(queue.pending.get()).toEqual([]);
+});

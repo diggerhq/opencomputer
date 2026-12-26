@@ -670,7 +670,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     if (!taken.ok) return taken;
     this.kick();
     if (opts.wait && this.outcome(entry.id).state === "waiting") await this.drained(ACCEPT_WAIT_MS);
-    return { ok: true, id: entry.id, duplicate: taken.duplicate, outcome: this.outcome(entry.id) };
+    return { ok: true, id: entry.id, duplicate: taken.duplicate, outcome: this.outcome(entry.id), revision: this.meta.revision };
   }
 
   /** The owed drain's run, `ms` at most. */

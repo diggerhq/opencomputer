@@ -13,7 +13,7 @@ export async function entryId(prefix: string, length: number, seed?: unknown): P
   return crockfordId(prefix, length, seed === undefined ? undefined : base64url.decode(await hashOf(seed))!);
 }
 
-type Sent = { delivered: unknown } | { waking: true } | { response: Response };
+type Sent = { delivered: unknown } | { waking: true; revision: number } | { response: Response };
 
 /**
  * A turn whose sender asked `Prefer: respond-async` (RFC 7240) is answered once stored, without waiting
@@ -39,5 +39,5 @@ export async function sendEntry(env: ActorEnv, p: Principal, sessionId: string, 
   const { outcome } = accepted;
   if (outcome.state === "delivered") return { delivered: outcome.result ?? null };
   if (outcome.state === "refused") return { response: hostErrorOf(out, outcome.error) };
-  return { waking: true };
+  return { waking: true, revision: accepted.revision };
 }

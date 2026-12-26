@@ -30,7 +30,7 @@ async function withActor<T>(name: string, fn: (org: OrgDurableObject, sql: Sql, 
     const rec = (call: string) => async (...args: unknown[]) => void calls.push([call, ...args]);
     org.out = {
       computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), setSurfaces: rec("Computer.setSurfaces"), changed: rec("Computer.changed"), accessCarry: async () => ({ accessDefault: null, apiAccessDefault: null }) }),
-      log: () => ({ setAccess: rec("SessionLog.setAccess"), attended: rec("SessionLog.attended"), destroy: rec("SessionLog.destroy"), events: async () => ({ ok: false, code: "not_found" }) as never, accept: async (_p, entry) => ({ ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
+      log: () => ({ setAccess: rec("SessionLog.setAccess"), attended: rec("SessionLog.attended"), destroy: rec("SessionLog.destroy"), events: async () => ({ ok: false, code: "not_found" }) as never, accept: async (_p, entry) => ({ ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" }, revision: 1 }) }),
       slack: () => ({ announce: async () => ({ threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify") }),
       live: () => ({ publish: async () => ({ head: "" }) }),
       created: rec("usage.created"),
@@ -651,7 +651,7 @@ describe("the checks of the migration (work 174 5.2)", () => {
         created: async () => {
           throw new Error("no such table: session_creations");
         },
-        log: (sessionId) => ({ ...out.log(sessionId), accept: async (_p, entry) => (calls.push(["SessionLog.accept", entry.id]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
+        log: (sessionId) => ({ ...out.log(sessionId), accept: async (_p, entry) => (calls.push(["SessionLog.accept", entry.id]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" }, revision: 1 }) }),
       } as OrgOut;
       await org.feed(A, {});
       await org.drain();

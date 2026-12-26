@@ -123,12 +123,12 @@ describe("accept", () => {
 
   it("is idempotent on the id: duplicate with the entry's outcome, conflict on another body", async () => {
     const log = await openLog();
-    expect(await log.stub.accept(member(), turn("tn_a"))).toEqual({ ok: true, id: "tn_a", duplicate: false, outcome: { state: "waiting" } });
-    expect(await log.stub.accept(member(), turn("tn_a"))).toEqual({ ok: true, id: "tn_a", duplicate: true, outcome: { state: "waiting" } });
+    expect(await log.stub.accept(member(), turn("tn_a"))).toEqual({ ok: true, id: "tn_a", duplicate: false, outcome: { state: "waiting" }, revision: expect.any(Number) });
+    expect(await log.stub.accept(member(), turn("tn_a"))).toEqual({ ok: true, id: "tn_a", duplicate: true, outcome: { state: "waiting" }, revision: expect.any(Number) });
     expect(await log.stub.accept(member(), turn("tn_a", "other"))).toEqual({ ok: false, code: "idempotency_conflict" });
     expect(await log.stub.accept(member(), { id: "tn_a", kind: "answer", body: { input: "hello" } })).toEqual({ ok: false, code: "idempotency_conflict" });
     await log.stub.delivered("tn_a", { ok: true, result: { turn: { id: "tn_a", status: "running" } } });
-    expect(await log.stub.accept(member(), turn("tn_a"))).toEqual({ ok: true, id: "tn_a", duplicate: true, outcome: { state: "delivered", result: { turn: { id: "tn_a", status: "running" } } } });
+    expect(await log.stub.accept(member(), turn("tn_a"))).toEqual({ ok: true, id: "tn_a", duplicate: true, outcome: { state: "delivered", result: { turn: { id: "tn_a", status: "running" } } }, revision: expect.any(Number) });
     await log.stub.accept(member(), turn("tn_b"));
     await log.stub.delivered("tn_b", { ok: false, code: "queue_full", message: "full" });
     expect(await log.stub.accept(member(), turn("tn_b"))).toMatchObject({ outcome: { state: "refused", error: { code: "queue_full", message: "full" } } });
@@ -145,7 +145,7 @@ describe("accept", () => {
     log.fakes.drain = async (instance) => {
       for (const entry of (await instance.inbox()).entries) await instance.delivered(entry.id, { ok: true, result: { turn: { id: entry.id } } });
     };
-    expect(await log.stub.accept(member(), turn("tn_w"), { wait: true })).toEqual({ ok: true, id: "tn_w", duplicate: false, outcome: { state: "delivered", result: { turn: { id: "tn_w" } } } });
+    expect(await log.stub.accept(member(), turn("tn_w"), { wait: true })).toEqual({ ok: true, id: "tn_w", duplicate: false, outcome: { state: "delivered", result: { turn: { id: "tn_w" } } }, revision: expect.any(Number) });
     // One drain call for the write, from the log alone.
     expect(log.fakes.drains).toEqual([MACHINE]);
     // The machine is waking: the drain is its now, and the entry still waits.
@@ -161,7 +161,7 @@ describe("accept", () => {
     log.fakes.drain = async (instance) => {
       for (const entry of (await instance.inbox()).entries) await instance.delivered(entry.id, { ok: true, result: { turn: { id: entry.id } } });
     };
-    expect(await log.stub.accept(member(), turn("tn_f"), { wait: true })).toEqual({ ok: true, id: "tn_f", duplicate: true, outcome: { state: "delivered", result: { turn: { id: "tn_f" } } } });
+    expect(await log.stub.accept(member(), turn("tn_f"), { wait: true })).toEqual({ ok: true, id: "tn_f", duplicate: true, outcome: { state: "delivered", result: { turn: { id: "tn_f" } } }, revision: expect.any(Number) });
     expect(log.fakes.drains.length).toBeGreaterThan(before);
   });
 

@@ -26,7 +26,7 @@ A turn's id is `tn_` followed by 12 characters.
 
 A send to a suspended session is recorded as a `queued` turn and starts a runner.
 
-Over HTTP, a send with the header `Prefer: respond-async` is answered `202` with `{"accepted": true, "id": "tn_…"}` as soon as the message is stored, without waiting for the session to take it; `message.received` follows when it does. Without the header the reply waits for the session and carries the result above. `sessions.create` with `input` takes the same header for its first message.
+Over HTTP, a send with the header `Prefer: respond-async` is answered `202` with `{"accepted": true, "id": "tn_…", "revision": 7}` as soon as the message is stored, without waiting for the session to take it; `message.received` follows when it does. Without the header the reply waits for the session and carries the result above. `sessions.create` with `input` takes the same header for its first message.
 
 Each send records a `message.received` event; a steer also records `turn.steered` on the running turn.
 

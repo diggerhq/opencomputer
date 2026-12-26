@@ -47,7 +47,8 @@ import type { SandboxRecord } from './records.js';
 
 /** Unused this long (no refresh asked for it), it is removed. */
 export const STANDBY_IDLE_MS = 30 * 60_000;
-const MAKE_TIMEOUT_MS = 120_000;
+/** Short, as a start that comes meanwhile waits for it (its lane, and its clones' locks), and must be done within the 40 s its message is held for. Checkouts take 1 to 3 s. */
+const MAKE_TIMEOUT_MS = 15_000;
 const DIR_TIMEOUT_MS = 10_000;
 const REMOVE_TIMEOUT_MS = 60_000;
 

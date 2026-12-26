@@ -33,7 +33,8 @@
 // - `turn`: when `message.received` with its `turnId` arrives on the session's events; or when a
 //   session row arrives whose `inbox` does not hold the turn, after the 2xx reply or after a row
 //   whose `inbox` did hold it; or at the 2xx reply if nobody reads the feed, or the row held has
-//   changed since the request was sent and its `inbox` does not hold the turn. (An accepted turn
+//   changed since the request was sent and its `inbox` does not hold the turn. A 202 names the
+//   `revision` the row has once it tells of the turn: an earlier row says nothing. (An accepted turn
 //   always changes the session's row, so none of this can strand it.) An `inbox` entry with an
 //   `error` fails it.
 // - `answer`, `dismiss`, `interrupt`, `settings`: on the 2xx reply.
@@ -67,6 +68,8 @@ interface Entry extends Stored {
   inInbox: boolean;
   /** turn: the version of the session's row when the request was sent. */
   sentVersion: number | undefined;
+  /** turn: the session row's `revision` its 202 named; undefined for any other reply. */
+  revision?: number;
   /** mutation: the operation its 2xx reply named, if it wrote one. */
   opId?: string;
 }
@@ -112,6 +115,11 @@ function names(p: Pending): string[] {
   if (p.kind !== "mutation") return [p.sessionId];
   const made = creates(p);
   return Object.values(p.args).filter((v): v is string => typeof v === "string" && !made.includes(v));
+}
+
+/** Whether the row is from after the session took the turn, so that an `inbox` without it means delivered; `otherwise` when either has no revision. */
+function tells(e: Entry, row: SessionRow, otherwise: boolean): boolean {
+  return e.revision === undefined || row.revision === undefined ? otherwise : row.revision >= e.revision;
 }
 
 function request(e: Stored): [path: string, init: RequestInit] {
@@ -296,12 +304,13 @@ export function createQueue(ctx: Ctx, feed: FeedView, attachments: Attachments):
     waiters.get(p.key)?.resolve();
     waiters.delete(p.key);
     const row = feed.row("session", p.sessionId) as SessionRow | undefined;
+    if (typeof reply.body?.revision === "number") e.revision = reply.body.revision;
     if (p.kind === "session") {
       if (row || !feed.active()) done(e);
       else markStored(e);
     } else if (p.kind === "turn") {
       const inbox = row?.inbox?.some((i) => i.id === p.turnId);
-      if (!feed.active() || (row && row.version !== e.sentVersion && !inbox)) done(e);
+      if (!feed.active() || (row && !inbox && tells(e, row, row.version !== e.sentVersion))) done(e);
       else markStored(e);
     } else done(e);
   }
@@ -356,7 +365,7 @@ export function createQueue(ctx: Ctx, feed: FeedView, attachments: Attachments):
           const entry = row.inbox?.find((i) => i.id === p.turnId);
           if (entry?.error) out.set(e, new Refused(entry.error, "not sent", entry));
           else if (entry) e.inInbox = true;
-          else if (e.answered || e.inInbox) out.set(e, null);
+          else if (e.inInbox || (e.answered && tells(e, row, true))) out.set(e, null);
         }
       }
       return leave(out);
