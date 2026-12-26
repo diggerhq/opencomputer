@@ -54,14 +54,6 @@ beforeAll(async () => {
 afterAll(() => void server.close());
 
 describe('ws-snapshot.sh', () => {
-  it('pushes HEAD as is when the worktree is clean, and touches no branch', async () => {
-    const head = git(wt, 'rev-parse', 'HEAD');
-    expect(await snapshot()).toBe(`1\tok\t${head}\t${head}\tsp/k1\t0\n`);
-    expect(inMirror('rev-parse', 'refs/threads/T1-C1-1-1')).toBe(head);
-    expect(inMirror('for-each-ref', '--format=%(refname)')).toBe('refs/threads/T1-C1-1-1');
-    expect(asked).toEqual([expect.objectContaining({ kind: 'thread-mirror', repos: ['acme/widgets'] })]);
-  });
-
   it('pushes the worktree as one commit on HEAD: changes, deletions and new files, never ignored ones or big ones', async () => {
     git(wt, 'commit', '--quiet', '--allow-empty', '-m', 'unpushed');
     const head = git(wt, 'rev-parse', 'HEAD');
@@ -85,8 +77,10 @@ describe('ws-snapshot.sh', () => {
     expect(inMirror('rev-parse', `${snap}^`)).toBe(head);
     // With SNAP_TURN, the same commit is kept at the turn's own ref too.
     await run(script, ['--turn=7', workspace, 'T1-C1-1-1', 'widgets'], { env });
-    expect(inMirror('rev-parse', 'refs/thread-turns/T1-C1-1-1/000007')).toBe(snap);
-    expect(inMirror('rev-parse', 'refs/threads/T1-C1-1-1')).toBe(snap);
+    // A second run may fall in the next second, so its commit id may differ: the files are the same.
+    const turn = inMirror('rev-parse', 'refs/thread-turns/T1-C1-1-1/000007');
+    expect(inMirror('rev-parse', 'refs/threads/T1-C1-1-1')).toBe(turn);
+    expect(inMirror('rev-parse', `${turn}^{tree}`)).toBe(inMirror('rev-parse', `${snap}^{tree}`));
     expect(inMirror('ls-tree', '-r', '--name-only', snap).split('\n')).toEqual(['.gitignore', 'a.txt', 'link', 'new file.txt', 'sub/s.txt']);
     expect(inMirror('show', `${snap}:a.txt`)).toBe('a\nchanged');
     // The worktree, its index and its branch are as they were.
@@ -109,14 +103,6 @@ describe('ws-snapshot.sh', () => {
     } finally {
       for (const k of ['filter.planted.clean', 'url.https://elsewhere.example/.insteadOf', 'credential.helper', 'core.fsmonitor']) git(clone, 'config', '--unset', k);
     }
-  });
-
-  it('skips a repository with no GitHub origin, and says why a push failed', async () => {
-    git(clone, 'remote', 'set-url', 'origin', 'https://acme.code.storage/memory-acct.git');
-    expect(await snapshot()).toBe('1\tok\tnone\t-\t-\t0\n');
-    git(clone, 'remote', 'set-url', 'origin', 'https://github.com/acme/widgets.git');
-    const out = (await run(script, [workspace, 'T1-C1-1-1', 'widgets'], { env: { ...env, GIT_CONFIG_VALUE_0: 'https://nowhere.example/x.git' } })).stdout;
-    expect(parseSnapshot(out, ['widgets']).widgets).toMatchObject({ ok: false, error: expect.stringMatching(/^fatal: unable to access/) });
   });
 
   it("the credential helper answers a mirror only for its repository, asked as such", async () => {

@@ -35,7 +35,6 @@
     "@jridgewell/sourcemap-codec": "1.6.0",
     "@types/node": "^26.6.4",
     "@types/ws": "^8.18.2",
-    "aws-sdk-client-mock": "^4.1.0",
     "esbuild": "0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

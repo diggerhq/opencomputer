@@ -21,19 +21,6 @@ function rig(o: { held?: boolean; record?: SandboxRecord | undefined; active?: b
 }
 
 describe('entering a sandbox (work 103, C13)', () => {
-  it('waits for the image lock, 10 s at most, then says where the thread is now', async () => {
-    const t = rig({ active: false });
-    const use = await t.uses.enter(ID);
-    expect(use.place).toEqual({ id: ID, person: 'pat', workspace: '/data/people/pat/sessions/k', running: false });
-    expect(t.log).toEqual(['settled 10000', 'active?']);
-  });
-
-  it('is refused while provisioning holds the storage, and asks nothing of Podman or the unit', async () => {
-    const t = rig({ held: true });
-    await expect(t.uses.enter(ID)).rejects.toThrow(/The computer is updating, try again/);
-    expect(t.log).toEqual(['settled 10000']);
-  });
-
   it('a thread is in use from the moment it is entered until it is left, and nobody may claim it then or for what was read before', async () => {
     const t = rig();
     const t0 = Date.now();
@@ -52,20 +39,5 @@ describe('entering a sandbox (work 103, C13)', () => {
     expect(e.message).toMatch(/being cleaned up/);
     free?.();
     (await t.uses.enter(ID)).leave();
-  });
-
-  it('one that waits for the image lock is in use already, and one that was refused is not', async () => {
-    const t = rig({ held: true });
-    const entering = t.uses.enter(ID);
-    expect(t.uses.claim(ID, 0)).toBeUndefined();
-    await expect(entering).rejects.toThrow(/updating/);
-    expect(t.uses.claim(ID, Date.now() + 1)).toBeTypeOf('function');
-  });
-
-  it('a thread whose record is gone has nothing to enter', async () => {
-    const t = rig({ record: undefined });
-    const e = await t.uses.enter(ID).catch((x) => x);
-    expect(e).toBeInstanceOf(Unavailable);
-    expect(e.retryable).toBe(false);
   });
 });

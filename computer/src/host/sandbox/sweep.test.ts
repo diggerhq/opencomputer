@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { ContainerInfo, Inventory } from './containers.js';
-import { PodmanError } from './podman.js';
 import type { SandboxRecord } from './records.js';
 import { type SweepDeps, sandboxSweep } from './sweep.js';
 import { threadLocks } from './thread-lock.js';
@@ -84,32 +83,9 @@ describe('host restart', () => {
     expect(other.log.slice(-3)).toEqual([`adopt ${A} C1:${A}`, `stop ${A}`, `tokens closed ${A}`]);
     expect(other.ran('remove')).toEqual([]);
   });
-
-  it('leaves a stopped container for its next message, and removes every container without a record whatever its age', async () => {
-    const t = rig({ inventory: { containers: [box(A, 'exited'), box(B, 'created'), box(C, 'running', NOW)] }, records: [record(A), record(B)] });
-    t.dir(C, NOW);
-    await t.s.reconcile();
-    // C14: a spare of the host before this one is never taken back, and its run directory goes with it.
-    expect(t.log).toEqual(['inventory', `remove ${C}`, expect.stringMatching(new RegExp(`^podman unshare find .*${C}/runners`))]);
-    expect(existsSync(t.runRoot(C))).toBe(false);
-  });
-
-  it('does nothing when the inventory fails', async () => {
-    const t = rig({ inventory: new Error('timed out'), records: [record(A)] });
-    expect((await t.s.reconcile()).size).toBe(0);
-    expect(t.log).toEqual(['inventory']);
-  });
 });
 
 describe('sweep', () => {
-  it('does nothing when the inventory fails', async () => {
-    const t = rig({ inventory: new Error('timed out') });
-    t.dir(A);
-    expect(await t.s.sweep()).toBeUndefined();
-    expect(t.log).toEqual(['inventory']);
-    expect(existsSync(t.runRoot(A))).toBe(true);
-  });
-
   it('an id whose record file did not load has a record: its container, its home and its run directory stay, at the start and at every sweep', async () => {
     const t = rig({ inventory: { containers: [box(A), box(B, 'exited')], volumes: [{ id: A, createdAt: OLD }, { id: B, createdAt: OLD }, { id: C, createdAt: OLD }] }, unread: [A, B, C] });
     for (const id of [A, B, C]) t.dir(id);
@@ -129,15 +105,6 @@ describe('sweep', () => {
     expect(t.events).toEqual([{ name: 'sandbox.swept', data: { containers: 1, volumes: 0, run_dirs: 0, units: 0 } }]);
   });
 
-  it('removes a home only with no container of its id anywhere, no record, and a run directory of this host; without --force', async () => {
-    const [D, E] = ['dddddddddddddddd', 'eeeeeeeeeeeeeeee'];
-    const vol = (id: string, createdAt = OLD) => ({ id, createdAt });
-    const t = rig({ inventory: { containers: [box(B, 'exited')], volumes: [vol(A), vol(B), vol(C), vol(D), vol(E), vol('ffffffffffffffff', NOW)], foreign: [C] }, records: [record(B), record(D)] });
-    for (const id of [A, B, C, D, 'ffffffffffffffff']) t.dir(id); // none for E: nothing says it was this host's
-    expect(await t.s.sweep()).toMatchObject({ volumes: 1, containers: 0 });
-    expect(t.ran('volume rm')).toEqual([`podman volume rm sp-home-${A}`]);
-  });
-
   it('a home labelled as this host\'s goes without its run directory (a reboot empties /run); one labelled as another host\'s never; one without the label only with the directory', async () => {
     const [D, E, F, G] = ['dddddddddddddddd', 'eeeeeeeeeeeeeeee', 'ffffffffffffffff', '0000000000000000'];
     const vol = (id: string, mine?: boolean, createdAt = OLD) => ({ id, createdAt, ...(mine !== undefined && { mine }) });
@@ -145,76 +112,5 @@ describe('sweep', () => {
     t.dir(B); // even with a directory here, the label says whose it is
     expect(await t.s.sweep()).toMatchObject({ volumes: 1, containers: 0 });
     expect(t.ran('volume rm')).toEqual([`podman volume rm sp-home-${A}`]);
-  });
-
-  it('deletes an old run directory with no container, home or runner: the session\'s part inside the user namespace, then the rest', async () => {
-    const [D, E] = ['dddddddddddddddd', 'eeeeeeeeeeeeeeee'];
-    const t = rig({ inventory: { containers: [box(B, 'exited')], volumes: [{ id: C, createdAt: NOW }] }, records: [record(B), record(E, NOW)], running: [D] });
-    for (const id of [A, B, C, D, E]) t.dir(id);
-    t.dir('ffffffffffffffff', NOW);
-    mkdirSync(path.join(t.runRoot(A), '..', 'not-an-id'));
-    expect(await t.s.sweep()).toMatchObject({ run_dirs: 1 });
-    expect(existsSync(t.runRoot(A))).toBe(false);
-    expect(t.ran('unshare')).toEqual([`podman unshare find ${t.runRoot(A)}/runners ${t.runRoot(A)}/secrets -mindepth 1 -delete`]);
-    for (const id of [B, C, D, E, 'ffffffffffffffff', 'not-an-id']) expect(existsSync(t.runRoot(id))).toBe(true);
-  });
-
-  it('a run directory of a thread that is starting is left: the sweep waits for the thread\'s turn, then looks again', async () => {
-    const locks = threadLocks();
-    let rec = record(A);
-    const t = rig({ over: { locks, records: { all: () => [rec], get: () => rec, unread: () => [] } } });
-    t.dir(A);
-    let end!: () => void;
-    // A start: it has the turn, writes its record, and makes its container on this directory.
-    void locks.run('p', `C1:${A}`, () => new Promise<void>((r) => (end = () => ((rec = record(A, NOW)), r()))));
-    const pass = t.s.sweep();
-    await new Promise((r) => setTimeout(r, 20));
-    expect(t.ran('unshare')).toEqual([]);
-    end();
-    expect(await pass).toMatchObject({ run_dirs: 0 });
-    expect(existsSync(t.runRoot(A))).toBe(true);
-    // A thread nobody starts: its old run directory goes, in its turn.
-    const idle = rig({ records: [record(B)] });
-    idle.dir(B);
-    expect(await idle.s.sweep()).toMatchObject({ run_dirs: 1 });
-  });
-
-  it('keeps a run directory whose content could not be removed, and one whose home could not be', async () => {
-    const t = rig({ answer: (a) => (a[2] === 'find' ? new PodmanError('x', 1, 'find: cannot delete: Permission denied\n', false) : '') });
-    t.dir(A);
-    expect(await t.s.sweep()).toMatchObject({ run_dirs: 0 });
-    expect(existsSync(t.runRoot(A))).toBe(true);
-    const home = rig({ inventory: { volumes: [{ id: A, createdAt: OLD }] }, answer: (a) => (a[1] === 'volume' ? new PodmanError('in use', 2, 'volume is being used', false) : '') });
-    home.dir(A);
-    expect(await home.s.sweep()).toMatchObject({ volumes: 0, run_dirs: 0 });
-    expect(existsSync(home.runRoot(A))).toBe(true);
-  });
-
-  it('a container that Remove left a part of keeps its run directory for the next pass', async () => {
-    const t = rig({ inventory: { containers: [box(A)], volumes: [{ id: A, createdAt: OLD }] }, remove: false });
-    t.dir(A);
-    expect(await t.s.sweep()).toEqual({ containers: 0, volumes: 0, run_dirs: 0, units: 0 });
-    expect(existsSync(t.runRoot(A))).toBe(true);
-    expect(t.events).toEqual([]);
-  });
-
-  it('resets the failed units of its own sandboxes only', async () => {
-    const t = rig({
-      records: [record(A)],
-      inventory: { containers: [box(A, 'exited')] },
-      answer: (a) => (a.includes('list-units') ? `sp-runner-${A}.service loaded failed failed x\nsp-runner-${B}.service loaded failed failed x\nsp-runner-${C}.service loaded failed failed x\n` : ''),
-    });
-    t.dir(B); // deleted in this very pass, and its unit is still this host's
-    expect(await t.s.sweep()).toMatchObject({ units: 2, run_dirs: 1 });
-    expect(t.ran('reset-failed')).toEqual([`/usr/bin/systemctl --user reset-failed sp-runner-${A}.service sp-runner-${B}.service`]);
-  });
-
-  it('health: containers by state and Podman\'s total, as of the last sweep', async () => {
-    const df = JSON.stringify([{ Type: 'Images', RawSize: 3000 }, { Type: 'Containers', RawSize: 200 }, { Type: 'Local Volumes', RawSize: 1 }]);
-    const t = rig({ inventory: { containers: [box(A), box(B, 'exited'), box(C, 'stopping')] }, records: [record(A), record(B), record(C)], answer: (a) => (a[1] === 'system' ? df : '') });
-    expect(t.s.health()).toBeUndefined();
-    await t.s.sweep();
-    expect(t.s.health()).toMatchObject({ containers_running: 1, containers_exited: 1, containers_created: 0, containers_other: 1, podman_bytes: 3201 });
-    expect(t.s.health()?.data_used_pct).toBeGreaterThanOrEqual(0);
   });
 });

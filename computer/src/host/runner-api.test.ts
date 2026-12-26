@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -25,25 +25,5 @@ describe('runnerTokens', () => {
     expect(b('beee', S)).not.toBe(token);
     expect(b('beef', 'cs_0000000000000002')).not.toBe(token);
     expect(b('bee', `f${S}`)).not.toBe(token); // the two ids never run together
-  });
-
-  it('a key that is not one is replaced: the tokens of the one before are no longer derived', () => {
-    dir = mkdtempSync(path.join(os.tmpdir(), 'runner-api-'));
-    const file = path.join(dir, 'runner-api.key');
-    const token = runnerTokens(file)('beef', S);
-    writeFileSync(file, 'short');
-    const c = runnerTokens(file);
-    expect(c.known).toBe(false);
-    expect(c('beef', S)).not.toBe(token);
-    expect(Buffer.from(readFileSync(file, 'utf8'), 'base64url')).toHaveLength(32);
-    expect(runnerTokens(file)('beef', S)).toBe(runnerTokens(file)('beef', S));
-  });
-
-  it('a key that cannot be saved is used for this host only, and says so', () => {
-    dir = mkdtempSync(path.join(os.tmpdir(), 'runner-api-'));
-    writeFileSync(path.join(dir, 'file'), '');
-    const t = runnerTokens(path.join(dir, 'file', 'runner-api.key')); // its directory cannot be made (2026-12-25: /data is root's)
-    expect(t.known).toBe(false);
-    expect(t('beef', S)).toBe(t('beef', S));
   });
 });

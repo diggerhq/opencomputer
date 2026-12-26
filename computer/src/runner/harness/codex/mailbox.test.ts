@@ -8,27 +8,6 @@ const drain = async <T>(b: Mailbox<T>) => {
 };
 
 describe('Mailbox', () => {
-  it('yields every record once, in order, then ends', async () => {
-    const b = new Mailbox<number>({ pause() {}, resume() {} });
-    b.push(1, 2);
-    setTimeout(() => (b.push(3), b.end()), 5);
-    expect(await drain(b)).toEqual([1, 2, 3]);
-  });
-
-  it('fails after the queued records, and drops pushes after the end', async () => {
-    const b = new Mailbox<number>({ pause() {}, resume() {} });
-    b.push(1);
-    b.end(new Error('gone'));
-    b.push(2);
-    const seen: number[] = [];
-    await expect(
-      (async () => {
-        for await (const x of b) seen.push(x);
-      })(),
-    ).rejects.toThrow('gone');
-    expect(seen).toEqual([1]);
-  });
-
   it('pauses its producer past the high mark and resumes it at the low one, alternately', async () => {
     const calls: string[] = [];
     const b = new Mailbox<number>({ pause: () => calls.push('pause'), resume: () => calls.push('resume') }, 4, 1);

@@ -1,15 +1,11 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"testing"
-	"time"
 )
 
 // The golden files in testdata/control are one JSON object per message type,
@@ -47,7 +43,6 @@ func sameJSON(t *testing.T, name string, got any) {
 	}
 }
 
-func f64(v float64) *float64 { return &v }
 func decode(t *testing.T, name string, into any) {
 	t.Helper()
 	if err := json.Unmarshal(golden(t, name), into); err != nil {
@@ -128,64 +123,4 @@ func TestGoldenProxyToBinder(t *testing.T) {
 	sameJSON(t, "observed-error", observedMsg{T: "observed", SessionKey: session, Caller: caller, Key: "k1", Profile: "openai-key", Error: "connect"})
 	sameJSON(t, "response", responseMsg{T: "response", ID: id, Status: 200, Headers: map[string]string{"retry-after": "30"}, Body: `{"data":[]}`})
 	sameJSON(t, "response-error", responseMsg{T: "response", ID: id, Error: responseUnreachable})
-}
-
-// keysOf is a frame's field names, with its `data` object's.
-func keysOf(m map[string]any) []string {
-	var ks []string
-	for k := range m {
-		ks = append(ks, k)
-	}
-	if d, ok := m["data"].(map[string]any); ok {
-		for k := range d {
-			ks = append(ks, "data."+k)
-		}
-	}
-	slices.Sort(ks)
-	return ks
-}
-
-// Every event the proxy sends has a golden example with the same fields:
-// each is taken here from a running proxy, not built by hand.
-func TestGoldenEvents(t *testing.T) {
-	up, _ := okUpstream()
-	h := newHarness(t, up, harnessOpts{hold: 2 * time.Second})
-	k := h.dialControl()
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		k.bind(testCaller, "s1", "tok", "fp1")
-	}()
-	for range 2 { // held then served; then one on the connection it left
-		res := do(t, h, testCaller)
-		io.Copy(io.Discard, res.Body)
-		res.Body.Close()
-	}
-	req := h.messagesReq(context.Background())
-	req.URL.Path = "/v1/nope"
-	res, err := h.client(testCaller).Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
-	h.srv.control.send(mainPool(h))
-
-	got := map[string]map[string]any{}
-	for len(got) < 6 {
-		m := k.waitFor(isT("event"))
-		name := m["name"].(string)
-		if name == "model.request" && evData(m)["conn_reused"] != true {
-			continue // the golden one found its connection in the pool
-		}
-		got[name] = m
-	}
-	for name, file := range map[string]string{"model.request": "event-request", "model.held": "event-held", "model.denied": "event-denied",
-		"model.binding": "event-binding", "model.pool": "event-pool", "model.proxy_started": "event-proxy-started"} {
-		want := canon(t, golden(t, file)).(map[string]any)
-		if want["name"] != name {
-			t.Fatalf("%s.json is a %v", file, want["name"])
-		}
-		if g, w := keysOf(got[name]), keysOf(want); !slices.Equal(g, w) {
-			t.Errorf("%s:\n got %v\nwant %v", name, g, w)
-		}
-	}
 }

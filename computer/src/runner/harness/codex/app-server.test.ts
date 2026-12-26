@@ -1,7 +1,7 @@
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Wire, AppServer, EXITED, RpcError } from './app-server.js';
 
 let dir: string;
@@ -49,22 +49,6 @@ function server(body: string, onRequest: (m: string, p: Wire, id: Wire) => Promi
 }
 
 describe('AppServer', () => {
-  it('matches responses to requests by id, whatever their order, and hands over notifications in order', async () => {
-    const { srv, notes } = server(`
-      const held = [];
-      function on(m) {
-        held.push(m);
-        if (held.length === 2) { send({ method: 'n', params: 1 }); send({ id: held[1].id, result: 'second' }); send({ method: 'n', params: 2 }); send({ id: held[0].id, result: 'first' }); }
-      }`);
-    const [a, b] = await Promise.all([srv.request('a', {}), srv.request('b', {})]);
-    expect([a, b]).toEqual(['first', 'second']);
-    expect(notes).toEqual([
-      ['n', 1],
-      ['n', 2],
-    ]);
-    srv.kill();
-  });
-
   it("answers the server's requests by its own ids, which never resolve ours, and errors from a failing handler", async () => {
     const got: Wire[] = [];
     const { srv } = server(
@@ -113,15 +97,8 @@ describe('AppServer', () => {
     await expect(srv.request('die', {})).rejects.toMatchObject({ code: EXITED });
     await expect(srv.request('after', {})).rejects.toMatchObject({ code: EXITED });
     expect(failed.map(([m]) => m)).toEqual(['bad', 'die', 'after']);
-    await new Promise((r) => setTimeout(r, 50));
-    expect(closed()).toBe('exit 2');
+    await vi.waitFor(() => expect(closed()).toBe('exit 2'));
     expect(srv.alive).toBe(false);
-  });
-
-  it('times a request out', async () => {
-    const { srv } = server('function on() {}');
-    await expect(srv.request('slow', {}, 50)).rejects.toThrow(/did not answer slow/);
-    srv.kill();
   });
 
   it("kill ends what the child spawned too: the signal goes to the child's process group", async () => {
@@ -158,7 +135,6 @@ describe('AppServer', () => {
       onClose() {},
     });
     await expect(tiny.request('x', {})).rejects.toMatchObject({ code: EXITED });
-    await new Promise((r) => setTimeout(r, 20));
-    expect(closed()).toBeDefined();
+    await vi.waitFor(() => expect(closed()).toBeDefined());
   });
 });

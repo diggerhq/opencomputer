@@ -24,7 +24,7 @@
 # - Only the runner units there before the drain are stopped afterwards; the
 #   `podman` host's runners are units of the same name pattern.
 #
-# Seams for tests (src/host/legacy-migration/legacy-drain-sh.test.ts): LEGACY_PROC (/proc), PATH
+# Overrides, to run it against a stand-in host: LEGACY_PROC (/proc), PATH
 # (systemctl, journalctl, runuser), LEGACY_WAIT_S, LEGACY_STEP_S.
 
 LEGACY_UNIT=slack-presence-host.service

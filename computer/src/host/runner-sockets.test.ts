@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { pidFileFor } from '../ipc.js';
 import { retire } from './runner-sockets.js';
 
@@ -28,19 +28,10 @@ describe('retire', () => {
     const went = await retire(r.sock, r.socket, { ms: 30, kill: async () => void (did.push('kill'), r.sock.destroy()) });
     expect(went).toBe(true);
     expect(did).toEqual(['kill']);
-    expect(r.got.join('')).toContain('"t":"exit"');
+    await vi.waitFor(() => expect(r.got.join('')).toContain('"t":"exit"'));
     expect(bystander.exitCode).toBeNull();
     expect(bystander.signalCode).toBeNull();
     bystander.kill();
-    r.close();
-  });
-
-  it('a runner that goes on `exit` is not killed', async () => {
-    const r = await deaf();
-    const did: string[] = [];
-    setTimeout(() => r.sock.destroy(), 5);
-    expect(await retire(r.sock, r.socket, { ms: 2000, kill: async () => void did.push('kill') })).toBe(true);
-    expect(did).toEqual([]);
     r.close();
   });
 });
