@@ -1,7 +1,7 @@
 import type { Channel, Principal, UploadRequest } from '@opencomputer/sdk/computer'
 
 // What the surface is given by whatever it runs in (spec section 25). The web
-// tab and the Mac app differ only behind this.
+// tab, the Mac app and the phone app (work 195) differ only behind this.
 
 export type Pane = 'threads' | 'side' | 'search'
 
@@ -32,7 +32,7 @@ export type AppUpdate = {
 }
 
 export interface Host {
-  platform: 'web' | 'desktop'
+  platform: 'web' | 'desktop' | 'mobile'
   principal: Principal
   // The person's name, where the host knows it.
   name?: string

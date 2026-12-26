@@ -107,7 +107,7 @@ function Shell({
 
   const home = !loc.thread
   const me = surface.host.name ?? ''
-  const desktop = surface.host.platform === 'desktop'
+  const web = surface.host.platform === 'web'
 
   const sideButton = (
     <Tip
@@ -194,7 +194,7 @@ function Shell({
                   <span className="text-faint ml-2">Offline</span>
                 )}
                 <span className="flex-1" />
-                {!desktop && <DesktopApp />}
+                {web && <DesktopApp />}
                 {surface.host.inspect && (
                   <Tip
                     label={
