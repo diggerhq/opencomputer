@@ -898,6 +898,7 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 // faint, as there is no summary under them to point at.
 function TurnSummary({ item }: { item: SummaryItem }) {
   const sid = useContext(SessionContext)
+  const phone = useIsPhone()
   const what = [plural(item.messages, 'message'), ...(item.steps ? [plural(item.steps, 'step')] : []), ...(item.failed ? [`${item.failed} failed`] : [])].join(', ')
   return (
     <div className="group/turn relative">
@@ -908,7 +909,7 @@ function TurnSummary({ item }: { item: SummaryItem }) {
           aria-expanded={item.open}
           data-state={item.open ? 'open' : 'closed'}
           onClick={() => turnView.turn(sid, item.turn, !item.open)}
-          className={cn(FOLD, HANG.fold, "relative pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-top-3 pointer-coarse:before:-bottom-2 pointer-coarse:before:content-['']")}
+          className={cn(FOLD, HANG.fold, "relative max-w-[calc(100%+1.25rem)] pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-top-3 pointer-coarse:before:-bottom-2 pointer-coarse:before:content-['']")}
         >
           <span className={cn(SLOT, 'text-faint group-hover/turn:text-muted-foreground group-hover:text-foreground opacity-60 group-hover/turn:opacity-100 group-hover:opacity-100 group-focus-visible:opacity-100')}>
             <ChevronRight className="size-3 transition-transform group-data-[state=open]:rotate-90" />
@@ -919,7 +920,7 @@ function TurnSummary({ item }: { item: SummaryItem }) {
               item.open ? 'opacity-60' : 'opacity-0',
             )}
           >
-            {item.open ? 'Original' : `Summarised · ${what}`}
+            {item.open ? 'Original' : phone ? 'Summarised' : `Summarised · ${what}`}
             <span className="text-faint group-hover:text-foreground"> · {item.open ? 'Show summary' : 'Show original'}</span>
           </span>
         </Pressable>

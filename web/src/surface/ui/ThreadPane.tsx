@@ -549,7 +549,7 @@ function TurnsSwitch({ sid }: { sid: string }) {
   if (!v.some) return null
   return (
     <Tip label={v.all ? 'Show summaries of older turns' : 'Show older turns as written'}>
-      <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Older turns" aria-pressed={v.all} onClick={() => turnView.all(sid, !v.all)}>
+      <Button variant="ghost" size="icon-sm" tone="muted" aria-label="Older turns" aria-pressed={v.all} onClick={() => turnView.all(sid, !v.all)}>
         {v.all ? <FoldVertical className="size-4" /> : <UnfoldVertical className="size-4" />}
       </Button>
     </Tip>

@@ -43,7 +43,7 @@ export type Summarised = {
   items: Item[]
   /** The turn each message of a summarised turn is in, open or not. */
   inside: ReadonlyMap<string, string>
-  /** Each summary drawn in place of its turn: its row, its words and the messages it stands for. */
+  /** Each summary the reader has not turned to its original: its row, its words and the messages it stands for. */
   sums: readonly { key: string; text: string; of: readonly string[] }[]
 }
 
@@ -65,7 +65,8 @@ export function summarised(items: Item[], edge: string | null, view: TurnView): 
       user?.kind === 'user' && !user.state && texts.length > 0 &&
       rest.every((i) => (i.kind === 'ask' ? i.ask.status !== 'open' : i.kind === 'work' ? i.settled : i.kind !== 'user' && !(i.kind === 'agent' && i.streaming)))
     if (!whole) return void out.push(...items.slice(from, to))
-    const open = view.at === user.key || (view.turn[user.key] ?? view.all)
+    const chosen = view.turn[user.key] ?? view.all
+    const open = chosen || view.at === user.key
     const steps = rest.flatMap((i) => (i.kind === 'work' ? i.entries.filter((e) => e.kind === 'step') : []))
     const sum: SummaryItem = {
       kind: 'summary',
@@ -80,8 +81,9 @@ export function summarised(items: Item[], edge: string | null, view: TurnView): 
       files: rest.flatMap((i) => (i.kind === 'file' ? [i.file.attachment.name] : [])),
     }
     for (const i of rest) inside.set(i.key, user.key)
+    // One that find holds open is in summary again once find moves on: its words still count.
+    if (!chosen) sums.push({ key: sum.key, text: sum.text, of: rest.map((i) => i.key) })
     if (open) return void out.push(user, sum, ...rest)
-    sums.push({ key: sum.key, text: sum.text, of: rest.map((i) => i.key) })
     out.push({ ...user, brief: true }, sum)
   }
   for (let i = 1; i <= until; i++) {

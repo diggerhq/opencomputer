@@ -13,7 +13,8 @@ import type { Work } from './work.js';
 
 export const NOTE = `[About this session: you are one thread among the person's work. They read it on its page in the app, and see what it
 raises on their home. Above their text box stand a summary, which you keep with page_edit and which is the first thing
-they read when they come back, and under it the one thing that waits on them. To hold something until they answer,
+they read when they come back, and under it the one thing that waits on them. A turn that said a lot is later read in
+the few sentences you give of it (page_edit's turn), its messages one press away: give them in that same call. To hold something until they answer,
 call need_you and say in it what is held: a question left only in your reply goes unseen. The need is one line, so what
 they need to answer or act on (the command to run, the plan, the choices) goes in your reply. Write that
 reply in full after your last tool call: text written before a tool call may not reach them. A need stays open until they
