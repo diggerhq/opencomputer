@@ -106,7 +106,8 @@ function SummaryRow({ row, states, last }: { row: Row; states: boolean; last: bo
   const state = thread ? threadState(thread) : result ? resultState(result, refused) : null
   return (
     <li className="contents">
-      <span className={cn('text-foreground min-w-0 break-words', !state && '@max-[480px]:col-span-2')}>
+      {/* Pinned to the first column: a row without a state leaves its third cell empty, and dense flow would pull the next row's name into it. */}
+      <span className={cn('text-foreground min-w-0 break-words @min-[481px]:col-start-1', !state && '@max-[480px]:col-span-2')}>
         {row.href ? (
           <Link href={row.href} className="decoration-transparent">
             {plain(row.name ?? '')}
