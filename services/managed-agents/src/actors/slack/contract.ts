@@ -63,6 +63,8 @@ export interface SlackRpc {
   notify(e: SlackEcho): Promise<void>;
   /** post_thread. */
   post(p: Principal, threadKey: string, text: string): Promise<Reply<{ ts: string }>>;
+  /** post_thread to a channel: a new top-level message, for the session's person. */
+  postChannel(p: Principal, channelId: string, text: string): Promise<Reply<{ ts: string }>>;
 
   // The install's edges, moved from Computer with the install (the edge's Slack routes call them).
   /** A nonce for the install's OAuth state, bound to the person starting it; ten minutes. */

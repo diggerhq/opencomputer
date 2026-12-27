@@ -8,7 +8,7 @@ import type { LogSummary, TurnStatus } from "../../api-objects/objects.js";
 import type { Principal } from "../../auth/principal.js";
 import { cursor } from "../../durable/cursor.js";
 import { firstTurnId, isId, isSessionId, mintId } from "../../ids/session-ids.js";
-import { slackPost, tellTrack } from "./agent-posts.js";
+import { slackChannelPost, slackPost, tellTrack } from "./agent-posts.js";
 import { ciStatus } from "./ci-status.js";
 import { endSessionDevices, startDevice, stopDevice, stopDeviceResult, stopSessionDevices, type DevicesEnv } from "./devices.js";
 import { resultMerge, resultRevert, seedPull } from "./result-merge.js";
@@ -144,6 +144,8 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       return resultFile(request, env, p, route.sub!, org, out);
     case "slack.post":
       return slackPost(request, env, p, route.sub!, out);
+    case "slack.post_channel":
+      return slackChannelPost(request, env, p, route.sub!, out);
     case "settings.get":
       return out.send(200, { settings: await org().settings(p) });
     case "ci.get":

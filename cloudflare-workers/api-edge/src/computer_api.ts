@@ -151,6 +151,11 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
     pattern: route(`/slack/threads/${SEG}/messages`),
     scope: "sessions:write",
   },
+  {
+    methods: new Set(["POST"]),
+    pattern: route(`/slack/channels/${SEG}/messages`),
+    scope: "sessions:write",
+  },
   // 37.3: the mutations, each its own request, all `work:write`.
   {
     methods: new Set(["PUT"]),

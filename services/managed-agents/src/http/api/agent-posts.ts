@@ -33,3 +33,14 @@ export async function slackPost(request: Request, env: ActorEnv, p: Principal, k
   const r = await slackOf(env, p.org).post(p, threadKey, text.value);
   return r.ok ? out.send(200, { ts: r.ts }) : refusalOf(out, r);
 }
+
+/** `POST /slack/channels/{id}/messages`: an agent's `post_thread` to a channel's top level, through the Slack actor. */
+export async function slackChannelPost(request: Request, env: ActorEnv, p: Principal, channel: string, out: Reply): Promise<Response> {
+  if (p.kind !== "agent") return out.error(403, "forbidden", "Only a session's agent posts to a Slack channel.", { reason: "agents_only" });
+  const id = decodeURIComponent(channel);
+  if (!/^C[A-Z0-9]{1,30}$/.test(id)) return out.error(404, "not_found", "No such Slack channel.");
+  const text = await oneString(request, "text", 40_000);
+  if ("error" in text) return out.error(...text.error);
+  const r = await slackOf(env, p.org).postChannel(p, id, text.value);
+  return r.ok ? out.send(200, { ts: r.ts }) : refusalOf(out, r);
+}

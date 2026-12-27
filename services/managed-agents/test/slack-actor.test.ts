@@ -438,6 +438,22 @@ describe("the Slack actor: commands, buttons, held messages", () => {
 });
 
 describe("the Slack actor: post_thread", () => {
+  it("posts at a channel's top level for the session's owner, with a link back, and wakes nothing", async () => {
+    const org = "org_post_channel";
+    await linked(org);
+    await slackOf(org).accept(message({ text: "lane", ts: "830.1" }));
+    await settled(org);
+    const sid = await sessionIdFor("T1:C1:830.1");
+    const agent = { org, subject: sid, kind: "agent", via: "agent", scopes: [], audiences: [], session: sid, admin: false, credential: { id: "k", expiresAt: null } };
+    const posted = await slackOf(org).postChannel(agent as never, "C7NEWS", "Devin news");
+    expect(posted).toMatchObject({ ok: true });
+    await settled(org);
+    expect(await callsOf(logOf(sid))).toHaveLength(1);
+    const history = (await (await fetch("https://slack.com/api/conversations.history", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ channel: "C7NEWS" }) })).json()) as { messages: { text: string }[] };
+    expect(history.messages.map((m) => m.text)).toEqual(["Devin news\n_Posted for <@U1> from <https://app.slack.com/client/T1/C1/thread/C1-830.1|this thread>._"]);
+    expect(await slackOf(org).postChannel(agent as never, "D1", "x")).toMatchObject({ ok: false, code: "not_found" });
+    expect(await slackOf(org).postChannel({ ...agent, session: undefined } as never, "C7NEWS", "x")).toMatchObject({ ok: false, code: "not_found" });
+  });
   it("wakes the session in the thread it posts into, as its owner, and no other", async () => {
     const org = "org_post_wake";
     await linked(org);
