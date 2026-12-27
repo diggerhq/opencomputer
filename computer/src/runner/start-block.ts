@@ -222,7 +222,7 @@ function docText({ rev, text, length }: Extract<Start, { bot: true }>['doc']): s
 function clockText({ threads }: Extract<Start, { bot: true }>, me: string): string {
   const set = threads.find((t) => t.id === me)?.schedules?.some((s) => s.status === 'active');
   return `${
-    set ? 'What wakes you: a message, a thread beneath you that stops, and your schedules, listed with you below.' : 'You have no schedule that will run: only a message, or a thread beneath you that stops, wakes you.'
+    set ? 'What wakes you: a message, a thread directly beneath you that stops, and your schedules, listed with you below.' : 'You have no schedule that will run: only a message, or a thread directly beneath you that stops, wakes you.'
   } If nothing does for a day, OpenComputer does, and then after longer and longer, up to a week.`;
 }
 

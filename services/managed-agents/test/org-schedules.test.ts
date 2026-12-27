@@ -662,6 +662,11 @@ describe("a bot nothing has woken (design 028 5.10)", () => {
         expect(pass(w, ended + days * DAY - 1)).toBe(sent);
         expect(pass(w, ended + days * DAY)).toBe(++sent);
       }
+      // One its computer refused woke nothing: the wait stays.
+      const asked = w.now;
+      w.reports(T, { inbox: [{ id: "tn_000000000003", kind: "turn", by: "user:usr_a", at: iso(w.now), text: "hi", error: "refused" }] });
+      expect(readSession(w.sql, T)!.checks).toBe(5);
+      expect(due(w)).toBe(asked + 7 * DAY);
       turn(w, null);
       expect(due(w)).toBe(w.now + DAY);
     }));

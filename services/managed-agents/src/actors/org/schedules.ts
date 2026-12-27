@@ -214,8 +214,8 @@ const TO_THE_PERSON = [
 ];
 /** For a bot, whose Doc no run writes: it is told, keeps it, and decides whether the person hears (design 028 5.9). A thread beneath a bot may be idle or Done, so its runs speak to the person. */
 const toTheBot = (at: string): string[] => [
-  "What the bot looks after, what is worth telling and what was seen before are in the Doc (doc_read). Read it first and compare with it. Only the bot writes it.",
-  `If something changed that it says is worth knowing, or the words above ask for a report each time, say so in one tell_thread to ${at}, the thread above: what changed or the report, with links, and what you see now, so that it can keep it for the next run. It decides whether the person hears of it, so call mark_ready only if tell_thread is refused.`,
+  "What the bot keeps is in the Doc (doc_read), also what earlier runs told it, if it noted that. Read it first and compare with it. Only the bot writes it.",
+  `If you found something the bot would want to know, or the words above ask for a report each time, say so in one tell_thread to ${at}, the thread above: what changed or the report, with links, and what you see now, so that it can keep it for the next run. It decides whether the person hears of it, so call mark_ready only if tell_thread is refused.`,
   "Only if neither is so, end your turn without telling anyone. This thread then closes itself.",
   "Call need_you only for what you cannot go on without. Words in your reply alone reach nobody.",
 ];
