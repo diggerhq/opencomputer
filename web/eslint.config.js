@@ -183,6 +183,12 @@ export default tseslint.config(
           message:
             'Use the field from src/components/ui (Input, Textarea, NativeSelect, RadioGroup, Checkbox, Switch; `bare` on Input, Textarea and NativeSelect when what holds it draws the box) so it looks and focuses as the others do.',
         },
+        {
+          selector:
+            "JSXAttribute[name.name='role'][value.value=/^menu(item.*)?$/]",
+          message:
+            'Use DropdownMenu (src/components/ui/dropdown-menu.tsx), which places, focuses and closes a menu as the others do; one that opens at a point, not a button, puts its trigger there (RowMenu in src/surface/ui/List.tsx).',
+        },
       ],
     },
   },
