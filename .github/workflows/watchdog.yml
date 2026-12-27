@@ -36,7 +36,7 @@ name: Watchdog
 on:
   workflow_dispatch:
 
-run-name: Watchdog from ${{ github.sha }}
+run-name: REHEARSAL, watchdog from ${{ github.sha }}
 
 permissions:
   contents: write       # push the revert
@@ -50,17 +50,32 @@ permissions:
 jobs:
   watchdog:
     name: Guard main
-    if: github.repository == 'diggerhq/opencomputer' && github.ref == 'refs/heads/main'
+    if: github.repository == 'diggerhq/opencomputer' && github.ref == 'refs/heads/scratch/watchdog-main-c'
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      BRANCH: scratch/watchdog-main-c
+      APP: http://127.0.0.1:8099
+      AGENTS: http://127.0.0.1:8099
+      EVERY: 5
+      FAILS: 6
+      DEPLOY_BEGINS: 1
+      WATCH_FOR: 150
+      RECOVER_WITHIN: 240
+      YOUNG: 100
+      DEPLOY_EVERY: 60
+      LOOK_AGAIN: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           filter: blob:none
+      - name: Stand-in for production, which "deploys" the scratch branch
+        run: |
+          nohup python3 .github/watchdog/rehearsal.py > /tmp/server.log 2>&1 &
+          sleep 3
       - name: Arm
         run: .github/watchdog/watchdog.sh arm
       - name: Guard
