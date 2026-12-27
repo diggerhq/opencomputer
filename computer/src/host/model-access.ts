@@ -58,6 +58,23 @@ const SPARE = 'spare/';
 const RELAYED = new Set(['model.request', 'model.held', 'model.denied', 'model.binding', 'model.proxy_started', 'model.pool']);
 const DOWN_ERROR_MS = 30_000;
 
+/**
+ * A proxy event as the host emits it, or undefined for one it does not relay. A spare has no session yet:
+ * its key (`spare/<id>`) is no `session_key` (the boundary refuses a `/` there, and dropped the event as
+ * `invalid`), so the event goes without one and says `spare` in its data.
+ */
+export function proxyEventFields(e: ProxyEvent): Record<string, unknown> | undefined {
+  if (!RELAYED.has(e.name) || !isEventName(e.name)) return undefined;
+  const spare = e.session_key?.startsWith(SPARE);
+  const data = Object.fromEntries(Object.entries(e.data ?? {}).filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v)));
+  const fields = Object.fromEntries(
+    Object.entries({ session_key: spare ? undefined : e.session_key, duration_ms: e.duration_ms, outcome: e.outcome, error_type: e.error_type, provider: e.profile }).filter(
+      ([, v]) => v !== undefined,
+    ),
+  );
+  return { ...fields, data: spare ? { ...data, spare: true } : data };
+}
+
 export interface HostModelAccessDeps {
   /** The proxy's control socket, SP_MODEL_PROXY; unset: the proxy is down. */
   controlSocket?: string;
@@ -253,14 +270,8 @@ export function hostModelAccess(o: HostModelAccessDeps) {
   };
 
   function relay(e: ProxyEvent) {
-    if (!RELAYED.has(e.name) || !isEventName(e.name)) return;
-    const data = Object.fromEntries(Object.entries(e.data ?? {}).filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v)));
-    const fields = Object.fromEntries(
-      Object.entries({ session_key: e.session_key, duration_ms: e.duration_ms, outcome: e.outcome, error_type: e.error_type, provider: e.profile }).filter(
-        ([, v]) => v !== undefined,
-      ),
-    );
-    o.tm.emit(e.name, { ...fields, data } as never, e.at);
+    const f = proxyEventFields(e);
+    if (f) o.tm.emit(e.name as never, f as never, e.at);
   }
 
   const proxy: ModelProxy = modelProxy(
