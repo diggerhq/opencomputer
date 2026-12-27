@@ -49,7 +49,7 @@ import type { ComputerOverview } from "../../actors/computer/durable-object.js";
 import type { OrgKeyProvider } from "../../actors/computer/contract.js";
 import { isPoolId } from "../../ids/computer-names.js";
 import { liveOf, orgOf } from "../../actors/addresses.js";
-import { apiRefusal, type ComputerApiStub, routeComputerApi } from "../api/dispatch.js";
+import { API_SURFACE_HEADER, apiRefusal, type ComputerApiStub, routeComputerApi } from "../api/dispatch.js";
 import { memberId } from "../../ids/session-ids.js";
 import { agentBody, CODEX_BODY_MAX_BYTES } from "../agent-body.js";
 import { computerOf, reservedName } from "../computer-objects.js";
@@ -145,7 +145,7 @@ export async function routeComputerDashboard(
   const route = `${request.method} ${url.pathname}`;
   // Work 084: the session API (http/api/dispatch.ts). The opencomputer edge sets the surface header on
   // the routes of its computer mount only, and strips a client's.
-  if (request.headers.get("x-opencomputer-surface") === "api") {
+  if (request.headers.get(API_SURFACE_HEADER) === "api") {
     if (identity.kind !== "user") return apiRefusal(request, 403, "forbidden", "Not a person's credential.");
     if (identity.projectId) return apiRefusal(request, 403, "forbidden", "Project keys cannot use sessions.", { reason: "project_key" });
     if (reservedName(identity.accountId) || isPoolId(identity.accountId)) return apiRefusal(request, 403, "forbidden", "Not an organization.");

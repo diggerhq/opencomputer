@@ -26,6 +26,7 @@ import { requestFact, timedActors } from "./request-facts.js";
 import { ACTOR_OPS, matchApiRoute, scopeOf } from "./route-table.js";
 import { appFact, emitAppFact } from "./app-telemetry.js";
 import { actorRoute } from "./session-routes.js";
+import { routeComputerServiceConnections } from "../../edge/computer-service-connections.js";
 
 /** What api-http needs of the Computer DO stub. */
 export interface ComputerApiStub {
@@ -38,6 +39,21 @@ const REQUEST_ID = /^req_[0-9A-Za-z_-]{4,60}$/;
 export function apiRefusal(request: Request, status: number, code: string, message: string, extra: Record<string, unknown> = {}): Response {
   const incoming = request.headers.get("x-request-id");
   return new Reply(incoming && REQUEST_ID.test(incoming) ? incoming : crockfordId("req", 12)).error(status, code, message, extra);
+}
+
+/** The header the opencomputer edge sets on its computer mount's requests only, stripping a client's. */
+export const API_SURFACE_HEADER = "x-opencomputer-surface";
+
+/**
+ * A request of the API surface for anything under `/v1/computer` that is not a route of the table: refused here, before
+ * the routes that answer there for other callers (the host's socket, Slack's install, signed object URLs) see it. The
+ * edge forwards every `/computer/*` call, so this is where the API ends. Null for every other request.
+ */
+export function offApiTable(request: Request, url: URL): Response | null {
+  if (request.headers.get(API_SURFACE_HEADER) !== "api") return null;
+  if (url.pathname !== "/v1/computer" && !url.pathname.startsWith("/v1/computer/")) return null;
+  if (matchApiRoute(request.method, url.pathname.slice("/v1/computer".length))) return null;
+  return apiRefusal(request, 404, "not_found", "No such route.");
 }
 
 /**
@@ -98,6 +114,12 @@ async function routeApi(
   const scope = scopeOf(route.op);
   if (scope && !p.scopes.includes(scope)) {
     return out.error(403, "forbidden", `This key does not have the ${scope} scope.`, { reason: "missing_scope", scope });
+  }
+  if (route.op.startsWith("service-connections.")) {
+    // What the computer may use (work 080): the dashboard's route, which judges who may change it, answers as it does there.
+    const response = (await routeComputerServiceConnections(request, bindings as unknown as Parameters<typeof routeComputerServiceConnections>[1], identity))!;
+    response.headers.set("x-request-id", out.requestId);
+    return response;
   }
   const idem = request.headers.get("idempotency-key") ?? undefined;
   if (idem !== undefined && !/^[\x21-\x7e]{1,255}$/.test(idem)) return out.error(400, "invalid_request", "Idempotency-Key is 1 to 255 printable characters.", { field: "Idempotency-Key" });

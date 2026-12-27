@@ -343,6 +343,7 @@ import {
 } from "./latency.js";
 import { computerModelKeyChanged, routeComputerDashboard } from "../http/dashboard/routes.js";
 import { routeAttachmentObject } from "../http/api/attachment-objects.js";
+import { API_SURFACE_HEADER, offApiTable } from "../http/api/dispatch.js";
 import { routeComputerPublic } from "../http/public-routes.js";
 import { routeComputerServiceConnections } from "./computer-service-connections.js";
 import { COMPUTER_PRINCIPAL, isComputerGrantRoute } from "./computer-principal.js";
@@ -10805,6 +10806,10 @@ export default {
     context: ExecutionContext,
   ): Promise<Response> {
     try {
+      // A request of the API surface (the opencomputer edge forwards every
+      // `/computer/*` call as it came) reaches only the route table's rows.
+      const offTable = offApiTable(request, new URL(request.url));
+      if (offTable) return withCors(offTable);
       // An attachment's bytes on a deployment without an S3 endpoint (work 126):
       // the URL's signature is the credential, and any origin may call it, so
       // it answers its own preflight and keeps its CORS headers.
@@ -11522,7 +11527,10 @@ export default {
         return withCors(await claimChannelConnection(request, env, identity));
       }
 
-      const computerGrants = await routeComputerServiceConnections(request, env, identity);
+      // The API surface's `/service-connections` rows go through dispatch.
+      const computerGrants = request.headers.get(API_SURFACE_HEADER) === "api"
+        ? null
+        : await routeComputerServiceConnections(request, env, identity);
       if (computerGrants) return withCors(computerGrants);
 
       const slackResponse = await routeSlackDashboard(

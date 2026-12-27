@@ -5,6 +5,10 @@
 // A path is literal segments and `{name}` segments. `{sessionId}` and `{sub}` fill the route's fields of those names,
 // `{_}` takes any segment and keeps nothing, and any other name is an argument (`args`). The first route that matches
 // wins, so the order below is the order routes are tried in.
+//
+// This is the whole API and its only gate: the opencomputer edge asserts who calls and forwards every `/computer/*`
+// request here as it came, and a request of the API surface reaches nothing under `/v1/computer` that is not a row
+// here (`offApiTable`, run first in edge/index.ts).
 
 import { EDGE_MUTATIONS, matchMutation } from "../../actors/org/contract.js";
 import type { ApiScope } from "../../api-objects/objects.js";
@@ -145,6 +149,10 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: "GET", path: "/sessions/{sessionId}/secrets", op: "secrets.session.list", scope: R },
   { method: "PUT", path: "/sessions/{sessionId}/secrets/{sub}", op: "secrets.session.put", scope: SW },
   { method: "DELETE", path: "/sessions/{sessionId}/secrets/{sub}", op: "secrets.session.delete", scope: SW },
+  // What the computer may use (work 080, edge/computer-service-connections.ts): people list, grant and revoke; it judges who.
+  { method: "GET", path: "/service-connections", op: "service-connections.list", scope: R },
+  { method: "POST", path: "/service-connections", op: "service-connections.grant", scope: W },
+  { method: "DELETE", path: "/service-connections", op: "service-connections.revoke", scope: W },
 ];
 
 /** The ops a mutation's route answers with (`matchApiRoute`), and their scope: every one writes work. */
@@ -166,9 +174,37 @@ export const PATH_ID: Record<string, (value: string) => boolean> = {
   rev: (v) => /^(0|[1-9]\d{0,8})$/.test(v),
 };
 
-/** `METHOD /suffix` → the route; null when it is not one of the API's. */
+/**
+ * One path segment: an id (`cs_…`, `trk_…`, a client-chosen session id, a foreign `toolu_…`, a Slack thread key), a
+ * name or a literal. Read decoded (the runner escapes a thread key's colons): no dot first, no slash, no `%` and never
+ * empty, so no segment reads as another path, or as another value when decoded again, wherever it is used.
+ */
+const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._~:-]{0,199}$/;
+
+/** A path's segments, each decoded once; null when one is malformed. */
+function segmentsOf(suffix: string): string[] | null {
+  if (!suffix.startsWith("/")) return null;
+  const segments: string[] = [];
+  for (const raw of suffix.slice(1).split("/")) {
+    let segment: string;
+    try {
+      segment = decodeURIComponent(raw);
+    } catch {
+      return null;
+    }
+    if (!SEGMENT.test(segment)) return null;
+    segments.push(segment);
+  }
+  return segments;
+}
+
+/**
+ * `METHOD /suffix` → the route, its ids and arguments decoded; null when it is not one of the API's, or a segment is
+ * malformed.
+ */
 export function matchApiRoute(method: string, suffix: string): Route | null {
-  const segments = suffix.split("/").filter(Boolean);
+  const segments = segmentsOf(suffix);
+  if (!segments) return null;
   if (segments[0] === "work") {
     const mutation = matchMutation(method, `/${segments.join("/")}`);
     // GitHub's first, then Org's: a route of its own (result-merge.ts), `work.merge` or `work.revert`.
