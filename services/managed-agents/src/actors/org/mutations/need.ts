@@ -5,7 +5,7 @@ import { byOf } from "../../../auth/principal.js";
 import { parse } from "../parse-json.js";
 import { answerCause } from "../contract.js";
 import { answerNotice, closeNeed, needOfThread, openNeeds, readNeed, settle, type NeedAnswer, type NeedRec } from "../needs.js";
-import { readSession, type SessionRec } from "../records.js";
+import { nameOfMember, readSession, type SessionRec } from "../records.js";
 import { conversationOf, isSelf, personKey } from "../conversations.js";
 import { RESUME } from "../schedule-need.js";
 import { ownerLeft, scheduleOfNeed, type ScheduleRec } from "../schedule-rows.js";
@@ -76,7 +76,11 @@ const needAnswer: MutationFn = (tx, p, args) => {
   settle(tx, s.id);
   const choice = index !== null ? options[index]! : null;
   const turnId = crockfordId("tn", 12);
-  tx.accept(s.id, { id: turnId, kind: "turn", body: { input: answerText(choice, words), ifBusy: "queue" }, cause: answerCause(need.id) }, p.kind === "platform" ? undefined : p);
+  // A need its agent raised before the thread became a bot: its own thread takes no person's turn (design 028 4.1), so
+  // the answer is the platform's turn there, which says whose it is. Never refused, so never lost.
+  const atSelf = p.kind !== "platform" && isSelf(s);
+  const input = atSelf ? `${nameOfMember(tx.sql, p.subject) ?? "A person"} answered the need "${need.what}":\n\n${answerText(choice, words)}` : answerText(choice, words);
+  tx.accept(s.id, { id: turnId, kind: "turn", body: { input, ifBusy: "queue" }, cause: answerCause(need.id) }, p.kind === "platform" || atSelf ? undefined : p);
   // After the person's turn, so that it steers into it when the thread was idle; when it was busy, the notice is whole without the message.
   tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: answerNotice({ need, choice: choice?.label ?? null }, openNeeds(tx.sql, s.id)), ifBusy: "steer" }, cause: "platform:reply" });
   return applied({ turnId });

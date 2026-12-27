@@ -57,6 +57,13 @@ export function agentsOf(sql: Sql, bot: SessionRec): string[] {
   return [`agent:${bot.id}`, ...conversationsOf(sql, bot).map((c) => `agent:${c.id}`)];
 }
 
+/** The id a conversation would have is held by a thread that is not one (a client chose it at create). */
+export class ConversationIdTaken extends Error {
+  constructor(readonly id: string) {
+    super(`conversation id taken: ${id}`);
+  }
+}
+
 /**
  * The conversation of `bot` with `key`, made if there is none (3.4). `first`: a message to begin or go on with, from
  * `first.as`; without one a new conversation is idle. `bot` is a self: the caller has checked.
@@ -90,8 +97,14 @@ export function conversationOf(tx: Tx, bot: SessionRec, key: string, first: Star
     for (const under of tx.sql.exec<{ id: string }>("SELECT id FROM session WHERE parent_session = ? AND conversation_key IS NULL", bot.id)) tx.sendAccess(under.id);
     return { s, made: true };
   }
-  // One from before the thread was last un-made: where it was, and open, as the bot is.
+  // The id is this bot's and this key's alone (it is derived from both), and only this function writes a key: a thread
+  // found under it without the key was made by a client that chose the id. It is not adopted; the caller's transaction ends.
+  if (found.conversation_key !== key) throw new ConversationIdTaken(id);
+  // One from before the thread was last un-made, which was an ordinary thread meanwhile: where it was, open as the
+  // bot is, and shared as the bot is, whatever was done to it since. There is one conversation for a key, so it is this one.
   const back: Record<string, unknown> = {};
+  if (found.audience !== bot.audience) back.audience = bot.audience;
+  if (found.writers !== bot.writers) back.writers = bot.writers;
   if (found.parent_session !== bot.id) Object.assign(back, { parent_session: bot.id, position: tx.now });
   if (found.bot === 1) back.bot = 0;
   if (found.done_at !== null && bot.done_at === null) Object.assign(back, { done_at: null, outcome: null, done_by: null, earlier_at: null });
