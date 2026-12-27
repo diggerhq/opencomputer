@@ -23,10 +23,9 @@ export async function tellTrack(request: Request, env: ActorEnv, p: Principal, i
 
 const THREAD_KEY = /^[A-Za-z0-9:._-]{1,128}$/;
 
-/** `POST /slack/threads/{key}/messages` (spec 37.2): an agent's `post_thread`, through the Slack actor. */
-export async function slackPost(request: Request, env: ActorEnv, p: Principal, key: string, out: Reply): Promise<Response> {
+/** `POST /slack/threads/{key}/messages` (spec 37.2): an agent's `post_thread`, through the Slack actor; the key comes decoded (route-table.ts). */
+export async function slackPost(request: Request, env: ActorEnv, p: Principal, threadKey: string, out: Reply): Promise<Response> {
   if (p.kind !== "agent") return out.error(403, "forbidden", "Only a session's agent posts to a Slack thread.", { reason: "agents_only" });
-  const threadKey = decodeURIComponent(key);
   if (!THREAD_KEY.test(threadKey)) return out.error(404, "not_found", "No such Slack thread.");
   const text = await oneString(request, "text", 40_000);
   if ("error" in text) return out.error(...text.error);
@@ -35,9 +34,8 @@ export async function slackPost(request: Request, env: ActorEnv, p: Principal, k
 }
 
 /** `POST /slack/channels/{id}/messages`: an agent's `post_thread` to a channel's top level, through the Slack actor. */
-export async function slackChannelPost(request: Request, env: ActorEnv, p: Principal, channel: string, out: Reply): Promise<Response> {
+export async function slackChannelPost(request: Request, env: ActorEnv, p: Principal, id: string, out: Reply): Promise<Response> {
   if (p.kind !== "agent") return out.error(403, "forbidden", "Only a session's agent posts to a Slack channel.", { reason: "agents_only" });
-  const id = decodeURIComponent(channel);
   if (!/^C[A-Z0-9]{1,30}$/.test(id)) return out.error(404, "not_found", "No such Slack channel.");
   const text = await oneString(request, "text", 40_000);
   if ("error" in text) return out.error(...text.error);
