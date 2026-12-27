@@ -13,8 +13,8 @@ import { apiFetch } from '@/api/client'
 //   defaults and the error.
 // - `GET /managed-agents/computer/ci` is new: the CiQueue's live state, this
 //   month's overflow usage, the GitHub permission state per installation and
-//   recent jobs. It needs a row in blue's route table
-//   (http/api/route-table.ts). Until then it answers 404, which the page reads as
+//   recent jobs. It needs a blue route and a line in api-edge's
+//   COMPUTER_API_ROUTES. Until then it answers 404, which the page reads as
 //   "no CI data yet".
 // The preview mock (src/api/mock-ci.ts) serves both.
 
