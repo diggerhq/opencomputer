@@ -319,7 +319,8 @@ export class ComputerSessionsApi {
       for (const row of [...rows] as unknown as Array<ApiRow & { forkPath: string | null }>) {
         counts.unpinned++;
         const today = this.owner(row).dir;
-        const reported = ownerDirIn(row.forkPath, row.storageDir);
+        // The name is made again where naming failed just now: a path judged against none would pin today's folder for good.
+        const reported = ownerDirIn(row.forkPath, row.storageDir ?? storageNames(row.key)?.dir ?? null);
         if (reported) counts.reported++;
         if (reported && reported !== today) counts.moved++;
         sql.exec("UPDATE sessions SET owner_dir = ? WHERE runner_key = ?", reported ?? today, row.key);
