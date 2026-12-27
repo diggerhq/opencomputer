@@ -297,9 +297,20 @@ export function createSession(
   });
 }
 
+/**
+ * Whether a thread started by a thread in Slack is still to be announced there: it exists and is no bot. Where it was
+ * placed is not asked: a thread started from Slack is announced there wherever it is put, as before.
+ */
+export function announced(sql: Sql, sessionId: string): boolean {
+  const s = readSession(sql, sessionId);
+  return s !== null && s.bot !== 1;
+}
+
 /** `Slack.announce` answered: the child's thread key (spec 40.1), and the thread connected as a surface (design 022 3.1). */
 export function setSlackThread(sql: Sql, now: number, sessionId: string, key: string, surface: SurfaceSpec | null): void {
   transact(sql, now, (tx) => {
+    // It became a bot while Slack answered: the key is dropped, so no bot is ever bound to Slack.
+    if (!announced(sql, sessionId)) return;
     sql.exec("UPDATE session SET slack_thread_key = ? WHERE id = ?", key, sessionId);
     if (surface && readSession(sql, sessionId)) connect(tx, sessionId, [surface]);
   });

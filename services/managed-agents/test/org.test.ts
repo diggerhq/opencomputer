@@ -459,7 +459,8 @@ describe("Org: session access (spec 36.2)", () => {
       expect([await ids({ bot: true }), (await ids({ bot: false }) as string[]).filter((id) => id === plain || id === fromAgent)]).toEqual([[bot], [plain, fromAgent]]);
       expect(await org.patchSession(key, plain, { bot: true })).toMatchObject({ ok: true, session: { bot: true } });
       expect(await org.patchSession(key, bot, { bot: false })).toMatchObject({ ok: true, session: { bot: false } });
-      expect(await ids({})).toEqual([bot, plain, fromAgent]);
+      // With them, the conversations the two that were bots keep beneath them.
+      expect(await ids({})).toEqual(expect.arrayContaining([bot, plain, fromAgent]));
     });
   });
 

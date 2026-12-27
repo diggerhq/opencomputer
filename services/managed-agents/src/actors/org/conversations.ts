@@ -133,6 +133,12 @@ export function becomeBot(tx: Tx, s: SessionRec): void {
     tx.sql.exec("UPDATE session SET bot_from_seq = ? WHERE id = ?", end, self.id);
     tx.stamp("session", self.id);
   }
+  // Nothing from before it was a bot is handed up: its place in the feed starts at the store's count, which is one
+  // for the organization (schema.ts `bot_event`), never at its own newest row. Left as it is for one made a bot again.
+  if (self.told === null) {
+    const count = tx.sql.exec<{ seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'bot_event'")[0]?.seq ?? 0;
+    tx.sql.exec("UPDATE session SET told = ? WHERE id = ?", count, self.id);
+  }
   tx.sendAccess(self.id);
 }
 

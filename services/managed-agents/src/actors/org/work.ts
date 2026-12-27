@@ -351,7 +351,7 @@ const lines = <R>(sql: Sql, rows: SessionRec[], results: Map<string, R>, none: R
     needs: shownNeeds(sql, s.id).map((n) => ({ id: n.id, what: n.what })),
     results: results.get(s.id) ?? none,
     schedules: liveSchedules(sql, s.id).map((l) => scheduleLine(sql, l)),
-    ...(isConversation(sql, s) ? { conversation: { key: s.conversation_key!, spokeAt: s.last_active_at === null ? null : iso(s.last_active_at), waits: waits(sql, s) } } : {}),
+    ...(isConversation(sql, s) ? { conversation: { key: s.conversation_key!, spokeAt: s.last_active_at === null || summaryOf(s).lastSeq === 0 ? null : iso(s.last_active_at), waits: waits(sql, s) } } : {}),
   }));
 
 /**
