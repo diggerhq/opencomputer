@@ -180,6 +180,30 @@ describe("the Computer actor of tracks and threads", () => {
     expect(start).toMatchObject({ epoch: 3, lastSeq: 7, role: { name: "track", trackId: "trk_1" }, session: { sessionId: SESSION(1), kind: "api", role: { name: "track", trackId: "trk_1" } } });
   });
 
+  it("a child of a Slack thread, in no Slack thread of its own, goes to the host as an API session of the same owner", async () => {
+    const org = "tt-slack-child";
+    const { stub } = await computer(org);
+    const { frames } = await host(org);
+    const child = slackSpec(org, SESSION(2)) as any;
+    child.session.origin.slack = null;
+    // Its brief was announced in the channel: Slack is among its surfaces, and still no thread the runner writes to.
+    const announced = slackSpec(org, SESSION(3)) as any;
+    announced.session.origin.slack = null;
+    announced.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: { teamId: `T${org}`, channelId: "C1", channelName: null, threadTs: "9.9", url: null }, client: null }, since: new Date().toISOString() }];
+    await stub.start(slackSpec(org, SESSION(1)));
+    await stub.start(child);
+    await stub.start(announced);
+    const [parent, ...children] = await until(() => frames.filter((frame) => frame.t === "start").map((frame) => frame.session), (all) => all.length === 3, "start frames");
+    expect(parent).toMatchObject({ kind: "thread", channel: "C1", threadTs: "1.2", teamId: `T${org}` });
+    expect(children.map((session) => session.sessionId)).toEqual([SESSION(2), SESSION(3)]);
+    for (const session of children) {
+      expect(session).toMatchObject({ key: session.sessionId, kind: "api", origin: { type: "slack" } });
+      for (const field of ["channel", "threadTs", "teamId"]) expect(session).not.toHaveProperty(field);
+      // The host finds a thread's workspace by its owner's folder: the child keeps the one it has.
+      expect(session.owner).toEqual(parent.owner);
+    }
+  });
+
   it("drains an inbox entry as an api frame keyed by the entry's id and reports it delivered", async () => {
     const { stub, fakes } = await computer("tt-drain");
     const { frames } = await host("tt-drain");

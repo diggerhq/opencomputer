@@ -259,7 +259,11 @@ export class ComputerSessionsApi {
     return logOf(this.deps.env, sessionId);
   }
 
-  /** The runner's spec for a session: an API one (`kind: "api"`) or a Slack thread. */
+  /**
+   * The runner's spec for a session: a Slack thread's (`kind: "thread"`), or any other's (`kind: "api"`), which has no
+   * Slack to write to. Who started it does not say which: a child of a Slack thread has that origin and owner, and no
+   * thread of its own. The owner goes by the origin, as it names the folder the host keeps the workspace in.
+   */
   private spec(row: ApiRow): CalvinSessionSpec {
     const common = {
       sessionId: row.sessionId,
@@ -272,23 +276,29 @@ export class ComputerSessionsApi {
       ...(row.role ? { role: JSON.parse(row.role) as CalvinRoleSpec } : {}),
       ...(row.sdkSessionId ? { sdkSessionId: row.sdkSessionId } : {}),
     };
-    if (row.originType !== "slack") {
+    let owner: CalvinPerson;
+    if (row.originType === "slack") {
+      const person = this.deps.slackPerson(row.ownerId ?? "");
+      owner = row.ownerUserId ? { ...person, userId: row.ownerUserId } : person;
+    } else {
+      owner = personForMember(row.ownerUserId ?? "", { ...(row.ownerName ? { name: row.ownerName } : {}), ...(row.ownerEmail ? { email: row.ownerEmail } : {}) });
+    }
+    if (row.originType !== "slack" || !row.channelId || !row.threadTs) {
       return {
         key: row.key,
         kind: "api",
         origin: { type: row.originType, ...(row.originClient ? { client: row.originClient } : {}) },
-        owner: personForMember(row.ownerUserId ?? "", { ...(row.ownerName ? { name: row.ownerName } : {}), ...(row.ownerEmail ? { email: row.ownerEmail } : {}) }),
+        owner,
         ...common,
       };
     }
-    const person = this.deps.slackPerson(row.ownerId ?? "");
     return {
       key: row.key,
       kind: "thread",
       channel: row.channelId,
       threadTs: row.threadTs,
       origin: { type: "slack" },
-      owner: row.ownerUserId ? { ...person, userId: row.ownerUserId } : person,
+      owner,
       ...(row.teamId ? { teamId: row.teamId } : {}),
       ...common,
     };
