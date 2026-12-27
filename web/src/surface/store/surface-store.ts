@@ -398,6 +398,15 @@ export function createSurface(o: SurfaceOptions) {
       const key = from ? draftKeyOf(from.sid) : 'new'
       if (!get().drafts[key]) actions.setDraft(key, text)
     }
+    // A message the host refused is held in the session's inbox and stands by the box as the
+    // thread's next step, with Send again and Edit: putting it back in the box as well would leave
+    // two copies to drift apart, and a toast would say it a third time. Its files, which the inbox
+    // does not carry, are kept here for Send again.
+    const held = (f.detail as { id?: unknown } | undefined)?.id === (e.kind === 'turn' ? e.turnId : null)
+    if (e.kind === 'turn' && (held || get().rows.session.get(e.sessionId)?.inbox.some((i) => i.id === e.turnId && i.error))) {
+      if (e.attachments?.length) refusedFiles.set(e.turnId, e.attachments)
+      return
+    }
     // What the person typed is not lost: it goes back in its box, unless
     // something new was typed there meanwhile.
     if (e.kind === 'mutation' && e.name === 'need.answer') {
@@ -426,6 +435,8 @@ export function createSurface(o: SurfaceOptions) {
     })
   }
   // The composer a session's messages are typed in.
+  // A refused message's files, by its id, while this page holds them.
+  const refusedFiles = new Map<string, string[]>()
   const draftKeyOf = (sid: string) => `t:${sid}`
   const setDraftAttachments = (key: string, ids: string[]) => {
     const draftAttachments = { ...get().draftAttachments }
@@ -932,6 +943,31 @@ export function createSurface(o: SurfaceOptions) {
       const typed = get().drafts[key]?.trim()
       actions.setDraft(key, typed ? `${get().drafts[key]}\n\n${item.text}` : item.text)
       if (item.attachments?.length) toast({ text: 'Its files were not kept: attach them again' })
+    },
+    // A refused message, sent again as it was, with its files when this page still holds them;
+    // the box is left as it is. Several go in the order they were written.
+    sendAgain(sid: string, refused: { id: string; text: string }[]) {
+      const st = get().rows.session.get(sid)?.status
+      const busy = st === 'running' || st === 'starting'
+      for (const r of refused) {
+        const attachments = refusedFiles.get(r.id)
+        refusedFiles.delete(r.id)
+        settle(client.send(sid, r.text, { ifBusy: busy ? 'steer' : undefined, attachments }))
+        settle(client.dismiss(sid, r.id))
+      }
+    },
+    // A refused message taken back into its box to change: the box's own text, typed since,
+    // stays after it, and the refused copy goes, so there is one to edit.
+    editUnsent(sid: string, refused: { id: string; text: string }[]) {
+      const key = draftKeyOf(sid)
+      const typed = get().drafts[key]?.trim()
+      actions.setDraft(key, [...refused.map((r) => r.text), ...(typed ? [get().drafts[key]] : [])].join('\n\n'))
+      const files = refused.flatMap((r) => refusedFiles.get(r.id) ?? [])
+      if (files.length) setDraftAttachments(key, [...(get().draftAttachments[key] ?? []), ...files])
+      for (const r of refused) {
+        refusedFiles.delete(r.id)
+        settle(client.dismiss(sid, r.id))
+      }
     },
     // Also "Send now" for messages waiting on the running turn: it stops, and
     // the agent starts again from what is waiting (work 134).

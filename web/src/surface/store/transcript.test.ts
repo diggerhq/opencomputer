@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ApiEvent } from '@opencomputer/sdk/computer'
-import { buildTranscript, unsent, type Item } from './transcript'
+import { buildTranscript, refusedNow, unsent, type Item } from './transcript'
 
 // The settled pattern: every message stays in view; the steps and thinking of
 // a turn are one line, last while it runs and above its answer once it ended.
@@ -130,5 +130,24 @@ describe('refused turns of agents and the platform (work 207)', () => {
       expect.objectContaining({ kind: 'line', key: 'tn_a:refused', tone: 'error', fix: 'credits' }),
       expect.objectContaining({ kind: 'line', key: 'tn_b:refused', tone: 'error', fix: undefined, text: 'A message from OpenComputer was not taken on · the service is not reachable right now' }),
     ])
+  })
+})
+
+describe('refused messages still to act on', () => {
+  const at = (n: number) => new Date(n * 1000).toISOString()
+  const refused = (id: string, n: number, by = 'user:usr_1') => ({ id, kind: 'turn', by, at: at(n), text: id, error: 'unavailable' })
+  const said = (n: number, actor = 'usr_1'): ApiEvent =>
+    ({ id: `m${n}`, seq: n, type: 'message.received', turnId: `t${n}`, sessionId: 'cs_1', createdAt: at(n), data: { input: 'hi' }, actor: { id: actor, name: null, via: 'app', client: null } })
+
+  it('are the person’s own refusals since they last sent something, oldest first', () => {
+    const inbox = [refused('b', 30), refused('a', 20), refused('old', 5), refused('theirs', 25, 'user:usr_2')]
+    expect(refusedNow([said(10)], [], inbox, 'cs_1', 'usr_1').map((r) => r.id)).toEqual(['a', 'b'])
+  })
+
+  it('are none once the person sent something later, or is sending it', () => {
+    expect(refusedNow([said(40)], [], [refused('a', 20)], 'cs_1', 'usr_1')).toEqual([])
+    expect(refusedNow([said(40, 'usr_2')], [], [refused('a', 20)], 'cs_1', 'usr_1')).toHaveLength(1)
+    const sending = { key: 'k', kind: 'turn', sessionId: 'cs_1', turnId: 'tn', input: 'x', at: 50_000 } as const
+    expect(refusedNow([], [sending], [refused('a', 20)], 'cs_1', 'usr_1')).toEqual([])
   })
 })
