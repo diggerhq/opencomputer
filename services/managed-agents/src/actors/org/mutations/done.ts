@@ -6,12 +6,12 @@ import type { Changes } from "./changes.js";
 
 /**
  * The thread-done fields, and what Done closes on the thread: its open needs are void, its open
- * `done` proposal is accepted and its other open proposals void, and its schedules are ended (design 027 5.7). All through `ch`, so the Undo of
+ * `done` proposal is accepted and its other open proposals void, and its schedules are ended (design 027 5.7), and reports held for it are let go. All through `ch`, so the Undo of
  * the op restores exactly these.
  */
 export function markDone(ch: Changes, s: SessionRec, outcome: string | null): void {
   const sql = ch.tx.sql;
-  ch.set("session", s.id, { done_at: ch.tx.now, outcome, done_by: ch.by, earlier_at: s.keep === 1 ? null : ch.tx.now });
+  ch.set("session", s.id, { done_at: ch.tx.now, outcome, done_by: ch.by, earlier_at: s.keep === 1 ? null : ch.tx.now, ...(s.held === null ? {} : { held: null }) });
   for (const l of liveSchedules(sql, s.id)) ch.set("schedule", l.id, { status: "ended", status_by: ch.by, status_reason: "done" });
   for (const n of sql.exec<{ id: string }>("SELECT id FROM need WHERE session_id = ? AND state = 'open'", s.id)) ch.set("need", n.id, { state: "void" });
   for (const r of sql.exec<{ id: string; kind: string }>("SELECT id, kind FROM proposal WHERE target = ? AND state = 'open'", s.id)) {

@@ -7,8 +7,9 @@ import { answerCause } from "../contract.js";
 import { answerNotice, closeNeed, openNeeds, readNeed, settle, type NeedAnswer, type NeedRec } from "../needs.js";
 import { readSession, type SessionRec } from "../records.js";
 import { RESUME } from "../schedule-need.js";
-import { scheduleOfNeed, type ScheduleRec } from "../schedule-rows.js";
+import { needOfThread, ownerLeft, scheduleOfNeed, type ScheduleRec } from "../schedule-rows.js";
 import type { Tx } from "../tx.js";
+import { attend } from "../unattended.js";
 import { isOwnSession, seesSession, writesSession } from "../who-may.js";
 import type { Principal } from "../../../auth/principal.js";
 import { optStr } from "./args.js";
@@ -58,6 +59,11 @@ const needAnswer: MutationFn = (tx, p, args) => {
   const by = byOf(p);
   const schedule = index === null ? null : scheduleOfNeed(tx.sql, need.id);
   if (schedule) return pressed(tx, p, args, schedule, options[index!]!.label);
+  if (index !== null && need.id === needOfThread(s.id)) {
+    if (ownerLeft(tx.sql, s.id)) return refuse("forbidden", "owner_gone");
+    attend(tx, s.id, by);
+    return applied();
+  }
   closeNeed(tx, need, "answered", by, answer);
   settle(tx, s.id);
   const choice = index !== null ? options[index]! : null;

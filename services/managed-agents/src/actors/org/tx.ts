@@ -397,17 +397,20 @@ export class Tx {
   end(): void {
     if (this.v !== null) owed.add(this.sql, { group: "live", key: "live:feed", call: "Live.publish", body: { from: this.v - 1, to: this.v } satisfies PublishOwed });
     for (const n of this.woke) {
-      for (const target of wakeTargets(this.sql, n)) {
-        owed.debounce(
-          this.sql,
-          { group: `wake:${target}`, call: "SessionLog.wake", body: { sessionId: target, id: crockfordId("tn", 12), ns: [n] }, at: this.now + WAKE_DEBOUNCE_MS, schedule: NOTICE_RETRY_MS },
-          (pending) => {
-            const p = pending as WakeOwed;
-            return { ...p, ns: [...wokenBy(p), n] };
-          },
-        );
-      }
+      for (const target of wakeTargets(this.sql, n)) this.wakeWith(target, [n], this.now + WAKE_DEBOUNCE_MS);
     }
+  }
+
+  /** Wake a thread at `at` with what occurrences `ns` say, or with its wake that waits already. */
+  wakeWith(sessionId: string, ns: number[], at: number): void {
+    owed.debounce(
+      this.sql,
+      { group: `wake:${sessionId}`, call: "SessionLog.wake", body: { sessionId, id: crockfordId("tn", 12), ns }, at, schedule: NOTICE_RETRY_MS },
+      (pending) => {
+        const p = pending as WakeOwed;
+        return { ...p, ns: [...new Set([...wokenBy(p), ...ns])] };
+      },
+    );
   }
 }
 

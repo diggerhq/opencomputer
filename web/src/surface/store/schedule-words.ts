@@ -229,7 +229,7 @@ export function nextInWords(s: ScheduleRow, me: string, now = Date.now()): strin
   if (s.status === 'ended') return 'Ended'
   if (s.status === 'paused') {
     if (s.statusReason === 'failures') return 'Paused after 3 failures'
-    if (s.statusReason === 'unattended') return 'Paused until you look at it'
+    if (s.statusReason === 'unattended') return 'Paused until you resume it'
     if (s.statusReason === 'owner_gone') return 'Paused: its owner left'
     if (s.statusBy?.via === 'agent') return 'Paused by the agent'
     return s.statusBy?.id === me ? 'Paused by you' : s.statusBy?.name ? `Paused by ${s.statusBy.name}` : 'Paused'
@@ -245,7 +245,7 @@ const FAILED: Record<string, string> = {
   computer_unavailable: 'the computer was not reachable',
   turn_failed: 'the agent stopped with an error',
   abandoned: 'it never ended',
-  agent_turns: 'nobody has looked at the thread for a while',
+  agent_turns: 'nobody has written in the thread for a while',
   too_deep: 'the thread is too far under others',
   session_done: 'the thread was done',
   session_not_found: 'the thread was gone',

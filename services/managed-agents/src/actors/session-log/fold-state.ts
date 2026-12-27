@@ -57,7 +57,7 @@ export interface FoldState {
   lastText: string | null;
   context: SessionContext;
   lastActiveAt: string | null;
-  /** seq of the newest top-level `message.completed`, `ask.opened`, `turn.completed` or `turn.failed` (absent in state folded before it). */
+  /** seq of the newest top-level `message.completed`, `ask.opened`, `turn.completed` or `turn.failed` that is news to a person (`isNews`; absent in state folded before it). */
   lastAgentSeq?: number;
   /** Steered messages of running turns. */
   pending: PendingMessage[];

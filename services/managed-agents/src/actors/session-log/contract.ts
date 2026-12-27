@@ -259,7 +259,7 @@ export interface SessionLogRpc {
   // ---------------------------------------------------------------- Org
   /** Kept only if `access.revision` is newer. */
   setAccess(access: Access): Promise<void>;
-  /** A person attends to what runs here without writing in it (design 027 5.1): the turns nobody asked for are counted from none again. */
+  /** A person attends to what runs here without writing in it (design 028 5.6): the turns nobody asked for are counted from none again. */
   attended(): Promise<void>;
   destroy(): Promise<void>;
 
@@ -290,7 +290,7 @@ export interface SessionLogRpc {
 export interface Summary extends LogSummary {
   /** Counts changes to this summary; never reused, also across epochs. */
   revision: number;
-  /** seq of the newest message.completed, ask.opened, turn.completed or turn.failed. */
+  /** seq of the newest message.completed, ask.opened, turn.completed or turn.failed; of a turn no person is in, only its end, unless it ended silent (design 028 5.4). */
   lastAgentSeq: number;
   agentTitle: string | null;
   /**

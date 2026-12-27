@@ -50,8 +50,10 @@ import { foldEvents, type MemoryFoldStore } from "./memory-fold.js";
 import { summarize } from "./summary.js";
 import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
 import { MIGRATIONS, SCHEMA } from "./schema.js";
-import { ACTOR_CAUSES, causeOf, causeOfTurn, sayRun, sayRuns } from "./turn-cause.js";
+import { bool, obj } from "./event-data.js";
+import { ACTOR_CAUSES, causeOf, causeOfTurn, personIn, sayRun, sayRuns } from "./turn-cause.js";
 import { publicTurn } from "./turns.js";
+import { ATTENDED, endedUnattended, isFull, type Unattended } from "./unattended.js";
 import {
   type AppendResult,
   type AppendStats,
@@ -82,7 +84,7 @@ export interface SessionLogEnv extends TelemetryEnv, ActorEnv {
 
 /** The actors a log calls (spec 36.2). A seam: tests put fakes here. */
 export interface SessionLogPeers {
-  org(org: string): Pick<OrgRpc, "access" | "acceptSummary" | "addSurface">;
+  org(org: string): Pick<OrgRpc, "access" | "acceptSummary" | "addSurface" | "unattended">;
   computer(machine: string): Pick<ComputerRpc, "drain">;
   live(org: string): Pick<LiveRpc, "publish">;
 }
@@ -117,8 +119,6 @@ export function blobPrefix(organizationId: string, sessionId: string): string {
 
 /** The inbox holds at most this many waiting entries (the host's `QUEUE_MAX`). */
 export const INBOX_MAX_WAITING = 20;
-/** A turn by an agent or the platform is refused once the session accepted this many since its last turn by a person. */
-export const AGENT_TURNS_MAX = 30;
 /** A delivered or refused entry is kept this long (idempotency; "not sent" in the list), then removed. */
 export const INBOX_KEEP_MS = 24 * 60 * 60 * 1_000;
 /**
@@ -130,6 +130,9 @@ export const ACCEPT_WAIT_MS = 45_000;
 export const INBOX_TEXT_CHARS = 280;
 /** An append during a running turn writes the summary slot when it was last written longer ago than this. */
 export const SLOT_REFRESH_MS = 30_000;
+const TURN_ENDS = new Set(["turn.completed", "turn.failed", "turn.cancelled"]);
+/** The owed word to Org that an agent's turn was refused, once however many were. */
+const REFUSED_KEY = "unattended";
 /** The events that count as occurrences when appended (spec 35.2). */
 const OCCURRENCES = new Set(["message.received", "ask.opened", "ask.closed", "turn.completed", "turn.failed", "turn.cancelled"]);
 const SWEEP_PURPOSE = "sweep";
@@ -162,8 +165,8 @@ interface Meta {
   watchedUntil: number;
   /** When the summary slot was last written (the 30 s rule, spec 40.3). */
   slotAt: number;
-  /** Turns accepted from agents or the platform since the last turn by a person. */
-  agentTurns: number;
+  /** What ran here with no person in it. */
+  unattended: Unattended;
 }
 
 type InboxRow = {
@@ -438,6 +441,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     if (call === "summary") return this.sendSummary();
     if (call === "live") return this.sendLive();
     if (call === "surface") return this.sendSurface((_body as { surface: SurfaceSpec }).surface);
+    if (call === "unattended") return this.sendUnattended();
   };
 
   /** A surface a message was first written from, to Org's set (design 022 3.1). */
@@ -446,6 +450,14 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const org = this.meta.organizationId;
     if (!sessionId || !org) throw new Error("surface: the log does not know its organization");
     await this.peers.org(org).addSurface(sessionId, surface);
+  }
+
+  /** An agent's turn was refused, as nobody attends to this thread: Org says so to its person (design 028 5.6). */
+  private async sendUnattended(): Promise<void> {
+    const sessionId = this.sessionId();
+    const org = this.meta.organizationId;
+    if (!sessionId || !org) throw new Error("unattended: the log does not know its organization");
+    await this.peers.org(org).unattended(sessionId);
   }
 
   /** The push of the append that owes the `live:events` call, until its first try takes it. */
@@ -481,9 +493,9 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   }
 
   async attended(): Promise<void> {
-    if (this.meta.agentTurns === 0) return;
-    this.saveMeta({ ...this.meta, agentTurns: 0 });
-    this.meta = { ...this.meta, agentTurns: 0 };
+    owed.drop(this.db, { key: REFUSED_KEY });
+    this.saveMeta({ ...this.meta, unattended: ATTENDED });
+    this.meta = { ...this.meta, unattended: ATTENDED };
   }
 
   /** Kept only if its revision is newer than the one held; `reread`, or the same: who reads a thread can change with no change to it. */
@@ -649,13 +661,17 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         }
       }
       if (this.waiting() >= INBOX_MAX_WAITING) return { ok: false, code: "inbox_full" };
-      let agentTurns = this.meta.agentTurns;
+      let unattended = this.meta.unattended;
       if (entry.kind === "turn") {
-        if (isPerson(p)) agentTurns = 0;
         // A person's actor has no person's turns to count from: each of its turns follows from one (org/actor.ts).
-        else if (p.kind === "platform" && ACTOR_CAUSES.has(entry.cause ?? "")) agentTurns = 0;
-        else if (agentTurns >= AGENT_TURNS_MAX) return { ok: false, code: "agent_turns" };
-        else agentTurns += 1;
+        if (isPerson(p) || (p.kind === "platform" && ACTOR_CAUSES.has(entry.cause ?? ""))) {
+          unattended = ATTENDED;
+          owed.drop(this.db, { key: REFUSED_KEY });
+        } else if (isFull(unattended, now)) {
+          // Org hears of the platform's own, which it sent; an agent's came straight here.
+          if (p.kind === "agent") owed.add(this.db, { group: REFUSED_KEY, key: REFUSED_KEY, call: "unattended" });
+          return { ok: false, code: "agent_turns" };
+        }
       }
       insert("waiting");
       // A surface first seen on a message taken (an API key's, `opc`'s) is owed to Org; `app` is always in the set,
@@ -664,10 +680,13 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         owed.add(this.db, { group: "surface", key: `surface:${surface.id}`, call: "surface", body: { surface } });
       }
       owed.add(this.db, { group: "drain", key: "drain", call: "drain" });
-      this.bump({ ...this.meta, agentTurns }, now);
+      this.bump({ ...this.meta, unattended }, now);
       return { ok: true, duplicate: false };
     });
-    if (!taken.ok) return taken;
+    if (!taken.ok) {
+      if (taken.code === "agent_turns") this.kick();
+      return taken;
+    }
     this.kick();
     if (opts.wait && this.outcome(entry.id).state === "waiting") await this.drained(ACCEPT_WAIT_MS);
     return { ok: true, id: entry.id, duplicate: taken.duplicate, outcome: this.outcome(entry.id) };
@@ -941,7 +960,10 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     this.ctx.storage.transactionSync(() => {
       let state: FoldState = structuredClone(m.state);
       let touched = false;
+      // Turns whose end is written again by a new epoch: counted when it was first.
+      const counted = new Set<string | null>();
       if (rebuilt) {
+        for (const e of this.sql.exec<{ turn_id: string | null }>(`SELECT turn_id FROM events WHERE seq >= ? AND type IN ('turn.completed', 'turn.failed', 'turn.cancelled')`, truncateFrom)) counted.add(e.turn_id);
         this.sql.exec("DELETE FROM events WHERE seq >= ?", truncateFrom);
         this.writeRebuilt(rebuilt.store);
         state = rebuilt.state;
@@ -965,7 +987,13 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       }
       const store = new SqlFoldStore(this.sql);
       const sessionId = m.sessionId!;
-      for (const r of rows) applyEvent(state, store, sessionId, r.event);
+      let { unattended } = this.meta;
+      for (const { event } of rows) {
+        applyEvent(state, store, sessionId, event);
+        if (!TURN_ENDS.has(event.type) || counted.has(event.turnId)) continue;
+        const turn = event.turnId ? store.turn(event.turnId)?.turn : undefined;
+        if (turn && !personIn(turn)) unattended = endedUnattended(unattended, event.type === "turn.completed" && !!bool(obj(event.data).silent), now);
+      }
       store.flush();
       touched ||= store.touchedSummary;
       const subagentsTouched = rebuilt !== null || store.touchedSubagents;
@@ -982,8 +1010,8 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         { lastSeq: ack, logEpoch, epochStartSeq, syncedAt },
       );
       // The inbox's transactions ran while this one's rows were prepared: their counters are the object's, not `m`'s.
-      const { revision, watchedUntil, slotAt, agentTurns } = this.meta;
-      const next: Meta = { ...m, revision, watchedUntil, slotAt, agentTurns, logEpoch, epochStartSeq, ack, syncedAt, state, summary };
+      const { revision, watchedUntil, slotAt } = this.meta;
+      const next: Meta = { ...m, revision, watchedUntil, slotAt, unattended, logEpoch, epochStartSeq, ack, syncedAt, state, summary };
       let occurred = false;
       for (const r of rows) {
         if (!OCCURRENCES.has(r.event.type)) continue;
@@ -1597,6 +1625,8 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         watched_until: number | null;
         slot_at: number | null;
         agent_turns: number | null;
+        agent_day: number | null;
+        agent_day_turns: number | null;
       }>("SELECT * FROM meta WHERE k = 1")
       .toArray()[0];
     if (!row) {
@@ -1613,7 +1643,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         revision: 0,
         watchedUntil: 0,
         slotAt: 0,
-        agentTurns: 0,
+        unattended: ATTENDED,
       };
     }
     return {
@@ -1629,15 +1659,15 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       revision: row.revision ?? 0,
       watchedUntil: row.watched_until ?? 0,
       slotAt: row.slot_at ?? 0,
-      agentTurns: row.agent_turns ?? 0,
+      unattended: { turns: row.agent_turns ?? 0, day: row.agent_day ?? 0, dayTurns: row.agent_day_turns ?? 0 },
     };
   }
 
   private saveMeta(m: Meta) {
     this.sql.exec(
       `INSERT OR REPLACE INTO meta (k, organization_id, session_id, log_epoch, epoch_start_seq, ack, synced_at, state, summary,
-         revision, watched_until, slot_at, agent_turns)
-       VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         revision, watched_until, slot_at, agent_turns, agent_day, agent_day_turns)
+       VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       m.organizationId,
       m.sessionId,
       m.logEpoch,
@@ -1649,7 +1679,9 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       m.revision,
       m.watchedUntil,
       m.slotAt,
-      m.agentTurns,
+      m.unattended.turns,
+      m.unattended.day,
+      m.unattended.dayTurns,
     );
   }
 }

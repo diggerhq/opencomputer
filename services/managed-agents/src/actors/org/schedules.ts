@@ -22,6 +22,7 @@ import { nextOf } from "./schedule-time.js";
 import { startThread } from "./start-thread.js";
 import { emptySummary } from "./summary.js";
 import { transact, type Tx } from "./tx.js";
+import { attend } from "./unattended.js";
 import { quoted } from "./work.js";
 
 /** A schedule whose claim fails, and whose failure cannot be recorded either, is tried again after this, not at once. */
@@ -70,7 +71,7 @@ function sweep(sql: Sql, now: number, failed: (what: string, error: unknown) => 
 
 // ------------------------------------------------------------------ one slot
 
-type Slot = { at: number | null; manual: boolean; attended?: boolean };
+type Slot = { at: number | null; manual: boolean; /** The person who asked for it. */ attendedBy?: string };
 
 /** Take the latest of a schedule's due slots, move it to its next, and `start` a run. */
 function claim(tx: Tx, id: string, start: (tx: Tx, s: ScheduleRec, slot: Slot) => unknown): void {
@@ -145,7 +146,7 @@ export function startRun(tx: Tx, s: ScheduleRec, slot: Slot): string {
     endRun(tx, run, "failed", { code: "session_done", message: "Its thread is Done." });
   } else if (s.action === "turn") {
     tx.sql.exec("UPDATE schedule_run SET run_session = ?, turn_id = ? WHERE id = ?", at.id, turnId, run.id);
-    tx.accept(at.id, { id: turnId, kind: "turn", body: { input: turnInput(s, run), ifBusy: "queue" }, runId: run.id, ...(slot.attended ? { attended: true } : {}) });
+    tx.accept(at.id, { id: turnId, kind: "turn", body: { input: turnInput(s, run), ifBusy: "queue" }, runId: run.id, ...(slot.attendedBy ? { attended: true } : {}) });
   } else if (placeRefusal(tx.sql, null, at.id) === "too_deep") {
     endRun(tx, run, "failed", { code: "too_deep", message: "Its thread is too deep for a thread under it." });
   } else {
@@ -170,9 +171,9 @@ export function startRun(tx: Tx, s: ScheduleRec, slot: Slot): string {
       },
       { firstInput: threadInput(tx, s, run, at), turnId, runId: run.id },
     );
-    // The turn is in another thread, and the person who asked for it is in this one: it counts as one attending here too.
-    if (slot.attended) tx.owe({ group: at.id, call: "SessionLog.attended", body: { sessionId: at.id } });
   }
+  // Whoever asked for it attends to this thread, also when its turn is in another.
+  if (slot.attendedBy) attend(tx, s.session_id, slot.attendedBy);
   armSchedules(tx.sql);
   return run.id;
 }

@@ -1,7 +1,7 @@
-// What a thread's log answers about turns nobody asked for, and what follows for its schedules (design 027 5.1, 5.2).
+// What a thread's log answers to a run's turn, and what becomes of schedules whose owner left (design 027 5.1, 5.2).
 
 import type { AcceptResult } from "../session-log/contract.js";
-import { brake, pauseByPlatform, runNotTaken, runTaken } from "./schedule-result.js";
+import { pauseByPlatform, runNotTaken, runTaken } from "./schedule-result.js";
 import type { ScheduleRec } from "./schedule-rows.js";
 import type { Tx } from "./tx.js";
 
@@ -20,9 +20,6 @@ export function runAccepted(tx: Tx, runId: string, result: AcceptResult): void {
   if (!refused) throw new Error(result.code);
   runNotTaken(tx, runId, refused);
 }
-
-/** The thread takes no more turns until a person writes in it: whether schedules were what filled it, and are now paused. */
-export const unattended = (tx: Tx, sessionId: string): boolean => brake(tx, sessionId);
 
 /** A person left the organization: nothing runs as them until they are back (sessions.ts `seen`). */
 export function ownerGone(tx: Tx, member: string): void {

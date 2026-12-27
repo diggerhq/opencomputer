@@ -8,9 +8,10 @@ import { Changes } from "./mutations/changes.js";
 import { markDone, reopenChain } from "./mutations/done.js";
 import { chainOf, descendantsOf, readSession, type SessionRec } from "./records.js";
 import { clearNeed, raiseNeed } from "./schedule-need.js";
-import { IS_SCHEDULE_NEED, liveSchedules, readRun, readSchedule, type RunRec, type ScheduleRec } from "./schedule-rows.js";
+import { IS_PLATFORM_NEED, readRun, readSchedule, type RunRec, type ScheduleRec } from "./schedule-rows.js";
 import { summaryOf, working } from "./summary.js";
 import type { Tx } from "./tx.js";
+import { hold } from "./unattended.js";
 
 export type RunError = { code: string; message: string };
 
@@ -29,19 +30,13 @@ function shown(tx: Tx, run: Pick<RunRec, "id" | "schedule_id">): void {
   if (readSchedule(tx.sql, run.schedule_id)?.last_run === run.id) tx.stamp("schedule", run.schedule_id);
 }
 
-/** Pause a schedule by the platform, and say so. */
+/** Pause a schedule by the platform, and say so: of one paused as `unattended`, its thread's one need does (unattended.ts). */
 export function pauseByPlatform(tx: Tx, s: ScheduleRec, reason: "failures" | "unattended" | "owner_gone", error: RunError | null = null): void {
   const ch = new Changes(tx, "platform");
   ch.set("schedule", s.id, { status: "paused", status_by: "platform", status_reason: reason });
   ch.op({ name: "schedule.change", args: { sid: s.session_id, scheduleId: s.id, status: "paused" }, sessionId: s.session_id, audience: s.audience });
-  raiseNeed(tx, readSchedule(tx.sql, s.id)!, error);
-}
-
-/** The brake (5.1): the thread takes no more turns until a person writes in it, so nothing on it runs until they resume it. */
-export function brake(tx: Tx, sessionId: string): boolean {
-  const active = liveSchedules(tx.sql, sessionId).filter((s) => s.status === "active");
-  for (const s of active) pauseByPlatform(tx, s, "unattended");
-  return active.length > 0;
+  if (reason === "unattended") clearNeed(tx, s, "platform");
+  else raiseNeed(tx, readSchedule(tx.sql, s.id)!, error);
 }
 
 /** A run is over: its status, and what that means for its schedule. */
@@ -57,10 +52,10 @@ export function endRun(tx: Tx, run: RunRec, status: Extract<RunStatus, "quiet" |
     return;
   }
   if (UNCOUNTED.has(error!.code)) return;
+  // The thread takes no turns until a person is back: nothing is wrong with the schedule.
+  if (error!.code === "agent_turns") return hold(tx, s.session_id);
   const failures = s.failures + 1;
   tx.sql.exec("UPDATE schedule SET failures = ? WHERE id = ?", failures, s.id);
-  // The thread takes no turns, so its other schedules stop too, also when this one ran its one time and has ended.
-  if (error!.code === "agent_turns" && brake(tx, s.session_id) && s.status === "active") return;
   if (s.status === "active" && failures >= SCHEDULE_FAILURES_MAX) pauseByPlatform(tx, { ...s, failures }, "failures", error);
   // Paused already: its need says why, and a run asked for by hand that failed shows on its row.
   else if (s.status !== "paused") raiseNeed(tx, { ...s, failures }, error);
@@ -96,7 +91,7 @@ function raisedBy(tx: Tx, run: RunRec, s: Pick<ScheduleRec, "action">): boolean 
   const since = run.created_at;
   return (
     asks(readSession(tx.sql, at), since) ||
-    any(tx, `SELECT 1 FROM need WHERE session_id = ? AND created_at >= ? AND NOT ${IS_SCHEDULE_NEED}`, at, since) ||
+    any(tx, `SELECT 1 FROM need WHERE session_id = ? AND created_at >= ? AND NOT ${IS_PLATFORM_NEED}`, at, since) ||
     any(tx, "SELECT 1 FROM note WHERE session_id = ? AND created_at >= ?", at, since) ||
     any(tx, "SELECT 1 FROM result WHERE session_id = ? AND created_at >= ?", at, since) ||
     any(tx, "SELECT 1 FROM occurrence WHERE session_id = ? AND kind = 'result.changed' AND at > ?", at, since) ||

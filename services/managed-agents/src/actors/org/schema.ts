@@ -135,6 +135,8 @@ export const STEPS: ((sql: Sql) => void)[] = [
   scheduleTables,
   // Work 207: `blocked` again by the rule that leaves out an agent's or the platform's refused turn, so a thread red for one clears now.
   reblockRefused,
+  // Design 028 5.6: a thread that takes no more turns until a person is back, and the reports that wait for them (unattended.ts).
+  addHeld,
 ];
 
 /**
@@ -193,6 +195,11 @@ function addPage(sql: Sql): void {
 /** `meta.slack_files`; only when missing, so `completeFolded` may run it too. */
 function addSlackFiles(sql: Sql): void {
   if (!columnsOf(sql, "meta").has("slack_files")) sql.exec("ALTER TABLE meta ADD COLUMN slack_files TEXT");
+}
+
+/** `session.held`; only when missing, so `completeFolded` may run it too. */
+function addHeld(sql: Sql): void {
+  if (!columnsOf(sql, "session").has("held")) sql.exec("ALTER TABLE session ADD COLUMN held TEXT");
 }
 
 function surfaces(sql: Sql): void {
@@ -333,6 +340,7 @@ export function completeFolded(sql: Sql): void {
   highlightTable(sql);
   linkTables(sql);
   scheduleTables(sql);
+  addHeld(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */

@@ -23,6 +23,7 @@ import { summaryOf } from "./summary.js";
 import { QUIET_RULE, turnsOver } from "./schedule-result.js";
 import { CORE_KINDS as CORE } from "../live/contract.js";
 import { changesAt, transact, type PublishOwed, type Tx } from "./tx.js";
+import { lift } from "./unattended.js";
 import { audiencesOf, readsWork } from "./who-may.js";
 
 type Meta = { version: number; occ: number; floor: number; org: string | null };
@@ -309,6 +310,7 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
       if (entry.error === null) continue;
       if (tx.occur({ key: `${s.id}:inbox:${entry.id}`, kind: "turn.refused", sessionId: s.id, by: "platform", audience: s.audience })) ended.push({ kind: "turn.refused", turnId: entry.id });
     }
+    if (person !== null) lift(tx, s.id, person, "reply");
     if (reply) {
       // rule:reply (design 026 5.2): a person's message in the thread answers its every open need, and the
       // agent is told which, inside the turn that message started, so that it raises again what was not answered.

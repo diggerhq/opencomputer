@@ -10,6 +10,7 @@ import { clearNeed } from "./schedule-need.js";
 import { readSession } from "./records.js";
 import { readSchedule, whenOf, type ScheduleRec } from "./schedule-rows.js";
 import { nextOf } from "./schedule-time.js";
+import { attend } from "./unattended.js";
 
 /** Org's alarm purpose: a schedule is due, or a run has gone on too long. */
 export const SCHEDULE_DUE = "schedule:due";
@@ -56,8 +57,6 @@ export function scheduleChanged(ch: Changes, id: string, was: Pick<ScheduleRec, 
     sql.exec("UPDATE schedule SET next_at = NULL WHERE id = ?", id);
   }
   if (became && s.status !== "paused") clearNeed(ch.tx, s, ch.by);
-  // A person resuming what runs in a thread is a person attending to it (5.1), whatever it was paused for.
-  if (became && s.status === "active" && ch.by.startsWith("user:")) {
-    ch.tx.owe({ group: s.session_id, call: "SessionLog.attended", body: { sessionId: s.session_id } });
-  }
+  // A person resuming what runs in a thread is a person attending to it (design 028 5.6), whatever it was paused for.
+  if (became && s.status === "active" && ch.by.startsWith("user:")) attend(ch.tx, s.session_id, ch.by);
 }

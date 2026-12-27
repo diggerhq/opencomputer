@@ -9,11 +9,12 @@ import { acceptPull, age } from "../src/actors/org/work.js";
 import { RUN_MAX_MS, RUN_PENDING_MAX_MS, SCHEDULES_MAX } from "../src/actors/org/limits.js";
 import { STEPS } from "../src/actors/org/schema.js";
 import { listRuns, listSchedules } from "../src/actors/org/schedule-reads.js";
-import { ownerGone, runAccepted, unattended } from "../src/actors/org/schedule-turns.js";
+import { ownerGone, runAccepted } from "../src/actors/org/schedule-turns.js";
 import { runSchedules } from "../src/actors/org/schedules.js";
 import { seen } from "../src/actors/org/sessions.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
+import { hold } from "../src/actors/org/unattended.js";
 import { migrate } from "../src/durable/migrations.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 
@@ -388,23 +389,75 @@ describe("runs that fail, or never end", () => {
       expect(w.needs()).toEqual([]);
     }));
 
-  it("pauses what fills a thread nobody writes in, and a person's Resume counts as one attending", () =>
-    world((w) => {
-      const s = w.set();
-      const attended = () => w.sql.exec("SELECT call FROM _owed WHERE call = 'SessionLog.attended'").length;
-      const before = attended();
-      transact(w.sql, w.now, (tx) => expect(unattended(tx, T)).toBe(true));
-      expect(w.schedule(s.id)).toMatchObject({ status: "paused", statusReason: "unattended" });
-      w.ok(A, "schedule.change", { sid: T, scheduleId: s.id, status: "active" });
-      expect(attended()).toBe(before + 1);
-      // So does Run now, though the run is another thread's.
-      w.ok(A, "schedule.fire", { sid: T, scheduleId: s.id });
-      expect(attended()).toBe(before + 2);
-      // And Resume of one that was paused for something else.
-      w.ok(A, "schedule.change", { sid: T, scheduleId: s.id, status: "paused" });
-      w.ok(A, "schedule.change", { sid: T, scheduleId: s.id, status: "active" });
-      expect(attended()).toBe(before + 3);
-    }));
+  describe("a thread that takes no more turns until a person is back", () => {
+    const attended = (w: World) => w.sql.exec("SELECT call FROM _owed WHERE call = 'SessionLog.attended'").length;
+    const status = (w: World, ...ids: string[]) => ids.map((id) => w.schedule(id).status);
+    const refuse = (w: World, run: ScheduleRun) => transact(w.sql, w.now, (tx) => runAccepted(tx, run.id, { ok: false, code: "agent_turns" } as never));
+    /** Two schedules of the thread's, and a turn of the first refused. */
+    const held = (w: World) => {
+      const [a, b] = [w.set({ action: { type: "turn" } }), w.set({ input: "Check the queue" })];
+      w.sql.exec("DELETE FROM _owed WHERE call = 'SessionLog.attended'");
+      w.tick(NINE);
+      refuse(w, w.runs(a.id)[0]!);
+      return [a.id, b.id] as const;
+    };
+
+    it("pauses all its schedules and asks once, and Resume sets them going", () =>
+      world((w) => {
+        const [a, b] = held(w);
+        expect([w.schedule(a), w.schedule(b)]).toMatchObject([{ status: "paused", statusReason: "unattended" }, { status: "paused", statusReason: "unattended" }]);
+        const needs = w.needs();
+        expect(needs).toMatchObject([{ id: `nd_${T.slice(3)}`, options: JSON.stringify([{ label: "Resume" }]) }]);
+        // Put away, it is not raised again by the next refusal.
+        transact(w.sql, w.now, (tx) => hold(tx, T, [7]));
+        expect(w.needs()).toEqual(needs);
+        const turns = w.turns().length;
+        w.ok(A, "need.answer", { needId: needs[0]!.id, option: 0 });
+        expect(status(w, a, b)).toEqual(["active", "active"]);
+        expect(w.needs()).toEqual([]);
+        expect(attended(w)).toBe(1);
+        // It is no message to the thread; what was held is sent as one wake.
+        expect(w.turns()).toHaveLength(turns);
+        expect(w.sql.exec<{ body: string }>("SELECT body FROM _owed WHERE call = 'SessionLog.wake'").map((r) => JSON.parse(r.body))).toMatchObject([{ sessionId: T, ns: [7] }]);
+        expect(w.session(T).held).toBeNull();
+      }));
+
+    it("goes on with a person's message, with one schedule resumed and with Run now, but not with an agent's word", () =>
+      world((w) => {
+        const [a, b] = held(w);
+        w.reports(T, {}, [{ epoch: 1, seq: 100, kind: "message.received", by: "agent:cs_x", at: w.now, turnId: "tn_x" } as never]);
+        expect(status(w, a, b)).toEqual(["paused", "paused"]);
+        w.reports(T, {}, [{ epoch: 1, seq: 101, kind: "message.received", by: "user:usr_a", at: w.now, turnId: "tn_y" } as never]);
+        expect(status(w, a, b)).toEqual(["active", "active"]);
+        expect(w.needs()).toEqual([]);
+
+        transact(w.sql, w.now, (tx) => hold(tx, T));
+        w.ok(A, "schedule.change", { sid: T, scheduleId: b, status: "active" });
+        expect(status(w, a, b)).toEqual(["active", "active"]);
+        expect([w.needs(), attended(w)]).toEqual([[], 1]);
+
+        w.sql.exec("DELETE FROM _owed WHERE call = 'SessionLog.attended'");
+        transact(w.sql, w.now, (tx) => hold(tx, T));
+        w.ok(A, "schedule.fire", { sid: T, scheduleId: b });
+        expect(status(w, a, b)).toEqual(["active", "active"]);
+        expect([w.needs(), attended(w)]).toEqual([[], 1]);
+      }));
+
+    it("leaves what a person paused, and stops being held when it is Done", () =>
+      world((w) => {
+        const s = w.set();
+        w.ok(A, "schedule.change", { sid: T, scheduleId: s.id, status: "paused" });
+        transact(w.sql, w.now, (tx) => hold(tx, T, [3]));
+        w.ok(A, "need.answer", { needId: w.needs()[0]!.id, option: 0 });
+        expect(status(w, s.id)).toEqual(["paused"]);
+
+        transact(w.sql, w.now, (tx) => hold(tx, T, [3]));
+        const done = w.send(A, "thread.done", { sid: T }) as { opId: string };
+        expect([w.session(T).held, w.needs()]).toEqual([null, []]);
+        w.ok(A, "undo", { opId: done.opId });
+        expect([w.session(T).held, w.needs()]).toMatchObject(["[3]", [{ state: "open" }]]);
+      }));
+  });
 
   it("runs nothing as someone who left, whatever makes it active, until they are back", () =>
     world((w) => {

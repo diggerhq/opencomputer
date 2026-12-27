@@ -1,5 +1,5 @@
 import { env, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { migrate } from "../src/durable/migrations.js";
 import { owed } from "../src/durable/outbox.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
@@ -952,6 +952,47 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
       sql.exec("UPDATE session SET done_at = 1 WHERE id = ?", agentSession);
       await org.acceptSummary(pub(thread, 6, { status: "idle", lastSeq: 6 }, occ(6, "turn.completed", null)));
       expect(wakeRows()).toEqual([]);
+    });
+  });
+
+  it("holds the reports a thread does not take, whether or not it has a schedule, and sends them as one once a person is back", async () => {
+    await withActor("held", async (org, _fakes, sql) => {
+      const a = member("usr_a", "held");
+      const [above, under] = ["cs_0000000000000080", "cs_0000000000000081"];
+      await org.createSession(a, { id: above, input: "Keep it running" });
+      await org.createSession(a, { id: under, input: "Fix the login redirect" });
+      sql.exec("UPDATE session SET parent_session = ? WHERE id = ?", above, under);
+      await org.drain();
+      const { log } = org.out;
+      let full = true;
+      const sent: string[] = [];
+      org.out = {
+        ...org.out,
+        log: (id) => ({
+          ...log(id),
+          accept: async (p, entry) => (full ? { ok: false, code: "agent_turns" } : (sent.push((entry.body as { input: string }).input), log(id).accept(p, entry))),
+          attended: async () => void (full = false),
+        }),
+      };
+      const ends = async (seq: number) => {
+        await org.acceptSummary(pub(under, seq, { status: "idle", lastSeq: seq, lastText: `Said ${seq}.` }, [{ epoch: 1, seq, kind: "turn.completed", by: "platform", at: Date.now(), cause: `agent:${above}` } as never]));
+        sql.exec("UPDATE _owed SET at = 0 WHERE call = 'SessionLog.wake'");
+        await org.drain();
+      };
+      const needs = () => sql.exec<{ id: string }>("SELECT id FROM need WHERE state = 'open'");
+      await ends(1);
+      expect(needs()).toEqual([{ id: "nd_0000000000000080" }]);
+      await ends(2);
+      expect(needs()).toHaveLength(1);
+      expect(sql.exec("SELECT 1 FROM _owed WHERE call IN ('SessionLog.wake', 'SessionLog.accept')")).toEqual([]);
+
+      expect(await org.mutate(a, { name: "need.answer", args: { needId: "nd_0000000000000080", option: 0 } })).not.toHaveProperty("error");
+      await vi.waitFor(async () => {
+        sql.exec("UPDATE _owed SET at = 0 WHERE call = 'SessionLog.wake'");
+        await org.drain();
+        expect(sent).toEqual([expect.stringContaining("Said 2.")]);
+      });
+      expect(needs()).toEqual([]);
     });
   });
 

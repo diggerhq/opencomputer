@@ -52,6 +52,8 @@ export interface SessionRec {
   page_hidden_at: number | null;
   /** The run of a schedule this thread is (design 027); null for any other. */
   run_of: string | null;
+  /** Set while it takes no turns until a person is back: the occurrences whose wakes wait, JSON (unattended.ts). */
+  held: string | null;
 }
 
 export type Raw = Record<string, unknown> & { version: number; audience: string };

@@ -226,7 +226,7 @@ const scheduleFire: MutationFn = (tx, p, args) => {
   if (p.kind === "agent" && l.status === "paused" && byPerson(l.status_by)) return refuse("refused", "user_set");
   if (runsUnderWay(tx, l.id) >= SCHEDULE_RUNNING_MAX) return refuse("refused", "too_many_runs", { limit: SCHEDULE_RUNNING_MAX });
   const by = byFor(p, args);
-  const runId = startRun(tx, l, { at: null, manual: true, attended: byPerson(by) });
+  const runId = startRun(tx, l, { at: null, manual: true, ...(byPerson(by) ? { attendedBy: by } : {}) });
   tx.op({ by, name: "schedule.fire", args: { sid: s.id, scheduleId: l.id, runId }, fields: { rows: {} }, inverse: null, sessionId: s.id, audience: s.audience });
   return applied(runObject(readRun(tx.sql, runId)!, l));
 };
