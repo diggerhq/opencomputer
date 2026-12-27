@@ -89,6 +89,28 @@ describe('SessionApi', () => {
     sub.close();
   });
 
+  it('a reply streams without the marker of a silent turn, held back per block, and is complete in the log', async () => {
+    const w = await world();
+    const { SILENT } = await import('../system-prompt.js');
+    const got: { type: string; data: unknown }[] = [];
+    const sub = w.log.subscribe({ deltas: true, onEvent: () => {}, onDelta: (d) => void got.push(d), onDetached: () => {} });
+    if ('error' in sub) throw new Error(sub.error.message);
+    const block = (id: string, ...parts: string[]) => [
+      { t: 'block' as const, phase: 'start' as const, id, kind: 'text' as const },
+      ...parts.map((delta) => ({ t: 'live' as const, kind: 'text' as const, id, delta })),
+      { t: 'block' as const, phase: 'end' as const, id, kind: 'text' as const },
+      { t: 'text' as const, delta: parts.join('') },
+    ];
+    await w.call('turns.send', { input: 'go' });
+    // The first ends in what could begin the marker; the next, of the same index, must not begin with what was held.
+    await w.t.feed(w.T.first(), ...block('0', 'a ', SILENT.slice(0, 3)), ...block('0', 'b\n', SILENT.slice(0, 4), SILENT.slice(4)), ...block('0', SILENT), w.T.done());
+    const completed = w.of('message.completed').map((e) => e.data as { blockId: string; text: string });
+    expect(completed.map((c) => c.text)).toEqual([`a ${SILENT.slice(0, 3)}`, 'b']);
+    // Nothing empty is streamed, and what was held back at a block's end is in its `message.completed`.
+    expect(got.filter((d) => d.type === 'message.delta').map((d) => d.data)).toMatchObject([{ blockId: completed[0]!.blockId, text: 'a ' }, { blockId: completed[1]!.blockId, text: 'b\n' }]);
+    sub.close();
+  });
+
   it("the owner's message from the web posts under their own Slack name and photo when the app may; without the scope, quoted", async () => {
     const posted = async (scopes: string[], who: typeof ANN_CTX) => {
       const w = await world(undefined, { scopes });

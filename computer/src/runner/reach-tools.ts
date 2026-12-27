@@ -158,14 +158,22 @@ export function reachTools(w: Work): CalvinTool[] {
     ),
     tool(
       'set_bot',
-      'Make this thread a bot, or a top-level thread you started, when the person asks for one: a conversation that does not end, which they come back to, and which keeps what it knows in its Doc. ' +
-        '`bot: false` makes it an ordinary thread again; nothing else of it changes. Only a top-level thread can be a bot. Never on your own initiative.',
-      { thread: z.string().optional().describe('The thread: a session id (cs_…) or its link; omit for this thread'), bot: z.boolean() },
+      'Make this thread a bot, when the person asks for one: a conversation that does not end, which they come back to, and which keeps what it knows in its Doc. ' +
+        'Never on your own initiative. Only a top-level thread can be a bot: from a thread under another, start one with start_thread and `under: "top"`, then call this with its id. ' +
+        '`bot: false` makes it an ordinary thread again; nothing else of it changes.',
+      {
+        thread: z.string().optional().describe('Omit for this thread, or a top-level thread you started: a session id (cs_…) or its link'),
+        bot: z.boolean().describe('true: a bot; false: an ordinary thread'),
+      },
       ({ thread, bot }, call) =>
         answer('not changed', async () => {
           const sid = await thisOr(thread);
           await mutate(w, 'thread.bot', { sid, bot }, { key: keyOf(call) }).catch(
-            explain({ not_top: 'only a top-level thread can be a bot, and this one is under another', not_found: 'you can set this on your own thread and on a top-level thread you started, not on another' }),
+            explain({
+              not_top: 'only a top-level thread can be a bot, and this one is under another. Start one with start_thread and under: "top", then call set_bot with its id',
+              user_set: `a person ${bot ? 'made this an ordinary thread' : 'made this a bot'}, so it is theirs to change; ask them`,
+              not_found: 'you can set this on your own thread and on a top-level thread you started, not on another',
+            }),
           );
           return `${sid === own() ? 'This thread' : sid} is ${bot ? 'a bot now: it does not end, and the person finds it under Bots' : 'an ordinary thread now'}.`;
         }),
@@ -174,13 +182,13 @@ export function reachTools(w: Work): CalvinTool[] {
       'mark_done',
       'For a bot only: mark Done a thread directly under you that you or a schedule of yours started, once nothing in it is at work or waits on the person and you have kept what matters from it. ' +
         'It closes the threads under it too; the person can undo it. `outcome`: what came of it, in one line, which they read on the thread.',
-      { thread: z.string().describe('The thread: a session id (cs_…) or its link'), outcome: z.string().min(1).max(200) },
+      { thread: z.string().describe('The thread: a session id (cs_…) or its link'), outcome: z.string().min(1).max(500) },
       ({ thread, outcome }, call) =>
         answer('not marked Done', async () => {
           const sid = await sessionOf(w, thread);
           await mutate(w, 'thread.done', { sid, outcome }, { key: keyOf(call) }).catch(
             explain({
-              not_found: 'only a bot marks a thread Done, and only one directly under it that it or a schedule of its started; for any other, Done is the person\'s',
+              not_found: 'either this thread is not a bot, and only a bot marks a thread Done; or no thread you can see has that id; or it is not directly under you, or neither you nor a schedule of yours started it. For any of these, Done is the person\'s',
               user_set: 'a person started, placed or reopened it or a thread under it, so it is theirs to mark Done',
               scheduled: 'it or a thread under it has a schedule that is still to run, which would end with it; end the schedule first if it has done its job',
               waits_on_them: 'something in it or under it waits on the person',
