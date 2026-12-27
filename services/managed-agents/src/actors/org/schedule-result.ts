@@ -23,6 +23,12 @@ const UNCOUNTED: ReadonlySet<string> = new Set(["cancelled", "deleted", "agent_t
 /** Whether the thread's harness itself waits for the person: a secret, a connection, an approval. Read from its log's summary, as it has no need. */
 const asks = (s: SessionRec | null, since = 0): boolean => s !== null && summaryOf(s).asks.some((a) => a.status === "open" && Date.parse(a.createdAt) >= since);
 
+/** Whether the turn said something to the thread's people: they are told of it (028 4.4), so the run was not quiet. */
+const spoke = (s: SessionRec | null, turnId: string | null): boolean => {
+  const last = s && summaryOf(s).lastTurn;
+  return !!last && last.id === turnId && last.status === "completed" && !last.silent && !!last.text;
+};
+
 const any = (tx: Tx, query: string, ...args: (string | number)[]): boolean => tx.sql.exec(`${query} LIMIT 1`, ...args).length > 0;
 
 /** Its schedule's row shows its last run: stamped when that run changed. */
@@ -87,6 +93,7 @@ function raisedBy(tx: Tx, run: RunRec, s: Pick<ScheduleRec, "action">): boolean 
   // By time, as what the platform records of a pull request names no turn. The change an event run was started by has the run's own time.
   const since = run.created_at;
   return (
+    spoke(readSession(tx.sql, at), run.turn_id) ||
     asks(readSession(tx.sql, at), since) ||
     any(tx, `SELECT 1 FROM need WHERE session_id = ? AND created_at >= ? AND NOT ${IS_PLATFORM_NEED}`, at, since) ||
     any(tx, "SELECT 1 FROM note WHERE session_id = ? AND created_at >= ?", at, since) ||

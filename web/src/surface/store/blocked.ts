@@ -39,7 +39,7 @@ export function botsSpoke(rows: Rows, me: string): Map<string, Note> {
   const ix = ixOf(rows)
   for (const s of rows.session.values()) {
     const t = s.lastTurn
-    if (!s.bot || s.owner.id !== me || derive.isDone(s) || t?.status !== 'completed' || !unasked(t.cause)) continue
+    if (!s.bot || s.owner.id !== me || derive.isDone(s) || t?.status !== 'completed' || t.silent || !unasked(t.cause)) continue
     if ((s.lastAgentSeq ?? 0) <= derive.readSeq(ix, me, s.id)) continue
     // Its run left a note, which is announced itself.
     if (t.cause?.startsWith('run:') && derive.unseenNotes(ix, me, s.id).length) continue

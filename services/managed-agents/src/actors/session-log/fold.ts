@@ -196,7 +196,8 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
       const ended: TurnRecord = { ...record, turn };
       store.putTurn(ended);
       if (state.activeTurnId === turnId) state.activeTurnId = null;
-      state.lastTurn = turnSummary(publicTurn(ended));
+      const last = turnSummary(publicTurn(ended));
+      state.lastTurn = last && event.type === "turn.completed" && !news ? { ...last, silent: true } : last;
       state.orphans = state.pending.filter((p) => p.turnId === turnId);
       state.pending = state.pending.filter((p) => p.turnId !== turnId);
       return;

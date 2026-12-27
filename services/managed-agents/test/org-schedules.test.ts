@@ -314,6 +314,16 @@ describe("quiet, or reported", () => {
     }
   }
 
+  for (const silent of [false, true]) {
+    it(`is ${silent ? "quiet when a turn run ended with nothing to say" : "not quiet when a turn run said something"}`, () =>
+      world((w) => {
+        const { s, run } = running(w, "turn");
+        const lastTurn = { id: run.started!.turnId!, status: "completed", text: "Failed requests went up.", ...(silent && { silent }) } as Summary["lastTurn"];
+        w.end(run, "completed", { lastTurn });
+        expect(w.runs(s.id)[0]).toMatchObject({ status: silent ? "quiet" : "reported" });
+      }));
+  }
+
   it("does not take what the thread said before for what a turn run says", () =>
     world((w) => {
       w.ok(agent(T), "thread.ready", { sid: T, what: "Done with the first part" });

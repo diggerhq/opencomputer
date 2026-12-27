@@ -13,6 +13,7 @@ import {
 import { plain as summaryText, parseSummary } from '../ui/summary'
 import { headline } from './approval'
 import type { Rows } from './rows'
+import { unmarked } from './transcript'
 
 // What the screen reads, derived from the rows by `derive` (design 026 3.2), the one derivation the
 // list, home and `list_work` share. This file only names what derive says for the screen: a mark, a
@@ -362,7 +363,8 @@ export function scheduledView(rows: Rows, me: string): ScheduleRow[] {
   return view
 }
 
-// What a run reported, as its row says it: its thread's last note, else that thread's title.
+// What a run reported, as its row says it: its thread's last note, else that thread's title,
+// or what it said in the schedule's own thread.
 export function reportOf(rows: Rows, run: ScheduleRun | null): string | null {
   const sid = run?.started?.sessionId
   if (!run || !sid) return null
@@ -373,7 +375,11 @@ export function reportOf(rows: Rows, run: ScheduleRun | null): string | null {
     const at = new Date(n.createdAt).getTime()
     if (n.sessionId === sid && at >= from && at <= to && (!last || at >= last.at)) last = { what: n.what, at }
   }
-  return last?.what ?? (sid === run.sessionId ? null : (rows.session.get(sid)?.title ?? null))
+  if (last) return last.what
+  const s = rows.session.get(sid)
+  if (sid !== run.sessionId) return s?.title ?? null
+  // In the schedule's own thread, what it said there, until another turn has ended.
+  return s?.lastTurn?.id === run.started?.turnId ? readLine(unmarked(s?.lastTurn?.text ?? '')) || null : null
 }
 
 const homes = new WeakMap<Rows, { me: string; view: derive.HomeView }>()

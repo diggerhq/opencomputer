@@ -51,6 +51,8 @@ export interface TurnSummary {
   id: string;
   /** Absent on a turn from before causes were stored. Also in the data of `turn.started`. */
   cause?: TurnCause;
+  /** No person was in it and it ended with nothing to say: `text` is not news to anyone. */
+  silent?: true;
   status: "completed" | "failed" | "cancelled";
   endedAt: string;
   text: string | null;
