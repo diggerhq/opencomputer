@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # The steps of .github/workflows/watchdog.yml, which says what they are for:
 #
-#   arm    do nothing if another run is guarding already; refuse unless production answers
-#   guard  probe production; when it stays down, and what landed since BASE can be
-#          why, put main back to BASE
+#   arm     do nothing if another run is guarding already; refuse unless production answers
+#   guard   probe production; when it stays down, and what landed since BASE can be
+#           why, hand over to revert
+#   revert  put main back to BASE, and get that deployed
+#
+# Three steps, by the names Arm, Guard and Revert: a later run reads from them how
+# far this one is (see `state`).
 #
 # In doubt it does not revert: failing to is bad, undoing healthy merges is worse.
 #
 # Needs git, gh and jq, a checkout whose `origin` may be pushed to, GH_TOKEN and
 # GH_REPO, and what GitHub sets in every run. The rest has defaults; a rehearsal
 # sets them to probe something else and to guard a scratch branch.
-# shellcheck disable=SC2153  # ARMED_AT and BASE_AGE come from the step before
+# shellcheck disable=SC2153  # ARMED_AT, BASE_AGE and FAILED come from the step before
 set -euo pipefail
 
 BASE=$GITHUB_SHA                    # the tip of main when the run was asked for
@@ -28,8 +32,10 @@ RECOVER_WITHIN=${RECOVER_WITHIN:-2700}
 YOUNG=${YOUNG:-900}                 # a base younger than this when armed may be the cause itself
 DEPLOY_EVERY=${DEPLOY_EVERY:-180}
 LOOK_AGAIN=${LOOK_AGAIN:-30}
+SETTLE_WITHIN=${SETTLE_WITHIN:-600} # for an earlier run to arm or fail to, or to end
 DEPLOYS=(cloudflare-workers computer sdks/typescript services/managed-agents web)  # what production is made of
 TMP=${RUNNER_TEMP:-$(mktemp -d)}
+REVERTED_BY="by the watchdog: "       # in the message of every commit it makes
 RUN="${GITHUB_SERVER_URL:-https://github.com}/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
 
 say() { echo "$(date -u +%H:%M:%S) $*"; }
@@ -100,24 +106,79 @@ found() { find "$TMP" -maxdepth 1 -name "*.$1" -exec cat {} + | sort | paste -sd
 # Every run of this workflow on this branch, latest first.
 runs() { gh run list -w watchdog.yml -b "$GITHUB_REF_NAME" -L 100 --json databaseId,status,headSha,createdAt,url; }
 
-# The run that is guarding already: the oldest one before this that has not ended.
-live() { retry runs | jq -c --argjson me "$GITHUB_RUN_ID" 'map(select(.status != "completed" and .databaseId < $me)) | last // empty'; }
+# state <run id>: how far an earlier run is, by its steps.
+#   guarding   armed, and not yet decided to revert
+#   reverting  taking back what landed after its base; it guards nothing any more
+#   unsettled  not armed yet, or ending
+#   unknown    no such steps: another version of this workflow
+state() {
+  gh api "repos/$GH_REPO/actions/runs/$1/jobs" | jq -r '
+    (.jobs[0].steps // []) as $steps
+    | def step($name): first($steps[] | select(.name == $name)) // null;
+    if ($steps | length) == 0 then "unsettled"
+    elif (step("Arm") and step("Guard") and step("Revert")) | not then "unknown"
+    elif step("Revert").status == "in_progress" then "reverting"
+    elif step("Arm").conclusion == "success" and step("Guard").status != "completed" then "guarding"
+    else "unsettled" end'
+}
+
+# What the runs before this one that have not ended are doing: a line for each,
+# its state, base, time of creation and URL.
+others() {
+  local list id rest is
+  list=$(retry runs | jq -r --argjson me "$GITHUB_RUN_ID" '.[]
+    | select(.status != "completed" and .databaseId < $me) | "\(.databaseId) \(.headSha[:9]) \(.createdAt) \(.url)"') || return 1
+  while read -r id rest; do
+    [ -n "$id" ] || continue
+    is=$(retry state "$id") || return 1
+    echo "$is $rest"
+  done <<<"$list"
+}
+
+# Returns when no earlier run guards or will. Sets GUARDED to the line of the one
+# that does. Ends this run, red, when that cannot be told: whoever started it must
+# never take a run that guards nothing for a guard.
+look_for_others() {
+  local list line first_seen="" said="" until=$(($(now) + SETTLE_WITHIN))
+  GUARDED=""
+  while :; do
+    list=$(others) || die "Not armed: GitHub does not say what the earlier runs are doing. Start a new run."
+    if line=$(grep -m1 '^guarding ' <<<"$list"); then
+      # Seen twice, some time apart: it may be ending just now, without having seen this run.
+      if [ "$line" = "$first_seen" ]; then GUARDED=$line; return; fi
+      first_seen=$line
+    elif line=$(grep -m1 '^reverting ' <<<"$list"); then
+      die "Not armed: ${line##* } is reverting right now, and guards nothing any more. Start a new run once it has ended."
+    elif line=$(grep -m1 '^unknown ' <<<"$list"); then
+      die "Not armed: ${line##* } has not ended, and is of another version, so whether it guards cannot be told. Start a new run once it has ended."
+    elif [ -z "$list" ]; then
+      return
+    else
+      line=$(head -1 <<<"$list")
+      [ "$(now)" -lt "$until" ] || die "Not armed: ${line##* } neither armed nor ended in $((SETTLE_WITHIN / 60)) minutes. Cancel it, then start a new run."
+      [ "$line" = "$said" ] || note "Waiting for ${line##* }: it has not armed yet, or is ending."
+      said=$line first_seen=""
+    fi
+    sleep "$LOOK_AGAIN"
+  done
+}
 
 arm() {
-  local other
+  local base created url
   [ "${GITHUB_RUN_ATTEMPT:-1}" = 1 ] ||
     die "Not armed: a re-run would guard from ${BASE:0:9}, where $BRANCH was at the first try. Start a new run."
-  other=$(live) || die "Not armed: GitHub does not say whether another run is guarding."
-  if [ -n "$other" ]; then
-    # It may be ending just now, without having seen this run.
-    sleep "$LOOK_AGAIN"
-    other=$(live)
-  fi
-  if [ -n "$other" ]; then
-    note "Already guarded, from $(jq -r '.headSha[:9]' <<<"$other"), by $(jq -r .url <<<"$other"). It goes on until $((WATCH_FOR / 60)) minutes after the latest push or this arming, but not past $(date -u -d "$(jq -r .createdAt <<<"$other") + $WATCH_MAX seconds" +%H:%M) UTC. This run does nothing."
+  look_for_others
+  if [ -n "$GUARDED" ]; then
+    read -r _ base created url <<<"$GUARDED"
     round
-    [ -z "$DOWN" ] || note "**Production does not answer right now** ($DOWN)."
+    [ -z "$DOWN" ] || die "Production does not answer right now ($DOWN). $url is guarding from $base and may be about to revert. This run does nothing."
+    note "Already guarded, from $base, by $url. It goes on until $((WATCH_FOR / 60)) minutes after the latest push or this arming, but not past $(date -u -d "$created + $WATCH_MAX seconds" +%H:%M) UTC. This run does nothing."
     return
+  fi
+  # A revert that landed since this run was started: going back to BASE would undo it.
+  retry git fetch -q origin "$BRANCH" || die "Not armed: $BRANCH cannot be read."
+  if [ -n "$(git log --format=%h --fixed-strings --grep="$REVERTED_BY" "$BASE..FETCH_HEAD")" ]; then
+    die "Not armed: a revert by the watchdog landed on $BRANCH after this run was started, which this run would undo. Start a new run."
   fi
   # A few tries: an earlier merge may be deploying.
   for _ in 1 2 3 4 5 6; do
@@ -170,7 +231,10 @@ guard() {
       say "not counted, and the count starts again, the control site does not answer either: $DOWN"
       down=0
     else
-      [ $down -gt 0 ] || since=$at
+      if [ $down -eq 0 ]; then
+        since=$at
+        say "Production does not answer. After $FAILS rounds like this one, everything on $BRANCH after ${BASE:0:9} is reverted, a fix that lands meanwhile included. Cancel this run to stop it."
+      fi
       down=$((down + 1))
       say "down, $down of $FAILS: $DOWN"
       if [ $down -ge "$FAILS" ]; then
@@ -180,7 +244,8 @@ guard() {
         elif [ "$since" -lt $((first + DEPLOY_BEGINS)) ]; then
           stand_down "production is down" "it went down before anything that landed after ${BASE:0:9} could have been deployed ($DOWN).$(young)"
         fi
-        recover "$DOWN"
+        keep FAILED "$DOWN"
+        return
       fi
     fi
     if [ -z "$WRONG" ]; then
@@ -227,7 +292,7 @@ make_reverts() {
     [ "$tree" != "$(git rev-parse "$COMMIT^{tree}")" ] || continue
     COMMIT=$(git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
       commit-tree "$tree" -p "$COMMIT" -m "Revert \"$(git show -s --format=%s "$landed")\"" \
-      -m "This reverts commit $landed, by the watchdog: $RUN") || return 1
+      -m "This reverts commit $landed, $REVERTED_BY$RUN") || return 1
   done
   git diff --quiet "$BASE" "$COMMIT" -- . ':!.github/workflows'
 }
@@ -253,7 +318,9 @@ describe() {
   echo
   echo "The watchdog takes back everything that landed after $BASE, newest first:"
   echo
-  git log --first-parent --format='- %h %s' "$BASE..$TIP"
+  # In backticks, or an @name in a subject would notify somebody.
+  # shellcheck disable=SC2016
+  git log --first-parent --format='%h %s' "$BASE..$TIP" | tr '`' "'" | sed -E 's/^([^ ]+) (.*)$/- \1 `\2`/'
   echo
   echo "It cannot tell which of them is the cause, or whether any is. Land the healthy ones again. Workflow files and database migrations are not undone."
   [ -z "$kept" ] || printf '\nThese workflow files stay changed while a file they seem to use is taken back, so they may fail until it lands again:\n\n%s\n' "$kept"
@@ -309,7 +376,7 @@ start_deploy() {
     status=$(gh run view "$RERUN" --json status -q .status) || status=""
     if [ -n "$status" ] && [ "$status" != completed ]; then say "run $RERUN is still $status"; return; fi
   fi
-  for ci in api-edge.yml computer.yml web.yml; do
+  for ci in api-edge.yml computer.yml web.yml managed-agents.yml; do
     run=$(retry gh run list -w "$ci" -b "$BRANCH" -e push -s success -L 1 --json databaseId -q '.[0].databaseId') || continue
     if [ -n "$run" ] && gh run rerun "$run"; then
       RERUN=$run
@@ -320,8 +387,8 @@ start_deploy() {
   say "no CI run could be started again"
 }
 
-recover() {
-  local failed=$1 within=$RECOVER_WITHIN record began next ok=0 end
+revert() {
+  local failed=$FAILED within=$RECOVER_WITHIN record began next ok=0 end
   if ! land "$failed"; then
     [ -z "$PULL" ] || WHY="$WHY. The revert is ready in $PULL"
     stand_down "production is down" "production stopped answering ($failed), and $WHY.$(young)"
@@ -357,5 +424,6 @@ comment() { [ -z "$1" ] || retry gh api "repos/$GH_REPO/issues/${1##*/}/comments
 case ${1:-} in
   arm) arm ;;
   guard) guard ;;
-  *) echo "usage: $0 arm|guard" >&2; exit 2 ;;
+  revert) revert ;;
+  *) echo "usage: $0 arm|guard|revert" >&2; exit 2 ;;
 esac
