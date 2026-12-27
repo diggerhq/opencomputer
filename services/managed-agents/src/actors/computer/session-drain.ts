@@ -169,6 +169,8 @@ export interface SessionsApiDeps {
   wakeAhead: () => Promise<Ahead>;
   /** Why the organization's turns are refused before any machine wakes (a trial with no plan connected); undefined: they are not. */
   planRefusal?: () => Promise<string | undefined>;
+  /** Why the connected host cannot be told of this session truthfully (host-bridge.ts `deliveryRefusal`); undefined: it can. */
+  blocked?: (spec: CalvinSessionSpec) => string | undefined;
   /** The calls owed here that are not drains (the Computer's own, on the same outbox). */
   sendOwed: (call: string, body: unknown) => Promise<void>;
   slackPerson: (slackUserId: string) => CalvinPerson;
@@ -217,6 +219,8 @@ interface OwedDrain {
 const drainKey = (sessionId: string) => `drain:${sessionId}`;
 
 interface Pending {
+  /** Whose request it is: an answer that names another session is not its answer. */
+  sessionId: string;
   resolve: (outcome: HostOutcome) => void;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -601,6 +605,7 @@ export class ComputerSessionsApi {
     const row = this.row(sessionId)!;
     const routed = await this.deps.routeSession?.(this.spec(row), row.ownerUserId ?? undefined);
     if (routed?.error) return;
+    this.requireSayable(routed?.session ?? this.spec(row));
     const secrets = this.deps.secretsFor && (await this.deps.secretsFor(row));
     const id = crypto.randomUUID();
     const sent = this.deps.send({
@@ -608,7 +613,7 @@ export class ComputerSessionsApi {
       ...(secrets ? { secrets } : {}), role: row.role ? (JSON.parse(row.role) as CalvinRoleSpec) : null,
     });
     if (!sent) return this.awaitHost(sessionId, true, [], token);
-    this.pending.set(id, { resolve: () => undefined, timer: setTimeout(() => this.settle(id, {}), HOST_CALL_TIMEOUT_MS) });
+    this.pending.set(id, { sessionId, resolve: () => undefined, timer: setTimeout(() => this.settle(id, {}), HOST_CALL_TIMEOUT_MS) });
   }
 
   /**
@@ -626,6 +631,15 @@ export class ComputerSessionsApi {
     this.wakeHost();
   }
 
+  /** Throws for a session the host cannot be told of: what waits stays in the inbox and its drain is tried again, and the machine is not woken for it. */
+  private requireSayable(spec: CalvinSessionSpec, entry?: InboxEntry): void {
+    const reason = this.deps.blocked?.(spec);
+    if (!reason) return;
+    console.error(JSON.stringify({ level: "error", event: "computer.delivery_blocked", sessionId: spec.sessionId, reason }));
+    if (entry) this.emit("dispatch.blocked", { ...dispatchOf(entry), session_key: spec.key, method: DRAIN_METHODS[entry.kind], reason }, "warn");
+    throw new Error(`the session cannot be delivered: ${reason}`);
+  }
+
   private wakeHost(): void {
     this.deps.waitUntil(this.deps.wake().catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", event: "computer.api_wake_failed", message: String(error) }))));
   }
@@ -633,6 +647,7 @@ export class ComputerSessionsApi {
   /** One entry to the host: the model route first (a turn's; admitted already, `admit`), then the `api` frame. */
   private async deliver(row: ApiRow, entry: InboxEntry, inbox: Inbox): Promise<DeliveredOutcome | "lost"> {
     let session = this.spec(row);
+    this.requireSayable(session, entry);
     let model: RoutedApiSession["model"];
     if (SPENDS.has(entry.kind)) {
       if (this.deps.routeSession) {
@@ -698,7 +713,7 @@ export class ComputerSessionsApi {
     if (!this.deps.send(frame)) return Promise.resolve({ error: hostLost() });
     sent?.();
     return new Promise<HostOutcome>((resolve) =>
-      this.pending.set(frame.id, { resolve, timer: setTimeout(() => this.settle(frame.id, { error: hostLost(), timedOut: true }), HOST_CALL_HELD_TIMEOUT_MS) }),
+      this.pending.set(frame.id, { sessionId: frame.sessionId, resolve, timer: setTimeout(() => this.settle(frame.id, { error: hostLost(), timedOut: true }), HOST_CALL_HELD_TIMEOUT_MS) }),
     );
   }
 
@@ -795,6 +810,10 @@ export class ComputerSessionsApi {
         this.settle(frame.id, frame.error ? { error: frame.error } : { result: frame.result });
         return true;
       case "started":
+        if (frame.sessionId !== undefined && this.pending.get(frame.id) && this.pending.get(frame.id)!.sessionId !== frame.sessionId) {
+          console.error(JSON.stringify({ level: "error", event: "computer.started_mismatch", sessionId: this.pending.get(frame.id)!.sessionId, said: frame.sessionId }));
+          return true;
+        }
         this.settle(frame.id, frame.error ? { error: frame.error } : { result: { status: frame.status } });
         return true;
       case "journal":

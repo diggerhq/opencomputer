@@ -65,17 +65,24 @@ describe("list cursors match calvin's", () => {
  * Read as text, not imported: protocol.ts brings the whole computer with it, and moving the numbers to a file of
  * their own would change the host-runner wire's hash (computer/src/host/release.ts), which stops every running turn.
  */
-describe("the host protocol's numbers match calvin's", () => {
+describe("the host protocol's numbers against the computer's", () => {
   const calvinNumber = (file: string, name: string): number => {
     const text = readFileSync(fileURLToPath(new URL(`../../../computer/src/${file}`, import.meta.url).href), "utf8");
     return Number(new RegExp(`^export const ${name} = (\\d+);$`, "m").exec(text)?.[1]);
   };
 
-  it("both sides speak the same newest and oldest protocol, and CI from the same one", () => {
-    expect([CALVIN_PROTOCOL_VERSION, CALVIN_PROTOCOL_MIN, CALVIN_CI_PROTOCOL]).toEqual([
-      calvinNumber("protocol.ts", "PROTOCOL_VERSION"),
-      calvinNumber("protocol.ts", "PROTOCOL_MIN"),
-      calvinNumber("protocol-ci.ts", "CI_PROTOCOL"),
-    ]);
+  const host = calvinNumber("protocol.ts", "PROTOCOL_VERSION");
+
+  it("the gateway takes the host's protocol, and may be ahead of it but never behind: a new protocol ships here first", () => {
+    expect(host).toBeGreaterThanOrEqual(CALVIN_PROTOCOL_MIN);
+    expect(host).toBeLessThanOrEqual(CALVIN_PROTOCOL_VERSION);
+  });
+
+  it("the host takes the welcome it gets, which is its own number", () => {
+    expect(calvinNumber("protocol.ts", "PROTOCOL_MIN")).toBeLessThanOrEqual(host);
+  });
+
+  it("CI starts at the same protocol on both sides", () => {
+    expect(CALVIN_CI_PROTOCOL).toBe(calvinNumber("protocol-ci.ts", "CI_PROTOCOL"));
   });
 });
