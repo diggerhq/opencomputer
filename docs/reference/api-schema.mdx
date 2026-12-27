@@ -5,12 +5,16 @@ description: "Every method, event, object and error code of the Computer API, ve
 
 | Item | Value |
 | --- | --- |
-| Schema file | `computer/schema/computer-api.v1.json`, generated from `computer/src/api/schema.ts` |
+| Schema file | [`opc/schema/computer-api.v1.json`](https://raw.githubusercontent.com/diggerhq/opencomputer/main/opc/schema/computer-api.v1.json), generated from the API's route table and types |
+| Routes | `x-routes`: every HTTP route, with its method, path, operation and the scope its key needs (null: any key) |
+| Shapes | `properties.methods`: the params and result of each operation, `/work` included. Some routes have no published shape yet |
 | Print it | `opc schema`, from the copy built into the CLI. `opc schema <object>` prints one object |
 | `field?` | Optional |
 | `\| null` | Always present, may be null |
 
 ## Operations
+
+This table lists the session and schedule operations. The `/work` operations (threads, results, needs, the Doc) are in the schema file under their names, such as `work.threads` and `thread.done`.
 
 On an HTTP route, path parameters replace `sessionId`, `turnId`, `askId`, `subagentId`, `scheduleId` and `runId`. A `GET` takes the other fields as query parameters, other verbs as a JSON body. Unknown fields are refused with `invalid_request`.
 
@@ -229,4 +233,4 @@ Other limits are in [Limits and defaults](/reference/limits#api).
 | `4503` | The relay has no signing key from the host yet. The reason is `{"retryAfterMs":2000}` |
 | `4503` | The computer is not connected. The reason is `{"reason":"waking","retryAfterMs":5000}` when it is starting, `{"reason":"asleep","retryAfterMs":60000}` when it is parked and billing refuses to wake it, `{"retryAfterMs":1000}` otherwise |
 
-{/* Sources: computer/schema/computer-api.v1.json (x-methods, x-eventTypes, $defs); computer/src/api/schema-methods.ts; computer/src/api/read-methods.ts (events.list default limit, idempotency 24 h); computer/src/wire/limits.ts; computer/src/wire/rpc.ts; computer/src/wire/relay.ts; computer/src/wire/files.ts; services/managed-agents/src/http/api/session-routes.ts (events cursor, reset) and route-table.ts (writes); computer/src/host/session-writer.ts and computer/src/runner/api/api.ts (QUEUE_MAX); computer/src/host/terminal.ts; computer/src/host/workspace-files.ts; opc/src/cli.rs (schema subcommand) */}
+{/* Sources: opc/schema/computer-api.v1.json (x-routes, x-methods, x-eventTypes, $defs); computer/src/api/schema-methods.ts; computer/src/api/read-methods.ts (events.list default limit, idempotency 24 h); computer/src/wire/limits.ts; computer/src/wire/rpc.ts; computer/src/wire/relay.ts; computer/src/wire/files.ts; services/managed-agents/src/http/api/session-routes.ts (events cursor, reset) and route-table.ts (writes); computer/src/host/session-writer.ts and computer/src/runner/api/api.ts (QUEUE_MAX); computer/src/host/terminal.ts; computer/src/host/workspace-files.ts; opc/src/cli.rs (schema subcommand) */}

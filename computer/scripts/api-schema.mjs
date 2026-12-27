@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// The Computer API's JSON Schema (work 084): src/api/schema.ts →
-// schema/computer-api.v1.json, and the capabilities a session may use:
+// The sessions' part of the Computer API's JSON Schema (work 084): src/api/schema.ts →
+// schema/session-api.v1.json, and the capabilities a session may use:
 // src/api/capabilities.ts → schema/capabilities.v1.json (blue vendors it and
 // tests its HTTP copy against it, review r2 P2-5). With --check (run by
 // `npm run check`) it fails when a committed file differs from what the
@@ -18,7 +18,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const { apiJsonSchema } = await import(path.join(ROOT, 'src/api/schema.ts'));
 const { capabilities } = await import(path.join(ROOT, 'src/api/capabilities.ts'));
 const files = [
-  ['schema/computer-api.v1.json', apiJsonSchema(), 'src/api/schema.ts'],
+  ['schema/session-api.v1.json', apiJsonSchema(), 'src/api/schema.ts'],
   ['schema/capabilities.v1.json', capabilities(), 'src/api/capabilities.ts'],
 ];
 for (const [rel, value, src] of files) {

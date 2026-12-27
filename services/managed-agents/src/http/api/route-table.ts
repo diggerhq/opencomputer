@@ -2,9 +2,12 @@
 // of tracks and threads serve it. Matching, scopes and `ACTOR_OPS` are read from `API_ROUTES`; the mutations' routes are
 // their own table's (actors/org/mutations/table.ts), matched first under `/work`.
 //
-// A path is literal segments and `{name}` segments. `{sessionId}` and `{sub}` fill the route's fields of those names,
-// `{_}` takes any segment and keeps nothing, and any other name is an argument (`args`). The first route that matches
-// wins, so the order below is the order routes are tried in.
+// A path is literal segments and `{name}` segments, named as the published schema names them. `{sessionId}` fills the
+// route's field of that name, those in `ARGS` its `args`, and any other its `sub`. The first route that matches wins,
+// so the order below is the order routes are tried in.
+//
+// The published schema (opc/schema/computer-api.v1.json) is emitted from this table by scripts/api-schema.ts: after a
+// change here, run `npm run gen:api-schema`. A `/work` route also needs its shapes in work-operations.ts.
 //
 // This is the whole API and its only gate: the opencomputer edge asserts who calls and forwards every `/computer/*`
 // request here as it came, and a request of the API surface reaches nothing under `/v1/computer` that is not a row
@@ -49,11 +52,11 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: "GET", path: "/ci", op: "ci.get", scope: R, actors: true },
   // Secret writes: organization and session layers; personal secrets remain unavailable over HTTP.
   { method: "GET", path: "/secrets", op: "secrets.list", scope: R },
-  { method: "GET", path: "/secrets/{sub}/events", op: "secrets.events", scope: R },
-  { method: "PUT", path: "/organization/secrets/{sub}", op: "secrets.put", scope: SW },
-  { method: "DELETE", path: "/organization/secrets/{sub}", op: "secrets.delete", scope: SW },
-  { method: "PUT", path: "/me/secrets/{_}", op: "secrets", scope: SW },
-  { method: "DELETE", path: "/me/secrets/{_}", op: "secrets", scope: SW },
+  { method: "GET", path: "/secrets/{name}/events", op: "secrets.events", scope: R },
+  { method: "PUT", path: "/organization/secrets/{name}", op: "secrets.put", scope: SW },
+  { method: "DELETE", path: "/organization/secrets/{name}", op: "secrets.delete", scope: SW },
+  { method: "PUT", path: "/me/secrets/{name}", op: "secrets", scope: SW },
+  { method: "DELETE", path: "/me/secrets/{name}", op: "secrets", scope: SW },
   // The same for every session, so the new-session screen can read it before there is one.
   { method: "GET", path: "/capabilities", op: "capabilities", scope: R },
   { method: "GET", path: "/feed", op: "feed", scope: R, actors: true },
@@ -63,8 +66,8 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: "POST", path: "/telemetry", op: "telemetry", scope: R },
   // A person started typing a new thread's first message: their clones are fetched meanwhile (work 184).
   { method: "POST", path: "/prepare", op: "prepare", scope: W },
-  { method: "POST", path: "/slack/threads/{sub}/messages", op: "slack.post", scope: W, actors: true },
-  { method: "POST", path: "/slack/channels/{sub}/messages", op: "slack.post_channel", scope: W, actors: true },
+  { method: "POST", path: "/slack/threads/{threadKey}/messages", op: "slack.post", scope: W, actors: true },
+  { method: "POST", path: "/slack/channels/{channelId}/messages", op: "slack.post_channel", scope: W, actors: true },
 
   // The Work API (spec 37): tracks and threads, and the knowledge repository setting, all Org's.
   { method: "GET", path: "/work/threads", op: "work.threads", scope: WR, actors: true },
@@ -76,22 +79,22 @@ export const API_ROUTES: readonly ApiRoute[] = [
   // The links in it and to it, and its highlights (work 194).
   { method: "GET", path: "/work/threads/{sid}/links", op: "work.links", scope: WR, actors: true },
   // The Doc of the top-level thread above it (design 026 6.3).
-  { method: "GET", path: "/work/threads/{sub}/doc", op: "work.doc", scope: WR, actors: true },
-  { method: "GET", path: "/work/threads/{sub}/doc/revisions", op: "work.doc.revisions", scope: WR, actors: true },
-  { method: "GET", path: "/work/threads/{sub}/doc/revisions/{rev}", op: "work.doc.revisions", scope: WR, actors: true },
-  { method: "GET", path: "/work/tracks/{sub}/doc", op: "work.doc", scope: WR, actors: true },
-  { method: "GET", path: "/work/tracks/{sub}/doc/revisions", op: "work.doc.revisions", scope: WR, actors: true },
-  { method: "GET", path: "/work/tracks/{sub}/doc/revisions/{rev}", op: "work.doc.revisions", scope: WR, actors: true },
+  { method: "GET", path: "/work/threads/{threadId}/doc", op: "work.doc", scope: WR, actors: true },
+  { method: "GET", path: "/work/threads/{threadId}/doc/revisions", op: "work.doc.revisions", scope: WR, actors: true },
+  { method: "GET", path: "/work/threads/{threadId}/doc/revisions/{rev}", op: "work.doc.revisions", scope: WR, actors: true },
+  { method: "GET", path: "/work/tracks/{trackId}/doc", op: "work.doc", scope: WR, actors: true },
+  { method: "GET", path: "/work/tracks/{trackId}/doc/revisions", op: "work.doc.revisions", scope: WR, actors: true },
+  { method: "GET", path: "/work/tracks/{trackId}/doc/revisions/{rev}", op: "work.doc.revisions", scope: WR, actors: true },
   // A session's cloud simulator or emulator (devices.ts): its agent's, on the server's Limrun account.
   { method: "POST", path: "/work/devices", op: "work.device.start", scope: WW, actors: true },
-  { method: "DELETE", path: "/work/devices/{sub}", op: "work.device.stop", scope: WW, actors: true },
+  { method: "DELETE", path: "/work/devices/{deviceId}", op: "work.device.stop", scope: WW, actors: true },
   { method: "DELETE", path: "/work/devices", op: "work.device.stop_all", scope: WW, actors: true },
   { method: "POST", path: "/work/tell-track", op: "work.tell", scope: WW, actors: true },
-  { method: "GET", path: "/work/results/{sub}/diff", op: "work.diff", scope: WR, actors: true },
-  { method: "GET", path: "/work/results/{sub}/review", op: "work.review", scope: WR, actors: true },
-  { method: "GET", path: "/work/results/{sub}/file", op: "work.file", scope: WR, actors: true },
+  { method: "GET", path: "/work/results/{resultId}/diff", op: "work.diff", scope: WR, actors: true },
+  { method: "GET", path: "/work/results/{resultId}/review", op: "work.review", scope: WR, actors: true },
+  { method: "GET", path: "/work/results/{resultId}/file", op: "work.file", scope: WR, actors: true },
   // A person stops the device a device result shows (devices.ts).
-  { method: "POST", path: "/work/results/{sub}/stop", op: "work.device.halt", scope: WW, actors: true },
+  { method: "POST", path: "/work/results/{resultId}/stop", op: "work.device.halt", scope: WW, actors: true },
   { method: "GET", path: "/work/overview", op: "work.overview", scope: WR, actors: true },
   { method: "GET", path: "/work/search", op: "work.search", scope: WR, actors: true },
   { method: "GET", path: "/work/repository", op: "work.repository.get", scope: WR, actors: true },
@@ -113,19 +116,19 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: "POST", path: "/sessions/{sessionId}/resume", op: "sessions.resume", scope: W, actors: true },
   { method: "POST", path: "/sessions/{sessionId}/turns", op: "turns.send", scope: W, actors: true },
   { method: "GET", path: "/sessions/{sessionId}/turns", op: "turns.list", scope: R, actors: true },
-  { method: "GET", path: "/sessions/{sessionId}/turns/{sub}", op: "turns.get", scope: R, actors: true },
-  { method: "POST", path: "/sessions/{sessionId}/turns/{sub}/cancel", op: "turns.cancel", scope: W, actors: true },
+  { method: "GET", path: "/sessions/{sessionId}/turns/{turnId}", op: "turns.get", scope: R, actors: true },
+  { method: "POST", path: "/sessions/{sessionId}/turns/{turnId}/cancel", op: "turns.cancel", scope: W, actors: true },
   { method: "GET", path: "/sessions/{sessionId}/events", op: "events.list", scope: R, actors: true },
   // Inspect (work 026, 7.3): tokens per turn, SessionLog's; the machine's state, the Computer's, never waking it.
   { method: "GET", path: "/sessions/{sessionId}/usage", op: "usage.get", scope: R, actors: true },
   { method: "GET", path: "/sessions/{sessionId}/computer", op: "computer.get", scope: R },
   { method: "GET", path: "/sessions/{sessionId}/asks", op: "asks.list", scope: R, actors: true },
-  { method: "GET", path: "/sessions/{sessionId}/asks/{sub}", op: "asks.get", scope: R, actors: true },
-  { method: "POST", path: "/sessions/{sessionId}/asks/{sub}/answer", op: "asks.answer", scope: "asks:answer", actors: true },
-  { method: "POST", path: "/sessions/{sessionId}/asks/{sub}/dismiss", op: "asks.dismiss", scope: "asks:answer", actors: true },
+  { method: "GET", path: "/sessions/{sessionId}/asks/{askId}", op: "asks.get", scope: R, actors: true },
+  { method: "POST", path: "/sessions/{sessionId}/asks/{askId}/answer", op: "asks.answer", scope: "asks:answer", actors: true },
+  { method: "POST", path: "/sessions/{sessionId}/asks/{askId}/dismiss", op: "asks.dismiss", scope: "asks:answer", actors: true },
   { method: "GET", path: "/sessions/{sessionId}/subagents", op: "subagents.list", scope: R, actors: true },
-  { method: "GET", path: "/sessions/{sessionId}/subagents/{sub}", op: "subagents.get", scope: R, actors: true },
-  { method: "POST", path: "/sessions/{sessionId}/subagents/{sub}/stop", op: "subagents.stop", scope: W, actors: true },
+  { method: "GET", path: "/sessions/{sessionId}/subagents/{subagentId}", op: "subagents.get", scope: R, actors: true },
+  { method: "POST", path: "/sessions/{sessionId}/subagents/{subagentId}/stop", op: "subagents.stop", scope: W, actors: true },
   // Schedules (design 027 8.2): Org's, served by http/api/schedule-routes.ts.
   { method: "GET", path: "/sessions/{sessionId}/schedules", op: "schedules.list", scope: R, actors: true },
   { method: "POST", path: "/sessions/{sessionId}/schedules", op: "schedules.create", scope: W, actors: true },
@@ -137,18 +140,18 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: "GET", path: "/sessions/{sessionId}/schedules/{scheduleId}/runs/{runId}", op: "schedules.runs.get", scope: R, actors: true },
   // Attachments (work 126, section 4): Org's rows and the object store, served by http/api/attachment-routes.ts.
   { method: "GET", path: "/sessions/{sessionId}/attachments", op: "attachments.list", scope: R, actors: true },
-  { method: "GET", path: "/sessions/{sessionId}/attachments/{sub}", op: "attachments.get", scope: R, actors: true },
-  { method: "DELETE", path: "/sessions/{sessionId}/attachments/{sub}", op: "attachments.delete", scope: W, actors: true },
-  { method: "PUT", path: "/sessions/{sessionId}/attachments/{sub}", op: "attachments.put", scope: W, actors: true },
-  { method: "POST", path: "/sessions/{sessionId}/attachments/{sub}/complete", op: "attachments.complete", scope: W, actors: true },
-  { method: "POST", path: "/sessions/{sessionId}/attachments/{sub}/fail", op: "attachments.fail", scope: W, actors: true },
-  { method: "GET", path: "/sessions/{sessionId}/attachments/{sub}/url", op: "attachments.url", scope: R, actors: true },
+  { method: "GET", path: "/sessions/{sessionId}/attachments/{attachmentId}", op: "attachments.get", scope: R, actors: true },
+  { method: "DELETE", path: "/sessions/{sessionId}/attachments/{attachmentId}", op: "attachments.delete", scope: W, actors: true },
+  { method: "PUT", path: "/sessions/{sessionId}/attachments/{attachmentId}", op: "attachments.put", scope: W, actors: true },
+  { method: "POST", path: "/sessions/{sessionId}/attachments/{attachmentId}/complete", op: "attachments.complete", scope: W, actors: true },
+  { method: "POST", path: "/sessions/{sessionId}/attachments/{attachmentId}/fail", op: "attachments.fail", scope: W, actors: true },
+  { method: "GET", path: "/sessions/{sessionId}/attachments/{attachmentId}/url", op: "attachments.url", scope: R, actors: true },
   // A connection ask in the app (work 080): the caller's connections for a service, and a grant of one.
-  { method: "GET", path: "/sessions/{sessionId}/connections/{sub}", op: "connections.session.get", scope: R },
-  { method: "POST", path: "/sessions/{sessionId}/connections/{sub}", op: "connections.session.grant", scope: W },
+  { method: "GET", path: "/sessions/{sessionId}/connections/{service}", op: "connections.session.get", scope: R },
+  { method: "POST", path: "/sessions/{sessionId}/connections/{service}", op: "connections.session.grant", scope: W },
   { method: "GET", path: "/sessions/{sessionId}/secrets", op: "secrets.session.list", scope: R },
-  { method: "PUT", path: "/sessions/{sessionId}/secrets/{sub}", op: "secrets.session.put", scope: SW },
-  { method: "DELETE", path: "/sessions/{sessionId}/secrets/{sub}", op: "secrets.session.delete", scope: SW },
+  { method: "PUT", path: "/sessions/{sessionId}/secrets/{name}", op: "secrets.session.put", scope: SW },
+  { method: "DELETE", path: "/sessions/{sessionId}/secrets/{name}", op: "secrets.session.delete", scope: SW },
   // What the computer may use (work 080, edge/computer-service-connections.ts): people list, grant and revoke; it judges who.
   { method: "GET", path: "/service-connections", op: "service-connections.list", scope: R },
   { method: "POST", path: "/service-connections", op: "service-connections.grant", scope: W },
@@ -159,6 +162,9 @@ export const API_ROUTES: readonly ApiRoute[] = [
 const MUTATION_OPS = ["mutate", "work.merge", "work.revert"] as const;
 
 const SPLIT = API_ROUTES.map((route) => ({ route, parts: route.path.split("/").filter(Boolean) }));
+
+/** The path's parameters a handler reads by name, from `args`. */
+const ARGS: ReadonlySet<string> = new Set(["sid", "rev", "scheduleId", "runId"]);
 
 /** A path id's shape, by its argument's name: a malformed one is `not_found`. */
 export const PATH_ID: Record<string, (value: string) => boolean> = {
@@ -229,8 +235,8 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
       const { raw, value } = segments[i]!;
       if (!part.startsWith("{")) same = part === raw;
       else if (part === "{sessionId}") found.sessionId = value;
-      else if (part === "{sub}") found.sub = value;
-      else if (part !== "{_}") (args ??= {})[part.slice(1, -1)] = value;
+      else if (ARGS.has(part.slice(1, -1))) (args ??= {})[part.slice(1, -1)] = value;
+      else found.sub = value;
     }
     if (same) return args ? { ...found, args } : found;
   }

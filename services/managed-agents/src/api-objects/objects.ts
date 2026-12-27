@@ -1,6 +1,6 @@
 // The Computer session API's public objects (work 084; opc docs/api/reference/objects.mdx,
 // events.mdx, errors.mdx). The source of truth is calvin's src/api/schema.ts, published as
-// schema/computer-api.v1.json; these are the shapes blue builds and the schema checks in tests.
+// schema/session-api.v1.json; these are the shapes blue builds and the schema checks in tests.
 // Every documented field is always present, `null` rather than absent. Tests validate bodies
 // against that file.
 
