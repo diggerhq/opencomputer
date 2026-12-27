@@ -82,7 +82,7 @@ export const specs: Record<"slack" | "unlinked" | "plain" | "child", Pair<Calvin
   slack: {
     eight: { key: SLACK_KEY, kind: "thread", channel: "C0GENERAL1", threadTs: "1791000000.000100", teamId: "T01ACME", sessionId: SLACK_ID, origin: { type: "slack" }, owner: linked, title: "Fix login", mode: "bypassPermissions", metadata: {}, sdkSessionId: "sdk-1" },
     nine: {
-      sessionId: SLACK_ID, storage: { dir: "T01ACME-C0GENERAL1-1791000000-000100", codexName: "07d1cd1ef3e4b4f556aa06ad" }, origin: slackOrigin, owner: { id: "usr_ana", ...linked9 },
+      sessionId: SLACK_ID, storage: { dir: "T01ACME-C0GENERAL1-1791000000-000100", codexName: "6e347c13a480b49f700e7ec0" }, origin: slackOrigin, owner: { id: "usr_ana", ...linked9 },
       delivery: { mode: "slack", generation: 0, surfaceId: "sf_1", team: "T01ACME", channel: "C0GENERAL1", threadTs: "1791000000.000100", buttonAddress: SLACK_KEY, ownerSlackId: "U03ANA" },
       title: "Fix login", mode: "bypassPermissions", metadata: {}, sdkSessionId: "sdk-1",
     },
@@ -90,7 +90,7 @@ export const specs: Record<"slack" | "unlinked" | "plain" | "child", Pair<Calvin
   unlinked: {
     eight: { key: SLACK_KEY, kind: "thread", channel: "C0GENERAL1", threadTs: "1791000000.000100", teamId: "T01ACME", sessionId: SLACK_ID, origin: { type: "slack" }, owner: unlinked, title: "Fix login", mode: "plan" },
     nine: {
-      sessionId: SLACK_ID, storage: { dir: "T01ACME-C0GENERAL1-1791000000-000100", codexName: "07d1cd1ef3e4b4f556aa06ad" }, origin: slackOrigin, owner: { id: "slack:T01ACME:U04BO", ...unlinked9 },
+      sessionId: SLACK_ID, storage: { dir: "T01ACME-C0GENERAL1-1791000000-000100", codexName: "6e347c13a480b49f700e7ec0" }, origin: slackOrigin, owner: { id: "slack:T01ACME:U04BO", ...unlinked9 },
       delivery: { mode: "slack", generation: 0, surfaceId: "sf_1", team: "T01ACME", channel: "C0GENERAL1", threadTs: "1791000000.000100", buttonAddress: SLACK_KEY, ownerSlackId: "U04BO" },
       title: "Fix login", mode: "plan",
     },
