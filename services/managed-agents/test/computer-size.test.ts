@@ -169,6 +169,44 @@ describe("an open turn while the host is away", () => {
   });
 });
 
+describe("an open turn when the host drops while its machine is waking", () => {
+  it("is left alone until the machine is ready, then ends with the bound on a missing host", async () => {
+    const ORG = "org_turn_host_waking";
+    const stub = await readySmall(ORG);
+    await inside(stub, (instance) => instance.lifecycle.park());
+    await settle(stub, "parked");
+    await inside(stub, (instance) => instance.lifecycle.wake());
+    expect((await row(stub))?.state).toBe("waking");
+    // The new VM's host is up before the gateway has seen the VM ready.
+    const socket = await connectHost(ORG);
+    await inside(stub, (instance, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, status, created_at, updated_at, session_id, active_turn_id) VALUES ('T0WAKE:CWAKE:1.1', 'T0WAKE', 'CWAKE', '1.1', 'U1', 't', 'busy', 0, 0, 'cs_00000000000000b1', 'tn_1')",
+      );
+      instance.lost = [];
+      instance.api.recover = async (row: { sessionId: string }) => {
+        instance.lost.push(row.sessionId);
+        state.storage.sql.exec("UPDATE sessions SET active_turn_id = NULL WHERE session_id = ?", row.sessionId);
+      };
+    });
+    socket.close();
+    await vi.waitFor(async () => expect(await inside(stub, (instance) => instance.socket() === undefined)).toBe(true));
+    await inside(stub, (instance) => instance.webSocketClose(undefined, 1006));
+    expect((await row(stub))?.state).toBe("waking");
+    expect(await alarms(stub)).not.toContain("recover");
+    await settle(stub, "ready");
+    await runAlarms(stub, 2);
+    expect(await inside(stub, (instance) => instance.lost)).toEqual([]);
+    // Ready with no host: the bound runs, and the turn goes when it parks the machine.
+    expect(await alarms(stub)).toContain("dial");
+    await inside(stub, (instance) => instance.put("hostAwaitedAt", String(Date.now() - HOST_DIAL_MS - 1)));
+    await runAlarms(stub);
+    await settle(stub, "parked");
+    await runAlarms(stub);
+    expect(await inside(stub, (instance) => instance.lost)).toEqual(["cs_00000000000000b1"]);
+  });
+});
+
 describe("computer size follows the usage plan", () => {
   it("creates a max organization's computer on the big size, and Pro's on the default", async () => {
     const max = computers().getByName("org_size_new_max");
