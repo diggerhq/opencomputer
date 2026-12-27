@@ -183,7 +183,7 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
   const recovers: number[] = [];
   const pendingWork: Promise<unknown>[] = [];
   let clock = 1_800_000_000_000;
-  const state = { protocol: options.protocol === undefined ? 6 : options.protocol, wakes: 0, aheads: 0, admissions: [] as string[], otherOwed: [] as Array<[string, unknown]>, links: new Map<string, string>() };
+  const state = { protocol: options.protocol === undefined ? 6 : options.protocol, machineGone: false, wakes: 0, aheads: 0, admissions: [] as string[], otherOwed: [] as Array<[string, unknown]>, links: new Map<string, string>() };
   const settings = new Map<string, string>();
   const env = {
     SESSION_LOG: { getByName: (id: string) => logOf(id) },
@@ -240,8 +240,7 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
     waitUntil: (p) => void pendingWork.push(p),
     scheduleRecover: async (at) => void recovers.push(at),
     setting: (key) => settings.get(key),
-    put: (key, value) => void settings.set(key, value),
-    remove: (key) => void settings.delete(key),
+    machineGone: () => state.machineGone,
     now: () => clock,
     ...(options.telemetry ? { telemetry: options.telemetry } : {}),
     ...(options.events
@@ -665,6 +664,49 @@ describe("recovery: a lost writer", () => {
     // The host truncates at startSeq, appends the tail and writes on at lastSeq + 1 under the new epoch.
     await f.api.journal(SID, 2, [event(4)]);
     expect(f.frames("journal-ack").at(-1)).toEqual({ t: "journal-ack", sessionId: SID, epoch: 2, seq: 4 });
+  });
+
+  it("a host away for however long loses no turn: it comes back with its runner, and the log goes on under the same epoch", async () => {
+    const f = fixture();
+    await created(f);
+    await f.api.journal(SID, 1, [event(1)]);
+    f.sql.exec("UPDATE sessions SET active_turn_id = 'tn_4m8q2x7c1v9b', status = 'busy' WHERE session_id = ?", SID);
+    const protocol = f.state.protocol;
+    f.state.protocol = null;
+    f.api.onHostClosed();
+    f.advance(10 * RECOVER_AFTER_MS); // 2026-12-27: 89 s on a loaded machine cost 14 live runners
+    await f.api.recoverTick(); // one left due from before
+    expect(f.logOf(SID).recovered).toHaveLength(0);
+    f.state.protocol = protocol;
+    f.api.onHello([{ sessionId: SID, epoch: 1, lastSeq: 1, startSeq: 1 }]);
+    await Promise.all(f.pending());
+    f.advance(RECOVER_AFTER_MS + 1);
+    await f.api.recoverTick();
+    expect(f.logOf(SID).recovered).toHaveLength(0);
+    expect(f.frames("epoch")).toHaveLength(0);
+    await f.api.journal(SID, 1, [event(2)]);
+    expect(f.frames("journal-ack").at(-1)).toEqual({ t: "journal-ack", sessionId: SID, epoch: 1, seq: 2 });
+  });
+
+  it("a machine that is gone takes its turns with it: recovered at once, whether the host closed before or after", async () => {
+    for (const closedFirst of [true, false]) {
+      const f = fixture();
+      await created(f);
+      await f.api.journal(SID, 1, [event(1)]);
+      f.sql.exec("UPDATE sessions SET active_turn_id = 'tn_4m8q2x7c1v9b', status = 'busy' WHERE session_id = ?", SID);
+      f.state.protocol = null;
+      if (closedFirst) {
+        f.api.onHostClosed();
+        f.api.lostWithMachine();
+      }
+      expect(f.recovers).toEqual([]);
+      f.state.machineGone = true;
+      if (closedFirst) f.api.lostWithMachine();
+      else f.api.onHostClosed();
+      expect(f.recovers).toEqual([f.now()]);
+      await f.api.recoverTick();
+      expect(f.logOf(SID).recovered).toHaveLength(1);
+    }
   });
 
   it("epoch goes before any other frame carrying the new epoch", async () => {

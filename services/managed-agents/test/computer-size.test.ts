@@ -1,5 +1,5 @@
 import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
 import { HOST_DIAL_MS } from "../src/actors/computer/durable-object.js";
@@ -133,6 +133,36 @@ describe("a start is bounded by the host's dial", () => {
     await runAlarms(stub, 2);
     expect((await row(stub))?.state).toBe("ready");
     socket.close();
+  });
+});
+
+describe("an open turn while the host is away", () => {
+  it("is left alone while the machine stands, and recovered once the machine is torn down", async () => {
+    const ORG = "org_turn_host_away";
+    const stub = await readySmall(ORG);
+    const socket = await connectHost(ORG);
+    await inside(stub, (instance, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, status, created_at, updated_at, session_id, active_turn_id) VALUES ('T0AWAY:CAWAY:1.1', 'T0AWAY', 'CAWAY', '1.1', 'U1', 't', 'busy', 0, 0, 'cs_00000000000000a1', 'tn_4m8q2x7c1v9b')",
+      );
+      instance.lost = [];
+      instance.api.recover = async (row: { sessionId: string }) => {
+        instance.lost.push(row.sessionId);
+        state.storage.sql.exec("UPDATE sessions SET active_turn_id = NULL WHERE session_id = ?", row.sessionId);
+      };
+    });
+    socket.close();
+    await vi.waitFor(async () => expect(await inside(stub, (instance) => instance.socket() === undefined)).toBe(true));
+    await inside(stub, (instance) => instance.webSocketClose(undefined, 1006));
+    expect(await alarms(stub)).not.toContain("recover");
+    await runAlarms(stub, 2);
+    expect(await inside(stub, (instance) => instance.lost)).toEqual([]);
+    // It never comes back: the bound on a missing host parks the machine, and the turn goes with it.
+    await inside(stub, (instance) => instance.put("hostAwaitedAt", String(Date.now() - HOST_DIAL_MS - 1)));
+    await runAlarms(stub);
+    await settle(stub, "parked");
+    await runAlarms(stub);
+    expect(await inside(stub, (instance) => instance.lost)).toEqual(["cs_00000000000000a1"]);
   });
 });
 
