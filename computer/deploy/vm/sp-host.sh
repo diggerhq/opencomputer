@@ -144,6 +144,16 @@ journals_dir() {
   fi
 }
 
+# Give the host what in <dir>... is not its own yet. Not `chown -R`: under provision.sh the host is running and
+# renames its telemetry spool's open file every 2 s, and a file that goes between chown's listing and its change
+# fails the whole update. What the host wrote is already its own, so on a running host chown is given nothing.
+# "Another id" is said as above or below it, never as `! -user`: that is also true of a file that is gone.
+own_state() {
+  local u g
+  u="$(id -u "$HOST_USER")" g="$(id -g "$HOST_USER")"
+  find "$@" -ignore_readdir_race \( -uid "+$u" -o -uid "-$u" -o -gid "+$g" -o -gid "-$g" \) -exec chown -h "$u:$g" {} +
+}
+
 # Everything but the switch itself; safe to repeat, and run by provision.sh on a migrated computer.
 # Metadata first (users, sudoers, units: harmless to a host still running as agent), then what
 # takes $SP_RUN and the state from the old host (stopped by migrate; under provision.sh the
@@ -205,8 +215,8 @@ EOF
   run_dirs "$HOST_USER"
   install -d -m 0755 -o "$HOST_USER" -g "$HOST_USER" "$DATA/state"
   # Symlinks a session planted there while the state was agent's would be followed by the host's writes.
-  find "$DATA/state" -type l -delete
-  chown -R "$HOST_USER:$HOST_USER" "$DATA/state" "$SP_RUN/traces"
+  find "$DATA/state" -ignore_readdir_race -type l -delete
+  own_state "$DATA/state" "$SP_RUN/traces"
   # The sandbox records (work 103): what the host knows about each session's container.
   install -d -m 0700 -o "$HOST_USER" -g "$HOST_USER" "$DATA/state/sandboxes"
   journals_dir "$HOST_USER"
