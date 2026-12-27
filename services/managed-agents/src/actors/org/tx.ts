@@ -364,12 +364,12 @@ export class Tx {
     const cause = run ?? entry.cause;
     const group = run ?? (entry.apart ? `apart:${sessionId}` : sessionId);
     // Another turn for a bot's own thread while its feed holds what it was not told (design 028 4.2): that goes first.
-    if (entry.kind === "turn" && entry.cause !== HANDUP_CAUSE && handUpAhead(this, sessionId)) this.owe({ group, call: HANDUP_CALL, body: { sessionId } });
+    if (entry.kind === "turn" && entry.cause !== HANDUP_CAUSE && handUpAhead(this, sessionId)) this.owe({ group, call: HANDUP_CALL, body: { sessionId, ahead: true } });
     this.owe({
       group,
       ...(run === null ? {} : { key: run, schedule: NOTICE_RETRY_MS }),
       call: "SessionLog.accept",
-      body: { sessionId, id: entry.id, kind: entry.kind, body: entry.body, ...(entry.trace ? { trace: entry.trace } : {}), ...(cause ? { cause } : {}), ...(entry.runId ? { runId: entry.runId } : {}), ...(entry.starts ? { starts: true } : {}), ...(entry.apart ? { apart: true } : {}), ...(as ? { principal: as } : {}) },
+      body: { sessionId, id: entry.id, kind: entry.kind, body: entry.body, ...(entry.trace ? { trace: entry.trace } : {}), ...(cause ? { cause } : {}), ...(entry.runId ? { runId: entry.runId } : {}), ...(entry.starts ? { starts: true } : {}), ...(as ? { principal: as } : {}) },
     });
   }
 

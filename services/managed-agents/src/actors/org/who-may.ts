@@ -3,6 +3,7 @@
 import { byOf, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
 import { readSession, type SessionRec } from "./records.js";
+import type { Sees } from "./bot-feed.js";
 import { selfOf } from "./conversations.js";
 import { sharedWith } from "./audience.js";
 import { parse } from "./parse-json.js";
@@ -90,12 +91,6 @@ export function seesSession(sql: Sql, p: Principal, s: SessionRec): boolean {
   // An actor's audience is nobody's, which keeps it out of every list and feed: only its person reads it, by its id.
   if (p.kind !== "agent") return visible(p, s.audience) || (isMember(p) && (sharedWith(s).includes(byOf(p)) || (s.role === "actor" && s.owner === p.subject)));
   return reach(sql, p, s) !== null || sentFrom(sql, p.session, s.id) || linkedTo(sql, p.session, s.id);
-}
-
-/** A condition over `session`'s columns, named so: the rows a caller sees. */
-export interface Sees {
-  sql: string;
-  args: (string | number)[];
 }
 
 /** `seesSession` for a member or their key, as SQL over the table `as` names. */

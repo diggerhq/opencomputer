@@ -132,6 +132,8 @@ export const SLOT_REFRESH_MS = 30_000;
 const OCCURRENCES = new Set(["message.received", "message.withdrawn", "ask.opened", "ask.closed", "turn.completed", "turn.failed", "turn.cancelled"]);
 /** One summary carries at most this many characters of its occurrences' words; what is left goes with the next (design 028 6.2). */
 export const SUMMARY_WORDS_CHARS = 2_000_000;
+/** The occurrences one summary carries at most. */
+export const SUMMARY_OCCURRENCES = 500;
 const SWEEP_PURPOSE = "sweep";
 
 /** Event `data` whose JSON is longer than this many bytes goes to R2. */
@@ -773,19 +775,33 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const sessionId = this.sessionId();
     const org = this.meta.organizationId;
     if (!sessionId || !org) throw new Error("summary: the log does not know its organization");
-    const waiting = this.sql
-      .exec<SummaryPub["occurrences"][number]>(
-        `SELECT epoch, seq, kind, "by", at, cause, turn_id AS turnId, said, text, truncated, message_id AS messageId, person_in AS personIn, ask, error FROM occ_pending ORDER BY epoch, seq`,
+    // What waits is read in two steps, so a long backlog is never loaded whole: the sizes of its first rows, then the
+    // rows that go, SUMMARY_OCCURRENCES and SUMMARY_WORDS_CHARS at most.
+    const sizes = this.sql
+      .exec<{ epoch: number; seq: number; chars: number }>(
+        `SELECT epoch, seq, COALESCE(length(text), 0) + COALESCE(length(ask), 0) + COALESCE(length(error), 0) AS chars FROM occ_pending ORDER BY epoch, seq LIMIT ?`,
+        SUMMARY_OCCURRENCES + 1,
       )
       .toArray();
-    const occurrences = withinWords(waiting, SUMMARY_WORDS_CHARS);
+    const going = withinWords(sizes.slice(0, SUMMARY_OCCURRENCES), SUMMARY_WORDS_CHARS);
+    const last = going.at(-1);
+    const occurrences = last
+      ? this.sql
+          .exec<SummaryPub["occurrences"][number]>(
+            `SELECT epoch, seq, kind, "by", at, cause, turn_id AS turnId, said, text, truncated, message_id AS messageId, person_in AS personIn, ask, error
+             FROM occ_pending WHERE (epoch, seq) <= (?, ?) ORDER BY epoch, seq`,
+            last.epoch,
+            last.seq,
+          )
+          .toArray()
+      : [];
     const pub: SummaryPub = { sessionId, revision: this.meta.revision, summary: this.orgSummary(), occurrences };
     const answer = await this.peers.org(org).acceptSummary(pub);
     if (answer.revision < pub.revision) throw new Error(`summary: Org holds revision ${answer.revision}, sent ${pub.revision}`);
     this.db.transaction(() => {
       for (const o of occurrences) this.sql.exec("DELETE FROM occ_pending WHERE epoch = ? AND seq = ?", o.epoch, o.seq);
       // The rest did not fit: Org takes occurrences only with a revision it has not seen, so they go with the next.
-      if (occurrences.length < waiting.length) this.bump(this.meta, Date.now());
+      if (going.length < sizes.length) this.bump(this.meta, Date.now());
     });
   }
 

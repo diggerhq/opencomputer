@@ -242,13 +242,13 @@ describe("a conversation", () => {
     const { id } = await w.made();
     const { sessionId } = (await w.call("PUT", `/bots/${id}/conversations/k`)).body;
     const logs = (env as unknown as { SESSION_LOG: DurableObjectNamespace<SessionLog> }).SESSION_LOG;
-    const inLog = <T>(fn: (sql: Sql) => T) => runInDurableObject(logs.getByName(sessionId), (_log, state) => fn(sqlOf(state.storage)));
-    await vi.waitFor(async () => expect(await inLog((sql) => sql.exec("SELECT k FROM access"))).toHaveLength(1), 10_000);
-    await inLog((sql) => sql.exec("CREATE TABLE kept AS SELECT * FROM access"));
-    await inLog((sql) => sql.exec("DELETE FROM access"));
     const say = () => w.call("POST", `/bots/${id}/conversations/k/messages`, { text: "x" }, { idem: "k1" });
+    // The copy its log holds says it is another's, as before a change of access reached it.
+    const held = (await bindings.ORGS.getByName(w.org).access(sessionId))!;
+    const log = logs.getByName(sessionId);
+    await log.setAccess({ ...held, owner: "usr_z", audience: "member:usr_z", writers: [], readers: [], revision: held.revision + 1_000 });
     expect(await say()).toMatchObject({ status: 503, body: { error: { code: "unavailable", retryAfterMs: 1_000 } } });
-    await inLog((sql) => sql.exec("INSERT INTO access SELECT * FROM kept"));
+    await log.setAccess({ ...held, revision: held.revision + 1_001 });
     expect((await say()).status).toBe(202);
   });
 
@@ -384,6 +384,17 @@ describe("a need", () => {
     expect(await answer()).toMatchObject({ status: 200, body: { state: "answered" } });
     expect(await answer()).toMatchObject({ status: 409, body: { error: { code: "refused", reason: "not_open", state: "answered" } } });
   });
+
+  it("on the bot itself is not dismissed for an owner who left the organization", async () => {
+    const w = world();
+    const { id } = await w.made({ access: { mode: "org" } });
+    const need = `nd_${id.slice(3)}`;
+    await w.store((sql) => {
+      sql.exec("INSERT INTO need (id, session_id, what, options, state, at_seq, created_at, version, audience) VALUES (?, ?, 'Go on?', ?, 'open', 0, ?, 1, 'org')", need, id, JSON.stringify([{ label: "Go on" }]), Date.now());
+      sql.exec("INSERT INTO departed (member, at) VALUES (?, ?)", ME, Date.now());
+    });
+    expect(error(await w.call("POST", `/bots/${id}/needs/${need}/answer`, { option: 0 }, { as: w.person("usr_b") }))).toEqual([403, "forbidden", "owner_gone"]);
+  });
 });
 
 describe("the Doc", () => {
@@ -442,12 +453,15 @@ describe("tell", () => {
   it("is refused while the bot has as much waiting as it takes, not counting what was refused", async () => {
     const w = world();
     const { id } = await w.made();
-    // Its inbox is full of what waits, not of what was refused.
-    const inbox = (error: string | null) => JSON.stringify(Array.from({ length: 20 }, (_, i) => ({ id: `tn_${i}`, kind: "turn", by: "platform", at: "", text: "", error, message: null })));
-    const holds = (error: string | null) => w.store((sql) => sql.exec("UPDATE session SET summary = json_set(summary, '$.inbox', json(?)) WHERE id = ?", inbox(error), id));
-    await holds("unavailable");
-    expect((await w.call("POST", `/bots/${id}/tell`, { text: "x" })).status).toBe(202);
-    await holds(null);
-    expect(error(await w.call("POST", `/bots/${id}/tell`, { text: "x" })).slice(0, 2)).toEqual([429, "inbox_full"]);
+    const tell = () => w.call("POST", `/bots/${id}/tell`, { text: "x" });
+    const ids: string[] = [];
+    for (let i = 0; i < 20; i++) ids.push((await tell()).body.turnId);
+    const waiting = () => w.store((sql) => (JSON.parse(sql.exec<{ summary: string }>("SELECT summary FROM session WHERE id = ?", id)[0]!.summary).inbox as { error: string | null }[]).filter((e) => e.error === null).length);
+    await vi.waitFor(async () => expect(await waiting()).toBe(20), 10_000);
+    expect(error(await tell()).slice(0, 2)).toEqual([429, "inbox_full"]);
+    const log = (env as unknown as { SESSION_LOG: DurableObjectNamespace<SessionLog> }).SESSION_LOG.getByName(id);
+    await log.delivered(ids[0]!, { ok: false, code: "unavailable", message: "The agent could not be started." });
+    await vi.waitFor(async () => expect(await waiting()).toBe(19), 10_000);
+    expect((await tell()).status).toBe(202);
   });
 });

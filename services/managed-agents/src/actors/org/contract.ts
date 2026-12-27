@@ -18,6 +18,10 @@ export { AGENT_FIELDS, completeRefused, notCreator, urlRefused } from "./attachm
 export { ATTACHMENT_BYTES_MAX } from "./limits.js";
 export { attachmentKey, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
 
+/** Who a caller is and the keys conversations go by, which the bots routes check before they ask Org. */
+export { isClientKey, personKey } from "./conversations.js";
+export { isMember } from "./who-may.js";
+
 /** The mutation table: the API's `/work` routes match it (org/mutations/table.ts, which the SDK copies). */
 export { EDGE_MUTATIONS, matchMutation, type MutationArgs, type MutationName, type MutationValues } from "./mutations/table.js";
 

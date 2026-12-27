@@ -6,7 +6,7 @@ import type { Summary } from "../session-log/contract.js";
 import { SCHEDULE_FAILURES_MAX } from "./limits.js";
 import { Changes } from "./mutations/changes.js";
 import { markDone, reopenChain } from "./mutations/done.js";
-import { chainOf, descendantsOf, readSession, type SessionRec } from "./records.js";
+import { IS_CONVERSATION, chainOf, descendantsOf, isConversation, readSession, type SessionRec } from "./records.js";
 import { IS_PLATFORM_NEED } from "./needs.js";
 import { clearNeed, raiseNeed } from "./schedule-need.js";
 import { readRun, readSchedule, type RunRec, type ScheduleRec } from "./schedule-rows.js";
@@ -81,11 +81,11 @@ export function runNotTaken(tx: Tx, runId: string, error: RunError): void {
 
 // ------------------------------------------------------------------ the turn ended
 
-/** What the run raised (5.3): in doubt, it did. */
+/** What the run raised (5.3): in doubt, it did. Not a conversation people have with the thread, which is a bot's (design 028 3.4). */
 function raisedBy(tx: Tx, run: RunRec, s: Pick<ScheduleRec, "action">, said: boolean): boolean {
   const at = run.run_session!;
   if (s.action === "session") {
-    return asks(readSession(tx.sql, at)) || descendantsOf(tx.sql, at).length > 0 || ["need", "note", "result"].some((table) => any(tx, `SELECT 1 FROM ${table} WHERE session_id = ?`, at));
+    return asks(readSession(tx.sql, at)) || descendantsOf(tx.sql, at).some((d) => !isConversation(tx.sql, d)) || ["need", "note", "result"].some((table) => any(tx, `SELECT 1 FROM ${table} WHERE session_id = ?`, at));
   }
   // By time, as what the platform records of a pull request names no turn. The change an event run was started by has the run's own time.
   const since = run.created_at;
@@ -96,7 +96,7 @@ function raisedBy(tx: Tx, run: RunRec, s: Pick<ScheduleRec, "action">, said: boo
     any(tx, "SELECT 1 FROM note WHERE session_id = ? AND created_at >= ?", at, since) ||
     any(tx, "SELECT 1 FROM result WHERE session_id = ? AND created_at >= ?", at, since) ||
     any(tx, "SELECT 1 FROM occurrence WHERE session_id = ? AND kind = 'result.changed' AND at > ?", at, since) ||
-    any(tx, "SELECT 1 FROM session WHERE parent_session = ? AND created_at >= ? AND run_of IS NULL", at, since)
+    any(tx, `SELECT 1 FROM session s WHERE s.parent_session = ? AND s.created_at >= ? AND s.run_of IS NULL AND NOT ${IS_CONVERSATION("s")}`, at, since)
   );
 }
 

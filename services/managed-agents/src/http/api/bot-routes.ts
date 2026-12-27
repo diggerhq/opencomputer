@@ -2,9 +2,7 @@
 // message goes from here to its conversation's log before it is answered, so a refusal is heard.
 
 import { logOf, type ActorEnv } from "../../actors/addresses.js";
-import type { BotWrite, CreateSession, OrgRpc } from "../../actors/org/contract.js";
-import { isClientKey, personKey } from "../../actors/org/conversations.js";
-import { isMember } from "../../actors/org/who-may.js";
+import { isClientKey, isMember, personKey, type BotWrite, type CreateSession, type OrgRpc } from "../../actors/org/contract.js";
 import { checkSettings } from "../../api-objects/capabilities.js";
 import type { Principal } from "../../auth/principal.js";
 import { hostErrorOf, refusalOf, type Reply } from "./reply.js";
