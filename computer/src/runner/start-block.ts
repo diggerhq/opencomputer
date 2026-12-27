@@ -52,6 +52,10 @@ const START = z.discriminatedUnion('bot', [
 ]);
 type Start = z.infer<typeof START>;
 
+class OtherShape extends Error {}
+/** A refusal: a server from before the route, or one that does not know the thread. */
+const refused = (e: unknown): boolean => e instanceof CloudError && e.status < 500 && e.status !== 429;
+
 const THREAD_MS = 1000;
 const BOT_MS = 10_000;
 /** One try within them. */
@@ -61,7 +65,7 @@ const AGAIN_MS = 300;
 const UNLOADED = 'Your Doc and what is open beneath you could not be loaded just now. Read the Doc with doc_read, and list_work, before you rely on what you remember.';
 const UNKNOWN = `If this thread is a bot, ${UNLOADED[0]!.toLowerCase()}${UNLOADED.slice(1)}`;
 const CHANGED = 'Your Doc was changed since you last read it, and not in this conversation. Read it with doc_read before you answer from it or edit it.';
-const CLEARED = 'This conversation was cleared. What was said in it before the messages below may be in the Doc: read it with doc_read before you rely on it.';
+const ANEW = 'You start this conversation anew: of what was said in it before, you have the messages below and nothing else. If this thread has a Doc, more may be in it (doc_read).';
 const NOW_BOT = 'This thread was made a bot. What follows replaces what you were told about this session when it started.';
 const NOT_BOT = 'This thread is not a bot any more. What follows replaces what you were told about it.';
 
@@ -156,7 +160,7 @@ export class StartBlock {
     const before = this.anew ? earlier() : '';
     (this.told = 'thread'), (this.anew = false);
     const note = `${noteText(!!this.work.session().slackThread)}${this.page.note()}`;
-    const more = [this.missed ? UNKNOWN : '', ...(before ? [CLEARED, before] : [])].filter(Boolean);
+    const more = [this.missed ? UNKNOWN : '', ...(before ? [ANEW, before] : [])].filter(Boolean);
     return more.length ? `${note}\n\n${inBlock(...more)}` : note;
   }
 
@@ -172,7 +176,7 @@ export class StartBlock {
   private async fetch(ms: number): Promise<Start> {
     const answer = await within(ms, this.work.api.call('GET', `/work/threads/${this.work.session().id}/start`));
     const start = START.safeParse(answer?.start);
-    if (!start.success) throw new Error('an answer of another shape');
+    if (!start.success) throw new OtherShape('an answer of another shape');
     return start.data;
   }
 
@@ -191,14 +195,12 @@ export class StartBlock {
         return;
       } catch (e) {
         why = e;
-        // An answer that will not change: a server from before the route.
-        if (e instanceof CloudError && e.status < 500 && e.status !== 429) break;
+        if (refused(e) || e instanceof OtherShape) break; // asked again, it would say the same
         await new Promise((r) => setTimeout(r, Math.max(0, Math.min(this.ms.again, left()))));
       }
     } while (patient && left() > 0);
     this.failing = true;
-    const refused = why instanceof CloudError && why.status < 500 && why.status !== 429;
-    this.missed = this.bot ?? !refused;
+    this.missed = this.bot ?? !refused(why);
     log.warn(`start block not read in ${Date.now() - from} ms`, (why as Error)?.message ?? why);
   }
 }
