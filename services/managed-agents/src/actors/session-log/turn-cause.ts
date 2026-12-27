@@ -16,6 +16,9 @@ export function personIn(state: Pick<FoldState, "answeredTurn">, turn: Pick<Turn
   return state.answeredTurn === turn.id || wrote(turn.author) || turn.steering.some((s) => wrote(s.author)) || ACTOR_CAUSES.has(turn.cause ?? "");
 }
 
+/** Why a bot's own thread runs a hand-up (design 028 4.2). Only the platform can say it (`causeOf`). */
+export const HANDUP_CAUSE = "platform:handup";
+
 /** Why turn `id` ran: the cause its inbox entry was accepted with; null when no entry asked for it. */
 export function causeOfTurn(sql: SqlStorage, id: string): string | null {
   return sql.exec<{ cause: string | null }>("SELECT cause FROM inbox WHERE id = ?", id).toArray()[0]?.cause ?? null;

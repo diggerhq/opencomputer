@@ -142,6 +142,20 @@ describe("accept", () => {
     expect(log.fakes.accessReads).toBe(reads + 1);
   });
 
+  it("answers a hand-up sent again under its id with other words as the one it holds, and no other entry so", async () => {
+    const log = await openLog();
+    const handUp = (input: string, cause = "platform:handup") => ({ id: "hu_a", kind: "turn" as const, cause, body: { input } });
+    await log.stub.accept(platform, handUp("first words"));
+    await log.stub.delivered("hu_a", { ok: false, code: "queue_full", message: "full" });
+    // The feed's text changed before the next try (a message withdrawn): the same hand-up, still refused, not a conflict.
+    expect(await log.stub.accept(platform, handUp("other words"))).toMatchObject({ ok: true, id: "hu_a", duplicate: true, outcome: { state: "refused", error: { code: "queue_full" } } });
+    const held = await log.inside((_, state) => state.storage.sql.exec<{ body: string }>("SELECT body FROM inbox WHERE id = 'hu_a'").one().body);
+    expect(held).toContain("first words");
+    // Another cause under the same id is another entry's words.
+    expect(await log.stub.accept(platform, handUp("other words", "platform:system"))).toEqual({ ok: false, code: "idempotency_conflict" });
+    expect(await log.stub.accept(member(), { id: "hu_a", kind: "turn", body: { input: "other words" } })).toEqual({ ok: false, code: "idempotency_conflict" });
+  });
+
   it("is idempotent on the id: duplicate with the entry's outcome, conflict on another body", async () => {
     const log = await openLog();
     expect(await log.stub.accept(member(), turn("tn_a"))).toEqual({ ok: true, id: "tn_a", duplicate: false, outcome: { state: "waiting" } });

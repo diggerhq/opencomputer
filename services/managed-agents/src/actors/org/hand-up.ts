@@ -30,10 +30,10 @@ import { feedRows, type BotEventRec, type BotNeed } from "./bot-feed.js";
 import { iso } from "./iso.js";
 import { parse } from "./parse-json.js";
 import { readSession, type SessionRec } from "./records.js";
+import { HANDUP_CAUSE } from "../session-log/turn-cause.js";
 import type { Tx } from "./tx.js";
 
-/** Why the self's turn runs (design 026 5.7). */
-export const HANDUP_CAUSE = "platform:handup";
+export { HANDUP_CAUSE };
 /** How long a conversation is quiet before what was said in it is handed up. */
 export const HANDUP_QUIET_MS = 3 * 60 * 1_000;
 /** The text one hand-up carries, in characters as sent: more goes in the next, and one event larger than this is cut to it. */
@@ -51,6 +51,13 @@ const slot = (bot: string): string => `handup:${bot}`;
 
 /** The id of a range's entry: a turn's, so the runner runs the entry under it and one delivered twice runs once. */
 export const handUpId = (bot: string, told: number, telling: number): string => crockfordId("tn", 12, createHash("sha256").update(JSON.stringify(["handup", bot, told, telling])).digest());
+
+/**
+ * The id of the dismiss that puts a range's refused entry away: it follows from the entry and from how often the
+ * entry was refused before, so two calls that read the same refusal send one dismiss, and the next refusal's is new.
+ * (A dismiss that names no refused entry is not done at the log: it waits there and goes to the host.)
+ */
+export const dismissId = (id: string, refusals: number): string => crockfordId("ds", 12, createHash("sha256").update(JSON.stringify(["handup-dismiss", id, refusals])).digest());
 
 /** A bot a hand-up can be sent to: a self that is not Done. */
 function tellable(sql: Sql, id: string): SessionRec | null {
@@ -139,7 +146,11 @@ export interface HandUp {
   telling: number;
   id: string;
   text: string | null;
+  /** How often the runner's full queue refused this range's entry before, as the call owed for it says. */
+  refusals: number;
 }
+
+type Owed = { now?: boolean; retry?: boolean; refusals?: number } | undefined;
 
 /** Step 2. `now`: the quiet is not waited for. Null: nothing to send, and what waits is owed for its time. */
 export function beginHandUp(tx: Tx, botId: string, now: boolean): HandUp | null {
@@ -152,15 +163,17 @@ export function beginHandUp(tx: Tx, botId: string, now: boolean): HandUp | null 
       const due = handUpDue(tx.sql, bot.id, from);
       if (due === null) return null;
       if (due > tx.now) {
-        // Not quiet yet: again when the earliest waiting conversation will be. Replaces the call being sent.
-        owed.add(tx.sql, { group: slot(bot.id), key: slot(bot.id), call: HANDUP_CALL, body: { sessionId: bot.id }, at: due });
+        // Not quiet yet: again when the earliest waiting conversation will be. Replaces the call being sent, but
+        // not one owed at once (the rest of a range the budget cut): a try ahead of another turn finds that one here.
+        if ((owed.body(tx.sql, slot(bot.id)) as Owed)?.now !== true)
+          owed.add(tx.sql, { group: slot(bot.id), key: slot(bot.id), call: HANDUP_CALL, body: { sessionId: bot.id }, at: due });
         return null;
       }
     }
     telling = fix(tx, bot);
     if (telling === null) return null;
   }
-  return { told: from, telling, id: handUpId(bot.id, from, telling), text: render(tx.sql, bot.id, from, telling).text };
+  return { told: from, telling, id: handUpId(bot.id, from, telling), text: render(tx.sql, bot.id, from, telling).text, refusals: (owed.body(tx.sql, slot(bot.id)) as Owed)?.refusals ?? 0 };
 }
 
 /**
@@ -178,9 +191,9 @@ export function settleHandUp(tx: Tx, botId: string, range: Pick<HandUp, "told" |
   if (due !== null) owed.add(tx.sql, { group: slot(botId), key: slot(botId), call: HANDUP_CALL, body: { sessionId: botId, ...(cut ? { now: true } : {}) }, at: Math.max(due, tx.now) });
 }
 
-/** The runner's queue was full: the same range again after HANDUP_RETRY_MS. `retry` keeps the self's summaries from bringing it sooner. */
-export function retryHandUp(tx: Tx, botId: string): void {
-  owed.add(tx.sql, { group: slot(botId), key: slot(botId), call: HANDUP_CALL, body: { sessionId: botId, retry: true }, at: tx.now + HANDUP_RETRY_MS });
+/** The runner's queue was full: the same range again after HANDUP_RETRY_MS. `retry` keeps the self's summaries from bringing it sooner; `refusals` makes the next refusal's dismiss a new one. */
+export function retryHandUp(tx: Tx, botId: string, range: Pick<HandUp, "refusals">): void {
+  owed.add(tx.sql, { group: slot(botId), key: slot(botId), call: HANDUP_CALL, body: { sessionId: botId, retry: true, refusals: range.refusals + 1 }, at: tx.now + HANDUP_RETRY_MS });
 }
 
 /**
@@ -191,7 +204,7 @@ export function selfHeard(tx: Tx, s: SessionRec, inbox: readonly { id: string; e
   if (s.bot !== 1 || s.parent_session !== null || s.telling === null) return;
   const id = handUpId(s.id, s.told ?? 0, s.telling);
   if (inbox.some((entry) => entry.id === id && entry.error === null)) return;
-  if ((owed.body(tx.sql, slot(s.id)) as { retry?: boolean } | undefined)?.retry === true) return;
+  if ((owed.body(tx.sql, slot(s.id)) as Owed)?.retry === true) return;
   owed.add(tx.sql, { group: slot(s.id), key: slot(s.id), call: HANDUP_CALL, body: { sessionId: s.id }, at: tx.now });
 }
 

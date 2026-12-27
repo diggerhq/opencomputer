@@ -51,7 +51,7 @@ import { summarize } from "./summary.js";
 import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
 import { MIGRATIONS, SCHEMA } from "./schema.js";
 import { bool, obj } from "./event-data.js";
-import { causeOf, causeOfTurn, sayRun, sayRuns } from "./turn-cause.js";
+import { HANDUP_CAUSE, causeOf, causeOfTurn, sayRun, sayRuns } from "./turn-cause.js";
 import { occurrenceWords, withinWords, wordsRow, type OccurrenceWords } from "./occurrence-words.js";
 import { publicTurn } from "./turns.js";
 import {
@@ -132,7 +132,7 @@ export const INBOX_TEXT_CHARS = 280;
 export const SLOT_REFRESH_MS = 30_000;
 /** The events that count as occurrences when appended (spec 35.2). */
 const OCCURRENCES = new Set(["message.received", "message.withdrawn", "ask.opened", "ask.closed", "turn.completed", "turn.failed", "turn.cancelled"]);
-/** One summary carries at most this many characters of its occurrences' words; what is left goes with the next (design 028 6.2). */
+/** One summary carries at most this many bytes of its occurrences' words; what is left goes with the next (design 028 6.2). */
 export const SUMMARY_WORDS_CHARS = 2_000_000;
 /** The occurrences one summary carries at most. */
 export const SUMMARY_OCCURRENCES = 500;
@@ -182,6 +182,7 @@ type InboxRow = {
   result: string | null;
   error: string | null;
   done_at: number | null;
+  cause: string | null;
   surface_id: string | null;
 };
 
@@ -617,7 +618,12 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const taken = this.db.transaction((): { ok: true; duplicate: boolean } | Extract<AcceptResult, { ok: false }> => {
       const existing = this.sql.exec<InboxRow>("SELECT * FROM inbox WHERE id = ?", entry.id).toArray()[0];
       if (existing) {
-        if (existing.hash !== hash) return { ok: false, code: "idempotency_conflict" };
+        // A hand-up (design 028 4.2) is one entry for its range, whatever its text has since become (a source row
+        // deleted, the wording changed by a deploy): the entry held answers for it, with the text it was taken with.
+        // Else a try after the runner refused the first would be a conflict, and Org would count words as sent that
+        // the runner never took.
+        const sameHandUp = entry.kind === "turn" && existing.kind === "turn" && existing.cause === HANDUP_CAUSE && causeOf(p, entry.cause) === HANDUP_CAUSE;
+        if (existing.hash !== hash && !sameHandUp) return { ok: false, code: "idempotency_conflict" };
         // Still waiting: the drain is asked again, as its last run may have been before the machine had the session.
         if (existing.state === "waiting") owed.add(this.db, { group: "drain", key: "drain", call: "drain" });
         return { ok: true, duplicate: true };
@@ -772,10 +778,11 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const org = this.meta.organizationId;
     if (!sessionId || !org) throw new Error("summary: the log does not know its organization");
     // What waits is read in two steps, so a long backlog is never loaded whole: the sizes of its first rows, then the
-    // rows that go, SUMMARY_OCCURRENCES and SUMMARY_WORDS_CHARS at most.
+    // rows that go, SUMMARY_OCCURRENCES and SUMMARY_WORDS_CHARS at most. Sizes are of the bytes: SQLite's length of a
+    // text stops at a NUL, so a row that opens with one would count as nothing.
     const sizes = this.sql
       .exec<{ epoch: number; seq: number; chars: number }>(
-        `SELECT epoch, seq, COALESCE(length(text), 0) + COALESCE(length(ask), 0) + COALESCE(length(error), 0) AS chars FROM occ_pending ORDER BY epoch, seq LIMIT ?`,
+        `SELECT epoch, seq, COALESCE(length(CAST(text AS BLOB)), 0) + COALESCE(length(CAST(ask AS BLOB)), 0) + COALESCE(length(CAST(error AS BLOB)), 0) AS chars FROM occ_pending ORDER BY epoch, seq LIMIT ?`,
         SUMMARY_OCCURRENCES + 1,
       )
       .toArray();
