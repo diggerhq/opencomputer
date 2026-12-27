@@ -136,15 +136,17 @@ The compose stack runs as the dedicated `oc-gateway` user (or the one `GATEWAY_U
 | | |
 |---|---|
 | Compose | `podman-compose` 1.6.0 (`PODMAN_COMPOSE_VERSION`, refused below 1.1.0) in a venv at `/opt/podman-compose`, linked at `/usr/local/bin/podman-compose`, ahead of Ubuntu's 1.0.6 on PATH (1.0.6 ignores `profiles:`, so the tunnel services would not start). `podman compose` runs it. Docker Compose v2 reads the same file, but this script installs no Docker. |
-| Reboot and crashes | #1253's `selfhost/systemd/opencomputer-gateway.service`, a user unit of `oc-gateway` (lingering) that runs `podman-compose up --abort-on-container-exit` with `Restart=always`. `restart: always` alone is not enough: rootless Podman leaves a `podman kill`ed container `Exited (137)`. `podman-restart.service` stays enabled for the `restart: always` services. Lingering also gives Podman the user session it needs for healthchecks. |
+| Reboot and crashes | `selfhost/systemd/opencomputer-gateway.service`, a user unit of `oc-gateway` (lingering) that `host-install.sh` installs on every run (the operator's changes go in a drop-in). It runs `podman-compose up --abort-on-container-exit` with `Restart=always`. `restart: always` alone is not enough: rootless Podman leaves a `podman kill`ed container `Exited (137)`. `podman-restart.service` stays enabled for the `restart: always` services. Lingering also gives Podman the user session it needs for healthchecks. |
 | Where compose runs | as `oc-gateway`, from `/var/lib/oc-gateway/selfhost`. `host-install.sh` copies `selfhost/` there from its checkout's HEAD, owned by `oc-gateway`, on every install. It pins the gateway image in that `compose.yaml` (`ghcr.io/diggerhq/computer-gateway:src-<hash>`, `selfhost/gateway/source-tag.sh`) and pulls it as `oc-gateway`. With `--build-gateway`, it builds the image as `oc-gateway` instead, from a copy of the build context in `/var/lib/oc-gateway/gateway-src` that it removes after the build. compose never builds. `.env` there is `oc-gateway`'s, mode 0600, and an install keeps it. |
 
 ## 8. Order of start
 
-1. `host-install.sh` installs everything. Without a token the host is installed but stopped.
-2. The gateway starts as `oc-gateway`, from `/var/lib/oc-gateway/selfhost` (`podman compose up -d`, or the user unit). On first start it generates its keys and writes `/data/host-token`.
+1. `host-install.sh` installs everything. Without a `SETUP_TOKEN` in `.env` the gateway is installed but stopped, and without a token so is the host.
+2. The gateway starts as `oc-gateway`, from `/var/lib/oc-gateway/selfhost` (`systemctl --user enable --now opencomputer-gateway`). On first start it generates its keys and writes `/data/host-token`.
 3. `sudo selfhost/host-install.sh --link-gateway` writes the host's URL, id and token (§2) and starts the host. Until the gateway answers, the host retries on its own (`Restart=always`, and the link reconnects).
 4. Check: `journalctl -u slack-presence-host | grep 'connected to'`, or `/setup`'s Host step.
+
+**Upgrade**: `host-install.sh` from the newer checkout, nothing else. It pulls both images and builds the release, then restarts the gateway on the new image and waits until it answers, and only then switches the host's release and restarts the host. A gateway serves older hosts; a host newer than its gateway is refused and redials forever. A gateway that does not come up within 3 minutes stops the install: the host keeps its release and keeps running.
 
 ## 9. Verified
 

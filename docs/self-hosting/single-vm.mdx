@@ -68,14 +68,13 @@ Set these in `.env`:
 
 ## 3. Start the gateway
 
-Install the systemd user unit. It runs `podman-compose up` in the foreground and restarts it whenever it exits. Still as `oc-gateway`:
+The installer added a systemd user unit that runs `podman-compose up` in the foreground and restarts it whenever it exits. Still as `oc-gateway`:
 
 ```sh
-install -D -m 0644 ~/selfhost/systemd/opencomputer-gateway.service \
-  ~/.config/systemd/user/opencomputer-gateway.service
-systemctl --user daemon-reload
 systemctl --user enable --now opencomputer-gateway.service
 ```
+
+Every install replaces the unit file, so make your own changes with `systemctl --user edit opencomputer-gateway`.
 
 The installer already pulled the gateway image, so the gateway starts in seconds. Then `curl -s 127.0.0.1:8080/healthz` returns `{"ok":true,"mode":"miniflare"}`.
 
@@ -201,14 +200,19 @@ Session workspaces live on the host under `/data`, outside the volume. Back them
 
 Back up the volume first. The gateway applies new database migrations when it starts.
 
-```sh
-# as the sudo user: updates the host and the gateway's files in /var/lib/oc-gateway/selfhost (.env is kept),
-# and pulls the gateway image of the new checkout (--build-gateway: builds it instead)
-cd ~/oc-host && git pull && sudo selfhost/host-install.sh
+Then, as the sudo user:
 
-# as oc-gateway
-systemctl --user restart opencomputer-gateway
+```sh
+cd ~/oc-host && git pull && sudo selfhost/host-install.sh
 ```
+
+This upgrades the gateway, then the host:
+
+1. It updates the gateway's files in `/var/lib/oc-gateway/selfhost` (`.env` is kept) and pulls the new gateway image. With `--build-gateway`, it builds the image instead.
+2. It restarts the gateway and waits until it answers.
+3. It restarts the host on the new release.
+
+If the gateway doesn't answer within three minutes, the installer stops with an error and the host keeps running its old release. Fix the gateway, then run the installer again.
 
 ## Troubleshooting
 
