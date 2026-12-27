@@ -126,8 +126,8 @@ export interface Host {
   // Whether the system goes back itself when a finger is drawn from the screen's edge, and draws that move.
   backSwipe?: boolean
   // The address of a thread or track to paste elsewhere: the web tab's URL,
-  // which opens only for someone who could open it anyway. None in the Mac
-  // app, whose addresses are its own.
+  // which opens only for someone who could open it anyway. The Mac and phone
+  // apps give the web app's address, since their own open nowhere else.
   link?(loc: Location): string
   // Opens Inspect (work 026, 4.4), on a thread when one is given, at the call
   // or the event named: the web tab's own page. None in the Mac app.
