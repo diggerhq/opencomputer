@@ -502,7 +502,7 @@ describe("Org: session access (spec 36.2)", () => {
       sql.exec("UPDATE session SET bot = 1 WHERE id = ?", SID);
       sql.exec("UPDATE session SET blocked = 1 WHERE id = 'cs_0000000000001300'");
       const start = started(await org.start(agent, SID));
-      expect([start.open, start.threads.length, start.threads[1]]).toMatchObject([300, 201, { id: "cs_0000000000001300", state: "needs_you" }]);
+      expect([start.open, start.threads.length, start.threads[1]]).toMatchObject([300, 101, { id: "cs_0000000000001300", state: "needs_you" }]);
     });
   });
 
