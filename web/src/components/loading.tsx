@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
 
@@ -27,6 +28,21 @@ export function Loading({
     >
       <Spinner size={children ? 16 : 20} />
       {children ?? <span className="sr-only">Loading</span>}
+    </div>
+  )
+}
+
+/** Where a page is on its way, before its shape is known: a title and two lines. */
+export function LoadingPage({ className }: { className?: string }) {
+  return (
+    <div
+      role="status"
+      aria-label="Loading"
+      className={cn('flex flex-col gap-3', className)}
+    >
+      <Skeleton className="h-6 w-48" />
+      <Skeleton className="h-4 w-full max-w-xl" />
+      <Skeleton className="h-4 max-w-lg" />
     </div>
   )
 }

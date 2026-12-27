@@ -108,6 +108,22 @@ describe('Session with the fork compaction', () => {
     expect(fork()).toBeDefined(); // nothing held over this time
   });
 
+  it('a command running in the background keeps its harness: no fork until it is done', async () => {
+    const { s, live, fork, settle } = await setup();
+    const running = (...tasks: object[]) => ({ type: 'system', subtype: 'background_tasks_changed', tasks });
+    await s.send('start the server', 'U');
+    live().feed(start(5_000));
+    live().feed(running({ task_id: 'b1', task_type: 'local_bash' }));
+    live().feed(result);
+    await settle();
+    expect(fork()).toBeUndefined();
+    live().feed(running()); // it ended: the harness starts a turn about it
+    live().feed(start(5_200));
+    live().feed({ ...result, num_turns: 1, origin: { kind: 'task-notification' } });
+    await settle();
+    expect(fork()).toBeDefined();
+  });
+
   it('a swap replaces the harness, persists the fork id and resets the context count', async () => {
     const { s, live, fork, settle } = await setup();
     await s.send('do it', 'U');

@@ -25,6 +25,19 @@ describe('Translator', () => {
     expect(tr({ type: 'result', subtype: 'error_max_turns' })[0]).toMatchObject({ reason: 'error', detail: 'error_max_turns' });
   });
 
+  it('the result of a command left unfinished ends no turn; a turn about one that finished does', () => {
+    const about = (num_turns: number) => ({ type: 'result', subtype: 'success', result: '', num_turns, origin: { kind: 'task-notification' } });
+    expect(tr(about(0))).toEqual([]);
+    expect(tr(about(1))).toMatchObject([{ t: 'turn_ended', reason: 'done' }]);
+    // A command of the harness's own (`/compact`) asks no model either, and answers the person's message.
+    expect(tr({ ...about(0), origin: undefined })).toMatchObject([{ t: 'turn_ended', reason: 'done' }]);
+    // Mid-turn it cannot be told from the turn's own: a turn left open would be worse than one that ends early.
+    const t = new Translator();
+    t.translate({ type: 'assistant', message: { content: [] } } as unknown as SDKMessage);
+    expect(t.translate(about(0) as unknown as SDKMessage)).toMatchObject([{ t: 'turn_ended' }]);
+    expect(t.translate(about(0) as unknown as SDKMessage)).toEqual([]);
+  });
+
   it('a turn that ended on an API error fails: `is_error`, or the main thread ending on an `error`, with the error as detail', () => {
     const t = new Translator();
     const end = (m: Record<string, unknown> = {}) => t.translate({ type: 'result', subtype: 'success', ...m } as unknown as SDKMessage)[0];
