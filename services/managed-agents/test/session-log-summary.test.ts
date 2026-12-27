@@ -124,11 +124,18 @@ describe("the summary slot", () => {
     expect(log.fakes.summaries.length).toBe(1);
     expect(log.fakes.summaries[0]).toMatchObject({ revision: 2, summary: { lastSeq: 5, status: "running", activeTurnId: null } });
     expect(log.fakes.summaries[0]!.occurrences).toEqual([
-      { epoch: 1, seq: 3, kind: "message.received", by: `user:${OWNER_ID}`, at: expect.any(Number), cause: null, turnId: expect.any(String) },
-      { epoch: 1, seq: 5, kind: "turn.completed", by: null, at: expect.any(Number), cause: null, turnId: expect.any(String) },
+      { epoch: 1, seq: 3, kind: "message.received", by: `user:${OWNER_ID}`, at: expect.any(Number), cause: null, turnId: expect.any(String), said: null },
+      { epoch: 1, seq: 5, kind: "turn.completed", by: null, at: expect.any(Number), cause: null, turnId: expect.any(String), said: 1 },
     ]);
     expect(await owes(log)).toBe(0);
     expect(await pending(log)).toEqual([]);
+  });
+
+  it("says of a turn that ended silent that it said nothing", async () => {
+    const log = await openLog();
+    await log.stub.append(log.identity, 1, [...running(log), log.ev(5, "turn.completed", T1, { text: "Nothing new.", silent: true })]);
+    await log.flush();
+    expect(log.fakes.summaries.at(-1)!.occurrences.at(-1)).toMatchObject({ kind: "turn.completed", said: 0 });
   });
 
   it("keeps the occurrences and the call until Org answers that revision", async () => {

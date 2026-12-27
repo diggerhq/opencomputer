@@ -115,15 +115,6 @@ export function answeredWords(needs: Iterable<NeedRow>): Map<string, string> {
   return out
 }
 
-// What an agent answers when it has nothing to say (computer/src/runner/system-prompt.ts). Never shown.
-const SILENT = '<no-reply/>'
-
-/** `text` without a marker that begins or ends it. */
-export function unmarked(text: string): string {
-  const s = text.trimStart().startsWith(SILENT) ? text.trimStart().slice(SILENT.length).trimStart() : text
-  return s.trimEnd().endsWith(SILENT) ? s.trimEnd().slice(0, -SILENT.length).trimEnd() : s
-}
-
 // `page_edit` and `page_read`, however the harness prefixes them.
 const PAGE_TOOL = /(?:^|_|\.|\/)page_(?:edit|read)$/
 
@@ -244,7 +235,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       }
       case 'message.completed': {
         if (d.parentCallId) break
-        const text = unmarked(str(d.text) ?? '')
+        const text = str(d.text)
         if (!text) break
         const item: Agent = { kind: 'agent', key: str(d.blockId) ?? e.id, text, at: e.createdAt }
         const turn = turnOf(e)
@@ -396,9 +387,9 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
     }
   }
   // The text streaming: the message it will be, under the key it will have.
-  if (open?.text && !SILENT.startsWith(open.text.trim()) && !ended.has(open.turnId) && !items.some((i) => i.key === open.blockId)) {
+  if (open?.text && !ended.has(open.turnId) && !items.some((i) => i.key === open.blockId)) {
     const last = events[events.length - 1]
-    items.push({ kind: 'agent', key: open.blockId, text: unmarked(open.text), at: last?.createdAt ?? new Date(0).toISOString(), streaming: true })
+    items.push({ kind: 'agent', key: open.blockId, text: open.text, at: last?.createdAt ?? new Date(0).toISOString(), streaming: true })
   }
   const launches = new Set([...subs.values()].map((s) => `step-${s.sub.callId}`))
   const out = placed(items, [...turns.values()], launches, events[events.length - 1]?.createdAt ?? '')

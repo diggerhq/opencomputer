@@ -8,7 +8,7 @@ import { useLast, usePull, useS, useScheduled, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { atOnce } from '../phone/nav'
 import { broken, moment, nextInWords, whenInWords } from '../store/schedule-words'
-import { threadView } from '../store/views'
+import { nameOf, threadView } from '../store/views'
 import { readAutomations, type Automation } from './automations'
 import { ASK, LIST } from './home-row'
 import { I } from './icons'
@@ -104,7 +104,7 @@ function Mine({ s }: { s: ScheduleRow }) {
   const surface = useSurface()
   const phone = useIsPhone()
   const press = usePress()
-  const title = useS((st) => st.rows.session.get(s.sessionId)?.title || 'New thread')
+  const title = useS((st) => nameOf(st.rows.session.get(s.sessionId)))
   // What it last reported is new to the person until they open the thread it is in.
   const unread = useS((st) => {
     const sid = s.lastRun?.status === 'reported' ? s.lastRun.started?.sessionId : null

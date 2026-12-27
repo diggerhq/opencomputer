@@ -231,10 +231,11 @@ export function createSurface(o: SurfaceOptions) {
     if (!s.ready) return
     // Opening a thread reads it (R7): the bold and the ring clear.
     const sid = s.loc.thread
-    if (sid && visible() && !s.loc.result) {
-      const row = s.rows.session.get(sid)
-      const read = readRow((id) => s.rows.read.get(id), me, sid)?.readSeq ?? 0
-      if (row && row.lastSeq > Math.max(read, unmarked.get(sid) ?? 0) && onServer(sid)) mutate('read.set', { sid, seq: row.lastSeq })
+    const reading = visible() && !s.loc.result ? sid : null
+    if (reading) {
+      const row = s.rows.session.get(reading)
+      const read = readRow((id) => s.rows.read.get(id), me, reading)?.readSeq ?? 0
+      if (row && row.lastSeq > Math.max(read, unmarked.get(reading) ?? 0) && onServer(reading)) mutate('read.set', { sid: reading, seq: row.lastSeq })
     }
     if (sid && s.rows.session.has(sid)) shown.add(sid)
     // The thread that was open is gone (deleted, here or elsewhere): home. One a link named and the
@@ -270,8 +271,9 @@ export function createSurface(o: SurfaceOptions) {
     blockedBefore = new Set(now.keys())
     // What a run reported, and what a bot said unasked, is announced the same way, and is not counted:
     // nothing waits (design 027 4.4, 028 4.4).
+    // Not what is said in the thread the person has open: they are reading it.
     const told = new Map([...botsSpoke(s.rows, me), ...runNotes(s.rows, me)])
-    if (toldBefore && s.synced) for (const [id, n] of told) if (!toldBefore.has(id)) host.notify(n)
+    if (toldBefore && s.synced) for (const [id, n] of told) if (!toldBefore.has(id) && n.threadId !== reading) host.notify(n)
     toldBefore = new Set(told.keys())
   }
 
@@ -309,6 +311,13 @@ export function createSurface(o: SurfaceOptions) {
       : get().arrive
         ? { arrive: null }
         : {}
+  // What home's box starts is chosen for one visit: away from home it is a thread again.
+  const isHome = (loc: Location) => !loc.thread && !loc.scheduled && !loc.track
+  // Home, its box focused. `bot`: what it starts is a bot.
+  function openStart(bot = false) {
+    set({ startBot: bot, ...(bot && { scope: null }) })
+    go({ ...NOWHERE, start: true })
+  }
   function go(loc: Location, opt?: { replace?: boolean; started?: boolean; to?: Landing }) {
     const s = get()
     // Picked in the list over it, the place is there already.
@@ -321,6 +330,7 @@ export function createSurface(o: SurfaceOptions) {
     if (s.device && s.device.page !== loc.thread) change.device = null
     if (s.doc && s.doc !== loc.thread) change.doc = null
     if (s.schedule && s.schedule.page !== loc.thread) change.schedule = null
+    if (!isHome(loc)) change.startBot = false
     opens.at(loc.thread, { started: opt?.started })
     set(change)
     host.location.set(loc, opt)
@@ -332,12 +342,12 @@ export function createSurface(o: SurfaceOptions) {
       // Only a pane over the place: the person has not gone anywhere.
       if (loc.pane !== get().loc.pane && samePlace(loc, get().loc)) return set({ loc })
       opens.at(loc.thread)
-      set({ loc, ...arriving(loc) })
+      set({ loc, ...arriving(loc), ...(!isHome(loc) && { startBot: false }) })
       after()
     }),
   )
   host.onOpen((t) => {
-    if (t.new) go({ ...NOWHERE, start: true })
+    if (t.new) openStart()
     else if (t.threadId) go({ ...NOWHERE, thread: t.threadId })
     else if (t.trackId) go({ ...NOWHERE, track: t.trackId })
   })
@@ -622,11 +632,7 @@ export function createSurface(o: SurfaceOptions) {
     openHome(start = false) {
       go({ ...NOWHERE, start })
     },
-    // `bot`: what it starts is a bot.
-    openStart(bot = false) {
-      set({ startBot: bot, ...(bot && { scope: null }) })
-      go({ ...NOWHERE, start: true })
-    },
+    openStart,
     // On a phone, the list, what is in the thread, or search, over the place; back puts it away.
     openPane(pane: Pane) {
       const loc = { ...get().loc, pane }
@@ -743,10 +749,6 @@ export function createSurface(o: SurfaceOptions) {
     // Home's box sends to this thing, or starts a new thread (null).
     setScope(scope: string | null) {
       set({ scope, startBot: false })
-    },
-    // Or a bot.
-    setStartBot() {
-      set({ scope: null, startBot: true })
     },
     setStartSettings(patch: SettingsPatch) {
       set({ startSettings: { ...get().startSettings, ...patch } })
@@ -1083,7 +1085,11 @@ export function createSurface(o: SurfaceOptions) {
     // Its conversation, Doc, schedules and the threads under it stay as they are, either way (design 028 4.1).
     setBot(sid: string, bot: boolean) {
       const sent = mutate('thread.bot', { sid, bot })
-      toast({ text: bot ? 'It is a bot now' : 'It is a thread again', undo: () => undoOf(sent) })
+      // Said once it is so: the server may refuse, which is said instead.
+      sent.op.then(
+        () => toast({ text: bot ? 'It is a bot now' : 'It is a thread again', undo: () => undoOf(sent) }),
+        () => {},
+      )
     },
     // `threads`: what becomes of the threads under it, owed when it has any: kept ones go to the top.
     deleteThread(sid: string, threads?: 'keep' | 'delete') {

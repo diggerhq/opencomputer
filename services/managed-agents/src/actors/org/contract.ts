@@ -286,8 +286,8 @@ export type SummaryPub = {
   sessionId: string;
   revision: number;
   summary: Summary;
-  /** `cause`: of a turn's end or a question, why that turn ran (design 026 5.7). `turnId`: the turn it is of, from a log that says it. */
-  occurrences: { epoch: number; seq: number; kind: string; by: string | null; at: number; cause?: string | null; turnId?: string | null }[];
+  /** `cause`: of a turn's end or a question, why that turn ran (design 026 5.7). `turnId`: the turn it is of, from a log that says it. `said`: of a completed turn, 1 when it said something, 0 when it ended silent or without a word. */
+  occurrences: { epoch: number; seq: number; kind: string; by: string | null; at: number; cause?: string | null; turnId?: string | null; said?: number | null }[];
 };
 export type MachinePub = {
   machine: string;

@@ -1,7 +1,7 @@
 import { derive } from '@opencomputer/sdk/computer'
 import type { Surface } from '../store/surface-store'
 import { whenInWords } from '../store/schedule-words'
-import { ixOf, schedulesOf, type ThreadView } from '../store/views'
+import { ixOf, nameOf, schedulesOf, type ThreadView } from '../store/views'
 import type { Ask } from './use-confirm'
 
 // What a thread's rows and panes do on the person's click or reply.
@@ -55,7 +55,7 @@ export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
   if (under.length)
     return {
       title: `Mark "${thread.title}" done, with ${under.length} under it?`,
-      description: `${listed(under.map((t) => rows.session.get(t.id)?.title || 'New thread'))} ${under.length === 1 ? 'is' : 'are'} closed with it. ${ends && `${ends} `}Anything still working stops. Undo opens them again.`,
+      description: `${listed(under.map((t) => nameOf(rows.session.get(t.id))))} ${under.length === 1 ? 'is' : 'are'} closed with it. ${ends && `${ends} `}Anything still working stops. Undo opens them again.`,
       confirmLabel: 'Mark all done',
       onConfirm: done,
     }

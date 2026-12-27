@@ -1,3 +1,4 @@
+import { nameOf } from '../store/views'
 import { useSurface } from '../hooks'
 import { linked, lookText } from '../store/passage'
 
@@ -16,7 +17,7 @@ export function usePoint(sid: string) {
   return {
     copy: (t: Target) => surface.copyLink(place(t)),
     look: (t: Target) => {
-      const name = surface.store.getState().rows.session.get(sid)?.title || 'New thread'
+      const name = nameOf(surface.store.getState().rows.session.get(sid))
       // The message it becomes is drawn at the end: said here when that is out of sight.
       const box = document.querySelector<HTMLElement>(`[data-highlight="${sid}"] [data-conversation]`)
       const away = !!box && box.scrollHeight - box.scrollTop - box.clientHeight > 80

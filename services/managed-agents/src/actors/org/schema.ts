@@ -352,6 +352,11 @@ export function completeFolded(sql: Sql): void {
   addBot(sql);
 }
 
+/** A bot is at the top level (design 028 7). A build from before bots, run again for a while, places one under a thread like any other. */
+export function unbotPlaced(sql: Sql): void {
+  sql.exec("UPDATE session SET bot = 0 WHERE bot = 1 AND parent_session IS NOT NULL");
+}
+
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
 function actorTables(sql: Sql): void {
   sql.exec("CREATE TABLE IF NOT EXISTS actor (owner TEXT PRIMARY KEY, session_id TEXT NOT NULL UNIQUE)");

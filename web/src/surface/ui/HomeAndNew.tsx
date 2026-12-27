@@ -50,13 +50,10 @@ export function HomeAndNew() {
         </Pressable>
       </Tip>
       <MenuButton
-        label="More to start"
+        label="More ways to start"
         icon={I.chev}
         className="text-muted-foreground hover:bg-row-hover h-full w-6 flex-none rounded-none"
-        items={() => [
-          { label: 'New thread', onSelect: () => startThread(surface) },
-          { label: 'New bot', onSelect: () => startThread(surface, undefined, true) },
-        ]}
+        items={() => [{ label: 'New bot', onSelect: () => startThread(surface, undefined, true) }]}
       />
     </div>
   )

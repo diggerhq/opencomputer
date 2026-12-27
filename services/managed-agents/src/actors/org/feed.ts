@@ -20,7 +20,7 @@ import { iso } from "./iso.js";
 import { DAY_MS, FEED_ROWS_MAX, IDEM_TTL_MS, PUSH_BYTES_MAX } from "./limits.js";
 import { chainOf, readSession } from "./records.js";
 import { summaryOf } from "./summary.js";
-import { QUIET_RULE, turnsOver } from "./schedule-result.js";
+import { QUIET_RULE, turnsOver, type TurnEnd } from "./schedule-result.js";
 import { CORE_KINDS as CORE } from "../live/contract.js";
 import { changesAt, transact, type PublishOwed, type Tx } from "./tx.js";
 import { lift } from "./unattended.js";
@@ -291,11 +291,11 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     // When they last wrote, and when they last wrote a message that is not one need's answer from its card.
     let saidAt = 0;
     let openAt: number | null = null;
-    const ended: { kind: string; turnId: string }[] = [];
+    const ended: TurnEnd[] = [];
     for (const o of pub.occurrences) {
       const written = tx.occur({ key: `${s.id}:${o.epoch}:${o.seq}`, kind: o.kind, sessionId: s.id, by: o.by, audience: s.audience, at: o.at, cause: o.cause ?? null });
       any ||= written;
-      if (written && o.turnId && TURN_ENDS.has(o.kind)) ended.push({ kind: o.kind, turnId: o.turnId });
+      if (written && o.turnId && TURN_ENDS.has(o.kind)) ended.push({ kind: o.kind, turnId: o.turnId, said: o.said !== 0 });
       const said = written && o.kind === "message.received" && isPerson(o.by);
       reply ||= said;
       if (said && first && o.by === `user:${s.owner}`) began(tx, s, o);

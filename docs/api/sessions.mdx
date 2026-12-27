@@ -43,6 +43,10 @@ A bot is a session like any other: same id, same events, same access. `bot` on t
 
 A session under another cannot be a bot, and a bot cannot be put under another session: `409 refused`, `reason: "not_top"`.
 
+A bot's agent cannot end what is a person's, and is refused with `409 refused` and a `reason`: `user_set` when a person started, placed or reopened the session or one under it, `scheduled` when one of them has a schedule, `waits_on_them` or `working` when one of them waits or works. An agent that proposes a bot is done, or a move of a bot to Earlier, gets `is_bot`.
+
+`bot` is on every session this API returns, `true` or `false`.
+
 ## Read
 
 `sessions.get` (`GET /sessions/{id}`) returns the `Session`, including the active turn id, queued turns, open asks, running subagents and `lastSeq`. `minSeq` reads your own write: [Session journal](/api/overview#session-journal).

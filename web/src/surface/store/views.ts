@@ -13,7 +13,6 @@ import {
 import { plain as summaryText, parseSummary } from '../ui/summary'
 import { headline } from './approval'
 import type { Rows } from './rows'
-import { unmarked } from './transcript'
 
 // What the screen reads, derived from the rows by `derive` (design 026 3.2), the one derivation the
 // list, home and `list_work` share. This file only names what derive says for the screen: a mark, a
@@ -49,7 +48,7 @@ export interface ThreadView {
   bot: boolean
   // A track whose agent was gone when tracks became threads: it groups its threads and has no agent to answer.
   standIn: boolean
-  // For a thing or a bot: "2 working · 1 needs you", over its open threads.
+  // For a thing: "2 working · 1 needs you", over its open threads.
   under: string
   done: boolean
   outcome: string | null
@@ -122,6 +121,9 @@ export const askLine = (ask: Ask): string => {
   }
   return 'Needs a secret'
 }
+
+/** A thread's title, or what it is until it has one. */
+export const nameOf = (s: SessionRow | undefined): string => s?.title || (s?.bot ? 'New bot' : 'New thread')
 
 // What a bot looks after: the first paragraph of the summary it keeps.
 function looksAfter(s: SessionRow): string | null {
@@ -219,8 +221,8 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
   // A thing's or a bot's mark is the strongest of its own and its open threads' (a finish below is in its line, not its mark).
   let mark = own
   let under = ''
+  if (thing) under = derive.lineText(derive.lineUnder(ix, sid))
   if (thing || bot) {
-    under = derive.lineText(derive.lineUnder(ix, sid))
     for (const d of derive.descendantsOf(ix, sid)) {
       const m = markOf(ix, d, derive.stateOf(ix, d.id))
       if (m !== 'finished' && rank(m) > rank(mark)) mark = m
@@ -238,7 +240,7 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
   const done = derive.isDone(session)
   const view = stable({
     id: sid,
-    title: session.title || 'New thread',
+    title: nameOf(session),
     state,
     mark,
     unread: (session.lastAgentSeq ?? 0) > derive.readSeq(ix, me, sid),
@@ -379,7 +381,7 @@ export function reportOf(rows: Rows, run: ScheduleRun | null): string | null {
   const s = rows.session.get(sid)
   if (sid !== run.sessionId) return s?.title ?? null
   // In the schedule's own thread, what it said there, until another turn has ended.
-  return s?.lastTurn?.id === run.started?.turnId ? readLine(unmarked(s?.lastTurn?.text ?? '')) || null : null
+  return s?.lastTurn?.id === run.started?.turnId ? readLine(s?.lastTurn?.text) : null
 }
 
 const homes = new WeakMap<Rows, { me: string; view: derive.HomeView }>()

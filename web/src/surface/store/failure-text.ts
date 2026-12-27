@@ -1,4 +1,4 @@
-import type { Failure, Pending } from '@opencomputer/sdk/computer'
+import type { Failure, MutationArgs, Pending } from '@opencomputer/sdk/computer'
 
 // How a refused write is told to the person (R42): what did not go through,
 // and why.
@@ -24,6 +24,7 @@ const CODES: Record<string, string> = {
   unsupported_model: 'that model is not available',
   unsupported_effort: 'that effort is not available for this model',
   unsupported_mode: 'that mode is not available',
+  not_top: 'a bot stays at the top level',
   conflict: 'it changed meanwhile',
   not_found: 'it no longer exists',
   internal: 'something went wrong on our side',
@@ -104,6 +105,8 @@ const SAID: Partial<Record<string, string>> = {
 }
 // What did not go through, as the start of the toast.
 export function whatFailed(e: Pending): string {
+  if (e.kind === 'mutation' && e.name === 'thread.bot')
+    return (e.args as MutationArgs['thread.bot']).bot ? 'Could not make it a bot' : 'Could not make it a thread again'
   return e.kind === 'mutation'
     ? (SAID[e.name] ?? 'That did not go through')
     : e.kind === 'turn' || e.kind === 'session'

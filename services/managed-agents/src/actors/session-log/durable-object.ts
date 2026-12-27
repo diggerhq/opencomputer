@@ -801,7 +801,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const org = this.meta.organizationId;
     if (!sessionId || !org) throw new Error("summary: the log does not know its organization");
     const occurrences = this.sql
-      .exec<SummaryPub["occurrences"][number]>(`SELECT epoch, seq, kind, "by", at, cause, turn_id AS turnId FROM occ_pending ORDER BY epoch, seq`)
+      .exec<SummaryPub["occurrences"][number]>(`SELECT epoch, seq, kind, "by", at, cause, turn_id AS turnId, said FROM occ_pending ORDER BY epoch, seq`)
       .toArray();
     const pub: SummaryPub = { sessionId, revision: this.meta.revision, summary: this.orgSummary(), occurrences };
     const answer = await this.peers.org(org).acceptSummary(pub);
@@ -1028,7 +1028,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         if (!OCCURRENCES.has(r.event.type)) continue;
         occurred = true;
         this.sql.exec(
-          `INSERT OR REPLACE INTO occ_pending (epoch, seq, kind, "by", at, cause, turn_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT OR REPLACE INTO occ_pending (epoch, seq, kind, "by", at, cause, turn_id, said) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           epoch,
           r.event.seq,
           r.event.type,
@@ -1037,6 +1037,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           // From the turn, which took it when it began: the entry may be swept by the time the turn ends.
           r.event.turnId ? (store.turn(r.event.turnId)?.turn.cause ?? causeOfTurn(this.sql, r.event.turnId)) : null,
           r.event.turnId ?? null,
+          r.event.type === "turn.completed" ? Number(!bool(obj(r.event.data).silent) && !!obj(r.event.data).text) : null,
         );
       }
       // Spec 40.3 step 1. Any other append's lastSeq, lastText and lastActiveAt go with the next revision.

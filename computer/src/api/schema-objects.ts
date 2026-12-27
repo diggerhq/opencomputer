@@ -80,6 +80,7 @@ export const Turn = Schema.Struct({
   ifBusy: open(['queue', 'steer', 'interrupt']),
   input: NullString.annotate({ description: 'null when nothing was sent (`trigger` `subagent`); a schedule\'s instruction when `trigger` is `schedule`' }),
   author: Schema.NullOr(Actor).annotate({ description: 'null when no one sent it: `trigger` is `subagent` or `schedule`' }),
+  cause: Schema.optionalKey(Schema.String).annotate({ description: 'What caused it: `person`; `answer:<need>`, a person\'s answer to one need; `agent:<session>`, another thread\'s agent; `report:<session>`, a thread under it that finished or asked; `platform:<what>`; `run:<run>`, a schedule\'s run. Absent when not known; expect others' }),
   steering: Schema.Array(Schema.Struct({ input: Schema.String, author: Actor, createdAt: Time })),
   createdAt: Time,
   startedAt: Schema.NullOr(Time),
@@ -93,6 +94,8 @@ export const Turn = Schema.Struct({
 
 export const TurnSummary = Schema.Struct({
   id: TurnId,
+  cause: Schema.optionalKey(Schema.String).annotate({ description: 'What caused it, as on Turn. Absent when not known' }),
+  silent: Schema.optionalKey(Schema.Literal(true)).annotate({ description: 'true when no person was in it and it ended with nothing to say, so `text` is news to nobody; absent otherwise' }),
   status: open(['completed', 'failed', 'cancelled']),
   endedAt: Time,
   text: NullString,
@@ -267,7 +270,7 @@ export const Session = Schema.Struct({
   parent: Schema.optionalKey(Schema.NullOr(SessionId)),
   /** The schedule's run it was started as, or null. Sent as `parent` is. */
   run: Schema.optionalKey(Schema.NullOr(Schema.Struct({ scheduleId: ScheduleId, runId: ScheduleRunId }))),
-  /** A bot: a top-level session that does not end. Sent as `parent` is. */
+  /** Whether it is a bot: a top-level session that does not end. Never null. The hosted API's: it always sends it; absent (a computer's own answer) says nothing. */
   bot: Schema.optionalKey(Schema.Boolean),
   owner: Person,
   origin: Origin,

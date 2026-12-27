@@ -6,6 +6,7 @@
 // before threads had parents (work 174 5.1 rule 23) has no inverse over today's rows: `no_inverse`.
 
 import { actorOwner, correction, nameOf } from "../actor.js";
+import { isPerson } from "../audience.js";
 import { parse } from "../parse-json.js";
 import { placeRefusal } from "../placement.js";
 import { readSession } from "../records.js";
@@ -114,6 +115,8 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   for (const [rk, values] of inverse) {
     const [table, key] = split(rk);
     const back = { ...values };
+    // What an agent or a rule ended and a person opened again is not ended again by one (thread.ts `notForBot`, schedule-result.ts).
+    if (!isPerson(op.by) && table === "session" && back.done_at === null) back.brought_back_at = tx.now;
     if (table === "session" && typeof back.parent_session === "string") {
       // Where it was may be gone, or under it by now, or it was made a bot since: then it goes to the top level.
       const no = placeRefusal(tx.sql, key, back.parent_session);

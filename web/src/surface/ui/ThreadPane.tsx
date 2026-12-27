@@ -8,7 +8,7 @@ import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
 import { useConversation, useRefused, useS, useSurface, useThread } from '../hooks'
 import { takesBack } from '../store/transcript'
-import { ixOf, type ThreadView } from '../store/views'
+import { ixOf, nameOf, type ThreadView } from '../store/views'
 import { I } from './icons'
 import { COMPOSER, HD, IN } from './pane-classes'
 import { nextStep } from '../store/next-step'
@@ -226,7 +226,7 @@ export function ThreadPane({ sid, sheet = false }: {
   )
   // Where it sits: the threads above it, the top one first.
   const path = useMemo(
-    () => derive.ancestorsOf(ixOf(rows), sid).reverse().map((a) => ({ id: a.id, title: rows.session.get(a.id)?.title || 'New thread' })),
+    () => derive.ancestorsOf(ixOf(rows), sid).reverse().map((a) => ({ id: a.id, title: nameOf(rows.session.get(a.id)) })),
     [rows, sid],
   )
   const unopened = useS((s) => s.unopened[sid] === true)

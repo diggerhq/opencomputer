@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ResultRow } from '@opencomputer/sdk/computer'
 import { useList, useS, useSurface } from '../hooks'
-import { openTops, type Mark, type ThreadView } from '../store/views'
+import { nameOf, openTops, type Mark, type ThreadView } from '../store/views'
 import { rank, wordsOf } from './find-text'
 import { pullRef, resultTitle } from './result-text'
 
@@ -54,7 +54,7 @@ export function useFound(text: string): Found {
         (found) => {
           if (!live) return
           const all = surface.get().rows.session
-          const title = (sid: string) => all.get(sid)?.title || 'New thread'
+          const title = (sid: string) => nameOf(all.get(sid))
           const top = (sid: string) => {
             let t = all.get(sid)
             while (t?.parentSession && all.get(t.parentSession)) t = all.get(t.parentSession)
@@ -64,7 +64,7 @@ export function useFound(text: string): Found {
           const made: MadeHit[] = []
           for (const x of found) {
             if (x.kind === 'session' && x.role !== 'track')
-              threads.push({ kind: 'thread', id: x.id, name: x.title || 'New thread', mark: null, within: top(x.id), at: x.lastActiveAt })
+              threads.push({ kind: 'thread', id: x.id, name: nameOf(x), mark: null, within: top(x.id), at: x.lastActiveAt })
             // A track found on an older server: the thread it became, if this page holds it.
             else if (x.kind === 'track') {
               for (const t of all.values())
