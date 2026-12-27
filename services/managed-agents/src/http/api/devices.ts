@@ -27,6 +27,7 @@ import { isPerson, platformPrincipal, type Principal } from "../../auth/principa
 import { gatewayTelemetry, type TelemetryEnv } from "../../telemetry/gateway.js";
 import type { Reply } from "./reply.js";
 import { asObject, bodyOf } from "./request-body.js";
+import { answerWork, type QueryOf, type StartedDevice } from "./work-operations.js";
 
 export interface DevicesEnv extends TelemetryEnv {
   /** OpenComputer's Limrun API key (a secret); unset: devices are off on this server. */
@@ -137,7 +138,7 @@ export async function startDevice(request: Request, env: DevicesEnv, p: Principa
     if (!device || !s || s.state !== "ready" || !s.apiUrl || !s.token || !s.endpointWebSocketUrl || !s.streamToken) {
       return out.error(502, "device_failed", `The device is ${s?.state ?? "missing"}${s?.errorMessage ? `: ${s.errorMessage}` : ""}.`, { retryable: true });
     }
-    let buildOut: Record<string, unknown> | null = null;
+    let buildOut: StartedDevice["build"] = null;
     let buildError: string | undefined;
     if (build instanceof Error || !build?.status.apiUrl || !build.status.token || build.status.state !== "ready") {
       buildError = build instanceof Error ? build.message : `the ${kind} sandbox is ${build?.status.state ?? "missing"}`;
@@ -151,9 +152,9 @@ export async function startDevice(request: Request, env: DevicesEnv, p: Principa
       buildOut = { kind, id: build.metadata.id, apiUrl: build.status.apiUrl, token: build.status.token, attached };
     }
     usage(env, who, "device.started", {
-      platform, instance_id: device.metadata.id, reused: own?.id === device.metadata.id, ...(buildOut ? { build_id: String(buildOut.id), attached: Boolean(buildOut.attached) } : {}),
+      platform, instance_id: device.metadata.id, reused: own?.id === device.metadata.id, ...(buildOut ? { build_id: buildOut.id, attached: buildOut.attached } : {}),
     }, waitUntil);
-    return out.send(200, {
+    return answerWork(out, "work.device.start", {
       id: device.metadata.id,
       platform,
       apiUrl: s.apiUrl,
@@ -237,7 +238,7 @@ async function endResults(org: OrgRpc, who: Who, refs?: string[]): Promise<void>
 }
 
 /** `DELETE /work/devices/{id}?platform=`: stop this session's device and its build sandbox. */
-export async function stopDevice(env: DevicesEnv, p: Principal, id: string, query: URLSearchParams, out: Reply, waitUntil?: (p: Promise<unknown>) => void): Promise<Response> {
+export async function stopDevice(env: DevicesEnv, p: Principal, id: string, query: QueryOf<"work.device.stop">, out: Reply, waitUntil?: (p: Promise<unknown>) => void): Promise<Response> {
   const who = caller(p, out);
   if (who instanceof Response) return who;
   const key = env.LIM_API_KEY?.trim();
@@ -251,7 +252,7 @@ export async function stopDevice(env: DevicesEnv, p: Principal, id: string, quer
     const r = await removeDevice(limrun(key), who, platform, id);
     if (r === false) return notFound();
     if (r?.was) usage(env, who, "device.stopped", { platform, instance_id: id, by: "agent", ...(r.build ? { build_id: r.build } : {}) }, waitUntil);
-    return out.send(200, { id, stopped: !!r?.was });
+    return answerWork(out, "work.device.stop", { id, stopped: !!r?.was });
   } catch (e) {
     return out.error(502, "device_failed", e instanceof Error ? e.message : String(e), { retryable: true });
   }
@@ -269,7 +270,7 @@ export async function stopSessionDevices(env: DevicesEnv, p: Principal, org: () 
   try {
     const stopped = await removeAll(env, limrun(key), who, "agent", waitUntil);
     await endResults(org(), who);
-    return out.send(200, { stopped });
+    return answerWork(out, "work.device.stop_all", { stopped });
   } catch (e) {
     return out.error(502, "device_failed", e instanceof Error ? e.message : String(e), { retryable: true });
   }
@@ -297,7 +298,7 @@ export async function stopDeviceResult(env: DevicesEnv, p: Principal, resultId: 
     if (r === false) return notFound();
     if (r?.was) usage(env, who, "device.stopped", { platform, instance_id: id, by: "person", ...(r.build ? { build_id: r.build } : {}) }, waitUntil);
     if (meta?.state === "ready") await endResults(org(), who, [id]);
-    return out.send(200, { id, stopped: !!r?.was });
+    return answerWork(out, "work.device.halt", { id, stopped: !!r?.was });
   } catch (e) {
     return out.error(502, "device_failed", e instanceof Error ? e.message : String(e), { retryable: true });
   }
