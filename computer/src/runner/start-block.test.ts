@@ -208,7 +208,7 @@ describe("the start block of a bot's conversation", () => {
   const SELF = 'cs_0000000000000009';
   const self = { id: SELF, title: 'Ops', state: 'idle', results: 0 };
   const work = { id: 'cs_0000000000000005', title: 'Fix', state: 'working', parent: SELF, results: 0 };
-  const talk = (over: object = {}, told = true) => ({ ...bot(), bot: false, conversation: { key: 'app:usr_a', bot: SELF, told }, threads: [self], open: 0, ...over });
+  const talk = (over: object = {}, told = true) => ({ ...bot(), bot: false, conversation: { key: 'user:usr_a', bot: SELF, told }, threads: [self], open: 0, ...over });
 
   it("gives it its own note and the bot's summary, Doc and threads", async () => {
     const { start, say } = rig(talk({ threads: [self, work], open: 1 }));
@@ -286,9 +286,10 @@ describe("the start block of a bot's conversation", () => {
     c.start.lost(false, () => false);
     expect(c.start.startedBy()).toContain(`${ME}, a bot's conversation with a person, in a turn no person was in`);
 
-    const s = rig(bot(1, 'x', [{ id: work.id, title: 'Ann', state: 'idle', parent: ME, results: 0, conversation: { key: 'app:usr_a', spokeAt: '2027-01-04T07:00:00.000Z', waits: true } }]));
-    expect(await s.say()).toContain('your conversation "app:usr_a", last spoke 2027-01-04 07:00 UTC, wrote to you and was not written to since');
-    expect(s.start.speaker(actor(work.id))).toEqual({ t: 'conversation', key: 'app:usr_a' });
+    const s = rig(bot(1, 'x', [{ id: work.id, title: 'Ann', state: 'idle', parent: ME, results: 0, conversation: { key: 'user:usr_a', spokeAt: '2027-01-04T07:00:00.000Z', waits: true } }, { id: 'cs_00000000000000b0', title: 'Ben', state: 'idle', parent: ME, results: 0, conversation: { key: 'user:usr_b' } }]));
+    expect(await s.say()).toContain('your conversation "user:usr_a", last spoke 2027-01-04 07:00 UTC, wrote to you and was not written to since');
+    expect(s.start.speaker(actor(work.id))).toEqual({ t: 'conversation', key: 'user:usr_a' });
+    expect(s.start.speaker(actor('cs_00000000000000b0'))).toEqual({ t: 'conversation', key: 'user:usr_b' }); // both ask at once: each is its own
     expect(s.start.speaker(actor('system', 'system'))).toEqual({ t: 'platform' });
     expect(s.start.speaker(actor(SELF))).toBeUndefined();
 
