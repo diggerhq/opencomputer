@@ -8,7 +8,7 @@ import { startCheckIns, thought } from "../check-in.js";
 import { parse } from "../parse-json.js";
 import { hasLink } from "../links.js";
 import { placeRefusal } from "../placement.js";
-import { becomeBot, conversationsOf, isSelf, selfOf } from "../conversations.js";
+import { conversationFree, conversationsOf, isSelf, personKey, selfOf } from "../conversations.js";
 import { childrenOf, descendantsOf, isConversation, readSession, threadOfTrack, type SessionRec } from "../records.js";
 import { liveSchedules, readRun, readSchedule } from "../schedule-rows.js";
 import { summaryOf, working } from "../summary.js";
@@ -182,18 +182,19 @@ const threadBot: MutationFn = (tx, p, args) => {
   if (args.bot && s.parent_session !== null) return refuse("refused", "not_top");
   // Its place in Slack cannot move to a conversation yet (conversations.ts), and a bot's own thread takes no person's words.
   if (args.bot && s.slack_thread_key !== null) return refuse("refused", "slack_thread");
+  // A client made a thread with the id its owner's conversation would have: that thread is not taken for it.
+  if (args.bot && !conversationFree(tx.sql, s, personKey(s.owner))) return refuse("refused", "conversation_taken");
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
   if (args.bot) startCheckIns(tx, s.id);
+  // Becoming one gives it its owner's conversation, and those it had the last time (changes.ts, `becomeBot`). They are not
+  // rows of the op: an Undo leaves them beneath it, threads with a key, as un-making it does.
   ch.set("session", s.id, { bot: args.bot ? 1 : 0, bot_by: by, ...(args.bot && s.done_at === null ? { earlier_at: null } : {}) });
   // It said it had finished, before it was one that does not.
   if (args.bot) {
     for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ? AND kind = 'done' AND state = 'open' AND by = ?", s.id, `agent:${s.id}`)) ch.set("proposal", r.id, { state: "void" });
   }
   const op = ch.op({ name: "thread.bot", args: { sid: s.id, bot: args.bot }, sessionId: s.id, audience: s.audience });
-  // Its owner's conversation with it, and the ones it had the last time it was one. Not part of the op: an Undo leaves them
-  // ordinary threads beneath it, as un-making it does.
-  if (args.bot) becomeBot(tx, readSession(tx.sql, s.id)!);
   // Its person pressed a button in a conversation it already had: nothing else would start a turn in it as the bot it now is.
   if (args.bot && isPerson(by) && s.done_at === null && summaryOf(s).lastTurn !== null) {
     tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: thought("The person just made this thread a bot."), ifBusy: "queue" }, cause: "platform:made-bot" });
@@ -316,20 +317,23 @@ const threadDelete: MutationFn = (tx, p, args) => {
   if (!ownerOnly(p, t.s)) return refuse("not_found");
   // It goes with its bot, and no other way (design 028 7.7).
   if (isConversation(tx.sql, t.s)) return refuse("refused", "is_conversation");
-  const under = childrenOf(tx.sql, t.s.id);
+  // `keep` keeps work, never a thread with a conversation's key: that never leaves the thread it is beneath, so it goes with it.
+  const keyed = childrenOf(tx.sql, t.s.id).filter((c) => c.conversation_key !== null);
+  const under = childrenOf(tx.sql, t.s.id).filter((c) => c.conversation_key === null);
   const seen = under.filter((c) => seesSession(tx.sql, p, c));
   if (seen.length > 0 && !threads) return refuse("refused", "choose_threads", { threads: seen.map((c) => c.id) });
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
   const top = (c: SessionRec) => ch.set("session", c.id, { parent_session: null, placed_by: by, position: tx.now });
   if (threads === "delete") {
-    const all = descendantsOf(tx.sql, t.s.id);
+    const all = descendantsOf(tx.sql, t.s.id).filter((d) => d.conversation_key === null);
     const going = new Set([t.s.id, ...all.filter((d) => seesSession(tx.sql, p, d)).map((d) => d.id)]);
     for (const d of all) if (!going.has(d.id) && d.parent_session !== null && going.has(d.parent_session)) top(d);
     for (const d of all.reverse()) if (going.has(d.id)) deleteThread(tx, d);
   } else {
     for (const c of under) top(c);
   }
+  for (const c of keyed) deleteThread(tx, c);
   deleteThread(tx, t.s);
   return applied();
 };

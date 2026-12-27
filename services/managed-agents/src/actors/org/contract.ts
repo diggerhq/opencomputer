@@ -99,6 +99,8 @@ export interface CreateSessionBody {
   mode?: string;
   speed?: "fast" | "standard";
   metadata?: Record<string, string>;
+  /** Start it as a bot (design 028): at the top level, also when an agent starts it. Made one once it is there, as `thread.bot` makes one. */
+  bot?: boolean;
   /** `claude` | `codex`: the Slack actor's `!claude` or `!codex` prefix. Absent: the owner's. */
   harness?: string;
   /** The Slack actor only: the thread's origin, as the API shows it. */

@@ -4,9 +4,9 @@ import { crockfordId } from "../../../ids/crockford.js";
 import { byOf } from "../../../auth/principal.js";
 import { parse } from "../parse-json.js";
 import { answerCause } from "../contract.js";
-import { answerNotice, closeNeed, needOfThread, openNeeds, readNeed, settle, type NeedAnswer, type NeedRec } from "../needs.js";
+import { answerNotice, answeredInConversation, closeNeed, needOfThread, openNeeds, readNeed, settle, type NeedAnswer, type NeedRec } from "../needs.js";
 import { nameOfMember, readSession, type SessionRec } from "../records.js";
-import { conversationOf, isSelf, personKey } from "../conversations.js";
+import { conversationFree, conversationOf, isSelf, personKey } from "../conversations.js";
 import { RESUME } from "../schedule-need.js";
 import { ownerLeft, scheduleOfNeed, type ScheduleRec } from "../schedule-rows.js";
 import type { Tx } from "../tx.js";
@@ -52,6 +52,8 @@ const needAnswer: MutationFn = (tx, p, args) => {
   if ("ok" in found) return found;
   const { need, s } = found;
   if (p.kind === "agent" || !writesSession(tx.sql, p, s)) return refuse("not_found");
+  // What a person answers at a bot's own thread goes to their conversation with it (`say`): never to a thread a client gave its id.
+  if (p.kind !== "platform" && isSelf(s) && !conversationFree(tx.sql, s, personKey(p.subject))) return refuse("refused", "conversation_taken");
   const ofThread = need.id === needOfThread(s.id);
   // What the platform's own said is over, as when the day ended while they typed: what they wrote is still their message.
   if (need.state !== "open" && words !== null && (ofThread || scheduleOfNeed(tx.sql, need.id))) return applied({ turnId: say(tx, s, p, words, { need, choice: null }) });
@@ -76,11 +78,16 @@ const needAnswer: MutationFn = (tx, p, args) => {
   settle(tx, s.id);
   const choice = index !== null ? options[index]! : null;
   const turnId = crockfordId("tn", 12);
-  // A need its agent raised before the thread became a bot: its own thread takes no person's turn (design 028 4.1), so
-  // the answer is the platform's turn there, which says whose it is. Never refused, so never lost.
-  const atSelf = p.kind !== "platform" && isSelf(s);
-  const input = atSelf ? `${nameOfMember(tx.sql, p.subject) ?? "A person"} answered the need "${need.what}":\n\n${answerText(choice, words)}` : answerText(choice, words);
-  tx.accept(s.id, { id: turnId, kind: "turn", body: { input, ifBusy: "queue" }, cause: answerCause(need.id) }, p.kind === "platform" || atSelf ? undefined : p);
+  // A need its agent raised before the thread became a bot. Its own thread takes no person's turn (design 028 4.1): the
+  // person's answer is their turn in their conversation with it, as everything they say to it is (`say`), and the
+  // thread that asked is told what it was by the platform. Neither is refused, so the answer is never lost.
+  if (p.kind !== "platform" && isSelf(s)) {
+    const said = say(tx, s, p, words, { need, choice: choice?.label ?? null });
+    const who = nameOfMember(tx.sql, p.subject) ?? "A person";
+    tx.accept(s.id, { id: turnId, kind: "turn", body: { input: answeredInConversation(need, who, answerText(choice, words)), ifBusy: "queue" }, cause: "platform:reply" });
+    return applied({ turnId: said });
+  }
+  tx.accept(s.id, { id: turnId, kind: "turn", body: { input: answerText(choice, words), ifBusy: "queue" }, cause: answerCause(need.id) }, p.kind === "platform" ? undefined : p);
   // After the person's turn, so that it steers into it when the thread was idle; when it was busy, the notice is whole without the message.
   tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: answerNotice({ need, choice: choice?.label ?? null }, openNeeds(tx.sql, s.id)), ifBusy: "steer" }, cause: "platform:reply" });
   return applied({ turnId });
@@ -90,16 +97,16 @@ const needAnswer: MutationFn = (tx, p, args) => {
  * A person's words to the thread, as their own turn: its id. A bot's own thread takes no turn of a person (design 028
  * 4.1): what was typed on a need there goes to that person's conversation with the bot, which is told what it answers.
  */
-function say(tx: Tx, s: SessionRec, p: Principal, input: string, about: { need: NeedRec; choice: string | null }): string {
+function say(tx: Tx, s: SessionRec, p: Principal, input: string | null, about: { need: NeedRec; choice: string | null }): string {
   const id = crockfordId("tn", 12);
   if (p.kind !== "platform" && isSelf(s)) {
     const lines = ["An answer to a need on the bot's own thread, given from its card and delivered here, to this person's conversation:", `The question: ${about.need.what}`];
     if (about.choice !== null) lines.push(`The choice pressed: ${about.choice}`);
-    lines.push(`What they typed: ${input}`);
+    if (input !== null) lines.push(`What they typed: ${input}`);
     conversationOf(tx, s, personKey(p.subject), { firstInput: lines.join("\n"), turnId: id, as: p });
     return id;
   }
-  tx.accept(s.id, { id, kind: "turn", body: { input, ifBusy: "queue" } }, p.kind === "platform" ? undefined : p);
+  tx.accept(s.id, { id, kind: "turn", body: { input: input ?? "", ifBusy: "queue" } }, p.kind === "platform" ? undefined : p);
   return id;
 }
 

@@ -20,7 +20,7 @@ import type { Sql } from "../../durable/sql.js";
 import { BEGAN_DEBOUNCE_MS, NOTICE_RETRY_MS, ROUTE_DEADLINE_MS } from "./limits.js";
 import { placeRefusal } from "./placement.js";
 import { IS_CONVERSATION, chainOf, descendantsOf, isConversation, readSession, type SessionRec } from "./records.js";
-import { conversationOf, isSelf, personKey } from "./conversations.js";
+import { conversationFree, conversationOf, isSelf, personKey } from "./conversations.js";
 import type { Summary } from "../session-log/contract.js";
 import { emptySummary, summaryOf, working } from "./summary.js";
 import { startThread } from "./start-thread.js";
@@ -363,6 +363,9 @@ export function deliver(tx: Tx, r: Route, where: { to: SessionRec } | { under: S
   const turnId = crockfordId("tn", 12);
   let to: SessionRec;
   let waits = false;
+  // A thread has the id this person's conversation with the bot would have (a client chose it): their words start a
+  // thread beneath the bot instead, and that thread is not taken for the conversation.
+  if ("to" in where && isSelf(where.to) && !conversationFree(tx.sql, where.to, personKey(r.owner))) where = { under: where.to };
   if ("to" in where) {
     // What is placed on a bot lands in that person's conversation with it: its own thread takes no turn of a person.
     to = isSelf(where.to) ? conversationOf(tx, where.to, personKey(r.owner)).s : where.to;

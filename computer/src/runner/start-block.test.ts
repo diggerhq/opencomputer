@@ -1,5 +1,6 @@
 // What a bot's sessions start from (design 028 5.3) and what a message is preceded by when Org does not answer: a
 // bot that goes on without its Doc, or a person's message held or lost for it, shows nowhere else.
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CloudError } from './cloud.js';
 import { conversation } from './harness/title.js';
@@ -35,6 +36,13 @@ function rig(now: object | null) {
 afterEach(() => void vi.useRealTimers());
 
 describe('the start block', () => {
+  it("reads a conversation's start as Org answers it", async () => {
+    // Org's own test holds its answer to this file (services/managed-agents/test/org-conversations.test.ts).
+    const answer = JSON.parse(readFileSync(new URL('../../../services/managed-agents/test/fixtures/conversation-start.json', import.meta.url), 'utf8'));
+    const block = await rig(answer).say();
+    for (const part of [CONVERSATION_NOTE, 'The person here is Ada.', 'Minds the inbox']) expect(block).toContain(part);
+  });
+
   it('gives a thread its note and summary, and a bot its own note, summary, Doc and threads, once and again after a compaction', async () => {
     const t = rig(thread);
     expect(await t.say()).toContain(NOTE);

@@ -5,10 +5,12 @@
 // - a conversation's id follows from its bot and its key, so two callers at once make one row, and a link to it holds
 //   whoever made it;
 // - it is made with its bot's owner, audience, writers and settings, and those of the bot are applied to each from then
-//   on (`eachConversation`): a person reaches a conversation exactly as they reach its bot;
+//   on (sessions.ts, mutations/changes.ts): a person reaches a conversation exactly as they reach its bot;
 // - making one starts no process: its computer holds its row, and its runner comes up with the first message;
-// - a row with a key beneath a thread that is not a bot is an ordinary thread (records.ts `isConversation`). Made a bot
-//   again, the thread finds its conversations by their ids.
+// - a thread with a key never leaves the thread it is beneath (placement.ts), and nothing is put under it. Beneath a
+//   thread that is no bot it is an ordinary thread otherwise (records.ts `isConversation`); made a bot again, the
+//   thread has it as a conversation again, and it is again as its bot is (`follow`);
+// - a thread with a conversation's id that is not that bot's thread with that key is never taken for one.
 //
 // Not here yet: a bot of a thread in Slack. Moving that binding to a conversation (4.5, steps 2 and 3) waits on the
 // machine without Slack (design 029), so there is no such bot: `thread.bot` refuses one (`slack_thread`), and the
@@ -19,9 +21,10 @@ import { crockfordNow } from "../../ids/slack-ids.js";
 import { firstTurnId } from "../../ids/session-ids.js";
 import type { Sql } from "../../durable/sql.js";
 import { parse } from "./parse-json.js";
-import { readSession, type SessionRec } from "./records.js";
+import { descendantsOf, readSession, type SessionRec } from "./records.js";
+import { shareAs } from "./sessions.js";
 import { startThread } from "./start-thread.js";
-import { emptySummary, summaryOf } from "./summary.js";
+import { emptySummary, summaryOf, working } from "./summary.js";
 import type { StartInput, Tx } from "./tx.js";
 
 /** A conversation's session id, from its bot and its key: `cs_` + 16. */
@@ -31,7 +34,10 @@ export const conversationId = (bot: string, key: string): string => `cs_${crockf
 export const personKey = (member: string): string => `user:${member}`;
 
 /** A key a client may choose (design 028 7.6): the platform's own have a colon, which these cannot. */
-export const isClientKey = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(v);
+export const isClientKey = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(v) && !RESERVED_KEYS.has(v);
+
+/** Not keys: `me` is the caller's own conversation, which the edge resolves, and the other two are path segments. */
+const RESERVED_KEYS = new Set(["me", ".", ".."]);
 
 /**
  * A bot's own thread that has conversations: it takes no person's turn, raises no need, and what is addressed to it
@@ -57,11 +63,20 @@ export function agentsOf(sql: Sql, bot: SessionRec): string[] {
   return [`agent:${bot.id}`, ...conversationsOf(sql, bot).map((c) => `agent:${c.id}`)];
 }
 
-/** The id a conversation would have is held by a thread that is not one (a client chose it at create). */
+/** The id a conversation would have is held by a thread that is not it (a client chose the id at create). */
 export class ConversationIdTaken extends Error {
   constructor(readonly id: string) {
     super(`conversation id taken: ${id}`);
   }
+}
+
+/** This bot's conversation with this key: the row with the derived id, beneath it, with the key. Anything else under that id is not one. */
+const isThe = (found: SessionRec, bot: SessionRec, key: string): boolean => found.conversation_key === key && found.parent_session === bot.id;
+
+/** Whether `bot` can have a conversation with `key`: no other thread holds its id. */
+export function conversationFree(sql: Sql, bot: SessionRec, key: string): boolean {
+  const found = readSession(sql, conversationId(bot.id, key));
+  return !found || isThe(found, bot, key);
 }
 
 /**
@@ -71,6 +86,8 @@ export class ConversationIdTaken extends Error {
 export function conversationOf(tx: Tx, bot: SessionRec, key: string, first: StartInput = {}): { s: SessionRec; made: boolean } {
   const id = conversationId(bot.id, key);
   const found = readSession(tx.sql, id);
+  // Not adopted, and not touched: the caller's transaction ends. `thread.bot` asks first (`conversationFree`).
+  if (found && !isThe(found, bot, key)) throw new ConversationIdTaken(id);
   if (!found) {
     const from = parse<Origin>(bot.origin, { type: "api", client: null, slack: null });
     const s = startThread(
@@ -93,52 +110,56 @@ export function conversationOf(tx: Tx, bot: SessionRec, key: string, first: Star
       },
       first.firstInput === undefined ? { idle: true } : first,
     );
-    // What is beneath the bot is this one's to reach as well (who-may.ts `reach`).
-    for (const under of tx.sql.exec<{ id: string }>("SELECT id FROM session WHERE parent_session = ? AND conversation_key IS NULL", bot.id)) tx.sendAccess(under.id);
+    // Everything beneath the bot is this one's to reach as well, however deep (who-may.ts `reach`, access.ts).
+    for (const under of descendantsOf(tx.sql, bot.id)) if (under.id !== id) tx.sendAccess(under.id);
     return { s, made: true };
-  }
-  // The id is this bot's and this key's alone (it is derived from both), and only this function writes a key: a thread
-  // found under it without the key was made by a client that chose the id. It is not adopted; the caller's transaction ends.
-  if (found.conversation_key !== key) throw new ConversationIdTaken(id);
-  // One from before the thread was last un-made, which was an ordinary thread meanwhile: where it was, open as the
-  // bot is, and shared as the bot is, whatever was done to it since. There is one conversation for a key, so it is this one.
-  const back: Record<string, unknown> = {};
-  if (found.audience !== bot.audience) back.audience = bot.audience;
-  if (found.writers !== bot.writers) back.writers = bot.writers;
-  if (found.parent_session !== bot.id) Object.assign(back, { parent_session: bot.id, position: tx.now });
-  if (found.bot === 1) back.bot = 0;
-  if (found.done_at !== null && bot.done_at === null) Object.assign(back, { done_at: null, outcome: null, done_by: null, earlier_at: null });
-  const columns = Object.keys(back);
-  if (columns.length > 0) {
-    tx.sql.exec(`UPDATE session SET ${columns.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`, ...columns.map((c) => back[c] ?? null), id);
-    tx.stamp("session", id);
-    tx.sendAccess(id);
-    tx.sendAccess(bot.id);
   }
   if (first.firstInput !== undefined) {
     const turn = { input: first.firstInput, ifBusy: "queue", ...(first.attachments?.length ? { attachments: first.attachments } : {}) };
     tx.accept(id, { id: first.turnId ?? firstTurnId(id), kind: "turn", body: turn, trace: first.trace, runId: first.runId }, first.as);
   }
-  return { s: readSession(tx.sql, id)!, made: false };
+  return { s: found, made: false };
 }
 
 /**
- * The thread `s` is a bot (4.5), safe to run twice: `thread.bot` runs it, and Org's hourly pass for every bot that
- * has no conversation of its owner. Its owner has a conversation with it, and its log is told it is a self, from
- * when it refuses a person's turn. Nothing is stored for the self's first block: its runner asks at each turn's start.
+ * What a bot is, its conversations are (3.4, 5.1): shared as it is, with its settings, and ended or open as it is.
+ * Run when a thread becomes a bot again, for the conversations that stayed beneath it as keyed threads meanwhile and
+ * may have been shared, set or ended by themselves. While it is a bot, each change to it reaches them where it is
+ * made: access and settings in sessions.ts, Done and open again in mutations/changes.ts.
+ */
+function follow(tx: Tx, bot: SessionRec): void {
+  const settings = summaryOf(bot).settings ?? {};
+  for (const c of conversationsOf(tx.sql, bot)) {
+    if (c.audience !== bot.audience || c.writers !== bot.writers) shareAs(tx, c, bot);
+    if ((c.done_at === null) !== (bot.done_at === null)) {
+      const ended = bot.done_at === null ? { done_at: null, outcome: null, done_by: null, earlier_at: null } : { done_at: bot.done_at, outcome: bot.outcome, done_by: bot.done_by, earlier_at: bot.done_at };
+      const columns = Object.entries(ended);
+      tx.sql.exec(`UPDATE session SET ${columns.map(([k]) => `${k} = ?`).join(", ")} WHERE id = ?`, ...columns.map(([, v]) => v), c.id);
+      tx.stamp("session", c.id);
+      if (bot.done_at !== null && working(summaryOf(c))) tx.interrupt(c.id);
+    }
+    const has = summaryOf(c).settings ?? {};
+    const differs = Object.fromEntries(Object.entries(settings).filter(([k, v]) => JSON.stringify((has as Record<string, unknown>)[k]) !== JSON.stringify(v)));
+    if (Object.keys(differs).length > 0) tx.accept(c.id, { id: `ie_${crockfordNow(`follow\0${c.id}\0${tx.version()}`, 16)}`, kind: "settings", body: differs });
+  }
+}
+
+/**
+ * The thread `s` is a bot (4.5), safe to run twice: whatever sets `bot` runs it (mutations/changes.ts), and Org's
+ * hourly pass for every bot that has no conversation of its owner. Its owner has a conversation with it, the ones it
+ * had the last time it was one are as it is, and its log is told it is a self, from when it refuses a person's turn.
+ * Nothing is stored for the self's first block: its runner asks at each turn's start.
  */
 export function becomeBot(tx: Tx, s: SessionRec): void {
   if (s.parent_session !== null || s.role !== null) return;
+  if (!conversationFree(tx.sql, s, personKey(s.owner))) return;
   if (s.bot !== 1) {
     tx.sql.exec("UPDATE session SET bot = 1 WHERE id = ?", s.id);
     tx.stamp("session", s.id);
   }
   const self = readSession(tx.sql, s.id)!;
   if (!isSelf(self)) return;
-  // Those it had the last time it was one are its again, wherever they were put since.
-  for (const c of tx.sql.exec<SessionRec>("SELECT * FROM session WHERE conversation_key IS NOT NULL AND id != ?", conversationId(self.id, personKey(self.owner)))) {
-    if (c.id === conversationId(self.id, c.conversation_key!)) conversationOf(tx, self, c.conversation_key!);
-  }
+  follow(tx, self);
   const { made } = conversationOf(tx, self, personKey(self.owner));
   // Where its own log stood: what is above is the talk it had as a thread, which its page shows above the chat (8.3).
   const end = summaryOf(self).lastSeq;
@@ -152,16 +173,24 @@ export function becomeBot(tx: Tx, s: SessionRec): void {
     const count = tx.sql.exec<{ seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'bot_event'")[0]?.seq ?? 0;
     tx.sql.exec("UPDATE session SET told = ? WHERE id = ?", count, self.id);
   }
+  // Who reaches what follows from whether it is a bot, for it and everything beneath it (5.1).
   tx.sendAccess(self.id);
+  for (const under of descendantsOf(tx.sql, self.id)) tx.sendAccess(under.id);
 }
 
 /**
  * The hourly pass: every open bot that has no conversation of its owner gets them (`becomeBot`), and a bot of a
- * thread in Slack, which there is none of (the note above), is a thread again, by `unmake`.
+ * thread in Slack, which there is none of (the note above), is a thread again, by `unmake`. Each bot's log and its
+ * conversations' are told their access again: a push that failed for good is made up for here.
  */
 export function convertBots(tx: Tx, unmake: (s: SessionRec) => void): void {
   for (const s of tx.sql.exec<SessionRec>("SELECT * FROM session WHERE bot = 1 AND parent_session IS NULL AND role IS NULL")) {
-    if (s.slack_thread_key !== null) unmake(s);
-    else if (s.done_at === null && !readSession(tx.sql, conversationId(s.id, personKey(s.owner)))) becomeBot(tx, s);
+    if (s.slack_thread_key !== null) {
+      unmake(s);
+      continue;
+    }
+    if (s.done_at === null && !readSession(tx.sql, conversationId(s.id, personKey(s.owner)))) becomeBot(tx, s);
+    tx.sendAccess(s.id);
+    for (const c of conversationsOf(tx.sql, s)) tx.sendAccess(c.id);
   }
 }

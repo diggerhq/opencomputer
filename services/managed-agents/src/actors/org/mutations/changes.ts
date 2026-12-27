@@ -7,12 +7,14 @@
 // `inverse` the values before it. So the Undo of a Done restores exactly what that Done closed.
 
 import { recheckSources } from "../actor.js";
+import { becomeBot, conversationsOf } from "../conversations.js";
 import { trackLeft } from "../legacy-projection.js";
 import { descendantsOf, readSession } from "../records.js";
 import { scheduleChanged } from "../schedule-active.js";
 import type { ScheduleRec } from "../schedule-rows.js";
 import { summaryOf, working } from "../summary.js";
 import type { Tx } from "../tx.js";
+import { markDone } from "./done.js";
 
 export type Table = "session" | "need" | "proposal" | "arrangement" | "schedule";
 export const TABLES: ReadonlySet<string> = new Set(["session", "need", "proposal", "arrangement", "schedule"]);
@@ -73,10 +75,25 @@ export class Changes {
       const s = readSession(tx.sql, key);
       if (s && working(summaryOf(s))) tx.interrupt(key);
     }
-    // Whether its log takes a person's words, and who reaches what is beneath it, follow from whether it is a bot (design 028 4.1, 5.1).
+    // A bot's conversations end with it and are open with it (design 028 3.4), whatever ended or opened it: Done, Reopen,
+    // a rule, an Undo of any of them. In this op, so its Undo restores them.
+    if (table === "session" && "done_at" in values && ((row.done_at ?? null) === null) !== ((values.done_at ?? null) === null)) {
+      const self = readSession(tx.sql, key)!;
+      for (const c of conversationsOf(tx.sql, self)) {
+        if (self.done_at !== null && c.done_at === null) markDone(this, c, self.outcome);
+        else if (self.done_at === null && c.done_at !== null) this.set("session", c.id, { done_at: null, outcome: null, done_by: null, earlier_at: null });
+      }
+    }
+    // Whether its log takes a person's words, and who reaches what is beneath it, however deep, follow from whether it
+    // is a bot (design 028 4.1, 5.1). Whatever makes it one, an Undo too, gives it its conversations (`becomeBot`).
     if (table === "session" && "bot" in values && (row.bot ?? 0) !== (values.bot ?? 0)) {
+      if (values.bot === 1) becomeBot(tx, readSession(tx.sql, key)!);
       tx.sendAccess(key);
-      for (const under of tx.sql.exec<{ id: string }>("SELECT id FROM session WHERE parent_session = ?", key)) tx.sendAccess(under.id);
+      for (const under of descendantsOf(tx.sql, key)) {
+        tx.sendAccess(under.id);
+        // Its row says whether it is a conversation, which follows from this (feed-rows.ts).
+        if (under.conversation_key !== null) tx.stamp("session", under.id);
+      }
     }
     if (table === "session" && "writers" in values) {
       tx.sendAccess(key);

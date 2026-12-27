@@ -16,7 +16,7 @@ import { accessOf } from "./access.js";
 import { slackFilesSetting } from "./attachments.js";
 import { applyCiPatch, checkCiPatch, ciSettings } from "./ci-settings.js";
 import { recheckSources } from "./actor.js";
-import { accessRows, audienceOf } from "./audience.js";
+import { accessRows, accessView, audienceOf } from "./audience.js";
 import { sessionRow } from "./feed-rows.js";
 import { AGENT_THREADS_MAX } from "./limits.js";
 import { agentsOf, conversationsOf, isSelf, selfOf } from "./conversations.js";
@@ -113,6 +113,11 @@ export function parseAccess(sql: Sql, value: unknown): SessionAccess | Refusal {
 function setAccess(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
   const self = selfOf(tx.sql, s) ?? s;
   for (const each of [self, ...conversationsOf(tx.sql, self)]) setAccessOf(tx, each, wanted);
+}
+
+/** `s` is shared as `as` is: the conversation that stayed beneath a thread while it was no bot (conversations.ts `follow`). */
+export function shareAs(tx: Tx, s: SessionRec, as: SessionRec): void {
+  setAccessOf(tx, s, accessView(as));
 }
 
 /** One session's access: its `writers`, and when the audience changes, its rows under the new one with `gone` to the old (spec 18.7). */
@@ -221,7 +226,9 @@ export function createSession(
       const from = parse<Origin>(starter.origin, { type: "api", client: null, slack: null });
       origin = { type: from.type, client: from.client, slack: null };
       // What a bot's conversation starts goes beneath the bot (design 028 5.1): a runner names itself when it is told no place.
-      if (named === undefined || named === starter.id) parent = selfOf(sql, starter) ?? starter;
+      // A bot is a top-level thread, whoever starts it.
+      if ((named === undefined && !body.bot) || named === starter.id) parent = selfOf(sql, starter) ?? starter;
+      else if (named === undefined) parent = null;
       else if (named !== null) {
         // Under a thread it acts on, or another top-level thread of the same owner.
         const t = readSession(sql, named);
@@ -242,6 +249,7 @@ export function createSession(
       return refusal("taken", 409, "A session with this id exists.");
     }
 
+    if (parent && body.bot) return refusal("refused", 409, "A bot is a top-level session: start it without a parent.", { reason: "not_top" });
     const no = parent ? placeRefusal(sql, null, parent.id) : null;
     if (no === "is_conversation") return refusal("refused", 409, "Nothing is started under a bot's conversation. Start it under the bot.", { reason: "is_conversation" });
     if (no) return refusal("refused", 409, "Threads go at most three deep. Start it under a thread higher up, or at the top level.", { reason: "too_deep" });
@@ -290,7 +298,14 @@ export function createSession(
       audience: rows.audience,
       parentSession: parent?.id ?? null,
     };
-    startThread(tx, made, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments }, surfaces);
+    // A bot is made of the thread once it is there, the one way a thread becomes one (design 028 4.5): refused, nothing is made.
+    let refused: Refusal | null = null;
+    tx.attempt(() => {
+      startThread(tx, made, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments }, surfaces);
+      if (body.bot) refused = mutation(tx, p, "thread.bot", { sid: id, bot: true });
+      return { ok: refused === null };
+    });
+    if (refused) return refused;
     if (starter?.slack_thread_key) tx.owe({ group: id, call: "Slack.announce", body: { sessionId: id, parent: starter.id, brief: (body.input ?? "").slice(0, 280) } });
     const s = readSession(sql, id)!;
     return { ok: true, session: apiSession(sql, s, p), place: null, duplicate: false, acts: acts(s) };
@@ -335,6 +350,7 @@ const STATUS_OF: Record<string, number> = { not_found: 404, invalid_request: 400
 
 const WORDS: Record<string, string> = {
   not_top: "Only a top-level session can be a bot.",
+  conversation_taken: "Another session has the id its owner's conversation with it would have.",
   slack_thread: "A thread in Slack cannot be a bot yet.",
   is_conversation: "A bot's conversation ends with its bot, stays where it is, and is not a bot itself.",
 };

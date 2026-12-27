@@ -172,6 +172,7 @@ const LEFT: Record<string, string> = {
   cycle: "it would be under itself",
   not_top: "a bot is not put under another thread",
   is_conversation: "a bot's conversation stays where it is, with nothing under it",
+  conversation_taken: "another thread has the id its owner's conversation with it would have",
   is_bot: "a bot stays in the list",
   under_done: "that thread is done",
   not_found: "it is not one of your threads",

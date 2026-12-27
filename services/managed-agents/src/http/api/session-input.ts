@@ -89,7 +89,7 @@ export function createInput(body: unknown): { value: CreateSession; attachments?
   const input = asObject(body);
   const bad = (field: string, message: string) => ({ error: [400, "invalid_request", message, { field }] as [number, string, string, Record<string, unknown>] });
   if (!input) return bad("", "The body must be a JSON object.");
-  const fields = new Set(["id", "input", "turnId", "title", "model", "effort", "mode", "speed", "metadata", "trackId", "parent", "role", "access", "attachments"]);
+  const fields = new Set(["id", "input", "turnId", "title", "model", "effort", "mode", "speed", "metadata", "trackId", "parent", "role", "access", "attachments", "bot"]);
   for (const field of Object.keys(input)) if (!fields.has(field)) return bad(field, `Unknown field ${field}.`);
   // The first turn's attachments (work 126): ids the route reserves before the create; with them `input` may be empty.
   const attachments = checkAttachments(input.attachments);
@@ -135,6 +135,10 @@ export function createInput(body: unknown): { value: CreateSession; attachments?
   if (input.role !== undefined) {
     if (input.role !== "start") return bad("role", "role is start.");
     value.role = "start";
+  }
+  if (input.bot !== undefined) {
+    if (typeof input.bot !== "boolean") return bad("bot", "bot must be a boolean.");
+    value.bot = input.bot;
   }
   // Org checks it (org/sessions.ts `parseAccess`).
   if (input.access !== undefined) value.access = input.access as CreateSession["access"];

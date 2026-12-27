@@ -16,7 +16,7 @@ import { DAY_MS, RETAIN_MS } from "./limits.js";
 import { rank, refWords, wordsOf } from "./match.js";
 import { parse } from "./parse-json.js";
 import { IS_CONVERSATION, descendantsOf, isConversation, nameOfMember, readSession, threadOfTrack, topOf, type SessionRec } from "./records.js";
-import { selfOf } from "./conversations.js";
+import { personKey, selfOf } from "./conversations.js";
 import { docOf } from "./mutations/doc.js";
 import { openNeeds, shownNeeds } from "./needs.js";
 import { arrangementOf, forgetThing } from "./page.js";
@@ -359,8 +359,14 @@ const lines = <R>(sql: Sql, rows: SessionRec[], results: Map<string, R>, none: R
  * than the bot's latest to it. An approximation, shown to the bot and to nobody else.
  */
 function waits(sql: Sql, c: SessionRec): boolean {
-  const latest = (to: string, by: string): number => sql.exec<{ n: number | null }>("SELECT MAX(n) AS n FROM occurrence WHERE session_id = ? AND kind = 'message.received' AND by = ?", to, `agent:${by}`)[0]!.n ?? 0;
-  return latest(c.parent_session!, c.id) > latest(c.id, c.parent_session!);
+  const bot = c.parent_session!;
+  const latest = sql.exec<{ up: number | null; down: number | null }>(
+    `SELECT MAX(CASE WHEN session_id = ?1 AND by = 'agent:' || ?2 THEN n END) AS up, MAX(CASE WHEN session_id = ?2 AND by = 'agent:' || ?1 THEN n END) AS down
+       FROM occurrence WHERE kind = 'message.received' AND session_id IN (?1, ?2)`,
+    bot,
+    c.id,
+  )[0]!;
+  return (latest.up ?? 0) > (latest.down ?? 0);
 }
 
 /** What one `start` carries at most: of the Doc, in characters, and of the threads open beneath a bot. It says how much there is in all. */
@@ -412,13 +418,15 @@ export function start(sql: Sql, p: Principal, sessionId: string, now: number): S
 export const EARLIER_MESSAGES = 20;
 
 /**
- * Whether a conversation's start is to carry `earlier`, and from where in its bot's log: only its first block (it
- * has said nothing yet), of a bot that talked as a thread before it was one. The read itself is the wrapper's.
+ * Whether a conversation's start is to carry `earlier`, and from where in its bot's log: only the first block (it
+ * has said nothing yet) of its owner's conversation, of a bot that talked as a thread before it was one. The read itself is the wrapper's.
  */
 export function earlierFrom(sql: Sql, sessionId: string): { bot: string; seq: number } | null {
   const own = readSession(sql, sessionId);
   const self = own ? selfOf(sql, own) : null;
-  if (!own || !self || self.bot_from_seq === null || (summaryOf(own).lastAgentSeq ?? 0) > 0) return null;
+  // Its owner's alone: it is their talk with the thread that is quoted. A conversation under a client's key, or another person's, gets none.
+  if (!own || !self || own.conversation_key !== personKey(self.owner)) return null;
+  if (self.bot_from_seq === null || (summaryOf(own).lastAgentSeq ?? 0) > 0) return null;
   return { bot: self.id, seq: self.bot_from_seq };
 }
 
