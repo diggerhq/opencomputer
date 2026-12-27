@@ -36,7 +36,7 @@ import { ConnectCard } from './ConnectCard'
 import { Conversation } from './Conversation'
 import { LiveStatus } from './LiveStatus'
 import { Delivered } from './Delivered'
-import { deleteAsk, markDone, replyTo } from './thread-acts'
+import { botItem, deleteAsk, markDone, mayBeBot, replyTo } from './thread-acts'
 import { InspectLink } from './InspectLink'
 import { SettingsPickers } from './SettingsPickers'
 import { deviceOf } from './device-meta'
@@ -316,7 +316,7 @@ export function ThreadPane({ sid, sheet = false }: {
       { label: 'Find in thread', onSelect: () => (phone ? atOnce(() => surface.openFind()) : surface.openFind()) },
       { label: 'Rename', onSelect: () => setRenaming(sid) },
     ]
-    const targets = surface.targets(sid)
+    const targets = thread.bot ? [] : surface.targets(sid)
     if (targets.length)
       items.push({
         label: 'Move under',
@@ -337,7 +337,8 @@ export function ThreadPane({ sid, sheet = false }: {
       items.push({ label: 'Mark done', onSelect: onDone })
     if (!thread.done && thread.earlier)
       items.push({ label: 'Bring back', onSelect: () => surface.reopen(sid) })
-    if (!thread.done)
+    if (mayBeBot(surface, thread)) items.push(botItem(surface, thread))
+    if (!thread.done && !thread.bot)
       items.push({
         label: thread.keep ? 'Stop keeping' : 'Keep in list',
         className: NARROW,

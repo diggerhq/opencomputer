@@ -70,7 +70,7 @@ export function ThreadLine({
         </>
       )}
       <span className="flex-1" />
-      {!thread.done && (
+      {!thread.done && !thread.bot && (
         <Button variant="ghost" size="meta" className={WIDE} onClick={() => surface.keep(sid, !thread.keep)}>
           {I.keep}
           {thread.keep ? 'Stop keeping' : 'Keep in list'}

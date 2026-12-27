@@ -4,7 +4,7 @@ import { Pressable } from '@/components/ui/pressable'
 import { cn } from '@/lib/utils'
 import { derive, type NeedRow } from '@opencomputer/sdk/computer'
 import { useHome, useList, useS, useSurface } from '../hooks'
-import { askLine, failureLine, ixOf, underView, type ThreadView } from '../store/views'
+import { askLine, emptyList, failureLine, ixOf, openTops, underView, type ThreadView } from '../store/views'
 import { choices } from '../ui/ask-choices'
 import { Clear, Examples } from '../ui/Home'
 import { accepts, meta, since, suggests, usePath } from '../ui/home-row'
@@ -27,7 +27,7 @@ export function PhoneHome() {
   // A reply begun here is home's: away from it, the box is for a new thread again.
   useEffect(() => () => useReply.setState({ need: null }), [])
   const clear = !needsYou.length && !home.suggested.length && !home.toLookAt.length
-  const first = clear && !list.things.length && !list.loose.length && !list.earlier.length && !list.done.length && !list.earlierMore && !list.doneMore
+  const first = clear && emptyList(list)
   return (
     <div ref={ref} data-phone-scroll="" className="absolute inset-0 flex flex-col gap-6 overflow-y-auto overscroll-contain pt-1 pb-6 *:first:mt-auto">
       {first && <h2 className="px-6 text-center text-xl font-semibold tracking-tight">What are you working on?</h2>}
@@ -80,7 +80,7 @@ function useWorking(): ThreadView[] {
     if (derive.isWorking(t.session)) out.push(t)
     for (const k of underView(rows, me, t.id).open) walk(k)
   }
-  for (const t of [...list.things, ...list.loose]) walk(t)
+  for (const t of openTops(list)) walk(t)
   return out.sort((a, b) => b.session.lastActiveAt.localeCompare(a.session.lastActiveAt))
 }
 

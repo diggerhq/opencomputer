@@ -55,6 +55,7 @@ export function turnSummary(turn: Turn): TurnSummary | null {
   if (!ENDED_TURN_STATUSES.has(turn.status) || turn.endedAt === null) return null;
   return {
     id: turn.id,
+    ...(turn.cause !== undefined ? { cause: turn.cause } : {}),
     status: turn.status as TurnSummary["status"],
     endedAt: turn.endedAt,
     text: turn.text,

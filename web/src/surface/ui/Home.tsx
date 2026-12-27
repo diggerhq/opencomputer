@@ -4,23 +4,23 @@ import { derive, type NeedRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
 import { Textarea } from '@/components/ui/textarea'
-import { Select } from '@/components/form'
 import { cn } from '@/lib/utils'
 import { computerQueryKey, getComputer } from '@/managed-agents/computer-api'
 import { exampleAsks } from '@/managed-agents/computer-state'
 import { trackSuggestionUsed } from '@/managed-agents/computer-analytics'
 import { Receipts } from './Receipts'
-import { useHome, useList, useS, useSurface, useWorkingCount } from '../hooks'
-import { askLine, failureLine, ixOf } from '../store/views'
+import { useHome, useList, useS, useScope, useSurface, useWorkingCount } from '../hooks'
+import { askLine, emptyList, failureLine, ixOf } from '../store/views'
 import { choices } from './ask-choices'
 import { Composer } from './Composer'
 import { ASK, accepts, LIST, meta, since, suggests, usePath } from './home-row'
 import { I } from './icons'
 import { InspectLink } from './InspectLink'
 import { TitleMk } from './Mark'
-import { oneLayer } from './one-layer'
 import { COMPOSER, IN, MEASURE } from './pane-classes'
 import { SettingsPickers } from './SettingsPickers'
+import { StartAs } from './StartAs'
+import { BOT_PLACEHOLDER } from './start-thread'
 
 // Home (design 026 4.2): what waits for the person as small rows, and at the foot the box, placed
 // and drawn as a thread's is. A row opens the conversation where it came from; its chevron opens
@@ -38,14 +38,7 @@ export function Home() {
     !home.needsYou.length && !home.suggested.length && !home.toLookAt.length
   // The question and the examples are for a person with no threads yet. For
   // anyone else, nothing waiting is one line.
-  const first =
-    clear &&
-    !list.things.length &&
-    !list.loose.length &&
-    !list.earlier.length &&
-    !list.done.length &&
-    !list.earlierMore &&
-    !list.doneMore
+  const first = clear && emptyList(list)
   return (
     <div className={cn(IN, 'bg-background animate-in fade-in-0 absolute inset-0 z-2 duration-200')}>
       <div
@@ -142,45 +135,32 @@ export function Section(props: { title: string; count?: number; children: ReactN
   )
 }
 
-// The box: a new thread, or a message to one of the things (the scope). Sent to a thing, the person
+// The box: a new thread, a new bot, or a message to one of the bots and things (the scope). Sent to a thing, the person
 // stays on home, as the reply lands in its conversation.
 function Box() {
   const surface = useSurface()
-  const scope = useS((s) => s.scope)
-  const things = useList().things
+  const target = useScope()
+  const bot = useS((s) => s.startBot)
   const settings = useS((s) => s.startSettings)
-  const target = things.find((t) => t.id === scope) ?? null
   return (
     <Composer
       draftKey="new"
       placeholder={
-        target ? `Tell ${target.title || 'it'}…` : 'A question, a fix, or something bigger'
+        target ? `Tell ${target.title || 'it'}…` : bot ? BOT_PLACEHOLDER : 'A question, a fix, or something bigger'
       }
       className={COMPOSER}
       // The start box is its composer: New lands in it.
       // eslint-disable-next-line jsx-a11y/no-autofocus
       autoFocus
       onSend={(text) => {
-        if (!target) return void surface.start(text, { open: true, draftKey: 'new', settings })
+        if (!target) return void surface.start(text, { open: true, draftKey: 'new', bot, settings })
         // The files of the start box were uploaded for a new thread: the send takes them to this one.
         surface.send(target.id, text, { draftKey: 'new' })
         surface.toast({ text: `Sent to ${target.title || 'the thread'}` })
       }}
       tools={
         <div className="flex min-w-0 flex-wrap items-center gap-1">
-          {things.length > 0 && (
-            <Select
-              value={target?.id ?? 'new'}
-              onValueChange={(v) => surface.setScope(v === 'new' ? null : v)}
-              options={[
-                { value: 'new', label: 'New thread' },
-                { separator: true },
-                ...things.map((t) => ({ value: t.id, label: t.title || 'Untitled' })),
-              ]}
-              className="text-muted-foreground hover:bg-hover hover:text-foreground h-7 w-auto max-w-48 border-transparent px-2 text-xs whitespace-nowrap"
-              onEscapeKeyDown={oneLayer}
-            />
-          )}
+          <StartAs targets />
           {!target && (
             <SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />
           )}

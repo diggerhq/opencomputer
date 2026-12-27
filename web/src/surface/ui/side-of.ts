@@ -28,8 +28,8 @@ export function sideOf(rows: Rows, thread: ThreadView, device: ResultRow | null)
     ),
   ].map((m) => ({ ...m, visible: visible(m.result) }))
   const under = derive.childrenOf(ix, thread.id).length > 0
-  // A thing's Doc: one written, or room to write one on a top-level thread with threads under it.
-  const doc = rows.doc.has(thread.id) || (!thread.parent && (thread.thing || under))
+  // A thing's Doc: one written, or room to write one on a top-level thread with threads under it. A bot starts from its own.
+  const doc = thread.bot || rows.doc.has(thread.id) || (!thread.parent && (thread.thing || under))
   // The thread's own needs are in its conversation; the column lists them only beside others.
   const others = needs.some((n) => n.threadId !== thread.id)
   const schedules = schedulesOf(rows, thread.id)

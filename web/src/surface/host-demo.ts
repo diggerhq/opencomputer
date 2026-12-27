@@ -147,7 +147,7 @@ function silentTurn(last: Recorded): Recorded[] {
     { ...base, id: 'ev_demo_silent_1', seq: last.seq + 1, turnId, type: 'message.received', actor: slack, data: { input: 'the old invoice mock, for whoever picks this up', ifBusy: 'queue', delivery: 'started', attachments: [SILENT_FILE], surfaceId: SLACK_SURFACE } },
     { ...base, id: 'ev_demo_silent_2', seq: last.seq + 2, turnId: null, type: 'session.status_changed', data: { from: 'idle', to: 'running' } },
     { ...base, id: 'ev_demo_silent_3', seq: last.seq + 3, turnId, type: 'turn.started', data: { turn: { trigger: 'message' } } },
-    { ...base, id: 'ev_demo_silent_4', seq: last.seq + 4, turnId, type: 'turn.completed', data: {} },
+    { ...base, id: 'ev_demo_silent_4', seq: last.seq + 4, turnId, type: 'turn.completed', data: { silent: true } },
     { ...base, id: 'ev_demo_silent_5', seq: last.seq + 5, turnId: null, type: 'session.status_changed', data: { from: 'running', to: 'idle' } },
   ]
 }

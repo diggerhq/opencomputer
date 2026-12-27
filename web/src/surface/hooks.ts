@@ -133,3 +133,10 @@ export function useLast(s: ScheduleRow): string | null {
     return s.lastRun.status === 'reported' ? words : words[0].toLowerCase() + words.slice(1)
   })
 }
+
+/** The bot or thing home's box sends to, or null when it starts one. */
+export function useScope(): ThreadView | null {
+  const id = useS((s) => s.scope)
+  const { bots, things } = useList()
+  return [...bots, ...things].find((t) => t.id === id) ?? null
+}

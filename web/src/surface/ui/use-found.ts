@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ResultRow } from '@opencomputer/sdk/computer'
 import { useList, useS, useSurface } from '../hooks'
-import type { Mark, ThreadView } from '../store/views'
+import { openTops, type Mark, type ThreadView } from '../store/views'
 import { rank, wordsOf } from './find-text'
 import { pullRef, resultTitle } from './result-text'
 
@@ -89,7 +89,7 @@ export function useFound(text: string): Found {
       if (rank(words, t.title) !== null) own.push({ kind: 'thread', id: t.id, name: t.title, mark: t.mark, within, at: t.session.lastActiveAt })
       for (const k of surface.under(t.id).open) add(k, within ?? t.title)
     }
-    if (words.length) for (const t of [...list.things, ...list.loose, ...list.earlier, ...list.done]) add(t)
+    if (words.length) for (const t of [...openTops(list), ...list.earlier, ...list.done]) add(t)
     own.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''))
     const answered = reply.q === q
     const kept = q.length < 2 ? NONE : reply

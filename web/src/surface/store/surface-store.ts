@@ -22,7 +22,7 @@ import type { RouteView } from './routes'
 import type { Location, Pane } from '../host'
 import { NOWHERE } from '../host'
 import { trackLinkCopied } from '@/lib/funnel-analytics'
-import { blockedIn, runNotes } from './blocked'
+import { blockedIn, botsSpoke, runNotes } from './blocked'
 import { watchConversations } from './conversations'
 import { hotPathMeter, appTurnFact } from './hot-path'
 import { saveMerged } from './doc-save'
@@ -37,7 +37,7 @@ import { pageWake } from './page-wake'
 import { serverReads } from './server-reads'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
 import { KEPT, NO_COUNTS, type Counts, type Kept, type Landing, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
-import { homeView, ixOf, listView, placesView, threadView, underView, type ListView, type ThreadView } from './views'
+import { homeView, ixOf, listView, openTops, placesView, threadView, underView, type ListView, type ThreadView } from './views'
 
 // The surface's one store (spec 26.2): what the server last said, the
 // person's unconfirmed writes replayed on top, and what is open on screen.
@@ -99,6 +99,7 @@ export function createSurface(o: SurfaceOptions) {
     arrive: here.thread && (here.at !== null || here.call) ? { sid: here.thread, at: here.at, call: here.call, q: here.q, n: 1 } : null,
     find: null,
     scope: null,
+    startBot: false,
     stale: false,
     device: null,
     doc: null,
@@ -208,7 +209,7 @@ export function createSurface(o: SurfaceOptions) {
   const AHEAD = 10
   const readAhead = async () => {
     const l = list()
-    const shown = [...l.things.flatMap((t) => [t, ...underView(get().rows, me, t.id).open]), ...l.loose]
+    const shown = openTops(l).flatMap((t) => [t, ...underView(get().rows, me, t.id).open])
     const next = shown.sort(
       (a, b) => Number(!!b.mark) - Number(!!a.mark) || (a.session.lastActiveAt < b.session.lastActiveAt ? 1 : a.session.lastActiveAt > b.session.lastActiveAt ? -1 : 0),
     )
@@ -267,8 +268,9 @@ export function createSurface(o: SurfaceOptions) {
           })
     if (!blockedBefore || blockedBefore.size !== now.size) host.badge(now.size)
     blockedBefore = new Set(now.keys())
-    // What a run reported is announced the same way, and is not counted: nothing waits (design 027 4.4).
-    const told = runNotes(s.rows, me)
+    // What a run reported, and what a bot said unasked, is announced the same way, and is not counted:
+    // nothing waits (design 027 4.4, 028 4.4).
+    const told = new Map([...botsSpoke(s.rows, me), ...runNotes(s.rows, me)])
     if (toldBefore && s.synced) for (const [id, n] of told) if (!toldBefore.has(id)) host.notify(n)
     toldBefore = new Set(told.keys())
   }
@@ -620,7 +622,9 @@ export function createSurface(o: SurfaceOptions) {
     openHome(start = false) {
       go({ ...NOWHERE, start })
     },
-    openStart() {
+    // `bot`: what it starts is a bot.
+    openStart(bot = false) {
+      set({ startBot: bot, ...(bot && { scope: null }) })
       go({ ...NOWHERE, start: true })
     },
     // On a phone, the list, what is in the thread, or search, over the place; back puts it away.
@@ -738,7 +742,11 @@ export function createSurface(o: SurfaceOptions) {
     },
     // Home's box sends to this thing, or starts a new thread (null).
     setScope(scope: string | null) {
-      set({ scope })
+      set({ scope, startBot: false })
+    },
+    // Or a bot.
+    setStartBot() {
+      set({ scope: null, startBot: true })
     },
     setStartSettings(patch: SettingsPatch) {
       set({ startSettings: { ...get().startSettings, ...patch } })
@@ -814,14 +822,14 @@ export function createSurface(o: SurfaceOptions) {
     // A1, A22: the agent decides what this becomes; `open` lands on it. The
     // start box's files were uploaded to `startSession` (D8): that is the id.
     // `draftKey`: the composer it was typed in, cleared here. `parent`: the thread it starts under,
-    // named on its create. `replace`: it takes the place it was started from, in the host's history.
-    start(input: string, opt: { open: boolean; draftKey?: string; parent?: string | null; settings?: SettingsPatch; replace?: boolean }) {
+    // named on its create. `bot`: it is one from its first turn. `replace`: it takes the place it was started from, in the host's history.
+    start(input: string, opt: { open: boolean; draftKey?: string; parent?: string | null; bot?: boolean; settings?: SettingsPatch; replace?: boolean }) {
       const attachments = attachmentsOf('new')
       const id = attachments ? (get().startSession ?? undefined) : undefined
-      const r = client.createSession({ id, input, ...(opt.parent ? { parent: opt.parent } : {}), ...opt.settings, attachments })
+      const r = client.createSession({ id, input, ...(opt.parent ? { parent: opt.parent } : {}), ...(opt.bot ? { bot: true } : {}), ...opt.settings, attachments })
       meter.sent(r.id, r.turnId, { newThread: true, typingMs: opt.draftKey ? takeDraft(opt.draftKey) : undefined, ...prepare.started() })
       setDraftAttachments('new', [])
-      set({ startSession: null, ...(opt.draftKey === 'new' && { startSettings: {} }) })
+      set({ startSession: null, ...(opt.draftKey === 'new' && { startSettings: {}, startBot: false }) })
       settle(r)
       if (opt.open) go({ ...NOWHERE, thread: r.id }, { started: true, replace: opt.replace })
       return r.id
@@ -1045,7 +1053,7 @@ export function createSurface(o: SurfaceOptions) {
       const refused = derive.placeRefusal(ix, sid, parent, THREAD_DEPTH_MAX)
       if (refused)
         return toast({
-          text: refused === 'cycle' ? 'A thread cannot go under one of its own' : `Threads go at most ${THREAD_DEPTH_MAX} deep`,
+          text: refused === 'cycle' ? 'A thread cannot go under one of its own' : refused === 'not_top' ? 'A bot stays at the top level' : `Threads go at most ${THREAD_DEPTH_MAX} deep`,
           tone: 'error',
         })
       mutate('thread.place', { sid, parent })
@@ -1066,11 +1074,16 @@ export function createSurface(o: SurfaceOptions) {
         if (t.id !== sid && t.id !== from && !derive.placeRefusal(ix, sid, t.id, THREAD_DEPTH_MAX)) out.push(t)
         if (t.id !== sid) for (const k of underView(rows, me, t.id).open) walk(k)
       }
-      for (const t of [...l.things, ...l.loose]) walk(t)
+      for (const t of openTops(l)) walk(t)
       return out
     },
     keep(sid: string, keep: boolean) {
       mutate('thread.keep', { sid, keep })
+    },
+    // Its conversation, Doc, schedules and the threads under it stay as they are, either way (design 028 4.1).
+    setBot(sid: string, bot: boolean) {
+      const sent = mutate('thread.bot', { sid, bot })
+      toast({ text: bot ? 'It is a bot now' : 'It is a thread again', undo: () => undoOf(sent) })
     },
     // `threads`: what becomes of the threads under it, owed when it has any: kept ones go to the top.
     deleteThread(sid: string, threads?: 'keep' | 'delete') {

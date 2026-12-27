@@ -112,6 +112,8 @@ export interface State extends Kept {
   find: { sid: string; q: string; n: number } | null
   // Home's box sends to this thing, not to a new thread.
   scope: string | null
+  // Home's box starts a bot, not a plain thread.
+  startBot: boolean
   // The device shown in a thread page's side column, in place of its sections: the page's id and the device's session.
   device: { page: string; sid: string } | null
   // The page whose side column shows its thing's Doc, in place of its sections.
