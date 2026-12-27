@@ -107,14 +107,14 @@ function notForBot(tx: Tx, s: SessionRec): string | null {
  * closed. One op, so Undo restores exactly what this Done closed.
  */
 const threadDone: MutationFn = (tx, p, args) => {
-  if (!optStr(args.outcome, 200)) return refuse("invalid_request", "outcome");
+  if (!optStr(args.outcome, 500)) return refuse("invalid_request", "outcome");
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   const bot = botStarted(tx, p, t.s);
   if (!ownerOnly(p, t.s) && !bot) return refuse("not_found");
   if (t.s.done_at !== null) return applied();
   if (bot) {
-    if (!isStr(args.outcome, 200)) return refuse("invalid_request", "outcome");
+    if (!isStr(args.outcome, 500)) return refuse("invalid_request", "outcome");
     const no = notForBot(tx, t.s);
     if (no) return refuse("refused", no);
   }
