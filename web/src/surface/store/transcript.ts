@@ -46,6 +46,9 @@ export type Item =
   | { kind: 'subagents'; key: string; subs: SubRow[]; at: string }
   // A message the person sent Elsewhere from here (work 182): it stays, and says where it went (store/routes.ts).
   | { kind: 'sent'; key: string; op: OpRow; at: string }
+  // What another agent sent this thread (`from`: its thread), drawn as one line that opens to the whole of it:
+  // it is written for the agent here, not for the person (G4).
+  | { kind: 'passed'; key: string; text: string; from: string | null; at: string }
   // A line that is not a message: a structural change, "Stopped", a failure.
   | { kind: 'line'; key: string; text: string; tone: 'muted' | 'error'; at: string; undo?: string; undone?: boolean; fix?: Fix; open?: string }
 
@@ -225,9 +228,8 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         // Journals before the computer stopped using the git author name carry " via Computer".
         const name = e.actor?.name?.replace(/ via Computer$/, '')
         if (!text && !attachments) break
-        // What another agent passes to a thread is a marked line, not the person speaking (G4).
         if (e.actor?.via === 'agent') {
-          if (text) items.push({ kind: 'line', key: messageKey(e), text, tone: 'muted', at: e.createdAt })
+          if (text) items.push({ kind: 'passed', key: messageKey(e), text, from: e.actor.id ?? null, at: e.createdAt })
         } else {
           const item: User = {
             kind: 'user',
