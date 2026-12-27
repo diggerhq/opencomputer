@@ -1,10 +1,9 @@
-// The computer's session API at the edge (work 084): which routes are open,
+// The computer's session API at the edge (work 084): that every route goes to blue,
 // what the assertion says about the key, the wire Worker for workspace files,
 // CORS, and telling blue about created and revoked keys.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import worker, { type Env } from "./index";
-import { isComputerApiRoute } from "./computer_api";
 
 const ORG = "22222222-2222-4222-8222-222222222222";
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -167,62 +166,33 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("computer API allowlist", () => {
-  // The agent's doc_read and doc_edit read this route; it was served and not open, so every Doc read answered 404.
+describe("computer API forwarding", () => {
+  // Which routes exist and their scopes are managed-agents' route table
+  // (services/managed-agents/src/http/api/route-table.ts); the edge forwards
+  // every `/computer/*` call as it came, and blue answers 404 off its table.
   it.each([
-    ["GET", "/computer/work/threads/cs_01h/doc"],
-    ["GET", "/computer/work/threads/cs_01h/doc/revisions"],
-    ["GET", "/computer/work/threads/cs_01h/doc/revisions/3"],
-    ["PUT", "/computer/work/threads/cs_01h/doc"],
-    ["PUT", "/computer/work/threads/cs_01h/bot"],
-    // Every other route of the API is held to this list by managed-agents' test/computer-api-http-edge.test.ts.
-    ["GET", "/computer/work/threads/cs_01h"],
-  ])("opens %s %s", (method, suffix) => {
-    expect(isComputerApiRoute(method, suffix)).toBe(true);
-  });
-
-  it.each([
-    // Blue's internal key sync is the edge's to call, never a client's.
-    ["POST", "/computer/keys/sync"],
-    ["POST", "/computer/keys/revoke"],
-    ["DELETE", "/computer/sessions/cs_01h"],
-    ["POST", "/computer/sessions/cs_01h/aside"],
-    ["PUT", "/computer/sessions/cs_01h/workspace/file"],
-    ["POST", "/computer/sessions/cs_01h/turns/tn_1"],
-    // Attachments: the row is made by the PUT of its id, there is no POST; the bytes never come here.
-    ["POST", "/computer/sessions/cs_01h/attachments"],
-    ["GET", "/computer/sessions/cs_01h/attachments/at_01h/content"],
-    ["PUT", "/computer/sessions/cs_01h/attachments/at_01h/content"],
-    ["GET", "/computer/sessions/cs_01h/attachments/at_01h/complete"],
-    ["GET", "/computer/sessions/cs_01h/attachments/at_01h/fail"],
-    ["PUT", "/computer/sessions/cs_01h/attachments/at_01h/url"],
-    ["GET", "/computer/sessions/../me"],
-    ["GET", "/computer/sessions/.hidden"],
-    ["GET", "/computer/sessions/a%2Fb"],
-    ["GET", "/computer/sessions/cs_01h/unknown"],
-    ["POST", "/computer/slack/install"],
-    ["PUT", "/computer/service-connections"],
-    ["PUT", "/computer/settings"],
-    ["GET", "/computer/settings/apiAccessDefault"],
-    ["POST", "/computer/ci"],
-    ["GET", "/computer/ci/jobs"],
-    // No handler behind them in managed-agents.
-    ["GET", "/computer/work/items"],
-    ["GET", "/computer/work/items/22"],
-    ["GET", "/computer/work/items/22/history"],
-    ["GET", "/computer/work/sessions/cs_01h/items"],
-    ["GET", "/computer/webhooks"],
-    ["PUT", "/computer/webhooks/wh_1"],
-    ["DELETE", "/computer/webhooks/wh_1"],
-    ["POST", "/computer/work/items/22/close"],
-    ["DELETE", "/computer/work/repository"],
-    ["PUT", "/computer/work/repositories"],
-    ["GET", "/computer/work/files"],
-    ["POST", "/computer/work/sessions/cs_01h/items"],
-    ["GET", "/computer/work/sessions/cs_01h"],
-    ["GET", "/computer/work/sessions/../items"],
-  ])("refuses %s %s", (method, suffix) => {
-    expect(isComputerApiRoute(method, suffix)).toBe(false);
+    ["GET", "/me"],
+    ["GET", "/work/threads/cs_01h/doc/revisions/3"],
+    ["GET", "/work/items"],
+    ["POST", "/slack/install"],
+    ["PUT", "/service-connections"],
+  ])("forwards %s %s to blue on the API surface", async (method, path) => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await worker.fetch(
+      api(path, {
+        method,
+        headers: { cookie: await sessionCookie(), origin: ORIGIN },
+        ...(method === "GET" ? {} : { body: "{}" }),
+      }),
+      testEnv(new FakeDB()),
+      testCtx().ctx,
+    );
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toBe(`${BLUE}/v1/computer${path}`);
+    const headers = new Headers((fetchMock.mock.calls[0][1] as RequestInit).headers);
+    expect(headers.get("x-opencomputer-surface")).toBe("api");
   });
 });
 
