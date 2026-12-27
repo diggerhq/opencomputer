@@ -363,9 +363,9 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       {/* The stem's height leaves the same gap under the mark on one line as on two. */}
       {kids && <Stem level={1} on={open} className={line ? 'h-6' : 'h-2 phone:h-3'} />}
       {line ? (
-        <TitleMk mark={t.mark} square={t.thing} stack={t.thing && kids} className={cn('[&>span]:size-2', !t.mark && QUIET_IN)} />
+        <TitleMk mark={t.mark} square={t.thing} className={cn('[&>span]:size-2', !t.mark && QUIET_IN)} />
       ) : (
-        <Mk mark={t.mark} square={t.thing} stack={t.thing && kids} className={cn(DOT_CLASS, !t.mark && QUIET)} />
+        <Mk mark={t.mark} square={t.thing} className={cn(DOT_CLASS, !t.mark && QUIET)} />
       )}
       {/* A closed thing's chevron always shows, so it has its own room; an open one's comes with the pointer, and on a phone always. */}
       <span
