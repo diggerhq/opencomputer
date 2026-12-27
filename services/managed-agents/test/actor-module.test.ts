@@ -225,6 +225,32 @@ describe("owed", () => {
       expect(owed.groups(sql)).toEqual([]);
     });
   });
+  it("a send whose other group's send asks for a run of the first is sent once, also after its first await", async () => {
+    await withSql("owed-reenter-nested", async (sql) => {
+      owed.add(sql, { group: "a", call: "a1", at: 0 });
+      const sent: string[] = [];
+      const asked: Promise<void>[] = [];
+      const send = async (call: string): Promise<void> => {
+        sent.push(call);
+        if (sent.length > 6) return; // a second sender of the same row would recurse without end
+        if (call === "a1") {
+          // Delayed: the run of `a` is well under way when its send reaches into another group.
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          owed.add(sql, { group: "b", call: "b1", at: 0 });
+          await owed.run(sql, send, Date.now(), quiet, "b");
+        }
+        if (call === "b1") {
+          // And that group's send owes the first group a call and asks for its run, while `a1` is still in flight.
+          owed.add(sql, { group: "a", call: "a2", at: 0 });
+          asked.push(owed.run(sql, send, Date.now(), quiet, "a"));
+        }
+      };
+      await owed.run(sql, send, Date.now(), quiet, "a");
+      await Promise.all(asked);
+      expect(sent).toEqual(["a1", "b1", "a2"]);
+      expect(owed.groups(sql)).toEqual([]);
+    });
+  });
   it("due: a call that waited for an event goes now", async () => {
     await withSql("owed-due", async (sql) => {
       const later = Date.now() + 3_600_000;
