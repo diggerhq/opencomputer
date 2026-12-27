@@ -12,8 +12,8 @@
 // - a message is never lost to the read, nor held long: a thread that is not
 //   a bot waits THREAD_MS at most and is told nothing of a failure; a bot, or
 //   a thread not known yet, waits BOT_MS and is told, and the block stays owed;
-// - a bot is told of a Doc that changed once per change, and only when it was
-//   not its own edit;
+// - a bot is told once of a Doc that someone else changed, never of its own
+//   edit; how much of the Doc and of the threads it starts from is Org's to say;
 // - what is written here is in what the model reads only, inside BLOCK, so it
 //   is never taken for the person's words (harness/title.ts).
 
@@ -25,19 +25,24 @@ import { BOT_NOTE, inBlock, noteText, TURNED } from './role-notes.js';
 import type { Work } from './work.js';
 
 /** `GET /work/threads/{sid}/start`. */
-type Start = { bot: false; summary: string | null } | { bot: true; summary: string | null; doc: { rev: number; text: string }; threads: Listed[] };
+type Start =
+  | { bot: false; summary: string | null }
+  | {
+      bot: true;
+      summary: string | null;
+      at: string;
+      /** `text`: its beginning, of `length` characters. `by`: who saved it last. */
+      doc: { rev: number; by: string | null; text: string; length: number };
+      /** The bot, then those beneath it, what it may have to act on first; `open`: how many there are, listed or not. */
+      threads: Listed[];
+      open: number;
+    };
 
 const THREAD_MS = 1000;
 const BOT_MS = 10_000;
 /** One try within them. */
 const TRY_MS = 4000;
 const AGAIN_MS = 300;
-/** The Doc as the block carries it: what is beyond is read with doc_read. */
-export const DOC_MAX = 24_000;
-/** The threads beneath it, in characters. */
-const THREADS_MAX = 12_000;
-/** The order they are listed in: what the bot may have to act on first. */
-const ORDER = ['needs_you', 'finished', 'working'];
 
 const UNLOADED = 'Your Doc and what is open beneath you could not be loaded just now. Read the Doc with doc_read, and list_work, before you rely on what you remember.';
 const UNKNOWN = `If this thread is a bot, ${UNLOADED[0]!.toLowerCase()}${UNLOADED.slice(1)}`;
@@ -93,9 +98,11 @@ export class StartBlock {
     this.seen = rev;
   }
 
-  /** The bot changed its Doc from `base` to `rev`: it knows the new one if it knew the old. */
-  docSaved(base: number, rev: number): void {
-    if (this.seen === base) this.seen = rev;
+  /** The agent changed its Doc from `base` to `rev`. Whether it knew `base`: a bot edits from the block, and a person may have edited since. */
+  docSaved(base: number, rev: number): boolean {
+    const knew = this.told !== 'bot' || this.seen === base;
+    this.seen = rev;
+    return knew;
   }
 
   private get actor(): boolean {
@@ -112,7 +119,7 @@ export class StartBlock {
     if (this.missed) return inBlock(UNLOADED);
     if (!got?.bot || got.doc.rev === this.seen) return '';
     this.seen = got.doc.rev;
-    return inBlock(CHANGED);
+    return got.doc.by === `agent:${this.work.session().id}` ? '' : inBlock(CHANGED);
   }
 
   private asThread(): string {
@@ -125,7 +132,7 @@ export class StartBlock {
     if (!got?.bot) return inBlock(BOT_NOTE, UNLOADED); // owed still
     this.told = 'bot';
     this.seen = got.doc.rev;
-    return inBlock(first, BOT_NOTE, this.page.note().trim(), docText(got.doc), threadsText(got.threads, this.work.session().id));
+    return inBlock(first, BOT_NOTE, this.page.note().trim(), docText(got.doc), threadsText(got, this.work.session().id));
   }
 
   private async ask(): Promise<void> {
@@ -162,18 +169,15 @@ async function within<T>(ms: number, p: Promise<T>): Promise<T> {
   return Promise.race([p, late]).finally(() => clearTimeout(timer));
 }
 
-function docText({ rev, text }: { rev: number; text: string }): string {
+function docText({ rev, text, length }: Extract<Start, { bot: true }>['doc']): string {
   if (!text.trim()) return 'Your Doc is empty.';
-  const more = text.length > DOC_MAX ? `\n---\nThat is the first ${DOC_MAX} characters of ${text.length}: read the rest with doc_read, and make it shorter.` : '\n---';
-  return `Your Doc, revision ${rev}:\n---\n${text.slice(0, DOC_MAX)}${more}`;
+  const more = length > text.length ? `\n---\nThat is the first ${text.length} characters of ${length}: read the rest with doc_read, and make it shorter.` : '\n---';
+  return `Your Doc, revision ${rev}:\n---\n${text}${more}`;
 }
 
-function threadsText(threads: Listed[], me: string): string {
-  const at = `${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`;
-  const rank = (t: Listed) => (t.id === me ? -1 : (ORDER.indexOf(t.state ?? '') + ORDER.length + 1) % (ORDER.length + 1));
-  const rows = [...threads].sort((a, b) => rank(a) - rank(b)).map((t) => listRow(t, me));
-  let size = 0;
-  const shown = rows.filter((r) => (size += r.length + 1) <= THREADS_MAX);
-  const head = rows.length > 1 ? `You and the threads beneath you that are not Done, as they stood at ${at}:` : `No thread is open beneath you, as of ${at}. You:`;
-  return [head, ...shown, ...(shown.length < rows.length ? [`and ${rows.length - shown.length} more: list_work`] : [])].join('\n');
+function threadsText({ threads, open, at }: Extract<Start, { bot: true }>, me: string): string {
+  const when = `${at.slice(0, 16).replace('T', ' ')} UTC`;
+  const head = open ? `You and the threads beneath you that are not Done, ${open} in all, as they stood at ${when}:` : `No thread is open beneath you, as of ${when}. You:`;
+  const more = open + 1 - threads.length;
+  return [head, ...threads.map((t) => listRow(t, me)), ...(more > 0 ? [`and ${more} more, not listed here`] : [])].join('\n');
 }

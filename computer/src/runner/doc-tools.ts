@@ -63,8 +63,8 @@ export function docTools(w: Work, start?: StartBlock): CalvinTool[] {
           try {
             const r = await mutate(w, 'doc.save', { ...d.of, baseRev: d.rev, text }, { key: keyOf(call) });
             doc = { ...d, rev: Number(r?.value?.rev ?? d.rev + 1), text };
-            start?.docSaved(d.rev, doc.rev);
-            return `Saved revision ${doc.rev}.`;
+            const knew = start?.docSaved(d.rev, doc.rev) ?? true;
+            return `Saved revision ${doc.rev}.${knew ? '' : ' Someone else had changed the Doc since you last read it, and their change is in it too: doc_read it.'}`;
           } catch (e) {
             doc = undefined; // whatever was refused, the next edit starts from a fresh read
             if (e instanceof CloudError && e.reason === 'proposed') return 'These are a person\'s lines: the change is proposed to them and applies when they accept. Do not retry it.';
