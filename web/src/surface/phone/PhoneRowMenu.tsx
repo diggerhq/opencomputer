@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useSurface, useThread } from '../hooks'
 import { MenuItems, type MenuItem } from '../ui/MenuButton'
-import { botItem, deleteAsk, markDone, mayBeBot } from '../ui/thread-acts'
+import { botItem, deleteAsk, keepItem, markDone, mayBeBot } from '../ui/thread-acts'
 import { useConfirm } from '../ui/use-confirm'
 import { useHold } from './hold'
 
@@ -34,7 +34,8 @@ export function PhoneRowMenu() {
         : { label: 'Mark done', onSelect: () => markDone(surface, thread, confirm) },
     ]
     if (mayBeBot(surface, thread)) list.push(botItem(surface, thread))
-    if (!thread.done && !thread.bot) list.push({ label: thread.keep ? 'Stop keeping' : 'Keep in list', onSelect: () => surface.keep(thread.id, !thread.keep) })
+    const keep = keepItem(surface, thread)
+    if (keep) list.push(keep)
     if (surface.canLink) list.push({ label: 'Copy link', onSelect: () => surface.copyLink({ thread: thread.id }) })
     list.push('sep', { label: 'Delete', danger: true, onSelect: () => confirm(deleteAsk(surface, thread)) })
     return list
