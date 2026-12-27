@@ -116,34 +116,94 @@ describe("managed-agent runtime usage billing", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("acknowledges a segment of an org not billed through Autumn, and records it", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch");
+  const noCustomer = async () => Response.json({ code: "customer_not_found" }, { status: 404 });
+
+  // Both measures of a session: the lease and the turn. Each must leave a record.
+  it.each(["idle", "turn_settled"])(
+    "acknowledges a %s segment of a legacy org that has no Autumn customer, and records all of it",
+    async (closeReason) => {
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(noCustomer);
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+      const response = await post(
+        {
+          close_reason: closeReason,
+          segment_started_at: "2026-12-27T10:00:00.000Z",
+          segment_ended_at: "2026-12-27T10:01:00.000Z",
+        },
+        { OPENCOMPUTER_DB: orgDb("legacy") },
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ ok: true, billed: false });
+      expect(fetchMock).toHaveBeenCalledTimes(1); // the customer read; nothing is tracked
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(log.mock.calls[0][0])).toEqual({
+        event: "agent_runtime_usage_unbilled",
+        account_id: "org_1",
+        billing_provider: "legacy",
+        session_id: "session_1",
+        deployment_id: "dep_1",
+        agent_id: "agent_1",
+        microvm_id: "vm_1",
+        resource_tier: "2gb_1vcpu",
+        quantity_seconds: 60,
+        segment_started_at: "2026-12-27T10:00:00.000Z",
+        segment_ended_at: "2026-12-27T10:01:00.000Z",
+        close_reason: closeReason,
+        idempotency_key: "lease_1:final",
+      });
+    },
+  );
+
+  it("bills an org that has an Autumn customer even when D1 says legacy", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ id: "org_1", balances: { credits: { remaining: 10 } } }))
+      .mockResolvedValueOnce(Response.json({ balance: { remaining: 9 } }));
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
 
     const response = await post({ close_reason: "idle" }, { OPENCOMPUTER_DB: orgDb("legacy") });
 
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ ok: true, billed: false });
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(JSON.parse(log.mock.calls[0][0])).toMatchObject({
-      event: "agent_runtime_usage_unbilled",
-      account_id: "org_1",
-      quantity_seconds: 60,
-      idempotency_key: "lease_1:final",
-    });
+    expect(await response.json()).toMatchObject({ ok: true, billed: true });
+    expect(fetchMock).toHaveBeenLastCalledWith("https://autumn.test/v1/track", expect.anything());
+    expect(log).not.toHaveBeenCalled();
   });
 
   it.each([
-    ["an Autumn org whose customer is missing", "autumn"],
-    ["an org D1 does not know", null],
-  ])("asks blue to retry for %s", async (_, provider) => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
-      Response.json({ code: "customer_not_found" }, { status: 404 }),
-    );
+    ["an Autumn org whose customer is missing", "autumn", "idle"],
+    ["a turn of an Autumn org whose customer is missing", "autumn", "turn_settled"],
+    ["an org with a provider this code does not know", "stripe", "idle"],
+    ["an org D1 does not know", null, "idle"],
+  ])("asks blue to retry for %s", async (_, provider, closeReason) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(noCustomer);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
 
-    const response = await post({}, { OPENCOMPUTER_DB: orgDb(provider) });
+    const response = await post({ close_reason: closeReason }, { OPENCOMPUTER_DB: orgDb(provider) });
 
     expect(response.status).toBe(502);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("asks blue to retry when the provider cannot be read", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(noCustomer);
+    const failing = {
+      prepare: () => ({ bind: () => ({ first: async () => Promise.reject(new Error("D1 down")) }) }),
+    } as unknown as D1Database;
+
+    const response = await post({}, { OPENCOMPUTER_DB: failing });
+
+    expect(response.status).toBe(502);
+  });
+
+  it("asks blue to retry for a legacy org when Autumn cannot be read", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("down", { status: 503 }));
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const response = await post({}, { OPENCOMPUTER_DB: orgDb("legacy") });
+
+    expect(response.status).toBe(502);
+    expect(log).not.toHaveBeenCalled();
   });
 
   it("asks blue to retry when Autumn cannot be read", async () => {
