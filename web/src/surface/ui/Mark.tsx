@@ -15,10 +15,10 @@ const MARK: Record<string, string> = {
 }
 // The mark on its row's first line: beside the title it belongs to, not between
 // the title and the line under it.
-export function TitleMk({ mark, small, className }: { mark: Mark; small?: boolean; className?: string }) {
+export function TitleMk({ mark, small, square, className }: { mark: Mark; small?: boolean; square?: boolean; className?: string }) {
   return (
     <span className={cn('flex h-lh flex-none items-center self-start', className)}>
-      <Mk mark={mark} small={small} />
+      <Mk mark={mark} small={small} square={square} />
     </span>
   )
 }
@@ -26,10 +26,13 @@ export function TitleMk({ mark, small, className }: { mark: Mark; small?: boolea
 export function Mk({
   mark,
   small,
+  square,
   className,
 }: {
   mark: Mark
   small?: boolean
+  // A thing's mark is a small square, a loose thread's a dot: the shape says which kind, the colour its state.
+  square?: boolean
   className?: string
 }) {
   const ref = useRef<HTMLSpanElement>(null)
@@ -43,7 +46,8 @@ export function Mk({
       ref={ref}
       data-mark-dot={mark ?? ''}
       className={cn(
-        'relative inline-block flex-none rounded-full',
+        'relative inline-block flex-none',
+        square ? 'rounded-xs' : 'rounded-full',
         small ? 'size-[0.4375rem]' : 'size-[0.5625rem]',
         mark && MARK[mark],
         className,

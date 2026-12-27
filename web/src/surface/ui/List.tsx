@@ -14,7 +14,7 @@ import { useList, useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { atOnce } from '../phone/nav'
 import { PHONE } from '../phone/use-phone'
-import { nameOf, scheduledView, threadView, underView, type ListView, type ThreadView } from '../store/views'
+import { nameOf, scheduledView, threadsOf, threadView, underView, type ListView, type ThreadView } from '../store/views'
 import type { Rows } from '../store/rows'
 import { linked } from '../store/passage'
 import { Hint } from './Acts'
@@ -24,8 +24,8 @@ import { Mk, TitleMk } from './Mark'
 import { MenuItems, type MenuItem } from './MenuButton'
 import { startThread } from './start-thread'
 
-// S1, design 026 4.1: the list. Bots, then Things, then Loose, then the Earlier and Done
-// folds, each in `position` order, drawn as one virtual list so a long Earlier
+// S1, design 026 4.1: the list. Bots, then Threads (things and loose threads together, a
+// thing's mark a square), then the Earlier and Done folds, each in `position` order, drawn as one virtual list so a long Earlier
 // costs only what is on screen. A thing opens to show the threads under it.
 
 // A row; `data-sel` marks the open one, which J and K move from.
@@ -274,9 +274,9 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       {/* The stem's height leaves the same gap under the mark on one line as on two. */}
       {kids && <Stem level={1} on={open} className={line ? 'h-6' : 'h-2 phone:h-3'} />}
       {line ? (
-        <TitleMk mark={t.mark} className={cn('[&>span]:size-2', !t.mark && QUIET_IN)} />
+        <TitleMk mark={t.mark} square={t.thing} className={cn('[&>span]:size-2', !t.mark && QUIET_IN)} />
       ) : (
-        <Mk mark={t.mark} className={cn(DOT_CLASS, !t.mark && QUIET)} />
+        <Mk mark={t.mark} square={t.thing} className={cn(DOT_CLASS, !t.mark && QUIET)} />
       )}
       {/* A closed thing's chevron always shows, so it has its own room; an open one's comes with the pointer, and on a phone always. */}
       <span
@@ -430,13 +430,13 @@ function BotsLabel({ none }: { none: boolean }) {
   )
 }
 
-function LooseLabel() {
+function ThreadsLabel() {
   const surface = useSurface()
   // Dropped here, a thread goes out to the top.
   const drop = useDrop(null, (sid) => surface.place(sid, null))
   return (
     <div className={cn(SEC, 'rounded-md', drop.over && 'bg-row-selected')} {...drop.props}>
-      Loose
+      Threads
     </div>
   )
 }
@@ -462,9 +462,8 @@ function Scheduled({ n }: { n: number }) {
 
 // The list as rows, in the order they are drawn.
 type Row =
-  | { kind: 'sec'; key: string; label: string }
   | { kind: 'bots'; key: string; none: boolean }
-  | { kind: 'loose'; key: string }
+  | { kind: 'threads'; key: string }
   | { kind: 'top'; key: string; t: ThreadView; open: boolean; kids: boolean; apart: boolean; dim?: boolean }
   | { kind: 'kid'; key: string; t: ThreadView; kids: boolean }
   | { kind: 'finished'; key: string; parent: string; n: number; depth: number; open: boolean }
@@ -513,10 +512,9 @@ function rowsOf(list: ListView, s: Shown): Row[] {
   }
   rows.push({ kind: 'bots', key: 'sec:bots', none: !list.bots.length })
   for (const t of list.bots) top(t)
-  if (list.things.length) rows.push({ kind: 'sec', key: 'sec:things', label: 'Things' })
-  for (const t of list.things) top(t)
-  if (list.loose.length) rows.push({ kind: 'loose', key: 'sec:loose' })
-  for (const t of list.loose) top(t, true)
+  const threads = threadsOf(list)
+  if (threads.length) rows.push({ kind: 'threads', key: 'sec:threads' })
+  for (const t of threads) top(t, !t.thing)
   rows.push({ kind: 'gap', key: 'gap:scheduled' }, { kind: 'scheduled', key: 'scheduled', n: scheduledView(s.rows, s.me).length })
   if (list.earlier.length + list.earlierMore + list.done.length + list.doneMore) rows.push({ kind: 'gap', key: 'gap' })
   const earlier = list.earlier.length + list.earlierMore
@@ -552,8 +550,7 @@ const APART = { wide: 8, phone: 16 } // pt-2 phone:pt-4
 function sizeOf(r: Row): number {
   const phone = matchMedia(PHONE).matches
   switch (r.kind) {
-    case 'sec':
-    case 'loose':
+    case 'threads':
       return 36
     case 'bots':
       return r.none ? 60 : 36
@@ -672,12 +669,10 @@ export function List() {
 
   const draw = (r: Row, on: number): ReactNode => {
     switch (r.kind) {
-      case 'sec':
-        return <div className={SEC}>{r.label}</div>
       case 'bots':
         return <BotsLabel none={r.none} />
-      case 'loose':
-        return <LooseLabel />
+      case 'threads':
+        return <ThreadsLabel />
       case 'gap':
         return <div className="h-2.5" />
       case 'top':
