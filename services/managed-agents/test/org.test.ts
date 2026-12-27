@@ -9,6 +9,8 @@ import { STEPS } from "../src/actors/org/schema.js";
 import { sessionRow } from "../src/actors/org/feed-rows.js";
 import { readSession } from "../src/actors/org/records.js";
 import { emptySummary } from "../src/actors/org/summary.js";
+import type { SessionLogRpc } from "../src/actors/session-log/contract.js";
+import { agent, openLog, ORG } from "./session-log-kit.js";
 import { changesAt, transact } from "../src/actors/org/tx.js";
 
 /** Org's transaction helpers and one mutation, on a real Durable Object's storage (spec 35.1, 37.3). */
@@ -725,6 +727,29 @@ describe("Org's knowledge repository", () => {
 import { age } from "../src/actors/org/work.js";
 
 describe("Org: a thread under another, a pull request and the work reads", () => {
+  it("starts a thread for an agent that may not act on it, and its log takes the first turn", async () => {
+    const [starter, other] = ["cs_0000000000000090", "cs_0000000000000091"];
+    // Not under the agent: at the top level, and under another top-level thread of its owner.
+    for (const [parent, id] of [[null, "cs_0000000000000092"], [other, "cs_0000000000000093"]] as const) {
+      const org = `starts-${parent ?? "top"}`;
+      const { sent, access } = await withActor(org, async (actor) => {
+        const sent: Parameters<SessionLogRpc["accept"]>[] = [];
+        const log = actor.out.log;
+        actor.out = { ...actor.out, log: (sid) => ({ ...log(sid), accept: async (...args) => (sid === id && sent.push(args), log(sid).accept(...args)) }) };
+        await actor.createSession(member("usr_a", org), { id: starter });
+        await actor.createSession(member("usr_a", org), { id: other });
+        expect(await actor.createSession(agent(starter, { org }), { id, input: "Look into it", parent })).toMatchObject({ ok: true, acts: false });
+        await actor.drain();
+        return { sent, access: await actor.access(id) };
+      });
+      expect(sent).toHaveLength(1);
+      const [p, entry, opts] = sent[0]!;
+      const log = await openLog({ access });
+      expect(await log.stub.accept({ ...p, org: ORG }, entry)).toEqual({ ok: false, code: "forbidden" });
+      expect(await log.stub.accept({ ...p, org: ORG }, entry, opts)).toMatchObject({ ok: true, duplicate: false });
+    }
+  });
+
   it("starts a thread under the caller with no role, applies the rules and answers the reads", async () => {
     await withActor("work", async (org, fakes, sql) => {
       const a = member("usr_a", "work");
