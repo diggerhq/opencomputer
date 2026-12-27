@@ -2,7 +2,8 @@
 
 import { byOf, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
-import type { SessionRec } from "./records.js";
+import { readSession, type SessionRec } from "./records.js";
+import { selfOf } from "./conversations.js";
 import { sharedWith } from "./audience.js";
 import { parse } from "./parse-json.js";
 
@@ -37,13 +38,16 @@ export const isOwnSession = (p: Principal, sessionId: string): boolean => p.kind
 
 /**
  * What an agent may do with a thread (design 026 5.6), the one rule every tool and read uses:
- * `act` on itself and every thread under it; `tell` its parent; a person's actor may `arrange` every
+ * `act` on itself and every thread under it; `tell` its parent; a bot's conversation as its bot, but for the bot's
+ * other conversations, and `tell` the bot (design 028 5.1); a person's actor may `arrange` every
  * thread of theirs, which is to read it and to move it by `work.edit`, and nothing that `act` allows;
  * nothing else, which every caller answers as `not_found`.
  */
 export function reach(sql: Sql, p: Principal, s: Pick<SessionRec, "id" | "parent_session">): "act" | "tell" | "arrange" | null {
   if (p.kind !== "agent" || !p.session) return null;
   if (p.session === s.id) return "act";
+  const bot = botOfConversation(sql, p.session);
+  if (bot !== null) return bot === s.id ? "tell" : beneathBot(sql, bot, s) ? "act" : null;
   const seen = new Set([s.id]);
   for (let up = s.parent_session; up !== null && !seen.has(up); ) {
     if (up === p.session) return "act";
@@ -54,6 +58,25 @@ export function reach(sql: Sql, p: Principal, s: Pick<SessionRec, "id" | "parent
   if (own?.parent_session === s.id) return "tell";
   const theirs = sql.exec("SELECT 1 FROM actor a JOIN session s ON s.owner = a.owner WHERE a.session_id = ? AND s.id = ? AND s.role IS NULL", p.session, s.id);
   return theirs.length > 0 ? "arrange" : null;
+}
+
+/** The bot whose conversation the session is (design 028 3.3); null for any other. */
+function botOfConversation(sql: Sql, sessionId: string): string | null {
+  const own = readSession(sql, sessionId);
+  return own ? (selfOf(sql, own)?.id ?? null) : null;
+}
+
+/** Whether `s` is beneath `bot` and neither a conversation of it nor beneath one: what each of its conversations acts on as the bot does (design 028 5.1). */
+function beneathBot(sql: Sql, bot: string, s: Pick<SessionRec, "id" | "parent_session">): boolean {
+  let at: { id: string; parent_session: string | null; conversation_key: string | null } | undefined = sql.exec<{ id: string; parent_session: string | null; conversation_key: string | null }>(
+    "SELECT id, parent_session, conversation_key FROM session WHERE id = ?",
+    s.id,
+  )[0];
+  for (let hops = 0; at && at.parent_session !== null && hops < 64; hops++) {
+    if (at.parent_session === bot) return at.conversation_key === null;
+    at = sql.exec<{ id: string; parent_session: string | null; conversation_key: string | null }>("SELECT id, parent_session, conversation_key FROM session WHERE id = ?", at.parent_session)[0];
+  }
+  return false;
 }
 
 /**

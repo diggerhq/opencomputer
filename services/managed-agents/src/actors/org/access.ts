@@ -5,6 +5,7 @@ import type { Sql } from "../../durable/sql.js";
 import { chainOf, childrenOf, readSession } from "./records.js";
 import { sharedWith } from "./audience.js";
 import { parse } from "./parse-json.js";
+import { conversationsOf, isSelf } from "./conversations.js";
 
 /**
  * A session's access as its SessionLog and its machine hold it, from the rows as they are now.
@@ -15,7 +16,10 @@ export function accessOf(sql: Sql, sessionId: string): Access | null {
   const s = readSession(sql, sessionId);
   if (!s) return null;
   const agents = new Set<string>();
-  for (const up of chainOf(sql, s).slice(1)) agents.add(`agent:${up.id}`);
+  const chain = chainOf(sql, s);
+  for (const up of chain.slice(1)) agents.add(`agent:${up.id}`);
+  // What is beneath a bot is each of its conversations' to act on, as it is the bot's (design 028 5.1); another conversation is not.
+  if (chain.length > 1 && chain.at(-2)!.conversation_key === null) for (const c of conversationsOf(sql, chain.at(-1)!)) agents.add(`agent:${c.id}`);
   const readers = [...agents, ...sharedWith(s)];
   if (s.role === "actor") readers.push(`user:${s.owner}`);
   // Its owner's actor. Not pushed to the logs of threads from before it: they ask when it first reads them (session-log).
@@ -35,5 +39,7 @@ export function accessOf(sql: Sql, sessionId: string): Access | null {
     readers,
     machine: s.machine,
     revision: version,
+    // Its log refuses a person's turn from when it holds this (design 028 4.1).
+    ...(isSelf(s) ? { bot: true } : {}),
   };
 }

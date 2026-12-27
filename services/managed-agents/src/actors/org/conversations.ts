@@ -79,7 +79,7 @@ export function conversationOf(tx: Tx, bot: SessionRec, key: string, first: Star
         createdBy: "platform",
         placedBy: null,
         writers: parse<"members" | string[]>(bot.writers, "members"),
-        summary: emptySummary(summaryOf(bot).settings, null),
+        summary: emptySummary(summaryOf(bot).settings ?? {}, null),
         audience: bot.audience,
         parentSession: bot.id,
         doneAt: bot.done_at,
