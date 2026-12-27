@@ -30,6 +30,7 @@ on:
       - web/**
       - sdks/typescript/src/computer/**
       - sdks/typescript/schema/**
+      - computer/contracts/**
       - .github/workflows/gateway-image.yml
 
 permissions:

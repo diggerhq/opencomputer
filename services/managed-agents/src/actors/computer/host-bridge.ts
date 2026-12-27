@@ -10,22 +10,12 @@
 //
 // It goes when CALVIN_PROTOCOL_MIN is 9 and the Computer itself speaks sessions.
 
+import { UNCHANGED_TO_GATEWAY, UNCHANGED_TO_HOST, type GatewayToHost9, type HostToGateway9, type ModelRoute9, type ModelRoutes9 } from "../../../../../computer/contracts/host/frames.js";
+import type { ApiInput9 } from "../../../../../computer/contracts/host/input.js";
+import type { Home9, HostCredentials9, SessionReport9, SessionSpec9 } from "../../../../../computer/contracts/host/shapes.js";
 import type { CalvinGatewayToHost, CalvinHostToGateway, CalvinApiSurface } from "../../host-protocol/frames.js";
 import type { ModelRoute } from "../../host-protocol/model.js";
 import type { CalvinPerson } from "../../host-protocol/person.js";
-import {
-  UNCHANGED_TO_GATEWAY,
-  UNCHANGED_TO_HOST,
-  type ApiInput9,
-  type GatewayToHost9,
-  type Home9,
-  type HostCredentials9,
-  type HostToGateway9,
-  type ModelRoute9,
-  type ModelRoutes9,
-  type SessionReport9,
-  type SessionSpec9,
-} from "../../host-protocol/protocol-9.js";
 import type { CalvinHarness, CalvinRoleSpec, CalvinSessionReport, CalvinSessionSpec } from "../../host-protocol/session.js";
 import { parseSessionKey } from "../../host-protocol/session-key.js";
 import { NO_MODEL_CREDENTIAL } from "./held-for-org/model-access/model-key.js";
