@@ -461,6 +461,38 @@ describe("Org: session access (spec 36.2)", () => {
     });
   });
 
+  it("starts a thread's own agent, and nobody else, from its summary; a bot's also from its Doc and what is open under it", async () => {
+    await withActor("start", async (org, _fakes, sql) => {
+      const a = member("usr_a", "start");
+      const agentOf = (id: string): Principal => ({ ...a, subject: id, kind: "agent", via: "agent", audiences: [], session: id });
+      const [open, over, below] = ["cs_0000000000000051", "cs_0000000000000052", "cs_0000000000000053"] as const;
+      await org.createSession(a, { id: SID });
+      await org.createSession(agentOf(SID), { id: open, input: "Look" });
+      await org.createSession(agentOf(SID), { id: over, input: "Look too" });
+      await org.createSession(agentOf(open), { id: below, input: "Look closer" });
+      await org.mutate(a, { name: "thread.done", args: { sid: over }, idem: "d1" });
+      await org.mutate(agentOf(SID), { name: "doc.save", args: { sid: SID, baseRev: 0, text: "Kept" }, idem: "s1" });
+      sql.exec("UPDATE session SET page_summary = 'Minds the inbox' WHERE id = ?", SID);
+
+      expect(await org.start(agentOf(SID), SID)).toEqual({ bot: false, summary: "Minds the inbox" });
+      await org.mutate(a, { name: "thread.bot", args: { sid: SID, bot: true }, idem: "b1" });
+      expect(await org.start(agentOf(SID), SID)).toMatchObject({ bot: true, summary: "Minds the inbox", doc: { rev: 1, text: "Kept" }, threads: [{ id: SID }, { id: open, parent: SID }, { id: below, parent: open }] });
+      for (const other of [a, agentOf(open), { ...agentOf(SID), role: "actor" as never, session: over }]) expect(await org.start(other, SID)).toBeNull();
+    });
+  });
+
+  it("lists more threads than a query has parameters for", async () => {
+    await withActor("many", async (org, _fakes, sql) => {
+      const a = member("usr_a", "many");
+      await org.createSession(a, { id: SID });
+      const columns = sql.exec<{ name: string }>("PRAGMA table_info(session)").map((c) => c.name);
+      const from = columns.map((c) => (c === "id" ? "printf('cs_%016d', n + 1000)" : c === "parent_session" ? "s.id" : `s.${c}`)).join(", ");
+      sql.exec(`WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < 150) INSERT INTO session (${columns.join(", ")}) SELECT ${from} FROM k, session s WHERE s.id = ?`, SID);
+      const agent: Principal = { ...a, subject: SID, kind: "agent", via: "agent", audiences: [], session: SID };
+      expect((await org.overview(agent)).threads).toHaveLength(151);
+    });
+  });
+
   it("lets a key read and change its member's sessions with sessions:read alone, and keeps Work for work:read (spec 34.3)", async () => {
     await withActor("access-key", async (org, _fakes, sql) => {
       const a = member("usr_a", "access-key");
