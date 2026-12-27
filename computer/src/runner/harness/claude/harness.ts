@@ -181,7 +181,10 @@ function processSpec(spec: StartSpec, t: Translator): HarnessSpec {
   };
 }
 
-/** The tools and hooks of a fork that may only write the Doc: refused as a tool is called, whatever the mode, and nothing asked at its end. */
+/**
+ * The tools and hooks of a fork that may only write the Doc; nothing is asked at its end. Claude Code's own tools are
+ * refused in the hook alone, whatever the mode: a list without them would cost the fork its prompt cache.
+ */
 function limited(tools: CalvinTools, only: DocTurn): Pick<HarnessSpec, 'calvin' | 'hooks'> {
   return { calvin: calvinServer(tools, only.limit), hooks: { PreToolUse: [onlyTools(only)] } };
 }
@@ -189,6 +192,8 @@ function limited(tools: CalvinTools, only: DocTurn): Pick<HarnessSpec, 'calvin' 
 /** The fork compaction's view of a session: forks start with the session's options and are adopted as running harnesses. */
 function shadowHost(host: CompactorHost): ShadowHost {
   const forks = new WeakMap<Query, Translator>();
+  /** The harness a renewal's new conversation started in. */
+  let anewIn: { run: Running; t: Translator } | undefined;
   return {
     get info() {
       return host.info;
@@ -201,6 +206,9 @@ function shadowHost(host: CompactorHost): ShadowHost {
     },
     get background() {
       return host.run?.harness.background ?? false;
+    },
+    get startedAt() {
+      return anewIn && host.run === anewIn.run ? anewIn.t.startedAt : undefined;
     },
     get hooks() {
       return host.hooks;
@@ -215,7 +223,9 @@ function shadowHost(host: CompactorHost): ShadowHost {
     adopt: (q, inbox, id, ctx, anew) => {
       const t = forks.get(q) ?? new Translator();
       t.dropHeld();
-      host.adopt(running(q, inbox, t), id, ctx, anew);
+      const run = running(q, inbox, t);
+      anewIn = anew ? { run, t } : undefined;
+      host.adopt(run, id, ctx, anew);
     },
     setStatus: (s) => host.setStatus(s),
   };

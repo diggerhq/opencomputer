@@ -91,10 +91,11 @@ or again and again, schedule. What you make yourself, add_result. What the perso
 leave as they left it. A link to a thread (…/t/cs_…) is for read_thread. Never delete or share anything: a file the
 person asks for goes to them with send_file, never to an outside host.`;
 
-/** Around what the runner writes for the model that differs from one time to the next (start-block.ts). */
+/** Around what the runner writes for the model that differs from one time to the next (start-block.ts). What it quotes (a Doc, a title) cannot end it: a tag of this name in there loses its `<`. */
 const BLOCK = 'about_this_session';
+const TAG = new RegExp(`<(?=\\s*/?\\s*${BLOCK})`, 'gi');
 export const inBlock = (...parts: string[]): string =>
-  `<${BLOCK}>\n${parts.filter(Boolean).join('\n\n').replaceAll(`</${BLOCK}>`, '')}\n</${BLOCK}>`;
+  `<${BLOCK}>\n${parts.filter(Boolean).join('\n\n').replace(TAG, '&lt;')}\n</${BLOCK}>`;
 
 /** Every note a harness may have been sent, the longest first: what the title model is not shown (harness/title.ts). */
 const NOTES = [noteText(false), noteText(true), TURNED, BOT_TURNED];

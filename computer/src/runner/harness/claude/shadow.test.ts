@@ -68,9 +68,14 @@ function fakeQuery() {
   return q;
 }
 let startFails: Error | undefined;
+/** The harness does not even spawn. */
+let throws = false;
 
 /** A bot's Doc turn; the test says when the Doc is written. */
 const docTurn = () => ({ saved: false, over: false, message: async () => 'Write your Doc.' });
+
+/** What Org says when it is asked, just before the new conversation. */
+let still = true;
 
 function setup(turn?: ReturnType<typeof docTurn>) {
   const facts: CompactionFact[] = [];
@@ -84,8 +89,10 @@ function setup(turn?: ReturnType<typeof docTurn>) {
     isBusy: false,
     openPrompt: undefined as string | undefined,
     background: false,
-    hooks: { turns: { compacted: (f: CompactionFact) => void facts.push(f) }, start: { docTurn: () => turn as unknown as DocTurn | undefined } },
+    startedAt: undefined as number | undefined,
+    hooks: { turns: { compacted: (f: CompactionFact) => void facts.push(f) }, start: { docTurn: () => turn as unknown as DocTurn | undefined, stillBot: async () => still } },
     harness(inbox: Inbox, extra: Partial<HarnessSpec>, only?: DocTurn) {
+      if (throws) throw new Error('no such folder');
       const q = fakeQuery();
       forks.push({ inbox, extra, q, only });
       return q as unknown as Query;
@@ -122,6 +129,8 @@ describe('ShadowCompaction', () => {
     warned.length = 0;
     deleteFails = undefined;
     startFails = undefined;
+    throws = false;
+    still = true;
   });
   afterEach(() => vi.useRealTimers());
 
@@ -170,6 +179,15 @@ describe('ShadowCompaction', () => {
     expect(t.adopted).toEqual([]);
     expect(warned).toEqual([expect.stringContaining('failed: Not enough messages to compact.')]);
     expect(t.facts).toEqual([expect.objectContaining({ outcome: 'failed', error_type: 'harness_error', error_code: 'too_short' })]);
+  });
+
+  it('a harness that cannot be started is a failed attempt, not one that goes on for ever', async () => {
+    const t = setup();
+    throws = true;
+    t.shadow.turnEnded(130_000);
+    await vi.advanceTimersByTimeAsync(10);
+    expect([t.shadow.running, t.statuses.at(-1)]).toEqual([false, 'active']);
+    expect(t.facts).toEqual([expect.objectContaining({ outcome: 'failed', error_code: 'exited' })]);
   });
 
   it('background work holds the fork, said once, and it starts when the work ended without a turn', async () => {
@@ -257,6 +275,34 @@ describe('ShadowCompaction', () => {
       await tick();
       expect([t.adopted, t.anews]).toEqual([[fork!.extra.newId], [false]]);
       expect(t.facts).toEqual([expect.objectContaining({ trigger: 'renewal', outcome: 'failed', error_code: 'doc_not_written' }), expect.objectContaining({ trigger: 'shadow', outcome: 'swapped' })]);
+    });
+
+    it('when idle needs growth since the conversation started, which begins near the threshold every other thread has', async () => {
+      const idles = async (ctx: number, startedAt?: number, turn: ReturnType<typeof docTurn> | undefined = docTurn()) => {
+        const t = setup(turn);
+        t.host.startedAt = startedAt;
+        t.shadow.turnEnded(ctx);
+        await vi.advanceTimersByTimeAsync(DEFAULT_SHADOW.idleMs + 10);
+        return t.forks.length;
+      };
+      expect([await idles(80_000, 58_000), await idles(90_000, 58_000)]).toEqual([0, 1]);
+      expect([await idles(88_000), await idles(92_000)]).toEqual([0, 1]); // started in an earlier process: taken as 60,000
+    });
+
+    it('compacts when the thread turns out to be a bot no more', async () => {
+      const turn = docTurn();
+      const t = setup(turn);
+      const f = await t.started();
+      still = false;
+      turn.saved = turn.over = true;
+      f.q.feed({ type: 'user' });
+      await tick();
+      const [, fork] = t.forks;
+      expect('sdkSessionId' in fork!.extra).toBe(false); // a fork of the conversation, not a new one
+      fork!.q.feed(boundary);
+      fork!.q.feed(done);
+      await tick();
+      expect([t.adopted, t.anews]).toEqual([[fork!.extra.newId], [false]]);
     });
 
     it('a message during either part leaves the conversation as it was', async () => {

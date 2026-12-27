@@ -13,7 +13,9 @@
 // moment and dropped the same way: the fork is told to write the bot's Doc and
 // may do nothing else (doc-turn.ts); once it has, a new conversation is
 // started, which begins with the Doc (start-block.ts), and that one is adopted.
-// Where the Doc was not written, `/compact` in a fork, as for any thread.
+// Where the Doc was not written, or the thread is a bot no more, `/compact` in
+// a fork, as for any thread. A new conversation begins near the idle threshold
+// (`startsAt`), so when idle a bot is renewed for what it has grown since.
 //
 // Measured (Claude Code 2.1.295): the live transcript is untouched by the
 // fork; the fork file exists from the first moment, so a discarded fork is
@@ -66,6 +68,9 @@ export interface ShadowConfig {
   /** …or after `idleMs` without a turn, above this. */
   idleAt: number;
   idleMs: number;
+  /** A bot, whose new conversation starts with much of `idleAt` in it, is renewed when idle once it carries `growBy` more than it started with; `startsAt` where that was not seen. */
+  growBy: number;
+  startsAt: number;
   /** No new attempt within this of the last one, and at most `perHour` an hour. */
   cooldownMs: number;
   perHour: number;
@@ -81,6 +86,9 @@ export const DEFAULT_SHADOW: ShadowConfig = {
   compactAt: 120_000,
   idleAt: 60_000,
   idleMs: 40 * 60_000,
+  // Measured on Opus 5.5: 51,000 with a full Doc, 100 threads and the last messages, and 7,000 more of a workspace's own instructions.
+  growBy: 30_000,
+  startsAt: 60_000,
   cooldownMs: 2 * 60_000,
   perHour: 3,
   settleMs: 1_500,
@@ -140,7 +148,9 @@ export interface ShadowHost {
   readonly openPrompt?: string;
   /** Background commands or subagents run in the session's harness. */
   readonly background: boolean;
-  readonly hooks: { turns?: { compacted(f: CompactionFact): void }; start?: { docTurn(): DocTurn | undefined } };
+  /** The first request's context of a conversation a renewal started, while the harness it started in runs. */
+  readonly startedAt?: number;
+  readonly hooks: { turns?: { compacted(f: CompactionFact): void }; start?: { docTurn(): DocTurn | undefined; stillBot(): Promise<boolean> } };
   /** A harness with the session's options, plus `extra`; `only`: it may write the Doc and nothing else. */
   harness(inbox: Inbox, extra: Partial<HarnessSpec>, only?: DocTurn): Query;
   /** Continue on `q`: its harness and inbox replace the session's, `sdkSessionId` persisted; `ctxTokens` is Claude Code's count of what is left. `anew`: a new conversation, with nothing in it. */
@@ -229,7 +239,9 @@ export class ShadowCompaction {
   private consider(kind: 'turn' | 'idle') {
     if (this.run || !this.s.info.sdkSessionId) return;
     const now = this.now();
-    const due = shadowDue(this.cfg(), {
+    const turn = this.s.hooks.start?.docTurn();
+    const c = this.cfg();
+    const due = shadowDue(turn ? { ...c, idleAt: Math.max(c.idleAt, (this.s.startedAt ?? c.startsAt) + c.growBy) } : c, {
       kind,
       ctxTokens: this.ctx,
       busy: this.s.isBusy,
@@ -242,7 +254,6 @@ export class ShadowCompaction {
     if (!due.start) return void (due.why !== 'small' && log.info(`fork compaction not started: ${due.why}`));
     this.attempts = [...this.attempts.filter((t) => now - t < 60 * 60_000), now];
     if (kind === 'idle') this.clearTimers();
-    const turn = this.s.hooks.start?.docTurn();
     const a: Attempt = { id: randomUUID(), inbox: new Inbox(), trigger: turn ? 'renewal' : 'shadow', started: now, kind, before: this.ctx, cancelled: false, deny: true };
     this.run = a;
     log.info(`fork compaction ${a.id}: started at ${this.ctx} tokens (${kind}${turn ? ', a renewal' : ''})`);
@@ -270,6 +281,10 @@ export class ShadowCompaction {
       (a.trigger = 'shadow'), (a.started = this.now());
       return this.compact(a);
     }
+    // Asked now: a thread that is a bot no more goes on from its summary, as any does.
+    const still = await this.s.hooks.start?.stillBot();
+    if (a.cancelled) return this.drop(a, 'discarded');
+    if (!still) return (a.trigger = 'shadow'), this.compact(a);
     try {
       await this.start(a, { sdkSessionId: undefined }).initializationResult();
     } catch (e) {
@@ -305,12 +320,6 @@ export class ShadowCompaction {
     return turn.saved ? undefined : turn.over ? 'given up: its writes were refused, or it called other tools' : why;
   }
 
-  private async compact(a: Attempt): Promise<void> {
-    const q = this.start(a);
-    this.say(a, '/compact');
-    return this.loop(a, q);
-  }
-
   /** Background work holds the fork: say so once per turn end, and look again until it is done or something arrives. */
   private hold(kind: 'turn' | 'idle') {
     clearTimeout(this.settle);
@@ -322,8 +331,8 @@ export class ShadowCompaction {
     this.s.hooks.turns?.compacted({ trigger: 'shadow', outcome: 'skipped', reason: 'background', before_tokens: this.ctx, paused_turn: false, duration_ms: 0, between_turns: true });
   }
 
-  /** The fork's own loop: reads up to its `/compact` result, then swaps or drops it. Never reads past the result. */
-  private async loop(a: Attempt, q: Query) {
+  /** `/compact` in a fork, under its own loop: reads up to the result, then swaps or drops it. Never reads past the result. */
+  private async compact(a: Attempt): Promise<void> {
     let pre: number | undefined;
     let post: number | undefined;
     let summary: number | undefined;
@@ -331,6 +340,8 @@ export class ShadowCompaction {
     let code = 'ended';
     let why = 'Claude Code ended without a result';
     try {
+      const q = this.start(a);
+      this.say(a, '/compact');
       for (;;) {
         const r = await q.next();
         if (r.done || a.cancelled) break;
