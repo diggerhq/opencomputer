@@ -6,7 +6,8 @@
 // is useless to it without the verifier, which never leaves the app (PKCE).
 //
 //   GET    /auth/app/authorize   cookie; redirects to the redirect_uri with ?code&state
-//   POST   /auth/app/token       form: authorization_code or refresh_token grant
+//   POST   /auth/app/token       form: authorization_code, refresh_token or org_switch grant
+//   GET    /auth/app/orgs        cookie or app token: the member's orgs, and which one this is
 //   GET    /auth/app/devices     cookie or app token: the member's devices
 //   DELETE /auth/app/devices/{id}
 //
@@ -145,6 +146,7 @@ export async function handleAppAuth(
   if (path === "/auth/app/authorize" && method === "GET") return authorize(req, env);
   if (path === "/auth/app/token" && method === "POST") return token(req, env);
   if (path === "/auth/app/devices" && method === "GET") return listDevices(req, env);
+  if (path === "/auth/app/orgs" && method === "GET") return listOrgs(req, env);
   const device = /^\/auth\/app\/devices\/(dev_[A-Za-z0-9_-]{1,64})$/.exec(path);
   if (device && method === "DELETE") return revokeDevice(req, env, ctx, device[1]!);
   return json({ error: "not found" }, 404);
@@ -253,7 +255,36 @@ async function token(req: Request, env: AppAuthEnv): Promise<Response> {
     if (rotated.meta.changes !== 1) return oauthError("invalid_grant", "The refresh token was already used.");
     return issued(env, row.org_id, row.user_id, row.id, refresh);
   }
-  return oauthError("unsupported_grant_type", "grant_type must be authorization_code or refresh_token.");
+  if (grant === "org_switch") {
+    // The app moves to another of its member's orgs: the same device, a new
+    // pair of tokens for the org named. Only the current refresh token: the
+    // previous one may already be in a reply the app is waiting on.
+    const oldHash = await sha256Hex(field("refresh_token"));
+    const org = field("org_id");
+    const row = await db
+      .prepare(`SELECT id, org_id, user_id FROM app_devices WHERE refresh_hash = ?1`)
+      .bind(oldHash)
+      .first<{ id: string; org_id: string; user_id: string }>();
+    if (!row || (await memberRole(db, row.org_id, row.user_id)) === null) {
+      return oauthError("invalid_grant", "The refresh token is unknown or revoked.");
+    }
+    if (!org || (await memberRole(db, org, row.user_id)) === null) {
+      return oauthError("invalid_grant", "Not a member of that org.", 403);
+    }
+    const refresh = `ocr_${randomToken()}`;
+    // The old refresh token is kept as the previous one, as on a refresh: if
+    // this reply is lost, the app refreshes with it and is told the new org.
+    const moved = await db
+      .prepare(
+        `UPDATE app_devices SET org_id = ?1, refresh_hash = ?2, previous_refresh_hash = ?3, last_used_at = ?4
+          WHERE id = ?5 AND refresh_hash = ?3`,
+      )
+      .bind(org, await sha256Hex(refresh), oldHash, now, row.id)
+      .run();
+    if (moved.meta.changes !== 1) return oauthError("invalid_grant", "The refresh token was already used.");
+    return issued(env, org, row.user_id, row.id, refresh);
+  }
+  return oauthError("unsupported_grant_type", "grant_type must be authorization_code, refresh_token or org_switch.");
 }
 
 async function issued(env: AppAuthEnv, org: string, userId: string, device: string, refresh: string): Promise<Response> {
@@ -277,6 +308,22 @@ async function member(req: Request, env: AppAuthEnv): Promise<{ org: string; use
   if (req.method !== "GET" && req.headers.get("origin") !== new URL(req.url).origin) return null;
   const session = await authDashboard(req, env as DashboardEnv);
   return session ? { org: session.orgID, userId: session.userID } : null;
+}
+
+async function listOrgs(req: Request, env: AppAuthEnv): Promise<Response> {
+  const who = await member(req, env);
+  if (!who) return json({ error: "unauthenticated" }, 401);
+  const { results } = await env.OPENCOMPUTER_DB.prepare(
+    `SELECT o.id, o.name, o.is_personal FROM orgs o
+       JOIN org_memberships m ON m.org_id = o.id
+      WHERE m.user_id = ?1
+      ORDER BY o.is_personal DESC, o.name COLLATE NOCASE ASC`,
+  )
+    .bind(who.userId)
+    .all<{ id: string; name: string; is_personal: number }>();
+  return json({
+    orgs: results.map((o) => ({ id: o.id, name: o.name, personal: o.is_personal === 1, current: o.id === who.org })),
+  });
 }
 
 async function listDevices(req: Request, env: AppAuthEnv): Promise<Response> {

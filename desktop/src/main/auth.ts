@@ -6,7 +6,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import type { Principal } from '../shared/bridge'
+import type { OrgChoice, Principal } from '../shared/bridge'
 
 /** The edge's reply at `POST /auth/app/token` (api-edge `app_auth.ts`). The refresh token rotates on every use. */
 export type TokenReply = {
@@ -120,12 +120,75 @@ export class Auth {
     }
     if (this.stored !== stored) return null // signed out meanwhile
     const principal = principalOf(reply.access_token)
-    if (principal.org !== stored.principal.org || principal.subject !== stored.principal.subject) {
+    if (principal.subject !== stored.principal.subject) {
       this.clear()
       return null
     }
     this.accept(reply)
+    // Another org: a switch whose reply was lost, finished by the edge.
+    if (principal.org !== stored.principal.org) for (const cb of this.listeners) cb(principal)
     return reply.access_token
+  }
+
+  /** The member's orgs, from the edge; null when signed out or unreachable. */
+  async orgs(): Promise<OrgChoice[] | null> {
+    const token = await this.token()
+    if (!token) return null
+    try {
+      const res = await this.deps.fetch(`${this.deps.edge}/auth/app/orgs`, { headers: { authorization: `Bearer ${token}` }, redirect: 'error' })
+      if (!res.ok) return null
+      return ((await res.json()) as { orgs: OrgChoice[] }).orgs
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Moves this device to another of the member's orgs: new tokens for the
+   * same device. Listeners hear the new principal. Runs in the refresh's
+   * slot, so the two never spend the same refresh token.
+   */
+  async switchOrg(org: string): Promise<Principal> {
+    if (!this.stored) throw new Error('Not signed in')
+    if (this.stored.principal.org === org) return this.stored.principal
+    await this.refreshing?.catch(() => null)
+    let failure: Error | null = null
+    const run = (async (): Promise<string | null> => {
+      const stored = this.stored
+      if (!stored) return null
+      let res: Response
+      try {
+        res = await this.post({ grant_type: 'org_switch', refresh_token: stored.refreshToken, org_id: org })
+      } catch {
+        failure = new Error('Could not reach OpenComputer')
+        return null
+      }
+      if (res.status === 403) failure = new Error('You are not a member of that organization')
+      else if (!res.ok) failure = new Error(`Could not switch organization (${res.status})`)
+      if (failure) return null
+      let reply: TokenReply
+      try {
+        reply = (await res.json()) as TokenReply
+      } catch {
+        failure = new Error('Could not switch organization')
+        return null // the next refresh finishes it: the edge has moved the device
+      }
+      if (this.stored !== stored) return null
+      const principal = principalOf(reply.access_token)
+      if (principal.subject !== stored.principal.subject) {
+        this.clear()
+        failure = new Error('Signed out')
+        return null
+      }
+      this.accept(reply)
+      for (const cb of this.listeners) cb(principal)
+      return reply.access_token
+    })()
+    this.refreshing = run.finally(() => (this.refreshing = null))
+    await this.refreshing
+    if (failure) throw failure
+    if (!this.stored) throw new Error('Signed out')
+    return this.stored.principal
   }
 
   private accept(reply: TokenReply): Principal {
