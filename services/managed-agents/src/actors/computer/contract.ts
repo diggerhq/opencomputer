@@ -89,6 +89,14 @@ export interface ComputerRpc {
   /** A person left the workspace, was deactivated or became a guest; their subscriptions go. */
   memberLeft(slackUserId: string): Promise<void>;
 
+  // ---------------------------------------------------------------- connection grants
+  /**
+   * The names one thread's grant may be stored under (design 029 4.2): its runner key, then its `cs_` id. That order is
+   * for a revoke: grants move from the key to the id, so one moved between two deletes is still found by the second.
+   * A name of no session here is only itself.
+   */
+  grantSubjects(subject: string): Promise<string[]>;
+
   // ---------------------------------------------------------------- the CI queue (work 168)
   /**
    * Whether the computer can take CI jobs now. With `wake`, a parked or missing computer is started

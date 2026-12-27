@@ -601,6 +601,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.connections = new ComputerConnections({
       slack: (method, body) => this.slack(method, body),
       session: (key) => this.runnerSession(key),
+      threadNames: (subject) => this.threadNames(subject),
       // Strict: a grant needs a known driver, so a session Org has no record of is its owner's alone.
       instructs: (key, userId) => this.instructs(key, userId, true),
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
@@ -1807,16 +1808,24 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       ? [...this.ctx.storage.sql.exec<{ key: string }>("SELECT runner_key AS key FROM sessions WHERE session_id = ?", sessionKey)][0]?.key
       : sessionKey;
     const key = this.liveSessionKey(runner);
-    const scheduleKey = runner && this.scheduleKey(runner);
-    const schedule = scheduleKey ? { scheduleKey } : {};
+    const names = runner ? this.grantNames(runner) : {};
     if (key) {
       const ownerId = this.runnerSession(key)!.ownerId;
       const member = this.access.agents.linkOfSlack(ownerId);
-      return { sessionKey: key, ...schedule, ownerId, ...(member ? { ownerIds: [member] } : {}) };
+      return { sessionKey: key, ...names, ownerId, ...(member ? { ownerIds: [member] } : {}) };
     }
     // An app thread (work 080): its owner is a dashboard member, and their Slack user once `!link`ed.
     const row = runner ? this.apiGrantOwner(runner) : undefined;
-    return row ? { sessionKey: row.key, ...schedule, ownerId: row.ownerIds[0]!, ownerIds: row.ownerIds } : null;
+    return row ? { sessionKey: row.key, ...names, ownerId: row.ownerIds[0]!, ownerIds: row.ownerIds } : null;
+  }
+
+  async grantSubjects(subject: string): Promise<string[]> {
+    return this.threadNames(subject);
+  }
+
+  private threadNames(subject: string): string[] {
+    const row = this.api.row(subject) ?? this.api.rowByKey(subject);
+    return row ? [...new Set([row.key, row.sessionId])] : [subject];
   }
 
   /** A live session started off Slack, and its owner's identities that user-scope grants name. */
@@ -3555,6 +3564,25 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       "SELECT t.runner_key AS key FROM sessions r JOIN sessions t ON t.session_id = r.scheduled_by WHERE r.runner_key = ?",
       key,
     )][0]?.key;
+  }
+
+  /**
+   * The other names a thread's grants may be stored under (design 029 4.2), in the one read that found its schedule's
+   * thread before: its own `cs_` id, and that thread's runner key and id. An id that is also another row's runner key
+   * is left out: a grant stored under it is that row's, and grants are still written by key.
+   */
+  private grantNames(key: string): Pick<ComputerGrantAudience, "sessionId" | "scheduleKey" | "scheduleId"> {
+    const own = (row: string) => `CASE WHEN EXISTS (SELECT 1 FROM sessions k WHERE k.runner_key = ${row}.session_id AND k.runner_key <> ${row}.runner_key) THEN NULL ELSE ${row}.session_id END`;
+    const row = [...this.ctx.storage.sql.exec<{ sessionId: string | null; scheduleKey: string | null; scheduleId: string | null }>(
+      `SELECT ${own("r")} AS sessionId, t.runner_key AS scheduleKey, ${own("t")} AS scheduleId
+         FROM sessions r LEFT JOIN sessions t ON t.session_id = r.scheduled_by WHERE r.runner_key = ?`,
+      key,
+    )][0];
+    return {
+      ...(row?.sessionId ? { sessionId: row.sessionId } : {}),
+      ...(row?.scheduleKey ? { scheduleKey: row.scheduleKey } : {}),
+      ...(row?.scheduleId ? { scheduleId: row.scheduleId } : {}),
+    };
   }
 
   /** Secrets changed: send each affected running session its new set. */
