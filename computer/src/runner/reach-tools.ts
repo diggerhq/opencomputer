@@ -141,7 +141,9 @@ export function reachTools(w: Work): CalvinTool[] {
     ),
     tool(
       'tell_thread',
-      'Send a message to a thread under you, as a turn there: it steers the thread if it is working. Or to the thread you are under, your parent: what it would know, a finding, a blocker; it reads it when it is free.',
+      'Send a message to a thread under you, as a turn there: it steers the thread if it is working. Or to the thread you are under, your parent: what it would know, a finding, a blocker; it reads it when it is free. ' +
+        'The person sees the first line of `message` in that thread, under this thread\'s name, and opens the rest only if they want it: make it the point, one short plain sentence that is enough alone. ' +
+        'Then only what the other agent needs to act; long detail goes in a file or your Doc, with its path or link.',
       { thread: z.string().describe('The thread: a session id (cs_…) or its link'), message: z.string().min(1).max(100_000) },
       ({ thread, message }, call) =>
         answer('not told', async () => {
