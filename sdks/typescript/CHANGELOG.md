@@ -6,7 +6,6 @@
   one, open a conversation with it by a key of yours or `me`, send messages,
   read its feed from a cursor, answer what it asks and read or write its Doc.
   A session that is a conversation says its key (`Session.conversation`).
-- `CreateSessionBody.bot` is gone: a bot is made with `client.bots.create`.
 
 - `@opencomputer/sdk/computer`: schedules (design 027), an instruction a
   session runs at set times. `client.schedules` sets, lists, changes, ends and

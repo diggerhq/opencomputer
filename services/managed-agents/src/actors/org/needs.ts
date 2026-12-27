@@ -175,6 +175,11 @@ export function answerNotice({ need, choice }: CardAnswer, open: readonly NeedRe
   ]);
 }
 
+/** What a bot's own thread hears of a need it raised before it was one: the answer, which the person gave as their message in their conversation with it (design 028 4.1). */
+export function answeredInConversation(need: NeedRec, who: string, answer: string): string {
+  return notice([`${who} answered this need from its card. Their answer is their message in their conversation with you, and it is this:`, ...listed([need]), answer]);
+}
+
 /** The needs of a thread its owner put away that its agent has not heard of, marked as told. */
 export function takeDismissed(tx: Tx, sessionId: string): NeedRec[] {
   const rows = tx.sql.exec<NeedRec>(`SELECT * FROM need WHERE session_id = ? AND state = 'void' AND json_extract(answer, '$.via') = 'dismiss' AND json_extract(answer, '$.told') IS NULL AND NOT ${IS_PLATFORM_NEED} ORDER BY created_at, id`, sessionId);

@@ -7,6 +7,7 @@
 
 import { actorOwner, correction, nameOf } from "../actor.js";
 import { isPerson } from "../audience.js";
+import { conversationFree, personKey } from "../conversations.js";
 import { parse } from "../parse-json.js";
 import { placeRefusal } from "../placement.js";
 import { readSession } from "../records.js";
@@ -126,6 +127,10 @@ const undo: MutationFn = (tx, p: Principal, args) => {
     }
     // It was put under another since: that comes back first.
     if (table === "session" && back.bot === 1 && (readSession(tx.sql, key)?.parent_session ?? null) !== null) return refuse("refused", "not_top");
+    // Nor is one a bot again that `thread.bot` would refuse by now (thread.ts).
+    const again = table === "session" && back.bot === 1 ? readSession(tx.sql, key) : null;
+    if (again && again.slack_thread_key !== null) return refuse("refused", "slack_thread");
+    if (again && !conversationFree(tx.sql, again, personKey(again.owner))) return refuse("refused", "conversation_taken");
     // The schedule an op set is ended by who undid it, not by who set it.
     if (table === "schedule" && back.status_reason === "undone") back.status_by = by;
     const ended = table === "schedule" && readSchedule(tx.sql, key)?.status === "ended";

@@ -1,7 +1,7 @@
 // Where a thread may go (design 026 5.5): `placeRefusal` of work/derive.ts, over the rows.
 
 import type { Sql } from "../../durable/sql.js";
-import { chainOf, descendantsOf, isConversation, readSession } from "./records.js";
+import { chainOf, descendantsOf, readSession } from "./records.js";
 import { THREAD_DEPTH_MAX } from "./mutations/table.js";
 
 /** How many levels a thread and what is under it take: 1 for a thread with nothing under it. */
@@ -24,11 +24,12 @@ export function heightOf(sql: Sql, id: string): number {
  */
 export function placeRefusal(sql: Sql, id: string | null, parent: string | null): "cycle" | "too_deep" | "not_top" | "is_conversation" | null {
   const s = id === null ? null : readSession(sql, id);
-  if (s && isConversation(sql, s)) return "is_conversation";
+  // By its key, not by what it is beneath: one that stayed under a thread that is no bot now is its conversation again when it is one.
+  if (s && s.conversation_key !== null) return "is_conversation";
   if (parent === null) return null;
   const p = readSession(sql, parent);
   if (!p) return null;
-  if (isConversation(sql, p)) return "is_conversation";
+  if (p.conversation_key !== null) return "is_conversation";
   if (s?.bot === 1) return "not_top";
   const chain = chainOf(sql, p);
   if (id !== null && chain.some((a) => a.id === id)) return "cycle";

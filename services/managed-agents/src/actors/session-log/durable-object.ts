@@ -625,7 +625,11 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       }
       // A bot's own thread takes no person's turn, whoever carries it (design 028 4.1): Stop, an answer and settings pass.
       // After the lookup above: a turn taken before the thread was a bot, sent again, is still the one it took.
-      if (access.bot === true && entry.kind === "turn" && isPerson(p)) return { ok: false, code: "refused", reason: "use_conversation" };
+      // By the access held now, not the one read before the awaits above: Org may have said since that this is a bot, or
+      // that this person no longer writes here, and once the log holds that, nothing is taken against it.
+      const held = this.access ?? access;
+      if (!starts && held !== access && !mayWrite(p, entry.kind, held, sessionId)) return { ok: false, code: isPerson(p) && !knows(p, held, sessionId) ? "not_found" : "forbidden" };
+      if (held.bot === true && entry.kind === "turn" && isPerson(p)) return { ok: false, code: "refused", reason: "use_conversation" };
       const insert = (state: "waiting" | "delivered") =>
         this.sql.exec(
           `INSERT INTO inbox (id, kind, body, hash, "by", actor, trace, at, state, done_at, cause, surface_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

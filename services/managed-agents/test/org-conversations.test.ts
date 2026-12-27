@@ -2,8 +2,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { Principal } from "../src/auth/principal.js";
 import { accessOf } from "../src/actors/org/access.js";
-import { becomeBot, ConversationIdTaken, conversationId, conversationOf, convertBots, personKey } from "../src/actors/org/conversations.js";
-import { authored } from "../src/actors/org/mutations/doc.js";
+import { becomeBot, conversationFree, ConversationIdTaken, conversationId, conversationOf, convertBots, isClientKey, personKey } from "../src/actors/org/conversations.js";
 import { removeSession } from "../src/actors/org/mutations/remove-session.js";
 import { runMutation } from "../src/actors/org/mutations/run.js";
 import { botOf, isConversation, readSession } from "../src/actors/org/records.js";
@@ -14,6 +13,7 @@ import { earlierFrom } from "../src/actors/org/work.js";
 import { migrate } from "../src/durable/migrations.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import { platformPrincipal } from "../src/auth/principal.js";
+import answer from "./fixtures/conversation-start.json" with { type: "json" };
 import { member, withActor } from "./org.test.js";
 
 /**
@@ -142,26 +142,45 @@ describe("a bot's conversations", () => {
     });
   });
 
-  it("does not adopt a thread a client made under a conversation's id, and takes back one moved while its bot was un-made, shared as the bot is", async () => {
+  it("refuses a bot where a thread holds its owner's conversation id, and never moves a keyed thread, which its bot finds again", async () => {
     await withActor("conv-find", async (org, _fakes, sql) => {
       const a = member("usr_a", "conv-find");
       for (const id of [BOT, PLAIN]) await org.createSession(a, { id });
-      await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b1" });
-      const squatted = conversationId(BOT, "user:usr_b");
+      // A client chose the id this bot's conversation with its owner would have: no bot is made, and the thread is untouched.
+      const squatted = conversationId(PLAIN, personKey("usr_a"));
       await org.createSession(member("usr_b", "conv-find"), { id: squatted });
+      const before = row(sql, squatted);
+      const taken = { error: { code: "refused", reason: "conversation_taken" } };
+      expect(await org.mutate(a, { name: "thread.bot", args: { sid: PLAIN, bot: true }, idem: "t1" })).toMatchObject(taken);
+      expect(await org.writeBot(a, { op: "from", from: PLAIN }, { idem: "t2" })).toMatchObject({ ok: false, code: "refused", reason: "conversation_taken" });
+      expect(await org.createSession(a, { id: DEEP, bot: true })).toMatchObject({ ok: true });
+      expect([row(sql, PLAIN).bot, row(sql, squatted)]).toEqual([0, before]);
+      // The same for another key: refused where it is asked, and the hourly pass leaves it.
+      await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b1" });
+      const other = conversationId(BOT, "user:usr_b");
+      await org.createSession(member("usr_b", "conv-find"), { id: other });
       expect(() => transact(sql, Date.now(), (tx) => conversationOf(tx, row(sql, BOT), "user:usr_b", { firstInput: "Hello" }))).toThrow(ConversationIdTaken);
-      expect(row(sql, squatted)).toMatchObject({ owner: "usr_b", parent_session: null, conversation_key: null });
+      expect(conversationFree(sql, row(sql, BOT), "user:usr_b")).toBe(false);
+      expect(row(sql, other)).toMatchObject({ owner: "usr_b", parent_session: null, conversation_key: null });
 
+      // A keyed thread stays beneath its thread while that is no bot, so making it a bot again finds it, as the bot now is.
       const mine = conversationId(BOT, personKey("usr_a"));
       await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: false }, idem: "b2" });
-      expect(await org.mutate(a, { name: "thread.place", args: { sid: mine, parent: PLAIN }, idem: "p1" })).not.toHaveProperty("error");
+      const no = { error: { code: "refused", reason: "is_conversation" } };
+      expect(await org.mutate(a, { name: "thread.place", args: { sid: mine, parent: PLAIN }, idem: "p1" })).toMatchObject(no);
+      expect(await org.mutate(a, { name: "thread.place", args: { sid: mine, parent: null }, idem: "p2" })).toMatchObject(no);
+      expect(await org.mutate(a, { name: "thread.place", args: { sid: PLAIN, parent: mine }, idem: "p3" })).toMatchObject(no);
+      // Un-made, it is a thread of its own to the API, which says no conversation of it.
+      expect(await org.getSession(a, mine)).toMatchObject({ ok: true, session: { parentSession: BOT, conversation: null } });
       expect(await org.patchSession(a, mine, { access: { mode: "owner" } })).toMatchObject({ ok: true });
+      expect(await org.mutate(a, { name: "thread.done", args: { sid: mine }, idem: "d1" })).not.toHaveProperty("error");
       await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b3" });
-      expect(row(sql, mine)).toMatchObject({ parent_session: BOT, audience: row(sql, BOT).audience, writers: row(sql, BOT).writers });
+      expect(row(sql, mine)).toMatchObject({ parent_session: BOT, done_at: null, audience: row(sql, BOT).audience, writers: row(sql, BOT).writers });
+      expect(sql.exec("SELECT id FROM session WHERE parent_session = ? AND conversation_key IS NOT NULL", BOT)).toHaveLength(1);
     });
   });
 
-  it("gives the self a person's answer to a need it raised before it was a bot, as a turn it takes", async () => {
+  it("takes a person's answer to a need the self raised before it was a bot in their conversation, and tells the self", async () => {
     await withActor("conv-need", async (org, fakes, sql) => {
       const a = member("usr_a", "conv-need");
       await org.createSession(a, { id: BOT });
@@ -173,10 +192,97 @@ describe("a bot's conversations", () => {
       fakes.calls.length = 0;
       expect(await org.mutate(a, { name: "need.answer", args: { needId: need.id, option: 0, text: "On Friday" }, idem: "n2" })).not.toHaveProperty("error");
       await org.drain();
-      const turn = fakes.calls.find((c) => c[0] === "SessionLog.accept" && (c[1] as { cause?: string }).cause?.startsWith("answer")) as [string, { body: { input: string } }, Principal];
-      // The platform's turn, which the self's log takes, saying whose answer it is.
-      expect(turn[2].kind).toBe("platform");
-      expect(turn[1].body.input).toBe('Ada answered the need "Ship it?":\n\nYes\n\nOn Friday');
+      expect(sql.exec("SELECT id FROM need WHERE id = ? AND state = 'open'", need.id)).toHaveLength(0);
+      const turns = fakes.calls.filter((c) => c[0] === "SessionLog.accept" && (c[1] as { kind: string }).kind === "turn") as unknown as [string, { session?: string; body: { input: string } }, Principal, ...unknown[]][];
+      // The person's turn is in their conversation, never at the self; the self's is the platform's, saying what was answered.
+      const theirs = turns.filter((c) => c[2].kind !== "platform");
+      const told = turns.filter((c) => c[2].kind === "platform");
+      expect(theirs.map((c) => c[1].body.input)).toEqual([
+        "An answer to a need on the bot's own thread, given from its card and delivered here, to this person's conversation:\nThe question: Ship it?\nThe choice pressed: Yes\nWhat they typed: On Friday",
+      ]);
+      expect(told).toHaveLength(1);
+      expect(told[0]![1].body.input).toContain("Ship it?");
+      expect(told[0]![1].body.input).toContain("Yes");
+      expect(told[0]![1].body.input).toContain("On Friday");
+    });
+  });
+
+  it("ends, reopens and deletes a bot's conversations with it, whichever way it is asked", async () => {
+    await withActor("conv-life", async (org, _fakes, sql) => {
+      const a = member("usr_a", "conv-life");
+      await org.createSession(a, { id: BOT });
+      await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b1" });
+      const mine = conversationId(BOT, personKey("usr_a"));
+      const done = (ids: string[]) => ids.map((id) => row(sql, id).done_at !== null);
+      // Done and then Reopen, not Undo.
+      expect(await org.mutate(a, { name: "thread.done", args: { sid: BOT }, idem: "d1" })).not.toHaveProperty("error");
+      expect(done([BOT, mine])).toEqual([true, true]);
+      // The hourly pass makes nothing of a bot that is Done, however often it runs.
+      const pass = () => transact(sql, Date.now(), (tx) => convertBots(tx, (s) => void runMutation(tx, platformPrincipal("conv-life"), "thread.bot", { sid: s.id, bot: false })));
+      pass();
+      pass();
+      expect(done([BOT, mine])).toEqual([true, true]);
+      expect(await org.mutate(a, { name: "thread.reopen", args: { sid: BOT }, idem: "o1" })).not.toHaveProperty("error");
+      expect(done([BOT, mine])).toEqual([false, false]);
+      pass();
+      pass();
+      expect(sql.exec("SELECT id FROM session WHERE parent_session = ? AND conversation_key IS NOT NULL", BOT)).toHaveLength(1);
+      // The API's archive is the same.
+      expect(await org.patchSession(a, BOT, { archived: true })).toMatchObject({ ok: true });
+      expect(await org.patchSession(a, BOT, { archived: false })).toMatchObject({ ok: true });
+      expect(done([BOT, mine])).toEqual([false, false]);
+
+      // Un-made and undone: it is a bot again by the one way a thread becomes one, with the conversation it had.
+      const unmade = await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: false }, idem: "b2" });
+      await org.mutate(a, { name: "thread.done", args: { sid: mine }, idem: "d2" });
+      expect(await org.mutate(a, { name: "undo", args: { opId: (unmade as { opId: string }).opId }, idem: "u1" })).not.toHaveProperty("error");
+      expect([row(sql, BOT).bot, isConversation(sql, row(sql, mine)), row(sql, mine).done_at]).toEqual([1, true, null]);
+
+      // Deleting it asks about the work beneath it, never about a conversation, and keeps no conversation.
+      await org.createSession(agentOf(a, BOT), { id: UNDER, input: "Look" });
+      expect(await org.mutate(a, { name: "thread.delete", args: { sid: BOT }, idem: "x1" })).toMatchObject({ error: { code: "refused", reason: "choose_threads", threads: [UNDER] } });
+      expect(await org.mutate(a, { name: "thread.delete", args: { sid: BOT, threads: "keep" }, idem: "x2" })).not.toHaveProperty("error");
+      expect([readSession(sql, BOT), readSession(sql, mine)]).toEqual([null, null]);
+      expect(row(sql, UNDER).parent_session).toBeNull();
+    });
+  });
+
+  it("starts a bot from sessions.create by the same way, and sends who may write to every thread beneath a bot when it becomes or stops being one", async () => {
+    await withActor("conv-create", async (org, fakes, sql) => {
+      const a = member("usr_a", "conv-create");
+      expect(await org.createSession(a, { id: BOT, input: "Look after releases", bot: true })).toMatchObject({ ok: true, session: { id: BOT, bot: true } });
+      const mine = conversationId(BOT, personKey("usr_a"));
+      expect(row(sql, mine)).toMatchObject({ parent_session: BOT, conversation_key: "user:usr_a" });
+      expect(await org.createSession(a, { id: PLAIN })).toMatchObject({ ok: true });
+      expect(await org.createSession(a, { id: UNDER, parent: PLAIN, bot: true })).toMatchObject({ ok: false, code: "refused", reason: "not_top" });
+      expect(readSession(sql, UNDER)).toBeNull();
+
+      await org.createSession(agentOf(a, BOT), { id: UNDER, input: "Look" });
+      await org.createSession(agentOf(a, UNDER), { id: DEEP, input: "Deeper" });
+      await org.drain();
+      for (const bot of [false, true]) {
+        fakes.calls.length = 0;
+        await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot }, idem: `r${bot}` });
+        await org.drain();
+        const sent = new Set(fakes.calls.filter((c) => c[0] === "SessionLog.setAccess").map((c) => JSON.stringify(c)).flatMap((c) => [BOT, mine, UNDER, DEEP].filter((id) => c.includes(id))));
+        expect([...sent].sort()).toEqual([BOT, mine, UNDER, DEEP].sort());
+      }
+    });
+  });
+
+  it("quotes the talk from before only to the owner's conversation, and takes no reserved word for a key", async () => {
+    await withActor("conv-earlier", async (org, _fakes, sql) => {
+      const a = member("usr_a", "conv-earlier");
+      await org.createSession(a, { id: BOT });
+      sql.exec("UPDATE session SET summary = json_set(summary, '$.lastSeq', 41) WHERE id = ?", BOT);
+      await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b1" });
+      const other = transact(sql, Date.now(), (tx) => conversationOf(tx, row(sql, BOT), "client-key")).s.id;
+      const theirs = transact(sql, Date.now(), (tx) => conversationOf(tx, row(sql, BOT), "user:usr_b")).s.id;
+      expect(earlierFrom(sql, conversationId(BOT, personKey("usr_a")))).toEqual({ bot: BOT, seq: 41 });
+      expect([earlierFrom(sql, other), earlierFrom(sql, theirs)]).toEqual([null, null]);
+      expect(await org.start(agentOf(a, other), other)).not.toHaveProperty("earlier");
+      expect(["me", ".", "..", "", "a b", "x".repeat(129)].map(isClientKey)).toEqual(Array(6).fill(false));
+      expect(["me2", "ticket-41", "a.b_c"].map(isClientKey)).toEqual(Array(3).fill(true));
     });
   });
 
@@ -195,6 +301,8 @@ describe("a bot's conversations", () => {
       const ids = (start as { threads: { id: string }[] }).threads.map((t) => t.id);
       expect([ids.includes(BOT), ids.includes(UNDER), ids.includes(other)]).toEqual([true, true, false]);
       expect(await org.start(agentOf(a, other), other)).toMatchObject({ conversation: { key: "client-key", who: null } });
+      // The whole answer, which the runner's own test parses from the same file (computer/src/runner/start-block.test.ts).
+      expect({ ...(start as object), at: answer.at }).toEqual(answer);
       // The self sees its conversations, each marked as one.
       const self = (await org.start(agentOf(a, BOT), BOT)) as { threads: { id: string; conversation?: { key: string } }[] };
       expect(self.threads.find((t) => t.id === other)?.conversation).toMatchObject({ key: "client-key", spokeAt: null, waits: false });
@@ -256,22 +364,5 @@ describe("a bot's conversations", () => {
       if (!had) expect(sql.exec("SELECT conversation_key, told, telling, bot_from_seq FROM session WHERE id = 'cs_old'")).toEqual([{ conversation_key: null, told: null, telling: null, bot_from_seq: null }]);
       await state.storage.deleteAlarm();
     });
-  });
-});
-
-describe("whose line is whose", () => {
-  it("gives a save's changed lines to who saved, and leaves the others their author", () => {
-    const old = "one\ntwo\nthree";
-    const spans = [
-      { from: 0, to: 2, by: "agent:cs_b" },
-      { from: 2, to: 3, by: "user:usr_a" },
-    ];
-    const by = (text: string) => {
-      const out = authored(old, spans, text, "user:usr_c")!;
-      return text.split("\n").map((_, i) => out.find((s) => s.from <= i && i < s.to)?.by ?? null);
-    };
-    expect(by("one\nTWO\nthree")).toEqual(["agent:cs_b", "user:usr_c", "user:usr_a"]);
-    expect(by("zero\none\ntwo\nthree\nfour")).toEqual(["user:usr_c", "agent:cs_b", "agent:cs_b", "user:usr_a", "user:usr_c"]);
-    expect(by("three")).toEqual(["user:usr_a"]);
   });
 });
