@@ -14,8 +14,8 @@
 // (start-block.ts), and that one is adopted. Its own thread first writes the Doc,
 // in a fork that may do nothing else (doc-turn.ts). A conversation of it writes
 // nothing: it waits until the bot's own thread was told all that was said in it,
-// asking Org again every `recheckMs`. Where the Doc was not written, or the
-// thread is part of a bot no more, `/compact` in a fork, as for any thread. A
+// asking Org again every `recheckMs`. Where the Doc was not written, the thread
+// is part of a bot no more, or Org's answers stay unreadable, `/compact` in a fork, as for any thread. A
 // new session begins near the idle threshold (`startsAt`), so when idle a bot
 // is renewed for what it has grown since.
 //

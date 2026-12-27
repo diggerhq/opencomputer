@@ -52,8 +52,8 @@ export class Page {
     if (summary !== undefined) this.known = this.summary = summary.trim();
   }
 
-  /** Org's word on it (start-block.ts). */
-  stands(summary: string | null, role: Role): void {
+  /** Org's word on it (start-block.ts); undefined where only whose it is could be read. */
+  stands(summary: string | null | undefined, role: Role): void {
     (this.summary = summary), (this.role = role);
   }
 

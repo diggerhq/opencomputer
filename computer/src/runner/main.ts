@@ -46,7 +46,7 @@ import { PromptGuard } from './prompt-guard.js';
 import { codexBin } from '../runner-env.js';
 import { fakeSlack } from '../dev/fake-slack.js';
 import { lines, pidFileFor, secretsFor, send, tokenSocketFor } from '../ipc.js';
-import { type ApiAttachment, HOST_RUN, isSlackSpec, type RunnerApi } from '../protocol.js';
+import { type ApiAttachment, HOST_RUN, type RunnerApi } from '../protocol.js';
 import { type AttachedApi, attachApi } from './api/attach.js';
 import { NullSurface } from './api/surface.js';
 import { RunningSubagents } from './api/running.js';
@@ -68,6 +68,7 @@ import { anchoredApi } from './anchor.js';
 import { redriveSent } from './sent-redrive.js';
 import { copyPersonFiles as copySlackFiles, withPersonFiles } from './slack-files.js';
 import { StartBlock } from './start-block.js';
+import { renderTarget, sessionInfo, specView } from './spec-view.js';
 import { type Work, workSession } from './work.js';
 import { endDevices } from './device.js';
 import { createTelemetry } from '../telemetry/emitter.js';
@@ -311,7 +312,7 @@ async function codexFor(b: Bound): Promise<HarnessKind | undefined> {
       rpcFailed: (method, code) => turns.rpcFailed(method, code),
       peerChecked: (c) => turns.peerChecked(c),
     },
-    b.key,
+    specView(b).storage.codex,
     (h) => (codex = h),
   );
 }
@@ -321,32 +322,18 @@ let files: ReturnType<typeof serveFiles> | undefined;
 /** This runner becomes the session's: from the start, or at its claim. `kind` absent: Claude. */
 function bind(b: Bound, kind?: HarnessKind) {
   ss = b;
-  telemetryBase.session_key = b.key;
+  telemetryBase.session_key = specView(b).key;
   secrets.base(sessionVars(b));
   s = new Session(
-    {
-      key: b.key,
-      kind: b.kind === 'api' ? 'thread' : b.kind,
-      channel: b.channel,
-      threadTs: b.threadTs,
-      userId: b.owner.slackUserId,
-      teamId: b.teamId,
-      cwd: b.forkPath,
-      title: b.title,
-      mode: b.mode,
-      model: b.model,
-      effort: b.effort,
-      speed: b.speed,
-      sdkSessionId: b.sdkSessionId, began: b.began,
-    },
-    isSlackSpec(b) ? makeClient(botToken) : new NullSurface(),
+    sessionInfo(b),
+    renderTarget(b) ? makeClient(botToken) : new NullSurface(),
     () => out({ t: 'report', report: report(), writes }),
     hooks,
     kind,
   );
   files = serveFiles(env.SP_FILES_SOCKET!, s.sendFile);
   sub.cap(); // a claimed spare's route arrived before its session
-  if (b.kind === 'channel') void s.updateContextBar();
+  if (s.info.kind === 'channel') void s.updateContextBar();
   return s;
 }
 
@@ -425,8 +412,9 @@ else if (ss) bind({ ...ss, began: !!ss.sdkSessionId, sdkSessionId: await resumab
 const awaitingOutput: string[] = [];
 function clearFeedback(ts?: string) {
   const all = ts ? [ts] : awaitingOutput.splice(0);
-  if (!s?.thread.slack || !ss?.channel) return;
-  for (const t of all) void s.client.reactions.remove({ channel: ss.channel, timestamp: t, name: 'eyes' }).catch(() => {});
+  const channel = s?.thread.slack && s.info.channel;
+  if (!s || !channel) return;
+  for (const t of all) void s.client.reactions.remove({ channel, timestamp: t, name: 'eyes' }).catch(() => {});
 }
 
 // A Slack message is a `turns.send` with `slack` (work 118, section 40.11;
@@ -438,7 +426,7 @@ const slackMessage = (text: string, m: SlackTurn, from: SentFrom) => ordered.run
 
 // Where the session's attachments land (attachment-dir.ts): under the runner's home, the sandbox's one volume. A
 // download that outlasts its message's wait tells the model when it settles (late-notes.ts).
-const attachmentsOf = (b: Bound) => attachmentsDir(b.key, env.HOME || os.homedir());
+const attachmentsOf = (b: Bound) => attachmentsDir(specView(b).storage.dir, env.HOME || os.homedir());
 const lateNotes = { late: (note: string) => s?.notes.add(note) };
 
 // An API message's attachments (work 126): fetched through the session's own attachment route with its key (`work.api`),
@@ -466,7 +454,7 @@ async function handle(text: string, m: SlackTurn, from: SentFrom) {
   const refused = sub.refusal();
   if (refused) return void (await s.say(refused), clearFeedback(m.ts));
   if (!s.isBusy) awaitingOutput.push(m.ts);
-  else if (s.thread.slack) void s.client.reactions.add({ channel: ss.channel!, timestamp: m.ts, name: 'eyes' }).catch(() => {});
+  else if (s.thread.slack) void s.client.reactions.add({ channel: s.info.channel!, timestamp: m.ts, name: 'eyes' }).catch(() => {});
   const linked = slackLinked(m);
   const files = [...(m.files ?? []), ...linkedFiles(linked)];
   const fetching = fetchAttachments(files, { slack: botToken }, attachmentsOf(ss), lateNotes);
@@ -497,7 +485,7 @@ const refused = (m: { error?: string }) => {
 };
 function requestSecret(req: SecretRequest) {
   secrets.wanted.add(req.name);
-  if (ss?.kind === 'api') {
+  if (ss && !specView(ss).slack) {
     if (!api) return Promise.reject(new Error('The session API is not ready'));
     api.api.tap.asks.open({ kind: 'secret', secret: { name: req.name, purpose: req.reason, file: !!req.file } }, () => {});
     return Promise.resolve();
@@ -506,7 +494,7 @@ function requestSecret(req: SecretRequest) {
 }
 function requestConnection(req: ConnectionRequest) {
   // Slack: a Grant button in the thread (work 080). An API session: an ask the app draws as a Connect card.
-  if (ss?.kind === 'api') {
+  if (ss && !specView(ss).slack) {
     if (!api) return Promise.reject(new Error('The session API is not ready'));
     api.api.tap.asks.open({ kind: 'connection', connection: { service: req.service, reason: req.reason } }, () => {});
     return Promise.resolve();
