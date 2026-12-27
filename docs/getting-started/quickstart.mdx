@@ -13,11 +13,11 @@ The hosted service runs the gateway and the computer. To run the code yourself, 
 
 - A Slack workspace. If you are not an admin, Slack lets you request approval for the app.
 - A GitHub account that can install a GitHub App on the repositories the agent will work in.
-- A Claude Pro or Max, or ChatGPT Plus or Pro subscription, unless you pay for model usage with OpenComputer credits.
+- A Claude Pro or Max, or ChatGPT Plus or Pro subscription, unless your organization pays for model usage with its own API key or with OpenComputer credits.
 
 ## Set up
 
-Sign in at [app.opencomputer.dev/computer](https://app.opencomputer.dev/computer). The page walks through four steps.
+Sign in at [app.opencomputer.dev](https://app.opencomputer.dev). The page walks through four steps.
 
 <Steps>
   <Step title="Choose your coding agent">
@@ -46,10 +46,12 @@ The reply streams into the thread under your message. That thread is now a sessi
 
 Anyone in the Slack workspace can mention `@computer`. A session belongs to the person who started its thread.
 
+An organization admin can connect an Anthropic API key for Claude Code threads and an OpenAI API key for Codex threads, on the dashboard's **Connections** page under **Models**. A session runs on its owner's own Claude or ChatGPT subscription first. When the owner has none, it runs on the organization's key for its harness. The dashboard shows only the last four characters of a key.
+
 ## Next
 
 - [Threads](/slack/threads): what a session shows and how it ends.
 - [Branches and pull requests](/slack/branches-and-pull-requests): how work leaves the computer.
 - [Self-hosting](/self-hosting/overview): run the gateway and the computer yourself.
 
-{/* Sources: opencomputer web/src/managed-agents/Computer.tsx, AgentStep.tsx and computer-state.ts (four steps, labels, status, first-task text); services/managed-agents/src/actors/computer/held-for-org/github.ts (`EAGER_REPO_COUNT`: three clones, the rest lazy); services/managed-agents/src/http/dashboard/routes.ts (computer created in the Slack OAuth callback); services/managed-agents/src/actors/slack/durable-object.ts (mention or DM starts a session, thread owner, `!link`) */}
+{/* Sources: opencomputer web/src/App.tsx (`/computer` redirects home); web/src/managed-agents/Home.tsx (setup renders Computer.tsx); web/src/managed-agents/Connections.tsx (ORG_KEY_COPY, Models card); services/managed-agents/src/actors/computer/held-for-org/model-access/org-model-key.ts (credential order, last four); web/src/managed-agents/Computer.tsx, AgentStep.tsx and computer-state.ts (four steps, labels, status, first-task text); services/managed-agents/src/actors/computer/held-for-org/github.ts (`EAGER_REPO_COUNT`: three clones, the rest lazy); services/managed-agents/src/http/dashboard/routes.ts (computer created in the Slack OAuth callback); services/managed-agents/src/actors/slack/durable-object.ts (mention or DM starts a session, thread owner, `!link`) */}
