@@ -6,7 +6,7 @@ import { matchApiRoute } from "../src/http/api/route-table.js";
 import { writeParams } from "../src/http/api/session-input.js";
 import { ComputerKeys } from "../src/actors/computer/held-for-org/keys/keys.js";
 import type { CalvinGatewayToHost } from "../src/host-protocol/frames.js";
-import { type CalvinPerson, personForMember } from "../src/host-protocol/person.js";
+import { type CalvinPerson, personFor, personForMember } from "../src/host-protocol/person.js";
 import type { AppendResult, EpochTail, RecoverInput, RecoverResult } from "../src/actors/session-log/contract.js";
 import type { ApiRequest } from "../src/actors/computer/contract.js";
 import {
@@ -232,7 +232,7 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
       return options.ahead ?? "up";
     },
     sendOwed: async (call, body) => void state.otherOwed.push([call, body]),
-    slackPerson: (slackUserId): CalvinPerson => ({ slackUserId, name: "Owner", gitName: "Owner via Computer", gitEmail: "owner@example.com" }) as CalvinPerson,
+    slackPerson: (slackUserId): CalvinPerson => personFor(slackUserId, { name: "Owner", email: "owner@example.com" }),
     linkOfSlack: (slackUserId) => state.links.get(slackUserId),
     slackTeamId: () => "T1",
     keys,
@@ -461,6 +461,30 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     const owners = f.frames("start").map((frame) => frame.session.owner);
     expect(owners[0]).toEqual(personForMember(OWNER, { name: "Owner" }));
     expect(owners[1]).toMatchObject({ slackUserId: "U9" }); // the Slack actor's person, as before
+  });
+
+  it("a Slack thread that gains a member keeps the folder its workspace is in, and is theirs in all else (design 029 3.2)", async () => {
+    const f = fixture();
+    const at = new Date(f.now()).toISOString();
+    const settings = { model: null, effort: null, mode: "auto", speed: null };
+    const start = (id: string, owner: string) =>
+      f.api.start({
+        session: {
+          id, title: "A thread", status: "idle", archived: false,
+          owner: { id: owner, name: "Owner", email: null },
+          origin: { type: "slack", client: null, slack: { teamId: "T1", channelId: "C1", threadTs: "1.1" } },
+          settings, metadata: {}, machine: ORG, role: null, createdAt: at, lastActiveAt: at,
+        },
+        settings,
+        role: null,
+      } as never);
+    // Started before anyone knew whose it is, then adopted by a member's session.
+    await start("cs_7f3a9k2m4q8r1t6a", "unknown");
+    await start("cs_7f3a9k2m4q8r1t6b", OWNER);
+    await Promise.all(f.pending());
+    const owners = f.frames("start").map((frame) => frame.session.owner);
+    expect(owners.map((o) => o.dir)).toEqual(["slack-", "slack-"]);
+    expect(owners[1]).toMatchObject({ userId: OWNER });
   });
 
   it("a host's error keeps its code, status and fields through the drain and the inbox", async () => {

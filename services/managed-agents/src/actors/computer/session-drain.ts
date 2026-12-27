@@ -118,6 +118,8 @@ export interface ApiRow {
   /** The names of the session's files on the machine (`storageNames`), kept from its first row on. Null: not named yet, and not guessed at. */
   storageDir: string | null;
   codexName: string | null;
+  /** The person's folder its workspace is in (`owner.dir` on the spec), kept from its first row on, whoever owns it later. */
+  ownerDir: string | null;
 }
 
 /**
@@ -130,12 +132,18 @@ export function storageNames(key: string): { dir: string; codexName: string } | 
   return dir ? { dir, codexName: createHash("sha256").update(key).digest("hex").slice(0, 24) } : undefined;
 }
 
+/** The person's folder in the path a host reported for a session's workspace, `…/people/<folder>/sessions/<storageDir>`; undefined for any other path. */
+export function ownerDirIn(forkPath: string | null, storageDir: string | null): string | undefined {
+  const [, dir, session] = /\/people\/([A-Za-z0-9][A-Za-z0-9._-]*)\/sessions\/([^/]+)$/.exec(forkPath ?? "") ?? [];
+  return session === storageDir ? dir : undefined;
+}
+
 const ROW_SELECT = `SELECT runner_key AS key, session_id AS sessionId, team_id AS teamId, channel_id AS channelId,
   thread_ts AS threadTs, owner_id AS ownerId, owner_user_id AS ownerUserId, owner_name AS ownerName,
   owner_email AS ownerEmail, title, mode, model, effort, speed, status, origin_type AS originType,
   origin_client AS originClient, metadata, created_at AS createdAt, updated_at AS updatedAt,
   active_turn_id AS activeTurnId, role, sdk_session_id AS sdkSessionId, surfaces,
-  storage_dir AS storageDir, codex_name AS codexName FROM sessions`;
+  storage_dir AS storageDir, codex_name AS codexName, owner_dir AS ownerDir FROM sessions`;
 
 /**
  * Columns work 084 adds to `sessions` (lifecycle.ts's pattern: added when missing). Objects from before
@@ -162,6 +170,8 @@ const COLUMNS: Array<[string, string]> = [
   // The names of the session's files on the machine (design 029 3.1): written with the row and never updated.
   ["storage_dir", "TEXT"],
   ["codex_name", "TEXT"],
+  // The person's folder they are in (design 029 3.2): the same, so a thread that gains a member keeps its workspace.
+  ["owner_dir", "TEXT"],
 ];
 
 export interface SessionsApiDeps {
@@ -265,6 +275,7 @@ export class ComputerSessionsApi {
       CREATE UNIQUE INDEX IF NOT EXISTS sessions_session_id ON sessions (session_id);
     `);
     this.nameStorage();
+    this.pinOwnerDirs();
   }
 
   /**
@@ -277,8 +288,7 @@ export class ComputerSessionsApi {
     const { sql } = this.deps;
     // `invalid`: a key that names no folder, left without. `shared`: rows whose folder is also another's.
     const counts = { unnamed: 0, filled: 0, invalid: 0 };
-    const said = { event: "computer.session_storage_named", organizationId: this.deps.setting("accountId") ?? null };
-    const fill = () => {
+    this.fillAtWake("computer.session_storage_named", counts, () => {
       for (const { key } of [...sql.exec<{ key: string }>("SELECT runner_key AS key FROM sessions WHERE storage_dir IS NULL OR codex_name IS NULL")]) {
         counts.unnamed++;
         const names = storageNames(key);
@@ -288,13 +298,43 @@ export class ComputerSessionsApi {
           counts.filled++;
         }
       }
-    };
-    try {
-      if (this.deps.transaction) this.deps.transaction(fill);
-      else fill();
-      if (!counts.unnamed) return;
+      if (!counts.unnamed) return undefined;
       const { rows, dirs } = [...sql.exec<{ rows: number; dirs: number }>("SELECT COUNT(storage_dir) AS rows, COUNT(DISTINCT storage_dir) AS dirs FROM sessions")][0]!;
-      console.log(JSON.stringify({ level: "info", ...said, ...counts, named: rows, shared: rows - dirs }));
+      return { named: rows, shared: rows - dirs };
+    });
+  }
+
+  /**
+   * Gives every row without one its person's folder, as `nameStorage` does its names. Where a host has reported the
+   * session's workspace, the folder that is in: the owner may have changed since, and the files did not move. Else the
+   * owner's of today, which is where its first start puts it.
+   */
+  private pinOwnerDirs(): void {
+    const { sql } = this.deps;
+    // `reported`: from the host's path. `moved`: of those, the ones whose owner today names another folder.
+    const counts = { unpinned: 0, filled: 0, reported: 0, moved: 0 };
+    this.fillAtWake("computer.session_owner_dir_pinned", counts, () => {
+      const rows = sql.exec<Record<string, SqlStorageValue>>(`SELECT runner_key AS key, origin_type AS originType, owner_id AS ownerId, owner_user_id AS ownerUserId,
+        owner_name AS ownerName, owner_email AS ownerEmail, storage_dir AS storageDir, fork_path AS forkPath FROM sessions WHERE owner_dir IS NULL`);
+      for (const row of [...rows] as unknown as Array<ApiRow & { forkPath: string | null }>) {
+        counts.unpinned++;
+        const today = this.owner(row).dir;
+        const reported = ownerDirIn(row.forkPath, row.storageDir);
+        if (reported) counts.reported++;
+        if (reported && reported !== today) counts.moved++;
+        sql.exec("UPDATE sessions SET owner_dir = ? WHERE runner_key = ?", reported ?? today, row.key);
+        counts.filled++;
+      }
+      return counts.unpinned ? {} : undefined;
+    });
+  }
+
+  /** Runs `fill` in one transaction and logs `counts` with what it returns; nothing when that is undefined. A failure is logged, not thrown. */
+  private fillAtWake(event: string, counts: { filled: number }, fill: () => object | undefined): void {
+    const said = { event, organizationId: this.deps.setting("accountId") ?? null };
+    try {
+      const more = this.deps.transaction ? this.deps.transaction(fill) : fill();
+      if (more) console.log(JSON.stringify({ level: "info", ...said, ...counts, ...more }));
     } catch (error) {
       console.error(JSON.stringify({ level: "error", ...said, ...counts, filled: 0, error: String(error) }));
     }
@@ -363,10 +403,20 @@ export class ComputerSessionsApi {
     return logOf(this.deps.env, sessionId);
   }
 
+  /** Who a session is for, by its origin and owner as they are now. Their `dir` is where a new session of theirs goes. */
+  private owner(row: Pick<ApiRow, "originType" | "ownerId" | "ownerUserId" | "ownerName" | "ownerEmail">): CalvinPerson {
+    if (row.originType === "slack" && (row.ownerId || !row.ownerUserId)) {
+      const person = this.deps.slackPerson(row.ownerId ?? "");
+      return row.ownerUserId ? { ...person, userId: row.ownerUserId } : person;
+    }
+    // Work 183: a Slack thread whose member has no Slack user we know is theirs too, not everyone's `slack-`.
+    return personForMember(row.ownerUserId ?? "", { ...(row.ownerName ? { name: row.ownerName } : {}), ...(row.ownerEmail ? { email: row.ownerEmail } : {}) });
+  }
+
   /**
    * The runner's spec for a session: a Slack thread's (`kind: "thread"`), or any other's (`kind: "api"`), which has no
    * Slack to write to. Who started it does not say which: a child of a Slack thread has that origin and owner, and no
-   * thread of its own. The owner goes by the origin, as it names the folder the host keeps the workspace in.
+   * thread of its own. The owner is today's; the folder is the row's, where the workspace is.
    */
   private spec(row: ApiRow): CalvinSessionSpec {
     const common = {
@@ -380,14 +430,8 @@ export class ComputerSessionsApi {
       ...(row.role ? { role: JSON.parse(row.role) as CalvinRoleSpec } : {}),
       ...(row.sdkSessionId ? { sdkSessionId: row.sdkSessionId } : {}),
     };
-    let owner: CalvinPerson;
-    if (row.originType === "slack" && (row.ownerId || !row.ownerUserId)) {
-      const person = this.deps.slackPerson(row.ownerId ?? "");
-      owner = row.ownerUserId ? { ...person, userId: row.ownerUserId } : person;
-    } else {
-      // Work 183: a Slack thread whose member has no Slack user we know is theirs too, not everyone's `slack-`.
-      owner = personForMember(row.ownerUserId ?? "", { ...(row.ownerName ? { name: row.ownerName } : {}), ...(row.ownerEmail ? { email: row.ownerEmail } : {}) });
-    }
+    const person = this.owner(row);
+    const owner = { ...person, dir: row.ownerDir ?? person.dir };
     if (row.originType !== "slack" || !row.channelId || !row.threadTs) {
       return {
         key: row.key,
@@ -543,12 +587,13 @@ export class ComputerSessionsApi {
       );
     } else {
       const names = storageNames(key);
+      const { dir } = this.owner({ originType: s.origin.type, ownerId: slackUser, ownerUserId: member, ownerName: s.owner.name, ownerEmail: s.owner.email });
       this.deps.sql.exec(
         `INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, mode, model, effort, speed, metadata, role, scheduled_by,
-           created_at, updated_at, session_id, origin_type, origin_client, owner_user_id, owner_name, owner_email, storage_dir, codex_name)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           created_at, updated_at, session_id, origin_type, origin_client, owner_user_id, owner_name, owner_email, storage_dir, codex_name, owner_dir)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         key, slack?.teamId ?? "", slack?.channelId ?? "", slack?.threadTs ?? "", slackUser,
-        ...set, now, now, s.id, s.origin.type, s.origin.client, member, s.owner.name || null, s.owner.email, names?.dir ?? null, names?.codexName ?? null,
+        ...set, now, now, s.id, s.origin.type, s.origin.client, member, s.owner.name || null, s.owner.email, names?.dir ?? null, names?.codexName ?? null, dir,
       );
     }
     if (s.surfaces) this.setSurfaces(s.id, s.surfaces);
