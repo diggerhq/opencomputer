@@ -40,7 +40,7 @@ export function normalizeConnectCode(value: string): string | undefined {
 }
 
 export interface ModelConnectArgs {
-  code?: string;
+  code: string;
   tokenStdin: boolean;
 }
 
@@ -61,13 +61,13 @@ export function takeModelConnectArgs(
       "That is not a connect code (oc_ and 16 letters and digits).",
       `Copy the whole command again. ${DASHBOARD_CONNECT_HINT}`,
     );
-  if (provider === "claude" && code === undefined)
+  if (code === undefined)
     throw new CLIError(
       "connect_code_required",
-      "`model connect claude` needs a connect code (--code).",
+      `\`model connect ${provider}\` needs a connect code (--code).`,
       DASHBOARD_CONNECT_HINT,
     );
-  if (code !== undefined && args.length)
+  if (args.length)
     throw new Error(`Unexpected argument: ${args[0]}`);
   return { code, tokenStdin };
 }
