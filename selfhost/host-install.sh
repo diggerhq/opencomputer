@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The host side of a self-hosted computer: one VM that runs the gateway
-# container (compose.yaml, not this script) and the host agent with its
-# sessions in rootless Podman (this script). Carved from
+# A self-hosted computer: one VM that runs the gateway container
+# (compose.yaml) and the host agent with its sessions in rootless Podman.
+# This script installs both and upgrades both, the gateway first. Carved from
 # computer/deploy/vm/provision.sh, the fleet's provisioner, without anything
 # that only the fleet needs: no cloud detection, no data disk discovery, no self-update timer, no Docker, no previews (cloudflared),
 # no client relay, no operator CLIs (Claude Code, gh, codex, playwright).
@@ -37,7 +37,8 @@
 #     user but root (DNS and NTP to it stay open), on every cloud
 #   - build offload (opencomputer-offload*, user oc-offload, its metadata
 #     exception), only with --enable-offload on EC2 with a role; never otherwise
-#   - for the gateway's compose stack (selfhost/compose.yaml, not started here):
+#   - for the gateway's compose stack (selfhost/compose.yaml; its user unit
+#     opencomputer-gateway.service, started once .env has a SETUP_TOKEN):
 #     podman-compose in /opt/podman-compose (Ubuntu's 1.0.6 ignores compose
 #     profiles) and user oc-gateway (home /var/lib/oc-gateway, rootless Podman,
 #     lingering, podman-restart.service), so the stack runs apart from the
@@ -59,7 +60,7 @@
 #                   anyway. Anyone who can push a branch to the repository can
 #                   move a tag; the digest check is what rules that out.
 #   GO_SERIES       Go series for oc-modelproxy (default 1.27, as its go.mod)
-#   GATEWAY_CONTAINER  --link-gateway: the gateway container's name, when
+#   GATEWAY_CONTAINER  the gateway container's name, when
 #                   $GATEWAY_USER runs more than one compose project
 #   GATEWAY_USER    the dedicated user that runs the compose stack (default
 #                   oc-gateway, made here); an existing login user works too.
@@ -77,13 +78,13 @@
 #
 # Invariants:
 # - Idempotent: a second run with the same checkout changes nothing and restarts
-#   only the host. A run with a newer checkout builds a new release beside the
-#   old one and switches `current` only once its image is present and warm.
+#   only the gateway and the host. A run with a newer checkout builds a new
+#   release beside the old one and switches `current` only once its image is
+#   present and warm and the gateway answers on the new gateway image.
 # - The fleet scripts it calls (computer/deploy/vm/{sandbox,sp-host,modelproxy,limits}.sh)
 #   run unchanged, from the release, exactly as provision.sh runs them.
 # - Never formats a disk, never deletes /data (only --purge removes the
-#   directories this script made there), never touches Docker, never starts
-#   or stops the compose stack.
+#   directories this script made there), never touches Docker.
 #
 # TODO(selfhost): the agent user, its directories, the agent environment and
 # the release build below duplicate provision.sh's. They stay copies until
@@ -163,6 +164,7 @@ PODMAN_COMPOSE_VERSION="${PODMAN_COMPOSE_VERSION:-1.6.0}"
 PODMAN_COMPOSE_MIN=1.1.0
 COMPOSE_VENV=/opt/podman-compose
 UNIT=slack-presence-host.service
+GATEWAY_UNIT=opencomputer-gateway.service   # a user unit of $GATEWAY_USER
 SYSTEMD="$R/etc/systemd/system"
 LOCK="$R/run/opencomputer-host-install.lock"
 # Build offload (work/136): present only where --enable-offload passed detection and wrote the marker.
@@ -382,17 +384,17 @@ Plan (nothing below has run):
      /etc/subuid and /etc/subgid, lingering, storage $DATA/containers/storage
   6. session image $IMAGE
      ($IMAGE_HOW), ABI $ABI: $( [[ $BUILD_IMAGE == 1 ]] && echo "podman build as $AGENT_USER, then warmed" || echo "pulled and warmed" )
-  7. $SP_CURRENT -> $RELEASE; old releases and images pruned
-  8. systemd: run dirs, /tmp ageing, user@$AGENT_UID drop-in, cgroup limits (limits.sh), oc-modelproxy (modelproxy.sh),
+  7. $GATEWAY_USER: lingering, podman-restart.service enabled (starts restart: always containers at boot)
+     gateway image $GATEWAY_RUN ($GATEWAY_HOW)
+     $GATEWAY_UNIT: started on that image once .env has a SETUP_TOKEN; the host below changes only after it answers
+  8. $SP_CURRENT -> $RELEASE; old releases and images pruned
+  9. systemd: run dirs, /tmp ageing, user@$AGENT_UID drop-in, cgroup limits (limits.sh), oc-modelproxy (modelproxy.sh),
      slack-presence-imds-block.service, opencomputer-imds-deny.service (deny IMDS to non-root; ports 53, udp 123 open),
      $UNIT (EnvironmentFile=$SELFHOST_ENV)
-  9. user $HOST_USER, sudoers, SP_LAUNCH=podman (computer/deploy/vm/sp-host.sh new + apply)
-     $GATEWAY_USER: lingering, podman-restart.service enabled (starts restart: always containers at boot)
-     gateway image $GATEWAY_RUN ($GATEWAY_HOW)
- 10. $( [[ -n "$(env_value SP_HOST_TOKEN)" ]] && echo "start $UNIT ($SELFHOST_ENV has a token)" || echo "$UNIT installed, NOT started: $SELFHOST_ENV has no SP_HOST_TOKEN yet" )
- 11. build offload: $(offload_plan_line)
+ 10. user $HOST_USER, sudoers, SP_LAUNCH=podman (computer/deploy/vm/sp-host.sh new + apply)
+ 11. $( [[ -n "$(env_value SP_HOST_TOKEN)" ]] && echo "start $UNIT ($SELFHOST_ENV has a token)" || echo "$UNIT installed, NOT started: $SELFHOST_ENV has no SP_HOST_TOKEN yet" )
+ 12. build offload: $(offload_plan_line)
 Not installed: Docker, cloudflared, Claude Code CLI, gh, codex, playwright, a self-update timer.
-Not started: the compose stack (selfhost/compose.yaml, as $GATEWAY_USER).
 EOF
 }
 
@@ -554,7 +556,7 @@ EOF
 
 # The gateway image in $GATEWAY_USER's storage, so the stack's first start
 # takes seconds: pulled, or with --build-gateway built from a copy of its
-# context (this checkout's HEAD, removed after). Never started here. An image
+# context (this checkout's HEAD, removed after). An image
 # already present is kept (a src- tag names its source).
 gateway_image() {
   log "gateway image $GATEWAY_RUN"
@@ -582,6 +584,69 @@ gateway_units() {
   # containers at boot, which is what compose.yaml uses.
   as_gateway systemctl --user enable -q podman-restart.service
   as_gateway systemctl --user is-enabled -q podman-restart.service || die "podman-restart.service is not enabled for $GATEWAY_USER"
+}
+
+# The one running gateway container of $GATEWAY_USER, or GATEWAY_CONTAINER; empty when none runs.
+gateway_container() {
+  local found="${GATEWAY_CONTAINER:-}"
+  if [[ -z $found ]]; then
+    found="$(as_gateway podman ps --filter label=com.docker.compose.service=gateway --format '{{.Names}}')" \
+      || die "podman ps as $GATEWAY_USER failed"
+    [[ $found != *$'\n'* ]] || die "$GATEWAY_USER runs more than one gateway container (${found//$'\n'/, }): name one with GATEWAY_CONTAINER="
+  fi
+  echo "$found"
+}
+
+# The gateway on this checkout's image, answering, before `current` moves: a
+# gateway serves older hosts, but a host newer than its gateway is refused and
+# redials it forever. When it does not come up this stops here, and the host
+# that runs keeps its release. A stack not set up yet (no SETUP_TOKEN in .env,
+# no unit enabled) is left for the operator.
+start_gateway() {
+  local stack="$GATEWAY_HOME/selfhost" units="$GATEWAY_HOME/.config/systemd/user" group container image="" want deadline dir
+  group="$(id -gn "$GATEWAY_USER")"
+  install -d -m 0700 -o "$GATEWAY_USER" -g "$group" "$GATEWAY_HOME/.config" "$GATEWAY_HOME/.config/systemd" "$units"
+  install -m 0644 -o "$GATEWAY_USER" -g "$group" "$HERE/systemd/$GATEWAY_UNIT" "$units/$GATEWAY_UNIT"
+  as_gateway systemctl --user daemon-reload
+  if ! grep -Eqs '^[[:space:]]*SETUP_TOKEN=.' "$stack/.env" && ! as_gateway systemctl --user is-enabled -q "$GATEWAY_UNIT"; then
+    log "no SETUP_TOKEN in $stack/.env: gateway installed, not started"
+    return 0
+  fi
+  want="$(as_gateway podman image inspect --format '{{.Id}}' "$GATEWAY_RUN")"
+  # A drop-in can point the unit at a stack elsewhere. This script does not
+  # write that stack's compose.yaml, so restarting it upgrades nothing: go on
+  # only when its gateway already runs this checkout's image.
+  dir="$(as_gateway systemctl --user show -p WorkingDirectory --value "$GATEWAY_UNIT")"
+  dir="${dir#[-!]}"
+  if [[ -n $dir && ! $dir -ef $stack ]]; then
+    container="$(gateway_container)"
+    [[ -z $container ]] || image="$(as_gateway podman inspect --format '{{.Image}}' "$container" 2>/dev/null || true)"
+    if [[ -n $container && $image == "$want" ]] && as_gateway podman healthcheck run "$container" >/dev/null 2>&1; then
+      echo "$container (the stack in $dir) answers on $GATEWAY_RUN; not restarted"
+      return 0
+    fi
+    die "$GATEWAY_UNIT runs the stack in $dir, not $stack, and this script does not upgrade a stack elsewhere. Its gateway $( [[ -n $container ]] && echo "$container does not run and answer on" || echo "is not running; it must run" ) $GATEWAY_RUN (pulled, in $GATEWAY_USER's storage). The host was not changed. Set that image in $dir, restart the unit as $GATEWAY_USER, then run this again"
+  fi
+  # The gateway is never checked against the host's release, only against the image named for it.
+  [[ $GATEWAY_RUN == "$GATEWAY_PIN" ]] \
+    || warn "GATEWAY_IMAGE in $stack/.env keeps the gateway on $GATEWAY_RUN, not this checkout's $GATEWAY_PIN. A host newer than its gateway is refused: if the host does not connect, move GATEWAY_IMAGE forward (or empty it) and run this again"
+  log "starting the gateway on $GATEWAY_RUN"
+  as_gateway systemctl --user enable -q "$GATEWAY_UNIT"
+  as_gateway systemctl --user restart "$GATEWAY_UNIT"
+  deadline=$((SECONDS + 180))   # its database migrations run before it answers
+  while ((SECONDS < deadline)); do
+    container="$(gateway_container)"
+    if [[ -n $container ]]; then
+      image="$(as_gateway podman inspect --format '{{.Image}}' "$container" 2>/dev/null || true)"
+      # compose.yaml's own healthcheck, run now instead of at its next interval.
+      if [[ $image == "$want" ]] && as_gateway podman healthcheck run "$container" >/dev/null 2>&1; then
+        echo "$container answers"
+        return 0
+      fi
+    fi
+    sleep 2
+  done
+  die "the gateway did not come up on $GATEWAY_RUN within 3 minutes ($( [[ -z $image || $image == "$want" ]] && echo "it does not answer" || echo "its container runs another image" )). The host was not changed. As $GATEWAY_USER: systemctl --user status $GATEWAY_UNIT, podman logs ${container:-opencomputer_gateway_1}; then run this again"
 }
 
 # provision.sh "agent user", minus the data disk, the relay user and Docker.
@@ -788,16 +853,18 @@ install_all() {
   gateway_stack
   release
   sandbox
+  gateway_units
+  gateway_image
+  start_gateway
   switch_current
   agent_env
   units
   host_user
-  gateway_units
-  gateway_image
   start_host
   offload_upgrade
   log "done: release $SHA, image $IMAGE, gateway image $GATEWAY_RUN, $(node --version), podman $(dpkg-query -W -f='${Version}' podman), podman-compose $PODMAN_COMPOSE_VERSION"
-  echo "The compose stack is $GATEWAY_USER's, in $GATEWAY_HOME/selfhost: as $GATEWAY_USER, cp .env.example .env, fill it in, start it (docs/self-hosting/single-vm.mdx), or restart it to run a new gateway image; then sudo $0 --link-gateway"
+  [[ -n "$(env_value SP_HOST_TOKEN)" ]] \
+    || echo "Next: as $GATEWAY_USER, in $GATEWAY_HOME/selfhost, cp .env.example .env and fill it in; systemctl --user enable --now $GATEWAY_UNIT; then sudo $0 --link-gateway (docs/self-hosting/single-vm.mdx)"
 }
 
 # --link-gateway: points the host at the gateway container that $GATEWAY_USER runs. As
@@ -811,13 +878,9 @@ link_gateway() {
   systemctl cat "$UNIT" >/dev/null 2>&1 || die "$UNIT is not installed: run $0 first"
   GATEWAY_HOME="$(getent passwd "$GATEWAY_USER" | cut -d: -f6)"
   cd /   # runuser fails in a directory $GATEWAY_USER cannot enter, such as a checkout under /root
-  local container="${GATEWAY_CONTAINER:-}" org port token tmp keep='^[[:space:]]*(SP_GATEWAY_URL|SP_HOST_ID|SP_HOST_TOKEN)='
-  if [[ -z $container ]]; then
-    container="$(as_gateway podman ps --filter label=com.docker.compose.service=gateway --format '{{.Names}}')" \
-      || die "podman ps as $GATEWAY_USER failed"
-    [[ -n $container ]] || die "$GATEWAY_USER runs no gateway container: start the compose stack first (podman compose up -d)"
-    [[ $container != *$'\n'* ]] || die "$GATEWAY_USER runs more than one gateway container ($(echo $container)): name one with GATEWAY_CONTAINER="
-  fi
+  local container org port token tmp keep='^[[:space:]]*(SP_GATEWAY_URL|SP_HOST_ID|SP_HOST_TOKEN)='
+  container="$(gateway_container)"
+  [[ -n $container ]] || die "$GATEWAY_USER runs no gateway container: start it first (as $GATEWAY_USER: systemctl --user enable --now $GATEWAY_UNIT)"
   as_gateway podman container exists "$container" || die "$GATEWAY_USER has no container $container"
   org="$(as_gateway podman exec "$container" printenv GATEWAY_ORG)" || die "$container has no GATEWAY_ORG (a gateway older than selfhost/gateway?)"
   port="$(as_gateway podman exec "$container" printenv GATEWAY_PORT)" || port=8080
