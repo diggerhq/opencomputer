@@ -2,6 +2,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import type { Principal } from "../src/auth/principal.js";
 import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
+import { conversationId } from "../src/actors/org/conversations.js";
 import { authored } from "../src/actors/org/mutations/doc.js";
 import type { SessionLogDurableObject as SessionLog } from "../src/actors/session-log/durable-object.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
@@ -225,6 +226,15 @@ describe("a conversation", () => {
     expect(await w.call("GET", `/bots/${id}/conversations/user%3Ausr_b`)).toMatchObject({ status: 200, body: { sessionId: theirs.body.sessionId } });
     expect((await w.call("GET", `/bots/${id}/conversations/none`)).status).toBe(404);
     expect((await w.call("GET", `/bots/${id}/conversations`)).body.conversations.map((c: { key: string }) => c.key).sort()).toEqual(["Ada", "ada", "user:usr_a", "user:usr_b"]);
+  });
+
+  it("is not opened over another session that has its id", async () => {
+    const w = world();
+    const { id } = await w.made();
+    const squat = conversationId(id, "customer-7");
+    expect(await w.call("POST", "/sessions", { id: squat }, { as: w.person("usr_b") })).toMatchObject({ status: 201 });
+    expect(error(await w.call("PUT", `/bots/${id}/conversations/customer-7`))).toEqual([409, "refused", "conversation_taken"]);
+    expect(error(await w.call("POST", `/bots/${id}/conversations/customer-7/messages`, { text: "x" }))).toEqual([409, "refused", "conversation_taken"]);
   });
 
   it("takes messages until its inbox is full", async () => {

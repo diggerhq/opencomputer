@@ -20,7 +20,7 @@ import { INBOX_MAX_WAITING } from "../session-log/contract.js";
 import { accessView } from "./audience.js";
 import { feedEnd, feedOf, needOf, type FeedPage } from "./bot-feed.js";
 import type { BotEventsQuery, BotWrite, BotWritten, CreateSession } from "./contract.js";
-import { becomeBot, conversationId, conversationOf, conversationsOf, isSelf } from "./conversations.js";
+import { becomeBot, conversationFree, conversationId, conversationOf, conversationsOf, isSelf } from "./conversations.js";
 import { idemKey } from "./feed.js";
 import { iso, isoOrNull } from "./iso.js";
 import { IDEM_TTL_MS } from "./limits.js";
@@ -40,6 +40,9 @@ import { isMember, ownsSession, seesSession, seesSql, writesSession } from "./wh
 const noBot = (): Refusal => refusal("not_found", 404, "No such bot.");
 const ownerOnly = (message: string): Refusal => refusal("forbidden", 403, message, { reason: "owner_only" });
 const isRefusal = (v: object): v is Refusal => "ok" in v && v.ok === false;
+
+/** A session's id is its client's to choose, and one has the id the conversation would have: it is not touched. */
+const taken = (): Refusal => refusal("refused", 409, "Another session has the id this conversation would have. Use another key.", { reason: "conversation_taken" });
 
 /** The bot of this id, for a reader: an ended one too. */
 function botFor(sql: Sql, p: Principal, id: string): SessionRec | Refusal {
@@ -249,6 +252,7 @@ function run(tx: Tx, p: Principal, w: BotWrite, edge: WriteEdge): Reply<BotWritt
     case "conversation": {
       const bot = writable(sql, p, w.bot);
       if (isRefusal(bot)) return bot;
+      if (!conversationFree(sql, bot, w.key)) return taken();
       const found = conversationWith(sql, bot, w.key);
       const { s } = conversationOf(tx, bot, w.key);
       return { ok: true, op: "conversation", conversation: conversationView(sql, bot, s), made: found === null };
@@ -256,6 +260,7 @@ function run(tx: Tx, p: Principal, w: BotWrite, edge: WriteEdge): Reply<BotWritt
     case "message": {
       const bot = writable(sql, p, w.bot);
       if (isRefusal(bot)) return bot;
+      if (!conversationFree(sql, bot, w.key)) return taken();
       const end = feedEnd(sql, bot.id);
       const messageId = crockfordId("tn", 12);
       const found = conversationWith(sql, bot, w.key);
@@ -338,6 +343,7 @@ const WORDS: Record<string, string> = {
   too_many_changes: "The change is too large to keep who wrote each line. Save it in smaller parts.",
   owner_gone: "The bot's owner has left the organization.",
   is_conversation: "This is a conversation of a bot.",
+  conversation_taken: "Another session has the id its owner's conversation with it would have.",
 };
 
 /** A mutation's refusal in this API's terms: a bad argument is named by its `field`. */
