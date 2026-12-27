@@ -10,6 +10,7 @@
 
 import { z } from 'zod';
 import { CloudError } from './cloud.js';
+import type { StartBlock } from './start-block.js';
 import { tool, type CalvinTool } from './tool.js';
 import { answer, explain, keyOf, mutate, type Work } from './work.js';
 
@@ -21,7 +22,7 @@ interface Doc {
   of: { sid: string } | { tid: string };
 }
 
-export function docTools(w: Work): CalvinTool[] {
+export function docTools(w: Work, start?: StartBlock): CalvinTool[] {
   let doc: Doc | undefined;
   const fetchDoc = async (): Promise<Doc> => {
     const s = w.session();
@@ -44,6 +45,7 @@ export function docTools(w: Work): CalvinTool[] {
     tool('doc_read', 'Read the Doc of the thing this thread belongs to (its top-level thread): its text, and which lines a person wrote. Read it before doc_edit.', {}, () =>
       answer('could not read the Doc', async () => {
         const d = await fetchDoc();
+        start?.docRead(d.rev);
         const theirs = d.spans.map((s) => `lines ${s.from}-${s.to} by ${s.by}`).join('; ');
         return [`Revision ${d.rev}.${theirs ? ` Written by a person (a change to these is proposed to them, not made): ${theirs}.` : ''}`, '---', d.text].join('\n');
       }),
@@ -61,6 +63,7 @@ export function docTools(w: Work): CalvinTool[] {
           try {
             const r = await mutate(w, 'doc.save', { ...d.of, baseRev: d.rev, text }, { key: keyOf(call) });
             doc = { ...d, rev: Number(r?.value?.rev ?? d.rev + 1), text };
+            start?.docSaved(d.rev, doc.rev);
             return `Saved revision ${doc.rev}.`;
           } catch (e) {
             doc = undefined; // whatever was refused, the next edit starts from a fresh read

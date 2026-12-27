@@ -67,7 +67,7 @@ import { askKey, cloudApi } from './cloud.js';
 import { anchoredApi } from './anchor.js';
 import { redriveSent } from './sent-redrive.js';
 import { copyPersonFiles as copySlackFiles, withPersonFiles } from './slack-files.js';
-import { Page } from './page.js';
+import { StartBlock } from './start-block.js';
 import { type Work, workSession } from './work.js';
 import { endDevices } from './device.js';
 import { createTelemetry } from '../telemetry/emitter.js';
@@ -239,6 +239,7 @@ const work: Work = {
   role: () => ss?.role,
   session: () => workSession(ss),
 };
+const start = new StartBlock(work);
 const hooks: SessionHooks = {
   busy: (busy) => {
     out({ t: 'report', report: report(), writes });
@@ -252,8 +253,7 @@ const hooks: SessionHooks = {
     out({ t: 'report', report: report(), writes });
     if (exiting && !working() && !s?.isBusy) setImmediate(quit);
   },
-  work, page: new Page(work),
-  previews,
+  work, start, page: start.page, previews,
   ...(workspacesEnabled() && { checkout: (repos: string[]) => checkouts.ask(repos) }),
   ...(depsAvailable() && { depsAdd: (p: string[]) => deps.add(p) }),
   restart: () => {
@@ -263,7 +263,7 @@ const hooks: SessionHooks = {
   event: (e) => {
     if (e.t === 'task' && tasks.seen(e)) out({ t: 'report', report: report(), writes }), exiting && !working() && !s?.isBusy && setImmediate(quit);
     if (e.t === 'limit' && e.kind === 'credits') out({ t: 'out-of-credits' });
-    void sub.event(e), hooks.page!.event(e);
+    void sub.event(e), start.page.event(e);
     if (e.t === 'turn_ended' && e.reason === 'done') void retitle();
   },
   secrets,
