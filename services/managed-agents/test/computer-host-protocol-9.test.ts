@@ -1,4 +1,4 @@
-import { env, runInDurableObject, SELF } from "cloudflare:test";
+import { env, evictDurableObject, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
@@ -125,23 +125,36 @@ describe("a host at protocol 9", () => {
     await until(status, (now) => now === "busy", "the first host still heard");
   });
 
-  it("keeps the format through a wake, and is asked again where no format was kept", async () => {
-    const wake = async (org: string, attachment?: Record<string, unknown>) => {
+  // A real eviction, as across a deploy: the object's memory goes and its sockets hibernate. It waits out what a hello
+  // left running, about fifteen seconds here, so the three are evicted together.
+  it("keeps each host's format through an eviction, and asks again where none was kept", { timeout: 60_000 }, async () => {
+    /** A welcomed host at `protocol`; `written` is what an earlier build left on its socket, where that differs. */
+    const welcomed = async (org: string, protocol: number, written?: Record<string, unknown>) => {
       const { stub, status } = await computer(org);
-      const connected = await host(org, 9);
+      const connected = await host(org, protocol);
       await connected.heard("welcome");
-      const open = await inside(stub, (instance, state) => {
-        if (attachment) state.getWebSockets().forEach((ws) => ws.serializeAttachment(attachment));
-        new instance.constructor(state, instance.env);
-        return state.getWebSockets().some((ws) => ws.readyState === WebSocket.OPEN);
-      });
-      return { open, status, ...connected };
+      if (written) await inside(stub, (_instance, state) => state.getWebSockets().forEach((ws) => ws.serializeAttachment(written)));
+      return { stub, status, before: await inside(stub, (instance) => instance), ...connected };
     };
-    const kept = await wake("nine-woke");
-    expect(kept.open).toBe(true);
-    kept.say({ t: "session", report: { sessionId: ID, status: "busy" } });
-    await until(kept.status, (now) => now === "busy", "a report after the wake");
-    const lost = await wake("nine-woke-lost", { welcomed: true, hostProtocol: 9 });
+    const org = "eight-woke";
+    const nine = await welcomed("nine-woke", 9);
+    // The build before this one kept no format on a socket it welcomed at 8.
+    const eight = await welcomed(org, 8, { hostId: org, version: "test", connectedAt: 1, hostProtocol: 8, welcomed: true });
+    const lost = await welcomed("nine-woke-lost", 9, { welcomed: true, hostProtocol: 9 });
+    await Promise.all([nine, eight, lost].map(({ stub }) => evictDurableObject(stub)));
+    for (const { stub, before } of [nine, eight, lost]) expect(await inside(stub, (instance) => instance === before)).toBe(false);
+
+    nine.say({ t: "session", report: { sessionId: ID, status: "busy" } });
+    await until(nine.status, (now) => now === "busy", "a report after the eviction");
+
+    // Both directions stay the old host's own frames, and it is not welcomed again.
+    eight.say({ t: "session", report: { key: keyOf(org), sessionId: ID, status: "busy" } });
+    await until(eight.status, (now) => now === "busy", "an old host's report after the eviction");
+    const model = { t: "model", sessionKey: keyOf(org), model: { mode: "managed", baseUrl: "https://models.test", token: "t" } };
+    expect(await inside(eight.stub, (instance) => instance.send(model))).toBe(true);
+    expect((await eight.heard("model"))[0]).toEqual(model);
+    expect(eight.frames.filter((frame) => frame.t === "welcome")).toHaveLength(1);
+
     expect(await lost.closed).toBe(4011);
   });
 

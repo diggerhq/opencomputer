@@ -151,7 +151,7 @@ import {
   type CalvinGatewayToHost,
   type CalvinHostToGateway,
 } from "../../host-protocol/frames.js";
-import type { GatewayToHost9, HelloHead } from "../../host-protocol/protocol-9.js";
+import type { GatewayToHost9, HelloHead, HostToGateway9 } from "../../host-protocol/protocol-9.js";
 import type { ModelProfile, ModelRoute } from "../../host-protocol/model.js";
 import { type CalvinPerson, personFor } from "../../host-protocol/person.js";
 import type { CalvinPreviewConfig } from "../../host-protocol/previews.js";
@@ -2725,7 +2725,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (said?.t === "hello") return this.hello(ws, said as HelloHead);
     // Nothing is taken before a hello, or from a host closed for its protocol, whose frames under way this build may no longer read.
     if (typeof said?.t !== "string" || standing(ws) !== "usable") return;
-    const event = await this.read(ws, said);
+    const event = this.read(ws, said);
     if (!event) return;
     // A pool computer runs no sessions: only its hello, and answers to its own token checks (work 081; `model-response` at protocol 5).
     if (event.t !== "probed" && event.t !== "model-response" && isPoolId(this.setting("accountId") ?? "")) return;
@@ -2833,8 +2833,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return { byId: (sessionId) => this.api.row(sessionId), byKey: (key) => this.api.rowByKey(key) };
   }
 
-  /** A frame in the shape this object reads, by the format its socket was welcomed with; undefined when there is nothing more to do with it. */
-  private async read(ws: WebSocket, said: { t: string }): Promise<CalvinHostToGateway | undefined> {
+  /**
+   * A frame in the shape this object reads, by the format its socket was welcomed with; undefined when there is nothing
+   * more to do with it. Nothing is awaited here: a frame below 9 is returned as it came.
+   */
+  private read(ws: WebSocket, said: { t: string }): CalvinHostToGateway | undefined {
     if (socketProtocol(ws) < SESSION_PROTOCOL) return said as CalvinHostToGateway;
     // A replaced socket's last frames: its successor speaks for the host now, and a request here has nobody to answer.
     if (ws.readyState !== WebSocket.OPEN) return undefined;
@@ -2843,9 +2846,12 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if ("refused" in decoded) {
       console.warn(JSON.stringify({ level: "warn", event: "computer.host_frame_refused", t: said.t, reason: decoded.refused }));
       if (decoded.answer) this.reply(ws, decoded.answer);
-      return undefined;
-    }
-    const { id, name, registered } = decoded.cleanup;
+    } else this.ctx.waitUntil(this.cleanPreview(ws, decoded.cleanup));
+    return undefined;
+  }
+
+  /** A removed sandbox's preview, released while it is still that sandbox's (protocol 9's `preview-cleanup`). */
+  private async cleanPreview(ws: WebSocket, { id, name, registered }: Extract<HostToGateway9, { t: "preview-cleanup" }>): Promise<void> {
     const was = !registered ? {} : "port" in registered ? { port: registered.port } : { key: "runnerKey" in registered ? registered.runnerKey : this.api.row(registered.sessionId)?.key };
     let answer: Extract<GatewayToHost9, { t: "preview-cleaned" }>;
     try {
@@ -2855,7 +2861,6 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(answer));
     if (answer.outcome === "released") this.ctx.waitUntil(this.publishMachine());
-    return undefined;
   }
 
   private async hello(ws: WebSocket, head: HelloHead): Promise<void> {
