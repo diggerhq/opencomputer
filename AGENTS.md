@@ -38,7 +38,7 @@ This repository holds no deploy workflow and no deploy secret.
 | `services/managed-agents/` | both | The backend Workers and Durable Objects. `src/actors/` and `src/http/` are Computer (org, threads, hosts, Slack); `src/edge/`, `src/platform/`, `src/runtime/`, `src/microvm/`, `src/workerd-runtime/` are serverless agents |
 | `cloudflare-workers/api-edge/` | both | The public edge: auth (WorkOS, API keys, app devices), billing (Autumn), the D1 schema and migrations, the API proxy into managed-agents, and hosting of the web app |
 | `cloudflare-workers/log-tail/` | both | Tail Worker that forwards every Worker's logs to Axiom and Sazabi |
-| `web/` | both | The web app. `src/surface/` is Computer's work surface (also bundled for desktop and mobile); `src/managed-agents/` is the serverless agents dashboard; `src/pages/` holds account pages (billing, API keys, settings, CI) |
+| `web/` | both | The web app. `src/surface/` is Computer's work surface (also bundled for desktop and mobile); `src/managed-agents/` holds Computer's landing, setup and connections pages (the serverless agents dashboard was removed; agents are managed from the CLI); `src/pages/` holds account pages (billing, API keys, settings, CI) |
 | `desktop/` | Computer | Electron shell around the surface's desktop bundle |
 | `mobile/` | Computer | Capacitor shell (iOS, Android) around the same bundle |
 | `opc/` | Computer | Rust terminal client of the Computer API (own `AGENTS.md`, own `docs/`) |
@@ -47,7 +47,7 @@ This repository holds no deploy workflow and no deploy secret.
 | `agent/` | serverless agents | `@opencomputer/agent`, the authoring API of agent projects |
 | `sdks/typescript/` | both | `@opencomputer/sdk`: `/agents` (management API) and `/computer` (Computer client) |
 | `react/`, `create-start/` | serverless agents | `@opencomputer/react` hooks; `create-start`, a shim for the old initializer |
-| `docs/` | both | The public docs site (Mintlify, `docs.json` is the nav): `slack/`, `self-hosting/`, `agents/`, `api/` |
+| `docs/` | both | The public docs site (Mintlify, `docs.json` is the nav): `slack/`, `self-hosting/`, `api/` |
 | `sdks/python/` | none | Deprecated client of the deleted sandbox platform; no further releases |
 | `.agents/` | | Older in-repo design and work notes; new ones go to the knowledge repository |
 
