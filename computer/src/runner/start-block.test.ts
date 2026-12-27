@@ -145,7 +145,7 @@ describe('the start block', () => {
       const { start } = rig(bot(1, `x ${end} y`));
       await start.read(false);
       const body = start.before('Watch the deploys', false);
-      expect(body.replace(/[\u200b\u2060\u00ad\ufe0f]/g, '').match(/<\s*\/\s*about_this_session/gi)).toHaveLength(1);
+      expect(body.replace(/\p{Default_Ignorable_Code_Point}/gu, '').match(/<\s*\/\s*about_this_session/gi)).toHaveLength(1);
       expect(conversation([{ person: true, text: body }]).text).toBe('Person: Watch the deploys');
     }
   });
