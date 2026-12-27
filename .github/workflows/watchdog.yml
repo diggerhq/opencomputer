@@ -1,0 +1,67 @@
+name: Watchdog
+
+# Guards one merge from outside OpenComputer. A merge to main deploys to
+# production, and whoever merged may itself be an agent running there: if the
+# merge takes production down, nobody is left to take it back. So, before merging:
+#
+#   gh workflow run watchdog.yml -f pr=<number>
+#
+# and merge once the run's "Arm" step has passed. It then probes production until
+# an hour after the merge. When production has been down for five minutes, and that
+# merge is still the tip of main, it reverts the merge on main, gets the revert
+# deployed, and opens an issue. Once: the revert itself is not guarded. Cancel the
+# run to disarm.
+#
+# "Down" is no answer or a 5xx while an unrelated site does answer. An answer that
+# only differs from the expected one opens an issue and reverts nothing; so does an
+# outage that began before the merge could have been deployed. It does not arm
+# within half an hour of another change to main, which may still be deploying.
+#
+# What it does not see: anything behind a sign-in. It has no credential, so a
+# release that breaks sessions, Slack or the computers' hosts while the public
+# endpoints answer goes unnoticed. What it probes: .github/watchdog/watchdog.sh.
+# A revert does not undo workflow files or database migrations.
+#
+# The script is the one on main when it is armed, not the pull request's.
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: The pull request about to be merged (its number)
+        required: true
+
+run-name: Watchdog for #${{ inputs.pr }}
+
+permissions:
+  contents: write       # push the revert
+  actions: write        # re-run a CI run, which starts the deploy
+  issues: write
+  pull-requests: write  # only if the revert has to go in as a pull request
+
+# One merge at a time: a second run waits, unarmed, for the first to end.
+concurrency:
+  group: watchdog
+  cancel-in-progress: false
+
+jobs:
+  watchdog:
+    name: Guard the merge
+    if: github.repository == 'diggerhq/opencomputer' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ inputs.pr }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Arm
+        run: .github/watchdog/watchdog.sh arm
+      - name: Wait for the merge
+        run: .github/watchdog/watchdog.sh wait
+      - name: Guard
+        run: .github/watchdog/watchdog.sh guard
