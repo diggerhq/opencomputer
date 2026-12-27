@@ -275,6 +275,15 @@ export async function routeComputerDashboard(
     return r.ok ? json({ granted: true }) : problem(r.status, "computer_connection_link", r.error);
   }
 
+  // The org's model keys and fallbacks are reached through their own api-edge families, not the API's table, so the
+  // key's scopes are read here: listing needs sessions:read, changing sessions:write, as for service connections.
+  if (route.startsWith("GET /v1/computer/model-key") || /^(PUT|DELETE) \/v1\/computer\/model-key\//.test(route) || fallbackRoute) {
+    const scope = route.startsWith("GET ") ? "sessions:read" : "sessions:write";
+    if (identity.ocPrincipal && !identity.ocPrincipal.scopes.includes(scope)) {
+      return problem(403, "forbidden", `This key does not have the ${scope} scope.`);
+    }
+  }
+
   // The organization's API keys (org-model-key.ts), one per provider: every member sees whether each is set and
   // its last four characters; only an admin sets or clears one. The key is in the request body only: never logged,
   // never echoed. An admin's API key (the CLI's) may write too; the computer's own key never does (project keys

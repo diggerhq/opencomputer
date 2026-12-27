@@ -181,22 +181,29 @@ export const PATH_ID: Record<string, (value: string) => boolean> = {
  */
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._~:-]{0,199}$/;
 
-/** A path's segments, each decoded once; null when one is malformed. */
-function segmentsOf(suffix: string): string[] | null {
+/**
+ * A path's segments, raw and decoded once; null when one is malformed. A literal matches its raw segment and a
+ * parameter takes the decoded one, so `/liv%65` or `/service%2Dconnections` is no route, as it is to api-edge and to
+ * the handler behind it, while an escaped id (`T1%3AC1%3A1.2`) is handed on as `T1:C1:1.2`.
+ */
+function segmentsOf(suffix: string): { raw: string; value: string }[] | null {
   if (!suffix.startsWith("/")) return null;
-  const segments: string[] = [];
+  const segments: { raw: string; value: string }[] = [];
   for (const raw of suffix.slice(1).split("/")) {
-    let segment: string;
+    let value: string;
     try {
-      segment = decodeURIComponent(raw);
+      value = decodeURIComponent(raw);
     } catch {
       return null;
     }
-    if (!SEGMENT.test(segment)) return null;
-    segments.push(segment);
+    if (!SEGMENT.test(value)) return null;
+    segments.push({ raw, value });
   }
   return segments;
 }
+
+const decodedOf = (args: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(args).map(([k, v]) => [k, decodeURIComponent(v)]));
 
 /**
  * `METHOD /suffix` → the route, its ids and arguments decoded; null when it is not one of the API's, or a segment is
@@ -205,8 +212,9 @@ function segmentsOf(suffix: string): string[] | null {
 export function matchApiRoute(method: string, suffix: string): Route | null {
   const segments = segmentsOf(suffix);
   if (!segments) return null;
-  if (segments[0] === "work") {
-    const mutation = matchMutation(method, `/${segments.join("/")}`);
+  if (segments[0]!.raw === "work") {
+    const found = matchMutation(method, suffix);
+    const mutation = found && { ...found, args: decodedOf(found.args) };
     // GitHub's first, then Org's: a route of its own (result-merge.ts), `work.merge` or `work.revert`.
     if (mutation && EDGE_MUTATIONS.has(mutation.name)) return { op: `work.${mutation.name.split(".")[1]!}`, sub: mutation.args.resultId! };
     if (mutation) return { op: "mutate", ...mutation };
@@ -218,8 +226,8 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
     let same = true;
     for (let i = 0; same && i < parts.length; i++) {
       const part = parts[i]!;
-      const value = segments[i]!;
-      if (!part.startsWith("{")) same = part === value;
+      const { raw, value } = segments[i]!;
+      if (!part.startsWith("{")) same = part === raw;
       else if (part === "{sessionId}") found.sessionId = value;
       else if (part === "{sub}") found.sub = value;
       else if (part !== "{_}") (args ??= {})[part.slice(1, -1)] = value;

@@ -119,13 +119,20 @@ describe("a segment is an id or a name, never another path", () => {
     expect(matchApiRoute("POST", `/slack/threads/${encodeURIComponent("T1:C1:1.2")}/messages`)?.op).toBe("slack.post");
   });
 
-  it("hands on what it matched decoded, so no handler reads another value than the one checked", () => {
+  it("hands on the ids it matched decoded, so no handler reads another value than the one checked", () => {
     expect(matchApiRoute("POST", "/slack/threads/T1%3AC1%3A1.2/messages")?.sub).toBe("T1:C1:1.2");
     expect(matchApiRoute("GET", "/sessions/%63s_01h")?.sessionId).toBe("cs_01h");
     expect(matchApiRoute("GET", "/work/threads/%63s_01h")?.args).toEqual({ sid: "cs_01h" });
-    expect(matchApiRoute("GET", "/%73essions")?.op).toBe("list");
+    expect(matchApiRoute("PUT", "/work/threads/%63s_01h/title")?.args).toEqual({ sid: "cs_01h" });
     // A segment decoding to a `%` would decode again to something else.
     expect(matchApiRoute("GET", "/sessions/%2541")).toBeNull();
+  });
+
+  it("matches a literal only as written, as api-edge and the handlers behind the table read it", () => {
+    expect(matchApiRoute("GET", "/%73essions")).toBeNull();
+    expect(matchApiRoute("GET", "/liv%65")).toBeNull();
+    expect(matchApiRoute("GET", "/service%2Dconnections")).toBeNull();
+    expect(matchApiRoute("PUT", "/work/thread%73/cs_01h/title")).toBeNull();
   });
 });
 
