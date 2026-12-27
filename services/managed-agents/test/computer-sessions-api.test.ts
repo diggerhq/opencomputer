@@ -440,6 +440,29 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     expect(f.frames("start").at(-1)!.session).toMatchObject({ sdkSessionId: "sdk-1" });
   });
 
+  it("a Slack thread's folder is its owner's: their Slack user's when known, else their member's, never a shared `slack-` (work 183)", async () => {
+    const f = fixture();
+    const at = new Date(f.now()).toISOString();
+    const settings = { model: null, effort: null, mode: "auto", speed: null };
+    const start = (id: string, owner: string, threadTs: string) =>
+      f.api.start({
+        session: {
+          id, title: "A thread", status: "idle", archived: false,
+          owner: { id: owner, name: "Owner", email: null },
+          origin: { type: "slack", client: null, slack: { teamId: "T1", channelId: "C1", threadTs } },
+          settings, metadata: {}, machine: ORG, role: null, createdAt: at, lastActiveAt: at,
+        },
+        settings,
+        role: null,
+      } as never);
+    await start("cs_7f3a9k2m4q8r1t6a", OWNER, "1.1");
+    await start("cs_7f3a9k2m4q8r1t6b", "slack:T1:U9", "1.2");
+    await Promise.all(f.pending());
+    const owners = f.frames("start").map((frame) => frame.session.owner);
+    expect(owners[0]).toEqual(personForMember(OWNER, { name: "Owner" }));
+    expect(owners[1]).toMatchObject({ slackUserId: "U9" }); // the Slack actor's person, as before
+  });
+
   it("a host's error keeps its code, status and fields through the drain and the inbox", async () => {
     const f = fixture();
     await created(f);
