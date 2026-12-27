@@ -159,7 +159,7 @@ const threadKeep: MutationFn = (tx, p, args) => {
 /**
  * `thread.bot { sid, bot }` (design 028 7): a top-level thread that does not end, or an ordinary one again;
  * nothing else of it changes. Its owner, its own agent, or the agent that started it, which does not otherwise
- * see a top-level thread.
+ * see a top-level thread. What a person set, either way, no agent changes.
  */
 const threadBot: MutationFn = (tx, p, args) => {
   if (!isSid(args.sid)) return refuse("invalid_request", "sid");
@@ -168,9 +168,11 @@ const threadBot: MutationFn = (tx, p, args) => {
   const starter = p.kind === "agent" && s?.created_by === `agent:${p.session}`;
   if (!s || s.role === "actor" || !(ownerOnly(p, s) || ownAgent(p, s) || starter)) return refuse("not_found");
   if ((s.bot === 1) === args.bot) return applied();
+  if (p.kind === "agent" && s.bot_by !== null && isPerson(s.bot_by)) return refuse("refused", "user_set");
   if (args.bot && s.parent_session !== null) return refuse("refused", "not_top");
-  const ch = new Changes(tx, byFor(p, args));
-  ch.set("session", s.id, args.bot ? { bot: 1, ...(s.done_at === null ? { earlier_at: null } : {}) } : { bot: 0 });
+  const by = byFor(p, args);
+  const ch = new Changes(tx, by);
+  ch.set("session", s.id, { bot: args.bot ? 1 : 0, bot_by: by, ...(args.bot && s.done_at === null ? { earlier_at: null } : {}) });
   // It said it had finished, before it was one that does not.
   if (args.bot) {
     for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ? AND kind = 'done' AND state = 'open' AND by = ?", s.id, `agent:${s.id}`)) ch.set("proposal", r.id, { state: "void" });

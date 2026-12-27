@@ -37,6 +37,8 @@ export interface SessionRec {
   keep: number;
   /** 1 for a bot (design 028): a top-level thread that does not end. */
   bot: number;
+  /** Who last set `bot`, either way; null while nobody did. */
+  bot_by: string | null;
   brought_back_at: number | null;
   earlier_at: number | null;
   /** Since when this top-level thread has had a thread or a result under it; set once. */

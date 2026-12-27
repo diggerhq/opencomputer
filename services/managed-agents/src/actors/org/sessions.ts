@@ -320,6 +320,10 @@ function mutation(tx: Tx, p: Principal, name: string, args: Record<string, unkno
   return refusal(code, STATUS_OF[code] ?? 409, reason === undefined ? undefined : WORDS[reason], { ...more, reason });
 }
 
+/** A bot's agent ends a thread with an outcome, which `archived` has no room for: said of the field that was sent. */
+const ended = (refused: Refusal | null): Refusal | null =>
+  refused?.code === "invalid_request" ? refusal("invalid_request", 400, "A bot's agent cannot archive a session here: ending one takes an outcome.", { field: "archived" }) : refused;
+
 export function patchSession(sql: Sql, now: number, p: Principal, id: string, patch: SessionPatch): Reply<{ session: SessionRow }> {
   return transact(sql, now, (tx) => {
     const s = readSession(sql, id);
@@ -335,7 +339,7 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
     // All or nothing: one refused part undoes the parts before it.
     tx.attempt(() => {
       if (patch.title !== undefined && patch.title !== s.title) refused = mutation(tx, p, "thread.rename", { sid: id, title: patch.title });
-      if (!refused && patch.archived === true && done === null) refused = mutation(tx, p, "thread.done", { sid: id });
+      if (!refused && patch.archived === true && done === null) refused = ended(mutation(tx, p, "thread.done", { sid: id }));
       if (!refused && patch.archived === false && done !== null) refused = mutation(tx, p, "thread.reopen", { sid: id });
       if (!refused && patch.bot !== undefined) refused = mutation(tx, p, "thread.bot", { sid: id, bot: patch.bot });
       if (!refused && patch.metadata !== undefined) {

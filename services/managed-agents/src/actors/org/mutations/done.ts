@@ -27,8 +27,12 @@ export function finishOf(ch: Changes, s: SessionRec): string | null {
 /** The fields of a thread that is open again. */
 const OPEN = { done_at: null, outcome: null, done_by: null, earlier_at: null } as const;
 
-/** Reopen a thread and every Done thread above it (design 026 5.4), in `ch`. */
+/**
+ * Reopen a thread and every Done thread above it (design 026 5.4), in `ch`. `brought_back_at` says a person did, or their actor
+ * at their word, and is theirs alone: a bot does not end such a thread (thread.ts `notForBot`). A rule that reopens one leaves it.
+ */
 export function reopenChain(ch: Changes, s: SessionRec): void {
-  ch.set("session", s.id, { ...OPEN, brought_back_at: ch.tx.now });
-  for (const up of chainOf(ch.tx.sql, s).slice(1)) if (up.done_at !== null) ch.set("session", up.id, { ...OPEN, brought_back_at: ch.tx.now });
+  const open = ch.by.startsWith("rule:") ? OPEN : { ...OPEN, brought_back_at: ch.tx.now };
+  ch.set("session", s.id, open);
+  for (const up of chainOf(ch.tx.sql, s).slice(1)) if (up.done_at !== null) ch.set("session", up.id, open);
 }

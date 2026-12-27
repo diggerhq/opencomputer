@@ -17,7 +17,7 @@ import type { Tx } from "../tx.js";
 export type Table = "session" | "need" | "proposal" | "arrangement" | "schedule";
 export const TABLES: ReadonlySet<string> = new Set(["session", "need", "proposal", "arrangement", "schedule"]);
 const COLUMNS: Record<Table, Set<string>> = {
-  session: new Set(["parent_session", "position", "placed_by", "done_at", "outcome", "done_by", "keep", "bot", "brought_back_at", "earlier_at", "title", "title_by", "writers", "was_track", "page_replies", "page_hidden_at", "held"]),
+  session: new Set(["parent_session", "position", "placed_by", "done_at", "outcome", "done_by", "keep", "bot", "bot_by", "brought_back_at", "earlier_at", "title", "title_by", "writers", "was_track", "page_replies", "page_hidden_at", "held"]),
   need: new Set(["state", "answer", "answered_by", "answered_at"]),
   proposal: new Set(["state"]),
   arrangement: new Set(["visible", "set_by"]),

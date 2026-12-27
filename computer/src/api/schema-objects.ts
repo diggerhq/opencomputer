@@ -270,8 +270,7 @@ export const Session = Schema.Struct({
   parent: Schema.optionalKey(Schema.NullOr(SessionId)),
   /** The schedule's run it was started as, or null. Sent as `parent` is. */
   run: Schema.optionalKey(Schema.NullOr(Schema.Struct({ scheduleId: ScheduleId, runId: ScheduleRunId }))),
-  /** Whether it is a bot: a top-level session that does not end. Never null. The hosted API's: it always sends it; absent (a computer's own answer) says nothing. */
-  bot: Schema.optionalKey(Schema.Boolean),
+  bot: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Whether it is a bot: a top-level session that does not end. The API always sends it; absent only from a computer\'s own answer, which does not know' }),
   owner: Person,
   origin: Origin,
   settings: Settings,

@@ -52,23 +52,25 @@ const { memoryStorage } = await import('@opencomputer/sdk/computer')
 
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
-async function open(billing?: string, thread: string | null = null) {
+async function open(billing?: string, thread: string | null = null, focused = true) {
+  waiting = []
   const opened: string[] = []
+  const notified: string[] = []
   const host = {
     platform: 'web',
     principal: { kind: 'member', subject: 'usr_me', org: 'o' },
     api: { fetch: () => Promise.reject(new Error('stubbed')) },
     connect: () => ({}),
-    notify: () => {},
+    notify: (n: { body: string }) => void notified.push(n.body),
     badge: () => {},
     openExternal: (url: string) => void opened.push(url),
     onOpen: () => {},
     billing,
     location: { get: () => ({ ...NOWHERE, thread }), set: () => {}, onChange: () => () => {} },
   } as unknown as Host
-  const s = createSurface({ host, storage: memoryStorage(), visible: () => true, wake: () => () => {} })
+  const s = createSurface({ host, storage: memoryStorage(), visible: () => true, focused: () => focused, wake: () => () => {} })
   await settle()
-  return { s, opened }
+  return { s, opened, notified }
 }
 
 const turn = (sessionId: string, input: string): Pending => ({ key: 'k1', kind: 'turn', sessionId, turnId: 'tn_1', input, at: 0 })
@@ -133,4 +135,19 @@ describe('a refused read mark', () => {
     expect(sent).toContainEqual(['read.set', { sid: 'cs_1', seq: 6 }])
     s.close()
   })
+})
+
+describe('what a bot says unasked, in the thread that is open', () => {
+  const bot = (lastSeq: number, lastTurn: object) =>
+    ({ kind: 'session', id: 'cs_1', version: lastSeq, bot: true, title: 'Releases', status: 'idle', lastSeq, lastAgentSeq: lastSeq, lastTurn, asks: [], inbox: [], owner: { kind: 'member', id: 'usr_me', name: 'Me' }, origin: {}, settings: {}, parentSession: null, position: 1, lastActiveAt: '2026-01-01T00:00:00.000Z', earlierAt: null, doneAt: null }) as unknown as Row
+
+  for (const [focused, said] of [[true, []], [false, ['Three are late.']]] as const)
+    it(focused ? 'is not announced to who is reading it' : 'is announced when the window is open and they are elsewhere', async () => {
+      feedRows = [bot(5, { id: 'tn_1', status: 'completed', text: 'Hello', cause: 'person' })]
+      const { s, notified } = await open(undefined, 'cs_1', focused)
+      deliver([bot(9, { id: 'tn_2', status: 'completed', text: 'Three are late.', cause: 'run:run_1' })])
+      await settle()
+      expect(notified).toEqual(said)
+      s.close()
+    })
 })

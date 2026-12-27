@@ -224,6 +224,7 @@ export function createSurface(o: SurfaceOptions) {
     const s = get()
     return listView(s.rows, me, s.counts)
   }
+  const focused = o.focused ?? (() => typeof document === 'undefined' || document.hasFocus())
   const visible = o.visible ?? (() => typeof document === 'undefined' || document.visibilityState === 'visible')
 
   function after() {
@@ -271,9 +272,10 @@ export function createSurface(o: SurfaceOptions) {
     blockedBefore = new Set(now.keys())
     // What a run reported, and what a bot said unasked, is announced the same way, and is not counted:
     // nothing waits (design 027 4.4, 028 4.4).
-    // Not what is said in the thread the person has open: they are reading it.
+    // Not what is said in the thread the person has open in the window they are in: they are reading it.
+    // On another screen or behind another app, it is open and nobody sees it.
     const told = new Map([...botsSpoke(s.rows, me), ...runNotes(s.rows, me)])
-    if (toldBefore && s.synced) for (const [id, n] of told) if (!toldBefore.has(id) && n.threadId !== reading) host.notify(n)
+    if (toldBefore && s.synced) for (const [id, n] of told) if (!toldBefore.has(id) && !(n.threadId === reading && focused())) host.notify(n)
     toldBefore = new Set(told.keys())
   }
 

@@ -5,7 +5,8 @@ import { sqlOf, type Sql } from "../src/durable/sql.js";
 import { type Principal } from "../src/auth/principal.js";
 import type { Summary } from "../src/actors/session-log/contract.js";
 import { runMutation, type MutationOutcome } from "../src/actors/org/mutations/run.js";
-import { STEPS, unbotPlaced } from "../src/actors/org/schema.js";
+import { STEPS } from "../src/actors/org/schema.js";
+import { patchSession } from "../src/actors/org/sessions.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
 import { doc as docRow } from "../src/actors/org/work.js";
@@ -267,6 +268,11 @@ const tree = (sql: Sql) => ({
   need: sql.exec("SELECT id, state FROM need ORDER BY id"),
   proposal: sql.exec("SELECT id, state FROM proposal ORDER BY id"),
 });
+/** The tree once a person took a Done back: as it was, and each thread that opened is one they brought back. */
+const broughtBack = (before: ReturnType<typeof tree>, ids: string[]) => ({
+  ...before,
+  session: before.session.map((r) => (ids.includes(String(r.id)) ? { ...r, brought_back_at: expect.any(Number) } : r)),
+});
 const opOf = (out: MutationOutcome) => (ok(out).value as { op: string }).op;
 
 describe("Done, reopen and delete over what is under a thread (design 026 5.4)", () => {
@@ -312,7 +318,7 @@ describe("Done, reopen and delete over what is under a thread (design 026 5.4)",
       expect(ok(run(sql, A, "thread.done", { sid: sid(1) })).value).toBeUndefined();
 
       ok(run(sql, A, "undo", { opId: op }));
-      expect(tree(sql)).toEqual(before);
+      expect(tree(sql)).toEqual(broughtBack(before, [sid(1), sid(2), sid(3)]));
     });
   });
 
@@ -665,7 +671,7 @@ describe("undo (19.3)", () => {
         expect(run(sql, B, "undo", { opId: op })).toMatchObject({ ok: false, code: "not_found" });
         expect(run(sql, agent(sid(1)), "undo", { opId: op })).toMatchObject({ ok: false, code: "not_found" });
         ok(run(sql, A, "undo", { opId: op }));
-        expect(tree(sql)).toEqual(before);
+        expect(tree(sql)).toEqual(name.endsWith(".done") ? broughtBack(before, [sid(1), sid(3)]) : before);
         expect(sql.exec("SELECT undone_by FROM op WHERE id = ?", op)).toEqual([{ undone_by: "user:usr_a" }]);
         expect(run(sql, A, "undo", { opId: op })).toMatchObject({ ok: false, code: "refused", reason: "undone" });
       });
@@ -746,6 +752,24 @@ describe("bots (design 028 5.7, 7)", () => {
       ok(setBot(sql, sid(1), true, agent(sid(1))));
       expect(setBot(sql, sid(3))).toMatchObject(refused("not_top"));
       expect([sid(1), sid(2), sid(3)].map((s) => row(sql, s)!.bot)).toEqual([1, 1, 0]);
+    });
+  });
+
+  it("is as a person last said, either way, and by Undo: no agent changes that", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, BOT);
+      const own = (bot: boolean) => setBot(sql, BOT, bot, agent(BOT));
+      // What an agent set, an agent changes.
+      ok(own(true));
+      ok(own(false));
+      const made = opOf(own(true));
+      ok(run(sql, A, "undo", { opId: made }));
+      expect(own(true)).toMatchObject(refused("user_set"));
+      ok(setBot(sql));
+      expect(own(false)).toMatchObject(refused("user_set"));
+      ok(own(true)); // already so
+      ok(setBot(sql, BOT, false));
+      expect(own(true)).toMatchObject(refused("user_set"));
     });
   });
 
@@ -858,15 +882,15 @@ describe("bots (design 028 5.7, 7)", () => {
     });
   });
 
-  it("one that a build from before bots put under a thread is one no more when Org starts", async () => {
+  it("does not end one a person ended and took back, and PATCH says which field it is", async () => {
     await withOrg((sql) => {
-      seedThread(sql, sid(2));
-      seedThread(sql, sid(3));
-      ok(setBot(sql, sid(2)));
-      ok(setBot(sql, sid(3)));
-      sql.exec("UPDATE session SET parent_session = ? WHERE id = ?", sid(3), sid(2));
-      unbotPlaced(sql);
-      expect([sid(2), sid(3)].map((s) => row(sql, s)!.bot)).toEqual([0, 1]);
+      seedThread(sql, BOT);
+      ok(setBot(sql));
+      seedThread(sql, sid(2), "usr_a", { parent: BOT });
+      const op = opOf(run(sql, A, "thread.done", { sid: sid(2) }));
+      ok(run(sql, A, "undo", { opId: op }));
+      expect(run(sql, agent(BOT), "thread.done", { sid: sid(2), outcome: "Shipped" })).toMatchObject(refused("user_set"));
+      expect(patchSession(sql, Date.now(), agent(BOT), sid(2), { archived: true })).toMatchObject({ ok: false, code: "invalid_request", status: 400, field: "archived" });
     });
   });
 

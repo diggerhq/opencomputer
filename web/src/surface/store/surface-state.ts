@@ -153,6 +153,7 @@ export interface SurfaceOptions {
   // Where UI state is kept; localStorage in a browser.
   kept?: { get(): string | null; set(v: string): void }
   visible?: () => boolean
+  focused?: () => boolean
   // Calls back when the network may be back: the browser is online again, or
   // the tab is shown. Default: those two events of the page.
   wake?: (cb: () => void) => () => void

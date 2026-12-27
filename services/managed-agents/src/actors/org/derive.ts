@@ -196,11 +196,6 @@ export function isBot(ix: Index, id: string): boolean {
   return ix.threads.get(id)?.bot === true && isTopLevel(ix, id);
 }
 
-/** Beneath a bot, at any depth. */
-export function isUnderBot(ix: Index, id: string): boolean {
-  return !isTopLevel(ix, id) && isBot(ix, topOf(ix, id));
-}
-
 /** A thing: top-level, not a bot, and `thingSince` is set. Derived, never created. */
 export function isThing(ix: Index, id: string): boolean {
   const t = ix.threads.get(id);

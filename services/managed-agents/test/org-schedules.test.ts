@@ -340,7 +340,8 @@ describe("quiet, or reported", () => {
       w.end(run);
       w.ok(agent(at), "thread.ready", { sid: at, what: "It failed after all" });
       expect(w.runs(s.id)[0]).toMatchObject({ status: "reported" });
-      expect(w.session(at).done_at).toBeNull();
+      // Opened by the rule, not by a person: a bot whose run it is may still end it.
+      expect(w.session(at)).toMatchObject({ done_at: null, brought_back_at: null });
     }));
 
   it("is never quiet while its harness asks for something, before its turn ends or after", () =>
