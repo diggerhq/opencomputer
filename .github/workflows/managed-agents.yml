@@ -8,8 +8,6 @@ on:
   pull_request:
     paths:
       - services/managed-agents/**
-      # Its open routes are held to this service's (test/computer-api-http-edge.test.ts).
-      - cloudflare-workers/api-edge/src/computer_api.ts
       - .github/workflows/managed-agents.yml
       - .github/actions/managed-agents-setup/**
   push:

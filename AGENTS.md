@@ -73,9 +73,10 @@ Change both sides together, or keep the old shape readable:
   before changing one.
 - **The Computer API**: `computer/schema/computer-api.v1.json`; `opc/schema/`
   must equal it (`opc/ci/schema-check.sh`).
-- **api-edge routes into managed-agents**: a new `/v1/computer/*` route is
-  unreachable from the web app and API keys until it is also in
-  `COMPUTER_API_ROUTES` (`cloudflare-workers/api-edge/src/computer_api.ts`).
+- **The Computer API's routes and scopes**: one table,
+  `services/managed-agents/src/http/api/route-table.ts`. api-edge forwards
+  every `/api/managed-agents/computer/*` call as it came; a route is served
+  once it is a row there, and nothing off the table answers the API surface.
 - **D1 schema**: api-edge migrations deploy automatically only when they add
   schema; anything else is applied by hand. Existing databases never receive
   `schema-snapshots/current_schema.sql`, which is only for a fresh database.

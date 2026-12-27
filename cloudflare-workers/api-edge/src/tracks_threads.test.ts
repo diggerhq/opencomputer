@@ -153,17 +153,18 @@ describe("the principal in the assertion", () => {
   });
 });
 
-describe("the allowlist of tracks and threads", () => {
+describe("scopes of tracks and threads", () => {
 
-  it("refuses a new route to a credential without its scope", async () => {
+  // Managed-agents' route table holds each route's scope and refuses there; the edge asserts the credential's scopes.
+  it("leaves a route's scope to managed-agents and asserts the credential's", async () => {
     const { db, env } = seeded();
     const { key } = await addKey(db, { scopes: "sessions:read" });
-    const fetchMock = vi.fn();
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({}));
     vi.stubGlobal("fetch", fetchMock);
     const res = await worker.fetch(api("/work/overview", { headers: { "x-api-key": key } }), env, ctx());
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { error: { reason: string } }).error.reason).toBe("missing_scope");
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(assertedPrincipal(fetchMock)).toMatchObject({ scopes: ["sessions:read"] });
   });
 });
 
