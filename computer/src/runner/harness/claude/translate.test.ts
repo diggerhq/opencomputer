@@ -25,6 +25,12 @@ describe('Translator', () => {
     expect(tr({ type: 'result', subtype: 'error_max_turns' })[0]).toMatchObject({ reason: 'error', detail: 'error_max_turns' });
   });
 
+  it('the result of a command left unfinished ends no turn; a turn about one that finished does', () => {
+    const about = (num_turns: number) => ({ type: 'result', subtype: 'success', result: '', num_turns, origin: { kind: 'task-notification' } });
+    expect(tr(about(0))).toEqual([]);
+    expect(tr(about(1))).toMatchObject([{ t: 'turn_ended', reason: 'done' }]);
+  });
+
   it('a turn that ended on an API error fails: `is_error`, or the main thread ending on an `error`, with the error as detail', () => {
     const t = new Translator();
     const end = (m: Record<string, unknown> = {}) => t.translate({ type: 'result', subtype: 'success', ...m } as unknown as SDKMessage)[0];

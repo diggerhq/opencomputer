@@ -25,6 +25,9 @@
 //   `system/status: requesting`, then 3 s to `message_start`);
 // - a swap resets what the session knows (count, timers): the compacted
 //   conversation is never forked again on the old count;
+// - never started while a background command or subagent runs: a swap closes
+//   the old harness, and they would end with it. When they finish, the harness
+//   starts a turn, whose end asks again;
 // - never adopted while a turn runs or a prompt is open, never more than one
 //   fork, at most `perHour` attempts per hour and one per `cooldownMs`;
 // - the fork's permission requests are denied until the swap (process.ts `deny`).
@@ -32,12 +35,18 @@
 import { randomUUID } from 'node:crypto';
 import { deleteSession, type Query } from '@anthropic-ai/claude-agent-sdk';
 import { log } from '../../../log.js';
-import { panels } from '../../agents.js';
 import type { CompactionFact } from '../../compaction.js';
 import { applyContextWindow } from '../../context-window.js';
 import type { SessionStatus } from '../../thread.js';
 import { Inbox } from './inbox.js';
 import type { HarnessSpec } from './process.js';
+import { isNoTurn } from './translate.js';
+
+/** Why a fork failed, as its event tells it: codes only, the words go to the log. */
+type Failure = Pick<CompactionFact, 'error_type' | 'error_code'>;
+
+/** What Claude Code answers when there is nothing to compact. */
+const TOO_SHORT = 'Not enough messages';
 
 export interface ShadowConfig {
   /** After a turn whose last request carried more than this, compact (0: never). */
@@ -89,7 +98,7 @@ export interface ShadowState {
   ctxTokens: number;
   busy: boolean;
   promptOpen: boolean;
-  /** Background subagents are running. */
+  /** Background commands or subagents are running. */
   background: boolean;
   /** Start times of earlier attempts. */
   attempts: number[];
@@ -114,6 +123,8 @@ export interface ShadowHost {
   readonly info: { cwd: string; sdkSessionId?: string };
   readonly isBusy: boolean;
   readonly openPrompt?: string;
+  /** Background commands or subagents run in the session's harness. */
+  readonly background: boolean;
   readonly hooks: { turns?: { compacted(f: CompactionFact): void } };
   /** A harness with the session's options, plus `extra`. */
   harness(inbox: Inbox, extra: Partial<HarnessSpec>): Query;
@@ -136,6 +147,10 @@ interface Attempt {
 interface Fields {
   type: string;
   subtype?: string;
+  result?: string;
+  errors?: string[];
+  /** The API error an assistant message stands for. */
+  error?: string;
   message?: { content?: unknown };
   compact_metadata?: { pre_tokens?: number; post_tokens?: number };
 }
@@ -200,7 +215,7 @@ export class ShadowCompaction {
       ctxTokens: this.ctx,
       busy: this.s.isBusy,
       promptOpen: !!this.s.openPrompt,
-      background: [...panels.values()].some((p) => p.running),
+      background: this.s.background,
       attempts: this.attempts,
       now,
     });
@@ -223,6 +238,9 @@ export class ShadowCompaction {
     let pre: number | undefined;
     let post: number | undefined;
     let summary: number | undefined;
+    let api: string | undefined;
+    let code = 'ended';
+    let why = 'Claude Code ended without a result';
     try {
       for (;;) {
         const r = await a.q.next();
@@ -232,15 +250,21 @@ export class ShadowCompaction {
         else if (m.type === 'user' && summary === undefined) {
           const text = textOf(m.message?.content);
           if (text.startsWith(SUMMARY_PREFIX)) summary = text.length;
-        } else if (m.type === 'result') {
+        } else if (m.type === 'assistant' && m.error) api = m.error;
+        else if (m.type === 'result' && !isNoTurn(m)) {
           if (m.subtype === 'success' && pre !== undefined && !a.cancelled) return this.swap(a, pre, post, summary);
+          why = m.result || m.errors?.join('; ') || `${m.subtype} without a compaction`;
+          code = m.subtype !== 'success' ? (m.subtype ?? 'unknown') : why.startsWith(TOO_SHORT) ? 'too_short' : 'no_compaction';
           break;
         }
       }
     } catch (e) {
-      if (!a.cancelled) log.warn(`fork compaction ${a.id}:`, (e as Error)?.message ?? e);
+      why = (e as Error)?.message ?? String(e);
+      code = 'exited';
     }
-    this.drop(a, a.cancelled ? 'discarded' : 'failed', pre, post);
+    if (a.cancelled) return this.drop(a, 'discarded', pre, post);
+    log.warn(`fork compaction ${a.id}: failed: ${why.slice(0, 300)}`);
+    this.drop(a, 'failed', pre, post, { error_type: api ? 'provider_error' : 'harness_error', error_code: api ?? code });
   }
 
   private swap(a: Attempt, pre: number, post?: number, summary?: number) {
@@ -260,7 +284,7 @@ export class ShadowCompaction {
     this.report(a, 'swapped', pre, post, summary);
   }
 
-  private drop(a: Attempt, outcome: 'discarded' | 'failed', pre?: number, post?: number) {
+  private drop(a: Attempt, outcome: 'discarded' | 'failed', pre?: number, post?: number, error?: Failure) {
     if (this.run === a) this.run = undefined;
     if (!a.cancelled) {
       a.cancelled = true;
@@ -269,7 +293,7 @@ export class ShadowCompaction {
     }
     // The fork's process is going; its transcript goes with it, deleted again once the process is surely gone.
     for (const ms of this.cfg().deleteAfterMs) setTimeout(() => this.deleteFork(a.id, ms), ms).unref?.();
-    this.report(a, outcome, pre, post);
+    this.report(a, outcome, pre, post, undefined, error);
   }
 
   private deleteFork(id: string, after: number) {
@@ -279,7 +303,7 @@ export class ShadowCompaction {
     );
   }
 
-  private report(a: Attempt, outcome: string, pre?: number, post?: number, summary?: number) {
+  private report(a: Attempt, outcome: string, pre?: number, post?: number, summary?: number, error?: Failure) {
     this.s.hooks.turns?.compacted({
       trigger: 'shadow',
       outcome,
@@ -290,6 +314,7 @@ export class ShadowCompaction {
       paused_turn: false,
       duration_ms: this.now() - a.started,
       between_turns: true,
+      ...error,
     });
   }
 }
