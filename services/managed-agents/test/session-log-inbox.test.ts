@@ -4,7 +4,7 @@ import { INBOX_KEEP_MS, INBOX_MAX_WAITING } from "../src/actors/session-log/dura
 import { surfaceIdFor } from "../src/ids/surface-ids.js";
 import { accessOf, agent, MACHINE, MATE_ID, member, openLog, OWNER_ID, platform } from "./session-log-kit.js";
 import type { Actor } from "../src/api-objects/objects.js";
-import { UNATTENDED_DAY_MAX, UNATTENDED_TURNS_MAX } from "../src/actors/session-log/unattended.js";
+import { UNATTENDED_DAY_MAX, UNATTENDED_TURNS_MAX, endedUnattended, isFull, type Unattended } from "../src/actors/session-log/unattended.js";
 
 /** Tracks and threads, spec 36.2 and 40.2: the log's access, its inbox, and the drain it owes its machine. */
 
@@ -228,6 +228,14 @@ describe("accept", () => {
       expect(await t.send(platform)).toEqual(full);
       await t.log.stub.attended();
       expect(await t.send(platform)).toMatchObject({ ok: true });
+    });
+
+    it("are counted by day afresh each day, while those that spoke wait for a person", () => {
+      const day = 86_400_000;
+      const quietDay: Unattended = { turns: 1, day: 0, dayTurns: UNATTENDED_DAY_MAX };
+      expect([isFull(quietDay, day - 1), isFull(quietDay, day)]).toEqual([true, false]);
+      expect(endedUnattended(quietDay, true, day)).toEqual({ turns: 1, day: 1, dayTurns: 1 });
+      expect(isFull({ turns: UNATTENDED_TURNS_MAX, day: 0, dayTurns: 30 }, 5 * day)).toBe(true);
     });
 
     it("are counted once when a new epoch writes their end again, and not when a person wrote into them", async () => {
