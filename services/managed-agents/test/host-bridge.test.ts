@@ -6,7 +6,7 @@ import { PLAIN_ID, SLACK_ID, SLACK_KEY, specs, surfaces, toGateway, toHost } fro
 
 /** The socket's edge for a host at 9: a mistake here runs a session as another, or gives one person's rights to another. */
 
-const slackRow: BridgeRow = { key: SLACK_KEY, sessionId: SLACK_ID, teamId: "T01ACME", channelId: "C02GENERAL", threadTs: "1791000000.000100", ownerId: "U03ANA", ownerUserId: "usr_ana", surfaces: JSON.stringify(surfaces), storageDir: specs.slack.nine.storage.dir, codexName: specs.slack.nine.storage.codexName };
+const slackRow: BridgeRow = { key: SLACK_KEY, sessionId: SLACK_ID, teamId: "T01ACME", channelId: "C0GENERAL1", threadTs: "1791000000.000100", ownerId: "U03ANA", ownerUserId: "usr_ana", surfaces: JSON.stringify(surfaces), storageDir: specs.slack.nine.storage.dir, codexName: specs.slack.nine.storage.codexName };
 const plainRow: BridgeRow = { key: PLAIN_ID, sessionId: PLAIN_ID, teamId: "", channelId: "", threadTs: "", ownerId: "", ownerUserId: "usr_cy", surfaces: "", storageDir: specs.plain.nine.storage.dir, codexName: specs.plain.nine.storage.codexName };
 const rowsOf = (...all: BridgeRow[]): BridgeRows => ({ byId: (id) => all.find((row) => row.sessionId === id), byKey: (key) => all.find((row) => row.key === key) });
 const rows = rowsOf(slackRow, plainRow);

@@ -42,11 +42,11 @@ describe('read_thread', () => {
 
 describe('post_thread', () => {
   it('names a channel by its link, mention or id, never by a message link', () => {
-    expect(slackChannel('https://acme.slack.com/archives/C06MJ7DKQ1Y')).toBe('C06MJ7DKQ1Y');
-    expect(slackChannel('<#C06MJ7DKQ1Y>')).toBe('C06MJ7DKQ1Y');
-    expect(slackChannel('<#C06MJ7DKQ1Y|devin>')).toBe('C06MJ7DKQ1Y');
-    expect(slackChannel('#C06MJ7DKQ1Y')).toBe('C06MJ7DKQ1Y');
-    expect(slackChannel('C06MJ7DKQ1Y')).toBe('C06MJ7DKQ1Y');
+    expect(slackChannel('https://acme.slack.com/archives/C0TESTCHAN1')).toBe('C0TESTCHAN1');
+    expect(slackChannel('<#C0TESTCHAN1>')).toBe('C0TESTCHAN1');
+    expect(slackChannel('<#C0TESTCHAN1|devin>')).toBe('C0TESTCHAN1');
+    expect(slackChannel('#C0TESTCHAN1')).toBe('C0TESTCHAN1');
+    expect(slackChannel('C0TESTCHAN1')).toBe('C0TESTCHAN1');
     expect(slackChannel(URL)).toBeUndefined();
     expect(slackChannel('D0DIRECT1')).toBeUndefined();
   });
