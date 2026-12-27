@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { INBOX_KEEP_MS, INBOX_MAX_WAITING } from "../src/actors/session-log/durable-object.js";
+import { INBOX_MAX_WAITING } from "../src/actors/session-log/contract.js";
+import { INBOX_KEEP_MS } from "../src/actors/session-log/durable-object.js";
 import { surfaceIdFor } from "../src/ids/surface-ids.js";
 import { accessOf, agent, MACHINE, MATE_ID, member, openLog, OWNER_ID, platform } from "./session-log-kit.js";
 import type { Actor } from "../src/api-objects/objects.js";

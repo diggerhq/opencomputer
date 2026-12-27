@@ -271,6 +271,7 @@ export const Session = Schema.Struct({
   /** The schedule's run it was started as, or null. Sent as `parent` is. */
   run: Schema.optionalKey(Schema.NullOr(Schema.Struct({ scheduleId: ScheduleId, runId: ScheduleRunId }))),
   bot: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Whether it is a bot: a top-level session that does not end. The API always sends it; absent only from a computer\'s own answer, which does not know' }),
+  conversation: Schema.optionalKey(Schema.NullOr(Schema.String)).annotate({ description: 'The key of the conversation with a bot it is, its `parent`; null for any other. Sent as `bot` is' }),
   owner: Person,
   origin: Origin,
   settings: Settings,
@@ -424,3 +425,58 @@ export type Usage = typeof Usage.Type;
 export type TurnError = typeof TurnError.Type;
 export type Result = typeof Result.Type;
 export type Subagent = typeof Subagent.Type;
+
+/** Something a bot waits on a person for. `conversation`: where it was raised, or that started the work that raised it. */
+export const BotNeedState = Schema.Literals(['open', 'answered', 'withdrawn', 'void']);
+export const BotNeed = Schema.Struct({
+  id: Schema.String,
+  sessionId: SessionId,
+  conversation: NullString,
+  what: Schema.String,
+  // biome-ignore lint/suspicious/noThenProperty: what an option leads to, as a need already says it (NeedOption)
+  options: Schema.Array(Schema.Struct({ label: Schema.String, then: Schema.optionalKey(Schema.String) })),
+  /** The place in `options` of the one it would pick. */
+  recommend: Schema.NullOr(Count),
+  holds: NullString,
+  state: BotNeedState,
+  answer: Schema.NullOr(Schema.Struct({ option: Schema.optionalKey(Count), text: Schema.optionalKey(Schema.String) })),
+  createdAt: Time,
+}).annotate({ identifier: 'BotNeed' });
+
+/** A bot; `id` is also its session's. `summary`: the first paragraph of what it keeps about itself. `cursor`: the end of its feed. */
+export const Bot = Schema.Struct({
+  id: SessionId,
+  name: NullString,
+  summary: NullString,
+  doc: Schema.Struct({ rev: Count, at: Schema.NullOr(Time) }),
+  cursor: Schema.String,
+  createdAt: Time,
+  lastActiveAt: Schema.NullOr(Time),
+}).annotate({ identifier: 'Bot' });
+
+export const BotDoc = Schema.Struct({ text: Schema.String, rev: Count, by: NullString, at: Schema.NullOr(Time) }).annotate({ identifier: 'BotDoc' });
+
+export const Conversation = Schema.Struct({
+  key: Schema.String,
+  botId: SessionId,
+  sessionId: SessionId,
+  status: SessionStatus,
+  /** The open ones. */
+  needs: Schema.Array(BotNeed),
+  createdAt: Time,
+  lastMessageAt: Schema.NullOr(Time),
+}).annotate({ identifier: 'Conversation' });
+
+/** One event of a bot's feed. A client skips a `type` it does not know. */
+export const BotEvent = Schema.Struct({
+  id: Schema.String,
+  type: Schema.String,
+  createdAt: Time,
+  conversation: NullString,
+  sessionId: SessionId,
+  turnId: Schema.NullOr(TurnId),
+  seq: Schema.NullOr(Seq),
+  /** `user:<id>`, on what a person did. */
+  actor: NullString,
+  data: Schema.Record(Schema.String, Schema.Unknown),
+}).annotate({ identifier: 'BotEvent' });

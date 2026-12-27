@@ -828,11 +828,12 @@ export function createSurface(o: SurfaceOptions) {
     // A1, A22: the agent decides what this becomes; `open` lands on it. The
     // start box's files were uploaded to `startSession` (D8): that is the id.
     // `draftKey`: the composer it was typed in, cleared here. `parent`: the thread it starts under,
-    // named on its create. `bot`: it is one from its first turn. `replace`: it takes the place it was started from, in the host's history.
+    // named on its create. `bot`: it is made one once it is started. `replace`: it takes the place it was started from, in the host's history.
     start(input: string, opt: { open: boolean; draftKey?: string; parent?: string | null; bot?: boolean; settings?: SettingsPatch; replace?: boolean }) {
       const attachments = attachmentsOf('new')
       const id = attachments ? (get().startSession ?? undefined) : undefined
-      const r = client.createSession({ id, input, ...(opt.parent ? { parent: opt.parent } : {}), ...(opt.bot ? { bot: true } : {}), ...opt.settings, attachments })
+      const r = client.createSession({ id, input, ...(opt.parent ? { parent: opt.parent } : {}), ...opt.settings, attachments })
+      if (opt.bot) mutate('thread.bot', { sid: r.id, bot: true })
       meter.sent(r.id, r.turnId, { newThread: true, typingMs: opt.draftKey ? takeDraft(opt.draftKey) : undefined, ...prepare.started() })
       setDraftAttachments('new', [])
       set({ startSession: null, ...(opt.draftKey === 'new' && { startSettings: {}, startBot: false }) })

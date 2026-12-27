@@ -20,12 +20,15 @@ import type { MutationName } from "./table.js";
 
 export type Span = { from: number; to: number; by: string };
 
+/** Most spans a Doc keeps, so that what is stored can always be sent back. */
+const SPANS_MAX = 1000;
+
 const lines = (text: string): string[] => (text === "" ? [] : text.split("\n"));
 
 function validSpans(v: unknown, count: number): v is Span[] {
   return (
     Array.isArray(v) &&
-    v.length <= 1000 &&
+    v.length <= SPANS_MAX &&
     v.every((s) => typeof s === "object" && s !== null && Number.isInteger(s.from) && Number.isInteger(s.to) && s.from >= 0 && s.from < s.to && s.to <= count && isBy(s.by))
   );
 }
@@ -57,6 +60,54 @@ export function relocate(oldText: string, oldSpans: Span[], text: string): { spa
     from = at + block.length;
   }
   return { spans: out, kept };
+}
+
+/** Lines compared pairwise at most, about 2,000 changed lines of each; past it all that lies between the ends they share counts as changed. */
+const COMPARED_MAX = 4_000_000;
+
+/** For each line of `after`, the line of `before` it is, or -1: the longest run of lines both have in order. */
+function unchangedLines(before: string[], after: string[]): number[] {
+  const from = after.map(() => -1);
+  let head = 0;
+  while (head < before.length && head < after.length && before[head] === after[head]) from[head] = head++;
+  let tail = 0;
+  while (tail < before.length - head && tail < after.length - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) {
+    tail++;
+    from[after.length - tail] = before.length - tail;
+  }
+  const n = before.length - head - tail;
+  const m = after.length - head - tail;
+  if (n === 0 || m === 0 || n * m > COMPARED_MAX) return from;
+  const width = m + 1;
+  const common = new Uint16Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      common[i * width + j] = before[head + i] === after[head + j] ? common[(i + 1) * width + j + 1]! + 1 : Math.max(common[(i + 1) * width + j]!, common[i * width + j + 1]!);
+    }
+  }
+  for (let i = 0, j = 0; i < n && j < m; ) {
+    if (before[head + i] === after[head + j]) from[head + j++] = head + i++;
+    else if (common[(i + 1) * width + j]! >= common[i * width + j + 1]!) i++;
+    else j++;
+  }
+  return from;
+}
+
+/** The spans of `text` as `by` left it: the lines they changed or added are theirs, the rest keep their author. Past `SPANS_MAX` the whole text is theirs. */
+export function spansAfter(oldText: string, oldSpans: Span[], text: string, by: string): Span[] {
+  const before = lines(oldText);
+  const authors: (string | null)[] = before.map(() => null);
+  for (const span of oldSpans) authors.fill(span.by, span.from, span.to);
+  const out: Span[] = [];
+  unchangedLines(before, lines(text)).forEach((was, i) => {
+    const author = was < 0 ? by : authors[was]!;
+    const last = out.at(-1);
+    if (author === null) return;
+    if (last && last.to === i && last.by === author) last.to = i + 1;
+    else out.push({ from: i, to: i + 1, by: author });
+  });
+  if (out.length > SPANS_MAX) return [{ from: 0, to: lines(text).length, by }];
+  return out;
 }
 
 /** An open proposal of a kind on a target, voiding older open ones of that kind (spec 39, `proposal.create`). */
@@ -127,8 +178,9 @@ const docSave: MutationFn = (tx, p, args) => {
     }
     spans = moved.spans;
   } else {
-    if (!validSpans(args.spans, lines(text).length)) return refuse("invalid_request", "spans");
-    spans = args.spans;
+    // One that shows no lines' authors, as the API: worked out from what it changed.
+    if (args.spans !== undefined && !validSpans(args.spans, lines(text).length)) return refuse("invalid_request", "spans");
+    spans = args.spans ?? spansAfter(doc.text, parse<Span[]>(doc.spans, []), text, by);
   }
 
   const rev = doc.rev + 1;

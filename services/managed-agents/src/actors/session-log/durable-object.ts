@@ -35,7 +35,7 @@ import { hashOf } from "../../encoding/canonical-json.js";
 import { migrate } from "../../durable/migrations.js";
 import { owed, OWED_PURPOSE } from "../../durable/outbox.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
-import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type Summary } from "./contract.js";
+import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, INBOX_MAX_WAITING, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type Summary } from "./contract.js";
 import { type ComputerRpc } from "../computer/contract.js";
 import { type LiveRpc } from "../live/contract.js";
 import { type OrgRpc, type SummaryPub } from "../org/contract.js";
@@ -116,8 +116,6 @@ export function blobPrefix(organizationId: string, sessionId: string): string {
   return `sessions/${organizationId}/${sessionId}/`;
 }
 
-/** The inbox holds at most this many waiting entries (the host's `QUEUE_MAX`). */
-export const INBOX_MAX_WAITING = 20;
 /** A delivered or refused entry is kept this long (idempotency; "not sent" in the list), then removed. */
 export const INBOX_KEEP_MS = 24 * 60 * 60 * 1_000;
 /**

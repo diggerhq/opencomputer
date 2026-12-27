@@ -205,6 +205,8 @@ export interface InboxEntry {
   surfaceId: string | null;
 }
 export type Inbox = { entries: InboxEntry[]; epoch: number; lastSeq: number };
+/** The inbox holds at most this many waiting entries (the host's `QUEUE_MAX`). */
+export const INBOX_MAX_WAITING = 20;
 export type AcceptResult =
   /** `outcome`: the entry's as `accept` returned (`waiting` unless it waited and the drain was done). */
   | { ok: true; id: string; duplicate: boolean; outcome: EntryOutcome }

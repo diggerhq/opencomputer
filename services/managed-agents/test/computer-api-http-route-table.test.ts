@@ -50,6 +50,21 @@ const ROUTES: [op: string, method: string, path: string][] = [
   ["schedules.runs.list", "GET", `${S}/schedules/sch_1/runs`],
   ["schedules.runs.create", "POST", `${S}/schedules/sch_1/runs`],
   ["schedules.runs.get", "GET", `${S}/schedules/sch_1/runs/run_1`],
+  ["bots.create", "POST", "/bots"],
+  ["bots.list", "GET", "/bots"],
+  ["bots.get", "GET", "/bots/cs_1"],
+  ["bots.update", "PATCH", "/bots/cs_1"],
+  ["bots.delete", "DELETE", "/bots/cs_1"],
+  ["bots.messages.send", "POST", "/bots/cs_1/conversations/me/messages"],
+  ["bots.conversations.list", "GET", "/bots/cs_1/conversations"],
+  ["bots.conversations.get", "GET", "/bots/cs_1/conversations/user%3Ausr_1"],
+  ["bots.conversations.put", "PUT", "/bots/cs_1/conversations/me"],
+  ["bots.events", "GET", "/bots/cs_1/events"],
+  ["bots.needs.list", "GET", "/bots/cs_1/needs"],
+  ["bots.needs.answer", "POST", "/bots/cs_1/needs/nd_1/answer"],
+  ["bots.doc.get", "GET", "/bots/cs_1/doc"],
+  ["bots.doc.put", "PUT", "/bots/cs_1/doc"],
+  ["bots.tell", "POST", "/bots/cs_1/tell"],
   ["feed", "GET", "/feed"],
   ["occurrences", "GET", "/occurrences"],
   ["live", "GET", "/live"],
@@ -126,6 +141,13 @@ describe("a segment is an id or a name, never another path", () => {
     expect(matchApiRoute("PUT", "/work/threads/%63s_01h/title")?.args).toEqual({ sid: "cs_01h" });
     // A segment decoding to a `%` would decode again to something else.
     expect(matchApiRoute("GET", "/sessions/%2541")).toBeNull();
+  });
+
+  it("hands on a conversation's key whatever it is, so its route says what is wrong with it", () => {
+    expect(matchApiRoute("PUT", "/bots/cs_1/conversations/a%20b")?.args).toEqual({ bot: "cs_1", key: "a b" });
+    expect(matchApiRoute("PUT", "/bots/cs_1/conversations/a%2Fb")?.args).toEqual({ bot: "cs_1", key: "a/b" });
+    expect(matchApiRoute("PUT", "/bots/cs_1/conversations/")).toBeNull();
+    expect(matchApiRoute("PUT", "/bots/c%2F1/conversations/me")).toBeNull();
   });
 
   it("matches a literal only as written, as api-edge and the handlers behind the table read it", () => {

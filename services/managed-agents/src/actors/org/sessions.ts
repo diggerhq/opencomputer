@@ -332,7 +332,7 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
     // Owner first (spec 36.1): to anyone who may not use it the session does not exist, an admin included.
     if (!s || !seesSession(sql, p, s)) return notFound();
     // A person it is shared with uses it but changes nothing of it: its title, archive, metadata and settings are its owner's.
-    const fields = patch.title !== undefined || patch.archived !== undefined || patch.bot !== undefined || patch.metadata !== undefined || patch.settings !== undefined;
+    const fields = patch.title !== undefined || patch.archived !== undefined || patch.metadata !== undefined || patch.settings !== undefined;
     if (fields && isMember(p) && !ownsSession(p, s)) return ownerOnly("Only the session's owner can rename, archive or change its settings.");
     // An agent changes only what it acts on, and its parent, as `reach` has it; one that merely reads a thread changes nothing of it.
     if (fields && p.kind === "agent" && !["act", "tell"].includes(reach(sql, p, s) ?? "")) return notFound();
@@ -343,7 +343,6 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
       if (patch.title !== undefined && patch.title !== s.title) refused = mutation(tx, p, "thread.rename", { sid: id, title: patch.title });
       if (!refused && patch.archived === true && done === null) refused = ended(mutation(tx, p, "thread.done", { sid: id }));
       if (!refused && patch.archived === false && done !== null) refused = mutation(tx, p, "thread.reopen", { sid: id });
-      if (!refused && patch.bot !== undefined) refused = mutation(tx, p, "thread.bot", { sid: id, bot: patch.bot });
       if (!refused && patch.metadata !== undefined) {
         const metadata = parse<Record<string, string>>(s.metadata, {});
         for (const [key, value] of Object.entries(patch.metadata)) {
@@ -456,7 +455,6 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
     where.push("parent_session = ?");
     args.push(q.parent);
   }
-  if (q.bot !== undefined) where.push(`bot = ${q.bot ? 1 : 0}`);
   if (q.slackThread) {
     const match = slackThreadMatch(q.slackThread);
     where.push(match.sql);
@@ -468,7 +466,7 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
   const limit = q.limit ?? 20;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return invalid("limit", "limit is 1 to 100.");
   // The cursor binds the filters it was made under: another set is invalid_cursor.
-  const filter = fnv1a(JSON.stringify([owner, [...statuses].sort(), [...origins].sort(), archived, [...metadata].sort(), q.q ?? "", q.slackThread ?? "", ...(q.parent ? [q.parent] : []), ...(q.bot === undefined ? [] : [{ bot: q.bot }])]));
+  const filter = fnv1a(JSON.stringify([owner, [...statuses].sort(), [...origins].sort(), archived, [...metadata].sort(), q.q ?? "", q.slackThread ?? "", ...(q.parent ? [q.parent] : [])]));
   if (q.cursor) {
     const c = cursor.read("p", q.cursor);
     if (!c || c[0] !== order || c[3] !== filter || typeof c[1] !== "number" || !isSessionId(c[2])) {

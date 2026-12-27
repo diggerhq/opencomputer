@@ -1,6 +1,7 @@
 // Org's contract (tracks and threads, spec 35 and 36.1): its RPC methods and the values they pass,
 // the session rows and feed rows the edge and other actors hold, and the limits both sides check.
 
+import type { Bot, BotDoc, BotEvent, BotNeed, Conversation, NeedState } from "../../api-objects/bot.js";
 import type { RunStatus, Schedule, ScheduleRun, ScheduleStatus } from "../../api-objects/schedule.js";
 import type { Origin, Session, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
@@ -133,10 +134,39 @@ export type CreateSession = CreateSessionBody & {
   /** With `input`: the first turn's attachments, reserved by the edge (`attachmentReserve`) before the create; what the turn carries. */
   attachments?: AttachmentMeta[];
 };
+/** A read of a bot's feed: after a cursor, or before one with the newest first. `types`: whole, or a prefix and `*`. */
+export interface BotEventsQuery {
+  after?: string;
+  before?: string;
+  limit?: number;
+  conversation?: string;
+  types?: string[];
+}
+
+export type BotWrite =
+  | { op: "create"; body: Pick<CreateSessionBody, "title" | "model" | "effort" | "mode" | "speed" | "metadata" | "access">; doc?: string }
+  | { op: "from"; from: string }
+  | { op: "update"; bot: string; patch: Pick<SessionPatch, "title" | "metadata" | "access"> & { settings?: SettingsEntry["body"] } }
+  | { op: "delete"; bot: string }
+  | { op: "conversation"; bot: string; key: string }
+  | { op: "message"; bot: string; key: string; text: string }
+  | { op: "answer"; bot: string; need: string; option?: number; text?: string }
+  | { op: "doc"; bot: string; baseRev: number; text: string }
+  | { op: "tell"; bot: string; text: string };
+
+export type BotWritten =
+  | { op: "bot"; bot: Bot; made: boolean }
+  | { op: "deleted" }
+  | { op: "conversation"; conversation: Conversation; made: boolean }
+  /** `owed`: Org sends it, with the conversation it made; else the caller does, under `messageId`. */
+  | { op: "message"; conversation: string; sessionId: string; messageId: string; cursor: string; owed: boolean }
+  | { op: "answer"; state: NeedState; turnId?: string }
+  | { op: "doc"; rev: number }
+  | { op: "told"; turnId: string };
+
 export interface SessionPatch {
   title?: string;
   archived?: boolean;
-  bot?: boolean;
   metadata?: Record<string, string | null>;
   /** `PUT`/`DELETE …/aside`: the ask the session is set aside for, or null. */
   aside?: string | null;
@@ -178,8 +208,6 @@ export interface ListQuery {
   origin?: string[];
   /** Absent: false. `all`: both. */
   archived?: boolean | "all";
-  /** Only bots, or only what is not one. */
-  bot?: boolean;
   /** `metadata[key]=value` filters. */
   metadata?: Record<string, string>;
   q?: string;
@@ -397,6 +425,17 @@ export interface OrgRpc {
   getRun(p: Principal, sessionId: string, id: string, runId: string): Promise<Reply<{ run: ScheduleRun }>>;
   /** The edge only: a member left the organization, and the schedules in their threads stop. */
   memberLeft(member: string): Promise<void>;
+
+  // bots (design 028 7)
+  listBots(p: Principal, q: { limit?: number; cursor?: string }): Promise<Reply<{ bots: Bot[]; nextCursor: string | null }>>;
+  getBot(p: Principal, id: string): Promise<Reply<{ bot: Bot }>>;
+  listConversations(p: Principal, bot: string, q: { limit?: number; cursor?: string }): Promise<Reply<{ conversations: Conversation[]; nextCursor: string | null }>>;
+  getConversation(p: Principal, bot: string, key: string): Promise<Reply<{ conversation: Conversation }>>;
+  botEvents(p: Principal, bot: string, q: BotEventsQuery): Promise<Reply<{ events: BotEvent[]; cursor: string; hasMore: boolean }>>;
+  botNeeds(p: Principal, bot: string, conversation?: string): Promise<Reply<{ needs: BotNeed[] }>>;
+  botDoc(p: Principal, bot: string): Promise<Reply<{ doc: BotDoc }>>;
+  /** Every write of the bots API, under one `Idempotency-Key` rule. */
+  writeBot(p: Principal, w: BotWrite, edge: { idem?: string; trace?: string; person?: CreateSession["person"]; analyticsUserId?: string }): Promise<Reply<BotWritten & { replayed: boolean }>>;
 
   // the occurrence stream
   occurrences(p: Principal, q: { after?: string; limit?: number }): Promise<{ entries: Occurrence[]; to: string } | { reset: true; cursor: null }>;
