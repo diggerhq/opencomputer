@@ -56,9 +56,6 @@ describe("accept", () => {
       expect(await log.stub.accept(agent("cs_stranger"), { id: `s_${kind}`, kind, body: {} })).toEqual({ ok: false, code: "forbidden" });
       expect(await log.stub.accept(platform, { id: `p_${kind}`, kind, body: {} })).toMatchObject({ ok: true });
     }
-    // What Org says the thread was started with, from the agent that started it: that, and nothing after it.
-    expect(await log.stub.accept(agent("cs_stranger"), turn("tn_first"), { starts: true })).toMatchObject({ ok: true });
-    expect(await log.stub.accept(agent("cs_stranger"), turn("tn_second"))).toEqual({ ok: false, code: "forbidden" });
     // An interrupt: any person who reached the session, and a listed agent.
     expect(await log.stub.accept(owner, { id: "o_int", kind: "interrupt", body: {} })).toMatchObject({ ok: true });
     expect(await log.stub.accept(agent("cs_stranger"), { id: "s_int", kind: "interrupt", body: {} })).toEqual({ ok: false, code: "forbidden" });
@@ -67,6 +64,26 @@ describe("accept", () => {
     expect(await log.stub.accept(mate, { id: "m_set", kind: "settings", body: { model: "x" } })).toMatchObject({ ok: true });
     expect(await log.stub.accept(agent("cs_parent"), { id: "a_set", kind: "settings", body: { model: "x" } })).toEqual({ ok: false, code: "forbidden" });
     expect(await log.stub.accept(platform, { id: "p_set", kind: "settings", body: { model: "x" } })).toEqual({ ok: false, code: "forbidden" });
+  });
+
+  it("takes the turn a thread was started with from an agent that may not write to it, and nothing else", async () => {
+    const access = accessOf({ writers: [`user:${MATE_ID}`] });
+    const starter = agent("cs_stranger");
+    const forbidden = { ok: false, code: "forbidden" };
+    const log = await openLog({ access });
+    for (const kind of ["answer", "dismiss", "interrupt", "settings"] as const) {
+      expect(await log.stub.accept(starter, { id: `s_${kind}`, kind, body: {} }, { starts: true })).toEqual(forbidden);
+    }
+    expect(await log.stub.accept(starter, turn("tn_first"), { starts: true })).toMatchObject({ ok: true, duplicate: false });
+    // Org sends it again when it did not hear the answer.
+    expect(await log.stub.accept(starter, turn("tn_first"), { starts: true })).toMatchObject({ ok: true, duplicate: true });
+    expect(await log.stub.accept(starter, turn("tn_second"))).toEqual(forbidden);
+    expect(await log.stub.accept(starter, turn("tn_second"), { starts: true })).toEqual(forbidden);
+
+    // Events and no entry: a log that was used, whose entries are swept.
+    const used = await openLog({ access });
+    await used.stub.append(used.identity, 1, [used.ev(1, "x.y", null, {})]);
+    expect(await used.stub.accept(starter, turn("tn_first"), { starts: true })).toEqual(forbidden);
   });
 
   it("answers not_found to a person who may neither read nor write it, as the session API does", async () => {

@@ -616,14 +616,16 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   /**
    * `wait`: the caller answers with the entry's outcome (the API's writes, spec 40.2): the drain is
    * awaited, ACCEPT_WAIT_MS at most, and the outcome is the entry's as it then is.
-   * `starts`: Org's alone, for what the thread was started with. Who may start it was decided there, and an
-   * agent that starts one it is not above (at the top level, say) may write nothing more to it.
+   * `starts`: Org's alone, for the turn the thread was started with. Who may start it was decided there, and an
+   * agent that starts one it is not above (at the top level, say) may write nothing more to it: it is honoured
+   * only for a turn, on a log that holds nothing else.
    */
   async accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string; surfaceId?: string }, opts: { wait?: boolean; starts?: boolean } = {}): Promise<AcceptResult> {
     const access = await this.accessFor(p);
     if (!access) return { ok: false, code: "not_found" };
     const sessionId = this.sessionId()!;
-    if (!opts.starts && !mayWrite(p, entry.kind, access, sessionId)) return { ok: false, code: isPerson(p) && !knows(p, access, sessionId) ? "not_found" : "forbidden" };
+    const starts = opts.starts === true && entry.kind === "turn" && this.holdsOnly(entry.id);
+    if (!starts && !mayWrite(p, entry.kind, access, sessionId)) return { ok: false, code: isPerson(p) && !knows(p, access, sessionId) ? "not_found" : "forbidden" };
     const body = entry.body ?? null;
     const hash = await hashOf({ kind: entry.kind, body });
     const now = Date.now();
@@ -765,6 +767,12 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       if (next !== null && next !== undefined) alarms.set(this.db, SWEEP_PURPOSE, next + INBOX_KEEP_MS);
     });
     this.kick();
+  }
+
+  /** Nothing is in the log but, sent again, this entry and what it led to. */
+  private holdsOnly(id: string): boolean {
+    if (this.sql.exec("SELECT 1 FROM inbox WHERE id = ?", id).toArray().length > 0) return true;
+    return this.meta.ack === 0 && this.sql.exec("SELECT 1 FROM inbox LIMIT 1").toArray().length === 0;
   }
 
   private waiting(): number {
