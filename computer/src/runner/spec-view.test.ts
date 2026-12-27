@@ -39,7 +39,7 @@ const RECORDED = [
   },
   {
     name: 'a session of the API',
-    spec: { ...common, kind: 'api' as const, owner, key: 'cs_0123456789abcdef' },
+    spec: { ...common, kind: 'api' as const, owner, key: common.sessionId },
     address: 'Y3NfMDEyMzQ1Njc4OWFiY2RlZg',
     dir: 'cs-0123456789abcdef',
     codex: '5431b1fe44e232003c730633',
