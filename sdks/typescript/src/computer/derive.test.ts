@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import * as d from "./derive.js";
 import type { NeedRow, NoteRow, PlaceRow, ProposalRow, ReadRow, SessionRow } from "./feed-rows.js";
@@ -21,12 +19,7 @@ const read = (sessionId: string, readSeq: number, member = ME): d.ReadIn => ({ m
 const failedTurn = { id: "turn_f", status: "failed", endedAt: "2026-01-02T00:00:00Z" };
 const ids = (ts: readonly { id: string }[]) => ts.map((t) => t.id);
 
-describe("the copy", () => {
-  it("is the server's (npm run mutations)", () => {
-    const server = path.resolve(import.meta.dirname, "../../../../services/managed-agents/src/actors/org/derive.ts");
-    expect(readFileSync(path.resolve(import.meta.dirname, "derive.ts"), "utf8")).toBe(readFileSync(server, "utf8"));
-  });
-
+describe("the inputs", () => {
   it("takes the feed's rows as they are", () => {
     const rows = (s: SessionRow[], needs: NeedRow[], notes: NoteRow[], proposals: ProposalRow[], reads: ReadRow[]) => d.index({ threads: s, needs, notes, proposals, reads });
     const ix = rows([], [], [], [], []);

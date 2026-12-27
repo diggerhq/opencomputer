@@ -29,6 +29,7 @@ on:
       - cloudflare-workers/shared/**
       - web/**
       - sdks/typescript/src/computer/**
+      - sdks/typescript/schema/**
       - .github/workflows/gateway-image.yml
 
 permissions:

@@ -12,9 +12,9 @@
 // `can`; the runner learns the sender's role (`Session.send`'s `role`) only to know
 // who may answer a prompt.
 //
-// Pure: no I/O, no Slack client, no SQL. Byte-identical in calvin
-// (computer/src/access.ts) and in managed-agents (src/computer/access.ts);
-// change both together. Block Kit views are in access-views.ts.
+// Pure: no I/O, no Slack client, no SQL. Block Kit views are in
+// access-views.ts. The backend decides a thread's writers itself
+// (services/managed-agents/src/actors/slack/access.ts) and shares none of this.
 
 export type Drivers = '*' | readonly string[];
 export type Role = 'owner' | 'driver' | 'participant' | 'outsider';

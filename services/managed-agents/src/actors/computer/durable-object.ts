@@ -103,7 +103,7 @@ import { sizeShape } from "./machine/placement.js";
 import { DEFAULT_HARNESS, computerHarnesses, helloProfiles, profileHarnesses } from "./held-for-org/model-access/harnesses.js";
 import { type SealPurpose, seal, unseal } from "../../crypto/seal.js";
 import { type DiskReport, diskDecision } from "./machine/disk-growth.js";
-import { LOOKUP_FAILED_TEXT } from "../../slack-api/threads.js";
+import { LOOKUP_FAILED_TEXT, driversCommandText } from "../../slack-api/threads.js";
 import { type ComputerInstallation, type ComputerRepository, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
@@ -152,7 +152,6 @@ import type { WorkspaceDefinition } from "../../host-protocol/workspace.js";
 import { type SubmittedView, parseSecretCommand } from "./held-for-org/secrets/secrets.js";
 import { parseVariableCommand } from "./held-for-org/secrets/variables.js";
 import { type SecretsApiOp, SecretsStore } from "./held-for-org/secrets/secrets-store.js";
-import { ACCESS_DEFAULT_SETTING, driversCommandText } from "./copied/access.js";
 import { ConnectionLinks } from "./held-for-org/connection-links.js";
 import {
   CONNECTION_VIEW,
@@ -1132,7 +1131,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   async accessCarry(): Promise<AccessCarry> {
-    const accessDefault = this.setting(ACCESS_DEFAULT_SETTING);
+    const accessDefault = this.setting("accessDefault");
     const apiAccessDefault = this.setting("apiAccessDefault");
     return {
       accessDefault: accessDefault === "open" || accessDefault === "owner" ? accessDefault : null,

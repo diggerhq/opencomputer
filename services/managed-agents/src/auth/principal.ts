@@ -1,7 +1,13 @@
 // Who is asking (spec 34.3), and who may reach a session (spec 36.2). The edge verifies the
 // credential and resolves it to a Principal; state and link actors never see a credential.
+//
+// The edge (cloudflare-workers/api-edge/src/principal.ts) imports the type from here, so this file
+// imports nothing but ./scopes.ts.
 
-import type { ApiScope } from "../api-objects/objects.js";
+import type { ApiScope } from "./scopes.js";
+
+/** `created_by` of the one-hour keys a computer session mints (work 080), and the `principal` claim of a call made with one: a reserved id no person has. */
+export const COMPUTER_PRINCIPAL = "computer";
 
 export interface Principal {
   org: string;

@@ -62,15 +62,26 @@ These have a reader on the other side of a process, a network or a release.
 Change both sides together, or keep the old shape readable:
 
 - **Computer protocols**: `computer/src/protocol*.ts` (gateway, host, runner)
-  and the backend's copy in `services/managed-agents/src/host-protocol/`. A
-  host's websocket outlives a managed-agents deploy, so the backend must read
-  what an older host sends.
-- **Hand-copied tables**: the org mutation table exists three times
-  (`services/managed-agents/src/actors/org/mutations/table.ts`,
-  `sdks/typescript/src/computer/mutation-table.ts`,
-  `computer/src/runner/mutation-table.ts`); `derive.ts`, `principal.ts`,
-  `access*.ts` and the session fold also have copies. Grep for the file name
-  before changing one.
+  and the backend's hand-written port of the gateway side in
+  `services/managed-agents/src/host-protocol/`. A test holds its version
+  numbers to those in `computer/src/protocol.ts` and `protocol-ci.ts`; the
+  frames' shapes it does not check. Editing any `computer/src/protocol*.ts`
+  or `ipc.ts`, a comment included, stops every running turn at rollout
+  (`runnerWire`, `computer/src/host/release.ts`). A host's websocket outlives a managed-agents deploy, so the
+  backend must read what an older host sends.
+- **One source, imported**: the org mutation table and `derive.ts` are the
+  SDK's (`sdks/typescript/src/computer/`), the review schema is
+  `sdks/typescript/schema/`; managed-agents imports them. The principal and
+  the key scopes are `services/managed-agents/src/auth/`; api-edge imports
+  them. A Worker that imports a new path outside its directory needs it in
+  its CI workflow's `paths`, in `selfhost/gateway/Dockerfile`, and in the
+  `paths` of its deployable in opencomputer-deploy.
+- **Copies CI checks**: `computer/` ships alone, so it keeps byte-equal copies
+  of the mutation table (`src/runner/mutation-table.ts`) and the review schema
+  (`schema/review.v1.json`).
+- **The session fold** is written twice, `computer/src/api/fold.ts` and
+  `services/managed-agents/src/actors/session-log/fold.ts`; both run
+  `computer/schema/fold-vectors.json`.
 - **The Computer API**: `computer/schema/computer-api.v1.json`; `opc/schema/`
   must equal it (`opc/ci/schema-check.sh`).
 - **The Computer API's routes and scopes**: one table,

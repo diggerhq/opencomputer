@@ -11,7 +11,7 @@
 // here (`offApiTable`, run first in edge/index.ts).
 
 import { EDGE_MUTATIONS, matchMutation } from "../../actors/org/contract.js";
-import type { ApiScope } from "../../api-objects/objects.js";
+import type { ApiScope } from "../../auth/scopes.js";
 import { isId, isSessionId } from "../../ids/session-ids.js";
 
 export interface Route {

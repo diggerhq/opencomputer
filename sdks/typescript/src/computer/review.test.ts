@@ -29,9 +29,9 @@ describe("the review summary", () => {
     expect(ReviewSummary.safeParse({ head: "h", parts: [{ title: "t", claim: "c", files: [{ path: "a" }], weight: "eye" }] }).success).toBe(false);
   });
 
-  it("is published as schema/review.v1.json, and computer/ and Org ship the same file (npm run schema)", () => {
+  it("is published as schema/review.v1.json, and computer/ ships the same file (npm run schema)", () => {
     const text = `${JSON.stringify(reviewJsonSchema(), null, 2)}\n`;
-    for (const rel of ["../../schema/review.v1.json", "../../../../computer/schema/review.v1.json", "../../../../services/managed-agents/src/actors/org/review.v1.json"])
+    for (const rel of ["../../schema/review.v1.json", "../../../../computer/schema/review.v1.json"])
       expect(readFileSync(path.resolve(import.meta.dirname, rel), "utf8")).toBe(text);
   });
 });
