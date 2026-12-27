@@ -66,7 +66,7 @@ NODE sc_finals
 DESCRIPTION >
     The last write the thread shows, between the harness's end and the runner's: what makes the reply whole.
 SQL >
-    SELECT c.turn_id AS turn_id, max(c.confirmed) AS final
+    SELECT c.turn_id AS turn_id, max(c.confirmed) AS final_at
     FROM sc_calls AS c
     INNER JOIN sc_ends AS e ON e.turn_id = c.turn_id
     WHERE c.ok AND c.kind IN ('stream', 'edit') AND c.confirmed >= e.ended AND c.confirmed <= e.closed
@@ -89,7 +89,7 @@ SQL >
         if(f.shown = 0, NULL, f.heard) AS heard,
         if(f.shown = 0, NULL, f.released) AS released,
         nullIf(f.requested, 0) AS requested,
-        nullIf(l.final, 0) AS final
+        nullIf(l.final_at, 0) AS final_at
     FROM sc_ends AS e
     LEFT JOIN sc_first_text AS f ON f.turn_id = e.turn_id
     LEFT JOIN sc_finals AS l ON l.turn_id = e.turn_id
@@ -147,7 +147,7 @@ SQL >
         t.silent AS silent,
         t.shown AS shown,
         t.heard AS heard,
-        t.final AS final,
+        t.final_at AS final_at,
         multiIf(m.id != '' AND m.id IN (SELECT id FROM sc_parked), 'cold', t.turn_id != '', t.start, m.steer, 'warm', 'unknown') AS start,
         if(m.steer, 'steer', 'turn') AS became
     FROM sc_messages AS m
@@ -166,7 +166,7 @@ SQL >
             ('send_to_status', '', false, slack_sent, confirmed, ack_failed, true),
             ('send_to_input', became, false, slack_sent, input, false, acked),
             ('send_to_first_text', '', false, slack_sent, shown, false, acked AND NOT steer AND NOT ifNull(silent, false)),
-            ('send_to_final', '', false, slack_sent, final, false, acked AND NOT steer AND NOT ifNull(silent, false)),
+            ('send_to_final', '', false, slack_sent, final_at, false, acked AND NOT steer AND NOT ifNull(silent, false)),
             ('hop_received', '', false, slack_sent, received, false, acked),
             ('hop_accepted', '', false, received, accepted, false, acked),
             ('hop_sent', '', true, accepted, dispatched, false, true),
@@ -180,7 +180,7 @@ SQL >
         FROM sc_turns
         ARRAY JOIN [
             ('start_to_first_text', started, shown),
-            ('end_to_final', ended, final),
+            ('end_to_final', ended, final_at),
             ('hop_filters', heard, released),
             ('hop_flush', released, requested),
             ('hop_slack', requested, shown)
