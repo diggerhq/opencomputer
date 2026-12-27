@@ -45,6 +45,8 @@ A session under another cannot be a bot, and a bot cannot be put under another s
 
 A bot's agent cannot archive a session with `sessions.update`, because ending one takes an outcome: `400 invalid_request`, `field: "archived"`.
 
+A bot also gets turns nobody asked for, and decides what to do with each, if anything. When nothing has run in it for a day, OpenComputer starts one. If still nothing else runs in it, the next comes after 2 days, then 4, then every 7; any other turn makes it a day again. A person who makes a session with earlier turns a bot starts one too. These turns are billed like any other. They stop when the bot is marked done or made an ordinary session, or its owner leaves the organization.
+
 `bot` is on every session this API returns, `true` or `false`.
 
 ## Read

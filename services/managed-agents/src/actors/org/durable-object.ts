@@ -37,6 +37,7 @@ import { accessOf } from "./access.js";
 import { sessionCreatedFact, shareFact } from "./session-analytics.js";
 import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
+import { checkIn } from "./check-in.js";
 import { attachmentKey, attachmentPrefix, type AttachmentsEnv } from "../../attachments/store.js";
 import { readSession, type SessionRec } from "./records.js";
 import { HELD_DUE, releaseHeld } from "./unattended.js";
@@ -300,6 +301,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         work.age(sql, Date.now());
         // One an Undo of its Done brought back as held is let go here.
         transact(sql, Date.now(), releaseHeld);
+        transact(sql, Date.now(), checkIn);
         alarms.set(sql, "age", Date.now() + AGE_EVERY_MS);
         this.flush();
       },

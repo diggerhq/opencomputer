@@ -36,6 +36,11 @@ export const SCHEDULE_RUNNING_MAX = 3;
 export const RUN_PENDING_MAX_MS = 10 * 60_000;
 export const RUN_MAX_MS = DAY_MS;
 
+// The check-in on a bot (design 028 5.10). Provisional.
+/** A bot in which nothing has run for this long is woken; the wait doubles with each such turn, up to the most, until anything else runs in it. */
+export const CHECK_IN_AFTER_MS = DAY_MS;
+export const CHECK_IN_AFTER_MAX_MS = 7 * DAY_MS;
+
 // Links between threads (links.ts).
 /** Links kept of one message or summary. */
 export const LINKS_PER_TEXT_MAX = 50;
