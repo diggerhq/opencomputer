@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -51,5 +51,30 @@ describe('startHostTelemetry', () => {
     expect(vi.mocked(fetch).mock.calls.map((c) => c[0])).toContain('https://env.test/v1/events');
     expect(vi.mocked(fetch).mock.calls.map((c) => c[0])).not.toContain('https://saved.test/v1/events');
     await second.close(0);
+  });
+
+  it("follows a `welcome`'s URL when the saved one is another (the collector moved)", async () => {
+    const first = start();
+    first.renew('credential', 'https://old.test');
+    await first.close(0);
+    const second = start();
+    second.renew('credential', 'https://new.test');
+    second.t.emit('host.release_runners', { data: { kept: 0, stopped: 0, wire: 'w' } });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(vi.mocked(fetch).mock.calls.map((c) => c[0])).toContain('https://new.test/v1/events');
+    expect(vi.mocked(fetch).mock.calls.map((c) => c[0])).not.toContain('https://old.test/v1/events');
+    await second.close(0);
+    expect(readFileSync(path.join(dataDir, 'state', 'telemetry', 'url'), 'utf8').trim()).toBe('https://new.test');
+  });
+
+  it('does not send to a saved value that is not a URL', async () => {
+    mkdirSync(path.join(dataDir, 'state', 'telemetry'), { recursive: true });
+    writeFileSync(path.join(dataDir, 'state', 'telemetry', 'url'), 'not a url\n');
+    const t = start();
+    t.t.emit('host.release_runners', { data: { kept: 0, stopped: 0, wire: 'w' } });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+    expect(() => readdirSync(spool())).toThrow();
+    await t.close(0);
   });
 });

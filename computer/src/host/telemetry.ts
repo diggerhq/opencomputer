@@ -68,15 +68,22 @@ export function startHostTelemetry(o: HostTelemetryOptions): HostTelemetry {
 
   let shipper: Shipper | undefined;
   let spool: Spool | undefined;
-  // Sending starts with host.env's URL, or later with the one a `welcome` brings.
-  const enable = (url: string) => {
+  const isUrl = (v: string | undefined): v is string => !!v && /^https?:\/\//.test(v);
+  // Sending starts with host.env's URL, else the saved one, else later with the one a `welcome` brings.
+  // host.env's is fixed for the process; without it the latest `welcome`'s wins, so a moved collector
+  // (or a damaged file) costs no restart.
+  let savedUrl = readState(urlFile);
+  let url = o.url || (isUrl(savedUrl) ? savedUrl : undefined);
+  const enable = () => {
     if (spool) return;
     spool = new Spool({ dir: path.join(dir, 'spool'), onDrop: drop, onFull: () => shipper?.kick() });
-    shipper = startShipper({ spool, url, credential: () => credential, intervalMs: o.intervalMs });
+    shipper = startShipper({ spool, url: () => url ?? '', credential: () => credential, intervalMs: o.intervalMs });
   };
-  let savedUrl = readState(urlFile);
-  const startUrl = o.url || savedUrl;
-  if (startUrl) enable(startUrl);
+  try {
+    if (url) enable();
+  } catch {
+    // Stays off until a `welcome`.
+  }
 
   const t = createTelemetry({
     service: 'host',
@@ -128,14 +135,15 @@ export function startHostTelemetry(o: HostTelemetryOptions): HostTelemetry {
         drop('invalid', 1);
       }
     },
-    renew(next, url) {
-      if (url && /^https?:\/\//.test(url)) {
+    renew(next, fromWelcome) {
+      if (isUrl(fromWelcome)) {
+        if (!o.url) url = fromWelcome;
         try {
-          enable(url);
+          enable();
         } catch {
           // Stays off until a restart.
         }
-        if (url !== savedUrl) save(urlFile, (savedUrl = url));
+        if (fromWelcome !== savedUrl) save(urlFile, (savedUrl = fromWelcome));
       }
       if (!next || next === credential) return;
       credential = next;
