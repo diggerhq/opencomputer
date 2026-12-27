@@ -274,7 +274,7 @@ export function ManagedProjectSettings({ projectId }: { projectId: string }) {
                     href={source.repository.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="hover:underline"
+                    className="link-hover"
                   >
                     {source.repository.fullName}
                   </a>
@@ -552,7 +552,7 @@ export function ManagedProjectSettings({ projectId }: { projectId: string }) {
                             href={preview.pullRequest.url}
                             target="_blank"
                             rel="noreferrer"
-                            className="truncate hover:underline"
+                            className="truncate link-hover"
                           >
                             #{preview.pullRequest.number}{' '}
                             {preview.pullRequest.title}

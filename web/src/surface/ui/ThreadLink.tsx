@@ -13,7 +13,7 @@ export function ThreadLink({ id, at, q, plain }: { id: string; at?: number | nul
     <a
       href={surface.linkOf({ thread: id, at: at ?? null, q: q ?? null }) ?? '#'}
       data-thread-link={id}
-      className="decoration-foreground/30 hover:decoration-foreground cursor-pointer underline underline-offset-[3px]"
+      className="cursor-pointer link"
       onClick={(e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey) return
         e.preventDefault()

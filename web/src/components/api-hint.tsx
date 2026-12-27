@@ -34,7 +34,7 @@ export function ApiHint({ method, path, sdk, docs }: ApiRef) {
           href={docs}
           target="_blank"
           rel="noreferrer"
-          className="hover:text-foreground inline-flex items-center gap-1 underline-offset-4 hover:underline"
+          className="hover:text-foreground inline-flex items-center gap-1 link-hover"
         >
           Docs
           <ExternalLink className="size-3" />

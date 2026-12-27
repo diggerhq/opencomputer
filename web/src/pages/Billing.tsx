@@ -1007,7 +1007,7 @@ function AgentUsageBreakdown({
         return session.projectId ? (
           <Link
             to={`/projects/${encodeURIComponent(session.projectId)}/sessions/${encodeURIComponent(session.id)}`}
-            className="block min-w-0 hover:underline hover:underline-offset-4"
+            className="block min-w-0 link-hover"
           >
             {content}
           </Link>
@@ -1372,7 +1372,7 @@ function InvoicesTab() {
             href={inv.hostedUrl}
             target="_blank"
             rel="noreferrer"
-            className="text-foreground text-sm font-medium underline underline-offset-4"
+            className="text-foreground text-sm font-medium link"
           >
             View
           </a>

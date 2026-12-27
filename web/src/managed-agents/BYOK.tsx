@@ -237,7 +237,7 @@ export function ManagedProjectBYOK({
               For automations. Your computer&apos;s agent is set on{' '}
               <Link
                 to="/managed-agents/connections"
-                className="hover:text-foreground underline underline-offset-4"
+                className="hover:text-foreground link"
               >
                 Connections
               </Link>

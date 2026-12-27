@@ -823,7 +823,7 @@ function JobRow({ job }: { job: CiJob }) {
             href={job.url}
             target="_blank"
             rel="noreferrer"
-            className="hover:underline"
+            className="link-hover"
           >
             {job.repository} · {job.workflow} / {job.job}
           </a>

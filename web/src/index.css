@@ -478,6 +478,27 @@
   outline-offset: 2px;
 }
 
+/* A text link has two looks, and lint keeps underlines to these. `link`: underlined with a faint
+   line in the text's colour, solid on hover, for a link in a sentence or a form. `link-hover`:
+   underlined only on hover, for a name in a row or a list that is a link. */
+@utility link {
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in oklab, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+  transition-property: color, text-decoration-color;
+  transition-duration: 150ms;
+  &:hover {
+    text-decoration-color: currentColor;
+  }
+}
+
+@utility link-hover {
+  text-underline-offset: 3px;
+  &:hover {
+    text-decoration-line: underline;
+  }
+}
+
 @layer base {
   /* Tailwind v4 defaults borders to currentColor; make --border the default. */
   *,

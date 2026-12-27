@@ -90,7 +90,7 @@ function WriterCell({
   if (document.writer.kind === 'agent') {
     return (
       <Link
-        className="text-xs underline-offset-4 hover:underline"
+        className="text-xs link-hover"
         to={`/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(document.writer.sessionId)}`}
       >
         {memoryWriterLabel(document.writer)}

@@ -775,7 +775,7 @@ function Summary({
             <p className="text-muted-foreground mt-14 ml-6">
               That is everything in {title}.{' '}
               <Pressable
-                className="text-foreground hover:decoration-muted-foreground/70 underline underline-offset-2"
+                className="text-foreground link"
                 onClick={() => toFull()}
               >
                 Read the full diff

@@ -64,7 +64,7 @@ export function ConnectionForm({ ask }: { ask: Ask }) {
       href="/managed-agents/connections"
       target="_blank"
       rel="noreferrer"
-      className="text-sm underline underline-offset-2"
+      className="text-sm link"
     >
       {connections.length ? 'Connect another account' : `Connect ${name}`}
     </a>

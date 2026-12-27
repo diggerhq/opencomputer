@@ -444,7 +444,7 @@ function PhoneHandoff({ onSkip }: { onSkip: () => void }) {
           trackDesktopLink('skipped')
           onSkip()
         }}
-        className="text-muted-foreground decoration-muted-foreground/40 hover:text-foreground block text-sm underline underline-offset-4"
+        className="text-muted-foreground hover:text-foreground block text-sm link"
       >
         I&apos;m on a computer
       </Pressable>
@@ -858,7 +858,7 @@ function CommandConnect({
         <Button
           variant="link"
           tone="strong"
-          className="underline"
+          className="link"
           disabled={code.isFetching}
           onClick={renew}
         >
@@ -966,7 +966,7 @@ export function LinkSlack() {
             <Button
               variant="link"
               tone="strong"
-              className="underline"
+              className="link"
               disabled={code.isFetching}
               onClick={renew}
             >

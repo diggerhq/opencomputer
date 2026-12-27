@@ -530,7 +530,7 @@ export function ManagedSlackWizard({
                       href={manifest.createUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 text-sm underline underline-offset-4"
+                      className="inline-flex items-center gap-1.5 text-sm link"
                     >
                       Open Slack apps <ExternalLink className="size-3.5" />
                     </a>

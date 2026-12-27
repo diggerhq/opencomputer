@@ -266,7 +266,7 @@ export default function TemplateNew() {
           </PanelHeader>
           <PanelContent className="space-y-3 text-sm">
             <a
-              className="inline-flex items-center gap-2 underline underline-offset-4"
+              className="inline-flex items-center gap-2 link"
               href={reviewed.repository.url}
               target="_blank"
               rel="noreferrer"

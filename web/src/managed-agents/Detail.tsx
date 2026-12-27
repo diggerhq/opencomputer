@@ -504,7 +504,7 @@ function PlaygroundChat({
                   haltNotice(credits.haltReason).actions[0] ?? 'plans',
                   'paywall',
                 )}
-                className="font-medium underline"
+                className="font-medium link"
                 onClick={() =>
                   trackUpsellClicked({
                     surface: 'session_composer',
@@ -1127,7 +1127,7 @@ export default function ManagedAgentDetail({
           {previewDeployed ? '' : ' · not deployed yet'}
           <Link
             to={`/projects/${encodeURIComponent(project.project.id)}/settings`}
-            className="underline"
+            className="link"
           >
             Manage previews
           </Link>

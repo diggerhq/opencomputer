@@ -242,7 +242,7 @@ export function ManagedAgentSchedules({
                       <StatusBadge status={run.outcome} />
                       {run.sessionId ? (
                         <Link
-                          className="font-mono text-xs underline underline-offset-2"
+                          className="font-mono text-xs link"
                           to={{
                             pathname: `/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(run.sessionId)}`,
                             search: projectContextSearch(

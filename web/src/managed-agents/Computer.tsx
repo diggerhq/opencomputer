@@ -359,7 +359,7 @@ function WithDeveloperFooter({ children }: { children: ReactNode }) {
           Building your own agent?
           <Link
             to="/new"
-            className="text-foreground decoration-foreground/40 hover:decoration-foreground inline-flex items-center gap-1 underline underline-offset-4 transition-colors"
+            className="text-foreground inline-flex items-center gap-1 link"
           >
             Set it up on OpenComputer infrastructure
             <ArrowRight className="size-3" aria-hidden />
@@ -572,7 +572,7 @@ function Overview({
               <span aria-hidden>·</span>
               <Link
                 to="/billing"
-                className="decoration-muted-foreground/40 hover:text-foreground underline underline-offset-4 transition-colors"
+                className="hover:text-foreground link"
               >
                 Upgrade to keep it awake
               </Link>
@@ -1046,7 +1046,7 @@ function Setup({
                           href={slack.web}
                           target="_blank"
                           rel="noreferrer"
-                          className="text-foreground decoration-foreground/40 hover:decoration-foreground text-sm underline underline-offset-4 transition-colors"
+                          className="text-foreground text-sm link"
                         >
                           Open Slack in the browser
                         </a>
@@ -1276,7 +1276,7 @@ function WebStart({ example }: { example: string }) {
         <Pressable
           type="button"
           onClick={() => setOpen(true)}
-          className="text-foreground decoration-foreground/40 hover:decoration-foreground inline-flex min-h-9 items-center gap-1 text-sm underline underline-offset-4 transition-colors"
+          className="text-foreground inline-flex min-h-9 items-center gap-1 text-sm link"
         >
           Prefer to start on the web? Give it a first task here
           <ArrowRight className="size-3" aria-hidden />

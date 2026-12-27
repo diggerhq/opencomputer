@@ -42,7 +42,7 @@ const buttonVariants = cva(
         chip: 'min-w-0 max-w-full bg-button-tint font-normal text-secondary-foreground hover:bg-button-tint-hover active:bg-button-tint-pressed',
         field:
           'border-input bg-transparent font-normal text-foreground aria-expanded:border-ring/60',
-        link: 'text-primary underline-offset-4 hover:underline',
+        link: 'text-primary link-hover',
       },
       size: {
         default:

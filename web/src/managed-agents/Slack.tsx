@@ -783,7 +783,7 @@ function SlackSetupDialog({
                   href={SLACK_APPS_URL}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 underline underline-offset-4"
+                  className="inline-flex items-center gap-1 link"
                 >
                   Open your Slack apps <ExternalLink className="size-3" />
                 </a>

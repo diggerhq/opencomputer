@@ -180,7 +180,7 @@ function ReportRow({
         {projectId && cell.sessionId ? (
           <Link
             to={`/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(cell.sessionId)}`}
-            className="text-muted-foreground hover:text-foreground mt-1 inline-flex items-center gap-1 text-xs hover:underline"
+            className="text-muted-foreground hover:text-foreground mt-1 inline-flex items-center gap-1 text-xs link-hover"
           >
             <ArrowUpRight className="size-3" />
             Open session
@@ -192,7 +192,7 @@ function ReportRow({
           href={cell.pullRequest}
           target="_blank"
           rel="noreferrer"
-          className="text-status-running mt-0.5 inline-flex shrink-0 items-center gap-1 text-xs hover:underline"
+          className="text-status-running mt-0.5 inline-flex shrink-0 items-center gap-1 text-xs link-hover"
         >
           <ExternalLink className="size-3" />
           Fix PR
@@ -258,7 +258,7 @@ function CellTile({
         {state.sessionId ? (
           <Link
             to={`/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(state.sessionId)}`}
-            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-xs hover:underline"
+            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-xs link-hover"
           >
             <ArrowUpRight className="size-3" />
             Open session
@@ -269,7 +269,7 @@ function CellTile({
             href={state.finding.pullRequest}
             target="_blank"
             rel="noreferrer"
-            className="text-status-running inline-flex items-center gap-1 text-xs hover:underline"
+            className="text-status-running inline-flex items-center gap-1 text-xs link-hover"
           >
             <ExternalLink className="size-3" />
             Fix pull request

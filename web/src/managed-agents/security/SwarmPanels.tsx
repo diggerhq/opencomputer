@@ -131,7 +131,7 @@ export function FindingsPanel({
                       href={s.finding.pullRequest}
                       target="_blank"
                       rel="noreferrer"
-                      className="hover:underline"
+                      className="link-hover"
                       style={{ color: PALETTE.purple }}
                     >
                       fix PR
@@ -144,7 +144,7 @@ export function FindingsPanel({
                 {s.sessionId ? (
                   <Link
                     to={`/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(s.sessionId)}`}
-                    className="mt-1 inline-block hover:underline"
+                    className="mt-1 inline-block link-hover"
                     style={{ color: PALETTE.ink }}
                   >
                     open session →

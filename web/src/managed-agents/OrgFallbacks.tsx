@@ -545,7 +545,7 @@ function AddFallbackDialog({
                       {' '}
                       <Pressable
                         type="button"
-                        className="text-foreground underline"
+                        className="text-foreground link"
                         onClick={() => setPaste(true)}
                       >
                         Or paste a setup token
@@ -582,7 +582,7 @@ function AddFallbackDialog({
                       {' '}
                       <Pressable
                         type="button"
-                        className="text-foreground underline"
+                        className="text-foreground link"
                         onClick={() => setPaste(false)}
                       >
                         Use the command instead
@@ -744,7 +744,7 @@ function FallbackCommand({
         <Button
           variant="link"
           tone="strong"
-          className="underline"
+          className="link"
           disabled={code.isFetching}
           onClick={renew}
         >

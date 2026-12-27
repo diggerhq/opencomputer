@@ -659,7 +659,7 @@ function DeployStatus({
         <Pressable
           type="button"
           onClick={onRetry}
-          className="text-foreground underline underline-offset-4"
+          className="text-foreground link"
         >
           Retry
         </Pressable>
@@ -1167,7 +1167,7 @@ function CvePicker({
         <Pressable
           type="button"
           onClick={onRetry}
-          className="text-foreground underline underline-offset-4"
+          className="text-foreground link"
         >
           Retry
         </Pressable>

@@ -113,7 +113,7 @@ export default function ProjectSwarms() {
                   <td className="px-4 py-3">
                     <Link
                       to={`/projects/${encodeURIComponent(projectId)}/swarms/${encodeURIComponent(run.runId)}`}
-                      className="font-medium hover:underline"
+                      className="font-medium link-hover"
                     >
                       {run.target || run.runId}
                     </Link>
