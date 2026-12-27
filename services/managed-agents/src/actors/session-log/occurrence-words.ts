@@ -7,10 +7,13 @@ import { obj, str } from "./event-data.js";
 import type { FoldState, FoldStore } from "./fold-state.js";
 import { personIn } from "./turn-cause.js";
 
-export type OccurrenceWords = Required<Pick<SummaryOccurrence, "text" | "truncated" | "messageId" | "personIn" | "ask">>;
+export type OccurrenceWords = Required<Pick<SummaryOccurrence, "text" | "truncated" | "messageId" | "personIn" | "ask" | "error">>;
 
-const NONE: OccurrenceWords = { text: null, truncated: null, messageId: null, personIn: null, ask: null };
+const NONE: OccurrenceWords = { text: null, truncated: null, messageId: null, personIn: null, ask: null, error: null };
 const TURN_ENDS: ReadonlySet<string> = new Set(["turn.completed", "turn.failed", "turn.cancelled"]);
+
+/** What of a failure's message the feed carries. */
+const ERROR_CHARS = 2_000;
 
 function cut(text: string | null): Pick<OccurrenceWords, "text" | "truncated"> {
   if (text === null) return { text: null, truncated: null };
@@ -33,7 +36,10 @@ export function occurrenceWords(state: FoldState, store: FoldStore, event: ApiEv
   if (TURN_ENDS.has(event.type)) {
     const turn = event.turnId ? store.turn(event.turnId)?.turn : undefined;
     // A turn the log holds no record of has nobody known to be in it.
-    return { ...NONE, ...cut(str(data.text)), personIn: Number(turn !== undefined && personIn(state, turn)) };
+    const failed = event.type === "turn.failed" ? obj(data.error) : null;
+    // A failure's code and message, which a turn's record keeps in two places and the feed states as one.
+    const error = failed ? JSON.stringify({ code: str(failed.code) ?? "agent_failed", message: (str(failed.message) ?? "").slice(0, ERROR_CHARS) }) : null;
+    return { ...NONE, ...cut(str(data.text)), personIn: Number(turn !== undefined && personIn(state, turn)), error };
   }
   if (event.type === "ask.opened" || event.type === "ask.closed") {
     const id = str(obj(data.ask).id);
@@ -48,7 +54,7 @@ export function occurrenceWords(state: FoldState, store: FoldStore, event: ApiEv
 }
 
 /** The columns of `occ_pending` after `said`, in order. */
-export const wordsRow = (w: OccurrenceWords): [string | null, number | null, string | null, number | null, string | null] => [w.text, w.truncated, w.messageId, w.personIn, w.ask];
+export const wordsRow = (w: OccurrenceWords): [string | null, number | null, string | null, number | null, string | null, string | null] => [w.text, w.truncated, w.messageId, w.personIn, w.ask, w.error];
 
 /** The first occurrences whose words together are within `chars`: one at least, so a long one still goes. */
 export function withinWords<T extends Pick<SummaryOccurrence, "text" | "ask">>(waiting: T[], chars: number): T[] {

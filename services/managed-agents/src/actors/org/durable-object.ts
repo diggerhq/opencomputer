@@ -38,6 +38,8 @@ import { sessionCreatedFact, shareFact } from "./session-analytics.js";
 import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { checkIn } from "./check-in.js";
+import { HANDUP_CALL, HANDUP_CAUSE, beginHandUp, handUpAhead, owedAgain, settleHandUp } from "./hand-up.js";
+import { entryId } from "../../http/api/session-entry.js";
 import { attachmentKey, attachmentPrefix, type AttachmentsEnv } from "../../attachments/store.js";
 import { readSession, type SessionRec } from "./records.js";
 import { HELD_DUE, releaseHeld } from "./unattended.js";
@@ -187,8 +189,12 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const { text, from } = work.digest(sql, sessionId, ns);
         if (from.length === 0) return;
         const cause = from.length === 1 ? `report:${from[0]}` : "platform:report";
+        // To a bot's own thread: what it was not told of its conversations goes first (design 028 4.2).
+        if (transact(sql, Date.now(), (tx) => handUpAhead(tx, sessionId))) await this.handUp(sessionId, false);
         return this.send("SessionLog.accept", { sessionId, id: body.id, kind: "turn", body: { input: text, ifBusy: "queue" }, cause, ns });
       }
+      case HANDUP_CALL:
+        return this.handUp(sessionId, body.now === true);
       case "Actor.began": {
         // Threads that began outside the app with no place: each one's first message, read from its log now (org/actor.ts).
         const { actor, rows } = begunOf(sql, body.owner as string);
@@ -228,6 +234,23 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       default:
         throw new Error(`Org owes an unknown call: ${call}`);
     }
+  }
+
+  /**
+   * One hand-up to a bot's own thread (design 028 4.2, hand-up.ts): the range fixed, its text sent under the id that
+   * follows from the range, and `told` moved once the log holds it. Any other answer throws, and the call is tried again.
+   */
+  private async handUp(bot: string, now: boolean): Promise<void> {
+    const range = this.settle((tx) => beginHandUp(tx, bot, now));
+    if (!range) return;
+    if (range.text !== null) {
+      // A turn id, so the runner runs the entry under it and a drain whose answer was lost runs it once.
+      const id = await entryId("tn", 12, ["handup", bot, range.told, range.telling]);
+      const result = await this.out.log(bot).accept(platformPrincipal(this.org), { id, kind: "turn", body: { input: range.text, ifBusy: "queue" }, cause: HANDUP_CAUSE });
+      // A conflict too says the log holds an entry of this id.
+      if (!result.ok && result.code !== "idempotency_conflict") throw new Error(result.code);
+    }
+    this.settle((tx) => settleHandUp(tx, bot, range));
   }
 
   /** Send what is owed. Awaited by tests; a method leaves it to `waitUntil`. */
@@ -302,6 +325,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         // One an Undo of its Done brought back as held is let go here.
         transact(sql, Date.now(), releaseHeld);
         transact(sql, Date.now(), checkIn);
+        transact(sql, Date.now(), owedAgain);
         alarms.set(sql, "age", Date.now() + AGE_EVERY_MS);
         this.flush();
       },

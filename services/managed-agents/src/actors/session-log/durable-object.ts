@@ -771,7 +771,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     if (!sessionId || !org) throw new Error("summary: the log does not know its organization");
     const waiting = this.sql
       .exec<SummaryPub["occurrences"][number]>(
-        `SELECT epoch, seq, kind, "by", at, cause, turn_id AS turnId, said, text, truncated, message_id AS messageId, person_in AS personIn, ask FROM occ_pending ORDER BY epoch, seq`,
+        `SELECT epoch, seq, kind, "by", at, cause, turn_id AS turnId, said, text, truncated, message_id AS messageId, person_in AS personIn, ask, error FROM occ_pending ORDER BY epoch, seq`,
       )
       .toArray();
     const occurrences = withinWords(waiting, SUMMARY_WORDS_CHARS);
@@ -995,7 +995,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         if (!OCCURRENCES.has(r.event.type)) continue;
         occurred = true;
         this.sql.exec(
-          `INSERT OR REPLACE INTO occ_pending (epoch, seq, kind, "by", at, cause, turn_id, said, text, truncated, message_id, person_in, ask) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT OR REPLACE INTO occ_pending (epoch, seq, kind, "by", at, cause, turn_id, said, text, truncated, message_id, person_in, ask, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           epoch,
           r.event.seq,
           r.event.type,

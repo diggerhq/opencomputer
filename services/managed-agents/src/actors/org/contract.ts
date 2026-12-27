@@ -345,6 +345,8 @@ export type SummaryOccurrence = {
   messageId?: string | null;
   personIn?: number | null;
   ask?: string | null;
+  /** Of a failed turn: `{code, message}` as JSON. */
+  error?: string | null;
 };
 /** Text on the feed is whole to this many characters (design 028 7.3); the whole is in the session's journal. */
 export const FEED_TEXT_CHARS = 100_000;

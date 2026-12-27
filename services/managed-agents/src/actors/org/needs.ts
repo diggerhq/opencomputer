@@ -7,6 +7,7 @@
 
 import { crockfordId } from "../../ids/crockford.js";
 import type { Sql } from "../../durable/sql.js";
+import { needEvent } from "./bot-feed.js";
 import type { Raw, SessionRec } from "./records.js";
 import { raised } from "./schedule-result.js";
 import type { Tx } from "./tx.js";
@@ -72,6 +73,7 @@ export function addNeed(
     tx.version(),
     n.audience,
   );
+  needEvent(tx, id, "opened");
   settle(tx, n.sessionId);
   raised(tx, n.sessionId);
   return id;
@@ -79,6 +81,8 @@ export function addNeed(
 
 /** Raise one of the platform's own needs, or say in it what is so now: its id is fixed, so there is never a second. */
 export function platformNeed(tx: Tx, n: { id: string; session: Pick<SessionRec, "id" | "audience">; what: string; options: { label: string }[] | null }): void {
+  // Said again while it is open, it is the same opening: on a bot's feed (design 028 3.4) one opening is one event.
+  const opens = tx.sql.exec("SELECT 1 FROM need WHERE id = ? AND state = 'open'", n.id).length === 0;
   tx.sql.exec(
     `INSERT INTO need (id, session_id, what, options, recommend, holds, state, at_seq, at_call, turn_id, created_at, version, audience)
      VALUES (?, ?, ?, ?, NULL, NULL, 'open', ?, NULL, NULL, ?, ?, ?)
@@ -93,6 +97,7 @@ export function platformNeed(tx: Tx, n: { id: string; session: Pick<SessionRec, 
     tx.version(),
     n.session.audience,
   );
+  if (opens) needEvent(tx, n.id, "opened");
   settle(tx, n.session.id);
 }
 
@@ -107,6 +112,7 @@ export function closeNeed(tx: Tx, need: NeedRec, state: "answered" | "withdrawn"
     tx.version(),
     need.id,
   );
+  if (done.length > 0) needEvent(tx, need.id, "closed");
   return done.length > 0;
 }
 
