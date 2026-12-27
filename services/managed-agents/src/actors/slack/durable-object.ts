@@ -1027,7 +1027,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     const teamId = settings.get(this.sql, "slackTeamId");
     const own = threads.keyOf(this.sql, p.session);
     const where = own ? parseSessionKey(own) : null;
-    const sessionUrl = teamId && where ? slackThreadUrl(teamId, where.channelId, where.threadTs) : `${this.publicOrigin()}/work/t/${p.session}`;
+    const sessionUrl = teamId && where ? slackThreadUrl(teamId, where.channelId, where.threadTs) : `${this.publicOrigin()}/computer/work/t/${p.session}`;
     try {
       const posted = await this.threadAccess().postInChannel(channelId, { owner, destination: channelId, deadline: Date.now() + LINK_TIMEOUT_MS }, { text, sessionUrl });
       return { ok: true, ts: posted.ts };
