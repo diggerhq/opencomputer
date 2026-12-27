@@ -207,10 +207,17 @@ function StepLine({ step }: { step: Step }) {
       </span>
       <span className="min-w-0">
         <Rich text={step.title} />
+        {step.since && step.status === 'running' && <Since at={step.since} />}
         {step.status === 'failed' ? ' · failed' : ''}
       </span>
     </div>
   )
+}
+
+// How long a step has run, ticking.
+function Since({ at }: { at: string }) {
+  const now = useNow(true)
+  return <span className="tabular-nums"> · {liveClock(now - Date.parse(at))}</span>
 }
 
 const seconds = (ms: number) => `${Math.max(1, Math.round(ms / 1000))}s`
@@ -758,8 +765,8 @@ function Dock({ sid, items }: { sid: string; items: UserItem[] }) {
           key={item.key}
           item={item}
           now={now}
-          action={item === last && item.state !== 'sending'}
-          onSendNow={() => surface.stop(sid)}
+          action={item === last && item.state !== 'sending' && !item.behind?.compacting}
+          onSendNow={() => surface.sendNow(sid)}
           onWithdraw={
             takesBack(item)
               ? (edit) => surface.withdraw(sid, item, { edit })
@@ -802,7 +809,8 @@ function Waiting({
   const waited = item.behind
     ? now - Math.max(Date.parse(item.behind.since), Date.parse(item.at))
     : 0
-  const long = waited >= LONG_WAIT_MS
+  const compacting = !!item.behind?.compacting
+  const long = compacting || waited >= LONG_WAIT_MS
   const status =
     item.state === 'sending'
       ? slow
@@ -810,7 +818,7 @@ function Waiting({
         : 'Sent'
       : item.state === 'queued'
         ? 'Queued · the computer is starting'
-        : item.state === 'next'
+        : item.state === 'next' && !item.behind?.compacting
           ? 'Read when this turn ends'
           : item.behind
             ? null
@@ -835,7 +843,7 @@ function Waiting({
         <span className="min-w-0 flex-1 truncate">
           {status ?? (
             <>
-              Waits for <Rich text={item.behind!.title} />
+              {compacting ? 'Read once the conversation is compacted' : <>Waits for <Rich text={item.behind!.title} /></>}
               {long && (
                 <span className="tabular-nums">
                   {' '}

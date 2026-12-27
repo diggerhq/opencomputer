@@ -283,8 +283,10 @@ export class SessionApi implements Writer {
   }
 
   /** A message into the session, as `turns.send` has it; `turnId`: the turn it starts, when the caller named one (the cloud's inbox). */
-  async send(text: string, actor: Actor, ifBusy: IfBusy, turnId: string = mintId('tn'), origin: MessageOrigin = {}): Promise<CallOutcome> {
+  async send(text: string, actor: Actor, asked: IfBusy, turnId: string = mintId('tn'), origin: MessageOrigin = {}): Promise<CallOutcome> {
     await this.echo(text, actor);
+    // The next turn would start a stopped compaction over, so a message never stops one: only `sessions.interrupt` does.
+    const ifBusy = asked === 'interrupt' && this.session.compaction.running ? 'steer' : asked;
     const w: Waiting = { turnId, text, actor, attachments: origin.attachments ?? [], surfaceId: origin.surfaceId };
     if (!this.busy && !this.queue.length) return this.start(w, { ifBusy });
     const cur = this.tap.cur;
