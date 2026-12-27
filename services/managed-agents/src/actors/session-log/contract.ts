@@ -256,7 +256,7 @@ export interface SessionLogRpc {
    * `cause`: why the turn runs (design 026 5.7), kept only from the platform; a person's is `person`, or `answer:<need>` for one need's answer, an agent's `agent:<its session>`.
    * `surfaceId`: the Slack actor only: the thread's surface (design 022 3.1); read only from a principal via `slack`.
    */
-  accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string; surfaceId?: string }, opts?: { wait?: boolean }): Promise<AcceptResult>;
+  accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string; surfaceId?: string }, opts?: { wait?: boolean; starts?: boolean }): Promise<AcceptResult>;
 
   // ---------------------------------------------------------------- Org
   /** Kept only if `access.revision` is newer. */
