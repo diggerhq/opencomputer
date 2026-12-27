@@ -6,8 +6,8 @@ import { PLAIN_ID, SLACK_ID, SLACK_KEY, specs, surfaces, toGateway, toHost } fro
 
 /** The socket's edge for a host at 9: a mistake here runs a session as another, or gives one person's rights to another. */
 
-const slackRow: BridgeRow = { key: SLACK_KEY, sessionId: SLACK_ID, teamId: "T01ACME", channelId: "C02GENERAL", threadTs: "1791000000.000100", ownerId: "U03ANA", ownerUserId: "usr_ana", surfaces: JSON.stringify(surfaces) };
-const plainRow: BridgeRow = { key: PLAIN_ID, sessionId: PLAIN_ID, teamId: "", channelId: "", threadTs: "", ownerId: "", ownerUserId: "usr_cy", surfaces: "" };
+const slackRow: BridgeRow = { key: SLACK_KEY, sessionId: SLACK_ID, teamId: "T01ACME", channelId: "C02GENERAL", threadTs: "1791000000.000100", ownerId: "U03ANA", ownerUserId: "usr_ana", surfaces: JSON.stringify(surfaces), storageDir: specs.slack.nine.storage.dir, codexName: specs.slack.nine.storage.codexName };
+const plainRow: BridgeRow = { key: PLAIN_ID, sessionId: PLAIN_ID, teamId: "", channelId: "", threadTs: "", ownerId: "", ownerUserId: "usr_cy", surfaces: "", storageDir: specs.plain.nine.storage.dir, codexName: specs.plain.nine.storage.codexName };
 const rowsOf = (...all: BridgeRow[]): BridgeRows => ({ byId: (id) => all.find((row) => row.sessionId === id), byKey: (key) => all.find((row) => row.key === key) });
 const rows = rowsOf(slackRow, plainRow);
 const none = rowsOf();
@@ -34,6 +34,15 @@ describe("a frame to a host at 9", () => {
     expect(encode({ ...start, role: null }, rows)).toHaveProperty("refused");
     expect(encode({ ...slackApi, params: { sessionId: PLAIN_ID } }, rows)).toHaveProperty("refused");
     expect(encode({ ...slackApi, session: specs.plain.eight }, rows)).toHaveProperty("refused");
+  });
+
+  it("names a session's files as its row does, whatever its key is, and refuses one whose row does not say", () => {
+    const start = toHost.start.find(({ eight }) => eight.session.key === SLACK_KEY)!.eight;
+    expect(encoded(start, rowsOf({ ...slackRow, storageDir: "kept", codexName: "kept-codex" })).session.storage).toEqual({ dir: "kept", codexName: "kept-codex" });
+    for (const missing of [{ storageDir: null }, { codexName: null }]) {
+      expect(encode(start, rowsOf({ ...slackRow, ...missing }))).toEqual({ refused: "its files have no stored names" });
+      expect(deliveryRefusal(start.session, { ...slackRow, ...missing })).toBe("its files have no stored names");
+    }
   });
 
   it("names the Slack workspace by the row or the thread's own key, and refuses one it would have to guess", () => {

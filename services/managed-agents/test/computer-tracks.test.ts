@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DeliveredOutcome, InboxEntry } from "../src/actors/session-log/contract.js";
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
+import { storageNames } from "../src/actors/computer/session-drain.js";
 import { sessionIdFor } from "../src/ids/slack-ids.js";
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
 import { linkSlack } from "./fixtures/computer-link.js";
@@ -228,8 +229,13 @@ describe("the Computer actor of tracks and threads", () => {
     // Its key is another row's id: a new one, so no row is lost.
     expect(id(clash)).toMatch(/^cs_/);
     expect(new Set(after.map((row) => row.session_id)).size).toBe(after.length);
-    // Nothing else changed.
-    expect(after).toEqual(before.map((row) => ({ ...row, session_id: row.session_id ?? id(row.runner_key as string) })));
+    // Nothing else changed, but that each row now names its files.
+    expect(after).toEqual(
+      before.map((row) => {
+        const { dir, codexName } = storageNames(row.runner_key as string)!;
+        return { ...row, session_id: row.session_id ?? id(row.runner_key as string), storage_dir: dir, codex_name: codexName };
+      }),
+    );
     // The session's next start finds the row by its key and names it.
     const start = slackSpec("tt-ids", await sessionIdFor(nulled)) as any;
     start.session.origin.slack = { ...start.session.origin.slack, teamId: "T1", threadTs: "1.2" };
@@ -273,6 +279,86 @@ describe("the Computer actor of tracks and threads", () => {
     expect(reports).toHaveLength(2);
     expect(reports[0]).toMatchObject({ level: "error", rows: 2, nulls: 1, conflicts: 0 });
     expect(reports[0].error).toMatch(/sessions_new/);
+  });
+
+  const NAMED = "computer.session_storage_named";
+  const names = (state: DurableObjectState) =>
+    Object.fromEntries([...state.storage.sql.exec<{ key: string; dir: string | null; codex: string | null }>("SELECT runner_key AS key, storage_dir AS dir, codex_name AS codex FROM sessions")].map((r) => [r.key, [r.dir, r.codex]]));
+  const made = (key: string) => [storageNames(key)!.dir, storageNames(key)!.codexName];
+  /** A row as a build from before the names inserts it. */
+  const insertOld = (state: DurableObjectState, key: string, id: string) =>
+    void state.storage.sql.exec("INSERT INTO sessions (runner_key, session_id, team_id, channel_id, thread_ts, title, origin_type, created_at, updated_at) VALUES (?, ?, 'T1', 'C1', '1', 'Old', 'slack', 1, 2)", key, id);
+  /** What `fn` logs of the names, on either stream. */
+  async function saidOfNames(fn: () => Promise<unknown>): Promise<any[]> {
+    const said: string[] = [];
+    const { log, error } = console;
+    console.log = console.error = (line: unknown) => void said.push(String(line));
+    try {
+      await fn();
+    } finally {
+      Object.assign(console, { log, error });
+    }
+    return said.filter((line) => line.includes(NAMED)).map((line) => JSON.parse(line));
+  }
+
+  it("names a session's files with its row, and keeps the names when it is started again or its thread is adopted", async () => {
+    const org = "tt-names";
+    const key = `T${org}:C1:1.2`;
+    const { stub } = await computer(org);
+    await stub.start(spec(org, SESSION(1)));
+    await stub.start(slackSpec(org, SESSION(2)));
+    const first = { [SESSION(1)]: made(SESSION(1)), [key]: made(key) };
+    expect(await inside(stub, (_i, state) => names(state))).toEqual(first);
+    // Not made again from anything: a name that differs from today's stays.
+    await inside(stub, (_i, state) => void state.storage.sql.exec("UPDATE sessions SET storage_dir = 'kept', codex_name = 'kept-codex' WHERE runner_key = ?", key));
+    await stub.start(slackSpec(org, SESSION(2)));
+    // Late adoption: the thread's row, found by its old key, takes the session's id.
+    await stub.start(slackSpec(org, SESSION(3)));
+    expect(await inside(stub, (_i, state) => names(state))).toEqual({ ...first, [key]: ["kept", "kept-codex"] });
+    // The old key still finds it, for the Slack thread and for what was posted with that key; the id it had finds nothing.
+    expect(await stub.slackThreadRan(key)).toBe(true);
+    expect(await inside(stub, (instance) => [instance.api.rowByKey(key)?.sessionId, instance.api.row(SESSION(3))?.key, instance.api.row(SESSION(2))])).toEqual([SESSION(3), key, undefined]);
+  });
+
+  it("names the files of rows without names as it wakes, once, and touches no name there is", async () => {
+    const org = "tt-names-wake";
+    const { stub } = await computer(org);
+    await stub.start(spec(org, SESSION(1)));
+    await inside(stub, (_i, state) => {
+      state.storage.sql.exec("UPDATE sessions SET storage_dir = 'kept', codex_name = 'kept-codex'");
+      insertOld(state, "T1:C1:1.1", SESSION(2));
+      insertOld(state, "T1:C1-1.1", SESSION(3));
+      insertOld(state, "::", SESSION(4));
+    });
+    await evictDurableObject(stub);
+    const filled = { [SESSION(1)]: ["kept", "kept-codex"], "T1:C1:1.1": made("T1:C1:1.1"), "T1:C1-1.1": made("T1:C1-1.1"), "::": [null, null] };
+    expect(await inside(stub, (_i, state) => names(state))).toEqual(filled);
+    // A build from before the names runs again and adds a row: the next wake names that one.
+    const said = await saidOfNames(() => inside(stub, (instance, state) => {
+      insertOld(state, "T1:C1:2.2", SESSION(5));
+      new instance.constructor(state, instance.env);
+    }));
+    expect(said).toEqual([{ level: "info", event: NAMED, organizationId: org, unnamed: 2, filled: 1, invalid: 1, named: 4, shared: 1 }]);
+    expect(await inside(stub, (_i, state) => names(state))).toEqual({ ...filled, "T1:C1:2.2": made("T1:C1:2.2") });
+  });
+
+  it("names none, says so and still starts when a name cannot be written, and names them at the next wake", async () => {
+    const org = "tt-names-fail";
+    const { stub } = await computer(org);
+    const said = await saidOfNames(() => inside(stub, (instance, state) => {
+      insertOld(state, "T1:C1:1.1", SESSION(1));
+      insertOld(state, "T1:C1:1.2", SESSION(2));
+      state.storage.sql.exec("CREATE TRIGGER no_names BEFORE UPDATE OF storage_dir ON sessions WHEN OLD.runner_key = 'T1:C1:1.2' BEGIN SELECT RAISE(ABORT, 'no names'); END");
+      new instance.constructor(state, instance.env);
+      expect(names(state)).toEqual({ "T1:C1:1.1": [null, null], "T1:C1:1.2": [null, null] });
+      state.storage.sql.exec("DROP TRIGGER no_names");
+      new instance.constructor(state, instance.env);
+      expect(names(state)).toEqual({ "T1:C1:1.1": made("T1:C1:1.1"), "T1:C1:1.2": made("T1:C1:1.2") });
+    }));
+    expect(said).toEqual([
+      { level: "error", event: NAMED, organizationId: org, unnamed: 2, filled: 0, invalid: 0, error: expect.stringContaining("no names") },
+      { level: "info", event: NAMED, organizationId: org, unnamed: 2, filled: 2, invalid: 0, named: 2, shared: 0 },
+    ]);
   });
 
   it("owns a linked member's Slack thread by the Slack user the Slack actor links them to", async () => {

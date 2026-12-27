@@ -18,6 +18,8 @@
 //   - Slack sessions are unchanged for users: they get a `cs_` id lazily on delivery, their
 //     title/mode/model stay the Slack path's.
 
+import { createHash } from "node:crypto";
+
 import { apiVia, type Access } from "../../auth/principal.js";
 import type { DeliveredOutcome, Inbox, InboxEntry, InboxKind } from "../session-log/contract.js";
 import type { DeltaPush, LiveRpc } from "../live/contract.js";
@@ -113,13 +115,27 @@ export interface ApiRow {
   sdkSessionId: string | null;
   /** The session's surfaces (`SessionSurface[]` as JSON), as Org last gave them; null before it has. */
   surfaces: string | null;
+  /** The names of the session's files on the machine (`storageNames`), kept from its first row on. Null: not named yet, and not guessed at. */
+  storageDir: string | null;
+  codexName: string | null;
+}
+
+/**
+ * The names the computer gives a session's files, from the runner key it is created with: `safeKey` and `codexHome`
+ * there (test/host-protocol-9.test.ts holds them equal). Undefined for a key that names no folder. Only a row without
+ * names is given them; everything else reads the row, so a session keeps its files when its key changes (design 029).
+ */
+export function storageNames(key: string): { dir: string; codexName: string } | undefined {
+  const dir = key.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return dir ? { dir, codexName: createHash("sha256").update(key).digest("hex").slice(0, 24) } : undefined;
 }
 
 const ROW_SELECT = `SELECT runner_key AS key, session_id AS sessionId, team_id AS teamId, channel_id AS channelId,
   thread_ts AS threadTs, owner_id AS ownerId, owner_user_id AS ownerUserId, owner_name AS ownerName,
   owner_email AS ownerEmail, title, mode, model, effort, speed, status, origin_type AS originType,
   origin_client AS originClient, metadata, created_at AS createdAt, updated_at AS updatedAt,
-  active_turn_id AS activeTurnId, role, sdk_session_id AS sdkSessionId, surfaces FROM sessions`;
+  active_turn_id AS activeTurnId, role, sdk_session_id AS sdkSessionId, surfaces,
+  storage_dir AS storageDir, codex_name AS codexName FROM sessions`;
 
 /**
  * Columns work 084 adds to `sessions` (lifecycle.ts's pattern: added when missing). Objects from before
@@ -143,6 +159,9 @@ const COLUMNS: Array<[string, string]> = [
   ["surfaces", "TEXT"],
   // For a scheduled run's thread: the `cs_…` id of the thread its schedule is on (design 027 5.6), from `start`.
   ["scheduled_by", "TEXT"],
+  // The names of the session's files on the machine (design 029 3.1): written with the row and never updated.
+  ["storage_dir", "TEXT"],
+  ["codex_name", "TEXT"],
 ];
 
 export interface SessionsApiDeps {
@@ -245,6 +264,40 @@ export class ComputerSessionsApi {
       CREATE INDEX IF NOT EXISTS sessions_updated ON sessions (updated_at);
       CREATE UNIQUE INDEX IF NOT EXISTS sessions_session_id ON sessions (session_id);
     `);
+    this.nameStorage();
+  }
+
+  /**
+   * Names the files of every row without names: those from before the columns, and any a build from before them inserts
+   * after a rollback. All or none; a name already there is never touched. A failure is said and the object starts
+   * without: a row with no names is refused to a host at 9 (host-bridge.ts), a host below it is told none, and the
+   * next wake tries again.
+   */
+  private nameStorage(): void {
+    const { sql } = this.deps;
+    // `invalid`: a key that names no folder, left without. `shared`: rows whose folder is also another's.
+    const counts = { unnamed: 0, filled: 0, invalid: 0 };
+    const said = { event: "computer.session_storage_named", organizationId: this.deps.setting("accountId") ?? null };
+    const fill = () => {
+      for (const { key } of [...sql.exec<{ key: string }>("SELECT runner_key AS key FROM sessions WHERE storage_dir IS NULL OR codex_name IS NULL")]) {
+        counts.unnamed++;
+        const names = storageNames(key);
+        if (!names) counts.invalid++;
+        else {
+          sql.exec("UPDATE sessions SET storage_dir = COALESCE(storage_dir, ?), codex_name = COALESCE(codex_name, ?) WHERE runner_key = ?", names.dir, names.codexName, key);
+          counts.filled++;
+        }
+      }
+    };
+    try {
+      if (this.deps.transaction) this.deps.transaction(fill);
+      else fill();
+      if (!counts.unnamed) return;
+      const { rows, dirs } = [...sql.exec<{ rows: number; dirs: number }>("SELECT COUNT(storage_dir) AS rows, COUNT(DISTINCT storage_dir) AS dirs FROM sessions")][0]!;
+      console.log(JSON.stringify({ level: "info", ...said, ...counts, named: rows, shared: rows - dirs }));
+    } catch (error) {
+      console.error(JSON.stringify({ level: "error", ...said, ...counts, filled: 0, error: String(error) }));
+    }
   }
 
   /**
@@ -489,12 +542,13 @@ export class ComputerSessionsApi {
         ...set, s.id, member, key,
       );
     } else {
+      const names = storageNames(key);
       this.deps.sql.exec(
         `INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, mode, model, effort, speed, metadata, role, scheduled_by,
-           created_at, updated_at, session_id, origin_type, origin_client, owner_user_id, owner_name, owner_email)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           created_at, updated_at, session_id, origin_type, origin_client, owner_user_id, owner_name, owner_email, storage_dir, codex_name)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         key, slack?.teamId ?? "", slack?.channelId ?? "", slack?.threadTs ?? "", slackUser,
-        ...set, now, now, s.id, s.origin.type, s.origin.client, member, s.owner.name || null, s.owner.email,
+        ...set, now, now, s.id, s.origin.type, s.origin.client, member, s.owner.name || null, s.owner.email, names?.dir ?? null, names?.codexName ?? null,
       );
     }
     if (s.surfaces) this.setSurfaces(s.id, s.surfaces);

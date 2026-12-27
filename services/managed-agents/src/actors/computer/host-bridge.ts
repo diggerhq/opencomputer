@@ -10,8 +10,6 @@
 //
 // It goes when CALVIN_PROTOCOL_MIN is 9 and the Computer itself speaks sessions.
 
-import { createHash } from "node:crypto";
-
 import type { CalvinGatewayToHost, CalvinHostToGateway, CalvinApiSurface } from "../../host-protocol/frames.js";
 import type { ModelRoute } from "../../host-protocol/model.js";
 import type { CalvinPerson } from "../../host-protocol/person.js";
@@ -34,7 +32,7 @@ import { NO_MODEL_CREDENTIAL } from "./held-for-org/model-access/model-key.js";
 import type { ApiRow } from "./session-drain.js";
 
 /** What the bridge reads of a session's row. */
-export type BridgeRow = Pick<ApiRow, "key" | "sessionId" | "teamId" | "channelId" | "threadTs" | "ownerId" | "ownerUserId" | "surfaces">;
+export type BridgeRow = Pick<ApiRow, "key" | "sessionId" | "teamId" | "channelId" | "threadTs" | "ownerId" | "ownerUserId" | "surfaces" | "storageDir" | "codexName">;
 export interface BridgeRows {
   byId(sessionId: string): BridgeRow | undefined;
   byKey(key: string): BridgeRow | undefined;
@@ -127,6 +125,8 @@ export function deliveryRefusal(spec: CalvinSessionSpec, row: BridgeRow | undefi
 function session9(spec: CalvinSessionSpec, row: BridgeRow | undefined): SessionSpec9 | Refused {
   const { key, kind, channel, threadTs, teamId, sessionId, owner, origin, role, forkPath: _, ...rest } = spec;
   if (!row || row.key !== key || row.sessionId !== sessionId) return { refused: "the spec is not of a session here" };
+  // Never made here: a guess that is not the name its files have would start it in an empty workspace.
+  if (!row.storageDir || !row.codexName) return { refused: "its files have no stored names" };
   const address = parseSessionKey(key);
   const said = teamId || row.teamId || undefined;
   let delivery: SessionSpec9["delivery"] = { mode: "plain", generation: 0 };
@@ -155,17 +155,12 @@ function session9(spec: CalvinSessionSpec, row: BridgeRow | undefined): SessionS
   return {
     ...rest,
     sessionId,
-    storage: storageOf(key),
+    storage: { dir: row.storageDir, codexName: row.codexName },
     owner: { ...home(owner), id: owner.userId || (owner.slackUserId && ownerTeam ? `slack:${ownerTeam}:${owner.slackUserId}` : null) },
     origin: { type: origin?.type ?? "slack", ...(origin?.client ? { client: origin.client } : {}), ...(from ? { slack: from } : {}) },
     delivery,
     ...(role ? { role } : {}),
   };
-}
-
-/** The names the computer gives a session's files today, from its runner key: `safeKey` and `codexHome` there (test/host-protocol-9.test.ts holds them equal). */
-function storageOf(key: string): SessionSpec9["storage"] {
-  return { dir: key.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, ""), codexName: createHash("sha256").update(key).digest("hex").slice(0, 24) };
 }
 
 function surfaceOf(row: BridgeRow, team: string, channel: string, ts: string): string | undefined {

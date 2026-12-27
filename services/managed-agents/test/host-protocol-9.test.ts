@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { codexHome } from "../../../computer/src/codex-home.js";
+import { storageNames } from "../src/actors/computer/session-drain.js";
 import { only9, specs, toGateway, toHost } from "./fixtures/host-protocol-9.js";
 
 const frames = [...[...Object.values(toHost), ...Object.values(toGateway)].flat().map((pair) => pair.nine), ...Object.values(only9).flat()];
@@ -26,6 +27,11 @@ function valuesOf(name: string, value: unknown): unknown[] {
 describe("protocol 9's fixtures", () => {
   it("name files as the computer does today, so a session keeps its workspace and its Codex home", () => {
     for (const { eight, nine } of Object.values(specs)) expect(nine.storage).toEqual({ dir: safeKey(eight.key), codexName: codexHome("", eight.key) });
+    // What a row is given, for every shape a key has had, and some it should not have.
+    for (const key of [...Object.values(specs).map(({ eight }) => eight.key), "T1:D9:1791000000.1", "cs_8h3j6n2w7x4y9z5b", "cs_00000000000000000000000001", "--a__b--", "é:1"]) {
+      expect(storageNames(key), key).toEqual({ dir: safeKey(key), codexName: codexHome("", key) });
+    }
+    for (const key of ["", "::"]) expect(storageNames(key), key).toBeUndefined();
   });
 
   it("name a session by its id alone, and the same one inside a frame as outside", () => {
