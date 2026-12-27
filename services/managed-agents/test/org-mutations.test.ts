@@ -5,7 +5,7 @@ import { sqlOf, type Sql } from "../src/durable/sql.js";
 import { type Principal } from "../src/auth/principal.js";
 import type { Summary } from "../src/actors/session-log/contract.js";
 import { runMutation, type MutationOutcome } from "../src/actors/org/mutations/run.js";
-import { STEPS } from "../src/actors/org/schema.js";
+import { STEPS, unbotPlaced } from "../src/actors/org/schema.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
 import { doc as docRow } from "../src/actors/org/work.js";
@@ -810,6 +810,63 @@ describe("bots (design 028 5.7, 7)", () => {
       ok(run(sql, A, "thread.place", { sid: sid(4), parent: null }));
       ok(run(sql, A, "thread.place", { sid: sid(4), parent: BOT }));
       expect(done(sid(4))).toMatchObject(refused("user_set"));
+    });
+  });
+
+  it("leaves open what a person started, put or opened again under the thread it ends, and what has a schedule", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, BOT);
+      ok(setBot(sql));
+      const child = sid(2);
+      const under = sid(3);
+      seedThread(sql, child, "usr_a", { parent: BOT });
+      seedThread(sql, under, "usr_a", { parent: child });
+      const done = () => run(sql, agent(BOT), "thread.done", { sid: child, outcome: "Shipped" });
+      const cases: [string, string, () => void][] = [
+        ["user_set", "a person started it", () => sql.exec("UPDATE session SET created_by = 'user:usr_a' WHERE id = ?", under)],
+        ["user_set", "a person put it there", () => sql.exec("UPDATE session SET placed_by = 'user:usr_a' WHERE id = ?", under)],
+        ["user_set", "a person opened it again", () => sql.exec("UPDATE session SET brought_back_at = 1 WHERE id = ?", under)],
+        ["scheduled", "it has a schedule", () => ok(run(sql, A, "schedule.set", { sid: under, when: { type: "cron", cron: "0 * * * *", timezone: "UTC" }, input: "Check", action: { type: "turn" } }))],
+      ];
+      for (const [reason, why, make] of cases) {
+        make();
+        expect(done(), why).toMatchObject(refused(reason));
+        expect(row(sql, child)!.done_at, why).toBeNull();
+        // Ended by its person, it is in nobody's way.
+        ok(run(sql, A, "thread.done", { sid: under }));
+        ok(done());
+        sql.exec("UPDATE session SET done_at = NULL, done_by = NULL, brought_back_at = NULL, created_by = ?, placed_by = ? WHERE id = ?", `agent:${child}`, `agent:${child}`, under);
+        sql.exec("UPDATE session SET done_at = NULL, done_by = NULL WHERE id = ?", child);
+      }
+    });
+  });
+
+  it("does not end again what a person opened again, by Reopen or by Undo", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, BOT);
+      ok(setBot(sql));
+      seedThread(sql, sid(2), "usr_a", { parent: BOT });
+      const done = () => run(sql, agent(BOT), "thread.done", { sid: sid(2), outcome: "Shipped" });
+      const op = opOf(done());
+      const back = opOf(run(sql, A, "undo", { opId: op }));
+      expect(done()).toMatchObject(refused("user_set"));
+      // The person takes their Undo back: it is Done as it was, and theirs to open.
+      ok(run(sql, A, "undo", { opId: back }));
+      expect(row(sql, sid(2))).toMatchObject({ outcome: "Shipped", brought_back_at: null });
+      ok(run(sql, A, "thread.reopen", { sid: sid(2) }));
+      expect(done()).toMatchObject(refused("user_set"));
+    });
+  });
+
+  it("one that a build from before bots put under a thread is one no more when Org starts", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, sid(2));
+      seedThread(sql, sid(3));
+      ok(setBot(sql, sid(2)));
+      ok(setBot(sql, sid(3)));
+      sql.exec("UPDATE session SET parent_session = ? WHERE id = ?", sid(3), sid(2));
+      unbotPlaced(sql);
+      expect([sid(2), sid(3)].map((s) => row(sql, s)!.bot)).toEqual([0, 1]);
     });
   });
 

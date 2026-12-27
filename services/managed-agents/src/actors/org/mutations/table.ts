@@ -33,9 +33,10 @@ export const THREAD_DEPTH_MAX = 3;
 
 /**
  * The reasons of `refused` that the parent rules add (026 5.2, 5.4, 5.5), and those of a bot (028 7): `not_top`, a
- * bot is a top-level thread; `is_bot`, it does not end by itself; `doc_read_only`, its Doc is written by it and its person.
+ * bot is a top-level thread; `is_bot`, it neither says it is finished nor goes to Earlier; `doc_read_only`, its Doc is
+ * written by it and its person; `scheduled`, what a bot would end has a schedule, which would end with it.
  */
-export type ThingRefusal = "cycle" | "too_deep" | "too_many_needs" | "choose_threads" | "not_top" | "is_bot" | "doc_read_only";
+export type ThingRefusal = "cycle" | "too_deep" | "too_many_needs" | "choose_threads" | "not_top" | "is_bot" | "doc_read_only" | "scheduled";
 
 /** A page takes at most this many changes in one `page.set`. */
 export const PAGE_ITEMS_MAX = 200;
@@ -57,8 +58,9 @@ export interface MutationArgs {
   "thread.place": { sid: string; parent?: string | null; trackId?: string | null };
   /**
    * Also marks Done every open thread under it and voids what they had open (026 5.4). A bot's agent may end a thread
-   * directly under it that it or its schedule started, with an `outcome` (028 7); `refused` to it: `user_set` where a
-   * person placed the thread, `waits_on_them` and `working` for anything open or at work in it.
+   * directly under it that it or its schedule started, with an `outcome` (028 7). `refused` to it, for the thread or any open
+   * one under it: `user_set` when a person started, placed or reopened it, `scheduled` when it has a schedule that is
+   * not ended, `waits_on_them` and `working`.
    */
   "thread.done": { sid: string; outcome?: string };
   "thread.reopen": { sid: string };

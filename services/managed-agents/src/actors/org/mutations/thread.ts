@@ -7,7 +7,7 @@ import { parse } from "../parse-json.js";
 import { hasLink } from "../links.js";
 import { placeRefusal } from "../placement.js";
 import { childrenOf, descendantsOf, readSession, threadOfTrack, type SessionRec } from "../records.js";
-import { readRun, readSchedule } from "../schedule-rows.js";
+import { liveSchedules, readRun, readSchedule } from "../schedule-rows.js";
 import { summaryOf, working } from "../summary.js";
 import type { Tx } from "../tx.js";
 import { isMember, isOwnSession, ownsSession, reach, seesSession } from "../who-may.js";
@@ -89,10 +89,14 @@ function botStarted(tx: Tx, p: Principal, s: SessionRec): boolean {
   return run !== null && readSchedule(tx.sql, run.schedule_id)?.session_id === p.session;
 }
 
-/** Why a bot may not end a thread of its yet: a person put it there, or something in it or under it waits on the person or is at work. */
+/**
+ * Why a bot may not end a thread of its, looking at it and every open thread under it, as all of them would end: a person
+ * started one, put it there or opened it again; one has a schedule, which would end with it; or one waits on the person or is at work.
+ */
 function notForBot(tx: Tx, s: SessionRec): string | null {
-  if (isPerson(s.placed_by)) return "user_set";
   const open = [s, ...descendantsOf(tx.sql, s.id)].filter((t) => t.done_at === null);
+  if (open.some((t) => isPerson(t.created_by) || isPerson(t.placed_by) || t.brought_back_at !== null)) return "user_set";
+  if (open.some((t) => liveSchedules(tx.sql, t.id).length > 0)) return "scheduled";
   if (open.some((t) => t.blocked === 1 || openNeeds(tx.sql, t.id).length > 0)) return "waits_on_them";
   return open.some((t) => working(summaryOf(t))) ? "working" : null;
 }

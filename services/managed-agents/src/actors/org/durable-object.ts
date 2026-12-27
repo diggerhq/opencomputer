@@ -28,7 +28,7 @@ import * as reads from "./schedule-reads.js";
 import { scheduledThread } from "./schedule-rows.js";
 import { ownerGone, runAccepted } from "./schedule-turns.js";
 import { runSchedules } from "./schedules.js";
-import { completeFolded, START_PURGE, STEPS, turnless } from "./schema.js";
+import { completeFolded, START_PURGE, STEPS, turnless, unbotPlaced } from "./schema.js";
 import * as sessions from "./sessions.js";
 import * as surfaces from "./surfaces.js";
 import { slackSurface, type SurfaceSpec } from "../../ids/surface-ids.js";
@@ -91,6 +91,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         migrate(store, STEPS);
         // In one transaction, as a step is: what it completes (the copy to threads, for a store that counts more steps than there are) is whole or not there.
         store.transaction(() => completeFolded(store));
+        unbotPlaced(store);
       } catch (error) {
         // A step that throws is rolled back, and the steps before it stay. The store is kept only once it is whole, so
         // every call fails with the step's own error until a build that can migrate it, and none runs on a store half migrated.
