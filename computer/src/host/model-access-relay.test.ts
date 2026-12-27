@@ -23,8 +23,8 @@ describe('proxyEventFields', () => {
   });
 
   it("a session's binding keeps its key and says nothing of spares", async () => {
-    const { events } = await emitted({ name: 'model.binding', at: 1_800_000_000_000, session_key: 'cs_4k7m2p9q3r8s5t6v', data: { action: 'release', caller: 'c1' } });
-    expect(events[0].session_key).toBe('cs_4k7m2p9q3r8s5t6v');
+    const { events } = await emitted({ name: 'model.binding', at: 1_800_000_000_000, session_key: 'cs_abc', data: { action: 'release', caller: 'c1' } });
+    expect(events[0].session_key).toBe('cs_abc');
     expect(events[0].data).toEqual({ action: 'release', caller: 'c1' });
   });
 
