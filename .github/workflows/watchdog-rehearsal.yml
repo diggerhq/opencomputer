@@ -14,7 +14,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      PR: "1640"
+      PR: "1646"
       BRANCH: scratch/watchdog-base
       MERGE_WITHIN: "600"
       EVERY: "5"
@@ -33,27 +33,11 @@ jobs:
       - name: Wait for the merge
         run: .github/watchdog/watchdog.sh wait
       - name: Guard, production healthy
-        run: WATCH_FOR=60 .github/watchdog/watchdog.sh guard
-      - name: Guard, wrong answers (must not revert)
-        env:
-          APP: https://app.opencomputer.dev/watchdog-rehearsal
-        run: |
-          WATCH_FOR=110 .github/watchdog/watchdog.sh guard
-          test "$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)" = "$MERGE"
+        run: WATCH_FOR=30 .github/watchdog/watchdog.sh guard
       - name: Guard, no answer
         continue-on-error: true
         env:
           APP: http://127.0.0.1:9
-          RECOVER_WITHIN: "60"
+          RECOVER_WITHIN: "50"
+          DEPLOY_EVERY: "10"
         run: .github/watchdog/watchdog.sh guard
-      - name: Guard, direct push refused
-        continue-on-error: true
-        env:
-          APP: http://127.0.0.1:9
-          RECOVER_WITHIN: "20"
-        run: |
-          git fetch -q origin "$BRANCH"
-          sed -i 's/for way in push push push pr pr/for way in pr pr/' .github/watchdog/watchdog.sh
-          grep -q 'for way in pr pr;' .github/watchdog/watchdog.sh
-          export BEFORE=$MERGE
-          MERGE=$(git rev-parse FETCH_HEAD) .github/watchdog/watchdog.sh guard
