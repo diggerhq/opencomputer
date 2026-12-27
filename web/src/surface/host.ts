@@ -1,4 +1,8 @@
-import type { Channel, Principal, UploadRequest } from '@opencomputer/sdk/computer'
+import type {
+  Channel,
+  Principal,
+  UploadRequest,
+} from '@opencomputer/sdk/computer'
 
 // What the surface is given by whatever it runs in (spec section 25). The web
 // tab, the Mac app and the phone app (work 195) differ only behind this.
@@ -31,6 +35,14 @@ export type AppUpdate = {
   version: string
   by: 'restart' | 'download'
   behind: number | null
+}
+
+// One of the member's orgs; `current` is the one the surface is in.
+export type OrgChoice = {
+  id: string
+  name: string
+  personal: boolean
+  current: boolean
 }
 
 export interface Host {
@@ -77,6 +89,16 @@ export interface Host {
     on(cb: (u: AppUpdate | null) => void): () => void
     install(): void
   }
+  // The member's orgs, moving to another, and the web app's pages, where the
+  // host owns the session and the dashboard is elsewhere (desktop, shell API 3).
+  account?: {
+    // Null when they could not be read.
+    orgs(): Promise<OrgChoice[] | null>
+    // The host reloads the surface as the new principal; rejects with why it did not.
+    switchOrg(org: string): Promise<void>
+    // A page of the web app (`/settings`), opened on the org the app is in.
+    web(path: string): string
+  }
   // Where the person adds credits, where the host has such a page.
   billing?: string
   // Where the organization connects its own model keys and subscriptions (its
@@ -109,7 +131,10 @@ export interface Host {
   link?(loc: Location): string
   // Opens Inspect (work 026, 4.4), on a thread when one is given, at the call
   // or the event named: the web tab's own page. None in the Mac app.
-  inspect?(threadId: string | null, at?: { seq?: number | null; call?: string | null }): void
+  inspect?(
+    threadId: string | null,
+    at?: { seq?: number | null; call?: string | null },
+  ): void
   // The shell's own build (web only): whether the server now serves a newer one, and loading it.
   build?: {
     newer(): Promise<boolean>
