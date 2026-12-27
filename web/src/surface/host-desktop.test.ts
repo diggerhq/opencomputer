@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { desktopHost, type Bridge } from './host-desktop'
+import { NOWHERE } from './host'
 
 function bridge(api: number) {
   const sent: Record<string, unknown>[] = []
@@ -41,5 +42,17 @@ describe('the desktop host: orgs and settings (shell API 3)', () => {
     await expect(switched).rejects.toThrow('not a member')
 
     expect(account.web('/settings')).toBe('https://app.test/settings?org=org_a')
+  })
+})
+
+describe('the desktop host: links', () => {
+  it("gives a thread's web address, which opens outside the app", () => {
+    const host = desktopHost(bridge(3).oc)
+    expect(host.link?.({ ...NOWHERE, thread: 'cs_1', at: 7 })).toBe('https://app.test/computer/work/t/cs_1?at=7')
+  })
+
+  it('gives none when the shell does not say where the web app is', () => {
+    const { oc } = bridge(3)
+    expect(desktopHost({ ...oc, host: { ...oc.host, web: undefined } }).link?.(NOWHERE)).toBeUndefined()
   })
 })
