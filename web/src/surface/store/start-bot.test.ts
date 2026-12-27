@@ -29,10 +29,14 @@ vi.mock('@opencomputer/sdk/computer', async (actual) => ({
 }))
 
 const { createSurface } = await import('./surface-store')
+const { startWith } = await import('../ui/start-thread')
 const { memoryStorage } = await import('@opencomputer/sdk/computer')
 
 let close = () => {}
-afterEach(() => close())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  close()
+})
 
 function open() {
   let moved: (loc: Location) => void = () => {}
@@ -82,6 +86,22 @@ describe('what home starts', () => {
       way(o)
       expect(o.s.get().startBot).toBe(false)
     })
+
+  it('is a thread once an example takes the place of the text, and stays a bot when it is added to what the person wrote', () => {
+    const { s } = open()
+    vi.stubGlobal('document', { querySelector: () => null }) // no box is drawn here to focus
+    const ours = ['Every morning: ', 'Every Monday: ']
+    s.openStart(true)
+    startWith(s, ours[0], ours, (change) => change())
+    expect(s.get().startBot).toBe(false)
+    s.setScope(null, true)
+    startWith(s, ours[1], ours, (change) => change())
+    expect(s.get()).toMatchObject({ startBot: false, drafts: { new: ours[1] } })
+    s.setScope(null, true)
+    s.setDraft('new', 'Look after our releases')
+    startWith(s, ours[0], ours, (change) => change())
+    expect(s.get().startBot).toBe(true)
+  })
 
   it('is a thread again after a bot was started', () => {
     const { s } = open()

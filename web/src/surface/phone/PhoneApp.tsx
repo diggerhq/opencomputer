@@ -105,7 +105,7 @@ function NewBox({ focus }: { focus: boolean }) {
       // Started from New, the thread takes its place: back is where the person was before.
       onSend={(text) => void surface.start(text, { open: true, draftKey: 'new', bot, settings, replace: focus })}
       tools={
-        <div className="flex min-w-0 items-center gap-1">
+        <div data-start-as className="flex min-w-0 items-center gap-1">
           <StartAs />
           <SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />
         </div>
