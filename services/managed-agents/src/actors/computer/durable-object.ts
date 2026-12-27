@@ -1808,10 +1808,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       ? [...this.ctx.storage.sql.exec<{ key: string }>("SELECT runner_key AS key FROM sessions WHERE session_id = ?", sessionKey)][0]?.key
       : sessionKey;
     const key = this.liveSessionKey(runner);
-    const schedule = runner ? this.scheduleOf(runner) : undefined;
-    // Each thread by both its names: a grant may be stored under either (design 029 4.2).
-    const sessionId = runner && this.sessionIdOf(runner);
-    const names = { ...(sessionId ? { sessionId } : {}), ...(schedule ? { scheduleKey: schedule.key, scheduleId: schedule.id } : {}) };
+    const names = runner ? this.grantNames(runner) : {};
     if (key) {
       const ownerId = this.runnerSession(key)!.ownerId;
       const member = this.access.agents.linkOfSlack(ownerId);
@@ -3561,17 +3558,31 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return row.ownerId ?? linkedSlackUser(this.access, row.ownerUserId ?? undefined, this.userOf);
   }
 
-  /** The runner key of `scheduleOf`. */
+  /** For a scheduled run's thread: the runner key of the thread its schedule is on, whether or not that one is live. */
   private scheduleKey(key: string): string | undefined {
-    return this.scheduleOf(key)?.key;
+    return [...this.ctx.storage.sql.exec<{ key: string }>(
+      "SELECT t.runner_key AS key FROM sessions r JOIN sessions t ON t.session_id = r.scheduled_by WHERE r.runner_key = ?",
+      key,
+    )][0]?.key;
   }
 
-  /** For a scheduled run's thread: the runner key and id of the thread its schedule is on, whether or not that one is live. */
-  private scheduleOf(key: string): { key: string; id: string } | undefined {
-    return [...this.ctx.storage.sql.exec<{ key: string; id: string }>(
-      "SELECT t.runner_key AS key, t.session_id AS id FROM sessions r JOIN sessions t ON t.session_id = r.scheduled_by WHERE r.runner_key = ?",
+  /**
+   * The other names a thread's grants may be stored under (design 029 4.2), in the one read that found its schedule's
+   * thread before: its own `cs_` id, and that thread's runner key and id. An id that is also another row's runner key
+   * is left out: a grant stored under it is that row's, and grants are still written by key.
+   */
+  private grantNames(key: string): Pick<ComputerGrantAudience, "sessionId" | "scheduleKey" | "scheduleId"> {
+    const own = (row: string) => `CASE WHEN EXISTS (SELECT 1 FROM sessions k WHERE k.runner_key = ${row}.session_id AND k.runner_key <> ${row}.runner_key) THEN NULL ELSE ${row}.session_id END`;
+    const row = [...this.ctx.storage.sql.exec<{ sessionId: string | null; scheduleKey: string | null; scheduleId: string | null }>(
+      `SELECT ${own("r")} AS sessionId, t.runner_key AS scheduleKey, ${own("t")} AS scheduleId
+         FROM sessions r LEFT JOIN sessions t ON t.session_id = r.scheduled_by WHERE r.runner_key = ?`,
       key,
     )][0];
+    return {
+      ...(row?.sessionId ? { sessionId: row.sessionId } : {}),
+      ...(row?.scheduleKey ? { scheduleKey: row.scheduleKey } : {}),
+      ...(row?.scheduleId ? { scheduleId: row.scheduleId } : {}),
+    };
   }
 
   /** Secrets changed: send each affected running session its new set. */

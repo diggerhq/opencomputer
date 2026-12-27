@@ -43,7 +43,7 @@ interface Env {
  * when they name different connections neither is used, and no wider grant takes its place: which one the person
  * meant is not known.
  */
-function agreed(grants: ComputerServiceAttachment[]): ComputerServiceAttachment[] {
+function agreed(grants: ComputerServiceAttachment[], sessionId?: string): ComputerServiceAttachment[] {
   const byLabel = new Map<string, ComputerServiceAttachment | null>();
   for (const grant of grants) {
     const label = `${grant.service}\n${grant.label}`;
@@ -51,7 +51,7 @@ function agreed(grants: ComputerServiceAttachment[]): ComputerServiceAttachment[
     if (have === undefined) byLabel.set(label, grant);
     else if (have && have.connectionId !== grant.connectionId) {
       byLabel.set(label, null);
-      console.warn(JSON.stringify({ level: "warn", event: "computer.grant_conflict", service: grant.service }));
+      console.warn(JSON.stringify({ level: "warn", event: "computer.grant_conflict", service: grant.service, sessionId }));
     }
   }
   return [...byLabel.values()].filter((grant): grant is ComputerServiceAttachment => grant !== null);
@@ -74,7 +74,7 @@ export function narrowestGrantedConnections(
   const candidates = label ? attachments.filter((a) => a.label === label) : attachments;
   for (const inTier of tiers) {
     const matched = candidates.filter(inTier);
-    if (matched.length > 0) return (matched[0]!.scope === "session" ? agreed(matched) : matched).map((a) => a.connection);
+    if (matched.length > 0) return (matched[0]!.scope === "session" ? agreed(matched, audience?.sessionId) : matched).map((a) => a.connection);
   }
   return [];
 }
