@@ -1266,6 +1266,17 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (this.api.owes()) await this.api.wakeFailed();
   }
 
+  /**
+   * A ready machine's host left: the bound on its return runs from now. Left to the next alarm it began up
+   * to 15 minutes late, or from an earlier absence's time, and a turn on a dead machine stays open for as long.
+   */
+  private async hostLeft(): Promise<void> {
+    const row = this.lifecycle.row();
+    if (row?.state !== "ready" || isPoolId(row.organizationId) || selfManagedVms(this.env)) return;
+    this.put("hostAwaitedAt", String(Date.now()));
+    await this.schedule("dial", Date.now() + HOST_DIAL_MS);
+  }
+
   /** The wait for the host is over: it dialed (`met`: the rebuilds in a row start again), or the machine is not ready any more. */
   private hostDialed(met = false): void {
     this.ctx.storage.sql.exec("DELETE FROM alarms WHERE purpose = 'dial'");
@@ -2849,6 +2860,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (this.ctx.getWebSockets().some((socket) => socket !== ws && socket.readyState === WebSocket.OPEN)) return;
     // Work 084: API calls waiting on the host fail now; a turn is lost only with its machine, or when the next hello lacks it.
     this.api.onHostClosed();
+    await this.hostLeft();
     this.ci.closed();
     // No host, no working session: stop billing now.
     this.billing.closeAll("host_disconnected", Date.now());

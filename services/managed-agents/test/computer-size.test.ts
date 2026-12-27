@@ -155,6 +155,9 @@ describe("an open turn while the host is away", () => {
     await vi.waitFor(async () => expect(await inside(stub, (instance) => instance.socket() === undefined)).toBe(true));
     await inside(stub, (instance) => instance.webSocketClose(undefined, 1006));
     expect(await alarms(stub)).not.toContain("recover");
+    // The bound on its return runs from the close, whatever an earlier absence left behind.
+    expect(await alarms(stub)).toContain("dial");
+    expect(Number(await inside(stub, (instance) => instance.setting("hostAwaitedAt")))).toBeGreaterThan(Date.now() - 60_000);
     await runAlarms(stub, 2);
     expect(await inside(stub, (instance) => instance.lost)).toEqual([]);
     // It never comes back: the bound on a missing host parks the machine, and the turn goes with it.
