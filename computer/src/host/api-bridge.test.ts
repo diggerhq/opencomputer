@@ -115,7 +115,8 @@ describe('apiBridge', () => {
       ...w.port,
       async subscribe(so) {
         const r = await w.port.subscribe(so);
-        so.onDelta?.({ type: 'message.delta', turnId: 'tn_1', data: { blockId: 'b1', text: 'so far' } });
+        if ('error' in r) return r;
+        so.onDelta?.({ sessionId: S, type: 'message.delta', turnId: 'tn_1', data: { blockId: 'b1', text: 'so far' } });
         await tick(60); // longer than a merge
         return { ...r, attached: { ...r.attached, epoch: 2 } };
       },

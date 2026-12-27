@@ -4,8 +4,8 @@ import type { JournalDelta, JournalEvent } from '../protocol.js';
 import { type DeltaFrame, deltaLink, MERGE_MS } from './delta-link.js';
 
 const S = 'cs_0000000000000000';
-const text = (t: string, blockId = 'b1') => ({ type: 'message.delta', turnId: 'tn_1', data: { blockId, text: t } }) as JournalDelta;
-const tool = (t: string) => ({ type: 'tool.delta', turnId: 'tn_1', data: { callId: 't1', text: t } }) as JournalDelta;
+const text = (t: string, blockId = 'b1') => ({ sessionId: S, type: 'message.delta', turnId: 'tn_1', data: { blockId, text: t } }) satisfies JournalDelta;
+const tool = (t: string) => ({ sessionId: S, type: 'tool.delta', turnId: 'tn_1', data: { callId: 't1', text: t } }) satisfies JournalDelta;
 const event = (type: string, data: unknown) => ({ id: 'ev', seq: 1, createdAt: '', sessionId: S, turnId: 'tn_1', type, actor: null, data }) as JournalEvent;
 
 describe('deltaLink', () => {
