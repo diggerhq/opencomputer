@@ -66,6 +66,26 @@ describe("accept", () => {
     expect(await log.stub.accept(platform, { id: "p_set", kind: "settings", body: { model: "x" } })).toEqual({ ok: false, code: "forbidden" });
   });
 
+  it("takes the turn a thread was started with from an agent that may not write to it, and nothing else", async () => {
+    const access = accessOf({ writers: [`user:${MATE_ID}`] });
+    const starter = agent("cs_stranger");
+    const forbidden = { ok: false, code: "forbidden" };
+    const log = await openLog({ access });
+    for (const kind of ["answer", "dismiss", "interrupt", "settings"] as const) {
+      expect(await log.stub.accept(starter, { id: `s_${kind}`, kind, body: {} }, { starts: true })).toEqual(forbidden);
+    }
+    expect(await log.stub.accept(starter, turn("tn_first"), { starts: true })).toMatchObject({ ok: true, duplicate: false });
+    // Org sends it again when it did not hear the answer.
+    expect(await log.stub.accept(starter, turn("tn_first"), { starts: true })).toMatchObject({ ok: true, duplicate: true });
+    expect(await log.stub.accept(starter, turn("tn_second"))).toEqual(forbidden);
+    expect(await log.stub.accept(starter, turn("tn_second"), { starts: true })).toEqual(forbidden);
+
+    // Events and no entry: a log that was used, whose entries are swept.
+    const used = await openLog({ access });
+    await used.stub.append(used.identity, 1, [used.ev(1, "x.y", null, {})]);
+    expect(await used.stub.accept(starter, turn("tn_first"), { starts: true })).toEqual(forbidden);
+  });
+
   it("answers not_found to a person who may neither read nor write it, as the session API does", async () => {
     // Owner only (`owner` access): the owner's audience, written by the owner.
     const log = await openLog({ access: accessOf({ audience: `member:${OWNER_ID}`, writers: [`user:${OWNER_ID}`] }) });

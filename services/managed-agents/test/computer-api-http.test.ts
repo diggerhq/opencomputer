@@ -255,6 +255,9 @@ describe("the session directory through Org", () => {
     expect(org.createSession).toHaveBeenCalledWith(expect.objectContaining({ kind: "agent" }), { title: "child" });
     await call("POST", "/sessions", { body: { title: "child", parent: null }, identity: agent });
     expect(org.createSession).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "agent" }), { title: "child", parent: null });
+    // Started where the agent may not act: Org sends the first turn, and the start is not answered as "no such session".
+    org.createSession.mockResolvedValueOnce({ ok: true, session: row(), place: null, duplicate: false, acts: false } as never);
+    expect(await call("POST", "/sessions", { body: { input: "go", parent: null }, identity: agent })).toMatchObject({ status: 202, body: { accepted: true, session: { id: SID } } });
     const role = await call("POST", "/sessions", { body: { role: "start" }, identity: agent });
     expect(role.status).toBe(403);
     await call("POST", "/sessions", { body: { role: "start" } });

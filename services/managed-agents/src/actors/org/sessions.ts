@@ -184,7 +184,7 @@ export function createSession(
   hash: string,
   machine: string,
   surfaces: SurfaceSpec[],
-): Reply<{ session: SessionRow; place: null; duplicate: boolean }> {
+): Reply<{ session: SessionRow; place: null; duplicate: boolean; acts: boolean }> {
   if (body.id !== undefined && !isSessionId(body.id)) return refusal("invalid_request", 400, "id must be cs_ and 16 lowercase Crockford base32 characters.", { field: "id" });
   if (body.turnId !== undefined && !(isId("tn", body.turnId) && body.input !== undefined)) return refusal("invalid_request", 400, "turnId is tn_ and 12 lowercase Crockford base32 characters, sent only with input.", { field: "turnId" });
   if (body.parent !== undefined && body.parent !== null && !isSessionId(body.parent)) return refusal("invalid_request", 400, "parent is a session id, or null for the top level.", { field: "parent" });
@@ -224,10 +224,11 @@ export function createSession(
       parent = t;
     }
 
+    const acts = (s: SessionRec) => p.kind !== "agent" || reach(sql, p, s) === "act";
     const existing = readSession(sql, id);
     if (existing) {
       // The same owner and body: the first call's answer. Anything else: taken, seen or not (spec 19.2).
-      if (existing.owner === owner && existing.create_hash === hash) return { ok: true, session: apiSession(sql, existing, p), place: null, duplicate: true };
+      if (existing.owner === owner && existing.create_hash === hash) return { ok: true, session: apiSession(sql, existing, p), place: null, duplicate: true, acts: acts(existing) };
       return refusal("taken", 409, "A session with this id exists.");
     }
 
@@ -280,7 +281,8 @@ export function createSession(
     };
     startThread(tx, made, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments }, surfaces);
     if (starter?.slack_thread_key) tx.owe({ group: id, call: "Slack.announce", body: { sessionId: id, parent: starter.id, brief: (body.input ?? "").slice(0, 280) } });
-    return { ok: true, session: apiSession(sql, readSession(sql, id)!, p), place: null, duplicate: false };
+    const s = readSession(sql, id)!;
+    return { ok: true, session: apiSession(sql, s, p), place: null, duplicate: false, acts: acts(s) };
   });
 }
 
