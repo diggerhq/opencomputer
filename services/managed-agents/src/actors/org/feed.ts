@@ -2,7 +2,7 @@
 // Pure functions over `Sql`.
 
 import { feedFor, occurred, refused } from "./bot-feed.js";
-import { oweHandUp } from "./hand-up.js";
+import { oweHandUp, selfHeard } from "./hand-up.js";
 import { answersOne, type FeedFrame, type FeedPush, type MutateReply, type MutateRequest, type Occurrence, type Row, type SummaryPub } from "./contract.js";
 import type { Summary } from "../session-log/contract.js";
 import { cursor } from "../../durable/cursor.js";
@@ -320,6 +320,8 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
       if (tx.occur({ key: `${s.id}:inbox:${entry.id}`, kind: "turn.refused", sessionId: s.id, by: "platform", audience: s.audience })) ended.push({ kind: "turn.refused", turnId: entry.id });
       if (feed) refused(tx, feed, s, entry);
     }
+    // A bot's own thread with a hand-up outstanding (design 028 4.2 step 3): its inbox says whether the entry still waits.
+    selfHeard(tx, s, next.inbox ?? []);
     // Design 028 4.2 step 1: what a person said, or was told, in a conversation is owed to the bot's own thread.
     if (feed && handUp !== null) oweHandUp(tx, feed.bot.id, handUp === "now");
     if (reply) {

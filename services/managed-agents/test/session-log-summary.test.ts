@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Actor } from "../src/api-objects/objects.js";
-import { SLOT_REFRESH_MS, SUMMARY_WORDS_CHARS } from "../src/actors/session-log/durable-object.js";
+import { SLOT_REFRESH_MS, SUMMARY_OCCURRENCES, SUMMARY_WORDS_CHARS } from "../src/actors/session-log/durable-object.js";
 import { FEED_TEXT_CHARS } from "../src/actors/org/contract.js";
 import { member, openLog, OWNER_ID, platform } from "./session-log-kit.js";
 
@@ -271,6 +271,36 @@ describe("the summary slot", () => {
       await log.stub.append(log.identity, 1, [...running(log), log.ev(5, "turn.completed", T1, { text: "x".repeat(FEED_TEXT_CHARS + 1) })]);
       const o = (await sent(log)).at(-1)!;
       expect(o.text).toHaveLength(FEED_TEXT_CHARS);
+      expect(o.truncated).toBe(1);
+    });
+
+    it("sends more occurrences than one summary carries in several, however short their words", async () => {
+      const log = await openLog();
+      const turns = SUMMARY_OCCURRENCES + 20;
+      const events = running(log);
+      let seq = 4;
+      events.push(log.ev(++seq, "turn.completed", T1, { text: "ok" }));
+      for (let i = 1; i < turns; i++) {
+        const id = `tn_rows${String(i).padStart(6, "0")}`;
+        events.push(log.ev(++seq, "message.received", id, received("next"), OWNER), log.ev(++seq, "turn.started", id, started), log.ev(++seq, "turn.completed", id, { text: "ok" }));
+      }
+      for (let i = 0; i < events.length; i += 400) await log.stub.append(log.identity, 1, events.slice(i, i + 400));
+      await log.flush();
+      for (const s of log.fakes.summaries) expect(s.occurrences.length).toBeLessThanOrEqual(SUMMARY_OCCURRENCES);
+      const seqs = log.fakes.summaries.flatMap((s) => s.occurrences.map((o) => o.seq));
+      expect(seqs).toEqual([...new Set(seqs)].sort((a, b) => a - b));
+      expect(seqs).toHaveLength(turns * 2);
+      expect(await pending(log)).toEqual([]);
+      expect(await owes(log)).toBe(0);
+    });
+
+    it("cuts a message's text between characters, never inside one", async () => {
+      const log = await openLog();
+      // The cut falls inside a surrogate pair.
+      const text = "x".repeat(FEED_TEXT_CHARS - 1) + "😀 and more";
+      await log.stub.append(log.identity, 1, [...running(log), log.ev(5, "turn.completed", T1, { text })]);
+      const o = (await sent(log)).at(-1)!;
+      expect(o.text).toBe("x".repeat(FEED_TEXT_CHARS - 1));
       expect(o.truncated).toBe(1);
     });
 

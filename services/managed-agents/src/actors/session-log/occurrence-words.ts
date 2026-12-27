@@ -2,6 +2,7 @@
 // occurrence until Org holds them, so the feed never reads a journal that may have spilled to R2 or moved on.
 
 import type { ApiEvent } from "../../api-objects/objects.js";
+import { cutText } from "../../encoding/cut-text.js";
 import { FEED_TEXT_CHARS, type SummaryOccurrence } from "../org/contract.js";
 import { obj, str } from "./event-data.js";
 import type { FoldState, FoldStore } from "./fold-state.js";
@@ -17,7 +18,7 @@ const ERROR_CHARS = 2_000;
 
 function cut(text: string | null): Pick<OccurrenceWords, "text" | "truncated"> {
   if (text === null) return { text: null, truncated: null };
-  return text.length > FEED_TEXT_CHARS ? { text: text.slice(0, FEED_TEXT_CHARS), truncated: 1 } : { text, truncated: 0 };
+  return text.length > FEED_TEXT_CHARS ? { text: cutText(text, FEED_TEXT_CHARS), truncated: 1 } : { text, truncated: 0 };
 }
 
 /**
@@ -38,7 +39,7 @@ export function occurrenceWords(state: FoldState, store: FoldStore, event: ApiEv
     // A turn the log holds no record of has nobody known to be in it.
     const failed = event.type === "turn.failed" ? obj(data.error) : null;
     // A failure's code and message, which a turn's record keeps in two places and the feed states as one.
-    const error = failed ? JSON.stringify({ code: str(failed.code) ?? "agent_failed", message: (str(failed.message) ?? "").slice(0, ERROR_CHARS) }) : null;
+    const error = failed ? JSON.stringify({ code: str(failed.code) ?? "agent_failed", message: cutText(str(failed.message) ?? "", ERROR_CHARS) }) : null;
     return { ...NONE, ...cut(str(data.text)), personIn: Number(turn !== undefined && personIn(state, turn)), error };
   }
   if (event.type === "ask.opened" || event.type === "ask.closed") {
@@ -56,11 +57,11 @@ export function occurrenceWords(state: FoldState, store: FoldStore, event: ApiEv
 /** The columns of `occ_pending` after `said`, in order. */
 export const wordsRow = (w: OccurrenceWords): [string | null, number | null, string | null, number | null, string | null, string | null] => [w.text, w.truncated, w.messageId, w.personIn, w.ask, w.error];
 
-/** The first occurrences whose words together are within `chars`: one at least, so a long one still goes. */
-export function withinWords<T extends Pick<SummaryOccurrence, "text" | "ask">>(waiting: T[], chars: number): T[] {
+/** The first of what waits whose words together are within `chars`: one at least, so a long one still goes. */
+export function withinWords<T extends { chars: number }>(waiting: T[], chars: number): T[] {
   let total = 0;
   for (let i = 0; i < waiting.length; i++) {
-    total += (waiting[i]!.text?.length ?? 0) + (waiting[i]!.ask?.length ?? 0);
+    total += waiting[i]!.chars;
     if (total > chars && i > 0) return waiting.slice(0, i);
   }
   return waiting;

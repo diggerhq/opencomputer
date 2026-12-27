@@ -15,7 +15,7 @@ import { cursor } from "../../durable/cursor.js";
 import type { Sql } from "../../durable/sql.js";
 import { crockfordId } from "../../ids/crockford.js";
 import { isPerson } from "./audience.js";
-import { FEED_TEXT_CHARS, type SummaryOccurrence } from "./contract.js";
+import type { SummaryOccurrence } from "./contract.js";
 import { iso } from "./iso.js";
 import type { NeedRec } from "./needs.js";
 import { parse } from "./parse-json.js";
@@ -80,9 +80,17 @@ export function feedFor(sql: Sql, s: SessionRec): Feed | null {
   return bot ? { bot, conversation: isConversation(sql, s) } : null;
 }
 
-/** The key of the conversation a thread is, or that started the work it is; else null. */
+/**
+ * The key of the conversation a thread is, or that started the work it is; else null. Work a conversation starts is
+ * placed beside it, beneath the bot (3.1), so who started a thread says it, not only what the thread is under: for
+ * each thread from `s` up, itself when a conversation, else the conversation that created it.
+ */
 export function conversationKeyOf(sql: Sql, s: SessionRec): string | null {
-  for (const t of chainOf(sql, s)) if (isConversation(sql, t)) return t.conversation_key;
+  for (const t of chainOf(sql, s)) {
+    if (isConversation(sql, t)) return t.conversation_key;
+    const by = t.created_by.startsWith("agent:") ? readSession(sql, t.created_by.slice("agent:".length)) : null;
+    if (by && isConversation(sql, by)) return by.conversation_key;
+  }
   return null;
 }
 
@@ -150,9 +158,15 @@ export function occurred(tx: Tx, feed: Feed, s: SessionRec, o: SummaryOccurrence
     n = write(tx, feed.bot.id, { ...base, type: "message.received", messageId, by: o.by, data: { messageId, text: o.text ?? "", truncated: o.truncated === 1 } });
     handUp = true;
   } else if (o.kind === "message.withdrawn") {
-    // Only of a message the feed said was received.
-    if (!o.messageId || tx.sql.exec("SELECT 1 FROM bot_event WHERE session_id = ? AND message_id = ? AND type = 'message.received'", s.id, o.messageId).length === 0) return null;
-    n = write(tx, feed.bot.id, { ...base, type: "message.withdrawn", messageId: o.messageId, by: o.by, data: { messageId: o.messageId } });
+    // Only of a message the feed said was received: this thread's, since a message steered into another carries its id there too.
+    const received = o.messageId ? tx.sql.exec<{ n: number }>("SELECT n FROM bot_event WHERE session_id = ? AND message_id = ? AND type = 'message.received'", s.id, o.messageId)[0] : undefined;
+    if (!o.messageId || !received) return null;
+    // `untold`: its message is in no range fixed so far, so the self is never told of either (hand-up.ts). Decided
+    // here, once, from the two cursors; a row never changes, so every later read of the pair agrees.
+    const untold = received.n > (feed.bot.telling ?? feed.bot.told ?? 0);
+    n = write(tx, feed.bot.id, { ...base, type: "message.withdrawn", messageId: o.messageId, by: o.by, data: { messageId: o.messageId, ...(untold ? { untold: true } : {}) } });
+    // Taken back after the self was told of it: the self is told that too.
+    handUp = !untold;
   } else if (o.kind === "turn.completed" || o.kind === "turn.failed" || o.kind === "turn.cancelled") {
     const e = turnEnd(feed, o);
     if (!e) return null;
@@ -241,6 +255,17 @@ function placeOf(sql: Sql, bot: string, text: string): number | null {
 
 const TYPE = /^[a-z]+(\.[a-z]+)*$/;
 const TYPE_PREFIX = /^([a-z]+\.)*\*$/;
+/** The types one read may name: each is a condition in the one statement. */
+export const FEED_TYPES_MAX = 20;
+
+/**
+ * Which source sessions a reader may see: a condition over the table `session`, naming its columns as
+ * `session.<column>` (who-may.ts builds it from the caller). A bot one may read can hold work one may not (7.2).
+ */
+export interface Sees {
+  sql: string;
+  args: (string | number)[];
+}
 
 export interface FeedRange {
   /** Rows with `n` greater than this, oldest first. */
@@ -252,20 +277,28 @@ export interface FeedRange {
   conversation?: string;
   /** Types, each exact or a prefix ending in `*`. */
   types?: readonly string[];
+  /** Only rows of sessions this holds for; absent, every row (the hand-up's read: the platform's). */
+  sees?: Sees;
 }
 
-/** The rows of a bot's feed in a range, and whether more lie beyond `limit`. The one SELECT over `bot_event`'s rows. */
+/**
+ * The rows of a bot's feed in a range, and whether more lie beyond `limit`. The one SELECT over `bot_event`'s rows.
+ * Every filter is in the statement, so a page is cut, and `more` said, of the rows the reader may have.
+ */
 export function feedRows(sql: Sql, bot: string, q: FeedRange): { rows: BotEventRec[]; more: boolean } {
   const where = ["bot = ?"];
   const args: (string | number)[] = [bot];
   if (q.before !== undefined) (where.push("n <= ?"), args.push(q.before));
   else (where.push("n > ?"), args.push(q.after ?? 0));
-  if (q.conversation !== undefined) (where.push("session_id IN (SELECT id FROM session WHERE parent_session = ? AND conversation_key = ?)"), args.push(bot, q.conversation));
+  // A conversation's rows, and the needs of work it started, which say whose they are in what they kept (`needOf`).
+  if (q.conversation !== undefined)
+    (where.push("(session_id IN (SELECT id FROM session WHERE parent_session = ? AND conversation_key = ?) OR (need_id IS NOT NULL AND json_extract(data, '$.need.conversation') = ?))"), args.push(bot, q.conversation, q.conversation));
   if (q.types !== undefined) {
     const any = q.types.map((t) => (t.endsWith("*") ? "substr(type, 1, ?) = ?" : "type = ?"));
     where.push(any.length === 0 ? "0" : `(${any.join(" OR ")})`);
     for (const t of q.types) t.endsWith("*") ? args.push(t.length - 1, t.slice(0, -1)) : args.push(t);
   }
+  if (q.sees !== undefined) (where.push(`EXISTS (SELECT 1 FROM session WHERE session.id = bot_event.session_id AND (${q.sees.sql}))`), args.push(...q.sees.args));
   const rows = sql.exec<BotEventRec>(`SELECT * FROM bot_event WHERE ${where.join(" AND ")} ORDER BY n ${q.before !== undefined ? "DESC" : "ASC"} LIMIT ?`, ...args, q.limit + 1);
   return { rows: rows.slice(0, q.limit), more: rows.length > q.limit };
 }
@@ -291,6 +324,7 @@ export function eventOf(sql: Sql, row: BotEventRec, keys: Map<string, string | n
 
 export interface FeedQuery {
   after?: string;
+  /** A cursor, or `latest`: back from the feed's end as it is now. */
   before?: string;
   limit?: number;
   conversation?: string;
@@ -305,29 +339,33 @@ export type FeedPage =
 
 /**
  * A page of a bot's feed (7.2, 7.4). `after`: the events past that cursor, oldest first; omitted, from the start.
- * `before`: the events up to that cursor, newest first. The answer's `cursor` continues the way the read went, and
- * stands where the read did when it returned nothing. The caller has established that `bot` is a bot its caller reads.
+ * `before`: the events up to that cursor, newest first; `latest`, from the feed's end. The answer's `cursor` continues
+ * the way the read went: forward with no more to read it is the feed's end as of this read, so a reader of a sparse
+ * filter does not pass the same rows again. The caller has established that `bot` is a bot its caller reads; `sees`
+ * leaves out the rows of sessions that caller may not see.
  */
-export function feedOf(sql: Sql, bot: string, q: FeedQuery = {}): FeedPage {
+export function feedOf(sql: Sql, bot: string, q: FeedQuery = {}, sees?: Sees): FeedPage {
   if (q.after !== undefined && q.before !== undefined) return { ok: false, code: "invalid_request", field: "after" };
   const limit = q.limit ?? FEED_LIMIT_DEFAULT;
   if (!Number.isInteger(limit) || limit < 1 || limit > FEED_LIMIT_MAX) return { ok: false, code: "invalid_request", field: "limit" };
-  if (q.types !== undefined && !q.types.every((t) => t.length <= 64 && (TYPE.test(t) || TYPE_PREFIX.test(t)))) return { ok: false, code: "invalid_request", field: "types" };
-  const given = q.before ?? q.after;
-  const place = given === undefined ? 0 : placeOf(sql, bot, given);
+  if (q.types !== undefined && (q.types.length > FEED_TYPES_MAX || !q.types.every((t) => t.length <= 64 && (TYPE.test(t) || TYPE_PREFIX.test(t))))) return { ok: false, code: "invalid_request", field: "types" };
+  // Read once: the statement below sees no row past it that this count does not cover.
+  const end = given(sql);
+  const from = q.before ?? q.after;
+  const place = from === undefined ? 0 : from === "latest" && q.before !== undefined ? end : placeOf(sql, bot, from);
   if (place === null) return { ok: false, code: "reset", cursor: feedEnd(sql, bot) };
   const back = q.before !== undefined;
-  const { rows, more } = feedRows(sql, bot, { ...(back ? { before: place } : { after: place }), limit, ...(q.conversation !== undefined ? { conversation: q.conversation } : {}), ...(q.types !== undefined ? { types: q.types } : {}) });
+  const { rows, more } = feedRows(sql, bot, {
+    ...(back ? { before: place } : { after: place }),
+    limit,
+    ...(q.conversation !== undefined ? { conversation: q.conversation } : {}),
+    ...(q.types !== undefined ? { types: q.types } : {}),
+    ...(sees !== undefined ? { sees } : {}),
+  });
   const keys = new Map<string, string | null>();
   const last = rows.at(-1);
-  // Forward: after the last event read. Backward: before the oldest read, which is after the event preceding it.
-  const next = last === undefined ? place : back ? last.n - 1 : last.n;
+  // Backward: before the oldest read, which is after the event preceding it. Forward: after the last event read, or,
+  // with no more, the end: nothing this read asks for lies between.
+  const next = back ? (last === undefined ? place : last.n - 1) : more ? last!.n : Math.max(end, place);
   return { ok: true, events: rows.map((row) => eventOf(sql, row, keys)), cursor: feedCursor(bot, next), hasMore: more };
-}
-
-/** What of an event counts toward a hand-up's budget: its words. */
-export function wordsOf(row: BotEventRec): number {
-  const data = parse<unknown>(row.data, null) as { text?: unknown; need?: { what?: unknown } } | null;
-  const text = typeof data?.text === "string" ? data.text.length : 0;
-  return Math.min(text + (typeof data?.need?.what === "string" ? data.need.what.length : 0), FEED_TEXT_CHARS);
 }

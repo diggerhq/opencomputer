@@ -354,7 +354,7 @@ export class Tx {
     const run = entry.runId === undefined ? null : `run:${entry.runId}`;
     const cause = run ?? entry.cause;
     // Another turn for a bot's own thread while its feed holds what it was not told (design 028 4.2): that goes first.
-    if (entry.kind === "turn" && entry.cause !== HANDUP_CAUSE && handUpAhead(this, sessionId)) this.owe({ group: run ?? sessionId, call: HANDUP_CALL, body: { sessionId } });
+    if (entry.kind === "turn" && entry.cause !== HANDUP_CAUSE && handUpAhead(this, sessionId)) this.owe({ group: run ?? sessionId, call: HANDUP_CALL, body: { sessionId, ahead: true } });
     this.owe({
       group: run ?? sessionId,
       ...(run === null ? {} : { key: run, schedule: NOTICE_RETRY_MS }),
