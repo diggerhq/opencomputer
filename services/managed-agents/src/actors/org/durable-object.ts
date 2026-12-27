@@ -15,13 +15,12 @@ import { platformPrincipal, type Access, type Principal } from "../../auth/princ
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
 import { type StartSpec } from "../computer/contract.js";
-import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgCiSettings, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
+import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgCiSettings, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type Quoted, type RepositoriesQuery, type Repository, type RepositoryChoice, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
 import { type Reply } from "../../durable/rpc-reply.js";
 import { memberId, mintId } from "../../ids/session-ids.js";
 import { begunOf, begunText, begunTold, begunTurn, ROUTE_DUE, routesDue } from "./actor.js";
 import { cursor } from "../../durable/cursor.js";
 import * as bots from "./bots.js";
-import { feedOf } from "./bot-feed.js";
 import * as feeds from "./feed.js";
 import * as repositories from "./repository.js";
 import { orgOut, type OrgOut } from "./out.js";
@@ -40,6 +39,10 @@ import { sessionCreatedFact, shareFact } from "./session-analytics.js";
 import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { checkIn } from "./check-in.js";
+import { convertBots } from "./conversations.js";
+import { runMutation } from "./mutations/run.js";
+import { crockfordId } from "../../ids/crockford.js";
+import { HANDUP_CALL, HANDUP_CAUSE, beginHandUp, handUpAhead, owedAgain, retryHandUp, settleHandUp } from "./hand-up.js";
 import { attachmentKey, attachmentPrefix, type AttachmentsEnv } from "../../attachments/store.js";
 import { readSession, type SessionRec } from "./records.js";
 import { HELD_DUE, releaseHeld } from "./unattended.js";
@@ -175,7 +178,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       case "SessionLog.destroy":
         return this.out.log(sessionId).destroy();
       case "Slack.announce": {
-        if (!readSession(sql, sessionId)) return;
+        // A bot is not a thread in Slack (design 028 4.5).
+        if (!sessions.announced(sql, sessionId)) return;
         const { threadKey } = await this.out.slack().announce({ sessionId, parent: body.parent as string, brief: body.brief as string });
         sessions.setSlackThread(sql, Date.now(), sessionId, threadKey, await slackSurface(sessionId, threadKey));
         this.flush();
@@ -190,8 +194,12 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const { text, from } = work.digest(sql, sessionId, ns);
         if (from.length === 0) return;
         const cause = from.length === 1 ? `report:${from[0]}` : "platform:report";
+        // To a bot's own thread: what it was not told of its conversations goes first (design 028 4.2).
+        if (transact(sql, Date.now(), (tx) => handUpAhead(tx, sessionId))) await this.handUpAhead(sessionId);
         return this.send("SessionLog.accept", { sessionId, id: body.id, kind: "turn", body: { input: text, ifBusy: "queue" }, cause, ns });
       }
+      case HANDUP_CALL:
+        return body.ahead === true ? this.handUpAhead(sessionId) : this.handUp(sessionId, body.now === true);
       case "Actor.began": {
         // Threads that began outside the app with no place: each one's first message, read from its log now (org/actor.ts).
         const { actor, rows } = begunOf(sql, body.owner as string);
@@ -231,6 +239,44 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       default:
         throw new Error(`Org owes an unknown call: ${call}`);
     }
+  }
+
+  /**
+   * One hand-up to a bot's own thread (design 028 4.2, hand-up.ts): the range fixed, its text sent under the id that
+   * follows from the range, and `told` moved once the runner has taken it as a turn. While the entry waits in the
+   * self's inbox the range stays outstanding, and the self's next summary owes this call again (`selfHeard`).
+   */
+  private async handUp(bot: string, now: boolean): Promise<void> {
+    const range = this.settle((tx) => beginHandUp(tx, bot, now));
+    if (!range) return;
+    if (range.text === null) return this.settle((tx) => settleHandUp(tx, bot, range));
+    const log = this.out.log(bot);
+    const platform = platformPrincipal(this.org);
+    const result = await log.accept(platform, { id: range.id, kind: "turn", body: { input: range.text, ifBusy: "queue" }, cause: HANDUP_CAUSE });
+    if (!result.ok) {
+      // The inbox is full: later, by the call's own retries.
+      if (result.code === "inbox_full") throw new Error(result.code);
+      // The log is not there or does not take it: nothing a retry changes, and nothing behind this call waits on
+      // it. The range stays as it is, for the hourly pass to ask again.
+      if (result.code !== "idempotency_conflict") return;
+      // The log holds an entry of this id with other text: this range's, from before a source of it was deleted or
+      // the text's wording changed (the id is 60 bits of the range's hash, so not another turn's). It was sent.
+      return this.settle((tx) => settleHandUp(tx, bot, range));
+    }
+    const outcome = result.outcome;
+    if (outcome.state === "waiting") return;
+    if (outcome.state === "refused" && outcome.error.code === "queue_full") {
+      // The runner's queue was full, which passes: the refused entry is put away, so the same id is taken anew.
+      await log.accept(platform, { id: crockfordId("ds", 12), kind: "dismiss", body: { entryId: range.id } });
+      return this.settle((tx) => retryHandUp(tx, bot));
+    }
+    // Delivered. Or refused for good: the self's thread shows that turn as not run, and the feed keeps the words.
+    this.settle((tx) => settleHandUp(tx, bot, range));
+  }
+
+  /** A hand-up tried ahead of another turn for the self: that turn is not held back by it, and its own call retries. */
+  private async handUpAhead(bot: string): Promise<void> {
+    await this.handUp(bot, false).catch(() => undefined);
   }
 
   /** Send what is owed. Awaited by tests; a method leaves it to `waitUntil`. */
@@ -305,6 +351,9 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         // One an Undo of its Done brought back as held is let go here.
         transact(sql, Date.now(), releaseHeld);
         transact(sql, Date.now(), checkIn);
+        // A bot from before it had conversations, or one `becomeBot` did not reach, is made whole here (design 028 4.5).
+        transact(sql, Date.now(), (tx) => convertBots(tx, (s) => void runMutation(tx, platformPrincipal(this.org), "thread.bot", { sid: s.id, bot: false })));
+        transact(sql, Date.now(), owedAgain);
         alarms.set(sql, "age", Date.now() + AGE_EVERY_MS);
         this.flush();
       },
@@ -505,7 +554,27 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   async start(p: Principal, sessionId: string): Promise<Start | null> {
     this.seen(p);
-    return work.start(this.sql, p, sessionId, Date.now());
+    const start = work.start(this.sql, p, sessionId, Date.now());
+    if (!start || start.bot || !("conversation" in start)) return start;
+    const from = work.earlierFrom(this.sql, sessionId);
+    if (!from) return start;
+    // Design 028 5.3: what the bot said and was told as a thread, before it was one. A read that fails leaves it out.
+    try {
+      const page = await this.out.log(from.bot).events({ before: from.seq + 1, types: ["message.received", "turn.completed"], limit: work.EARLIER_MESSAGES * 2 }, platformPrincipal(this.org));
+      if (!page.ok || !("events" in page)) return start;
+      const earlier: Quoted[] = [];
+      for (const e of page.events) {
+        const data = e.data && typeof e.data === "object" ? (e.data as Record<string, unknown>) : {};
+        const mine = e.type === "turn.completed";
+        const text = mine ? (data.silent === true ? null : data.text) : data.input;
+        if (typeof text !== "string" || !text.trim()) continue;
+        const actor = e.actor && typeof e.actor === "object" ? (e.actor as { name?: unknown }) : null;
+        earlier.push({ at: e.createdAt, who: mine ? null : typeof actor?.name === "string" ? actor.name : null, text });
+      }
+      return earlier.length ? { ...start, earlier: earlier.slice(-work.EARLIER_MESSAGES) } : start;
+    } catch {
+      return start;
+    }
   }
 
   async page(p: Principal, sessionId: string): Promise<Page | null> {
@@ -558,7 +627,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return reads.getRun(this.sql, p, sessionId, id, runId);
   }
 
-  async listBots(p: Principal, q: bots.PageQuery): ReturnType<OrgRpc["listBots"]> {
+  async listBots(p: Principal, q: bots.BotsQuery): ReturnType<OrgRpc["listBots"]> {
     this.seen(p);
     return bots.listBots(this.sql, p, q);
   }
@@ -580,8 +649,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   async botEvents(p: Principal, bot: string, q: BotEventsQuery): ReturnType<OrgRpc["botEvents"]> {
     this.seen(p);
-    const found = bots.feedBot(this.sql, p, bot);
-    return "ok" in found ? found : feedOf(this.sql, found, q);
+    return bots.readFeed(this.sql, p, bot, q);
   }
 
   async botNeeds(p: Principal, bot: string, conversation?: string): ReturnType<OrgRpc["botNeeds"]> {

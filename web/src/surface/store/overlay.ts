@@ -257,7 +257,7 @@ const newSession = (p: Extract<Pending, { kind: 'session' }>, me: string): Sessi
     machine: '',
     role: null,
     parentSession: p.body.parent ?? null,
-    bot: false,
+    bot: p.body.bot ?? false,
     position: p.at,
     placedBy: me,
     doneAt: null,

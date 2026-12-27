@@ -1,16 +1,14 @@
 // The Computer API's bots (design 028 7): what a request says is checked here, Org does it (actors/org/bots.ts), and a
-// message for a conversation there already was goes from here to its log, so a full inbox is heard.
+// message goes from here to its conversation's log before it is answered, so a refusal is heard.
 
 import { logOf, type ActorEnv } from "../../actors/addresses.js";
-import type { BotWrite, CreateSession, OrgRpc } from "../../actors/org/contract.js";
-import { isClientKey, personKey } from "../../actors/org/conversations.js";
-import { isMember } from "../../actors/org/who-may.js";
+import { isClientKey, isMember, personKey, type BotWrite, type CreateSession, type OrgRpc } from "../../actors/org/contract.js";
 import { checkSettings } from "../../api-objects/capabilities.js";
 import type { Principal } from "../../auth/principal.js";
-import { refusalOf, type Reply } from "./reply.js";
+import { hostErrorOf, refusalOf, type Reply } from "./reply.js";
 import { asObject, bodyOf, intParam, oneString } from "./request-body.js";
 import { PATH_ID, type Route } from "./route-table.js";
-import { createInput } from "./session-input.js";
+import { ARCHIVED, archivedOf, createInput } from "./session-input.js";
 import { validatePatch } from "./session-patch.js";
 
 type Invalid = { error: [status: number, code: string, message: string, extra: Record<string, unknown>] };
@@ -168,15 +166,16 @@ export async function botRoute(
       return out.send(r.made ? 201 : 200, r.conversation);
     case "message": {
       out.facts.sessionId = r.sessionId;
-      // Sent on a replay too: the log takes an id once, so one that never arrived does now.
-      if (!r.owed) {
-        const text = (asked as Extract<BotWrite, { op: "message" }>).text;
-        const accepted = await logOf(env, r.sessionId).accept(p, { id: r.messageId, kind: "turn", body: { input: text, ifBusy: "steer" }, ...(trace ? { trace } : {}) });
-        if (!accepted.ok) {
-          if (accepted.code === "not_found" || accepted.code === "forbidden") return out.error(404, "not_found", "No such bot.");
-          return refusalOf(out, { ...accepted, message: accepted.code === "inbox_full" ? "The conversation has 20 messages waiting. Try again when the bot has read some." : `Refused: ${accepted.code}.` });
-        }
+      // The log has it before this answers, and again on a replay: it takes an id once, and says what became of it. An
+      // owed one is the same entry Org sends (`conversationOf`), so whichever comes first is it.
+      const text = (asked as Extract<BotWrite, { op: "message" }>).text;
+      const accepted = await logOf(env, r.sessionId).accept(p, { id: r.messageId, kind: "turn", body: { input: text, ifBusy: r.owed ? "queue" : "steer" }, ...(trace ? { trace } : {}) });
+      if (!accepted.ok) {
+        // Org took it, so the conversation is there and may be written to: its log has not heard so yet.
+        if (accepted.code === "not_found" || accepted.code === "forbidden") return out.error(503, "unavailable", "The conversation is not ready yet. Try again.", { retryAfterMs: 1_000 });
+        return refusalOf(out, { ...accepted, message: accepted.code === "inbox_full" ? "The conversation has 20 messages waiting. Try again when the bot has read some." : `Refused: ${accepted.code}.` });
       }
+      if (accepted.outcome.state === "refused") return hostErrorOf(out, accepted.outcome.error);
       return out.send(202, { conversation: r.conversation, sessionId: r.sessionId, messageId: r.messageId, cursor: r.cursor });
     }
     case "answer":
@@ -230,6 +229,8 @@ async function read(p: Principal, op: string, bot: string, args: Record<string, 
     const r = await org().listConversations(p, bot, page);
     return r.ok ? out.send(200, { conversations: r.conversations, nextCursor: r.nextCursor }) : refusalOf(out, r);
   }
-  const r = await org().listBots(p, page);
+  const archived = archivedOf(query);
+  if (archived === null) return out.error(400, "invalid_request", ARCHIVED, { field: "archived" });
+  const r = await org().listBots(p, { ...page, ...(archived !== undefined ? { archived } : {}) });
   return r.ok ? out.send(200, { bots: r.bots, nextCursor: r.nextCursor }) : refusalOf(out, r);
 }

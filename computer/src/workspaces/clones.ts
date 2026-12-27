@@ -15,6 +15,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, lstatSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { codexHome } from '../codex-home.js';
 import { log } from '../log.js';
 import { HOST_DATA, type Person } from '../protocol.js';
 import { type Definition, isLazy, loadDefinition, type RepoDef } from './definition.js';
@@ -52,13 +53,29 @@ export function safeKey(key: string) {
   return key.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '');
 }
 
+/** What a session's files are called on this machine; protocol 9's `SessionStorage`. */
+export interface StorageNames {
+  /** One path component: the workspace, the worktree registries, the branch `sp/<dir>`, the snapshots, the toolchain. */
+  dir: string;
+  /** Its CODEX_HOME's name. */
+  codexName: string;
+}
+
+/**
+ * The names of a session's files, from its spec or its record: the only place the host makes one. Give it the whole
+ * spec or record, not a key taken from it: from protocol 9 on the names come with the session (design 029, 3.1).
+ */
+export function storageNames(s: { key: string }): StorageNames {
+  return { dir: safeKey(s.key), codexName: path.basename(codexHome('/', s.key)) };
+}
+
 /** Root of a person's area on the host: <SP_DATA>/people/<dir>. */
 export function personRoot(person: Owner): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(person.dir)) throw new Error(`bad person dir: ${person.dir}`);
   return path.join(HOST_DATA, 'people', person.dir);
 }
 export const workspaceDir = (person: Owner) => path.join(personRoot(person), 'ws');
-export const forkDir = (person: Owner, sessionKey: string) => path.join(personRoot(person), 'sessions', safeKey(sessionKey));
+export const forkDir = (person: Owner, sessionKey: string) => path.join(personRoot(person), 'sessions', storageNames({ key: sessionKey }).dir);
 
 // ---------------------------------------------------------------- git
 

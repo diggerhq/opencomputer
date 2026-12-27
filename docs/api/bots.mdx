@@ -41,13 +41,17 @@ In TypeScript the same calls are `client.bots` of `@opencomputer/sdk/computer`.
 | Route | What it does |
 | --- | --- |
 | `POST /bots/{bot}/conversations/{key}/messages` | Sends `{"text"}`, 1 to 100,000 characters. `202` with `conversation`, `sessionId`, `messageId` and `cursor` |
-| `GET /bots/{bot}/conversations` | Lists them, the latest message first |
+| `GET /bots/{bot}/conversations` | Lists them, the latest message first and those without one last |
 | `GET /bots/{bot}/conversations/{key}` | Reads one: its `status`, open `needs` and `lastMessageAt`. `404` when there is none |
 | `PUT /bots/{bot}/conversations/{key}` | Makes one without a message. No body. `201` when made, `200` when it was there |
 
 `202` means the message was accepted, not that it was read. The event with its `messageId` says what became of it: `message.received`, `message.refused` or `message.withdrawn`.
 
+A refusal can come some time after the `202`.
+
 A message sent while the bot works is read at its next step, so one `message.sent` may answer several messages. When 20 messages wait in a conversation, the next is `429 inbox_full`: try again later.
+
+A send can also be `503 unavailable` with `retryAfterMs`. Wait that long and send it again with the same `Idempotency-Key`, so that it cannot arrive twice.
 
 A message also closes every open [need](#needs) of its conversation, and declines an open [ask](/api/asks) there. To answer one need and leave the rest, use its answer route.
 
@@ -58,10 +62,10 @@ A message also closes every open [need](#needs) of its conversation, and decline
 | Parameter | Values |
 | --- | --- |
 | `after` | A cursor. Returns what came since, oldest first. Without it, from the start |
-| `before` | A cursor. Returns what came before it, newest first; its `cursor` continues backward. Not with `after` |
+| `before` | A cursor, or `latest`. Returns the events up to that place, newest first, with the last one you had read; `latest` starts at the feed's end. The answer's `cursor` continues backward. Not with `after` |
 | `limit` | 1 to 500, default 100 |
 | `conversation` | A key, or `me` |
-| `types` | Event types with commas between them. `*` at the end matches any ending: `message.*` is the transcript |
+| `types` | Event types with commas between them. `*` at the end matches any ending: `message.*` is the transcript. Up to 20 |
 
 An event has `id`, `type`, `createdAt`, `conversation`, `sessionId`, `turnId`, `seq`, `actor` and `data`. `conversation` is `null` for work outside one. `actor` is `user:<id>` on what a person did, otherwise `null`.
 
@@ -79,6 +83,14 @@ An event has `id`, `type`, `createdAt`, `conversation`, `sessionId`, `turnId`, `
 
 Every turn a person was in ends as exactly one of `message.sent`, `turn.silent`, `turn.failed` and `turn.cancelled`. Show "typing" until one of them comes.
 
+### Match an answer to its message
+
+`message.received` has the `messageId` of your send, and the `sessionId` and `turnId` of the turn that took it. The event that ends that turn has the same `sessionId` and `turnId`, and is the answer. Several messages can share one turn, and then share its answer. After `message.refused` or `message.withdrawn` there is no answer to wait for.
+
+When a turn fails or is cancelled, `text` has what the bot had said by then. Show it as unfinished.
+
+### When the bot speaks first
+
 `unasked: true` means no person was in the turn: the bot speaks first. Use it to decide when to notify.
 
 `text` is whole up to 100,000 characters. A longer one is cut and `truncated` is `true`; the whole is in the session's [events](/api/events).
@@ -87,8 +99,9 @@ Every turn a person was in ends as exactly one of `message.sent`, `turn.silent`,
 
 1. Read with `after`, and handle the events.
 2. Save the `cursor`.
-3. Read again from it, whether or not `hasMore` was `true`. When it was `false`, wait a little first.
+3. Read again from it. When `hasMore` was `true`, read at once. When it was `false`, wait first, and longer while nothing comes.
 
+- A page can have no events and still a new `cursor`: with `types` or `conversation`, others were passed over. Save it all the same.
 - If you stop between 1 and 2 you get the same events again. Drop repeats by `id`.
 - Skip a `type` you do not know. New ones may be added.
 - Use one cursor for each reader. The `cursor` in the answer to a message and on a `Bot` is for a reader that has none yet. A running reader that jumps to it misses what lies between.
@@ -109,7 +122,7 @@ A need is something the bot waits on a person for: `what`, up to a few `options`
 {"option": 0, "text": "Yes, but only to the beta group."}
 ```
 
-Send `option`, counted from 0, `text`, or both. The answer has the need's `state` and the `turnId` it started, if it started one. A need that is not open is `409 refused` with `reason: "not_open"` and its `state`. When the bot changes what it asks, that is a new need with a new `id`.
+Send `option`, counted from 0, `text`, or both. The answer has the need's `state` and the `turnId` it started, if it started one. A need that is not open is `409 refused` with `reason: "not_open"` and its `state`, also when you send only `text`. To say something then, send a message. When the bot changes what it asks, that is a new need with a new `id`.
 
 ## The Doc
 
@@ -121,25 +134,31 @@ The Doc is what the bot keeps: what it is for, what it has learned, what you wan
 {"text": "You answer questions about our releases...", "baseRev": 7}
 ```
 
-`baseRev` is the `rev` you changed the text from. If the Doc has changed since, the answer is `409 conflict` with the present `rev` and `text`: make your change in that and send it again. The lines you changed are yours, and the bot does not change a person's lines without asking.
+`baseRev` is the `rev` you changed the text from. If the Doc has changed since, the answer is `409 conflict` with the present `rev` and `text`: make your change in that and send it again. A change too large to tell who wrote each line is `409 refused` with `reason: "too_many_changes"`: save it in smaller parts. The lines you changed are yours, and the bot does not change a person's lines without asking.
 
 ## Tell it something
 
 `POST /bots/{bot}/tell` with `{"text"}` gives the bot a fact from your systems, such as a finished deploy, that no person said. It owes no reply, and nothing is on the feed unless the bot decides someone should hear of it. Returns `202` with the `turnId`.
+
+When too much waits in the bot already, the answer is `429 inbox_full`. That check is made on what was last known, so do not count on it to hold back a flood. What was accepted but could not be given to the bot within a day is dropped.
 
 ## Make, change and end
 
 | Route | What it does |
 | --- | --- |
 | `POST /bots` | Makes a bot. All optional: `name`, `doc`, `model`, `effort`, `speed`, `mode`, `access`, `metadata`. Or `from` alone: the id of a session that becomes a bot and keeps its history and Doc |
-| `GET /bots` | Lists the bots you can see, the latest active first |
+| `GET /bots` | Lists the bots you can see, the latest active first. `archived` is `false` (the default), `true` for those that have ended, or `all` |
 | `GET /bots/{bot}` | Reads one |
-| `PATCH /bots/{bot}` | Changes any of the fields above but `doc`. A change of settings or access reaches its conversations too |
-| `DELETE /bots/{bot}` | Ends it and its conversations. `204`, also when repeated |
+| `PATCH /bots/{bot}` | Changes any of the fields above but `doc` and `from`. In `metadata`, only the keys you send change, and `null` removes one. A change of settings or access reaches its conversations too |
+| `DELETE /bots/{bot}` | Ends it and its conversations. `204`, also when repeated. Everything can still be read |
+
+A bot is returned with its `id`, `name`, `summary`, `doc` (`rev` and `at`), `settings`, `access`, `metadata`, `cursor`, `createdAt`, `lastActiveAt` and `endedAt`, which is `null` until it ends.
 
 Settings and access mean what they mean for a [session](/api/sessions#create-and-list). A new bot is its owner's alone unless `access` or the organization's default says otherwise.
 
 `from` takes a top-level session that you own. `201` when it becomes a bot, `200` when it was one. It is `409 refused` with a `reason`: `not_top` when the session is under another, `is_conversation` when it is a conversation of a bot, `slack_thread` when it lives in a Slack thread. A session that was ended is opened again.
+
+A bot that has ended keeps its conversations, feed and Doc, and you can read them as before. Anything that writes to it is `409 refused` with `reason: "bot_ended"`. Its owner opens it again with `POST /bots` and `{"from": "<its id>"}`.
 
 When nothing has run in a bot for a day, OpenComputer starts a turn in it, and the bot decides what to do with it, if anything. If still nothing else runs, the next comes after 2 days, then 4, then every 7. These turns are billed like any other, and stop when the bot is ended or its owner leaves the organization.
 
@@ -171,12 +190,13 @@ Lists take `limit`, 1 to 100, default 20, and `cursor`. Pass `nextCursor` back u
 | `400 unsupported_model`, `unsupported_effort`, `unsupported_mode` | A setting the bot cannot have |
 | `400 invalid_cursor` | The `cursor` is not of this list |
 | `403 forbidden` | `reason`: `owner_only`, `writers_only`, `members_only` (only a person or their API key makes a bot), `owner_gone` (its owner left the organization) |
-| `404 not_found` | No such bot, conversation or need, one you cannot see, or a bot that has ended |
+| `404 not_found` | No such bot, conversation or need, or one you cannot see |
 | `409 conflict` | The Doc has changed since `baseRev` |
 | `409 idempotency_conflict` | The `Idempotency-Key` was used with another body |
-| `409 refused` | `reason` says why |
-| `409 reset` | The feed cursor is not of this feed |
-| `429 inbox_full` | 20 messages are waiting. Retry |
+| `409 refused` | `reason` says why. `bot_ended`: open the bot again first. `conversation_taken`: another session has the id this conversation would have, so use another key. The others are with their routes above |
+| `409 reset` | The feed cursor is not of this feed. Go on from the error's `cursor` |
+| `429 inbox_full` | Too much is waiting. Retry later |
+| `503 unavailable` | Retry after `retryAfterMs`, with the same `Idempotency-Key` |
 
 ## Bounds
 

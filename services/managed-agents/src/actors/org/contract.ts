@@ -18,6 +18,10 @@ export { AGENT_FIELDS, completeRefused, notCreator, urlRefused } from "./attachm
 export { ATTACHMENT_BYTES_MAX } from "./limits.js";
 export { attachmentKey, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
 
+/** Who a caller is and the keys conversations go by, which the bots routes check before they ask Org. */
+export { isClientKey, personKey } from "./conversations.js";
+export { isMember } from "./who-may.js";
+
 /** The mutation table: the API's `/work` routes match it (org/mutations/table.ts, which the SDK copies). */
 export { EDGE_MUTATIONS, matchMutation, type MutationArgs, type MutationName, type MutationValues } from "./mutations/table.js";
 
@@ -41,6 +45,10 @@ export interface SessionRow extends Session {
   keep: boolean;
   /** A bot (design 028): a top-level thread that does not end. */
   bot: boolean;
+  /** The key a conversation is addressed by beneath its bot (design 028 7.5); null for any other thread. */
+  conversation: string | null;
+  /** On a bot: the end of its own log when it became one; null for a bot from its start, and for any other thread. */
+  botFromSeq: number | null;
   /** When a bot is next checked in on, if nothing else wakes it (check-in.ts); null for any other thread, and one that is Done. */
   checkAt: string | null;
   broughtBackAt: string | null;
@@ -96,14 +104,14 @@ export interface CreateSessionBody {
   mode?: string;
   speed?: "fast" | "standard";
   metadata?: Record<string, string>;
+  /** Start it as a bot (design 028): at the top level, also when an agent starts it. Made one once it is there, as `thread.bot` makes one. */
+  bot?: boolean;
   /** `claude` | `codex`: the Slack actor's `!claude` or `!codex` prefix. Absent: the owner's. */
   harness?: string;
   /** The Slack actor only: the thread's origin, as the API shows it. */
   origin?: Origin;
   /** Who may use it (spec 36.2); absent: the organization's default. Not for a Slack or role session. */
   access?: AccessInput;
-  /** Start it as a bot (design 028): at the top level, also when an agent starts it. */
-  bot?: boolean;
 }
 /** `access` of a create or patch: `people` as member ids (`usr_…`), WorkOS user ids or emails. */
 export interface AccessInput {
@@ -121,6 +129,8 @@ export type CreateSession = CreateSessionBody & {
   parent?: string | null;
   /** Ignored: there is no start session any more. */
   role?: "start";
+  /** Start it as a bot (design 028): at the top level, also when an agent starts it. Goes when the app makes its bots by `POST /bots`. */
+  bot?: boolean;
   writers?: "members" | string[];
   slackThread?: string;
   /** The creating member's name and email, for `Session.owner`: the edge's, from its credential. An agent's child takes its parent's. */
@@ -134,7 +144,7 @@ export type CreateSession = CreateSessionBody & {
   /** With `input`: the first turn's attachments, reserved by the edge (`attachmentReserve`) before the create; what the turn carries. */
   attachments?: AttachmentMeta[];
 };
-/** A read of a bot's feed: after a cursor, or before one with the newest first. `types`: whole, or a prefix and `*`. */
+/** A read of a bot's feed: after a cursor, or before one with the newest first (`before: "latest"`: from the end). `types`: whole, or a prefix and `*`. */
 export interface BotEventsQuery {
   after?: string;
   before?: string;
@@ -158,7 +168,7 @@ export type BotWritten =
   | { op: "bot"; bot: Bot; made: boolean }
   | { op: "deleted" }
   | { op: "conversation"; conversation: Conversation; made: boolean }
-  /** `owed`: Org sends it, with the conversation it made; else the caller does, under `messageId`. */
+  /** The caller sends it under `messageId`. `owed`: Org does too, with the conversation it made, and the log takes it once. */
   | { op: "message"; conversation: string; sessionId: string; messageId: string; cursor: string; owed: boolean }
   | { op: "answer"; state: NeedState; turnId?: string }
   | { op: "doc"; rev: number }
@@ -300,13 +310,32 @@ export type ThreadLine<R> = {
   results: R;
   /** Not yet ended; `input` cut short. */
   schedules: (Pick<Schedule, "id" | "when" | "status" | "nextAt" | "input"> & { lastRun: RunStatus | null })[];
+  /** Only on a bot's conversation, as its bot is shown it (design 028 6.3): its key, when it was last active, and whether it wrote to the bot and has no word back since. */
+  conversation?: { key: string; spokeAt: string | null; waits: boolean };
 };
+/** A message of a bot's own log from before it was a bot, as a conversation's first block quotes it. `who`: null for the bot itself. */
+export type Quoted = { at: string; who: string | null; text: string };
 export type LineResult = { id: string; type: string; ref: string; title: string | null; state: string | null };
 export type LineResults = LineResult[];
 export type Overview = { tracks: unknown[]; threads: ThreadLine<LineResults>[] };
 /** What a thread's own agent starts from (design 028 5.1), `at` the time it was read. */
 export type Start =
   | { bot: false; summary: string | null }
+  | {
+      /**
+       * A bot's conversation (design 028 6.3): what its bot starts from, from the bot's row, naming no other conversation.
+       * `told`: nothing of it is left to hand up to the bot. `who`: the member's name for a `user:` key, else null.
+       * `earlier`: the last messages of the bot's own log from before it was a bot, oldest first; only while the conversation has said nothing.
+       */
+      bot: false;
+      conversation: { key: string; bot: string; told: boolean; who: string | null };
+      summary: string | null;
+      at: string;
+      doc: { rev: number; by: string | null; text: string; length: number };
+      threads: ThreadLine<number>[];
+      open: number;
+      earlier?: Quoted[];
+    }
   | {
       bot: true;
       summary: string | null;
@@ -346,9 +375,38 @@ export type SummaryPub = {
   sessionId: string;
   revision: number;
   summary: Summary;
-  /** `cause`: of a turn's end or a question, why that turn ran (design 026 5.7). `turnId`: the turn it is of, from a log that says it. `said`: of a completed turn, 1 when it said something, 0 when it ended silent or without a word. */
-  occurrences: { epoch: number; seq: number; kind: string; by: string | null; at: number; cause?: string | null; turnId?: string | null; said?: number | null }[];
+  occurrences: SummaryOccurrence[];
 };
+/**
+ * One event of a log's journal that Org is told of. `cause`: of a turn's end or a question, why that turn ran (design 026 5.7).
+ * `turnId`: the turn it is of, from a log that says it. `said`: of a completed turn, 1 when it said something, 0 when it ended
+ * silent or without a word.
+ *
+ * Its words (design 028 6.2), absent from a log that predates them. `text`: a received message's input, or what a turn
+ * said by its end; cut to FEED_TEXT_CHARS, and `truncated` is then 1. `messageId`: of a message received or withdrawn,
+ * the id its sender was answered with. `personIn`: of a turn's end, 1 when a person was in the turn, 0 when none.
+ * `ask`: of `ask.opened` and `ask.closed`, the Ask as the log folds it, as JSON; without its content when that was too long to
+ * carry, and `truncated` is then 1.
+ */
+export type SummaryOccurrence = {
+  epoch: number;
+  seq: number;
+  kind: string;
+  by: string | null;
+  at: number;
+  cause?: string | null;
+  turnId?: string | null;
+  said?: number | null;
+  text?: string | null;
+  truncated?: number | null;
+  messageId?: string | null;
+  personIn?: number | null;
+  ask?: string | null;
+  /** Of a failed turn: `{code, message}` as JSON. */
+  error?: string | null;
+};
+/** Text on the feed is whole to this many characters (design 028 7.3); the whole is in the session's journal. */
+export const FEED_TEXT_CHARS = 100_000;
 export type MachinePub = {
   machine: string;
   revision: number;
@@ -427,7 +485,7 @@ export interface OrgRpc {
   memberLeft(member: string): Promise<void>;
 
   // bots (design 028 7)
-  listBots(p: Principal, q: { limit?: number; cursor?: string }): Promise<Reply<{ bots: Bot[]; nextCursor: string | null }>>;
+  listBots(p: Principal, q: { limit?: number; cursor?: string; archived?: boolean | "all" }): Promise<Reply<{ bots: Bot[]; nextCursor: string | null }>>;
   getBot(p: Principal, id: string): Promise<Reply<{ bot: Bot }>>;
   listConversations(p: Principal, bot: string, q: { limit?: number; cursor?: string }): Promise<Reply<{ conversations: Conversation[]; nextCursor: string | null }>>;
   getConversation(p: Principal, bot: string, key: string): Promise<Reply<{ conversation: Conversation }>>;

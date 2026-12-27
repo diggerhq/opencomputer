@@ -9,13 +9,15 @@
 // resume lands on the compacted conversation. If anything arrives first, the
 // fork is dropped and deleted and the live harness answers as if nothing ran.
 //
-// A bot's conversation is renewed instead (design 028 5.2), at the same
-// moment and dropped the same way: the fork is told to write the bot's Doc and
-// may do nothing else (doc-turn.ts); once it has, a new conversation is
-// started, which begins with the Doc (start-block.ts), and that one is adopted.
-// Where the Doc was not written, or the thread is a bot no more, `/compact` in
-// a fork, as for any thread. A new conversation begins near the idle threshold
-// (`startsAt`), so when idle a bot is renewed for what it has grown since.
+// A bot is renewed instead (design 028 5.4), at the same moment and dropped the
+// same way: a new session is started, which begins with the Doc
+// (start-block.ts), and that one is adopted. Its own thread first writes the Doc,
+// in a fork that may do nothing else (doc-turn.ts). A conversation of it writes
+// nothing: it waits until the bot's own thread was told all that was said in it,
+// asking Org again every `recheckMs`. Where the Doc was not written, the thread
+// is part of a bot no more, or Org's answers stay unreadable, `/compact` in a fork, as for any thread. A
+// new session begins near the idle threshold (`startsAt`), so when idle a bot
+// is renewed for what it has grown since.
 //
 // Measured (Claude Code 2.1.295): the live transcript is untouched by the
 // fork; the fork file exists from the first moment, so a discarded fork is
@@ -48,6 +50,7 @@ import { log } from '../../../log.js';
 import type { CompactionFact } from '../../compaction.js';
 import type { DocTurn } from '../../doc-turn.js';
 import { applyContextWindow } from '../../context-window.js';
+import type { StartBlock } from '../../start-block.js';
 import type { SessionStatus } from '../../thread.js';
 import { Inbox } from './inbox.js';
 import type { HarnessSpec } from './process.js';
@@ -150,7 +153,7 @@ export interface ShadowHost {
   readonly background: boolean;
   /** The first request's context of a conversation a renewal started, while the harness it started in runs. */
   readonly startedAt?: number;
-  readonly hooks: { turns?: { compacted(f: CompactionFact): void }; start?: { docTurn(): DocTurn | undefined; stillBot(): Promise<boolean> } };
+  readonly hooks: { turns?: { compacted(f: CompactionFact): void }; start?: Pick<StartBlock, 'is' | 'docTurn' | 'mayStartAnew'> };
   /** A harness with the session's options, plus `extra`; `only`: it may write the Doc and nothing else. */
   harness(inbox: Inbox, extra: Partial<HarnessSpec>, only?: DocTurn): Query;
   /** Continue on `q`: its harness and inbox replace the session's, `sdkSessionId` persisted; `ctxTokens` is Claude Code's count of what is left. `anew`: a new conversation, with nothing in it. */
@@ -190,6 +193,8 @@ export class ShadowCompaction {
   private ctx = 0;
   private settle?: NodeJS.Timeout;
   private idle?: NodeJS.Timeout;
+  /** Org is being asked whether a conversation may start anew; another object, or none, once something arrived. */
+  private asking?: object;
   /** This turn's end already told of a fork held by background work. */
   private held = false;
 
@@ -223,6 +228,7 @@ export class ShadowCompaction {
   /** Something arrived for the session: drop a running fork at once. Synchronous (the swap guard). */
   cancel() {
     this.clearTimers();
+    this.asking = undefined;
     const a = this.run;
     if (!a || a.cancelled) return;
     a.cancelled = true;
@@ -236,12 +242,13 @@ export class ShadowCompaction {
     clearTimeout(this.idle);
   }
 
-  private consider(kind: 'turn' | 'idle') {
-    if (this.run || !this.s.info.sdkSessionId) return;
+  /** `may`: what Org said of a conversation, just now. */
+  private consider(kind: 'turn' | 'idle', may?: 'yes' | 'no') {
+    if (this.run || this.asking || !this.s.info.sdkSessionId) return;
     const now = this.now();
-    const turn = this.s.hooks.start?.docTurn();
+    const role = may === 'no' ? 'thread' : (this.s.hooks.start?.is ?? 'thread');
     const c = this.cfg();
-    const due = shadowDue(turn ? { ...c, idleAt: Math.max(c.idleAt, (this.s.startedAt ?? c.startsAt) + c.growBy) } : c, {
+    const due = shadowDue(role !== 'thread' ? { ...c, idleAt: Math.max(c.idleAt, (this.s.startedAt ?? c.startsAt) + c.growBy) } : c, {
       kind,
       ctxTokens: this.ctx,
       busy: this.s.isBusy,
@@ -252,13 +259,33 @@ export class ShadowCompaction {
     });
     if (!due.start && due.why === 'background') return this.hold(kind);
     if (!due.start) return void (due.why !== 'small' && log.info(`fork compaction not started: ${due.why}`));
+    if (role === 'conversation' && !may) return void this.ask(kind);
+    const turn = role === 'self' ? this.s.hooks.start?.docTurn() : undefined;
+    const renewal = role !== 'thread';
     this.attempts = [...this.attempts.filter((t) => now - t < 60 * 60_000), now];
     if (kind === 'idle') this.clearTimers();
-    const a: Attempt = { id: randomUUID(), inbox: new Inbox(), trigger: turn ? 'renewal' : 'shadow', started: now, kind, before: this.ctx, cancelled: false, deny: true };
+    const a: Attempt = { id: randomUUID(), inbox: new Inbox(), trigger: renewal ? 'renewal' : 'shadow', started: now, kind, before: this.ctx, cancelled: false, deny: true };
     this.run = a;
-    log.info(`fork compaction ${a.id}: started at ${this.ctx} tokens (${kind}${turn ? ', a renewal' : ''})`);
+    log.info(`fork compaction ${a.id}: started at ${this.ctx} tokens (${kind}${renewal ? ', a renewal' : ''})`);
     void this.s.setStatus('processing'); // housekeeping: the thread shows it is working
-    void (turn ? this.renew(a, turn) : this.compact(a));
+    void (renewal ? this.renew(a, turn) : this.compact(a));
+  }
+
+  /** A conversation is cleared only once what was said in it is kept: nothing of it is lost, so nothing is started before Org says so. */
+  private async ask(kind: 'turn' | 'idle'): Promise<void> {
+    const asking = (this.asking = {});
+    const may = await this.s.hooks.start!.mayStartAnew();
+    if (this.asking !== asking) return;
+    this.asking = undefined;
+    if (may === 'later') return this.again(kind);
+    this.consider(kind, may);
+  }
+
+  /** Looks again in a while. */
+  private again(kind: 'turn' | 'idle') {
+    clearTimeout(this.settle);
+    this.settle = setTimeout(() => this.consider(kind), this.cfg().recheckMs);
+    this.settle.unref?.();
   }
 
   /** Starts the attempt's next conversation, under an id of its own. */
@@ -271,20 +298,9 @@ export class ShadowCompaction {
     a.inbox.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null } as never);
   }
 
-  /** A bot's: its Doc written in a fork, then a new conversation. */
-  private async renew(a: Attempt, turn: DocTurn): Promise<void> {
-    const why = await this.write(a, turn);
-    if (a.cancelled) return this.drop(a, 'discarded');
-    if (why) {
-      log.warn(`fork compaction ${a.id}: the Doc was not written, compacting instead: ${why.slice(0, 300)}`);
-      this.report(a, 'failed', undefined, undefined, undefined, { error_type: 'harness_error', error_code: 'doc_not_written' });
-      (a.trigger = 'shadow'), (a.started = this.now());
-      return this.compact(a);
-    }
-    // Asked now: a thread that is a bot no more goes on from its summary, as any does.
-    const still = await this.s.hooks.start?.stillBot();
-    if (a.cancelled) return this.drop(a, 'discarded');
-    if (!still) return (a.trigger = 'shadow'), this.compact(a);
+  /** A bot's: a new session. With `turn`, its own thread's, whose Doc is written in a fork first. */
+  private async renew(a: Attempt, turn?: DocTurn): Promise<void> {
+    if (turn && !(await this.kept(a, turn))) return;
     try {
       await this.start(a, { sdkSessionId: undefined }).initializationResult();
     } catch (e) {
@@ -293,6 +309,25 @@ export class ShadowCompaction {
       return this.drop(a, 'failed', undefined, undefined, { error_type: 'harness_error', error_code: 'exited' });
     }
     this.swap(a);
+  }
+
+  /** Whether the Doc was written and the thread is still a bot's; the attempt goes on as `/compact` where not. */
+  private async kept(a: Attempt, turn: DocTurn): Promise<boolean> {
+    const why = await this.write(a, turn);
+    if (a.cancelled) return this.drop(a, 'discarded'), false;
+    if (why) {
+      log.warn(`fork compaction ${a.id}: the Doc was not written, compacting instead: ${why.slice(0, 300)}`);
+      this.report(a, 'failed', undefined, undefined, undefined, { error_type: 'harness_error', error_code: 'doc_not_written' });
+      a.started = this.now();
+    } else {
+      // Asked now: a thread that is a bot no more goes on from its summary, as any does.
+      const may = await this.s.hooks.start?.mayStartAnew();
+      if (a.cancelled) return this.drop(a, 'discarded'), false;
+      if (may === 'yes') return true;
+    }
+    a.trigger = 'shadow';
+    void this.compact(a);
+    return false;
   }
 
   /** The Doc turn, in a fork that is dropped when it is over; why the Doc was not written, if so. */
@@ -322,9 +357,7 @@ export class ShadowCompaction {
 
   /** Background work holds the fork: say so once per turn end, and look again until it is done or something arrives. */
   private hold(kind: 'turn' | 'idle') {
-    clearTimeout(this.settle);
-    this.settle = setTimeout(() => this.consider(kind), this.cfg().recheckMs);
-    this.settle.unref?.();
+    this.again(kind);
     if (this.held) return;
     this.held = true;
     log.info('fork compaction not started: background');

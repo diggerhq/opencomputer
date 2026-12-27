@@ -146,6 +146,8 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addCheckIn,
   // Design 028 3.2: a bot's conversations, and its feed.
   addConversations,
+  // Design 028 3.2: where a thread that became a bot stood in its own log.
+  addBotFromSeq,
 ];
 
 /**
@@ -245,6 +247,14 @@ export function addConversations(sql: Sql): void {
   // A bot's feed in order; and one session's part of it: a conversation's page, its newest row, and what goes with the session.
   sql.exec("CREATE INDEX IF NOT EXISTS bot_event_bot ON bot_event (bot, n)");
   sql.exec("CREATE INDEX IF NOT EXISTS bot_event_session ON bot_event (session_id, n)");
+}
+
+/**
+ * `session.bot_from_seq` (design 028 3.2), on a bot's row: the end of its own log when it became a bot, written once
+ * by `becomeBot`; null for a bot that was one from its start. Only when missing, so `completeFolded` may run it too.
+ */
+export function addBotFromSeq(sql: Sql): void {
+  if (!columnsOf(sql, "session").has("bot_from_seq")) sql.exec("ALTER TABLE session ADD COLUMN bot_from_seq INTEGER");
 }
 
 /** `session.held` and `lifts`; only when missing, so `completeFolded` may run it too. */
@@ -402,6 +412,7 @@ export function completeFolded(sql: Sql): void {
   addBot(sql);
   addCheckIn(sql);
   addConversations(sql);
+  addBotFromSeq(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */

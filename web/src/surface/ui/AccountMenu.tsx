@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import {
-  CalendarClock,
   Check,
   CreditCard,
   KeyRound,
@@ -27,7 +26,6 @@ import { useSurface } from '../hooks'
 // the app to another, and the web app's settings pages, opened in the browser
 // on the org the app is in. The web tab has the dashboard's own menu.
 const PAGES = [
-  { path: '/automations', label: 'Automations', icon: CalendarClock },
   { path: '/computer/secrets', label: 'Secrets', icon: LockKeyhole },
   { path: '/managed-agents/connections', label: 'Connections', icon: Plug },
   { path: '/ci', label: 'CI', icon: Workflow, cloud: true },

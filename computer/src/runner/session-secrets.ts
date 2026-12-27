@@ -30,9 +30,10 @@ import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs
 import path from 'node:path';
 import { tool } from './tool.js';
 import { z } from 'zod';
-import type { SecretRequest, SessionSecret } from '../protocol.js';
+import type { SecretRequest, SessionSecret, SessionSpec } from '../protocol.js';
 import { secretNameProblem } from '../secret-names.js';
 import { errorText } from '../log.js';
+import { specView } from './spec-view.js';
 
 export const REQUEST_SECRET_TOOL = 'mcp__calvin__request_secret';
 
@@ -47,8 +48,9 @@ const MIN_LINE = 16;
  * (the key while it has none, as host/api-host.ts names it), which the knowledge
  * repository's hooks/knowledge/prepare-commit-msg puts in a `Session:` trailer.
  */
-export function sessionVars(s: { key: string; sessionId?: string; owner: { gitName: string; gitEmail: string } }): Record<string, string> {
-  return { GIT_AUTHOR_NAME: s.owner.gitName, GIT_AUTHOR_EMAIL: s.owner.gitEmail, SP_SESSION_KEY: s.key, SP_SESSION_ID: s.sessionId ?? s.key };
+export function sessionVars(s: SessionSpec): Record<string, string> {
+  const { id, key } = specView(s);
+  return { GIT_AUTHOR_NAME: s.owner.gitName, GIT_AUTHOR_EMAIL: s.owner.gitEmail, SP_SESSION_KEY: key, SP_SESSION_ID: id };
 }
 
 const quote = (v: string) => `'${v.replaceAll("'", `'\\''`)}'`;

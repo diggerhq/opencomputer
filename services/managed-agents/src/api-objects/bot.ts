@@ -1,6 +1,6 @@
 // Bots, their conversations and their feed, as the API says them (design 028 7.1). Every field is there, null when empty.
 
-import type { SessionStatus } from "./objects.js";
+import type { SessionAccess, SessionSettings, SessionStatus } from "./objects.js";
 
 export interface Bot {
   /** Also the id of its session. */
@@ -9,10 +9,15 @@ export interface Bot {
   /** The first paragraph of what it keeps about itself. */
   summary: string | null;
   doc: { rev: number; at: string | null };
+  settings: SessionSettings;
+  access: SessionAccess;
+  metadata: Record<string, string>;
   /** The end of its feed when this was read. */
   cursor: string;
   createdAt: string;
   lastActiveAt: string | null;
+  /** When it was ended; null while it is open. */
+  endedAt: string | null;
 }
 
 export type NeedState = "open" | "answered" | "withdrawn" | "void";

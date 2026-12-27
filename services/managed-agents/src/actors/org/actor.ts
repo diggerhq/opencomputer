@@ -19,7 +19,8 @@ import type { LogSummary } from "../../api-objects/objects.js";
 import type { Sql } from "../../durable/sql.js";
 import { BEGAN_DEBOUNCE_MS, NOTICE_RETRY_MS, ROUTE_DEADLINE_MS } from "./limits.js";
 import { placeRefusal } from "./placement.js";
-import { chainOf, descendantsOf, readSession, type SessionRec } from "./records.js";
+import { IS_CONVERSATION, chainOf, descendantsOf, isConversation, readSession, type SessionRec } from "./records.js";
+import { conversationFree, conversationOf, isSelf, personKey } from "./conversations.js";
 import type { Summary } from "../session-log/contract.js";
 import { emptySummary, summaryOf, working } from "./summary.js";
 import { startThread } from "./start-thread.js";
@@ -147,7 +148,7 @@ export function correction(tx: Tx, owner: string, what: string): void {
 /** The person's open threads, the latest first. */
 function catalogue(sql: Sql, owner: string): string {
   const rows = sql.exec<SessionRec>(
-    "SELECT * FROM session WHERE owner = ? AND role IS NULL AND done_at IS NULL AND earlier_at IS NULL ORDER BY COALESCE(last_active_at, created_at) DESC LIMIT ?",
+    `SELECT * FROM session s WHERE owner = ? AND role IS NULL AND done_at IS NULL AND earlier_at IS NULL AND NOT ${IS_CONVERSATION("s")} ORDER BY COALESCE(last_active_at, created_at) DESC LIMIT ?`,
     owner,
     CATALOGUE_MAX,
   );
@@ -302,10 +303,10 @@ export function routesDue(tx: Tx): void {
 /** The message was about the person's threads themselves: what was done is its answer. */
 export const arranged = (tx: Tx, r: Route, edit: RouteEdit, why: string | null): void => update(tx, r, { state: "arranged", why, edit });
 
-/** A thread of the person's; never the actor. */
+/** A thread of the person's; never the actor, and never a bot's conversation: the actor is shown the bot (design 028 6.1). */
 export function targetOf(sql: Sql, owner: string, id: unknown): SessionRec | null {
   const s = typeof id === "string" ? readSession(sql, id) : null;
-  return s && s.owner === owner && s.role === null ? s : null;
+  return s && s.owner === owner && s.role === null && !isConversation(sql, s) ? s : null;
 }
 
 /** More people read the chosen thread, which cannot be taken back: the person says go before it gets this. */
@@ -362,8 +363,12 @@ export function deliver(tx: Tx, r: Route, where: { to: SessionRec } | { under: S
   const turnId = crockfordId("tn", 12);
   let to: SessionRec;
   let waits = false;
+  // A thread has the id this person's conversation with the bot would have (a client chose it): their words start a
+  // thread beneath the bot instead, and that thread is not taken for the conversation.
+  if ("to" in where && isSelf(where.to) && !conversationFree(tx.sql, where.to, personKey(r.owner))) where = { under: where.to };
   if ("to" in where) {
-    to = where.to;
+    // What is placed on a bot lands in that person's conversation with it: its own thread takes no turn of a person.
+    to = isSelf(where.to) ? conversationOf(tx, where.to, personKey(r.owner)).s : where.to;
     waits = working(summaryOf(to));
     tx.accept(to.id, { id: turnId, kind: "turn", body: { input: r.args.text, ifBusy: "queue" } }, r.as);
   } else {

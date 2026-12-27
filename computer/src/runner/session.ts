@@ -21,7 +21,7 @@ import type { AgentsPanel } from './agents.js';
 import type { History, Segment, Task } from './segment.js';
 import { bashDetails, editStats, HIDDEN_TOOLS, fmtStatus, summarizeOutput, todoDetails, toolTitle } from './format.js';
 import { gitDiff } from '../workspace.js';
-import { safeKey } from '../workspaces/index.js';
+import { sessionNames } from './spec-view.js';
 import type { Attachment } from './attachments.js';
 import { labelled, type Mentioned } from './names.js';
 import { log } from '../log.js';
@@ -168,7 +168,7 @@ export class Session {
   get isBusy() { return this.busy; }
 
   /** The thread's id in a copyable form: the fork directory and branch suffix (`sp/<id>`). */
-  get threadId() { return safeKey(this.info.key); }
+  get threadId() { return sessionNames(this.info).storage.dir; }
 
   private get out(): Segment {
     if (this.seg?.full) this.rotate();
@@ -205,8 +205,8 @@ export class Session {
     const [text, atts] = await Promise.all([named, files]);
     // What the model reads; the log keeps the text as sent.
     const person = !senderOf(from?.actor);
-    const input = from?.sender ? fromOther(from.sender, text) : text;
-    if (await replyToPrompts(this, input, userId ?? '', from, (declined) => this.hooks.api?.replied(text, userId, declined, from) ?? 0)) return void (person && this.silence.joined());
+    const input = () => (from?.sender ? fromOther(from.sender, text, this.hooks.start?.speaker(from.actor)) : text); // read once `start` is
+    if (await replyToPrompts(this, input(), userId ?? '', from, (declined) => this.hooks.api?.replied(text, userId, declined, from) ?? 0)) return void (person && this.silence.joined());
     // `!! text` is Esc + type: stop what's running, then redirect. The API records the message before the harness stops.
     const stopping = urgent && this.busy;
     if (stopping) this.hooks.api?.sent(text, userId, false, from);
@@ -214,7 +214,7 @@ export class Session {
     await start;
     if (!stopping && this.busy) this.rotate();
     const h = this.ensureHarness();
-    const body = this.notes.with(this.hooks.start?.before(input, mentioned === false, () => this.hooks.api?.earlier() ?? '') ?? input);
+    const body = this.notes.with(this.hooks.start?.before(input(), mentioned === false, () => this.hooks.api?.earlier() ?? '') ?? input());
     this.used = true;
     if (this.busy) this.pending = true;
     if (!stopping) this.hooks.api?.sent(text, userId, this.busy && !urgent, from);
@@ -298,7 +298,7 @@ export class Session {
   ensureHarness(): Harness {
     if (this.run) return this.run.harness;
     const spec = this.spec();
-    (this.used = false), this.hooks.start?.lost(!spec.resume);
+    (this.used = false), this.hooks.start?.lost(!spec.resume, () => this.silence.person);
     const run = (this.run = this.kind.start(spec));
     // Up once its start-up handshake answers, before any turn when prewarmed.
     Effect.runPromise(run.harness.ready).then(
@@ -581,7 +581,7 @@ export class Session {
 
   /** A brand-new session's first reply, above any output (thread.ts); posted once, never throws. */
   private intro() {
-    if (this.fresh) this.introducing ??= this.timed('intro', this.thread.intro(this.threadId, this.info.key));
+    if (this.fresh) this.introducing ??= this.timed('intro', this.thread.intro(this.threadId, sessionNames(this.info).buttonAddress));
     return this.introducing;
   }
 

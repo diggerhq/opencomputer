@@ -52,6 +52,7 @@ import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
 import { MIGRATIONS, SCHEMA } from "./schema.js";
 import { bool, obj } from "./event-data.js";
 import { causeOf, causeOfTurn, sayRun, sayRuns } from "./turn-cause.js";
+import { occurrenceWords, withinWords, wordsRow, type OccurrenceWords } from "./occurrence-words.js";
 import { publicTurn } from "./turns.js";
 import {
   type AppendResult,
@@ -128,7 +129,11 @@ export const INBOX_TEXT_CHARS = 280;
 /** An append during a running turn writes the summary slot when it was last written longer ago than this. */
 export const SLOT_REFRESH_MS = 30_000;
 /** The events that count as occurrences when appended (spec 35.2). */
-const OCCURRENCES = new Set(["message.received", "ask.opened", "ask.closed", "turn.completed", "turn.failed", "turn.cancelled"]);
+const OCCURRENCES = new Set(["message.received", "message.withdrawn", "ask.opened", "ask.closed", "turn.completed", "turn.failed", "turn.cancelled"]);
+/** One summary carries at most this many characters of its occurrences' words; what is left goes with the next (design 028 6.2). */
+export const SUMMARY_WORDS_CHARS = 2_000_000;
+/** The occurrences one summary carries at most. */
+export const SUMMARY_OCCURRENCES = 500;
 const SWEEP_PURPOSE = "sweep";
 
 /** Event `data` whose JSON is longer than this many bytes goes to R2. */
@@ -171,7 +176,8 @@ type InboxRow = {
   actor: string;
   trace: string | null;
   at: number;
-  state: "waiting" | "delivered" | "refused";
+  /** `cleared`: refused, and no longer shown: dismissed, or sent past. Kept as long as any, so its id still answers what became of it. */
+  state: "waiting" | "delivered" | "refused" | "cleared";
   result: string | null;
   error: string | null;
   done_at: number | null;
@@ -480,7 +486,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     if (this.access?.agents && (reread ? access.revision < this.access.revision : access.revision <= this.access.revision)) return;
     const agents = access.agents ?? [];
     this.sql.exec(
-      "INSERT OR REPLACE INTO access (k, owner, audience, writers, readers, machine, revision, agents) VALUES (1, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO access (k, owner, audience, writers, readers, machine, revision, agents, bot) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
       access.owner,
       access.audience,
       JSON.stringify(access.writers),
@@ -488,13 +494,14 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       access.machine,
       access.revision,
       JSON.stringify(agents),
+      access.bot === true ? 1 : 0,
     );
-    this.access = { owner: access.owner, audience: access.audience, writers: access.writers, agents, readers: access.readers, machine: access.machine, revision: access.revision };
+    this.access = { owner: access.owner, audience: access.audience, writers: access.writers, agents, readers: access.readers, machine: access.machine, revision: access.revision, ...(access.bot === true ? { bot: true } : {}) };
   }
 
   private loadAccess(): Access | null {
     const row = this.sql
-      .exec<{ owner: string; audience: string; writers: string; readers: string; machine: string; revision: number; agents: string | null }>("SELECT * FROM access WHERE k = 1")
+      .exec<{ owner: string; audience: string; writers: string; readers: string; machine: string; revision: number; agents: string | null; bot: number | null }>("SELECT * FROM access WHERE k = 1")
       .toArray()[0];
     if (!row) return null;
     return {
@@ -506,6 +513,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       readers: JSON.parse(row.readers),
       machine: row.machine,
       revision: row.revision,
+      ...(row.bot === 1 ? { bot: true } : {}),
     };
   }
 
@@ -599,8 +607,6 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const sessionId = this.sessionId()!;
     const starts = opts.starts === true && entry.kind === "turn" && this.holdsOnly(entry.id);
     if (!starts && !mayWrite(p, entry.kind, access, sessionId)) return { ok: false, code: isPerson(p) && !knows(p, access, sessionId) ? "not_found" : "forbidden" };
-    // A bot's own thread takes no person's turn, whoever carries it (design 028 4.1): Stop, an answer and settings pass.
-    if (access.bot === true && entry.kind === "turn" && isPerson(p)) return { ok: false, code: "refused", reason: "use_conversation" };
     const body = entry.body ?? null;
     const hash = await hashOf({ kind: entry.kind, body });
     const now = Date.now();
@@ -617,6 +623,13 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         if (existing.state === "waiting") owed.add(this.db, { group: "drain", key: "drain", call: "drain" });
         return { ok: true, duplicate: true };
       }
+      // A bot's own thread takes no person's turn, whoever carries it (design 028 4.1): Stop, an answer and settings pass.
+      // After the lookup above: a turn taken before the thread was a bot, sent again, is still the one it took.
+      // By the access held now, not the one read before the awaits above: Org may have said since that this is a bot, or
+      // that this person no longer writes here, and once the log holds that, nothing is taken against it.
+      const held = this.access ?? access;
+      if (!starts && held !== access && !mayWrite(p, entry.kind, held, sessionId)) return { ok: false, code: isPerson(p) && !knows(p, held, sessionId) ? "not_found" : "forbidden" };
+      if (held.bot === true && entry.kind === "turn" && isPerson(p)) return { ok: false, code: "refused", reason: "use_conversation" };
       const insert = (state: "waiting" | "delivered") =>
         this.sql.exec(
           `INSERT INTO inbox (id, kind, body, hash, "by", actor, trace, at, state, done_at, cause, surface_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -634,9 +647,9 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           surfaceId,
         );
       if (entry.kind === "dismiss") {
-        // A dismiss naming a refused entry removes it, and is itself done: nothing goes to the host.
+        // A dismiss naming a refused entry clears it, and is itself done: nothing goes to the host.
         for (const id of namedEntry(body)) {
-          if (this.sql.exec("DELETE FROM inbox WHERE id = ? AND state = 'refused' RETURNING n", id).toArray().length === 0) continue;
+          if (this.sql.exec("UPDATE inbox SET state = 'cleared' WHERE id = ? AND state = 'refused' RETURNING n", id).toArray().length === 0) continue;
           insert("delivered");
           alarms.set(this.db, SWEEP_PURPOSE, now + INBOX_KEEP_MS);
           this.bump(this.meta, now);
@@ -677,7 +690,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   private outcome(id: string): EntryOutcome {
     const row = this.sql.exec<InboxRow>("SELECT * FROM inbox WHERE id = ?", id).toArray()[0];
     if (!row || row.state === "delivered") return { state: "delivered", result: row?.result ? (JSON.parse(row.result) as unknown) : null };
-    if (row.state === "refused") return { state: "refused", error: JSON.parse(row.error ?? "{}") as EntryError };
+    if (row.state === "refused" || row.state === "cleared") return { state: "refused", error: JSON.parse(row.error ?? "{}") as EntryError };
     return { state: "waiting" };
   }
 
@@ -700,7 +713,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       // Any turn taken on clears the earlier refused turns of agents and the platform (work 207): the agent is working again.
       if (ok)
         this.sql.exec(
-          `DELETE FROM inbox WHERE state = 'refused' AND kind = 'turn' AND n < ? AND EXISTS (SELECT 1 FROM inbox WHERE n = ? AND kind = 'turn')
+          `UPDATE inbox SET state = 'cleared' WHERE state = 'refused' AND kind = 'turn' AND n < ? AND EXISTS (SELECT 1 FROM inbox WHERE n = ? AND kind = 'turn')
              AND ("by" NOT LIKE 'user:%' OR "by" = (SELECT "by" FROM inbox WHERE n = ?))`,
           row.n,
           row.n,
@@ -712,7 +725,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     this.kick();
   }
 
-  /** Delivered and refused entries leave after 24 h. */
+  /** Delivered, refused and cleared entries leave after 24 h. */
   private sweep() {
     const now = Date.now();
     this.db.transaction(() => {
@@ -766,14 +779,33 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const sessionId = this.sessionId();
     const org = this.meta.organizationId;
     if (!sessionId || !org) throw new Error("summary: the log does not know its organization");
-    const occurrences = this.sql
-      .exec<SummaryPub["occurrences"][number]>(`SELECT epoch, seq, kind, "by", at, cause, turn_id AS turnId, said FROM occ_pending ORDER BY epoch, seq`)
+    // What waits is read in two steps, so a long backlog is never loaded whole: the sizes of its first rows, then the
+    // rows that go, SUMMARY_OCCURRENCES and SUMMARY_WORDS_CHARS at most.
+    const sizes = this.sql
+      .exec<{ epoch: number; seq: number; chars: number }>(
+        `SELECT epoch, seq, COALESCE(length(text), 0) + COALESCE(length(ask), 0) + COALESCE(length(error), 0) AS chars FROM occ_pending ORDER BY epoch, seq LIMIT ?`,
+        SUMMARY_OCCURRENCES + 1,
+      )
       .toArray();
+    const going = withinWords(sizes.slice(0, SUMMARY_OCCURRENCES), SUMMARY_WORDS_CHARS);
+    const last = going.at(-1);
+    const occurrences = last
+      ? this.sql
+          .exec<SummaryPub["occurrences"][number]>(
+            `SELECT epoch, seq, kind, "by", at, cause, turn_id AS turnId, said, text, truncated, message_id AS messageId, person_in AS personIn, ask, error
+             FROM occ_pending WHERE (epoch, seq) <= (?, ?) ORDER BY epoch, seq`,
+            last.epoch,
+            last.seq,
+          )
+          .toArray()
+      : [];
     const pub: SummaryPub = { sessionId, revision: this.meta.revision, summary: this.orgSummary(), occurrences };
     const answer = await this.peers.org(org).acceptSummary(pub);
     if (answer.revision < pub.revision) throw new Error(`summary: Org holds revision ${answer.revision}, sent ${pub.revision}`);
     this.db.transaction(() => {
       for (const o of occurrences) this.sql.exec("DELETE FROM occ_pending WHERE epoch = ? AND seq = ?", o.epoch, o.seq);
+      // The rest did not fit: Org takes occurrences only with a revision it has not seen, so they go with the next.
+      if (going.length < sizes.length) this.bump(this.meta, Date.now());
     });
   }
 
@@ -958,7 +990,12 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       }
       const store = new SqlFoldStore(this.sql);
       const sessionId = m.sessionId!;
-      for (const { event } of rows) applyEvent(state, store, sessionId, event);
+      // An occurrence's words (design 028 6.2), read as each event is folded: who is in a turn is as its end found it.
+      const words = new Map<number, OccurrenceWords>();
+      for (const { event } of rows) {
+        applyEvent(state, store, sessionId, event);
+        if (OCCURRENCES.has(event.type)) words.set(event.seq, occurrenceWords(state, store, event));
+      }
       store.flush();
       touched ||= store.touchedSummary;
       const subagentsTouched = rebuilt !== null || store.touchedSubagents;
@@ -982,7 +1019,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         if (!OCCURRENCES.has(r.event.type)) continue;
         occurred = true;
         this.sql.exec(
-          `INSERT OR REPLACE INTO occ_pending (epoch, seq, kind, "by", at, cause, turn_id, said) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT OR REPLACE INTO occ_pending (epoch, seq, kind, "by", at, cause, turn_id, said, text, truncated, message_id, person_in, ask, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           epoch,
           r.event.seq,
           r.event.type,
@@ -992,6 +1029,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           r.event.turnId ? (store.turn(r.event.turnId)?.turn.cause ?? causeOfTurn(this.sql, r.event.turnId)) : null,
           r.event.turnId ?? null,
           r.event.type === "turn.completed" ? Number(!bool(obj(r.event.data).silent) && !!obj(r.event.data).text) : null,
+          ...wordsRow(words.get(r.event.seq)!),
         );
       }
       // Spec 40.3 step 1. Any other append's lastSeq, lastText and lastActiveAt go with the next revision.

@@ -1,7 +1,7 @@
 // Bots over the HTTP API (design 028 7): what `/bots` takes and answers. Every field of an answer is there, null when empty.
 
 import type { WriteOptions } from "./client-interface.js";
-import type { AccessInput, Ask, SessionStatus } from "./session-objects.js";
+import type { AccessInput, Ask, Session, SessionAccess, SessionStatus } from "./session-objects.js";
 
 export interface Bot {
   /** Also the id of its session. */
@@ -10,10 +10,15 @@ export interface Bot {
   /** The first paragraph of what it keeps about itself. */
   summary: string | null;
   doc: { rev: number; at: string | null };
+  settings: Session["settings"];
+  access: SessionAccess;
+  metadata: Record<string, string>;
   /** The end of its feed when this was read. */
   cursor: string;
   createdAt: string;
   lastActiveAt: string | null;
+  /** When it was ended; null while it is open. An ended one is read as before, and takes no writes. */
+  endedAt: string | null;
 }
 
 /** Something a bot waits on a person for. */
@@ -51,8 +56,9 @@ export interface Conversation {
 export interface BotEventData {
   "message.received": { messageId: string; text: string; truncated: boolean };
   "message.withdrawn": { messageId: string };
+  /** Not taken, though its send was accepted: this can come later. */
   "message.refused": { messageId: string; reason: string };
-  /** `unasked`: it answers no message. */
+  /** `unasked`: no person took part in this turn. */
   "message.sent": { text: string; truncated: boolean; unasked: boolean };
   "turn.silent": Record<string, never>;
   "turn.failed": { error: { code: string; message: string }; text: string | null; truncated: boolean; unasked: boolean };
@@ -87,7 +93,7 @@ export interface BotDoc {
   at: string | null;
 }
 
-/** A bot's name, settings and access. */
+/** A bot's name, settings and access. A `metadata` key set to null is taken away. */
 export interface BotSettings {
   name?: string;
   model?: string;
@@ -95,24 +101,32 @@ export interface BotSettings {
   speed?: string;
   mode?: string;
   access?: AccessInput;
-  metadata?: Record<string, string>;
+  metadata?: Record<string, string | null>;
 }
 
 /** `POST /bots`: a new bot, `doc` being what it knows from the start; or `from`, a session that becomes one. */
-export type CreateBotBody = (BotSettings & { doc?: string }) | { from: string };
+export type CreateBotBody = (Omit<BotSettings, "metadata"> & { metadata?: Record<string, string>; doc?: string }) | { from: string };
 
 export interface PageQuery {
   limit?: number;
   cursor?: string;
 }
 
-/** `after`: what came since that cursor, oldest first; absent, from the start. `before`: what came before it, newest first. */
+/** `archived`: `"false"`, the default, the open ones; `"true"`, the ended ones; or `"all"`. */
+export interface BotsQuery extends PageQuery {
+  archived?: "true" | "false" | "all";
+}
+
+/**
+ * `after`: what came since that cursor, oldest first; absent, from the start. `before`: newest first, from the event the
+ * cursor stands at and including it, or `"latest"`, from the end.
+ */
 export type BotEventsQuery = ({ after?: string; before?: never } | { before: string; after?: never }) & {
   /** Default 100, at most 500. */
   limit?: number;
   /** A conversation's key, or `me`. */
   conversation?: string;
-  /** Whole, or a beginning and `*`: `message.*` is the transcript. */
+  /** At most 20, each whole, or a beginning and `*`: `message.*` is the transcript. */
   types?: string[];
 };
 
@@ -127,18 +141,18 @@ export interface MessageAccepted {
 /** Each throws `Refused` on an error reply, with its `code` and what else it says. */
 export interface BotsClient {
   create(body?: CreateBotBody, o?: WriteOptions): Promise<Bot>;
-  list(q?: PageQuery): Promise<{ bots: Bot[]; nextCursor: string | null }>;
+  list(q?: BotsQuery): Promise<{ bots: Bot[]; nextCursor: string | null }>;
   get(bot: string): Promise<Bot>;
   update(bot: string, body: BotSettings, o?: WriteOptions): Promise<Bot>;
-  /** Ends it and its conversations. */
+  /** Ends it and its conversations. They can still be read; `create({ from })` opens it again. */
   delete(bot: string, o?: WriteOptions): Promise<void>;
-  /** Tells the bot something without a conversation: it owes no reply. */
+  /** Tells the bot something without a conversation: it owes no reply. One it could not be given within a day is dropped. */
   tell(bot: string, text: string, o?: WriteOptions): Promise<{ turnId: string }>;
   /** Its feed: every conversation's messages, turns and needs. Read again from `cursor` for what came since. */
   events(bot: string, q?: BotEventsQuery): Promise<{ events: BotEvent[]; cursor: string; hasMore: boolean }>;
   /** `key`: one of yours, or `me` for the caller's own. */
   conversations: {
-    /** The latest message first. */
+    /** The latest message first; those without one last. */
     list(bot: string, q?: PageQuery): Promise<{ conversations: Conversation[]; nextCursor: string | null }>;
     get(bot: string, key: string): Promise<Conversation>;
     /** The one with this key, made when there is none. */

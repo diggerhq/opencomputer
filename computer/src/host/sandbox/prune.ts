@@ -34,7 +34,7 @@ import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { log } from '../../log.js';
 import type { WorkspaceStatus } from '../../protocol.js';
-import { retention, safeKey } from '../../workspaces/clones.js';
+import { retention, storageNames } from '../../workspaces/clones.js';
 import { type ScriptRunner, row } from '../../workspaces/script-runner.js';
 import { CLONES, type Mounts, WORKSPACE } from './mounts.js';
 import type { AsRunner } from './podman.js';
@@ -180,7 +180,7 @@ export function sandboxPrune(d: PruneDeps) {
           why = `prune failed: ${msg(e)}`; // tried again at the next pass
         }
       }
-      if (why) rows.push({ name: `sessions/${safeKey(r.key)}`, problem: `idle beyond retention, kept: ${why}` });
+      if (why) rows.push({ name: `sessions/${storageNames(r).dir}`, problem: `idle beyond retention, kept: ${why}` });
     }
     return rows;
   }

@@ -20,8 +20,8 @@ import type { Spool, Segment } from './telemetry-spool.js';
 
 export interface ShipperOptions {
   spool: Spool;
-  /** The collector's base URL. */
-  url: string;
+  /** The collector's base URL; read per request, so a URL a later `welcome` brings applies at once. */
+  url: () => string;
   /** The current credential; read per request, so a renewal applies at once. */
   credential: () => string | undefined;
   fetch?: typeof fetch;
@@ -48,7 +48,7 @@ export function startShipper(o: ShipperOptions): Shipper {
   const now = o.now ?? Date.now;
   const timeoutMs = o.timeoutMs ?? 10_000;
   const maxBackoff = o.maxBackoffMs ?? 60_000;
-  const endpoint = `${o.url.replace(/\/+$/, '')}/v1/events`;
+  const endpoint = () => `${o.url().replace(/\/+$/, '')}/v1/events`;
   let backoff = 0;
   let retryAt = 0;
   let stopped = false;
@@ -58,7 +58,7 @@ export function startShipper(o: ShipperOptions): Shipper {
     const batch = o.spool.load(s);
     if (!batch.events.length && !batch.turns.length) return 'sent';
     try {
-      const res = await send(endpoint, {
+      const res = await send(endpoint(), {
         method: 'POST',
         headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' },
         body: JSON.stringify({ host_boot_id: s.bootId, batch_seq: s.seq, ...batch }),

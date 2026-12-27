@@ -449,9 +449,14 @@ export const Bot = Schema.Struct({
   name: NullString,
   summary: NullString,
   doc: Schema.Struct({ rev: Count, at: Schema.NullOr(Time) }),
+  settings: Settings,
+  access: SessionAccess,
+  metadata: Schema.Record(Schema.String, Schema.String),
   cursor: Schema.String,
   createdAt: Time,
   lastActiveAt: Schema.NullOr(Time),
+  /** When it was ended; null while it is open. */
+  endedAt: Schema.NullOr(Time),
 }).annotate({ identifier: 'Bot' });
 
 export const BotDoc = Schema.Struct({ text: Schema.String, rev: Count, by: NullString, at: Schema.NullOr(Time) }).annotate({ identifier: 'BotDoc' });

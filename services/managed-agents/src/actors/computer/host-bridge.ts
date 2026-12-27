@@ -10,22 +10,12 @@
 //
 // It goes when CALVIN_PROTOCOL_MIN is 9 and the Computer itself speaks sessions.
 
+import { UNCHANGED_TO_GATEWAY, UNCHANGED_TO_HOST, type GatewayToHost9, type HostToGateway9, type ModelRoute9, type ModelRoutes9 } from "../../../../../computer/contracts/host/frames.js";
+import type { ApiInput9 } from "../../../../../computer/contracts/host/input.js";
+import type { Home9, HostCredentials9, SessionReport9, SessionSpec9 } from "../../../../../computer/contracts/host/shapes.js";
 import type { CalvinGatewayToHost, CalvinHostToGateway, CalvinApiSurface } from "../../host-protocol/frames.js";
 import type { ModelRoute } from "../../host-protocol/model.js";
 import type { CalvinPerson } from "../../host-protocol/person.js";
-import {
-  UNCHANGED_TO_GATEWAY,
-  UNCHANGED_TO_HOST,
-  type ApiInput9,
-  type GatewayToHost9,
-  type Home9,
-  type HostCredentials9,
-  type HostToGateway9,
-  type ModelRoute9,
-  type ModelRoutes9,
-  type SessionReport9,
-  type SessionSpec9,
-} from "../../host-protocol/protocol-9.js";
 import type { CalvinHarness, CalvinRoleSpec, CalvinSessionReport, CalvinSessionSpec } from "../../host-protocol/session.js";
 import { parseSessionKey } from "../../host-protocol/session-key.js";
 import { NO_MODEL_CREDENTIAL } from "./held-for-org/model-access/model-key.js";
@@ -117,27 +107,44 @@ function slackInput(slack: unknown, actorId: string, row: BridgeRow): ApiInput9 
 }
 
 /** Why a session cannot be delivered to a host at 9, before anything is sent. Undefined: it can. */
-export function deliveryRefusal(spec: CalvinSessionSpec, row: BridgeRow | undefined): string | undefined {
-  const said = session9(spec, row);
-  return "refused" in said ? said.refused : undefined;
+export function deliveryRefusal(spec: SessionAddress, row: AddressRow | undefined): string | undefined {
+  const at = addressed(spec, row);
+  return "refused" in at ? at.refused : undefined;
 }
 
-function session9(spec: CalvinSessionSpec, row: BridgeRow | undefined): SessionSpec9 | Refused {
-  const { key, kind, channel, threadTs, teamId, sessionId, owner, origin, role, forkPath: _, ...rest } = spec;
+/** What a spec says of which session it is and where it writes. */
+export type SessionAddress = Pick<CalvinSessionSpec, "key" | "sessionId" | "kind" | "channel" | "threadTs" | "teamId">;
+type AddressRow = Pick<BridgeRow, "key" | "sessionId" | "teamId" | "storageDir" | "codexName">;
+
+/** The names of a session's files and, for a Slack one, its thread: all of a spec that a row can leave unsayable. */
+function addressed<Row extends AddressRow>(
+  { key, kind, channel, threadTs, teamId, sessionId }: SessionAddress,
+  row: Row | undefined,
+): { row: Row; storage: SessionSpec9["storage"]; thread?: { team: string; channel: string; threadTs: string } } | Refused {
   if (!row || row.key !== key || row.sessionId !== sessionId) return { refused: "the spec is not of a session here" };
   // Never made here: a guess that is not the name its files have would start it in an empty workspace.
   if (!row.storageDir || !row.codexName) return { refused: "its files have no stored names" };
+  const storage = { dir: row.storageDir, codexName: row.codexName };
+  if (kind === "api") return { row, storage };
+  if (!channel || !threadTs) return { refused: "a Slack session with no thread" };
+  // The workspace is the row's, or its key's when the key is this very thread's address. Never the one installed now, which may be another.
   const address = parseSessionKey(key);
-  const said = teamId || row.teamId || undefined;
+  const keyed = address && address.channelId === channel && address.threadTs === threadTs ? address.teamId : undefined;
+  const team = teamId || row.teamId || keyed;
+  if (!team) return { refused: "its Slack workspace is not known" };
+  if (keyed && keyed !== team) return { refused: "its row and its key name different Slack workspaces" };
+  return { row, storage, thread: { team, channel, threadTs } };
+}
+
+function session9(spec: CalvinSessionSpec, found: BridgeRow | undefined): SessionSpec9 | Refused {
+  const at = addressed(spec, found);
+  if ("refused" in at) return at;
+  const { row } = at;
+  const { key, kind: _kind, channel: _channel, threadTs: _threadTs, teamId, sessionId: _id, owner, origin, role, forkPath: _, ...rest } = spec;
   let delivery: SessionSpec9["delivery"] = { mode: "plain", generation: 0 };
   let from: SessionSpec9["origin"]["slack"];
-  if (kind !== "api") {
-    if (!channel || !threadTs) return { refused: "a Slack session with no thread" };
-    // The workspace is the row's, or its key's when the key is this very thread's address. Never the one installed now, which may be another.
-    const keyed = address && address.channelId === channel && address.threadTs === threadTs ? address.teamId : undefined;
-    const team = said ?? keyed;
-    if (!team) return { refused: "its Slack workspace is not known" };
-    if (keyed && keyed !== team) return { refused: "its row and its key name different Slack workspaces" };
+  if (at.thread) {
+    const { team, channel, threadTs } = at.thread;
     const surfaceId = surfaceOf(row, team, channel, threadTs);
     delivery = {
       mode: "slack",
@@ -151,11 +158,11 @@ function session9(spec: CalvinSessionSpec, row: BridgeRow | undefined): SessionS
     };
     from = { teamId: team, channelId: channel, channelName: null, threadTs, url: null };
   }
-  const ownerTeam = delivery.mode === "slack" ? delivery.team : said;
+  const ownerTeam = delivery.mode === "slack" ? delivery.team : teamId || row.teamId || undefined;
   return {
     ...rest,
-    sessionId,
-    storage: { dir: row.storageDir, codexName: row.codexName },
+    sessionId: row.sessionId,
+    storage: at.storage,
     owner: { ...home(owner), id: owner.userId || (owner.slackUserId && ownerTeam ? `slack:${ownerTeam}:${owner.slackUserId}` : null) },
     origin: { type: origin?.type ?? "slack", ...(origin?.client ? { client: origin.client } : {}), ...(from ? { slack: from } : {}) },
     delivery,

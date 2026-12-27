@@ -151,7 +151,7 @@ import {
   type CalvinGatewayToHost,
   type CalvinHostToGateway,
 } from "../../host-protocol/frames.js";
-import type { GatewayToHost9, HelloHead, HostToGateway9 } from "../../host-protocol/protocol-9.js";
+import type { GatewayToHost9, HelloHead, HostToGateway9 } from "../../../../../computer/contracts/host/frames.js";
 import type { ModelProfile, ModelRoute } from "../../host-protocol/model.js";
 import { type CalvinPerson, personFor } from "../../host-protocol/person.js";
 import type { CalvinPreviewConfig } from "../../host-protocol/previews.js";
@@ -697,6 +697,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         const socket = this.socket();
         return socket && socketProtocol(socket) >= SESSION_PROTOCOL ? deliveryRefusal(spec, this.api.rowByKey(spec.key)) : undefined;
       },
+      tellHeld: (sessionId) => this.oweHeld(sessionId),
       routeSession: async (session, member, slackUser) => {
         const socket = this.socket();
         const stale = socket !== undefined && staleProtocol(socket);
@@ -2262,11 +2263,25 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** A billing notice owed to Slack, in order with the others (one group), and sent now. */
   private oweSlack(key: string, n: BillingNotice): void {
     owed.add(this.store, { group: BILLING_NOTICES, key, call: "billing", body: n });
-    this.ctx.waitUntil(this.api.runOwed(BILLING_NOTICES).catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", event: "computer.billing_notice_failed", message: errorText(error) }))));
+    this.sendNotices(BILLING_NOTICES, "computer.billing_notice_failed");
   }
 
-  /** The calls owed here that are not drains: billing notices to Slack, measured when shown (086 funnel). */
+  /** That a session's messages are held, owed once to its Slack thread (`held:<id>`): its drain is tried again for a day. */
+  private oweHeld(sessionId: string): void {
+    const held = `held:${sessionId}`;
+    if (this.setting(held)) return;
+    this.put(held, "1");
+    owed.add(this.store, { group: held, call: "held", body: sessionId });
+    this.sendNotices(held, "computer.held_notice_failed");
+  }
+
+  private sendNotices(group: string, failed: string): void {
+    this.ctx.waitUntil(this.api.runOwed(group).catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", event: failed, message: errorText(error) }))));
+  }
+
+  /** The calls owed here that are not drains: notices to Slack, a billing one measured when shown (086 funnel). */
   private async sendOwed(call: string, body: unknown): Promise<void> {
+    if (call === "held") return this.actors.slack().held(body as string);
     if (call !== "billing") {
       console.warn(JSON.stringify({ level: "warn", event: "computer.owed_unknown", call }));
       return;
@@ -3434,13 +3449,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
   }
 
+  /** One person, by the table's key: this is read for every spec sent, and for every row a first wake pins. */
   private person(slackUserId: string): CalvinPerson {
-    return this.people().find((p) => p.slackUserId === slackUserId) ?? personFor(slackUserId);
+    return this.people("WHERE slack_user_id = ?", slackUserId)[0] ?? personFor(slackUserId);
   }
 
-  private people(): CalvinPerson[] {
+  private people(where = "", ...values: string[]): CalvinPerson[] {
     return [...this.ctx.storage.sql.exec<{ slackUserId: string; dir: string; gitName: string; gitEmail: string }>(
-      "SELECT slack_user_id AS slackUserId, dir, git_name AS gitName, git_email AS gitEmail FROM people ORDER BY slack_user_id",
+      `SELECT slack_user_id AS slackUserId, dir, git_name AS gitName, git_email AS gitEmail FROM people ${where} ORDER BY slack_user_id`,
+      ...values,
     )].map((row) => ({ ...row }));
   }
 

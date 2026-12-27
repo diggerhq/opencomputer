@@ -8,7 +8,8 @@ import { startCheckIns, thought } from "../check-in.js";
 import { parse } from "../parse-json.js";
 import { hasLink } from "../links.js";
 import { placeRefusal } from "../placement.js";
-import { childrenOf, descendantsOf, readSession, threadOfTrack, type SessionRec } from "../records.js";
+import { conversationFree, conversationsOf, isSelf, personKey, selfOf } from "../conversations.js";
+import { childrenOf, descendantsOf, isConversation, readSession, threadOfTrack, type SessionRec } from "../records.js";
 import { liveSchedules, readRun, readSchedule } from "../schedule-rows.js";
 import { summaryOf, working } from "../summary.js";
 import type { Tx } from "../tx.js";
@@ -83,10 +84,14 @@ const threadPlace: MutationFn = (tx, p, args, edge) => {
 
 // ------------------------------------------------------------------ done, reopen, keep, bot
 
-/** Whether the agent `p` is a bot, and `s` is directly under it and began with it or a schedule of its: its to end (design 028 7). */
+/**
+ * Whether the agent `p` is a bot, and `s` is directly under it and began with it, one of its conversations or a schedule
+ * of its: its to end (design 028 5.1, 7). Never a conversation, and never a conversation's to end.
+ */
 function botStarted(tx: Tx, p: Principal, s: SessionRec): boolean {
-  if (p.kind !== "agent" || !p.session || s.parent_session !== p.session || readSession(tx.sql, p.session)?.bot !== 1) return false;
-  if (s.created_by === `agent:${p.session}`) return true;
+  const bot = p.kind === "agent" && p.session && s.parent_session === p.session ? readSession(tx.sql, p.session) : null;
+  if (!bot || bot.bot !== 1 || s.conversation_key !== null) return false;
+  if (s.created_by === `agent:${bot.id}` || conversationsOf(tx.sql, bot).some((c) => s.created_by === `agent:${c.id}`)) return true;
   const run = readRun(tx.sql, s.run_of);
   return run !== null && readSchedule(tx.sql, run.schedule_id)?.session_id === p.session;
 }
@@ -114,6 +119,8 @@ const threadDone: MutationFn = (tx, p, args) => {
   if (isRefusal(t)) return t;
   const bot = botStarted(tx, p, t.s);
   if (!ownerOnly(p, t.s) && !bot) return refuse("not_found");
+  // It ends with its bot and no other way (design 028 3.4).
+  if (isConversation(tx.sql, t.s)) return refuse("refused", "is_conversation");
   if (t.s.done_at !== null) return applied();
   if (bot) {
     if (!isStr(args.outcome, 500)) return refuse("invalid_request", "outcome");
@@ -169,12 +176,19 @@ const threadBot: MutationFn = (tx, p, args) => {
   const s = readSession(tx.sql, args.sid);
   const starter = p.kind === "agent" && s?.created_by === `agent:${p.session}`;
   if (!s || s.role === "actor" || !(ownerOnly(p, s) || ownAgent(p, s) || starter)) return refuse("not_found");
+  if (isConversation(tx.sql, s)) return refuse("refused", "is_conversation");
   if ((s.bot === 1) === args.bot) return applied();
   if (p.kind === "agent" && s.bot_by !== null && isPerson(s.bot_by)) return refuse("refused", "user_set");
   if (args.bot && s.parent_session !== null) return refuse("refused", "not_top");
+  // Its place in Slack cannot move to a conversation yet (conversations.ts), and a bot's own thread takes no person's words.
+  if (args.bot && s.slack_thread_key !== null) return refuse("refused", "slack_thread");
+  // A client made a thread with the id its owner's conversation would have: that thread is not taken for it.
+  if (args.bot && !conversationFree(tx.sql, s, personKey(s.owner))) return refuse("refused", "conversation_taken");
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
   if (args.bot) startCheckIns(tx, s.id);
+  // Becoming one gives it its owner's conversation, and those it had the last time (changes.ts, `becomeBot`). They are not
+  // rows of the op: an Undo leaves them beneath it, threads with a key, as un-making it does.
   ch.set("session", s.id, { bot: args.bot ? 1 : 0, bot_by: by, ...(args.bot && s.done_at === null ? { earlier_at: null } : {}) });
   // It said it had finished, before it was one that does not.
   if (args.bot) {
@@ -239,6 +253,8 @@ const threadAttention: MutationFn = (tx, p, args, edge) => {
   if (isRefusal(t)) return t;
   if (!ownAgent(p, t.s)) return refuse("not_found");
   const by = byFor(p, args);
+  // The person is in a conversation, not here: it tells that conversation, which asks them (design 028 5.1).
+  if (what !== null && isSelf(t.s)) return refuse("refused", "bot_no_need");
   if (what === null) {
     closeNeeds(tx, t.s.id, "withdrawn", by);
     return applied();
@@ -269,8 +285,11 @@ const threadWriters: MutationFn = (tx, p, args) => {
   if (isRefusal(t)) return t;
   if (!(p.kind === "platform" || ownsSession(p, t.s) || (isMember(p) && p.admin))) return refuse("not_found");
   const ch = new Changes(tx, byFor(p, args));
-  ch.set("session", t.s.id, { writers: JSON.stringify(w === "members" ? "members" : [...new Set(w as string[])]) });
-  const op = ch.op({ name: "thread.writers", args: { sid: t.s.id, writers: w }, sessionId: t.s.id, audience: t.s.audience });
+  // Asked of a conversation, it is asked of its bot, and a bot's are each of its conversations' (design 028 5.1): one op, so Undo restores them all.
+  const s = selfOf(tx.sql, t.s) ?? t.s;
+  const writers = JSON.stringify(w === "members" ? "members" : [...new Set(w as string[])]);
+  for (const each of [s, ...conversationsOf(tx.sql, s)]) ch.set("session", each.id, { writers });
+  const op = ch.op({ name: "thread.writers", args: { sid: s.id, writers: w }, sessionId: s.id, audience: s.audience });
   return applied({ op });
 };
 
@@ -296,20 +315,25 @@ const threadDelete: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   if (!ownerOnly(p, t.s)) return refuse("not_found");
-  const under = childrenOf(tx.sql, t.s.id);
+  // It goes with its bot, and no other way (design 028 7.7).
+  if (isConversation(tx.sql, t.s)) return refuse("refused", "is_conversation");
+  // `keep` keeps work, never a thread with a conversation's key: that never leaves the thread it is beneath, so it goes with it.
+  const keyed = childrenOf(tx.sql, t.s.id).filter((c) => c.conversation_key !== null);
+  const under = childrenOf(tx.sql, t.s.id).filter((c) => c.conversation_key === null);
   const seen = under.filter((c) => seesSession(tx.sql, p, c));
   if (seen.length > 0 && !threads) return refuse("refused", "choose_threads", { threads: seen.map((c) => c.id) });
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
   const top = (c: SessionRec) => ch.set("session", c.id, { parent_session: null, placed_by: by, position: tx.now });
   if (threads === "delete") {
-    const all = descendantsOf(tx.sql, t.s.id);
+    const all = descendantsOf(tx.sql, t.s.id).filter((d) => d.conversation_key === null);
     const going = new Set([t.s.id, ...all.filter((d) => seesSession(tx.sql, p, d)).map((d) => d.id)]);
     for (const d of all) if (!going.has(d.id) && d.parent_session !== null && going.has(d.parent_session)) top(d);
     for (const d of all.reverse()) if (going.has(d.id)) deleteThread(tx, d);
   } else {
     for (const c of under) top(c);
   }
+  for (const c of keyed) deleteThread(tx, c);
   deleteThread(tx, t.s);
   return applied();
 };
