@@ -89,7 +89,7 @@ describe("Org's transaction", () => {
 
 // ------------------------------------------------------------------ the actor, with fakes for the others
 
-import type { FeedFrame, FeedPush, OrgRpc, SummaryPub } from "../src/actors/org/contract.js";
+import type { FeedFrame, FeedPush, OrgRpc, Start, SummaryPub } from "../src/actors/org/contract.js";
 import type { EventsPage, EventsQuery, Summary } from "../src/actors/session-log/contract.js";
 import type { OrgDurableObject, OrgOut } from "../src/actors/org/durable-object.js";
 import type { StoredRepository, TokenMinter } from "../src/actors/org/repository.js";
@@ -461,6 +461,11 @@ describe("Org: session access (spec 36.2)", () => {
     });
   });
 
+  const started = (s: Start | null) => {
+    if (!s?.bot) throw new Error("not a bot's start");
+    return s;
+  };
+
   it("starts a thread's own agent, and nobody else, from its summary; a bot's also from its Doc and what is open under it", async () => {
     await withActor("start", async (org, _fakes, sql) => {
       const a = member("usr_a", "start");
@@ -476,20 +481,28 @@ describe("Org: session access (spec 36.2)", () => {
 
       expect(await org.start(agentOf(SID), SID)).toEqual({ bot: false, summary: "Minds the inbox" });
       await org.mutate(a, { name: "thread.bot", args: { sid: SID, bot: true }, idem: "b1" });
-      expect(await org.start(agentOf(SID), SID)).toMatchObject({ bot: true, summary: "Minds the inbox", doc: { rev: 1, text: "Kept" }, threads: [{ id: SID }, { id: open, parent: SID }, { id: below, parent: open }] });
+      expect(await org.start(agentOf(SID), SID)).toMatchObject({ bot: true, summary: "Minds the inbox", doc: { rev: 1, by: `agent:${SID}`, text: "Kept", length: 4 }, open: 2 });
+      expect(started(await org.start(agentOf(SID), SID)).threads.map((t) => [t.id, t.parent])).toEqual(expect.arrayContaining([[SID, null], [open, SID], [below, open]]));
+      const long = `${"a".repeat(24_000)}TAIL`;
+      await org.mutate(a, { name: "doc.save", args: { sid: SID, baseRev: 1, text: long, spans: [] }, idem: "s2" });
+      expect(started(await org.start(agentOf(SID), SID)).doc).toEqual({ rev: 2, by: "user:usr_a", text: "a".repeat(24_000), length: 24_004 });
       for (const other of [a, agentOf(open), { ...agentOf(SID), role: "actor" as never, session: over }]) expect(await org.start(other, SID)).toBeNull();
     });
   });
 
-  it("lists more threads than a query has parameters for", async () => {
+  it("lists more threads than a query has parameters for, and says how many it leaves out of a bot's start", async () => {
     await withActor("many", async (org, _fakes, sql) => {
       const a = member("usr_a", "many");
       await org.createSession(a, { id: SID });
       const columns = sql.exec<{ name: string }>("PRAGMA table_info(session)").map((c) => c.name);
       const from = columns.map((c) => (c === "id" ? "printf('cs_%016d', n + 1000)" : c === "parent_session" ? "s.id" : `s.${c}`)).join(", ");
-      sql.exec(`WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < 150) INSERT INTO session (${columns.join(", ")}) SELECT ${from} FROM k, session s WHERE s.id = ?`, SID);
+      sql.exec(`WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < 300) INSERT INTO session (${columns.join(", ")}) SELECT ${from} FROM k, session s WHERE s.id = ?`, SID);
       const agent: Principal = { ...a, subject: SID, kind: "agent", via: "agent", audiences: [], session: SID };
-      expect((await org.overview(agent)).threads).toHaveLength(151);
+      expect((await org.overview(agent)).threads).toHaveLength(301);
+      sql.exec("UPDATE session SET bot = 1 WHERE id = ?", SID);
+      sql.exec("UPDATE session SET blocked = 1 WHERE id = 'cs_0000000000001300'");
+      const start = started(await org.start(agent, SID));
+      expect([start.open, start.threads.length, start.threads[1]]).toMatchObject([300, 201, { id: "cs_0000000000001300", state: "needs_you" }]);
     });
   });
 

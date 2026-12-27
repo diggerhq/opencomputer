@@ -257,9 +257,36 @@ export type MutateReply =
 /** Whose schedules, and which: `status` defaults to those not ended. `owner`: `me`, `anyone` or a member. */
 export type SchedulesQuery = { session?: string; owner?: string; status?: ScheduleStatus[]; limit?: number; cursor?: string };
 export type RunsQuery = { status?: RunStatus[]; limit?: number; cursor?: string };
-export type Overview = { tracks: unknown[]; threads: unknown[] };
-/** What a thread's own agent starts from (design 028 5.1). `threads`: the bot itself, then what is open under it, each as in `Overview`. */
-export type Start = { bot: false; summary: string | null } | { bot: true; summary: string | null; doc: { rev: number; text: string }; threads: unknown[] };
+/** A thread as list_work and the start block say it. */
+export type ThreadLine<R> = {
+  id: string;
+  title: string;
+  parent: string | null;
+  state: "done" | "needs_you" | "finished" | "working" | "earlier" | "idle";
+  outcome: string | null;
+  status: string;
+  /** The open ones a person sees. */
+  needs: { id: string; what: string }[];
+  results: R;
+  /** Not yet ended; `input` cut short. */
+  schedules: (Pick<Schedule, "id" | "when" | "status" | "nextAt" | "input"> & { lastRun: RunStatus | null })[];
+};
+export type LineResult = { id: string; type: string; ref: string; title: string | null; state: string | null };
+export type Overview = { tracks: unknown[]; threads: ThreadLine<LineResult[]>[] };
+/** What a thread's own agent starts from (design 028 5.1), `at` the time it was read. */
+export type Start =
+  | { bot: false; summary: string | null }
+  | {
+      bot: true;
+      summary: string | null;
+      at: string;
+      /** `by`: who saved `rev` (`agent:cs_…` for an agent), null before the first save. `text`: its beginning, of `length` characters. */
+      doc: { rev: number; by: string | null; text: string; length: number };
+      /** The bot itself, then those open beneath it: waiting on the person first, then the latest active. `results`: how many. */
+      threads: ThreadLine<number>[];
+      /** How many are open beneath it, listed here or not. */
+      open: number;
+    };
 /** A thread's page, section by section, in the order it shows them. */
 export type Page = { id: string; title: string; sections: { name: "needs" | "threads" | "made"; rows: PageRow[] }[] };
 /** `thread`: the one it is from when that is not the page's own. `setBy`: who last set `visible`; null when nobody has. */
