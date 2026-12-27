@@ -258,6 +258,8 @@ export type MutateReply =
 export type SchedulesQuery = { session?: string; owner?: string; status?: ScheduleStatus[]; limit?: number; cursor?: string };
 export type RunsQuery = { status?: RunStatus[]; limit?: number; cursor?: string };
 export type Overview = { tracks: unknown[]; threads: unknown[] };
+/** What a thread's own agent starts from (design 028 5.1). `threads`: the bot itself, then what is open under it, each as in `Overview`. */
+export type Start = { bot: false; summary: string | null } | { bot: true; summary: string | null; doc: { rev: number; text: string }; threads: unknown[] };
 /** A thread's page, section by section, in the order it shows them. */
 export type Page = { id: string; title: string; sections: { name: "needs" | "threads" | "made"; rows: PageRow[] }[] };
 /** `thread`: the one it is from when that is not the page's own. `setBy`: who last set `visible`; null when nobody has. */
@@ -344,6 +346,8 @@ export interface OrgRpc {
   /** The merge (of `head`) or revert `p` is about to ask GitHub for, so the webhook of it is theirs and nobody else begins one; null: GitHub refused, it is off. */
   mergeIntent(p: Principal, id: string, intent: { head: string } | "revert" | null): Promise<Reply<object>>;
   overview(p: Principal): Promise<Overview>;
+  /** What `sessionId` starts from; null unless `p` is its own agent. */
+  start(p: Principal, sessionId: string): Promise<Start | null>;
   /** A thread's page as a person sees it (design 026 4.3); null when `p` may not see the thread. */
   page(p: Principal, sessionId: string): Promise<Page | null>;
   /** The links in a thread and to it, and its highlights (links.ts); null when `p` may not see the thread. */

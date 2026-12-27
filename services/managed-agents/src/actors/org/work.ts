@@ -1,7 +1,7 @@
 // Org's arrows in from the machine and GitHub, the work reads, the digest, the Slack echo
 // and ageing (spec 36.1, 37.1, 40.6, 40.8, 40.9). Pure functions over `Sql`.
 
-import type { DocRev, MachinePub, MutateReply, Overview, PullPub, ResultRow, ReviewRow, Row, SlackEcho } from "./contract.js";
+import type { DocRev, MachinePub, MutateReply, Overview, PullPub, ResultRow, ReviewRow, Row, SlackEcho, Start } from "./contract.js";
 import type { Reply } from "../../durable/rpc-reply.js";
 import { cursor } from "../../durable/cursor.js";
 import { platformPrincipal, type Principal } from "../../auth/principal.js";
@@ -26,7 +26,7 @@ import { HAS_LIVE_SCHEDULE, liveSchedules, scheduleLine } from "./schedule-rows.
 import { runOnEvent } from "./schedules.js";
 import { statusOf, summaryOf, working } from "./summary.js";
 import { transact } from "./tx.js";
-import { audiencesOf, readsWork, seesSession } from "./who-may.js";
+import { audiencesOf, isOwnSession, readsWork, seesSession } from "./who-may.js";
 
 export const EARLIER_AFTER_MS = 7 * DAY_MS;
 
@@ -161,7 +161,8 @@ export function linkPerson(sql: Sql, now: number, from: string, to: string): voi
 // ------------------------------------------------------------------ the work reads (spec 37.1)
 
 const rawResults = (sql: Sql, sessionIds: string[]): Raw[] =>
-  sessionIds.length === 0 ? [] : sql.exec<Raw>(`SELECT * FROM result WHERE session_id IN (${marks(sessionIds)}) ORDER BY id`, ...sessionIds);
+  // As one parameter: a query takes at most 100, and a list of threads is longer.
+  sql.exec<Raw>("SELECT * FROM result WHERE session_id IN (SELECT value FROM json_each(?)) ORDER BY id", JSON.stringify(sessionIds));
 
 /** The rows of a read as its reader takes them: to one that did not announce `things`, tracks and places (legacy-projection.ts). */
 const shaped = (sql: Sql, rows: (Row & { audience: string })[], legacy: boolean | undefined): Row[] => (legacy ? project(sql, rows, new Set(LEGACY_KINDS)).rows : rows).map(forClient);
@@ -337,6 +338,41 @@ export function stateOf(sql: Sql, s: SessionRec): "done" | "needs_you" | "finish
 }
 export const nameOf = (s: SessionRec): string => s.title ?? summaryOf(s).agentTitle ?? summaryOf(s).title ?? "Untitled";
 
+/** What list_work and the start block say of each of `rows`: its parent, state, open needs, results and live schedules. */
+function lines(sql: Sql, rows: SessionRec[]): unknown[] {
+  const results = new Map<string, unknown[]>();
+  for (const r of rawResults(sql, rows.map((s) => s.id))) {
+    const list = results.get(r.session_id as string) ?? [];
+    list.push({ id: r.id, type: r.kind, ref: r.ref, title: r.title, state: r.state });
+    results.set(r.session_id as string, list);
+  }
+  return rows.map((s) => ({
+    id: s.id,
+    title: nameOf(s),
+    parent: s.parent_session,
+    state: stateOf(sql, s),
+    outcome: s.outcome,
+    status: statusOf(summaryOf(s)),
+    needs: shownNeeds(sql, s.id).map((n) => ({ id: n.id, what: n.what })),
+    results: results.get(s.id) ?? [],
+    schedules: liveSchedules(sql, s.id).map((l) => scheduleLine(sql, l)),
+  }));
+}
+
+/**
+ * What a thread's own agent starts from (design 028 5.1), read by its runner: whether it is a bot and the summary above its
+ * text box; for a bot also its Doc, and itself and every thread under it that is not Done, as list_work says them.
+ * Null for anyone else.
+ */
+export function start(sql: Sql, p: Principal, sessionId: string): Start | null {
+  const s = isOwnSession(p, sessionId) ? readSession(sql, sessionId) : null;
+  if (!s) return null;
+  if (s.bot !== 1) return { bot: false, summary: s.page_summary };
+  const { rev, text } = docOf(sql, s);
+  const open = descendantsOf(sql, s.id).filter((t) => t.done_at === null);
+  return { bot: true, summary: s.page_summary, doc: { rev, text }, threads: lines(sql, [s, ...open].slice(0, 500)) };
+}
+
 /**
  * list_work (design 026 7.3): the threads the caller reaches, each with its parent, state, open needs
  * and results; no conversation text, and no tracks. An agent: the thread it is under, itself and
@@ -358,26 +394,7 @@ export function overview(sql: Sql, p: Principal): Overview {
   } else {
     sessionRows = sql.exec<SessionRec>("SELECT * FROM session WHERE earlier_at IS NULL AND role IS NOT 'actor' AND owner = ? ORDER BY position DESC LIMIT 500", p.subject);
   }
-  const results = new Map<string, unknown[]>();
-  for (const r of rawResults(sql, sessionRows.map((s) => s.id))) {
-    const list = results.get(r.session_id as string) ?? [];
-    list.push({ id: r.id, type: r.kind, ref: r.ref, title: r.title, state: r.state });
-    results.set(r.session_id as string, list);
-  }
-  return {
-    tracks: [],
-    threads: sessionRows.map((s) => ({
-      id: s.id,
-      title: nameOf(s),
-      parent: s.parent_session,
-      state: stateOf(sql, s),
-      outcome: s.outcome,
-      status: statusOf(summaryOf(s)),
-      needs: shownNeeds(sql, s.id).map((n) => ({ id: n.id, what: n.what })),
-      results: results.get(s.id) ?? [],
-      schedules: liveSchedules(sql, s.id).map((l) => scheduleLine(sql, l)),
-    })),
-  };
+  return { tracks: [], threads: lines(sql, sessionRows) };
 }
 
 // ------------------------------------------------------------------ the digest (design 026 5.5)

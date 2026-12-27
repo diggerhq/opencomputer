@@ -62,6 +62,7 @@ const ROUTES: [op: string, method: string, path: string][] = [
   ["work.threads", "GET", "/work/threads"],
   ["work.thread", "GET", "/work/threads/cs_01h"],
   ["work.page", "GET", "/work/threads/cs_01h/page"],
+  ["work.start", "GET", "/work/threads/cs_01h/start"],
   ["work.links", "GET", "/work/threads/cs_01h/links"],
   ["work.doc", "GET", "/work/threads/cs_01h/doc"],
   ["work.doc.revisions", "GET", "/work/threads/cs_01h/doc/revisions/3"],
