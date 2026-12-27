@@ -1,12 +1,17 @@
 // The same message in protocol 8 and in 9, for every frame 9 changes: what the gateway's bridge must turn one into
 // the other by (test/host-bridge.test.ts). Two sessions: a Slack thread's, whose key is its address, and one with no thread, whose key is its id.
 
+import type * as Nine from "../../../../computer/contracts/host/frames.js";
 import type { GatewayToHost9, HostToGateway9, UnchangedToGateway, UnchangedToHost, UNCHANGED_TO_GATEWAY, UNCHANGED_TO_HOST } from "../../../../computer/contracts/host/frames.js";
 import type { ApiInput9 } from "../../../../computer/contracts/host/input.js";
-import type { Home9, SessionSpec9 } from "../../../../computer/contracts/host/shapes.js";
-import type { CalvinGatewayToHost, CalvinHostToGateway } from "../../src/host-protocol/frames.js";
+import type { Harness9, Home9, SessionRole9, SessionSpec9, SessionStatus9 } from "../../../../computer/contracts/host/shapes.js";
+import type { CalvinApiActor, CalvinDelta, CalvinJournalReport } from "../../src/host-protocol/api-shapes.js";
+import type { CalvinApiAttachment, CalvinGatewayToHost, CalvinHostToGateway } from "../../src/host-protocol/frames.js";
+import type { ModelObserved, ModelProfile, ModelRoute } from "../../src/host-protocol/model.js";
 import type { CalvinPerson } from "../../src/host-protocol/person.js";
-import type { CalvinSessionSpec } from "../../src/host-protocol/session.js";
+import type { CalvinPreviewRequest } from "../../src/host-protocol/previews.js";
+import type { SecretRequest, SessionSecret } from "../../src/host-protocol/secrets.js";
+import type { CalvinHarness, CalvinRoleSpec, CalvinSessionSpec, CalvinSessionStatus } from "../../src/host-protocol/session.js";
 
 type Pair<Eight, Nine> = { eight: Eight; nine: Nine };
 type ToHost = Exclude<GatewayToHost9["t"] & CalvinGatewayToHost["t"], (typeof UNCHANGED_TO_HOST)[number]>;
@@ -24,13 +29,40 @@ export const noFrameForgotten: [Missing] extends [never] ? true : Missing = true
 /** Every field written out with whether it may be absent, which being assignable to each other does not see. */
 type Plain<T> = T extends readonly (infer E)[] ? Plain<E>[] : T extends object ? { [K in keyof T]-?: [{} extends Pick<T, K> ? "may be absent" : "always", Plain<T[K]>] } : T;
 type Same<A, B> = [Plain<A>, Plain<B>] extends [Plain<B>, Plain<A>] ? true : false;
-/** The frames 9 does not change are declared on both sides until the floor is 9: names each that is not the same in both. */
+/** The frames 9 does not change are declared on both sides until the floor is 9: names each that is not the same in both, and each part in `Carried`. */
 type Drifted =
   | { [T in UnchangedToHost["t"]]: Same<Extract<UnchangedToHost, { t: T }>, Extract<CalvinGatewayToHost, { t: T }>> extends true ? never : T }[UnchangedToHost["t"]]
   | { [T in UnchangedToGateway["t"]]: Same<Extract<UnchangedToGateway, { t: T }>, Extract<CalvinHostToGateway, { t: T }>> extends true ? never : T }[UnchangedToGateway["t"]]
   | Exclude<UnchangedToHost["t"], (typeof UNCHANGED_TO_HOST)[number]>
-  | Exclude<UnchangedToGateway["t"], (typeof UNCHANGED_TO_GATEWAY)[number]>;
+  | Exclude<UnchangedToGateway["t"], (typeof UNCHANGED_TO_GATEWAY)[number]>
+  | { [K in keyof Carried]: Carried[K] extends true ? never : K }[keyof Carried];
 export const noFrameDrifted: [Drifted] extends [never] ? true : Drifted = true;
+
+type To9<T extends GatewayToHost9["t"]> = Extract<GatewayToHost9, { t: T }>;
+type From9<T extends HostToGateway9["t"]> = Extract<HostToGateway9, { t: T }>;
+type WelcomeChanged = "protocol" | "credentials" | "people" | "models";
+/**
+ * What a frame 9 does change still carries as it was: the bridge passes each through untouched, so it too is declared
+ * on both sides until the floor is 9. A field added to one alone would compile, and a host at 9 would never hear of it.
+ */
+type Carried = {
+  welcome: Same<Omit<To9<"welcome">, WelcomeChanged>, Omit<Extract<CalvinGatewayToHost, { t: "welcome" }>, WelcomeChanged>>;
+  secret: Same<Nine.SessionSecret9, SessionSecret>;
+  secretRequest: Same<Nine.SecretRequest9, SecretRequest>;
+  attachment: Same<Nine.Attachment9, CalvinApiAttachment>;
+  actor: Same<Nine.Actor9, CalvinApiActor>;
+  journalReport: Same<Nine.JournalReport9, CalvinJournalReport>;
+  profile: Same<Nine.ModelProfile9, ModelProfile>;
+  profileRoute: Same<Nine.ProfileRoute9, Omit<Extract<ModelRoute, { mode: "profile" }>, "owner">>;
+  refuseRoute: Same<Nine.RefuseRoute9, Extract<ModelRoute, { mode: "refuse" }>>;
+  observed: Same<Omit<Nine.ModelObserved9, "sessionId">, Omit<ModelObserved, "sessionKey">>;
+  delta: Same<Omit<Nine.Delta9, "afterSeq">, CalvinDelta>;
+  token: Same<Omit<From9<"token">, "sessionId">, Omit<Extract<CalvinHostToGateway, { t: "token" }>, "sessionKey">>;
+  previewRequest: Same<From9<"preview">["req"], CalvinPreviewRequest>;
+  harness: Same<Harness9, CalvinHarness>;
+  role: Same<SessionRole9, CalvinRoleSpec>;
+  status: Same<SessionStatus9, CalvinSessionStatus>;
+};
 
 export const SLACK_KEY = "T01ACME:C02GENERAL:1791000000.000100";
 export const SLACK_ID = "cs_4k7m2p9q3r8s5t6v";
