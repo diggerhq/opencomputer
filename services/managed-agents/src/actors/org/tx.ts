@@ -79,6 +79,8 @@ export interface StartInput {
   /** Whose words the first input is. Default: the platform. */
   as?: Principal;
   attachments?: AttachmentMeta[];
+  /** Why the first input's turn runs, when it is not just its sender's message: a need's answer (`answer:<need>`). */
+  cause?: string;
   /** The run of a schedule the first input is of (design 027): its cause, and what its sender writes back to. */
   runId?: string;
   /**
@@ -346,7 +348,7 @@ export class Tx {
     if (extra.firstInput !== undefined) {
       // The same body the edge's own `accept` of this turn sends (http/api/session-routes.ts), so a duplicate's hash matches.
       const turn = { input: extra.firstInput, ifBusy: "queue", ...(extra.attachments?.length ? { attachments: extra.attachments } : {}) };
-      this.accept(sessionId, { id: extra.turnId ?? firstTurnId(sessionId), kind: "turn", body: turn, trace: extra.trace, runId: extra.runId, starts: true }, extra.as);
+      this.accept(sessionId, { id: extra.turnId ?? firstTurnId(sessionId), kind: "turn", body: turn, trace: extra.trace, runId: extra.runId, cause: extra.cause, starts: true }, extra.as);
     }
     this.owe({ group: sessionId, key: `start:${sessionId}`, call: "Computer.start", body: { sessionId, harness: extra.harness, trace: extra.trace, ...(extra.idle ? { idle: true } : {}) } });
   }

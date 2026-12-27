@@ -7,6 +7,7 @@ import type { OrgOut } from "../src/actors/org/out.js";
 import type { MutateReply, SummaryOccurrence, SummaryPub } from "../src/actors/org/contract.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
+import { conversationId, personKey } from "../src/actors/org/conversations.js";
 import { platformNeed } from "../src/actors/org/needs.js";
 import { acceptSummary, mutate } from "../src/actors/org/feed.js";
 import { FEED_TYPES_MAX, feedCursor, feedEnd, feedOf, type BotEvent, type FeedPage, type Sees } from "../src/actors/org/bot-feed.js";
@@ -151,6 +152,8 @@ async function world(fn: (w: World) => Promise<void> | void): Promise<void> {
     };
     org.out = out;
     w.seed(BOT, { bot: true });
+    // Its owner's conversation makes it one the hourly pass has nothing to do for (`convertBots`).
+    w.seed(conversationId(BOT, personKey("usr_a")), { parent: BOT, key: personKey("usr_a") });
     w.seed(TALK, { parent: BOT, key: "support:1" });
     w.seed(TALK2, { parent: BOT, key: "support:2" });
     w.seed(WORK, { parent: TALK });
@@ -361,7 +364,9 @@ describe("feedOf: whose rows", () => {
       w.says(TALK, "Please look into it");
       const { needId } = (send(w.sql, agent(deeper), "thread.attention", { sid: deeper, what: "Which region?" }) as { value: { needId: string } }).value;
       send(w.sql, agent(WORK), "thread.attention", { sid: WORK, what: "Under the conversation" });
-      send(w.sql, agent(BOT), "thread.attention", { sid: BOT, what: "The self's own" });
+      // The self asks nobody by itself; one the platform raises on it is no conversation's.
+      expect(send(w.sql, agent(BOT), "thread.attention", { sid: BOT, what: "The self's own" })).toMatchObject({ error: { reason: "bot_no_need" } });
+      transact(w.sql, Date.now(), (tx) => platformNeed(tx, { id: "nd_platform0002", session: { id: BOT, audience: "members" as never }, what: "The platform's", options: null }));
       const needs = page(feedOf(w.sql, BOT, { types: ["need.opened"] })).events.map((e) => [e.sessionId, e.conversation, (e.data.need as { conversation: string | null }).conversation]);
       // The event's `conversation` is where it happened; the need's is whose work it is.
       expect(needs).toEqual([

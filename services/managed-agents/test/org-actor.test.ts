@@ -16,6 +16,7 @@ import { overview } from "../src/actors/org/work.js";
 import { accessOf } from "../src/actors/org/access.js";
 import { reach } from "../src/actors/org/who-may.js";
 import type { WorkEditItem, WorkEditResult } from "../src/actors/org/mutations/table.js";
+import { conversationId, personKey } from "../src/actors/org/conversations.js";
 import { begunOf, begunText, begunTold, begunTurn, routesDue, type RouteArgs } from "../src/actors/org/actor.js";
 
 /** A person's actor and what is sent elsewhere (work 182), on a real Durable Object's storage. */
@@ -238,6 +239,22 @@ describe("route.answer", () => {
 });
 
 describe("route.correct", () => {
+  it("refuses a bot whose conversation with the person another thread has the id of, and starts no thread beneath it", async () => {
+    await withOrg((sql) => {
+      for (const s of [T, U]) seedThread(sql, s);
+      sql.exec("UPDATE session SET bot = 1 WHERE id = ?", U);
+      // A client made a thread with the id this person's conversation with the bot would have.
+      seedThread(sql, conversationId(U, personKey("usr_a")));
+      const id = say(sql);
+      const before = sql.exec("SELECT id FROM session").length;
+      expect(refusal(answer(sql, id, { to: U }))).toMatchObject({ code: "refused", reason: "conversation_taken" });
+      expect(refusal(send(sql, A, "route.correct", { opId: id, to: U }))).toMatchObject({ code: "refused", reason: "conversation_taken" });
+      expect(sql.exec("SELECT id FROM session")).toHaveLength(before);
+      expect(turnsOwed(sql).filter((t) => t.sessionId !== actorId(sql))).toEqual([]);
+    });
+  });
+
+
   it("takes the words back from the wrong thread and delivers them to the right one", async () => {
     await withOrg((sql) => {
       for (const s of [T, U, sid(3)]) seedThread(sql, s);

@@ -103,7 +103,8 @@ function say(tx: Tx, s: SessionRec, p: Principal, input: string | null, about: {
     const lines = ["An answer to a need on the bot's own thread, given from its card and delivered here, to this person's conversation:", `The question: ${about.need.what}`];
     if (about.choice !== null) lines.push(`The choice pressed: ${about.choice}`);
     if (input !== null) lines.push(`What they typed: ${input}`);
-    conversationOf(tx, s, personKey(p.subject), { firstInput: lines.join("\n"), turnId: id, as: p });
+    // It answers this need and no other: one open in the conversation itself stays open (feed.ts).
+    conversationOf(tx, s, personKey(p.subject), { firstInput: lines.join("\n"), turnId: id, as: p, cause: answerCause(about.need.id) });
     return id;
   }
   tx.accept(s.id, { id, kind: "turn", body: { input: input ?? "", ifBusy: "queue" } }, p.kind === "platform" ? undefined : p);

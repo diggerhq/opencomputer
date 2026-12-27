@@ -567,7 +567,9 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const mine = e.type === "turn.completed";
         const text = mine ? (data.silent === true ? null : data.text) : data.input;
         if (typeof text !== "string" || !text.trim()) continue;
-        const actor = e.actor && typeof e.actor === "object" ? (e.actor as { name?: unknown }) : null;
+        const actor = e.actor && typeof e.actor === "object" ? (e.actor as { name?: unknown; via?: unknown }) : null;
+        // What people said to it: not what an agent or the platform sent it, which are no one's words to quote.
+        if (!mine && (!actor || actor.via === "agent" || actor.via === "system")) continue;
         earlier.push({ at: e.createdAt, who: mine ? null : typeof actor?.name === "string" ? actor.name : null, text });
       }
       return earlier.length ? { ...start, earlier: earlier.slice(-work.EARLIER_MESSAGES) } : start;

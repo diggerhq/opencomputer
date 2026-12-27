@@ -3,7 +3,7 @@
 // message about the threads themselves is answered by `work.edit` (edit.ts). How it runs: org/actor.ts.
 
 import { byOf, type Principal } from "../../../auth/principal.js";
-import { actorOwner, ask, correction, deliver, holdForConfirm, nameOf, readRoute, takeBack, targetOf, wider, withdraw, type Person, type Route, type RouteEdit } from "../actor.js";
+import { actorOwner, ask, conversationTaken, correction, deliver, holdForConfirm, nameOf, readRoute, takeBack, targetOf, wider, withdraw, type Person, type Route, type RouteEdit } from "../actor.js";
 import { placeRefusal } from "../placement.js";
 import { readSession } from "../records.js";
 import type { Tx } from "../tx.js";
@@ -43,7 +43,8 @@ type Where = Parameters<typeof deliver>[2];
 function whereOf(tx: Tx, owner: string, args: Record<string, unknown>): Where | MutationRefusal {
   if (args.to !== undefined && args.to !== null) {
     const to = targetOf(tx.sql, owner, args.to);
-    return to ? { to } : refuse("not_found", "to");
+    if (!to) return refuse("not_found", "to");
+    return conversationTaken(tx.sql, owner, to) ? refuse("refused", "conversation_taken") : { to };
   }
   if (args.under === undefined || args.under === null) return { under: null };
   const under = targetOf(tx.sql, owner, args.under);
@@ -79,6 +80,7 @@ const routeConfirm: MutationFn = (tx, p, args) => {
   const to = targetOf(tx.sql, r.owner, r.args.to);
   if (r.args.state !== "confirm") return refuse("refused", "not_open");
   if (!to) return refuse("not_found", "to");
+  if (conversationTaken(tx.sql, r.owner, to)) return refuse("refused", "conversation_taken");
   deliver(tx, r, { to }, r.args.why);
   return applied({ sid: to.id, turnId: r.args.turnId });
 };
@@ -97,6 +99,7 @@ const routeCorrect: MutationFn = (tx, p, args) => {
   const source = args.to && args.to === r.args.from?.sid ? readSession(tx.sql, r.args.from.sid) : null;
   const where = source && source.role === null && writesSession(tx.sql, p, source) ? { to: source } : whereOf(tx, r.owner, args);
   if ("ok" in where) return where;
+  if ("to" in where && conversationTaken(tx.sql, r.owner, where.to)) return refuse("refused", "conversation_taken");
   const { to: was, started, state, edit } = r.args;
   const old = was ? readSession(tx.sql, was) : null;
   const by = byOf(p);
