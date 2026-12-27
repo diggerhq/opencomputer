@@ -80,6 +80,8 @@ export interface SessionTap {
   readonly asks: Asks;
   /** send_file's record (files.ts). */
   readonly files: FileLog;
+  /** The log's id of the harness's open text block `id`, for telemetry to name it. */
+  textItem?(id: string): string;
   /** The last messages of the conversation, for one that goes on from them (../earlier.ts). */
   earlier(): string;
 }
@@ -400,6 +402,10 @@ export class Tap implements SessionTap {
     let blockId = this.blockIds.get(k);
     if (!blockId) this.blockIds.set(k, (blockId = mintId('ev')));
     return blockId;
+  }
+
+  textItem(id: string): string {
+    return this.blockIdOf('text', id);
   }
 
   /** What a text block shows of `delta` as it streams. Nothing is owed at its end: `message.completed` has all of it. */

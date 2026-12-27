@@ -233,6 +233,54 @@ page(2, 79510, [("navigated", "reload", 0), ("opened", "device", 1), ("started",
 page(3, 79520, [("navigated", "open", 0), ("painted", "shell", 400), ("waiting", "list", 400), ("hidden", None, 2000)])
 page(4, 79530, [("navigated", "open", 0), ("painted", "shell", 600), ("painted", "list", 1000000)])
 
+# Design 029, 0c: a cold message, a warm one, a steer into it, one whose status failed and that got no further, and an agent's.
+D29 = datetime.datetime(2026, 10, 15, 3, 0, 0)
+ms29 = lambda t: int(D29.replace(tzinfo=datetime.timezone.utc).timestamp() * 1000) + t  # noqa: E731
+
+
+def slack(name, t, data=None, **env):
+    """One event `t` ms after D29 of an org o029 Slack thread; `*_at` in `data` are ms after D29 too."""
+    ev(name, (D29 - T0).total_seconds() + t / 1000, {k: ms29(v) if k.endswith("_at") else v for k, v in (data or {}).items()}, org_id="o029", session_key="C1:1.1", **env)
+
+
+def message(t, tn, turn=None, status=600, ingress=300, wait=100, runner=500, steer=False, cold=False):
+    """Slack's time `t`; then each hop."""
+    slack("ack.done", t + status, dict(slack_sent_at=t, received_at=t + ingress, requested_at=t + status - 100, call_ms=100), dispatch_id=tn, duration_ms=status, outcome="completed")
+    if cold:
+        slack("dispatch.parked", t + ingress + 100, dict(method="turns.send"), dispatch_id=tn)
+    sent = t + ingress + 100 + wait
+    slack("dispatch.sent", sent, dict(method="turns.send", wait_ms=wait), dispatch_id=tn)
+    slack("delivery.received", sent + runner, dict(public_turn_id=tn), service="runner")
+    slack("prompt.pushed", sent + runner + 60, dict(public_turn_id=tn, steer=steer, by="person"), service="runner", **(dict(turn_id=turn) if steer else {}))
+    return sent + runner + 60
+
+
+def turn(t, tn, turn, seq, think):
+    slack("turn.started", t + 40, dict(turn_seq=seq, public_turn_id=tn), turn_id=turn, service="runner")
+    slack("input.delivered", t + 240, dict(public_turn_id=tn), turn_id=turn, service="runner")
+    heard = t + 240 + think
+    slack("surface.call", heard + 800, dict(method="chat.appendStream", status="ok", text_queued_ms=600, requested_at=heard + 600, first_text_at=heard, released_at=heard + 100), turn_id=turn, duration_ms=200, service="runner")
+    return heard + 800
+
+
+end = turn(message(0, "tn_cold", wait=8000, cold=True), "tn_cold", "t29-1", 1, 1000)
+slack("turn.ended", end + 900, turn_id="t29-1", outcome="completed", service="runner")
+slack("surface.call", end + 1100, dict(method="chat.stopStream", status="ok", requested_at=end + 950), turn_id="t29-1", duration_ms=150, service="runner")
+slack("turn.closed", end + 1300, turn_id="t29-1", service="runner")
+end = turn(message(60000, "tn_warm", status=500), "tn_warm", "t29-2", 2, 800)
+slack("surface.call", end + 100, dict(method="chat.appendStream", status="error", rate_limited=True, requested_at=end + 50, first_text_at=end), turn_id="t29-2", duration_ms=50, outcome="failed", service="runner")
+slack("surface.call", end + 600, dict(method="chat.appendStream", status="ok", text_queued_ms=300, requested_at=end + 500, first_text_at=end + 200, released_at=end + 210), turn_id="t29-2", duration_ms=100, service="runner")
+slack("turn.ended", end + 700, turn_id="t29-2", outcome="completed", service="runner")
+slack("surface.call", end + 800, dict(method="chat.stopStream", status="ok", requested_at=end + 710), turn_id="t29-2", duration_ms=90, service="runner")
+slack("turn.closed", end + 850, turn_id="t29-2", service="runner")
+message(62000, "tn_steer", "t29-2", status=500, runner=-20, steer=True)
+slack("input.delivered", 62700, dict(public_turn_id="tn_steer"), turn_id="t29-2", service="runner")
+slack("ack.done", 120900, dict(slack_sent_at=120000, received_at=120300, requested_at=120400, call_ms=500), dispatch_id="tn_lost", duration_ms=900, outcome="failed")
+slack("dispatch.sent", 130000, dict(method="turns.send", wait_ms=5), dispatch_id="tn_agent")
+slack("prompt.pushed", 130400, dict(public_turn_id="tn_agent", steer=False, by="agent"), service="runner")
+slack("file.posted", 140900, dict(kind="pdf", bytes=2000000, source="tool", called_at=140000, copied_at=140100, slack_shown_at=140900, store_ready_at=141200), turn_id="t29-2", duration_ms=900, service="runner")
+slack("card.posted", 150300, dict(called_at=150000), turn_id="t29-2", service="runner")
+
 with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as out:
     out.write("\n".join(json.dumps(f) for f in base + v4 + events))
 s = load(out.name)
@@ -401,6 +449,19 @@ check("184: what became of each request", (twv("asked", "asked", "n", "p50"), tw
 check("184: opening a thread, and the share left", ([twv("open_ms", k, "n", "max") for k in ("held", "read", "page_load")], twv("open_left", "", "n", "mean")) == ([(1, 20), (1, 300), (1, 900)], (4, 0.25)), twr)
 hp184 = rows("hot_path", org_id="o184", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
 check("184: hot_path has the reply's answer alone", (lambda r: (r.get("n"), r.get("max")))(one(hp184, surface="app", metric="answer_ms")) == (1, 700), hp184)
+
+scr = rows("slack_chain", org_id="o029", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
+scv = lambda moment, start, split, *keys: tuple(one(scr, moment=moment, start=start, split=split).get(k) for k in keys)  # noqa: E731
+check("029: what a person felt, a cold message and a warm one apart", [(scv(m, "cold", s, "n", "p50"), scv(m, "warm", s, "n", "p50")) for m, s in (("send_to_status", ""), ("send_to_input", "turn"), ("send_to_first_text", ""), ("send_to_final", ""))]
+      == [((1, 600), (2, 500)), ((1, 9200), (1, 1300)), ((1, 11000), (1, 2900)), ((1, 12100), (1, 3700))], scr)
+check("029: the hops of the cold one", [scv(h, "cold", s, "p50")[0] for h, s in (("hop_received", ""), ("hop_accepted", ""), ("hop_sent", ""), ("hop_runner", ""), ("hop_pushed", ""), ("hop_started", ""), ("hop_input", "turn"), ("hop_first_heard", ""), ("hop_filters", ""), ("hop_flush", ""), ("hop_slack", ""))]
+      == [300, 100, 8000, 500, 60, 40, 200, 1000, 100, 500, 200], scr)
+check("029: a steer reaches the model and owes no reply", (scv("send_to_input", "warm", "steer", "n", "p50"), scv("send_to_first_text", "warm", "", "missing")) == ((1, 700), (0,)), scr)
+check("029: a message that got nowhere is missing, never a zero", (scv("send_to_status", "unknown", "", "n", "failed"), scv("send_to_first_text", "unknown", "", "n", "p50", "missing")) == ((0, 1), (0, None, 1)), scr)
+check("029: an agent's message is no Slack message", sum(r["n"] + r["missing"] + r["failed"] for r in scr if r["moment"] == "send_to_status") == 4, scr)
+check("029: text lag, a refusal counted apart", scv("text_lag", "warm", "stream", "n", "p50", "failed", "rate_limited") == (2, 800, 1, 1), scr)
+check("029: a runner's clock ahead of the gateway's is counted, not measured", scv("hop_runner", "warm", "", "n", "negative") == (1, 1), scr)
+check("029: files by size, cards", (scv("file_shown", "all", "1 to 10 MB", "n", "p50"), scv("file_stored", "all", "", "p50"), scv("card_shown", "all", "", "p50")) == ((1, 900), (1200,), (300,)), scr)
 
 plr = rows("page_loads", org_id="o178", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
 plv = lambda metric, split, *keys: tuple(one(plr, metric=metric, split=split).get(k) for k in keys)  # noqa: E731
