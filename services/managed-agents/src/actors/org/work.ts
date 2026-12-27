@@ -354,7 +354,7 @@ const lines = <R>(sql: Sql, rows: SessionRec[], results: Map<string, R>, none: R
 
 /** What one `start` carries at most: of the Doc, in characters, and of the threads open beneath a bot. It says how much there is in all. */
 const START_DOC_MAX = 24_000;
-const START_THREADS_MAX = 200;
+const START_THREADS_MAX = 100;
 
 /**
  * What a thread's own agent starts from (design 028 5.1), read by its runner before each turn: whether it is a bot and the
