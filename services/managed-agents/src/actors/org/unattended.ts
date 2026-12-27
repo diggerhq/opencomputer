@@ -120,7 +120,8 @@ export function liftDue(tx: Tx): void {
 /**
  * The step that adds the state (schema.ts). Threads the platform had paused a schedule of for this, before the thread had
  * the state, are given it, and one need in place of each schedule's; `columnsOf` says what is there. It changes only what
- * is not so yet: after a revert to a version without the state, the step added once more puts right what that one left.
+ * is not so yet, and runs at every start (`completeFolded`): after a revert to a version without the state, that puts
+ * right what it left.
  */
 export function addHeld(sql: Sql, columnsOf: (table: string) => Set<string>): void {
   const session = columnsOf("session");
