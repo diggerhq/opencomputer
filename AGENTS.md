@@ -77,6 +77,9 @@ Change both sides together, or keep the old shape readable:
 - **Copies CI checks**: `computer/` ships alone, so it keeps byte-equal copies
   of the mutation table (`src/runner/mutation-table.ts`) and the review schema
   (`schema/review.v1.json`).
+- **The session fold** is written twice, `computer/src/api/fold.ts` and
+  `services/managed-agents/src/actors/session-log/fold.ts`; both run
+  `computer/schema/fold-vectors.json`.
 - **The Computer API**: `computer/schema/computer-api.v1.json`; `opc/schema/`
   must equal it (`opc/ci/schema-check.sh`).
 - **The Computer API's routes and scopes**: one table,

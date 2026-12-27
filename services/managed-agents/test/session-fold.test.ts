@@ -6,6 +6,7 @@ import { addDecimal } from "../src/actors/session-log/decimal.js";
 import { foldEvents } from "../src/actors/session-log/memory-fold.js";
 import { publicTurn } from "../src/actors/session-log/turns.js";
 import schema from "../../../computer/schema/computer-api.v1.json" with { type: "json" };
+import vectors from "../../../computer/schema/fold-vectors.json" with { type: "json" };
 
 /** Work 084: the session log's pure fold, events → Turns, Asks and the LogSummary, checked against the schema. */
 
@@ -263,5 +264,17 @@ describe("session fold", () => {
     expect(addDecimal("0.1", "0.2")).toBe("0.3");
     expect(addDecimal(null, "1.5")).toBe("1.5");
     expect(addDecimal("0.0312", "0.0088")).toBe("0.0400");
+  });
+});
+
+// The computer folds the same log on its own (computer/src/api/fold.ts, the same cases in its fold.test.ts). What only this
+// fold says (a turn's `cause`) is extra here; everything the computer says must be the same.
+describe("the fold vectors shared with the computer", () => {
+  it.each(vectors.cases)("$name", (c) => {
+    for (const event of c.events) validEvent(event);
+    const { store, summary } = foldEvents(vectors.sessionId, c.events as ApiEvent[]);
+    const shown = { turns: [...store.turns.values()].map(publicTurn), asks: [...store.asks.values()].map((r) => r.ask), subagents: [...store.subagents.values()].map((r) => r.subagent) };
+    expect(shown).toMatchObject({ turns: c.turns, asks: c.asks, subagents: c.subagents });
+    expect(summary).toMatchObject(c.session);
   });
 });

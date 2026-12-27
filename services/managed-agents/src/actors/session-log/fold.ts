@@ -91,7 +91,8 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
       return;
     }
     case "usage.recorded": {
-      state.context = { usedTokens: int(data.usedTokens), windowTokens: int(data.windowTokens) };
+      // Null: this turn measured none (a runner that has asked no model yet), so the last measure stands.
+      state.context = { usedTokens: int(data.usedTokens) ?? state.context.usedTokens, windowTokens: int(data.windowTokens) ?? state.context.windowTokens };
       if (turnId) {
         const record = store.turn(turnId);
         if (record) store.putTurn({ ...record, usage: addUsage(record.usage, data) });
