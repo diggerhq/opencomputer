@@ -26,6 +26,7 @@ import type { DeltaPush, LiveRpc } from "../live/contract.js";
 import type { ApiOp, ApiReply, ApiRequest, StartSpec } from "./contract.js";
 import type { ApiTelemetry, Prepared } from "./telemetry/api.js";
 import type { RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
+import { type SessionAddress, deliveryRefusal } from "./host-bridge.js";
 import { logOf } from "../addresses.js";
 import { emitter } from "../../telemetry/log-emitter.js";
 import type { Sql } from "../../durable/sql.js";
@@ -200,6 +201,8 @@ export interface SessionsApiDeps {
   planRefusal?: () => Promise<string | undefined>;
   /** Why the connected host cannot be told of this session truthfully (host-bridge.ts `deliveryRefusal`); undefined: it can. */
   blocked?: (spec: CalvinSessionSpec) => string | undefined;
+  /** A message waits in a session that is `blocked`: its people are told, once. */
+  tellHeld?: (sessionId: string) => void;
   /** The calls owed here that are not drains (the Computer's own, on the same outbox). */
   sendOwed: (call: string, body: unknown) => Promise<void>;
   slackPerson: (slackUserId: string) => CalvinPerson;
@@ -245,6 +248,19 @@ interface OwedDrain {
   token?: string;
 }
 
+/** The setting that says every row here can be told to a host at 9. */
+const ALL_SAYABLE = "sessionsSayable";
+
+/**
+ * Which session a row is and where it writes: a Slack thread (`kind: "thread"`), or nowhere in Slack (`kind: "api"`).
+ * Who started it does not say which: a child of a Slack thread has that origin and owner, and no thread of its own.
+ */
+function addressOf(row: Pick<ApiRow, "key" | "sessionId" | "originType" | "teamId" | "channelId" | "threadTs">): SessionAddress {
+  const { key, sessionId, teamId, channelId: channel, threadTs } = row;
+  if (row.originType !== "slack" || !channel || !threadTs) return { key, sessionId, kind: "api" };
+  return { key, sessionId, kind: "thread", channel, threadTs, ...(teamId ? { teamId } : {}) };
+}
+
 const drainKey = (sessionId: string) => `drain:${sessionId}`;
 
 interface Pending {
@@ -276,6 +292,7 @@ export class ComputerSessionsApi {
     `);
     this.nameStorage();
     this.pinOwnerDirs();
+    this.countUnsayable();
   }
 
   /**
@@ -329,8 +346,32 @@ export class ComputerSessionsApi {
     });
   }
 
+  /**
+   * The rows a host at 9 could not be told of (`blocked`), by reason: each wake until there are none, then no more.
+   * Only this object can read them, and the count is to be zero before a host speaks 9 (design 029, W1).
+   */
+  private countUnsayable(): void {
+    if (this.deps.setting(ALL_SAYABLE)) return;
+    const counts = { rows: 0, held: 0 };
+    this.fillAtWake("computer.sessions_unsayable", counts, () => {
+      const reasons: Record<string, number> = {};
+      const rows = this.deps.sql.exec<Record<string, SqlStorageValue>>(`SELECT runner_key AS key, session_id AS sessionId, origin_type AS originType, team_id AS teamId,
+        channel_id AS channelId, thread_ts AS threadTs, storage_dir AS storageDir, codex_name AS codexName FROM sessions`);
+      for (const row of rows as unknown as Iterable<ApiRow>) {
+        counts.rows++;
+        const reason = deliveryRefusal(addressOf(row), row);
+        if (!reason) continue;
+        counts.held++;
+        reasons[reason] = (reasons[reason] ?? 0) + 1;
+      }
+      if (!counts.rows) return undefined;
+      if (!counts.held) this.deps.put(ALL_SAYABLE, "1");
+      return { reasons };
+    });
+  }
+
   /** Runs `fill` in one transaction and logs `counts` with what it returns; nothing when that is undefined. A failure is logged, not thrown. */
-  private fillAtWake(event: string, counts: { filled: number }, fill: () => object | undefined): void {
+  private fillAtWake(event: string, counts: Record<string, number>, fill: () => object | undefined): void {
     const said = { event, organizationId: this.deps.setting("accountId") ?? null };
     try {
       const more = this.deps.transaction ? this.deps.transaction(fill) : fill();
@@ -413,14 +454,10 @@ export class ComputerSessionsApi {
     return personForMember(row.ownerUserId ?? "", { ...(row.ownerName ? { name: row.ownerName } : {}), ...(row.ownerEmail ? { email: row.ownerEmail } : {}) });
   }
 
-  /**
-   * The runner's spec for a session: a Slack thread's (`kind: "thread"`), or any other's (`kind: "api"`), which has no
-   * Slack to write to. Who started it does not say which: a child of a Slack thread has that origin and owner, and no
-   * thread of its own. The owner is today's; the folder is the row's, where the workspace is.
-   */
+  /** The runner's spec for a session. The owner is today's; the folder is the row's, where the workspace is. */
   private spec(row: ApiRow): CalvinSessionSpec {
     const common = {
-      sessionId: row.sessionId,
+      ...addressOf(row),
       title: row.title,
       mode: row.mode ?? DEFAULT_MODE,
       ...(row.model ? { model: row.model } : {}),
@@ -432,25 +469,8 @@ export class ComputerSessionsApi {
     };
     const person = this.owner(row);
     const owner = { ...person, dir: row.ownerDir ?? person.dir };
-    if (row.originType !== "slack" || !row.channelId || !row.threadTs) {
-      return {
-        key: row.key,
-        kind: "api",
-        origin: { type: row.originType, ...(row.originClient ? { client: row.originClient } : {}) },
-        owner,
-        ...common,
-      };
-    }
-    return {
-      key: row.key,
-      kind: "thread",
-      channel: row.channelId,
-      threadTs: row.threadTs,
-      origin: { type: "slack" },
-      owner,
-      ...(row.teamId ? { teamId: row.teamId } : {}),
-      ...common,
-    };
+    const origin = common.kind === "thread" ? { type: "slack" } : { type: row.originType, ...(row.originClient ? { client: row.originClient } : {}) };
+    return { ...common, origin, owner };
   }
 
   // ---------------------------------------------------------------- operations
@@ -735,7 +755,10 @@ export class ComputerSessionsApi {
     const reason = this.deps.blocked?.(spec);
     if (!reason) return;
     console.error(JSON.stringify({ level: "error", event: "computer.delivery_blocked", sessionId: spec.sessionId, reason }));
-    if (entry) this.emit("dispatch.blocked", { ...dispatchOf(entry), session_key: spec.key, method: DRAIN_METHODS[entry.kind], reason }, "warn");
+    if (entry) {
+      this.emit("dispatch.blocked", { ...dispatchOf(entry), session_key: spec.key, method: DRAIN_METHODS[entry.kind], reason }, "warn");
+      if (spec.sessionId) this.deps.tellHeld?.(spec.sessionId);
+    }
     throw new Error(`the session cannot be delivered: ${reason}`);
   }
 
