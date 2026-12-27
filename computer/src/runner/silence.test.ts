@@ -42,6 +42,21 @@ describe('Silence: the rule', () => {
     expect(turn(false, [say(SILENT)], true)).toBe(false);
   });
 
+  it('words before a call that only tells of the work, or shows something itself, are still the reply', async () => {
+    const call = (name: string): HarnessEvent => ({ t: 'tool', id: 't3', name: `mcp__calvin__${name}`, input: {} });
+    for (const name of ['mark_ready', 'add_result', 'propose_done', 'need_you', 'send_file', 'post_card']) {
+      expect(turn(false, [TOOL, say('The build broke.'), call(name), HIDDEN, say(SILENT)]), name).toBe(false);
+      expect(turn(false, [say('Checking.'), TOOL, call(name), HIDDEN, say(SILENT)]), name).toBe(true);
+    }
+    const s = new Silence();
+    s.sent(false, false);
+    s.began();
+    for (const e of [say('The build broke.'), call('mark_ready')]) s.event(e);
+    await s.asked(Promise.resolve('Keep the summary.'), '');
+    s.event(say(SILENT));
+    expect(s.ended(false).silent).toBe(false);
+  });
+
   it('SILENT after the summary’s reminder is not the reply: words said before it count', async () => {
     const s = new Silence();
     const run = async (last: string) => {
@@ -243,5 +258,30 @@ describe('Session: what Slack is posted of a turn no person is in', () => {
     await t.settle();
     expect(out).toBe(true);
     expect(posted()).toEqual(expect.arrayContaining(['Let me check.', 'The build broke.']));
+  });
+
+  it('all of one that just ended when the runner goes, before it lets it', async () => {
+    const { T, t, sess, posted } = await woken();
+    await t.feed(T.first(), ...T.text('0', 'The build broke.'));
+    let atExit: string[] | undefined;
+    // Straight after the event that ends the turn: its posts are on their way, not out.
+    const { endTurn } = sess as unknown as { endTurn(): void };
+    endTurn.call(sess);
+    expect(posted()).toEqual([]);
+    void sess.end().then(() => (atExit = posted()));
+    await t.settle();
+    expect(atExit).toContain('The build broke.');
+  });
+
+  it('its age counted from when it was released, so Slack’s lag is not the turn’s length', async () => {
+    const { T, t } = await woken();
+    const { textQueuedSince } = await import('./surface-meter.js');
+    const set = vi.spyOn(textQueuedSince, 'set');
+    await t.feed(T.first(), ...T.text('0', 'The build broke.'));
+    await t.settle(120_000);
+    const released = performance.now();
+    await t.feed(T.done());
+    expect(set).toHaveBeenCalled();
+    for (const [, since] of set.mock.calls) expect(since).toBeGreaterThanOrEqual(released);
   });
 });

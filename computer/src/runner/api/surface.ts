@@ -30,10 +30,10 @@ export interface Surface extends Names {
   client: WebClient;
   readonly target: Target;
   /** A new live message, streaming only once `after` settles; never when it says false. */
-  segment(after: Promise<boolean>): Segment;
+  segment(after: Promise<unknown>): Segment;
   history(): History;
   /** A subagents panel; `stop` stops one subagent; `after` as for `segment`. */
-  panel(stop: (taskId: string) => Promise<void>, after?: Promise<boolean>): AgentsPanel;
+  panel(stop: (taskId: string) => Promise<void>, after?: Promise<unknown>): AgentsPanel;
   say(text: string): Promise<void>;
   /** `text` under Slack user `id`'s name and photo; false (nothing posted) when Slack won't. */
   sayAs(id: string, text: string): Promise<boolean>;
@@ -55,7 +55,7 @@ export interface Surface extends Names {
 export class SlackSurface extends SlackThread implements Surface {
   readonly slack = true;
 
-  segment(after: Promise<boolean>) {
+  segment(after: Promise<unknown>) {
     return new Segment(this.client, this.target, after);
   }
 
@@ -63,7 +63,7 @@ export class SlackSurface extends SlackThread implements Surface {
     return new History(this.client, this.target);
   }
 
-  panel(stop: (taskId: string) => Promise<void>, after?: Promise<boolean>) {
+  panel(stop: (taskId: string) => Promise<void>, after?: Promise<unknown>) {
     return new AgentsPanel(this.client, this.target, stop, after);
   }
 }
@@ -85,13 +85,13 @@ export class NullSurface implements Surface {
   client = nullClient();
   readonly target: Target = { channel: '', recipientUserId: '' };
 
-  segment(after: Promise<boolean>) {
+  segment(after: Promise<unknown>) {
     return new Segment(this.client, this.target, after);
   }
   history() {
     return new History(this.client, this.target);
   }
-  panel(stop: (taskId: string) => Promise<void>, after?: Promise<boolean>) {
+  panel(stop: (taskId: string) => Promise<void>, after?: Promise<unknown>) {
     return new AgentsPanel(this.client, this.target, stop, after);
   }
   async say() {}

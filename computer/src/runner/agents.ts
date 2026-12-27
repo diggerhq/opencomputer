@@ -58,7 +58,7 @@ export class AgentsPanel {
     private client: WebClient,
     private target: Target,
     private stop: (taskId: string) => Promise<void>,
-    after?: Promise<boolean>,
+    after?: Promise<unknown>,
   ) {
     panels.set(this.id, this);
     this.waiting = !!after;

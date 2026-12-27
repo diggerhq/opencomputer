@@ -106,7 +106,14 @@ export class Segment {
     private target: Target,
     after?: Promise<unknown>,
   ) {
-    this.chain = after ? after.then((show) => (this.dropped = show === false), () => {}) : Promise.resolve();
+    const ready = (show: unknown) => {
+      this.dropped = show === false;
+      if (show !== 'withheld') return;
+      const now = performance.now(); // what was withheld on purpose waits for Slack only from here
+      if (this.since !== undefined) this.since = now;
+      if (this.textSince !== undefined) this.textSince = now;
+    };
+    this.chain = after ? after.then(ready, () => {}) : Promise.resolve();
   }
 
   get empty() {

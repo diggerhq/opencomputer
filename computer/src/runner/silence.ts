@@ -9,9 +9,11 @@
 // to itself. A turn that failed or was stopped is never silent.
 //
 // Invariants:
-// - words with no step after them are the reply, whatever hidden call and
-//   SILENT follow; nor is the answer to the summary's reminder (page.ts) the
-//   reply: it asks for SILENT after the reply, so words it was asked after count;
+// - words with no step after them are the reply, whatever SILENT follows. A
+//   hidden call is no step, nor one that tells of the work (NOT_WORK) or shows
+//   something itself (a file, a card);
+// - the answer to the summary's reminder (page.ts) is not the reply: it asks
+//   for SILENT after the reply, so words it was asked after count;
 // - a person among a turn's causes makes it theirs, and one who writes or
 //   answers in it does so at once;
 // - a turn the harness starts by itself takes after what it starts from: the
@@ -21,6 +23,9 @@
 
 import type { HarnessEvent } from './harness/types.js';
 import { HIDDEN_TOOLS } from './format.js';
+import { NOT_WORK } from './page.js';
+import { POST_CARD_TOOL } from './post-card.js';
+import { SEND_FILE_TOOL } from './send-file.js';
 import { SILENT } from './system-prompt.js';
 
 /** `text` without a SILENT that begins or ends it: SILENT is never shown. */
@@ -59,6 +64,9 @@ function mayEnd(s: string): number {
   const last = at < 0 ? '' : s.slice(at);
   return last && (SILENT.startsWith(last) || last.trimEnd() === SILENT) ? s.slice(0, at).trimEnd().length : s.length;
 }
+
+/** Calls the words before are still the reply after. */
+const NO_STEP = new Set<string>([...NOT_WORK, SEND_FILE_TOOL, POST_CARD_TOOL]);
 
 /** A turn so far. `passed`: it said SILENT, and `ended`: that is its last text; `refused`: for credits; `said` words, `since` its last step; `answered`: before the summary's reminder. */
 const NEW = { passed: false, refused: false, said: false, since: false, worked: false, ended: false, answered: false };
@@ -101,8 +109,10 @@ export class Silence {
   event(e: HarnessEvent) {
     const t = this.turn;
     if (e.t === 'request' && e.phase === 'start' && this.running) this.unread = undefined; // it carries them
-    else if (e.t === 'tool' && !e.parent && !HIDDEN_TOOLS.has(e.name)) (t.worked = true), (t.since = false);
-    else if (e.t === 'limit' && e.kind === 'credits') t.refused = true;
+    else if (e.t === 'tool' && !e.parent) {
+      if (!HIDDEN_TOOLS.has(e.name)) t.worked = true;
+      if (!NO_STEP.has(e.name)) t.since = false;
+    } else if (e.t === 'limit' && e.kind === 'credits') t.refused = true;
     else if (e.t === 'text' && e.delta.trim()) {
       const words = unmarked(e.delta);
       if (words !== e.delta) t.passed = true;
@@ -136,11 +146,11 @@ export class Silence {
     return this.after();
   }
 
-  /** What a new message of this turn waits for: `before`, and that it may be shown at all (false: never). */
-  async after(...before: (Promise<unknown> | undefined)[]): Promise<boolean> {
+  /** What a new message of this turn waits for: `before`, and that it may be shown at all (false: never; 'withheld': only now, on purpose, so its age says nothing of Slack). */
+  async after(...before: (Promise<unknown> | undefined)[]): Promise<boolean | 'withheld'> {
     const { shown } = this;
     await Promise.all([...before, this.behind]);
-    return (await shown) ?? true;
+    return shown ? (await shown) && 'withheld' : true;
   }
 
   /** A message of this turn is closing, or its subagents' panel is posted, and output goes on in a new one. */

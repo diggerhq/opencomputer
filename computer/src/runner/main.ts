@@ -496,6 +496,7 @@ const refused = (m: { error?: string }) => {
   if (m.error) throw new Error(m.error);
 };
 function requestSecret(req: SecretRequest) {
+  secrets.wanted.add(req.name);
   if (ss?.kind === 'api') {
     if (!api) return Promise.reject(new Error('The session API is not ready'));
     api.api.tap.asks.open({ kind: 'secret', secret: { name: req.name, purpose: req.reason, file: !!req.file } }, () => {});
@@ -531,11 +532,11 @@ async function onHost(m: HostToRunner) {
     case 'previewed':
       return gateway.answer(m.id, m);
     case 'secrets':
-      secrets.apply(m.secrets);
+      if (secrets.apply(m.secrets)) s?.silence.joined();
       return api?.api.tap.asks.secretsSet(m.secrets.map((secret) => secret.name));
     case 'preview-ports': return previews.restore(m.ports); // after a resume: its previews answer again without a new `preview` (work 103)
     case 'connection-granted':
-      return api?.api.tap.asks.connectionGranted(m.service);
+      return s?.silence.joined(), api?.api.tap.asks.connectionGranted(m.service);
     case 'secret-asked':
     case 'connection-asked':
       return asks.answer(m.id, m);

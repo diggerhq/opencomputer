@@ -284,13 +284,12 @@ export class Session {
     this.ensureHarness();
   }
 
-  /** The runner is quitting: the harness's scope closes now (its finalizers end its process), not at exit. Settles once what a running turn withheld is posted. */
+  /** The runner is quitting: the harness's scope closes now (its finalizers end its process), not at exit. Settles once what a turn withheld is posted, one that just ended too. */
   async end() {
     const run = this.run;
     (this.run = undefined), run && close(run);
-    if (!this.silence.shown) return;
-    this.emit(this.textFilter.flush(), true);
-    await Promise.all([this.silence.release(), this.seg?.close()]);
+    if (this.silence.shown) this.emit(this.textFilter.flush(), true), await Promise.all([this.silence.release(), this.seg?.close()]);
+    await this.closer.settled;
   }
 
   /** The harness, started if it is not up. */
