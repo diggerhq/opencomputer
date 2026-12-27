@@ -24,7 +24,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { log } from '../../log.js';
-import { safeKey } from '../../workspaces/clones.js';
+import { storageNames } from '../../workspaces/clones.js';
 import type { SandboxRecord } from './records.js';
 
 /** A nixpkgs attribute path: `ripgrep`, `python312Packages.numpy`. */
@@ -114,26 +114,29 @@ export function findNix(): string | undefined {
 
 export type SandboxToolchains = ReturnType<typeof sandboxToolchains>;
 
+/** Whose toolchain it is: a record, or as much of one as names it. */
+type Thread = Pick<SandboxRecord, 'person' | 'key'>;
+
 export function sandboxToolchains(d: ToolchainDeps) {
   const available = () => !!d.nix && existsSync('/nix/store');
   const busy = new Map<string, Promise<unknown>>();
   const doFetch = d.fetch ?? fetch;
 
-  const file = (person: string, key: string) => {
-    if (!/^[A-Za-z0-9._-]+$/.test(person) || person.startsWith('.')) throw new Error(`bad person: ${person}`);
-    return path.join(d.dir, person, `${safeKey(key)}.json`);
+  const file = (r: Thread) => {
+    if (!/^[A-Za-z0-9._-]+$/.test(r.person) || r.person.startsWith('.')) throw new Error(`bad person: ${r.person}`);
+    return path.join(d.dir, r.person, `${storageNames(r).dir}.json`);
   };
-  const root = (person: string, key: string) => path.join(d.dir, 'roots', person, safeKey(key));
+  const root = (r: Thread) => path.join(d.dir, 'roots', r.person, storageNames(r).dir);
 
-  function read(person: string, key: string): ToolchainState | undefined {
+  function read(r: Thread): ToolchainState | undefined {
     try {
-      return JSON.parse(readFileSync(file(person, key), 'utf8')) as ToolchainState;
+      return JSON.parse(readFileSync(file(r), 'utf8')) as ToolchainState;
     } catch {
       return undefined;
     }
   }
-  function write(s: ToolchainState) {
-    const f = file(s.person, s.key);
+  function write(r: Thread, s: ToolchainState) {
+    const f = file(r);
     mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
     writeFileSync(`${f}.tmp`, JSON.stringify(s) + '\n', { mode: 0o600 });
     renameSync(`${f}.tmp`, f);
@@ -157,13 +160,13 @@ export function sandboxToolchains(d: ToolchainDeps) {
       }));
 
   /** Build `packages` with `lock` (none: pin nixpkgs now); the env and the lock it was built with. */
-  async function build(person: string, key: string, packages: string[], lock: string | undefined): Promise<{ env: string; lock: string }> {
-    const dir = path.join(d.dir, 'build', `${safeKey(key)}-${randomBytes(6).toString('hex')}`);
+  async function build(r: Thread, packages: string[], lock: string | undefined): Promise<{ env: string; lock: string }> {
+    const dir = path.join(d.dir, 'build', `${storageNames(r).dir}-${randomBytes(6).toString('hex')}`);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     try {
       writeFileSync(path.join(dir, 'flake.nix'), template(packages));
       if (lock) writeFileSync(path.join(dir, 'flake.lock'), lock);
-      const out = root(person, key);
+      const out = root(r);
       mkdirSync(path.dirname(out), { recursive: true, mode: 0o700 });
       const next = `${out}.next`;
       await run([...FLAGS, 'build', '--out-link', next, `path:${dir}`, ...(lock ? ['--no-update-lock-file', '--no-write-lock-file'] : [])], dir);
@@ -187,29 +190,29 @@ export function sandboxToolchains(d: ToolchainDeps) {
   }
 
   /** The state to the bucket; returns it with `saved`. Never rejects. */
-  async function save(s: ToolchainState): Promise<ToolchainState> {
+  async function save(r: Thread, s: ToolchainState): Promise<ToolchainState> {
     if (!d.urls) return s;
     try {
-      const { putUrl } = await d.urls(`${s.person}/${safeKey(s.key)}/${TOOLCHAIN_OBJECT}`);
+      const { putUrl } = await d.urls(`${r.person}/${storageNames(r).dir}/${TOOLCHAIN_OBJECT}`);
       if (!putUrl) throw new Error('the gateway gave no upload URL');
       const body = JSON.stringify({ packages: s.packages, lock: s.lock });
       const res = await doFetch(putUrl, { method: 'PUT', body, headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(60_000) });
       if (!res.ok) throw new Error(`upload: HTTP ${res.status}`);
       const saved = { ...s, saved: true };
-      write(saved);
+      write(r, saved);
       return saved;
     } catch (e) {
-      log.warn(`toolchain of thread ${s.key} (${s.person}) not saved: ${(e as Error)?.message ?? e}`);
-      write({ ...s, saved: false });
+      log.warn(`toolchain of thread ${r.key} (${r.person}) not saved: ${(e as Error)?.message ?? e}`);
+      write(r, { ...s, saved: false });
       return { ...s, saved: false };
     }
   }
 
   /** The thread's declaration from the bucket, when this computer has none. Undefined: none anywhere, or not reachable. */
-  async function pull(person: string, key: string): Promise<ToolchainState | undefined> {
+  async function pull(r: Thread): Promise<ToolchainState | undefined> {
     if (!d.urls) return undefined;
     try {
-      const { getUrl } = await d.urls(`${person}/${safeKey(key)}/${TOOLCHAIN_OBJECT}`);
+      const { getUrl } = await d.urls(`${r.person}/${storageNames(r).dir}/${TOOLCHAIN_OBJECT}`);
       if (!getUrl) return undefined;
       const res = await doFetch(getUrl, { signal: AbortSignal.timeout(60_000) });
       if (res.status === 404) return undefined;
@@ -218,11 +221,11 @@ export function sandboxToolchains(d: ToolchainDeps) {
       const packages = Array.isArray(j.packages) ? j.packages.filter((p): p is string => typeof p === 'string' && PACKAGE.test(p)) : [];
       const lock = typeof j.lock === 'string' ? cleanLock(j.lock) : undefined;
       if (!packages.length) return undefined;
-      const s: ToolchainState = { key, person, packages, ...(lock && { lock }), saved: true };
-      write(s);
+      const s: ToolchainState = { key: r.key, person: r.person, packages, ...(lock && { lock }), saved: true };
+      write(r, s);
       return s;
     } catch (e) {
-      log.warn(`toolchain of thread ${key} (${person}) not read from the bucket: ${(e as Error)?.message ?? e}`);
+      log.warn(`toolchain of thread ${r.key} (${r.person}) not read from the bucket: ${(e as Error)?.message ?? e}`);
       return undefined;
     }
   }
@@ -243,12 +246,12 @@ export function sandboxToolchains(d: ToolchainDeps) {
       if (!available()) throw new Error('this computer has no Nix: install the tool for this thread only (it will not survive a prune)');
       const bad = packages.filter((p) => !PACKAGE.test(p));
       if (bad.length || !packages.length) throw new Error(bad.length ? `not a nixpkgs attribute: ${bad.join(', ')}` : 'name at least one package');
-      const was = read(r.person, r.key);
+      const was = read(r);
       const all = [...new Set([...(was?.packages ?? []), ...packages])];
-      const { env, lock } = await build(r.person, r.key, all, was?.lock);
+      const { env, lock } = await build(r, all, was?.lock);
       link(id, env);
-      write({ key: r.key, person: r.person, packages: all, lock, env, saved: false });
-      const s = await save({ key: r.key, person: r.person, packages: all, lock, env, saved: false });
+      write(r, { key: r.key, person: r.person, packages: all, lock, env, saved: false });
+      const s = await save(r, { key: r.key, person: r.person, packages: all, lock, env, saved: false });
       log.info(`toolchain of thread ${r.key} (${r.person}): ${all.join(' ')} → ${env}`);
       return { env, packages: all, saved: !!s.saved || !d.urls };
     });
@@ -262,16 +265,16 @@ export function sandboxToolchains(d: ToolchainDeps) {
     return serial(r, async () => {
       if (!available()) return undefined;
       try {
-        const s = read(r.person, r.key) ?? (await pull(r.person, r.key));
+        const s = read(r) ?? (await pull(r));
         if (!s?.packages.length) return undefined;
         if (s.env && existsSync(s.env)) {
           link(id, s.env);
           return 'linked';
         }
-        const { env, lock } = await build(r.person, r.key, s.packages, s.lock);
+        const { env, lock } = await build(r, s.packages, s.lock);
         link(id, env);
-        write({ ...s, env, lock });
-        if (!s.saved) await save({ ...s, env, lock });
+        write(r, { ...s, env, lock });
+        if (!s.saved) await save(r, { ...s, env, lock });
         return 'built';
       } catch (e) {
         log.warn(`toolchain of thread ${r.key} (${r.person}) not built: ${(e as Error)?.message ?? e}`);
@@ -282,10 +285,10 @@ export function sandboxToolchains(d: ToolchainDeps) {
 
   /** Why the thread's toolchain is not known to be in the bucket; undefined when it is, or the thread has none. */
   function verify(r: SandboxRecord): string | undefined {
-    const s = read(r.person, r.key);
+    const s = read(r);
     if (!s?.packages.length || !d.urls) return undefined;
     return s.saved ? undefined : 'its toolchain is not saved';
   }
 
-  return { available, add, ensure, verify, last: read };
+  return { available, add, ensure, verify, last: (person: string, key: string) => read({ person, key }) };
 }

@@ -25,11 +25,10 @@
 
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
-import { codexHome } from '../../codex-home.js';
 import type { RunRoot } from '../../ipc.js';
 import { log } from '../../log.js';
 import type { SessionSpec } from '../../protocol.js';
-import { safeKey } from '../../workspaces/clones.js';
+import { storageNames } from '../../workspaces/clones.js';
 import type { Mounts } from '../sandbox/mounts.js';
 import { type AsRunner, PODMAN } from '../sandbox/podman.js';
 import { HELPER_SCOPE, helperArgs, homeArgs, volumeName } from '../sandbox/podman-args.js';
@@ -108,13 +107,14 @@ export function legacyMigration(d: LegacyDeps) {
   return async function migrateLegacy(spec: SessionSpec): Promise<SandboxRecord | undefined> {
     const person = spec.owner.dir;
     const { key } = spec;
+    const names = storageNames(spec);
     if (!d.there(person, key)) return undefined;
     const fork = d.mounts.workspace({ person, key });
     const id = newId();
     const t0 = Date.now();
     try {
       await d.as.podman(homeArgs(id, d.runRoot(id)), { timeoutMs: STEP_MS, repeatable: true });
-      const wt = path.join(d.mounts.people, person, 'wt', safeKey(key));
+      const wt = path.join(d.mounts.people, person, 'wt', names.dir);
       const clones = d.mounts.clones(person);
       await d.as.run(['/bin/mkdir', '-p', '--', wt, clones], { timeoutMs: STEP_MS });
       const claudeProjects = path.join(d.agentHome, '.claude', 'projects');
@@ -122,7 +122,7 @@ export function legacyMigration(d: LegacyDeps) {
       const argv = migrateArgv({
         root: d.root, image: d.image, helperRun: d.helperRun, people: d.mounts.people, person, id, fork, clones, wt,
         claudeProjects: (await exists(claudeProjects)) ? claudeProjects : undefined, codex: (await exists(codex)) ? codex : undefined,
-        harness: spec.harness ?? 'claude', sdkSessionId: spec.sdkSessionId, codexName: path.basename(codexHome('/', key)),
+        harness: spec.harness ?? 'claude', sdkSessionId: spec.sdkSessionId, codexName: names.codexName,
       });
       await d.as.settled();
       const r = parseResult(await d.as.run(argv, { timeoutMs: (MIGRATE_SECONDS + 10) * 1000 }));
