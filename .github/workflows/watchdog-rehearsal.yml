@@ -14,33 +14,46 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      PR: "1635"
+      PR: "1640"
       BRANCH: scratch/watchdog-base
       MERGE_WITHIN: "600"
       EVERY: "5"
+      FAILS: "4"
+      QUIET_FOR: "0"
+      DEPLOY_BEGINS: "0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           filter: blob:none
+      - name: Arm, main not quiet long enough (must refuse)
+        run: if QUIET_FOR=999999999 .github/watchdog/watchdog.sh arm; then exit 1; fi
       - name: Arm
         run: .github/watchdog/watchdog.sh arm
       - name: Wait for the merge
         run: .github/watchdog/watchdog.sh wait
       - name: Guard, production healthy
         run: WATCH_FOR=60 .github/watchdog/watchdog.sh guard
-      - name: Guard, a URL that fails
-        continue-on-error: true
+      - name: Guard, wrong answers (must not revert)
         env:
           APP: https://app.opencomputer.dev/watchdog-rehearsal
+        run: |
+          WATCH_FOR=110 .github/watchdog/watchdog.sh guard
+          test "$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)" = "$MERGE"
+      - name: Guard, no answer
+        continue-on-error: true
+        env:
+          APP: http://127.0.0.1:9
           RECOVER_WITHIN: "60"
         run: .github/watchdog/watchdog.sh guard
       - name: Guard, direct push refused
         continue-on-error: true
         env:
-          APP: https://app.opencomputer.dev/watchdog-rehearsal
+          APP: http://127.0.0.1:9
           RECOVER_WITHIN: "20"
         run: |
           git fetch -q origin "$BRANCH"
-          sed -i 's/for how in push push push pr pr/for how in pr pr/' .github/watchdog/watchdog.sh
-          BEFORE=$MERGE MERGE=$(git rev-parse FETCH_HEAD) .github/watchdog/watchdog.sh guard
+          sed -i 's/for way in push push push pr pr/for way in pr pr/' .github/watchdog/watchdog.sh
+          grep -q 'for way in pr pr;' .github/watchdog/watchdog.sh
+          export BEFORE=$MERGE
+          MERGE=$(git rev-parse FETCH_HEAD) .github/watchdog/watchdog.sh guard
