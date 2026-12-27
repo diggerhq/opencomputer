@@ -213,9 +213,9 @@ const TO_THE_PERSON = [
   "To tell them something, call mark_ready; to ask them something, need_you. Words in your reply alone reach nobody.",
 ];
 /** Beneath a bot, whose Doc no run writes: the bot is told, keeps it, and decides whether the person hears (design 028 5.9). */
-const TO_THE_BOT = [
+const toTheBot = (at: string): string[] => [
   "What the bot looks after, what is worth telling and what was seen before are in the Doc (doc_read). Read it first and compare with it. Only the bot writes it.",
-  "If something changed that it says is worth knowing, or the words above ask for a report each time, tell the bot in one tell_thread to the thread above: what changed or the report, with links, and what you see now, so that it can write it down for the next run. It decides whether the person hears of it, so call mark_ready only if tell_thread is refused.",
+  `If something changed that it says is worth knowing, or the words above ask for a report each time, say so in one tell_thread to ${at}, the thread above: what changed or the report, with links, and what you see now, so that it can keep it for the next run. It decides whether the person hears of it, so call mark_ready only if tell_thread is refused.`,
   "Only if neither is so, end your turn without telling anyone. This thread then closes itself.",
   "Call need_you only for what you cannot go on without. Words in your reply alone reach nobody.",
 ];
@@ -225,12 +225,12 @@ function threadInput(tx: Tx, s: ScheduleRec, run: RunRec, at: SessionRec): strin
   const bot = topOf(tx.sql, at).bot === 1;
   const before = tx.sql.exec<RunRec>("SELECT * FROM schedule_run WHERE schedule_id = ? AND id != ? AND status NOT IN ('skipped', 'missed') ORDER BY created_at DESC, id DESC LIMIT 1", s.id, run.id)[0];
   return `${s.input}\n\n${block([
-    `This thread is a run of schedule ${s.id}, set in thread ${at.id}${bot ? ", which is a bot's" : ""}. The words above are its instruction.`,
+    `This thread is a run of schedule ${s.id}, set in thread ${at.id}${bot ? (at.bot === 1 ? ", which is a bot's" : ", which is beneath a bot") : ""}. The words above are its instruction.`,
     ...threadNow(at),
     `You do not have that thread's conversation. If the instruction leans on something you do not know, read it with read_thread ${at.id} before you start.`,
     whyNow(s, run, tx.now),
     before ? `The run before it, at ${instant(s, before.slot_at ?? before.created_at)}, ${SAID[before.status]}${before.run_session !== null ? ` (thread ${before.run_session})` : ""}.` : "It is the first run.",
-    ...(bot ? TO_THE_BOT : TO_THE_PERSON),
+    ...(bot ? toTheBot(at.id) : TO_THE_PERSON),
     "If the schedule has done its job, end it with schedule_edit.",
   ])}`;
 }

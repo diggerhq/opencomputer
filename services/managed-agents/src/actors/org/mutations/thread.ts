@@ -4,7 +4,7 @@
 import { crockfordId } from "../../../ids/crockford.js";
 import { byOf, type Principal } from "../../../auth/principal.js";
 import { isPerson } from "../audience.js";
-import { thought } from "../check-in.js";
+import { startCheckIns, thought } from "../check-in.js";
 import { parse } from "../parse-json.js";
 import { hasLink } from "../links.js";
 import { placeRefusal } from "../placement.js";
@@ -174,6 +174,7 @@ const threadBot: MutationFn = (tx, p, args) => {
   if (args.bot && s.parent_session !== null) return refuse("refused", "not_top");
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
+  if (args.bot) startCheckIns(tx, s.id);
   ch.set("session", s.id, { bot: args.bot ? 1 : 0, bot_by: by, ...(args.bot && s.done_at === null ? { earlier_at: null } : {}) });
   // It said it had finished, before it was one that does not.
   if (args.bot) {

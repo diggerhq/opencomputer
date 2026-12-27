@@ -34,12 +34,15 @@ export function checkIn(tx: Tx): void {
   for (const s of tx.sql.exec<SessionRec>("SELECT * FROM session WHERE bot = 1 AND done_at IS NULL")) {
     const due = nextCheckIn(tx.sql, s);
     const summary = summaryOf(s);
-    if (due === null || due > tx.now || working(summary) || summary.queued.length > 0) continue;
+    if (due === null || due > tx.now || working(summary) || summary.queued.length > 0 || summary.inbox?.some((e) => e.error === null)) continue;
     tx.sql.exec("UPDATE session SET checked_at = ?, checks = checks + 1 WHERE id = ?", tx.now, s.id);
     tx.stamp("session", s.id);
     tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: words(tx.now - quietSince(s)), ifBusy: "queue" }, cause: CAUSE });
   }
 }
+
+/** It is a bot from now on: the first is a day from here, however long it was quiet before. */
+export const startCheckIns = (tx: Tx, sid: string): void => void tx.sql.exec("UPDATE session SET checked_at = ?, checks = 0 WHERE id = ?", tx.now, sid);
 
 /** Turns of a bot ended: any but a check-in makes the next one a day away again. */
 export function checkedIn(tx: Tx, s: SessionRec, ended: TurnEnd[]): void {

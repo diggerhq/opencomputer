@@ -648,10 +648,11 @@ describe("a bot nothing has woken (design 028 5.10)", () => {
   it("is woken after a day, once, and less often until something else does", () =>
     world((w) => {
       bot(w);
-      expect(pass(w, START + DAY - 1)).toBe(0);
-      expect(pass(w, START + DAY)).toBe(1);
+      const made = readSession(w.sql, T)!.checked_at!;
+      expect(pass(w, made + DAY - 1)).toBe(0);
+      expect(pass(w, made + DAY)).toBe(1);
       // Its computer has not taken it yet: not another at each pass.
-      expect(pass(w, START + DAY + HOUR)).toBe(1);
+      expect(pass(w, made + DAY + HOUR)).toBe(1);
       let sent = 1;
       for (const days of [2, 4, 7, 7]) {
         // Whatever became of the last: an unanswered question does not come back every day.
@@ -671,7 +672,10 @@ describe("a bot nothing has woken (design 028 5.10)", () => {
       bot(w);
       turn(w, "run:run_1");
       expect(pass(w, w.now + DAY - HOUR)).toBe(0);
-      w.reports(T, { status: "running" });
+      // A message its computer has not taken yet is about to run in it.
+      w.reports(T, { inbox: [{ id: "tn_000000000002", kind: "turn", by: "user:usr_a", at: iso(w.now), text: "hi", error: null }] });
+      expect(pass(w, w.now + 9 * DAY)).toBe(0);
+      w.reports(T, { status: "running", inbox: [] });
       expect(pass(w, w.now + 9 * DAY)).toBe(0);
       turn(w, null);
       w.ok(A, "thread.done", { sid: T });
@@ -684,7 +688,7 @@ describe("a bot nothing has woken (design 028 5.10)", () => {
       expect(pass(w, w.now + 9 * DAY)).toBe(0);
     }));
 
-  it("is asked for its job when its person makes a conversation one, not when it is new", () =>
+  it("is given a first turn when its person makes a conversation one, not when it is new", () =>
     world((w) => {
       const asked = () => w.turns().filter((t) => t.body.input.includes("made this thread a bot")).length;
       w.ok(A, "thread.bot", { sid: T, bot: true });
@@ -693,6 +697,8 @@ describe("a bot nothing has woken (design 028 5.10)", () => {
       turn(w, null);
       w.ok(A, "thread.bot", { sid: T, bot: true });
       expect(asked()).toBe(1);
+      // However long it was quiet before.
+      expect(due(w)).toBe(w.now + DAY);
     }));
 
   it("is told by its runs, which do not write its Doc", () =>
@@ -703,7 +709,7 @@ describe("a bot nothing has woken (design 028 5.10)", () => {
       w.end(w.runs(s.id)[0]!);
       bot(w);
       w.tick(NINE + HOUR);
-      expect(w.turns()[1]!.body.input).toContain("tell the bot in one tell_thread");
-      expect(w.turns()[1]!.body.input).not.toContain("mark_ready to");
+      expect(w.turns()[1]!.body.input).toContain(`in one tell_thread to ${T}`);
+      expect(w.turns()[1]!.body.input).not.toContain("write there what the next run needs");
     }));
 });
