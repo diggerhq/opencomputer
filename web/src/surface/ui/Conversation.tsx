@@ -603,14 +603,14 @@ function useArrival(key: string) {
 }
 
 // On the measure like the agent's text, so the reading edge stays put; a
-// quiet fill says whose turn it is.
+// quiet fill says whose turn it is. A long one fills it to the measure, the edge the cards end at.
 function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   const slow = useLate(item.state === 'sending', SLOW_SEND_MS)
   const pending =
     item.state && (item.state !== 'sending' || slow) && PENDING[item.state]
   const arrive = useArrival(item.key)
   return (
-    <div ref={arrive} className="bg-foreground/[4.5%] dark:bg-muted/50 w-fit max-w-180 rounded-lg px-3.5 py-2.5">
+    <div ref={arrive} className="bg-foreground/[4.5%] dark:bg-muted/50 w-fit max-w-180 [--prose:none] rounded-lg px-3.5 py-2.5">
       {(item.author || item.via) && (
         <div data-msg-line className="text-muted-foreground text-meta">
           {[item.author, item.via].filter(Boolean).join(' · ')}
@@ -931,8 +931,9 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
 const pointable = (item: Item) =>
   (item.kind === 'agent' && !item.streaming) || (item.kind === 'user' && !item.state)
 
-// A message ends short of the pane's edge by what its acts need beside it (4.25rem): the pane, less the
-// margin before it (MEASURE) and that. The widest panes have the room outside the measure.
+// Everything in the conversation ends at one edge, short of the pane's by what a message's acts need
+// beside it (4.25rem): the pane, less the margin before it (MEASURE) and that. The widest panes have the
+// room outside the measure.
 const BESIDE = 'max-w-180 [@media(hover:hover)]:max-w-[min(45rem,100cqw-5.25rem,50cqw+18.25rem)]'
 
 // What can be done with a whole message, right beside it while the pointer is on it: level with its first
@@ -1383,7 +1384,7 @@ function Transcript(props: {
                       <div
                         data-msg-body={pointable(row.item) || undefined}
                         className={cn(
-                          (row.item.kind === 'agent' || row.item.kind === 'user') && BESIDE,
+                          BESIDE,
                           // As wide as its words, so its acts stand near them; a block that fills the measure still does.
                           pointable(row.item) && 'group/msg relative w-fit has-[pre,table,hr]:w-full',
                           flash === row.key &&
@@ -1394,7 +1395,9 @@ function Transcript(props: {
                         {pointable(row.item) && <MsgActs sid={sid} mine={row.item.kind === 'user'} />}
                       </div>
                     ) : (
-                      <DayLine at={row.day!} fresh={leftDock.has(row.key.slice(4))} />
+                      <div className={BESIDE}>
+                        <DayLine at={row.day!} fresh={leftDock.has(row.key.slice(4))} />
+                      </div>
                     )}
                   </div>
                 )

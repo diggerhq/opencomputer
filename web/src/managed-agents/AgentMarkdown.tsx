@@ -45,7 +45,8 @@ const SIZE = {
   },
   reading: {
     wrap: 'text-reading',
-    prose: 'max-w-prose',
+    // A box of its own around the text sets --prose to none, so a long text fills it to its edge.
+    prose: 'max-w-(--prose,65ch)',
     h1: 'mt-7 mb-2 text-xl',
     h2: 'mt-7 mb-1.5 text-lg',
     h3: 'mt-5 mb-1 text-reading',
