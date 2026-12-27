@@ -13792,6 +13792,9 @@
             }
           ]
         },
+        "bot": {
+          "type": "boolean"
+        },
         "access": {
           "$ref": "#/$defs/AccessBody"
         }
