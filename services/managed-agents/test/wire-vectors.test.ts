@@ -4,7 +4,7 @@ import { signPreview } from "../src/previews/auth.js";
 import { WIRE_SIGNATURE_TTL_MS, encodeWireScope, signWireAuth } from "../src/wire/auth.js";
 import { base64Url } from "../src/wire/crypto.js";
 import { TICKET_TTL_MS, type TicketClaims, mintTicket, ticketMacKeyBytes, verifyTicket } from "../src/wire/ticket.js";
-import vectors from "./fixtures/calvin/wire-auth-vectors.json" with { type: "json" };
+import vectors from "../../../computer/schema/wire-auth-vectors.json" with { type: "json" };
 
 /**
  * Work 084: calvin's published vectors (calvin scripts/wire-auth-vectors.mjs

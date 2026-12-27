@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import * as d from "./derive.js";
 import type { NeedRow, NoteRow, PlaceRow, ProposalRow, ReadRow, SessionRow } from "./feed-rows.js";
@@ -21,12 +19,7 @@ const read = (sessionId: string, readSeq: number, member = ME): d.ReadIn => ({ m
 const failedTurn = { id: "turn_f", status: "failed", endedAt: "2026-01-02T00:00:00Z" };
 const ids = (ts: readonly { id: string }[]) => ts.map((t) => t.id);
 
-describe("the copy", () => {
-  it("is the server's (npm run mutations)", () => {
-    const server = path.resolve(import.meta.dirname, "../../../../services/managed-agents/src/actors/org/derive.ts");
-    expect(readFileSync(path.resolve(import.meta.dirname, "derive.ts"), "utf8")).toBe(readFileSync(server, "utf8"));
-  });
-
+describe("the inputs", () => {
   it("takes the feed's rows as they are", () => {
     const rows = (s: SessionRow[], needs: NeedRow[], notes: NoteRow[], proposals: ProposalRow[], reads: ReadRow[]) => d.index({ threads: s, needs, notes, proposals, reads });
     const ix = rows([], [], [], [], []);
@@ -45,6 +38,21 @@ describe("bots (design 028)", () => {
     expect([d.isThing(ix, "bot"), d.isLoose(ix, "bot")]).toEqual([false, false]);
     expect([d.mayAge(ix, "bot"), d.mayAge(ix, "loose")]).toEqual([false, true]);
     expect(d.placeRefusal(ix, "bot", "loose", THREAD_DEPTH_MAX)).toBe("not_top");
+  });
+});
+
+describe("a bot's conversations (design 028 3.3)", () => {
+  it("a conversation has a key and a bot for a parent; everything beneath a bot finds it", () => {
+    const ix = d.index({
+      threads: [thread("bot", { bot: true }), thread("talk", { parentSession: "bot", conversation: "user:usr_me" }), thread("work", { parentSession: "bot" }), thread("deep", { parentSession: "work" }), thread("loose")],
+    });
+    expect(["bot", "talk", "work", "deep", "loose"].map((id) => d.isConversation(ix, id))).toEqual([false, true, false, false, false]);
+    expect(["bot", "talk", "work", "deep", "loose", "none"].map((id) => d.botOf(ix, id))).toEqual(["bot", "bot", "bot", "bot", null, null]);
+  });
+
+  it("beneath a thread that is no longer a bot, it is an ordinary thread that keeps its key", () => {
+    const ix = d.index({ threads: [thread("was", { bot: false }), thread("talk", { parentSession: "was", conversation: "user:usr_me" })] });
+    expect([d.isConversation(ix, "talk"), d.botOf(ix, "talk")]).toEqual([false, null]);
   });
 });
 

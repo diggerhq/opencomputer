@@ -1,7 +1,7 @@
 import { derive } from '@opencomputer/sdk/computer'
 import type { Surface } from '../store/surface-store'
 import { whenInWords } from '../store/schedule-words'
-import { ixOf, nameOf, schedulesOf, type ThreadView } from '../store/views'
+import { ixOf, nameOf, pinsOf, schedulesOf, type ThreadView } from '../store/views'
 import type { Ask } from './use-confirm'
 
 // What a thread's rows and panes do on the person's click or reply.
@@ -115,4 +115,16 @@ export function deleteAsk(surface: Surface, thread: ThreadView): Ask {
     onConfirm: () => surface.deleteThread(thread.id, 'delete'),
     alt: { label: 'Delete only this', onConfirm: () => surface.deleteThread(thread.id, 'keep') },
   }
+}
+
+// A top-level thread is pinned (Pinned, between Bots and Threads, which keeps it there too); one under
+// another can only be kept in the list. Neither for a bot or a Done thread.
+export const mayPin = (t: ThreadView) => t.depth === 1 && !t.bot && !t.done
+export function keepItem(surface: Surface, t: ThreadView): { label: string; onSelect: () => void } | null {
+  if (t.done || t.bot) return null
+  if (mayPin(t)) {
+    const on = pinsOf(surface.get().rows, surface.get().me).includes(t.id)
+    return { label: on ? 'Unpin' : 'Pin', onSelect: () => surface.pin(t.id, !on) }
+  }
+  return { label: t.keep ? 'Stop keeping' : 'Keep in list', onSelect: () => surface.keep(t.id, !t.keep) }
 }

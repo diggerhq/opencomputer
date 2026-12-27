@@ -27,7 +27,8 @@ export function BoxPanel({ open, onOpenChange, label, trigger, className, childr
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       {trigger}
-      {/* The whole box, the nearest `relative`, not only the control in it. After the trigger, as Radix takes the
+      {/* The text and its buttons, the nearest `relative`, not only the control: over a tall question, which leaves
+          no room above the box. After the trigger, as Radix takes the
           last to mount for the anchor. */}
       <PopoverAnchor className="pointer-events-none absolute -inset-px" />
       <PopoverContent

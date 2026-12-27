@@ -18,6 +18,8 @@
 //   - Slack sessions are unchanged for users: they get a `cs_` id lazily on delivery, their
 //     title/mode/model stay the Slack path's.
 
+import { createHash } from "node:crypto";
+
 import { apiVia, type Access } from "../../auth/principal.js";
 import type { DeliveredOutcome, Inbox, InboxEntry, InboxKind } from "../session-log/contract.js";
 import type { DeltaPush, LiveRpc } from "../live/contract.js";
@@ -37,10 +39,11 @@ import type { CalvinApiError, CalvinJournalReport } from "../../host-protocol/ap
 import type { CalvinApiAttachment, CalvinApiSurface, CalvinGatewayToHost, CalvinHostToGatewayV4 } from "../../host-protocol/frames.js";
 import { type CalvinPerson, personForMember } from "../../host-protocol/person.js";
 import type { SessionSecret } from "../../host-protocol/secrets.js";
-import { sessionKey } from "../../host-protocol/session-key.js";
+import { parseSessionKey, sessionKey } from "../../host-protocol/session-key.js";
 import type { CalvinHarness, CalvinMode, CalvinRoleSpec, CalvinSessionReport, CalvinSessionSpec } from "../../host-protocol/session.js";
 import type { AppendResult, EpochTail, SessionLogRpc } from "../session-log/contract.js";
-import { isId, isMemberId } from "../../ids/session-ids.js";
+import { isId, isMemberId, isSessionId, mintId } from "../../ids/session-ids.js";
+import { slackSessionIdNow } from "../../ids/slack-ids.js";
 import { TicketTooLongError, mintTicket, validateTicketRequest } from "./held-for-org/keys/tickets.js";
 
 /** A `start` frame's answer from the host: 15 s, then it is let go. */
@@ -112,13 +115,27 @@ export interface ApiRow {
   sdkSessionId: string | null;
   /** The session's surfaces (`SessionSurface[]` as JSON), as Org last gave them; null before it has. */
   surfaces: string | null;
+  /** The names of the session's files on the machine (`storageNames`), kept from its first row on. Null: not named yet, and not guessed at. */
+  storageDir: string | null;
+  codexName: string | null;
+}
+
+/**
+ * The names the computer gives a session's files, from the runner key it is created with: `safeKey` and `codexHome`
+ * there (test/host-protocol-9.test.ts holds them equal). Undefined for a key that names no folder. Only a row without
+ * names is given them; everything else reads the row, so a session keeps its files when its key changes (design 029).
+ */
+export function storageNames(key: string): { dir: string; codexName: string } | undefined {
+  const dir = key.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return dir ? { dir, codexName: createHash("sha256").update(key).digest("hex").slice(0, 24) } : undefined;
 }
 
 const ROW_SELECT = `SELECT runner_key AS key, session_id AS sessionId, team_id AS teamId, channel_id AS channelId,
   thread_ts AS threadTs, owner_id AS ownerId, owner_user_id AS ownerUserId, owner_name AS ownerName,
   owner_email AS ownerEmail, title, mode, model, effort, speed, status, origin_type AS originType,
   origin_client AS originClient, metadata, created_at AS createdAt, updated_at AS updatedAt,
-  active_turn_id AS activeTurnId, role, sdk_session_id AS sdkSessionId, surfaces FROM sessions`;
+  active_turn_id AS activeTurnId, role, sdk_session_id AS sdkSessionId, surfaces,
+  storage_dir AS storageDir, codex_name AS codexName FROM sessions`;
 
 /**
  * Columns work 084 adds to `sessions` (lifecycle.ts's pattern: added when missing). Objects from before
@@ -142,6 +159,9 @@ const COLUMNS: Array<[string, string]> = [
   ["surfaces", "TEXT"],
   // For a scheduled run's thread: the `cs_…` id of the thread its schedule is on (design 027 5.6), from `start`.
   ["scheduled_by", "TEXT"],
+  // The names of the session's files on the machine (design 029 3.1): written with the row and never updated.
+  ["storage_dir", "TEXT"],
+  ["codex_name", "TEXT"],
 ];
 
 export interface SessionsApiDeps {
@@ -168,6 +188,8 @@ export interface SessionsApiDeps {
   wakeAhead: () => Promise<Ahead>;
   /** Why the organization's turns are refused before any machine wakes (a trial with no plan connected); undefined: they are not. */
   planRefusal?: () => Promise<string | undefined>;
+  /** Why the connected host cannot be told of this session truthfully (host-bridge.ts `deliveryRefusal`); undefined: it can. */
+  blocked?: (spec: CalvinSessionSpec) => string | undefined;
   /** The calls owed here that are not drains (the Computer's own, on the same outbox). */
   sendOwed: (call: string, body: unknown) => Promise<void>;
   slackPerson: (slackUserId: string) => CalvinPerson;
@@ -216,6 +238,8 @@ interface OwedDrain {
 const drainKey = (sessionId: string) => `drain:${sessionId}`;
 
 interface Pending {
+  /** Whose request it is: an answer that names another session is not its answer. */
+  sessionId: string;
   resolve: (outcome: HostOutcome) => void;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -235,9 +259,89 @@ export class ComputerSessionsApi {
     const sql = deps.sql;
     const have = new Set([...sql.exec<{ name: string }>("PRAGMA table_info(sessions)")].map((c) => c.name));
     for (const [name, type] of COLUMNS) if (!have.has(name)) sql.exec(`ALTER TABLE sessions ADD COLUMN ${name} ${type}`);
+    this.requireSessionIds();
     sql.exec(`
+      CREATE INDEX IF NOT EXISTS sessions_updated ON sessions (updated_at);
       CREATE UNIQUE INDEX IF NOT EXISTS sessions_session_id ON sessions (session_id);
     `);
+    this.nameStorage();
+  }
+
+  /**
+   * Names the files of every row without names: those from before the columns, and any a build from before them inserts
+   * after a rollback. All or none; a name already there is never touched. A failure is said and the object starts
+   * without: a row with no names is refused to a host at 9 (host-bridge.ts), a host below it is told none, and the
+   * next wake tries again.
+   */
+  private nameStorage(): void {
+    const { sql } = this.deps;
+    // `invalid`: a key that names no folder, left without. `shared`: rows whose folder is also another's.
+    const counts = { unnamed: 0, filled: 0, invalid: 0 };
+    const said = { event: "computer.session_storage_named", organizationId: this.deps.setting("accountId") ?? null };
+    const fill = () => {
+      for (const { key } of [...sql.exec<{ key: string }>("SELECT runner_key AS key FROM sessions WHERE storage_dir IS NULL OR codex_name IS NULL")]) {
+        counts.unnamed++;
+        const names = storageNames(key);
+        if (!names) counts.invalid++;
+        else {
+          sql.exec("UPDATE sessions SET storage_dir = COALESCE(storage_dir, ?), codex_name = COALESCE(codex_name, ?) WHERE runner_key = ?", names.dir, names.codexName, key);
+          counts.filled++;
+        }
+      }
+    };
+    try {
+      if (this.deps.transaction) this.deps.transaction(fill);
+      else fill();
+      if (!counts.unnamed) return;
+      const { rows, dirs } = [...sql.exec<{ rows: number; dirs: number }>("SELECT COUNT(storage_dir) AS rows, COUNT(DISTINCT storage_dir) AS dirs FROM sessions")][0]!;
+      console.log(JSON.stringify({ level: "info", ...said, ...counts, named: rows, shared: rows - dirs }));
+    } catch (error) {
+      console.error(JSON.stringify({ level: "error", ...said, ...counts, filled: 0, error: String(error) }));
+    }
+  }
+
+  /**
+   * `sessions.session_id` filled on every row and made NOT NULL, once, on a table from before it was. Only a null is
+   * filled: with the key when that is a session id, else with a new id, as nothing on the row says which session it is;
+   * its next `start` finds it by its key and names it. An id already there stays, also a Slack thread's that is not
+   * its key's hash (ids were random until 2026-11-26): the rest of the service knows the thread by it. Counts are logged.
+   */
+  private requireSessionIds(): void {
+    const { sql } = this.deps;
+    const columns = [...sql.exec<{ name: string; type: string; notnull: number; dflt_value: string | null; pk: number }>("PRAGMA table_info(sessions)")];
+    if (columns.find((c) => c.name === "session_id")?.notnull) return;
+    // `conflicts`: a null row whose key is another row's id. `differ`: a Slack thread's id that is not today's hash of its key.
+    const counts = { rows: 0, nulls: 0, conflicts: 0, differ: 0 };
+    const rebuild = () => {
+      for (const { key, id } of [...sql.exec<{ key: string; id: string | null }>("SELECT runner_key AS key, session_id AS id FROM sessions")]) {
+        counts.rows++;
+        if (id !== null) {
+          if (parseSessionKey(key) && id !== slackSessionIdNow(key)) counts.differ++;
+          continue;
+        }
+        counts.nulls++;
+        const taken = isSessionId(key) && this.row(key) !== undefined;
+        if (taken) counts.conflicts++;
+        sql.exec("UPDATE sessions SET session_id = ? WHERE runner_key = ?", isSessionId(key) && !taken ? key : mintId("cs"), key);
+      }
+      // SQLite adds NOT NULL to a column only by a new table: the same columns, in the same order.
+      const defs = columns.map((c) =>
+        [c.name, c.type, c.pk ? "PRIMARY KEY" : "", c.notnull || c.name === "session_id" ? "NOT NULL" : "", c.dflt_value === null ? "" : `DEFAULT ${c.dflt_value}`].filter(Boolean).join(" "),
+      );
+      sql.exec(`CREATE TABLE sessions_new (${defs.join(", ")})`);
+      sql.exec("INSERT INTO sessions_new SELECT * FROM sessions");
+      sql.exec("DROP TABLE sessions");
+      sql.exec("ALTER TABLE sessions_new RENAME TO sessions");
+    };
+    try {
+      if (this.deps.transaction) this.deps.transaction(rebuild);
+      else rebuild();
+    } catch (error) {
+      // Rolled back: the table is as it was, and the object does not start on it. Said, so that it is seen.
+      console.error(JSON.stringify({ level: "error", event: "computer.session_ids_required", ...counts, error: String(error) }));
+      throw error;
+    }
+    console.log(JSON.stringify({ level: "info", event: "computer.session_ids_required", ...counts }));
   }
 
   // ---------------------------------------------------------------- rows
@@ -259,7 +363,11 @@ export class ComputerSessionsApi {
     return logOf(this.deps.env, sessionId);
   }
 
-  /** The runner's spec for a session: an API one (`kind: "api"`) or a Slack thread. */
+  /**
+   * The runner's spec for a session: a Slack thread's (`kind: "thread"`), or any other's (`kind: "api"`), which has no
+   * Slack to write to. Who started it does not say which: a child of a Slack thread has that origin and owner, and no
+   * thread of its own. The owner goes by the origin, as it names the folder the host keeps the workspace in.
+   */
   private spec(row: ApiRow): CalvinSessionSpec {
     const common = {
       sessionId: row.sessionId,
@@ -272,23 +380,30 @@ export class ComputerSessionsApi {
       ...(row.role ? { role: JSON.parse(row.role) as CalvinRoleSpec } : {}),
       ...(row.sdkSessionId ? { sdkSessionId: row.sdkSessionId } : {}),
     };
-    if (row.originType !== "slack") {
+    let owner: CalvinPerson;
+    if (row.originType === "slack" && (row.ownerId || !row.ownerUserId)) {
+      const person = this.deps.slackPerson(row.ownerId ?? "");
+      owner = row.ownerUserId ? { ...person, userId: row.ownerUserId } : person;
+    } else {
+      // Work 183: a Slack thread whose member has no Slack user we know is theirs too, not everyone's `slack-`.
+      owner = personForMember(row.ownerUserId ?? "", { ...(row.ownerName ? { name: row.ownerName } : {}), ...(row.ownerEmail ? { email: row.ownerEmail } : {}) });
+    }
+    if (row.originType !== "slack" || !row.channelId || !row.threadTs) {
       return {
         key: row.key,
         kind: "api",
         origin: { type: row.originType, ...(row.originClient ? { client: row.originClient } : {}) },
-        owner: personForMember(row.ownerUserId ?? "", { ...(row.ownerName ? { name: row.ownerName } : {}), ...(row.ownerEmail ? { email: row.ownerEmail } : {}) }),
+        owner,
         ...common,
       };
     }
-    const person = this.deps.slackPerson(row.ownerId ?? "");
     return {
       key: row.key,
       kind: "thread",
       channel: row.channelId,
       threadTs: row.threadTs,
       origin: { type: "slack" },
-      owner: row.ownerUserId ? { ...person, userId: row.ownerUserId } : person,
+      owner,
       ...(row.teamId ? { teamId: row.teamId } : {}),
       ...common,
     };
@@ -427,12 +542,13 @@ export class ComputerSessionsApi {
         ...set, s.id, member, key,
       );
     } else {
+      const names = storageNames(key);
       this.deps.sql.exec(
         `INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, mode, model, effort, speed, metadata, role, scheduled_by,
-           created_at, updated_at, session_id, origin_type, origin_client, owner_user_id, owner_name, owner_email)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           created_at, updated_at, session_id, origin_type, origin_client, owner_user_id, owner_name, owner_email, storage_dir, codex_name)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         key, slack?.teamId ?? "", slack?.channelId ?? "", slack?.threadTs ?? "", slackUser,
-        ...set, now, now, s.id, s.origin.type, s.origin.client, member, s.owner.name || null, s.owner.email,
+        ...set, now, now, s.id, s.origin.type, s.origin.client, member, s.owner.name || null, s.owner.email, names?.dir ?? null, names?.codexName ?? null,
       );
     }
     if (s.surfaces) this.setSurfaces(s.id, s.surfaces);
@@ -543,6 +659,7 @@ export class ComputerSessionsApi {
     const row = this.row(sessionId)!;
     const routed = await this.deps.routeSession?.(this.spec(row), row.ownerUserId ?? undefined);
     if (routed?.error) return;
+    this.requireSayable(routed?.session ?? this.spec(row));
     const secrets = this.deps.secretsFor && (await this.deps.secretsFor(row));
     const id = crypto.randomUUID();
     const sent = this.deps.send({
@@ -550,7 +667,7 @@ export class ComputerSessionsApi {
       ...(secrets ? { secrets } : {}), role: row.role ? (JSON.parse(row.role) as CalvinRoleSpec) : null,
     });
     if (!sent) return this.awaitHost(sessionId, true, [], token);
-    this.pending.set(id, { resolve: () => undefined, timer: setTimeout(() => this.settle(id, {}), HOST_CALL_TIMEOUT_MS) });
+    this.pending.set(id, { sessionId, resolve: () => undefined, timer: setTimeout(() => this.settle(id, {}), HOST_CALL_TIMEOUT_MS) });
   }
 
   /**
@@ -568,6 +685,15 @@ export class ComputerSessionsApi {
     this.wakeHost();
   }
 
+  /** Throws for a session the host cannot be told of: what waits stays in the inbox and its drain is tried again, and the machine is not woken for it. */
+  private requireSayable(spec: CalvinSessionSpec, entry?: InboxEntry): void {
+    const reason = this.deps.blocked?.(spec);
+    if (!reason) return;
+    console.error(JSON.stringify({ level: "error", event: "computer.delivery_blocked", sessionId: spec.sessionId, reason }));
+    if (entry) this.emit("dispatch.blocked", { ...dispatchOf(entry), session_key: spec.key, method: DRAIN_METHODS[entry.kind], reason }, "warn");
+    throw new Error(`the session cannot be delivered: ${reason}`);
+  }
+
   private wakeHost(): void {
     this.deps.waitUntil(this.deps.wake().catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", event: "computer.api_wake_failed", message: String(error) }))));
   }
@@ -575,6 +701,7 @@ export class ComputerSessionsApi {
   /** One entry to the host: the model route first (a turn's; admitted already, `admit`), then the `api` frame. */
   private async deliver(row: ApiRow, entry: InboxEntry, inbox: Inbox): Promise<DeliveredOutcome | "lost"> {
     let session = this.spec(row);
+    this.requireSayable(session, entry);
     let model: RoutedApiSession["model"];
     if (SPENDS.has(entry.kind)) {
       if (this.deps.routeSession) {
@@ -640,7 +767,7 @@ export class ComputerSessionsApi {
     if (!this.deps.send(frame)) return Promise.resolve({ error: hostLost() });
     sent?.();
     return new Promise<HostOutcome>((resolve) =>
-      this.pending.set(frame.id, { resolve, timer: setTimeout(() => this.settle(frame.id, { error: hostLost(), timedOut: true }), HOST_CALL_HELD_TIMEOUT_MS) }),
+      this.pending.set(frame.id, { sessionId: frame.sessionId, resolve, timer: setTimeout(() => this.settle(frame.id, { error: hostLost(), timedOut: true }), HOST_CALL_HELD_TIMEOUT_MS) }),
     );
   }
 
@@ -737,6 +864,10 @@ export class ComputerSessionsApi {
         this.settle(frame.id, frame.error ? { error: frame.error } : { result: frame.result });
         return true;
       case "started":
+        if (frame.sessionId !== undefined && this.pending.get(frame.id) && this.pending.get(frame.id)!.sessionId !== frame.sessionId) {
+          console.error(JSON.stringify({ level: "error", event: "computer.started_mismatch", sessionId: this.pending.get(frame.id)!.sessionId, said: frame.sessionId }));
+          return true;
+        }
         this.settle(frame.id, frame.error ? { error: frame.error } : { result: { status: frame.status } });
         return true;
       case "journal":
@@ -943,7 +1074,7 @@ export class ComputerSessionsApi {
     return (
       [
         ...this.deps.sql.exec<{ n: number }>(
-          `SELECT COUNT(*) AS n FROM sessions WHERE session_id IS NOT NULL AND active_turn_id IS NOT NULL`,
+          `SELECT COUNT(*) AS n FROM sessions WHERE active_turn_id IS NOT NULL`,
         ),
       ][0]?.n ?? 0
     );
@@ -967,14 +1098,14 @@ export class ComputerSessionsApi {
       if (now - goneAt < RECOVER_AFTER_MS) return void (await this.deps.scheduleRecover(goneAt + RECOVER_AFTER_MS));
       rows = [
         ...this.deps.sql.exec<Record<string, SqlStorageValue>>(
-          `${ROW_SELECT} WHERE session_id IS NOT NULL AND active_turn_id IS NOT NULL`,
+          `${ROW_SELECT} WHERE active_turn_id IS NOT NULL`,
         ),
       ] as unknown as ApiRow[];
     } else {
       if (!host) return;
       rows = [
         ...this.deps.sql.exec<Record<string, SqlStorageValue>>(
-          `${ROW_SELECT} WHERE session_id IS NOT NULL AND active_turn_id IS NOT NULL AND (status IS NULL OR status IN ('stopped', 'error'))`,
+          `${ROW_SELECT} WHERE active_turn_id IS NOT NULL AND (status IS NULL OR status IN ('stopped', 'error'))`,
         ),
       ] as unknown as ApiRow[];
       const later = rows.filter((r) => r.updatedAt > now - RECOVER_AFTER_MS);

@@ -1,5 +1,6 @@
 import { Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
+import vectors from '../../schema/fold-vectors.json' with { type: 'json' };
 import type { JournalEvent } from '../protocol.js';
 import { mintId } from '../session-ids.js';
 import { Fold } from './fold.js';
@@ -64,5 +65,16 @@ describe('Fold', () => {
     expect(view(fold).s).toMatchObject({ title: 'hello', metadata: { k: 'v' }, context: { usedTokens: 10 }, lastText: 'done' });
     expect(Fold.restore(fold.seed, { ...fold.snapshot(), v: 0 })).toBeUndefined();
     expect(Fold.restore(fold.seed, null)).toBeUndefined();
+  });
+});
+
+// The backend folds the same log on its own (services/managed-agents/src/actors/session-log/fold.ts, the same cases in its
+// test/session-fold.test.ts): two folds that part ways show a session differently on its host and on the web.
+describe('the shared fold vectors', () => {
+  it.each(vectors.cases)('$name', (c) => {
+    const fold = new Fold({ sessionId: vectors.sessionId, owner: { id: 'usr_ann', name: 'Ann', email: null } });
+    for (const e of c.events) fold.apply(e as JournalEvent);
+    expect({ turns: fold.turns(), asks: fold.asks(), subagents: fold.subagents() }).toEqual({ turns: c.turns, asks: c.asks, subagents: c.subagents });
+    expect(fold.session()).toMatchObject(c.session);
   });
 });

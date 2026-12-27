@@ -35,7 +35,7 @@ This repository holds no deploy workflow and no deploy secret.
 
 | Path | Product | What it is |
 |---|---|---|
-| `computer/` | Computer | Gateway, host agent and runner (TypeScript, own `AGENTS.md`); the session image and VM provisioning under `deploy/`; `modelproxy/`, `telemetry/`; `schema/computer-api.v1.json`, the public Computer API |
+| `computer/` | Computer | Gateway, host agent and runner (TypeScript, own `AGENTS.md`); the session image and VM provisioning under `deploy/`; `modelproxy/`, `telemetry/`; `schema/session-api.v1.json`, the sessions' part of the public Computer API |
 | `services/managed-agents/` | both | The backend Workers and Durable Objects. `src/actors/` and `src/http/` are Computer (org, threads, hosts, Slack); `src/edge/`, `src/platform/`, `src/runtime/`, `src/microvm/`, `src/workerd-runtime/` are serverless agents |
 | `cloudflare-workers/api-edge/` | both | The public edge: auth (WorkOS, API keys, app devices), billing (Autumn), the D1 schema and migrations, the API proxy into managed-agents, and hosting of the web app |
 | `cloudflare-workers/log-tail/` | both | Tail Worker that forwards every Worker's logs to Axiom and Sazabi |
@@ -61,20 +61,37 @@ These have a reader on the other side of a process, a network or a release.
 Change both sides together, or keep the old shape readable:
 
 - **Computer protocols**: `computer/src/protocol*.ts` (gateway, host, runner)
-  and the backend's copy in `services/managed-agents/src/host-protocol/`. A
-  host's websocket outlives a managed-agents deploy, so the backend must read
-  what an older host sends.
-- **Hand-copied tables**: the org mutation table exists three times
-  (`services/managed-agents/src/actors/org/mutations/table.ts`,
-  `sdks/typescript/src/computer/mutation-table.ts`,
-  `computer/src/runner/mutation-table.ts`); `derive.ts`, `principal.ts`,
-  `access*.ts` and the session fold also have copies. Grep for the file name
-  before changing one.
-- **The Computer API**: `computer/schema/computer-api.v1.json`; `opc/schema/`
-  must equal it (`opc/ci/schema-check.sh`).
-- **api-edge routes into managed-agents**: a new `/v1/computer/*` route is
-  unreachable from the web app and API keys until it is also in
-  `COMPUTER_API_ROUTES` (`cloudflare-workers/api-edge/src/computer_api.ts`).
+  and the backend's hand-written port of the gateway side in
+  `services/managed-agents/src/host-protocol/`. A test holds its version
+  numbers to those in `computer/src/protocol.ts` and `protocol-ci.ts`; the
+  frames' shapes it does not check. Editing any `computer/src/protocol*.ts`
+  or `ipc.ts`, a comment included, stops every running turn at rollout
+  (`runnerWire`, `computer/src/host/release.ts`). A host's websocket outlives a managed-agents deploy, so the
+  backend must read what an older host sends.
+- **One source, imported**: the org mutation table and `derive.ts` are the
+  SDK's (`sdks/typescript/src/computer/`), the review schema is
+  `sdks/typescript/schema/`; managed-agents imports them. The principal and
+  the key scopes are `services/managed-agents/src/auth/`; api-edge imports
+  them. A Worker that imports a new path outside its directory needs it in
+  its CI workflow's `paths`, in `selfhost/gateway/Dockerfile`, and in the
+  `paths` of its deployable in opencomputer-deploy.
+- **Copies CI checks**: `computer/` ships alone, so it keeps byte-equal copies
+  of the mutation table (`src/runner/mutation-table.ts`) and the review schema
+  (`schema/review.v1.json`).
+- **The session fold** is written twice, `computer/src/api/fold.ts` and
+  `services/managed-agents/src/actors/session-log/fold.ts`; both run
+  `computer/schema/fold-vectors.json`.
+- **The Computer API**: `opc/schema/computer-api.v1.json`, the published schema,
+  emitted by `npm run gen:api-schema` in managed-agents from its route table
+  (`src/http/api/route-table.ts`), its `/work` shapes (`work-operations.ts`) and
+  `computer/schema/session-api.v1.json`; `npm run check` there compares it.
+- **The Computer API's routes and scopes**: one table,
+  `services/managed-agents/src/http/api/route-table.ts`. api-edge forwards
+  every `/api/managed-agents/computer/*` call as it came; a route is served
+  once it is a row there, and nothing off the table answers the API surface.
+  **Roll back api-edge first**: managed-agents below fb8f760e4 (#1677) has no
+  such gate, and an edge that forwards everything would reach its other
+  `/v1/computer/*` handlers with keys and app tokens.
 - **D1 schema**: api-edge migrations deploy automatically only when they add
   schema; anything else is applied by hand. Existing databases never receive
   `schema-snapshots/current_schema.sql`, which is only for a fresh database.

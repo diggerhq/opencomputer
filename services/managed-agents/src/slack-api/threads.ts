@@ -191,6 +191,8 @@ class Refused extends Error {}
 
 /** The answer to a click or a modal when `member` could not ask Slack: a click has nobody to retry it but the person. */
 export const LOOKUP_FAILED_TEXT = "Slack could not be asked about the people involved just now; try again.";
+/** To someone who may not drive the session a command changes. */
+export const driversCommandText = (word: string) => `Only people who can drive this session can use \`!${word}\`.`;
 
 interface User {
   at: number;

@@ -5,9 +5,10 @@ import {
 
 import type { ManagedAgentIdentity } from "../protocol.js";
 import type { Principal } from "../auth/principal.js";
-import { API_SCOPES } from "../api-objects/objects.js";
+import { API_SCOPES } from "../auth/scopes.js";
 import { memberId } from "../ids/session-ids.js";
-import { COMPUTER_PRINCIPAL, principalClaim } from "./computer-principal.js";
+import { COMPUTER_PRINCIPAL } from "../auth/principal.js";
+import { principalClaim } from "./computer-principal.js";
 
 export interface ManagedAgentAuthEnv {
   BLUE_ACCOUNT_ID: string;

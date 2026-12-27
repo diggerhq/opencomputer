@@ -28,6 +28,9 @@ export function useViewport(ref: RefObject<HTMLElement | null>) {
       el.toggleAttribute('data-keyboard', up)
       el.style.height = up ? `${vv.height}px` : ''
       el.style.top = up ? `${vv.offsetTop}px` : ''
+      // The text's share is of what shows: iOS counts what is behind the keyboard in `dvh`.
+      if (up) el.style.setProperty('--composer-max', `${Math.round(vv.height * 0.4)}px`)
+      else el.style.removeProperty('--composer-max')
       sayFoot()
     }
     // The keyboard is on its way down, which iOS says only once it is there: until then the surface, held
@@ -36,6 +39,7 @@ export function useViewport(ref: RefObject<HTMLElement | null>) {
       if (e.relatedTarget instanceof Element && e.relatedTarget.matches(FIELD)) return
       el.removeAttribute('data-keyboard')
       el.style.height = el.style.top = ''
+      el.style.removeProperty('--composer-max')
       sayFoot()
     }
     // A drag on what is behind the box puts the keyboard away, as a conversation's does.
@@ -63,6 +67,7 @@ export function useViewport(ref: RefObject<HTMLElement | null>) {
       el.removeEventListener('touchmove', drag)
       el.removeAttribute('data-keyboard')
       el.style.height = el.style.top = ''
+      el.style.removeProperty('--composer-max')
     }
   }, [ref])
 }

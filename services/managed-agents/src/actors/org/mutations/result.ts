@@ -4,8 +4,8 @@
 
 import { addNote } from "../needs.js";
 import { Validator, type Schema } from "@cfworker/json-schema";
-// The review summary's schema: defined in the SDK (sdks/typescript/src/computer/review.ts), copied here by its `npm run schema`.
-import reviewSchema from "../review.v1.json" with { type: "json" };
+// The review summary's schema, emitted from its definition in the SDK (sdks/typescript/src/computer/review.ts).
+import reviewSchema from "../../../../../../sdks/typescript/schema/review.v1.json" with { type: "json" };
 import { readSession } from "../records.js";
 import { raised } from "../schedule-result.js";
 import { runOnEvent } from "../schedules.js";

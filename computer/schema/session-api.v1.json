@@ -1,12 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://opencomputer.dev/schemas/computer-api.v1.json",
-  "title": "OpenComputer Computer API v1",
-  "description": "Objects, events, WebSocket methods and notifications of the Computer API. Generated from calvin src/api/schema.ts; do not edit.",
+  "$id": "https://opencomputer.dev/schemas/session-api.v1.json",
+  "title": "OpenComputer Computer API v1: sessions",
+  "description": "Objects, events, WebSocket methods and notifications of the Computer API. Generated from computer/src/api/schema.ts; do not edit.",
   "x-eventTypes": [
     "session.created",
     "session.status_changed",
     "session.updated",
+    "session.compaction_started",
     "session.compacted",
     "message.received",
     "turn.queued",
@@ -37,39 +38,13 @@
     "terminal.opened",
     "terminal.closed"
   ],
-  "x-methods": {
-    "sessions.get": "GET /sessions/{id}",
-    "sessions.update": "PATCH /sessions/{id}",
-    "sessions.interrupt": "POST /sessions/{id}/interrupt",
-    "sessions.compact": "POST /sessions/{id}/compact",
-    "sessions.suspend": "POST /sessions/{id}/suspend",
-    "sessions.resume": "POST /sessions/{id}/resume",
-    "turns.send": "POST /sessions/{id}/turns",
-    "turns.get": "GET /sessions/{id}/turns/{turnId}",
-    "turns.cancel": "POST /sessions/{id}/turns/{turnId}/cancel",
-    "asks.list": "GET /sessions/{id}/asks",
-    "asks.get": "GET /sessions/{id}/asks/{askId}",
-    "asks.answer": "POST /sessions/{id}/asks/{askId}/answer (body: the answer)",
-    "asks.dismiss": "POST /sessions/{id}/asks/{askId}/dismiss",
-    "subagents.list": "GET /sessions/{id}/subagents",
-    "subagents.get": "GET /sessions/{id}/subagents/{subagentId}",
-    "subagents.stop": "POST /sessions/{id}/subagents/{subagentId}/stop",
-    "events.list": "GET /sessions/{id}/events",
-    "terminals.open": "-",
-    "terminals.resize": "-",
-    "terminals.eof": "-",
-    "terminals.close": "-",
-    "ping": "-",
-    "schedules.create": "POST /sessions/{id}/schedules",
-    "schedules.list": "GET /sessions/{id}/schedules",
-    "schedules.listAll": "GET /schedules",
-    "schedules.get": "GET /sessions/{id}/schedules/{scheduleId}",
-    "schedules.update": "PATCH /sessions/{id}/schedules/{scheduleId}",
-    "schedules.end": "POST /sessions/{id}/schedules/{scheduleId}/end",
-    "schedules.runs.create": "POST /sessions/{id}/schedules/{scheduleId}/runs",
-    "schedules.runs.list": "GET /sessions/{id}/schedules/{scheduleId}/runs",
-    "schedules.runs.get": "GET /sessions/{id}/schedules/{scheduleId}/runs/{runId}"
-  },
+  "x-socketOnly": [
+    "terminals.open",
+    "terminals.resize",
+    "terminals.eof",
+    "terminals.close",
+    "ping"
+  ],
   "type": "object",
   "properties": {
     "objects": {
@@ -2146,6 +2121,16 @@
         "updateSession": {
           "$ref": "#/$defs/UpdateSessionBody"
         },
+        "answerAsk": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalAnswer"
+            },
+            {
+              "$ref": "#/$defs/QuestionAnswer"
+            }
+          ]
+        },
         "createSchedule": {
           "$ref": "#/$defs/CreateScheduleBody"
         },
@@ -2159,6 +2144,7 @@
       "required": [
         "createSession",
         "updateSession",
+        "answerAsk",
         "createSchedule",
         "updateSchedule",
         "settings"
@@ -4489,6 +4475,73 @@
             "changes"
           ],
           "additionalProperties": true
+        }
+      },
+      "required": [
+        "id",
+        "seq",
+        "createdAt",
+        "sessionId",
+        "turnId",
+        "actor",
+        "type",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "Event.session.compaction_started": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^ev_[0-9a-hjkmnp-tv-z]{16}$",
+          "description": "`ev_` + 16 lowercase Crockford base32"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
+              "description": "`tn_` + 12 lowercase Crockford base32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Actor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "session.compaction_started"
+          ]
+        },
+        "data": {
+          "not": {
+            "type": "null"
+          }
         }
       },
       "required": [
@@ -7551,6 +7604,9 @@
         },
         {
           "$ref": "#/$defs/Event.session.updated"
+        },
+        {
+          "$ref": "#/$defs/Event.session.compaction_started"
         },
         {
           "$ref": "#/$defs/Event.session.compacted"

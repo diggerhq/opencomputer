@@ -170,7 +170,7 @@ export class StartBlock {
     if (!got?.bot) return inBlock(BOT_NOTE, UNLOADED, before); // owed still
     this.told = 'bot';
     this.seen = got.doc.rev;
-    return inBlock(first, BOT_NOTE, this.page.note().trim(), docText(got.doc), threadsText(got, this.work.session().id), before);
+    return inBlock(first, BOT_NOTE, this.page.note().trim(), docText(got.doc), clockText(got, this.work.session().id), threadsText(got, this.work.session().id), before);
   }
 
   private async fetch(ms: number): Promise<Start> {
@@ -216,6 +216,14 @@ function docText({ rev, text, length }: Extract<Start, { bot: true }>['doc']): s
   if (!text.trim()) return 'Your Doc is empty.';
   const more = length > text.length ? `\n---\nThat is the first ${text.length} characters of ${length}: read the rest with doc_read, and make it shorter.` : '\n---';
   return `Your Doc, revision ${rev}:\n---\n${text}${more}`;
+}
+
+/** What wakes it. Its schedules themselves are on its line in the list of threads. */
+function clockText({ threads }: Extract<Start, { bot: true }>, me: string): string {
+  const set = threads.find((t) => t.id === me)?.schedules?.some((s) => s.status === 'active');
+  return `${
+    set ? 'What wakes you: a message, a thread directly beneath you that stops, and your schedules, listed with you below.' : 'You have no schedule that will run: only a message, or a thread directly beneath you that stops, wakes you.'
+  } If nothing does for a day, OpenComputer does, and then after longer and longer, up to a week.`;
 }
 
 function threadsText({ threads, open, at }: Extract<Start, { bot: true }>, me: string): string {

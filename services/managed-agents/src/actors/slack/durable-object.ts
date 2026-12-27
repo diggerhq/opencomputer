@@ -877,15 +877,23 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       result = await this.slack("reactions.add", { channel: job.channelId, timestamp: job.messageTs, name: "eyes" });
     }
     // K1: Slack's time for the message → the indicator confirmed.
+    const confirmed = Date.now();
     const sentAt = job.trace?.sentAt ?? slackTsMs(job.messageTs);
     this.emit("ack.done", {
       session_key: key,
+      // The message's turn id, which its runner's events carry too: a message's times join on it (tinybird `slack_chain`).
+      dispatch_id: await turnIdFor(key, job.messageTs),
       ...(job.trace?.id ? { trace_id: job.trace.id } : {}),
-      ...(Number.isFinite(sentAt) ? { duration_ms: Math.max(0, Date.now() - sentAt) } : {}),
+      ...(Number.isFinite(sentAt) ? { duration_ms: Math.max(0, confirmed - sentAt) } : {}),
       outcome: result.ok ? "completed" : "failed",
       ...(result.ok ? {} : { error_type: "surface_error" }),
       indicator,
-      call_ms: Date.now() - started,
+      // An agent's post into this thread (`wakeThread`) is acknowledged like a message, and is no person's wait.
+      by: job.eventId.startsWith("post_thread:") ? "agent" : "person",
+      call_ms: confirmed - started,
+      ...(Number.isFinite(sentAt) ? { slack_sent_at: sentAt } : {}),
+      received_at: job.receivedAt,
+      requested_at: started,
     });
   }
 
@@ -1019,7 +1027,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     const teamId = settings.get(this.sql, "slackTeamId");
     const own = threads.keyOf(this.sql, p.session);
     const where = own ? parseSessionKey(own) : null;
-    const sessionUrl = teamId && where ? slackThreadUrl(teamId, where.channelId, where.threadTs) : `${this.publicOrigin()}/work/t/${p.session}`;
+    const sessionUrl = teamId && where ? slackThreadUrl(teamId, where.channelId, where.threadTs) : `${this.publicOrigin()}/computer/work/t/${p.session}`;
     try {
       const posted = await this.threadAccess().postInChannel(channelId, { owner, destination: channelId, deadline: Date.now() + LINK_TIMEOUT_MS }, { text, sessionUrl });
       return { ok: true, ts: posted.ts };

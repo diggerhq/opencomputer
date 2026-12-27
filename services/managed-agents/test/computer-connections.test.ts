@@ -16,6 +16,7 @@ import { sqlStorage } from "./fixtures/computer-sql.js";
 import { LOOKUP_FAILED_TEXT } from "../src/slack-api/threads.js";
 
 const SESSION = { key: "T1:C1:100.1", ownerId: "U_OWNER", channelId: "C1", threadTs: "100.1" };
+const SESSION_ID = "cs_7f3a9k2m4q8r1t6a";
 const OWNED_AT_START: Record<string, Array<{ id: string; label: string; displayName?: string }>> = {
   dash_owner: [{ id: "conn_owner", label: "work", displayName: "Owner Co" }],
   dash_other: [],
@@ -49,6 +50,7 @@ beforeEach(() => {
       return { ok: true, ts: "200.1" };
     },
     session: (key) => (key === SESSION.key ? SESSION : undefined),
+    threadNames: (subject) => (subject === SESSION.key || subject === SESSION_ID ? [SESSION.key, SESSION_ID] : [subject]),
     instructs: async (key, userId) => {
       if (drivers === "lookup-fails") throw new Error("users.info failed");
       return key === SESSION.key && drivers.has(userId);
@@ -399,6 +401,23 @@ describe("!connections (work 080, step 4)", () => {
     expect(shown).not.toContain("driver's");
     expect(shown).toContain("<https://slack.test/archives/C1/p1001|A thread>");
     expect(revokeValues(post.blocks)).toHaveLength(1);
+  });
+
+  it("lists a thread's grant whichever name it is stored under, once, and revokes it by a button from before it moved", async () => {
+    const grant = (subject: string) => grants.push({ connectionId: "conn_owner", ownerUserId: "dash_owner", scope: "session", subject, grantedBy: "U_OWNER" });
+    grant(SESSION.key);
+    await c.list({ userId: "U_OWNER", channelId: "C1" });
+    const [old] = revokeValues(last("chat.postEphemeral").blocks);
+    grants = [];
+    grant(SESSION_ID);
+    await c.list({ userId: "U_OWNER", channelId: "C1" });
+    expect(JSON.stringify(last("chat.postEphemeral").blocks)).toContain("|A thread>");
+    grant(SESSION.key);
+    grant("T1:C1:9.9");
+    await c.list({ userId: "U_OWNER", channelId: "C1" });
+    expect(revokeValues(last("chat.postEphemeral").blocks)).toHaveLength(2);
+    expect((await c.revoke(old!, "U_OWNER")).text).toMatch(/^Revoked/);
+    expect(grants.map((g) => g.subject)).toEqual(["T1:C1:9.9"]);
   });
 
   it("revokes only for the connection's owner, so a forwarded button does nothing", async () => {

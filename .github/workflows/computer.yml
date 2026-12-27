@@ -11,13 +11,15 @@ on:
   pull_request:
     paths:
       - computer/**
-      - services/managed-agents/src/actors/org/mutations/table.ts
+      - sdks/typescript/src/computer/mutation-table.ts
+      - sdks/typescript/schema/review.v1.json
       - .github/workflows/computer.yml
   push:
     branches: [main]
     paths:
       - computer/**
-      - services/managed-agents/src/actors/org/mutations/table.ts
+      - sdks/typescript/src/computer/mutation-table.ts
+      - sdks/typescript/schema/review.v1.json
       - .github/workflows/computer.yml
 
 permissions:
