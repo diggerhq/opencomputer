@@ -601,6 +601,8 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const sessionId = this.sessionId()!;
     const starts = opts.starts === true && entry.kind === "turn" && this.holdsOnly(entry.id);
     if (!starts && !mayWrite(p, entry.kind, access, sessionId)) return { ok: false, code: isPerson(p) && !knows(p, access, sessionId) ? "not_found" : "forbidden" };
+    // A bot's own thread takes no person's turn, whoever carries it (design 028 4.1): Stop, an answer and settings pass.
+    if (access.bot === true && entry.kind === "turn" && isPerson(p)) return { ok: false, code: "refused", reason: "use_conversation" };
     const body = entry.body ?? null;
     const hash = await hashOf({ kind: entry.kind, body });
     const now = Date.now();

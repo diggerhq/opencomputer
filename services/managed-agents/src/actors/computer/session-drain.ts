@@ -554,6 +554,8 @@ export class ComputerSessionsApi {
     if (s.surfaces) this.setSurfaces(s.id, s.surfaces);
     const row = this.row(s.id)!;
     this.deps.chooseHarness?.(row, spec.harness === "claude" || spec.harness === "codex" ? spec.harness : undefined);
+    // Made to be written to, perhaps never: the first entry's drain brings its runner up, as it does one that was stopped.
+    if (spec.idle) return;
     this.owe(s.id, { start: true });
     this.deps.waitUntil(this.runOwed(s.id).catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", event: "computer.start_failed", sessionId: s.id, message: String(error) }))));
   }

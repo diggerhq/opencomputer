@@ -208,7 +208,9 @@ export type Inbox = { entries: InboxEntry[]; epoch: number; lastSeq: number };
 export type AcceptResult =
   /** `outcome`: the entry's as `accept` returned (`waiting` unless it waited and the drain was done). */
   | { ok: true; id: string; duplicate: boolean; outcome: EntryOutcome }
-  | { ok: false; code: "not_found" | "forbidden" | "idempotency_conflict" | "inbox_full" };
+  | { ok: false; code: "not_found" | "forbidden" | "idempotency_conflict" | "inbox_full" }
+  /** A person's turn to a bot's own thread (design 028 4.1): it goes to their conversation with the bot. */
+  | { ok: false; code: "refused"; reason: "use_conversation" };
 /** A refused entry's error as the host (or the drain) gave it: its HTTP `status` when it has one, and its other fields (`turn`, `feature`, …). */
 export type EntryError = { code: string; message: string; status?: number; [field: string]: unknown };
 export type DeliveredOutcome = { ok: true; result?: unknown } | ({ ok: false } & EntryError);

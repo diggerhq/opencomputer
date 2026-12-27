@@ -129,6 +129,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
           ...(scheduledBy ? { scheduledBy } : {}),
           ...(body.harness ? { harness: body.harness as string } : {}),
           ...(body.trace ? { trace: body.trace as string } : {}),
+          ...(body.idle === true ? { idle: true as const } : {}),
         };
         return this.out.computer(s.machine).start(spec);
       }
@@ -165,8 +166,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const as = (body.principal as Principal | undefined) ?? platformPrincipal(this.org);
         const result = await log.accept(as, { id: body.id as string, kind: body.kind as never, body: body.body, ...(body.trace ? { trace: body.trace as string } : {}), ...(body.cause ? { cause: body.cause as string } : {}) }, body.starts === true ? { starts: true } : {});
         if (runId !== undefined) return this.settle((tx) => runAccepted(tx, runId, result));
-        // Not there or not allowed: nothing a retry changes. Full: later.
-        if (!result.ok && result.code !== "not_found" && result.code !== "forbidden" && result.code !== "idempotency_conflict") throw new Error(result.code);
+        // Not there, not allowed, or a bot's own thread that takes no person's turn: nothing a retry changes. Full: later.
+        if (!result.ok && result.code !== "not_found" && result.code !== "forbidden" && result.code !== "idempotency_conflict" && result.code !== "refused") throw new Error(result.code);
         return;
       }
       case "SessionLog.destroy":
