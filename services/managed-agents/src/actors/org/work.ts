@@ -385,6 +385,10 @@ export const quoted = (label: string, text: string): string => `${label} (quoted
 const DIGEST_THREADS_MAX = 20;
 const ENDS = ["turn.completed", "turn.failed", "ask.opened"];
 
+/** Of the endings `ns`, each thread's first: all a digest needs of them. */
+export const firstOfEach = (sql: Sql, ns: readonly number[]): number[] =>
+  ns.length === 0 ? [] : sql.exec<{ n: number }>(`SELECT MIN(n) AS n FROM occurrence WHERE n IN (SELECT value FROM json_each(?)) AND kind IN (${marks(ENDS)}) GROUP BY session_id ORDER BY n`, JSON.stringify(ns), ...ENDS).map((r) => r.n);
+
 /**
  * What woke `target` (the occurrences `ns`), as plain text built from the rows when the wake
  * is sent. For each thread under it that went idle: which of the four it is (finished, failed, waiting
@@ -495,7 +499,8 @@ export function age(sql: Sql, now: number): void {
       sql.exec("DELETE FROM gone WHERE at < ?", old);
       sql.exec("UPDATE meta SET floor = MAX(floor, ?) WHERE k = 1", floor);
     }
-    sql.exec("DELETE FROM occurrence WHERE at < ?", old);
+    // What a held thread has not heard yet is kept for as long as it is held (unattended.ts).
+    sql.exec("DELETE FROM occurrence WHERE at < ? AND n NOT IN (SELECT h.value FROM session s, json_each(s.held, '$.ns') h WHERE s.held IS NOT NULL)", old);
     sql.exec("DELETE FROM op WHERE at < ?", old);
     sql.exec("DELETE FROM began WHERE at < ?", old);
     sql.exec("DELETE FROM route WHERE op_id NOT IN (SELECT id FROM op)");

@@ -28,6 +28,10 @@ export interface InboxEntry {
 export interface SessionRow extends RowBase<"session">, Omit<Session, "id"> {
   titleBy: By | null;
   agentTitle: string | null;
+  /**
+   * The last event that was news: what the agent said or asked, not a turn that ended with nothing to say and no person
+   * in it. What a reader has seen up to is compared with this; `lastText` is what was last said, so it can be older.
+   */
   lastAgentSeq: number;
   blocked: boolean;
   inbox: InboxEntry[];

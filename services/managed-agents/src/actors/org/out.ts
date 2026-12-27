@@ -13,7 +13,7 @@ import type { Fetch, StoredRepository, TokenMinter } from "./repository.js";
 /** Every call Org makes out. A test replaces members of it. */
 export interface OrgOut {
   computer(machine: string): Pick<ComputerRpc, "start" | "stop" | "setAccess" | "setSurfaces" | "changed" | "accessCarry">;
-  log(sessionId: string): Pick<SessionLogRpc, "setAccess" | "accept" | "attended" | "destroy" | "events">;
+  log(sessionId: string): Pick<SessionLogRpc, "setAccess" | "accept" | "attended" | "refusing" | "destroy" | "events">;
   slack(): Pick<SlackRpc, "announce" | "notify">;
   live(): Pick<LiveRpc, "publish">;
   /** The usage row of a created session (D1 `session_creations`). */

@@ -32,10 +32,12 @@ function happened(sql: Sql, when: Extract<ScheduleWhen, { type: "event" }>): boo
 }
 
 /** Its definition or status was written: `was` is the row before. */
-export function scheduleChanged(ch: Changes, id: string, was: Pick<ScheduleRec, "status" | "when_json" | "ends_at" | "action">): void {
+export function scheduleChanged(ch: Changes, id: string, was: Pick<ScheduleRec, "status" | "status_reason" | "when_json" | "ends_at" | "action">): void {
   const { sql, now } = ch.tx;
   const s = readSchedule(sql, id)!;
   const became = s.status !== was.status;
+  // The platform letting it go on after a pause that was not about it (unattended.ts): what was wrong with it still is.
+  const same = was.status_reason === "unattended" && ch.by === "platform";
   sql.exec("UPDATE schedule SET updated_at = ?, ended_at = ? WHERE id = ?", now, s.status === "ended" ? (s.ended_at ?? now) : null, id);
   if (s.action === "session" && was.action !== "session") ch.tx.thing(s.session_id);
   if (s.status === "active" && (became || s.when_json !== was.when_json || s.ends_at !== was.ends_at)) {
@@ -51,12 +53,12 @@ export function scheduleChanged(ch: Changes, id: string, was: Pick<ScheduleRec, 
       ch.set("schedule", id, { status: "ended", status_by: "platform", status_reason: "passed" });
       return;
     }
-    sql.exec("UPDATE schedule SET next_at = ?, failures = CASE WHEN ? THEN 0 ELSE failures END WHERE id = ?", next, became || s.when_json !== was.when_json ? 1 : 0, id);
+    sql.exec("UPDATE schedule SET next_at = ?, failures = CASE WHEN ? THEN 0 ELSE failures END WHERE id = ?", next, (became && !same) || s.when_json !== was.when_json ? 1 : 0, id);
     armSchedules(sql);
   } else if (became && s.status !== "active") {
     sql.exec("UPDATE schedule SET next_at = NULL WHERE id = ?", id);
   }
-  if (became && s.status !== "paused") clearNeed(ch.tx, s, ch.by);
+  if (became && s.status !== "paused" && !(same && s.status === "active")) clearNeed(ch.tx, s, ch.by);
   // A person resuming what runs in a thread is a person attending to it (design 028 5.6), whatever it was paused for.
   if (became && s.status === "active" && ch.by.startsWith("user:")) attend(ch.tx, s.session_id, ch.by);
 }

@@ -46,14 +46,14 @@ import { isSurfaceId, principalSurface, type SurfaceSpec } from "../../ids/surfa
 import type { ApiEvent, Ask, Subagent, SubagentProgress, Turn } from "../../api-objects/objects.js";
 import { initialFoldState, type AskRecord, type FoldState, type FoldStore, type OpenToolCall, type SubagentRecord, type TurnRecord } from "./fold-state.js";
 import { applyEvent } from "./fold.js";
-import { foldEvents, type MemoryFoldStore } from "./memory-fold.js";
+import { foldEvents, MemoryFoldStore } from "./memory-fold.js";
 import { summarize } from "./summary.js";
 import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
 import { MIGRATIONS, SCHEMA } from "./schema.js";
 import { bool, obj } from "./event-data.js";
 import { ACTOR_CAUSES, causeOf, causeOfTurn, personIn, sayRun, sayRuns } from "./turn-cause.js";
 import { publicTurn } from "./turns.js";
-import { ATTENDED, endedUnattended, isFull, type Unattended } from "./unattended.js";
+import { ATTENDED, refusing, spokeUnattended, takenUnattended, type Unattended } from "./unattended.js";
 import {
   type AppendResult,
   type AppendStats,
@@ -498,6 +498,10 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     this.meta = { ...this.meta, unattended: ATTENDED };
   }
 
+  async refusing(): Promise<{ until: number | null } | null> {
+    return refusing(this.meta.unattended, Date.now());
+  }
+
   /** Kept only if its revision is newer than the one held; `reread`, or the same: who reads a thread can change with no change to it. */
   private putAccess(access: Access, reread = false) {
     if (this.access?.agents && (reread ? access.revision < this.access.revision : access.revision <= this.access.revision)) return;
@@ -662,15 +666,19 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       }
       if (this.waiting() >= INBOX_MAX_WAITING) return { ok: false, code: "inbox_full" };
       let unattended = this.meta.unattended;
-      if (entry.kind === "turn") {
+      if (entry.kind === "turn" || entry.kind === "answer") {
         // A person's actor has no person's turns to count from: each of its turns follows from one (org/actor.ts).
         if (isPerson(p) || (p.kind === "platform" && ACTOR_CAUSES.has(entry.cause ?? ""))) {
           unattended = ATTENDED;
           owed.drop(this.db, { key: REFUSED_KEY });
-        } else if (isFull(unattended, now)) {
-          // Org hears of the platform's own, which it sent; an agent's came straight here.
-          if (p.kind === "agent") owed.add(this.db, { group: REFUSED_KEY, key: REFUSED_KEY, call: "unattended" });
-          return { ok: false, code: "agent_turns" };
+        } else if (entry.kind === "turn") {
+          const full = refusing(unattended, now);
+          if (full) {
+            // Org hears of the platform's own, which it sent; an agent's came straight here.
+            if (p.kind === "agent") owed.add(this.db, { group: REFUSED_KEY, key: REFUSED_KEY, call: "unattended" });
+            return { ok: false, code: "agent_turns", until: full.until };
+          }
+          unattended = takenUnattended(unattended, now);
         }
       }
       insert("waiting");
@@ -992,7 +1000,10 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         applyEvent(state, store, sessionId, event);
         if (!TURN_ENDS.has(event.type) || counted.has(event.turnId)) continue;
         const turn = event.turnId ? store.turn(event.turnId)?.turn : undefined;
-        if (turn && !personIn(turn)) unattended = endedUnattended(unattended, event.type === "turn.completed" && !!bool(obj(event.data).silent), now);
+        if (!turn || personIn(state, turn)) continue;
+        // One the harness began of itself, as when what it ran in the background ended, follows from a turn counted already: it is bounded by the day alone.
+        if (turn.trigger !== "message") unattended = takenUnattended(unattended, now);
+        else if (event.type === "turn.failed" || (event.type === "turn.completed" && !bool(obj(event.data).silent))) unattended = spokeUnattended(unattended);
       }
       store.flush();
       touched ||= store.touchedSummary;
@@ -1174,7 +1185,9 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   /** Fold events 1..upTo again (an epoch bump replaced the tail after them). */
   private async refold(upTo: number) {
     const sessionId = this.meta.sessionId!;
-    let folded = foldEvents(sessionId, []);
+    // Why a turn ran is in no event: from the turns as they are, else the entries that asked for them.
+    const causeOf = (id: string) => this.readTurn(id)?.cause ?? causeOfTurn(this.sql, id);
+    let folded = foldEvents(sessionId, [], {}, { store: new MemoryFoldStore(causeOf) });
     for (let after = 0; after < upTo; ) {
       const rows = this.sql
         .exec<EventRow>("SELECT * FROM events WHERE seq > ? AND seq <= ? ORDER BY seq LIMIT ?", after, upTo, REFOLD_PAGE)

@@ -86,10 +86,6 @@ export const liveSchedules = (sql: Sql, sessionId: string): ScheduleRec[] =>
 /** The one need the platform raises about a schedule has the schedule's own id for its suffix, so there is never a second. */
 export const needOfSchedule = (id: string): string => `nd_${id.slice(4)}`;
 export const scheduleOfNeed = (sql: Sql, needId: string): ScheduleRec | null => readSchedule(sql, `sch_${needId.slice(3)}`);
-/** And the one about a thread that ran its fill of turns with nobody in it (unattended.ts), the thread's. */
-export const needOfThread = (id: string): string => `nd_${id.slice(3)}`;
-/** SQL: whether a `need` row is one of those: the platform's own, which the agent did not raise and does not hear of. A schedule's is one until the schedule has ended: then there is nothing left to press, and it closes as any need does. */
-export const IS_PLATFORM_NEED = "(need.id = 'nd_' || substr(need.session_id, 4) OR EXISTS (SELECT 1 FROM schedule WHERE schedule.id = 'sch_' || substr(need.id, 4) AND schedule.status != 'ended'))";
 
 /** Who a stored `by` names, as the API says it. */
 function actorOf(sql: Sql, by: string): Actor {

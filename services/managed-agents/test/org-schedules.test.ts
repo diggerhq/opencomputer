@@ -14,7 +14,7 @@ import { runSchedules } from "../src/actors/org/schedules.js";
 import { seen } from "../src/actors/org/sessions.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
-import { hold } from "../src/actors/org/unattended.js";
+import { addHeld, hold, liftDue } from "../src/actors/org/unattended.js";
 import { migrate } from "../src/durable/migrations.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 
@@ -26,6 +26,7 @@ const HOUR = 60 * MIN;
 // A Monday, ten to nine in the morning.
 const START = Date.UTC(2027, 0, 4, 8, 50);
 const NINE = START + 10 * MIN;
+const DAY_END = Date.UTC(2027, 0, 5);
 const T = "cs_0000000000000001";
 
 const base = { org: "org_t", admin: false, credential: { id: "c", expiresAt: null } };
@@ -392,7 +393,7 @@ describe("runs that fail, or never end", () => {
   describe("a thread that takes no more turns until a person is back", () => {
     const attended = (w: World) => w.sql.exec("SELECT call FROM _owed WHERE call = 'SessionLog.attended'").length;
     const status = (w: World, ...ids: string[]) => ids.map((id) => w.schedule(id).status);
-    const refuse = (w: World, run: ScheduleRun) => transact(w.sql, w.now, (tx) => runAccepted(tx, run.id, { ok: false, code: "agent_turns" } as never));
+    const refuse = (w: World, run: ScheduleRun, until: number | null = null) => transact(w.sql, w.now, (tx) => runAccepted(tx, run.id, { ok: false, code: "agent_turns", until }));
     /** Two schedules of the thread's, and a turn of the first refused. */
     const held = (w: World) => {
       const [a, b] = [w.set({ action: { type: "turn" } }), w.set({ input: "Check the queue" })];
@@ -402,15 +403,27 @@ describe("runs that fail, or never end", () => {
       return [a.id, b.id] as const;
     };
 
+    /** An ending a thread under it reported: the occurrence's number. */
+    const ending = (w: World, child: string, seq: number, at = w.now) =>
+      transact(w.sql, w.now, (tx) => {
+        tx.occur({ key: `${child}:1:${seq}`, kind: "turn.completed", sessionId: child, by: "platform", at, audience: "org" });
+        return w.sql.exec<{ occ: number }>("SELECT occ FROM meta")[0]!.occ;
+      });
+    const wakes = (w: World) => w.sql.exec<{ body: string }>("SELECT body FROM _owed WHERE call = 'SessionLog.wake'").map((r) => JSON.parse(r.body) as { ns: number[] });
+
     it("pauses all its schedules and asks once, and Resume sets them going", () =>
       world((w) => {
         const [a, b] = held(w);
         expect([w.schedule(a), w.schedule(b)]).toMatchObject([{ status: "paused", statusReason: "unattended" }, { status: "paused", statusReason: "unattended" }]);
         const needs = w.needs();
         expect(needs).toMatchObject([{ id: `nd_${T.slice(3)}`, options: JSON.stringify([{ label: "Resume" }]) }]);
-        // Put away, it is not raised again by the next refusal.
-        transact(w.sql, w.now, (tx) => hold(tx, T, [7]));
+        // The next refusals say nothing more, and of each thread under it only its first ending is kept.
+        const [first, , other] = [ending(w, "cs_c1", 1), ending(w, "cs_c1", 2), ending(w, "cs_c2", 1)];
+        transact(w.sql, w.now, (tx) => hold(tx, T, { ns: [first] }));
+        transact(w.sql, w.now, (tx) => hold(tx, T, { ns: [first + 1, other!] }));
         expect(w.needs()).toEqual(needs);
+        // It says how the thread is: it cannot be put away.
+        expect(reason(w.send(A, "page.dismiss", { sid: T, needId: needs[0]!.id }))).toBe("not_dismissable");
         const turns = w.turns().length;
         w.ok(A, "need.answer", { needId: needs[0]!.id, option: 0 });
         expect(status(w, a, b)).toEqual(["active", "active"]);
@@ -418,7 +431,7 @@ describe("runs that fail, or never end", () => {
         expect(attended(w)).toBe(1);
         // It is no message to the thread; what was held is sent as one wake.
         expect(w.turns()).toHaveLength(turns);
-        expect(w.sql.exec<{ body: string }>("SELECT body FROM _owed WHERE call = 'SessionLog.wake'").map((r) => JSON.parse(r.body))).toMatchObject([{ sessionId: T, ns: [7] }]);
+        expect(wakes(w)).toMatchObject([{ sessionId: T, ns: [first, other] }]);
         expect(w.session(T).held).toBeNull();
       }));
 
@@ -447,15 +460,112 @@ describe("runs that fail, or never end", () => {
       world((w) => {
         const s = w.set();
         w.ok(A, "schedule.change", { sid: T, scheduleId: s.id, status: "paused" });
-        transact(w.sql, w.now, (tx) => hold(tx, T, [3]));
+        transact(w.sql, w.now, (tx) => hold(tx, T));
         w.ok(A, "need.answer", { needId: w.needs()[0]!.id, option: 0 });
         expect(status(w, s.id)).toEqual(["paused"]);
 
-        transact(w.sql, w.now, (tx) => hold(tx, T, [3]));
+        const n = ending(w, "cs_c1", 1);
+        transact(w.sql, w.now, (tx) => hold(tx, T, { ns: [n] }));
         const done = w.send(A, "thread.done", { sid: T }) as { opId: string };
         expect([w.session(T).held, w.needs()]).toEqual([null, []]);
         w.ok(A, "undo", { opId: done.opId });
-        expect([w.session(T).held, w.needs()]).toMatchObject(["[3]", [{ state: "open" }]]);
+        expect([w.session(T).held, w.needs()]).toMatchObject([JSON.stringify({ ns: [n], runs: [], until: null }), [{ state: "open" }]]);
+      }));
+
+    it("runs what had one time only once it goes on, as the same run, but not a slot of one that repeats", () =>
+      world((w) => {
+        const once = w.set({ action: { type: "turn" }, when: { type: "at", at: new Date(NINE).toISOString() } });
+        const daily = w.set({ action: { type: "turn" } });
+        w.tick(NINE);
+        for (const id of [once.id, daily.id]) refuse(w, w.runs(id)[0]!);
+        expect([w.schedule(once.id), w.schedule(daily.id)]).toMatchObject([{ status: "ended", statusReason: "fired" }, { status: "paused" }]);
+        const before = w.runs(once.id);
+        expect(before).toMatchObject([{ status: "failed", error: { code: "agent_turns" } }]);
+        w.now += 3 * 3_600_000;
+        w.ok(A, "need.answer", { needId: w.needs()[0]!.id, option: 0 });
+        const after = w.runs(once.id);
+        expect(after).toMatchObject([{ id: before[0]!.id, status: "pending", error: null, endedAt: null }]);
+        expect(after[0]!.started!.turnId).not.toBe(before[0]!.started?.turnId);
+        const sent = w.sql.exec<{ body: string }>("SELECT body FROM _owed WHERE key = ?", `run:${before[0]!.id}`).map((r) => r.body);
+        expect(sent).toEqual([expect.stringContaining("180 minutes late")]);
+        expect(w.runs(daily.id)).toMatchObject([{ status: "failed" }]);
+      }));
+
+    it("sends what a person writes with Resume as their message", () =>
+      world((w) => {
+        held(w);
+        const before = w.turns().length;
+        const { turnId } = w.ok(A, "need.answer", { needId: w.needs()[0]!.id, option: 0, text: "Go on, and look at the queue first." }) as { turnId: string };
+        expect(w.turns().slice(before)).toMatchObject([{ id: turnId, body: { input: "Go on, and look at the queue first." }, principal: { kind: "member" } }]);
+        expect([w.session(T).held, w.needs()]).toEqual([null, []]);
+      }));
+
+    it("leaves a schedule's own need, and what it has failed, as they were", () =>
+      world((w) => {
+        const s = w.set({ action: { type: "turn" } });
+        w.tick(NINE);
+        transact(w.sql, w.now, (tx) => runAccepted(tx, w.runs(s.id)[0]!.id, { ok: false, code: "forbidden" }));
+        const own = w.needs();
+        expect(own).toMatchObject([{ id: `nd_${s.id.slice(4)}` }]);
+        transact(w.sql, w.now, (tx) => hold(tx, T, { until: DAY_END }));
+        expect(w.needs()).toHaveLength(2);
+        transact(w.sql, DAY_END, liftDue);
+        expect(status(w, s.id)).toEqual(["active"]);
+        expect(w.needs()).toEqual(own);
+        expect(w.sql.exec("SELECT failures FROM schedule WHERE id = ?", s.id)).toEqual([{ failures: 1 }]);
+      }));
+
+    it("goes on by itself when the day's bound ends, though not when a person is needed", () =>
+      world((w) => {
+        const [a, b] = [w.set({ action: { type: "turn" } }), w.set()];
+        w.tick(NINE);
+        const n = ending(w, "cs_c1", 1);
+        refuse(w, w.runs(a.id)[0]!, DAY_END);
+        // Held already, a wake is not tried: what the log said stays.
+        transact(w.sql, w.now, (tx) => hold(tx, T, { ns: [n] }));
+        expect(w.needs()).toMatchObject([{ what: expect.stringContaining("midnight UTC") }]);
+        transact(w.sql, DAY_END - 1, liftDue);
+        expect(status(w, a.id, b.id)).toEqual(["paused", "paused"]);
+        transact(w.sql, DAY_END, liftDue);
+        expect(status(w, a.id, b.id)).toEqual(["active", "active"]);
+        expect([w.needs(), w.session(T).held, wakes(w)]).toMatchObject([[], null, [{ ns: [n] }]]);
+
+        transact(w.sql, w.now, (tx) => hold(tx, T, { until: DAY_END }));
+        transact(w.sql, w.now, (tx) => hold(tx, T, { until: null }));
+        transact(w.sql, DAY_END, liftDue);
+        expect(status(w, a.id, b.id)).toEqual(["paused", "paused"]);
+        expect(w.needs()).toMatchObject([{ what: expect.stringContaining("until you resume it") }]);
+      }));
+
+    it("keeps what it has not heard for as long as it is held", () =>
+      world((w) => {
+        const [kept, other] = [ending(w, "cs_c1", 1, 1), ending(w, "cs_c2", 1, 1)];
+        transact(w.sql, w.now, (tx) => hold(tx, T, { ns: [kept] }));
+        age(w.sql, w.now);
+        expect(w.sql.exec("SELECT n FROM occurrence WHERE n IN (?, ?)", kept, other)).toEqual([{ n: kept }]);
+      }));
+
+    it("takes over what was paused before it was a state of the thread, with one need for all", () =>
+      world((w) => {
+        const [a, b] = [w.set(), w.set({ action: { type: "turn" } })];
+        // As the version before left them: each schedule paused with a need of its own, here one of them put away.
+        w.sql.exec("ALTER TABLE session DROP COLUMN held");
+        w.sql.exec("ALTER TABLE session DROP COLUMN lifts");
+        w.sql.exec("UPDATE schedule SET status = 'paused', status_by = 'platform', status_reason = 'unattended', next_at = NULL");
+        for (const [s, state] of [[a, "open"], [b, "void"]] as const) {
+          w.sql.exec("INSERT INTO need (id, session_id, what, options, state, at_seq, created_at, version, audience) VALUES (?, ?, 'Paused', '[{\"label\":\"Resume\"}]', ?, 4, 5, 1, 'org')", `nd_${s.id.slice(4)}`, T, state);
+        }
+        const step = () => addHeld(w.sql, (table) => new Set(w.sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).map((c) => c.name)));
+        const { version } = w.sql.exec<{ version: number }>("SELECT version FROM meta")[0]!;
+        step();
+        step();
+        const need = `nd_${T.slice(3)}`;
+        expect(w.needs()).toMatchObject([{ id: need }]);
+        expect(w.sql.exec("SELECT at_seq, created_at, version FROM need WHERE id = ?", need)).toEqual([{ at_seq: 4, created_at: 5, version: version + 1 }]);
+        expect(w.session(T)).toMatchObject({ lifts: 0, blocked: 1, version: version + 1 });
+        w.ok(A, "need.answer", { needId: w.needs()[0]!.id, option: 0 });
+        expect(status(w, a.id, b.id)).toEqual(["active", "active"]);
+        expect([w.needs(), w.session(T).held]).toEqual([[], null]);
       }));
   });
 

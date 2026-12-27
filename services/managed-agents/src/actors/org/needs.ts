@@ -9,7 +9,6 @@ import { crockfordId } from "../../ids/crockford.js";
 import type { Sql } from "../../durable/sql.js";
 import type { Raw, SessionRec } from "./records.js";
 import { raised } from "./schedule-result.js";
-import { IS_PLATFORM_NEED } from "./schedule-rows.js";
 import type { Tx } from "./tx.js";
 
 export interface NeedRec extends Raw {
@@ -33,6 +32,11 @@ export interface NeedRec extends Raw {
 export type NeedAnswer = { option?: number; text?: string; via: "choice" | "reply" | "dismiss"; told?: true };
 
 export const readNeed = (sql: Sql, id: string): NeedRec | null => sql.exec<NeedRec>("SELECT * FROM need WHERE id = ?", id)[0] ?? null;
+
+/** The one need the platform raises about a thread that ran its fill of turns with nobody in it (unattended.ts) has the thread's own id for its suffix, as a schedule's has the schedule's (`needOfSchedule`), so there is never a second. */
+export const needOfThread = (id: string): string => `nd_${id.slice(3)}`;
+/** SQL: whether a `need` row is one of those two: the platform's own, which the agent did not raise and does not hear of. A schedule's is one until the schedule has ended: then there is nothing left to press, and it closes as any need does. */
+export const IS_PLATFORM_NEED = "(need.id = 'nd_' || substr(need.session_id, 4) OR EXISTS (SELECT 1 FROM schedule WHERE schedule.id = 'sch_' || substr(need.id, 4) AND schedule.status != 'ended'))";
 
 /** A thread's open needs, oldest first: what its agent asks. The platform's own, about a schedule or the thread itself, are not among them (schedule-need.ts, unattended.ts). */
 export const openNeeds = (sql: Sql, sessionId: string): NeedRec[] =>

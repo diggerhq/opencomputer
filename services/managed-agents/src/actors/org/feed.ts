@@ -310,7 +310,9 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
       if (entry.error === null) continue;
       if (tx.occur({ key: `${s.id}:inbox:${entry.id}`, kind: "turn.refused", sessionId: s.id, by: "platform", audience: s.audience })) ended.push({ kind: "turn.refused", turnId: entry.id });
     }
-    if (person !== null) lift(tx, s.id, person, "reply");
+    // An answer to what the harness asked is a person there too, though it answers no need.
+    const there = person ?? pub.occurrences.find((o) => o.kind === "ask.closed" && isPerson(o.by))?.by ?? null;
+    if (there !== null) lift(tx, s.id, { by: there, via: "reply" });
     if (reply) {
       // rule:reply (design 026 5.2): a person's message in the thread answers its every open need, and the
       // agent is told which, inside the turn that message started, so that it raises again what was not answered.

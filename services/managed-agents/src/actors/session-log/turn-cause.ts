@@ -3,14 +3,17 @@
 import type { ApiEvent, Turn } from "../../api-objects/objects.js";
 import { byOfActor, type Principal } from "../../auth/principal.js";
 import { answersOne } from "../org/contract.js";
+import type { FoldState } from "./fold-state.js";
 
 /** What a person's actor is woken with (org/actor.ts). */
 export const ACTOR_CAUSES: ReadonlySet<string> = new Set(["platform:asked", "platform:began"]);
 
-/** Whether a person is in a turn (design 028 5.4): they asked for it, or wrote into it while it ran. */
-export function personIn(turn: Pick<Turn, "author" | "cause" | "steering">): boolean {
-  const wrote = (actor: Turn["author"]) => byOfActor(actor)?.startsWith("user:") ?? false;
-  return wrote(turn.author) || turn.steering.some((s) => wrote(s.author)) || ACTOR_CAUSES.has(turn.cause ?? "");
+/** Whether an actor is a person. */
+export const wrote = (actor: Turn["author"]): boolean => byOfActor(actor)?.startsWith("user:") ?? false;
+
+/** Whether a person is in a turn (design 028 5.4): they asked for it, or wrote or answered in it while it ran. */
+export function personIn(state: Pick<FoldState, "answeredTurn">, turn: Pick<Turn, "id" | "author" | "cause" | "steering">): boolean {
+  return state.answeredTurn === turn.id || wrote(turn.author) || turn.steering.some((s) => wrote(s.author)) || ACTOR_CAUSES.has(turn.cause ?? "");
 }
 
 /** Why turn `id` ran: the cause its inbox entry was accepted with; null when no entry asked for it. */

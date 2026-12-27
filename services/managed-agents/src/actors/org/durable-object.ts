@@ -39,7 +39,7 @@ import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { attachmentKey, attachmentPrefix, type AttachmentsEnv } from "../../attachments/store.js";
 import { readSession, type SessionRec } from "./records.js";
-import { attendedOwed, hold } from "./unattended.js";
+import { attendedOwed, HELD_DUE, hold, liftDue, liftsOf } from "./unattended.js";
 import { transact, wokenBy, type PublishOwed, type Tx, type WakeOwed } from "./tx.js";
 import { deleteThread } from "./mutations/thread.js";
 import { LINKS_DUE, linksOf, readLinks } from "./links.js";
@@ -160,16 +160,18 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const runId = body.runId as string | undefined;
         if (runId !== undefined && !reads.runPending(sql, runId)) return;
         const log = this.out.log(sessionId);
-        if (body.attended) await log.attended();
+        // A person is back: it hears that first, so it takes this.
+        if (attendedOwed(sql, sessionId)) await log.attended();
+        const lifts = liftsOf(sql, sessionId);
         // From whom the transaction owed it (a session's creator, a patch's caller), else the platform.
         const as = (body.principal as Principal | undefined) ?? platformPrincipal(this.org);
         const result = await log.accept(as, { id: body.id as string, kind: body.kind as never, body: body.body, ...(body.trace ? { trace: body.trace as string } : {}), ...(body.cause ? { cause: body.cause as string } : {}) });
         if (!result.ok && result.code === "agent_turns") {
-          // It does not know yet that a person is back: again once it does.
-          if (attendedOwed(sql, sessionId)) throw new Error(result.code);
+          // A person came while it answered: its answer is from before them. Again.
+          if (liftsOf(sql, sessionId) !== lifts) throw new Error(result.code);
           if (runId === undefined) {
             const ns = body.ns as number[] | undefined;
-            this.settle((tx) => hold(tx, sessionId, ns));
+            this.settle((tx) => hold(tx, sessionId, { ns, until: result.until ?? null }));
             if (ns) return;
           }
         }
@@ -195,7 +197,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const parent = readSession(sql, sessionId);
         if (!parent || parent.done_at !== null) return;
         const ns = wokenBy(body as WakeOwed);
-        if (parent.held !== null) return this.settle((tx) => hold(tx, sessionId, ns));
+        if (parent.held !== null) return this.settle((tx) => hold(tx, sessionId, { ns }));
         const { text, from } = work.digest(sql, sessionId, ns);
         if (from.length === 0) return;
         const cause = from.length === 1 ? `report:${from[0]}` : "platform:report";
@@ -307,8 +309,12 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         runSchedules(sql, Date.now(), (schedule, error) => this.emit("org.schedule_failed", { schedule, error: errorText(error) }, "error"));
         this.flush();
       },
+      // The day's bound on turns nobody attends to ended for the threads held by it (unattended.ts).
+      [HELD_DUE]: () => this.settle(liftDue),
       age: () => {
         work.age(sql, Date.now());
+        // One an Undo of its Done brought back held is let go here.
+        transact(sql, Date.now(), liftDue);
         alarms.set(sql, "age", Date.now() + AGE_EVERY_MS);
         this.flush();
       },
@@ -605,7 +611,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   }
 
   async unattended(sessionId: string): Promise<void> {
-    if (!attendedOwed(this.sql, sessionId)) this.settle((tx) => hold(tx, sessionId));
+    // Asked again, as a person can have come since it said so, and be known here or there first.
+    const lifts = liftsOf(this.sql, sessionId);
+    const refusing = await this.out.log(sessionId).refusing();
+    if (refusing && !attendedOwed(this.sql, sessionId) && liftsOf(this.sql, sessionId) === lifts) this.settle((tx) => hold(tx, sessionId, { until: refusing.until }));
   }
 
   async isAdmin(member: string): Promise<boolean> {

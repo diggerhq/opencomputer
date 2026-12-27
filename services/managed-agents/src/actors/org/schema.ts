@@ -11,6 +11,7 @@ import type { Sql } from "../../durable/sql.js";
 import { alarms } from "../../durable/alarms.js";
 import { scheduleTables } from "./schedule-rows.js";
 import { surfaceTable } from "./surfaces.js";
+import { addHeld } from "./unattended.js";
 import { refusedInput, type ThreadIn } from "./derive.js";
 
 /**
@@ -136,7 +137,7 @@ export const STEPS: ((sql: Sql) => void)[] = [
   // Work 207: `blocked` again by the rule that leaves out an agent's or the platform's refused turn, so a thread red for one clears now.
   reblockRefused,
   // Design 028 5.6: a thread that takes no more turns until a person is back, and the reports that wait for them (unattended.ts).
-  addHeld,
+  held,
 ];
 
 /**
@@ -197,9 +198,9 @@ function addSlackFiles(sql: Sql): void {
   if (!columnsOf(sql, "meta").has("slack_files")) sql.exec("ALTER TABLE meta ADD COLUMN slack_files TEXT");
 }
 
-/** `session.held`; only when missing, so `completeFolded` may run it too. */
-function addHeld(sql: Sql): void {
-  if (!columnsOf(sql, "session").has("held")) sql.exec("ALTER TABLE session ADD COLUMN held TEXT");
+/** `session.held` and `lifts`; only when missing, so `completeFolded` may run it too. */
+function held(sql: Sql): void {
+  addHeld(sql, (table) => columnsOf(sql, table));
 }
 
 function surfaces(sql: Sql): void {
@@ -340,7 +341,7 @@ export function completeFolded(sql: Sql): void {
   highlightTable(sql);
   linkTables(sql);
   scheduleTables(sql);
-  addHeld(sql);
+  held(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
