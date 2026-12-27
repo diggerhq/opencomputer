@@ -119,9 +119,12 @@ export function liftDue(tx: Tx): void {
  * the state, are given it, and one need in place of each schedule's; `columnsOf` says whether it ran.
  */
 export function addHeld(sql: Sql, columnsOf: (table: string) => Set<string>): void {
-  if (columnsOf("session").has("held")) return;
+  const session = columnsOf("session");
+  if (session.has("held")) return;
   sql.exec("ALTER TABLE session ADD COLUMN held TEXT");
   sql.exec("ALTER TABLE session ADD COLUMN lifts INTEGER NOT NULL DEFAULT 0");
+  // A store of before threads had parents gets those columns after this step (`completeFolded`): it has no schedules.
+  if (!session.has("done_at") || !columnsOf("schedule").has("status_reason")) return;
   const paused = "SELECT id FROM schedule WHERE session_id = s.id AND status = 'paused' AND status_reason = 'unattended'";
   const threads = sql.exec<{ id: string }>(`SELECT s.id FROM session s WHERE s.done_at IS NULL AND EXISTS (${paused})`);
   if (threads.length === 0) return;

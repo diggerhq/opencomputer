@@ -96,8 +96,8 @@ function claim(tx: Tx, id: string, start: (tx: Tx, s: ScheduleRec, slot: Slot) =
   if (claimed(tx, s, at)) return;
   const underWay = runsUnderWay(tx, s.id);
   // Its one time is never given up to a run a person asked for.
-  if (when.type !== "at" && underWay >= (s.overlap === "skip" ? 1 : SCHEDULE_RUNNING_MAX)) addRun(tx, s, { at, manual: false, status: "skipped" });
-  else start(tx, readSchedule(tx.sql, s.id)!, { at, manual: false });
+  if (when.type === "cron" && underWay >= (s.overlap === "skip" ? 1 : SCHEDULE_RUNNING_MAX)) addRun(tx, s, { at, manual: false, status: "skipped" });
+  else start(tx, readSchedule(tx.sql, s.id)!, { at: when.type === "event" ? null : at, manual: false });
 }
 
 export const runsUnderWay = (tx: Tx, scheduleId: string): number =>

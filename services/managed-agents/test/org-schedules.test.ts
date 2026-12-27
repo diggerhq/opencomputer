@@ -26,6 +26,7 @@ const HOUR = 60 * MIN;
 // A Monday, ten to nine in the morning.
 const START = Date.UTC(2027, 0, 4, 8, 50);
 const NINE = START + 10 * MIN;
+const iso = (ms: number): string => new Date(ms).toISOString();
 const DAY_END = Date.UTC(2027, 0, 5);
 const T = "cs_0000000000000001";
 
@@ -123,7 +124,7 @@ describe("one run for one slot", () => {
     world((w) => {
       w.ok(agent(T), "page.set", { sid: T, summary: "Watching the deploys." });
       const s = w.set();
-      expect(s).toMatchObject({ status: "active", nextAt: new Date(NINE).toISOString() });
+      expect(s).toMatchObject({ status: "active", nextAt: iso(NINE) });
       w.tick(NINE - 1);
       expect(w.runs(s.id)).toEqual([]);
       expect(w.tick(NINE + 5)).toEqual([]);
@@ -133,7 +134,7 @@ describe("one run for one slot", () => {
       expect(w.tick(NINE + 6)).toEqual([]);
       const runs = w.runs(s.id);
       expect(runs).toHaveLength(1);
-      expect(runs[0]).toMatchObject({ status: "pending", scheduledAt: new Date(NINE).toISOString(), manual: false });
+      expect(runs[0]).toMatchObject({ status: "pending", scheduledAt: iso(NINE), manual: false });
       expect(w.turns()).toHaveLength(1);
       expect(w.turns()[0]).toMatchObject({ sessionId: runs[0]!.started!.sessionId, id: runs[0]!.started!.turnId, runId: runs[0]!.id });
       expect(w.turns()[0]!.body.input).toMatch(/^Check the deploys\n\n<platform-notice>\n[^]*\nWatching the deploys\.\n[^]*<\/platform-notice>$/);
@@ -169,7 +170,7 @@ describe("one run for one slot", () => {
 
   it("runs once at a time, and has then ended", () =>
     world((w) => {
-      const s = w.set({ when: { type: "at", at: new Date(NINE).toISOString() }, action: { type: "turn" } });
+      const s = w.set({ when: { type: "at", at: iso(NINE) }, action: { type: "turn" } });
       w.tick(NINE);
       w.tick(NINE + MIN);
       expect(w.schedule(s.id)).toMatchObject({ status: "ended", statusReason: "fired", nextAt: null });
@@ -178,7 +179,7 @@ describe("one run for one slot", () => {
 
   it("runs its one time even beside a run a person asked for", () =>
     world((w) => {
-      const s = w.set({ when: { type: "at", at: new Date(NINE).toISOString() } });
+      const s = w.set({ when: { type: "at", at: iso(NINE) } });
       w.taken(w.ok<ScheduleRun>(A, "schedule.fire", { sid: T, scheduleId: s.id }));
       w.tick(NINE);
       expect(w.runs(s.id).map((r) => [r.manual, r.status]).sort()).toEqual([[false, "pending"], [true, "running"]]);
@@ -474,7 +475,7 @@ describe("runs that fail, or never end", () => {
 
     it("runs what had one time only once it goes on, as the same run, but not a slot of one that repeats", () =>
       world((w) => {
-        const once = w.set({ action: { type: "turn" }, when: { type: "at", at: new Date(NINE).toISOString() } });
+        const once = w.set({ action: { type: "turn" }, when: { type: "at", at: iso(NINE) } });
         const daily = w.set({ action: { type: "turn" } });
         w.tick(NINE);
         for (const id of [once.id, daily.id]) refuse(w, w.runs(id)[0]!);
@@ -489,6 +490,32 @@ describe("runs that fail, or never end", () => {
         const sent = w.sql.exec<{ body: string }>("SELECT body FROM _owed WHERE key = ?", `run:${before[0]!.id}`).map((r) => r.body);
         expect(sent).toEqual([expect.stringContaining("180 minutes late")]);
         expect(w.runs(daily.id)).toMatchObject([{ status: "failed" }]);
+      }));
+
+    it("runs what had one time only, though that time came while it was paused", () =>
+      world((w) => {
+        const resultId = "res_0000000000000009";
+        w.ok(agent(T), "result.add", { resultId, sid: T, kind: "pr", ref: "https://github.com/acme/app/pull/9", title: "Held" });
+        const at = { type: "at", at: iso(NINE) };
+        const once = w.set({ action: { type: "turn" }, when: at });
+        const merged = w.set({ action: { type: "turn" }, when: { type: "event", event: "pull_request.merged", resultId } });
+        const waiting = w.set({ action: { type: "turn" }, when: { type: "event", event: "pull_request.closed", resultId } });
+        const mine = w.set({ action: { type: "turn" }, when: at });
+        w.ok(A, "schedule.change", { sid: T, scheduleId: mine.id, status: "paused" });
+        transact(w.sql, w.now, (tx) => hold(tx, T));
+        w.sql.exec("UPDATE result SET state = 'merged' WHERE id = ?", resultId);
+        w.tick(NINE + HOUR);
+        expect([w.runs(once.id), w.runs(merged.id)]).toEqual([[], []]);
+        w.ok(A, "need.answer", { needId: w.needs()[0]!.id, option: 0 });
+        w.tick(w.now + 1);
+        for (const [s, slot] of [[once, iso(NINE)], [merged, null]] as const) {
+          expect(w.runs(s.id)).toMatchObject([{ status: "pending", scheduledAt: slot }]);
+          expect(w.schedule(s.id)).toMatchObject({ status: "ended", statusReason: "fired" });
+        }
+        expect(w.schedule(waiting.id)).toMatchObject({ status: "ended", statusReason: "passed" });
+        // What a person paused themselves is not brought back.
+        w.ok(A, "schedule.change", { sid: T, scheduleId: mine.id, status: "active" });
+        expect(w.schedule(mine.id)).toMatchObject({ status: "ended", statusReason: "passed" });
       }));
 
     it("sends what a person writes with Resume as their message", () =>
@@ -601,7 +628,7 @@ describe("who changes a schedule, and what a thread's Done does to it", () => {
       expect(w.schedule(s.id)).toMatchObject({ status: "ended", statusReason: "done", nextAt: null });
       expect(reason(w.send(A, "schedule.set", { sid: T, when: { type: "cron", cron: "0 9 * * *", timezone: "UTC" }, input: "x", action: { type: "turn" } }))).toBe("done");
       w.ok(A, "undo", { opId: done.opId });
-      expect(w.schedule(s.id)).toMatchObject({ status: "active", nextAt: new Date(NINE).toISOString() });
+      expect(w.schedule(s.id)).toMatchObject({ status: "active", nextAt: iso(NINE) });
     }));
 
   it("stays ended when its Undo comes to a thread that is Done since", () =>
@@ -651,7 +678,7 @@ describe("who changes a schedule, and what a thread's Done does to it", () => {
       const s = w.set();
       const run = w.ok<ScheduleRun>(A, "schedule.fire", { sid: T, scheduleId: s.id });
       expect(run).toMatchObject({ manual: true, scheduledAt: null, status: "pending" });
-      expect(w.schedule(s.id).nextAt).toBe(new Date(NINE).toISOString());
+      expect(w.schedule(s.id).nextAt).toBe(iso(NINE));
       const before = w.sql.exec("SELECT id FROM schedule").length;
       const set = (when: unknown, more = {}) => w.send(A, "schedule.set", { sid: T, when, input: "x", action: { type: "turn" }, ...more });
       expect(reason(set({ type: "cron", cron: "*/5 * * * *", timezone: "UTC" }))).toBe("too_frequent");
