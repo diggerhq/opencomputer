@@ -1,0 +1,46 @@
+name: Watchdog rehearsal
+on:
+  push:
+    branches: [scratch/watchdog-run]
+permissions:
+  contents: write
+  actions: write
+  issues: write
+  pull-requests: write
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: "1635"
+      BRANCH: scratch/watchdog-base
+      MERGE_WITHIN: "600"
+      EVERY: "5"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Arm
+        run: .github/watchdog/watchdog.sh arm
+      - name: Wait for the merge
+        run: .github/watchdog/watchdog.sh wait
+      - name: Guard, production healthy
+        run: WATCH_FOR=60 .github/watchdog/watchdog.sh guard
+      - name: Guard, a URL that fails
+        continue-on-error: true
+        env:
+          APP: https://app.opencomputer.dev/watchdog-rehearsal
+          RECOVER_WITHIN: "60"
+        run: .github/watchdog/watchdog.sh guard
+      - name: Guard, direct push refused
+        continue-on-error: true
+        env:
+          APP: https://app.opencomputer.dev/watchdog-rehearsal
+          RECOVER_WITHIN: "20"
+        run: |
+          git fetch -q origin "$BRANCH"
+          sed -i 's/for how in push push push pr pr/for how in pr pr/' .github/watchdog/watchdog.sh
+          BEFORE=$MERGE MERGE=$(git rev-parse FETCH_HEAD) .github/watchdog/watchdog.sh guard
