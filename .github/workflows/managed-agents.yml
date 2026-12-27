@@ -5,9 +5,11 @@ name: Managed agents
 # has a secret.
 #
 # The paths outside services/managed-agents are the contracts it imports from
-# their owners, and the published API schema it emits (npm run gen:api-schema;
-# `npm run check` compares it). The two tree fingerprints below hash the same list: keep the
-# four in step.
+# their owners, the files of theirs its tests hold it equal to, and the published
+# API schema it emits (npm run gen:api-schema; `npm run check` compares it). The two
+# tree fingerprints below hash the same list. test/ci-paths.test.ts holds the four
+# equal and complete; the deploy repository's deployables/managed-agents/workers.json
+# carries the same list and is changed with it.
 
 on:
   pull_request:
@@ -20,6 +22,11 @@ on:
       - computer/src/api/list-cursor.ts
       - computer/src/protocol.ts
       - computer/src/protocol-ci.ts
+      - computer/src/codex-home.ts
+      - computer/src/workspaces/clones.ts
+      - computer/offload/ci-runner/**
+      - computer/telemetry/tinybird/endpoints/hot_path.pipe
+      - web/src/lib/page-load.ts
       - opc/schema/computer-api.v1.json
       - .github/workflows/managed-agents.yml
       - .github/actions/managed-agents-setup/**
@@ -34,6 +41,11 @@ on:
       - computer/src/api/list-cursor.ts
       - computer/src/protocol.ts
       - computer/src/protocol-ci.ts
+      - computer/src/codex-home.ts
+      - computer/src/workspaces/clones.ts
+      - computer/offload/ci-runner/**
+      - computer/telemetry/tinybird/endpoints/hot_path.pipe
+      - web/src/lib/page-load.ts
       - opc/schema/computer-api.v1.json
       - .github/workflows/managed-agents.yml
       - .github/actions/managed-agents-setup/**
@@ -82,7 +94,7 @@ jobs:
           echo "skip=false" >> "$GITHUB_OUTPUT"
           fingerprint=$(
           {
-            for path in services/managed-agents sdks/typescript/src/computer/mutation-table.ts sdks/typescript/src/computer/derive.ts sdks/typescript/schema/review.v1.json computer/schema computer/src/api/list-cursor.ts computer/src/protocol.ts computer/src/protocol-ci.ts opc/schema/computer-api.v1.json .github/workflows/managed-agents.yml .github/actions/managed-agents-setup; do
+            for path in services/managed-agents sdks/typescript/src/computer/mutation-table.ts sdks/typescript/src/computer/derive.ts sdks/typescript/schema/review.v1.json computer/schema computer/src/api/list-cursor.ts computer/src/protocol.ts computer/src/protocol-ci.ts computer/src/codex-home.ts computer/src/workspaces/clones.ts computer/offload/ci-runner computer/telemetry/tinybird/endpoints/hot_path.pipe web/src/lib/page-load.ts opc/schema/computer-api.v1.json .github/workflows/managed-agents.yml .github/actions/managed-agents-setup; do
               printf '%s %s\n' "$path" "$(git rev-parse "HEAD:$path" 2>/dev/null || echo missing)"
             done
           } | sha256sum | cut -d' ' -f1
@@ -277,7 +289,7 @@ jobs:
           set -euo pipefail
           fingerprint=$(
           {
-            for path in services/managed-agents sdks/typescript/src/computer/mutation-table.ts sdks/typescript/src/computer/derive.ts sdks/typescript/schema/review.v1.json computer/schema computer/src/api/list-cursor.ts computer/src/protocol.ts computer/src/protocol-ci.ts opc/schema/computer-api.v1.json .github/workflows/managed-agents.yml .github/actions/managed-agents-setup; do
+            for path in services/managed-agents sdks/typescript/src/computer/mutation-table.ts sdks/typescript/src/computer/derive.ts sdks/typescript/schema/review.v1.json computer/schema computer/src/api/list-cursor.ts computer/src/protocol.ts computer/src/protocol-ci.ts computer/src/codex-home.ts computer/src/workspaces/clones.ts computer/offload/ci-runner computer/telemetry/tinybird/endpoints/hot_path.pipe web/src/lib/page-load.ts opc/schema/computer-api.v1.json .github/workflows/managed-agents.yml .github/actions/managed-agents-setup; do
               printf '%s %s\n' "$path" "$(git rev-parse "HEAD:$path" 2>/dev/null || echo missing)"
             done
           } | sha256sum | cut -d' ' -f1
