@@ -56,7 +56,7 @@ export interface SessionRec {
   page_hidden_at: number | null;
   /** The run of a schedule this thread is (design 027); null for any other. */
   run_of: string | null;
-  /** Set while it takes no turns with nobody in it: what waits, JSON (unattended.ts); and how often it was let go. */
+  /** What waited in a thread the removed limit on unattended turns held, JSON, until it is let go (unattended.ts); `lifts` is unused. */
   held: string | null;
   lifts: number;
 }

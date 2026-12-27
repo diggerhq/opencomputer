@@ -1,11 +1,14 @@
 import { Select } from '@/components/form'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useIsPhone } from '../phone/context'
 import { useS, useScope, useSurface } from '../hooks'
 import { oneLayer } from './one-layer'
+import { keepFocus } from './press'
+import { focusDraft } from './start-thread'
 
-// Where home's box sends what is written in it: a new thread, or one of the bots and things. There when
-// there is one to choose. A bot is started from the list (design 028 4.2); while the box starts one,
-// this says so, and takes it back. On a phone it is there for that alone.
+// What home's box does with what is written in it: starts a thread, starts a bot (design 028 4.2), or
+// tells one of the bots and things. A phone opens those from the list, so there the two ways to start
+// stand side by side, and the keyboard stays up as they are pressed.
 
 const NEW = 'new'
 const BOT = 'bot'
@@ -15,20 +18,42 @@ export function StartAs() {
   const phone = useIsPhone()
   const { target, targets } = useScope()
   const bot = useS((s) => s.startBot)
-  const to = phone ? [] : targets
-  if (!to.length && !bot) return null
+  const choose = (v: string) => (v === BOT ? surface.setStartBot() : surface.setScope(v === NEW ? null : v))
+  if (phone)
+    return (
+      <ToggleGroup type="single" size="sm" spacing={0.5} aria-label="Start" value={bot ? BOT : NEW} onValueChange={(v) => v && choose(v)}>
+        {[
+          { value: NEW, label: 'Thread' },
+          { value: BOT, label: 'Bot' },
+        ].map((o) => (
+          <ToggleGroupItem
+            key={o.value}
+            value={o.value}
+            className="text-muted-foreground data-[state=on]:text-strong relative px-1.5 font-normal after:absolute after:inset-x-0 after:-inset-y-2 data-[state=on]:font-medium"
+            onMouseDown={keepFocus}
+          >
+            {o.label}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+    )
   return (
     <Select
-      aria-label="Send to"
+      aria-label="Start or send to"
       value={bot ? BOT : (target?.id ?? NEW)}
-      onValueChange={(v) => v !== BOT && surface.setScope(v === NEW ? null : v)}
+      onValueChange={choose}
       options={[
         { value: NEW, label: 'New thread' },
-        ...(bot ? [{ value: BOT, label: 'New bot' }] : []),
-        ...(to.length ? [{ separator: true as const }, ...to.map((t) => ({ value: t.id, label: t.title }))] : []),
+        { value: BOT, label: 'New bot', hint: 'looks after something' },
+        ...(targets.length ? [{ separator: true as const }, ...targets.map((t) => ({ value: t.id, label: t.title }))] : []),
       ]}
       className="text-muted-foreground hover:bg-hover hover:text-foreground h-7 w-auto max-w-48 border-transparent px-2 text-xs whitespace-nowrap"
       onEscapeKeyDown={oneLayer}
+      // Chosen, it is written next.
+      onCloseAutoFocus={(e) => {
+        e.preventDefault()
+        focusDraft('new')
+      }}
     />
   )
 }

@@ -229,7 +229,6 @@ export function nextInWords(s: ScheduleRow, me: string, now = Date.now()): strin
   if (s.status === 'ended') return 'Ended'
   if (s.status === 'paused') {
     if (s.statusReason === 'failures') return 'Paused after 3 failures'
-    if (s.statusReason === 'unattended') return 'Paused, as nobody has written here for a while'
     if (s.statusReason === 'owner_gone') return 'Paused: its owner left'
     if (s.statusBy?.via === 'agent') return 'Paused by the agent'
     return s.statusBy?.id === me ? 'Paused by you' : s.statusBy?.name ? `Paused by ${s.statusBy.name}` : 'Paused'

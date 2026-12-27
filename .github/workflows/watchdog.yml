@@ -1,59 +1,68 @@
 name: Watchdog
 
-# Guards one merge from outside OpenComputer. A merge to main deploys to
-# production, and whoever merged may itself be an agent running there: if the
-# merge takes production down, nobody is left to take it back. So, before merging:
+# Guards main from outside OpenComputer. A merge to main deploys to production,
+# and whoever merged may itself be an agent running there: if a merge takes
+# production down, nobody is left to take it back. So, before merging:
 #
-#   gh workflow run watchdog.yml -f pr=<number>
+#   gh workflow run watchdog.yml
 #
-# and merge once the run's "Arm" step has passed. It then probes production until
-# an hour after the merge. When production has been down for five minutes, and that
-# merge is still the tip of main, it reverts the merge on main, gets the revert
-# deployed, and opens an issue. Once: the revert itself is not guarded. Cancel the
-# run to disarm.
+# and merge once the run's "Arm" step has passed: as much as you like, at any pace.
+# The run remembers where main was when it was started, its base, and probes
+# production until an hour after the latest push to main, for 4 h 45 min at most.
+# When production has been down for five minutes, it takes back everything that
+# landed after the base, newest first, in one pull request that it merges itself,
+# and gets that deployed. Once: the revert is not guarded. Cancel the run to disarm.
+#
+# Fixing an outage by hand? Cancel the run first. A fix that lands during those five
+# minutes landed after the base too, and is taken back with the rest.
+#
+# Starting it again while a run is guarding does no harm: the new run names the
+# base of the one that is guarding, which then goes on for another hour, and ends.
+# It waits for an earlier run that is still arming, and takes over if that fails.
+# Once "Arm" passes main is guarded, by this run or by the one it names; when it cannot
+# tell, or a run is reverting, it fails and says why.
 #
 # "Down" is no answer or a 5xx while an unrelated site does answer. An answer that
 # only differs from the expected one opens an issue and reverts nothing; so does an
-# outage that began before the merge could have been deployed. It does not arm
-# within half an hour of another change to main, which may still be deploying.
+# outage that began before anything after the base could have been deployed.
 #
-# What it does not see: anything behind a sign-in. It has no credential, so a
-# release that breaks sessions, Slack or the computers' hosts while the public
-# endpoints answer goes unnoticed. What it probes: .github/watchdog/watchdog.sh.
+# What it cannot know:
+# - Anything behind a sign-in. It sees only public health endpoints and has no
+#   credential, so a release that breaks sessions, Slack or the computers' hosts
+#   while those answer goes unnoticed. What it probes: .github/watchdog/watchdog.sh.
+# - Which commit production runs; nothing public says. So it reverts healthy merges
+#   along with the bad one, and also when an outage has another cause. The base may
+#   be that cause, if it was still deploying when the run was started: when it was
+#   under 15 minutes old and the revert does not help within 15 minutes, the run
+#   says so and stops. It never goes back past its base.
 # A revert does not undo workflow files or database migrations.
 #
-# The script is the one on main when it is armed, not the pull request's.
+# The script is the one on main when the run is started.
 
 on:
   workflow_dispatch:
-    inputs:
-      pr:
-        description: The pull request about to be merged (its number)
-        required: true
 
-run-name: Watchdog for #${{ inputs.pr }}
+run-name: Watchdog from ${{ github.sha }}
 
 permissions:
   contents: write       # push the revert
   actions: write        # re-run a CI run, which starts the deploy
   issues: write
-  pull-requests: write  # only if the revert has to go in as a pull request
+  pull-requests: write  # open and merge the revert
 
-# One merge at a time: a second run waits, unarmed, for the first to end.
-concurrency:
-  group: watchdog
-  cancel-in-progress: false
+# No concurrency group: it would hold a second run in the queue, or cancel the
+# first. The "Arm" step sees to it that one run guards. It reads how far the other
+# runs are from their steps, so "Arm", "Guard" and "Revert" are not just names.
 
 jobs:
   watchdog:
-    name: Guard the merge
+    name: Guard main
     if: github.repository == 'diggerhq/opencomputer' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 200
+    timeout-minutes: 360
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      PR: ${{ inputs.pr }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -61,7 +70,8 @@ jobs:
           filter: blob:none
       - name: Arm
         run: .github/watchdog/watchdog.sh arm
-      - name: Wait for the merge
-        run: .github/watchdog/watchdog.sh wait
       - name: Guard
         run: .github/watchdog/watchdog.sh guard
+      - name: Revert
+        if: env.FAILED != ''
+        run: .github/watchdog/watchdog.sh revert

@@ -42,7 +42,7 @@ function put(surface: Surface, key: string, text: string, ours: readonly string[
 export const NEW_SCHEDULE = 'Set a schedule: '
 
 /** Focus the box of the draft `key` with the editor's own caret: a plain `focus()` brings back the browser's old one. */
-function focusDraft(key: string) {
+export function focusDraft(key: string) {
   const box = document.querySelector<HTMLElement>(`[data-draft="${key}"]`)
   if (box) EditorView.findFromDOM(box)?.focus()
 }

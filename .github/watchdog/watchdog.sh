@@ -1,34 +1,42 @@
 #!/usr/bin/env bash
 # The steps of .github/workflows/watchdog.yml, which says what they are for:
 #
-#   arm    refuse unless production answers, main has been quiet, and the pull request is open
-#   wait   until the pull request merges; remember the merge and what main was before it
-#   guard  probe production; when it stays down, and this merge can be why, put main back
+#   arm     do nothing if another run is guarding already; refuse unless production answers
+#   guard   probe production; when it stays down, and what landed since BASE can be
+#           why, hand over to revert
+#   revert  put main back to BASE, and get that deployed
 #
-# In doubt it does not revert: failing to is bad, undoing a healthy merge is worse.
+# Three steps, by the names Arm, Guard and Revert: a later run reads from them how
+# far this one is (see `state`).
 #
-# Needs git, gh and jq, a checkout whose `origin` may be pushed to, and GH_TOKEN,
-# GH_REPO, PR. The rest has defaults; a rehearsal sets them to probe something
-# else and to revert on a scratch branch.
-# shellcheck disable=SC2153,SC2317  # MERGE, BEFORE and the like come from the steps before
+# In doubt it does not revert: failing to is bad, undoing healthy merges is worse.
+#
+# Needs git, gh and jq, a checkout whose `origin` may be pushed to, GH_TOKEN and
+# GH_REPO, and what GitHub sets in every run. The rest has defaults; a rehearsal
+# sets them to probe something else and to guard a scratch branch.
+# shellcheck disable=SC2153  # ARMED_AT, BASE_AGE and FAILED come from the step before
 set -euo pipefail
 
+BASE=$GITHUB_SHA                    # the tip of main when the run was asked for
 BRANCH=${BRANCH:-main}
 APP=${APP:-https://app.opencomputer.dev}
 AGENTS=${AGENTS:-https://managedagents.opencomputer.dev}
-# Somebody else's site. When it does not answer either, it is not the merge's doing.
+# Somebody else's site. When it does not answer either, it is not a merge's doing.
 CONTROL=${CONTROL:-https://www.cloudflare.com/cdn-cgi/trace}
 EVERY=${EVERY:-20}                  # seconds from one round to the next
 FAILS=${FAILS:-15}                  # rounds down in a row that count as an outage: 5 minutes
-QUIET_FOR=${QUIET_FOR:-1800}        # main unchanged this long before arming: earlier deploys are done
-MERGE_WITHIN=${MERGE_WITHIN:-3600}
+WATCH_FOR=${WATCH_FOR:-3600}        # from the latest push, or the latest arming
+WATCH_MAX=${WATCH_MAX:-17100}       # in all: GitHub ends a job after 6 hours, and a revert needs its time
 DEPLOY_BEGINS=${DEPLOY_BEGINS:-60}  # no deploy changes production sooner after its merge
-WATCH_FOR=${WATCH_FOR:-3600}        # from the merge
 RECOVER_WITHIN=${RECOVER_WITHIN:-2700}
+YOUNG=${YOUNG:-900}                 # a base younger than this when armed may be the cause itself
 DEPLOY_EVERY=${DEPLOY_EVERY:-180}
+LOOK_AGAIN=${LOOK_AGAIN:-30}
+SETTLE_WITHIN=${SETTLE_WITHIN:-600} # for an earlier run to arm or fail to, or to end
 DEPLOYS=(cloudflare-workers computer sdks/typescript services/managed-agents web)  # what production is made of
 TMP=${RUNNER_TEMP:-$(mktemp -d)}
-RUN="${GITHUB_SERVER_URL:-https://github.com}/$GH_REPO/actions/runs/${GITHUB_RUN_ID:-0}"
+REVERTED_BY="by the watchdog: "       # in the message of every commit it makes
+RUN="${GITHUB_SERVER_URL:-https://github.com}/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
 
 say() { echo "$(date -u +%H:%M:%S) $*"; }
 note() { say "$*"; echo "- $(date -u +%H:%M:%S) UTC: $*" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
@@ -50,7 +58,7 @@ retry() {
 # tell <title> <text>: an issue; prints its URL. Failing to tell never stops the rest.
 tell() { retry gh issue create --title "$1" --body "$2"$'\n\n'"$RUN" || true; }
 
-# For when the merge is in and this run will not revert it: says so where a person looks.
+# For an outage this run will not revert: says so where a person looks, and ends.
 stand_down() {
   tell "Watchdog: $1" "$2"$'\n\n'"**Nothing was reverted.** It needs a person." > /dev/null
   die "Not reverted, $1: $2"
@@ -95,96 +103,126 @@ round() {
 }
 found() { find "$TMP" -maxdepth 1 -name "*.$1" -exec cat {} + | sort | paste -sd ';' | sed 's/;/; /g'; }
 
-# The pushes to the branch, latest first, as GitHub recorded them.
-pushes() { gh api "repos/$GH_REPO/activity?ref=refs/heads/$BRANCH&per_page=30"; }
+# Every run of this workflow on this branch, latest first.
+runs() { gh run list -w watchdog.yml -b "$GITHUB_REF_NAME" -L 100 --json databaseId,status,headSha,createdAt,url; }
+
+# state <run id>: how far an earlier run is, by its steps.
+#   guarding   armed, and not yet decided to revert
+#   reverting  taking back what landed after its base; it guards nothing any more
+#   unsettled  not armed yet, or ending
+#   unknown    no such steps: another version of this workflow
+state() {
+  gh api "repos/$GH_REPO/actions/runs/$1/jobs" | jq -r '
+    (.jobs[0].steps // []) as $steps
+    | def step($name): first($steps[] | select(.name == $name)) // null;
+    if ($steps | length) == 0 then "unsettled"
+    elif (step("Arm") and step("Guard") and step("Revert")) | not then "unknown"
+    elif step("Revert").status == "in_progress" then "reverting"
+    elif step("Arm").conclusion == "success" and step("Guard").status != "completed" then "guarding"
+    else "unsettled" end'
+}
+
+# What the runs before this one that have not ended are doing: a line for each,
+# its state, base, time of creation and URL.
+others() {
+  local list id rest is
+  list=$(retry runs | jq -r --argjson me "$GITHUB_RUN_ID" '.[]
+    | select(.status != "completed" and .databaseId < $me) | "\(.databaseId) \(.headSha[:9]) \(.createdAt) \(.url)"') || return 1
+  while read -r id rest; do
+    [ -n "$id" ] || continue
+    is=$(retry state "$id") || return 1
+    echo "$is $rest"
+  done <<<"$list"
+}
+
+# Returns when no earlier run guards or will. Sets GUARDED to the line of the one
+# that does. Ends this run, red, when that cannot be told: whoever started it must
+# never take a run that guards nothing for a guard.
+look_for_others() {
+  local list line first_seen="" said="" until=$(($(now) + SETTLE_WITHIN))
+  GUARDED=""
+  while :; do
+    list=$(others) || die "Not armed: GitHub does not say what the earlier runs are doing. Start a new run."
+    if line=$(grep -m1 '^guarding ' <<<"$list"); then
+      # Seen twice, some time apart: it may be ending just now, without having seen this run.
+      if [ "$line" = "$first_seen" ]; then GUARDED=$line; return; fi
+      first_seen=$line
+    elif line=$(grep -m1 '^reverting ' <<<"$list"); then
+      die "Not armed: ${line##* } is reverting right now, and guards nothing any more. Start a new run once it has ended."
+    elif line=$(grep -m1 '^unknown ' <<<"$list"); then
+      die "Not armed: ${line##* } has not ended, and is of another version, so whether it guards cannot be told. Start a new run once it has ended."
+    elif [ -z "$list" ]; then
+      return
+    else
+      line=$(head -1 <<<"$list")
+      [ "$(now)" -lt "$until" ] || die "Not armed: ${line##* } neither armed nor ended in $((SETTLE_WITHIN / 60)) minutes. Cancel it, then start a new run."
+      [ "$line" = "$said" ] || note "Waiting for ${line##* }: it has not armed yet, or is ending."
+      said=$line first_seen=""
+    fi
+    sleep "$LOOK_AGAIN"
+  done
+}
 
 arm() {
-  [[ $PR =~ ^[0-9]+$ ]] || die "Not armed: \"$PR\" is not a pull request number."
-  local pr last tip age
-  pr=$(retry gh api "repos/$GH_REPO/pulls/$PR")
-  [ "$(jq -r .base.ref <<<"$pr")" = "$BRANCH" ] || die "Not armed: #$PR does not merge into $BRANCH."
-  [ "$(jq -r .state <<<"$pr")" = open ] || die "Not armed: #$PR is not open. Arm before merging."
-  last=$(retry pushes | jq '.[0]')
-  tip=$(retry git ls-remote origin "refs/heads/$BRANCH" | cut -f1)
-  if [ -z "$tip" ] || [ "$(jq -r .after <<<"$last")" != "$tip" ]; then
-    die "Not armed: GitHub does not say when $BRANCH last changed."
-  fi
-  age=$(($(now) - $(date -d "$(jq -r .timestamp <<<"$last")" +%s)))
-  [ "$age" -ge "$QUIET_FOR" ] ||
-    die "Not armed: $BRANCH changed $((age / 60)) minutes ago and may still be deploying. Arm again in $(((QUIET_FOR - age) / 60 + 1)) minutes."
-  round
-  [ -z "$DOWN" ] || die "Not armed: production does not answer ($DOWN)."
-  [ -z "$WRONG" ] || die "Not armed: production answers, but not as this script expects ($WRONG)."
-  keep ARMED_AT "$tip"
-  keep BEFORE_AT "$(date -d "$(jq -r .timestamp <<<"$last")" +%s)"
-  note "Armed for #$PR on ${tip:0:9}. Production answers every check. Waiting up to $((MERGE_WITHIN / 60)) minutes for the merge."
-}
-
-wait_for_merge() {
-  local end=$((SECONDS + MERGE_WITHIN)) pr merge push="" before why
-  while :; do
-    if pr=$(gh api "repos/$GH_REPO/pulls/$PR"); then
-      [ "$(jq -r .merged <<<"$pr")" != true ] || break
-      if [ "$(jq -r .state <<<"$pr")" = closed ]; then note "#$PR was closed without a merge. Nothing to guard."; return; fi
-    fi
-    [ $SECONDS -lt $end ] || die "#$PR did not merge in time. Disarmed: arm again before merging."
-    sleep 10
-  done
-
-  # First of all, before a deploy can have changed anything.
-  for _ in 1 2 3; do
+  local base created url
+  [ "${GITHUB_RUN_ATTEMPT:-1}" = 1 ] ||
+    die "Not armed: a re-run would guard from ${BASE:0:9}, where $BRANCH was at the first try. Start a new run."
+  look_for_others
+  if [ -n "$GUARDED" ]; then
+    read -r _ base created url <<<"$GUARDED"
     round
-    [ -n "$DOWN" ] || break
-    sleep 3
-  done
-  [ -z "$DOWN" ] || stand_down "not guarding #$PR" "production was already failing when it merged ($DOWN)."
-
-  merge=$(jq -r .merge_commit_sha <<<"$pr")
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-    push=$(pushes | jq -c --arg m "$merge" '[.[] | select(.after == $m)][0] // empty') || push=""
-    [ -z "$push" ] || break
-    sleep 5
-  done
-  [ -n "$push" ] ||
-    stand_down "not guarding #$PR" "GitHub does not say what $BRANCH was before ${merge:0:9}, so there is nothing sure to go back to."
-  before=$(jq -r .before <<<"$push")
-  [ "$before" = "$ARMED_AT" ] ||
-    stand_down "not guarding #$PR" "$BRANCH changed between arming and this merge, so an outage could be the other change's."
-  retry git fetch -q origin "$BRANCH" || stand_down "not guarding #$PR" "the merge could not be fetched from GitHub."
-  keep MERGE "$merge"
-  keep BEFORE "$before"
-  keep MERGED_AT "$(date -d "$(jq -r .timestamp <<<"$push")" +%s)"
-  note "#$PR merged as ${merge:0:9}, on ${before:0:9}. Watching production until $((WATCH_FOR / 60)) minutes after the merge."
-  why=$(MERGE=$merge BEFORE=$before unrevertable)
-  [ -z "$why" ] || note "An outage would open an issue, not revert it: $why."
-}
-
-# Why the merge must stay even if production goes down; prints nothing when it need not.
-unrevertable() {
-  local workflow file dir
-  if git diff --quiet "$BEFORE" "$MERGE" -- "${DEPLOYS[@]}"; then
-    echo "#$PR changes nothing that deploys, so it cannot be the cause"
+    [ -z "$DOWN" ] || die "Production does not answer right now ($DOWN). $url is guarding from $base and may be about to revert. This run does nothing."
+    note "Already guarded, from $base, by $url. It goes on until $((WATCH_FOR / 60)) minutes after the latest push or this arming, but not past $(date -u -d "$created + $WATCH_MAX seconds" +%H:%M) UTC. This run does nothing."
     return
   fi
-  # The revert keeps workflow files. One that this merge changed may call a file,
-  # or something in a folder, that this merge changed too and the revert would undo.
-  while read -r workflow; do
-    while read -r file; do
-      dir=$(dirname "$file")
-      if git show "$MERGE:$workflow" | grep -F -e "$(basename "$file")" -e "$([ "$dir" = . ] && echo "$file" || echo "$dir")" > /dev/null; then
-        echo "#$PR changes $workflow and also $file, which it seems to use; a revert keeps the workflow and would break it"
-        return
-      fi
-    done < <(git diff --name-only --no-renames --diff-filter=d "$BEFORE" "$MERGE" -- . ':!.github/workflows')
-  done < <(git diff --name-only --no-renames --diff-filter=d "$BEFORE" "$MERGE" -- .github/workflows)
+  # A revert that landed since this run was started: going back to BASE would undo it.
+  retry git fetch -q origin "$BRANCH" || die "Not armed: $BRANCH cannot be read."
+  if [ -n "$(git log --format=%h --fixed-strings --grep="$REVERTED_BY" "$BASE..FETCH_HEAD")" ]; then
+    die "Not armed: a revert by the watchdog landed on $BRANCH after this run was started, which this run would undo. Start a new run."
+  fi
+  # A few tries: an earlier merge may be deploying.
+  for _ in 1 2 3 4 5 6; do
+    round
+    [ -n "$DOWN$WRONG" ] || break
+    sleep "$EVERY"
+  done
+  [ -z "$DOWN" ] || die "Not armed: production does not answer ($DOWN)."
+  [ -z "$WRONG" ] || die "Not armed: production answers, but not as this script expects ($WRONG)."
+  keep ARMED_AT "$(now)"
+  keep BASE_AGE $(($(now) - $(git show -s --format=%ct "$BASE")))
+  note "Armed: guards everything that lands on $BRANCH after ${BASE:0:9}. Production answers every check."
 }
 
 guard() {
-  if [ -z "${MERGE:-}" ]; then return; fi
-  local end=$((MERGED_AT + WATCH_FOR)) down=0 since=0 wrong=0 told=no at
-  # Past the end only to settle an outage that has begun.
-  while [ "$(now)" -lt $end ] || [ $down -gt 0 ]; do
+  if [ -z "${ARMED_AT:-}" ]; then return; fi
+  local cap=$((ARMED_AT + WATCH_MAX)) end=$((ARMED_AT + WATCH_FOR))
+  local tip=$BASE seen first=0 down=0 since=0 wrong=0 told=no at armed
+  while :; do
     at=$(now)
+    # Bounded, or a connection that hangs would end the probing without a word.
+    seen=$(timeout 15 git ls-remote origin "refs/heads/$BRANCH" | cut -f1) || seen=""
+    if [ -n "$seen" ] && [ "$seen" != "$tip" ]; then
+      tip=$seen
+      end=$((at + WATCH_FOR))
+      if [ "$first" -eq 0 ]; then
+        first=$at
+        # When it landed, if that can be told: it may have been before this step began.
+        if git fetch -q origin "$BRANCH"; then
+          first=$(git log --first-parent --format=%ct "$BASE..$tip" | tail -1)
+        fi
+      fi
+      note "$BRANCH is now ${tip:0:9}. Watching until $(date -u -d "@$((end < cap ? end : cap))" +%H:%M) UTC, or longer if more lands."
+    fi
+    # Past the end only to settle an outage that has begun.
+    if [ $down -eq 0 ]; then
+      if [ "$at" -ge $end ] && [ "$at" -lt $cap ]; then
+        # Whoever armed again was told that this run goes on.
+        armed=$(retry runs | jq -r '.[0].createdAt') || armed=""
+        [ -z "$armed" ] || armed=$(($(date -d "$armed" +%s) + WATCH_FOR))
+        end=$((${armed:-0} > end ? armed : end))
+      fi
+      if [ "$at" -ge $end ] || [ "$at" -ge $cap ]; then break; fi
+    fi
     round
     if [ -z "$DOWN" ]; then
       [ $down -eq 0 ] || say "answers again after $down rounds"
@@ -193,13 +231,21 @@ guard() {
       say "not counted, and the count starts again, the control site does not answer either: $DOWN"
       down=0
     else
-      [ $down -gt 0 ] || since=$at
+      if [ $down -eq 0 ]; then
+        since=$at
+        say "Production does not answer. After $FAILS rounds like this one, everything on $BRANCH after ${BASE:0:9} is reverted, a fix that lands meanwhile included. Cancel this run to stop it."
+      fi
       down=$((down + 1))
       say "down, $down of $FAILS: $DOWN"
       if [ $down -ge "$FAILS" ]; then
-        [ "$since" -ge $((MERGED_AT + DEPLOY_BEGINS)) ] ||
-          stand_down "production is down" "it went down before #$PR could have been deployed ($DOWN)."
-        recover "$DOWN"
+        note "Production is down: $FAILS rounds in a row ($DOWN), while the control site answers."
+        if [ "$first" -eq 0 ]; then
+          stand_down "production is down" "nothing landed on $BRANCH since ${BASE:0:9}, where this run began ($DOWN).$(young)"
+        elif [ "$since" -lt $((first + DEPLOY_BEGINS)) ]; then
+          stand_down "production is down" "it went down before anything that landed after ${BASE:0:9} could have been deployed ($DOWN).$(young)"
+        fi
+        keep FAILED "$DOWN"
+        return
       fi
     fi
     if [ -z "$WRONG" ]; then
@@ -210,64 +256,118 @@ guard() {
       if [ $wrong -ge "$FAILS" ] && [ $told = no ]; then
         told=yes
         note "Production answers, but not as expected ($WRONG). Not reverted."
-        tell "Watchdog: production answers differently after #$PR" \
-          "Since #$PR (${MERGE}) merged, production answers, but not as the watchdog expects: $WRONG."$'\n\n'"**Nothing was reverted.** If the change is meant, update \`round\` in \`.github/watchdog/watchdog.sh\`, or the watchdog will not arm again."
+        tell "Watchdog: production answers differently" \
+          "Production answers, but not as the watchdog expects: $WRONG. Since it was armed, \`$BRANCH\` went from $BASE to $tip."$'\n\n'"**Nothing was reverted.** If the change is meant, update \`round\` in \`.github/watchdog/watchdog.sh\`, or the watchdog will not arm again."
       fi
     fi
     at=$((at + EVERY - $(now)))
     [ $at -le 0 ] || sleep $at
   done
-  note "Production answered to the end. #$PR stays."
+  [ $end -le $cap ] ||
+    die "Disarmed at the limit of $((WATCH_MAX / 60)) minutes, before the latest push or arming was $((WATCH_FOR / 60)) minutes old. Production answers. Arm again."
+  if [ "$first" -eq 0 ]; then note "Production answered to the end. Nothing landed."
+  else note "Production answered to the end. Everything from ${BASE:0:9} to ${tip:0:9} stays."; fi
 }
 
-# main as it was before the merge, as one new commit on the merge. The token may
-# not change workflow files, so those stay as the merge left them: they deploy nothing.
-revert_commit() {
-  local index="$TMP/revert.index" tree
-  export GIT_INDEX_FILE=$index
-  rm -f "$index"
-  git read-tree "$BEFORE" || return 1
-  git rm -rfq --cached --ignore-unmatch .github/workflows || return 1
-  if git rev-parse -q --verify "$MERGE:.github/workflows" >/dev/null; then
-    git read-tree --prefix=.github/workflows/ "$MERGE:.github/workflows" || return 1
-  fi
-  tree=$(git write-tree) || return 1
-  unset GIT_INDEX_FILE
-  git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-    commit-tree "$tree" -p "$MERGE" -m "Revert #$PR: production stopped answering after it" \
-    -m "This reverts ${MERGE}, by the watchdog: $RUN"
+# Says so when BASE was so new that its own deploy may not have shown yet.
+young() {
+  [ "$BASE_AGE" -ge "$YOUNG" ] ||
+    echo " **The cause may be ${BASE:0:9} itself, or older:** it was only $((BASE_AGE / 60)) minutes old when the watchdog was armed."
 }
 
-# Lands only while the merge is still the tip: the push is not forced, so GitHub
-# refuses it if anything else has landed.
-push_revert() {
-  local commit=$1 way tip branch="fix/watchdog-revert-$PR-${GITHUB_RUN_ID:-0}"
-  for way in push push push pr pr; do
-    if git fetch -q origin "$BRANCH"; then
-      tip=$(git rev-parse FETCH_HEAD)
-      # In already: the last try did land, whatever it said.
-      if git merge-base --is-ancestor "$commit" "$tip"; then return 0; fi
-      if [ "$tip" != "$MERGE" ]; then echo "$BRANCH has moved on to ${tip:0:9}"; return 1; fi
-      if [ $way = push ]; then
-        if git push -q origin "$commit:refs/heads/$BRANCH" >&2; then return 0; fi
-      # Should a direct push be refused, a merged pull request is the other way in.
-      # Something may land in the seconds since the look at the tip; the merge then
-      # still takes back this one change only.
-      else
-        git push -q origin "$commit:refs/heads/$branch" >&2 || true
-        gh pr create --base "$BRANCH" --head "$branch" --title "Revert #$PR" --body "By the watchdog: $RUN" >&2 || true
-        if gh pr merge "$branch" --merge --match-head-commit "$commit" >&2; then return 0; fi
+# What landed after BASE up to TIP, taken back newest first: one commit for each
+# push, on TIP, the last of which has the files of BASE. The token may not change
+# workflow files, so those stay as they are: they deploy nothing. Sets COMMIT.
+make_reverts() {
+  local index="$TMP/revert.index" landed tree
+  COMMIT=$TIP
+  for landed in $(git rev-list --first-parent "$BASE..$TIP"); do
+    rm -f "$index"
+    GIT_INDEX_FILE=$index git read-tree "$landed^1" || return 1
+    GIT_INDEX_FILE=$index git rm -rfq --cached --ignore-unmatch .github/workflows || return 1
+    if git rev-parse -q --verify "$TIP:.github/workflows" > /dev/null; then
+      GIT_INDEX_FILE=$index git read-tree --prefix=.github/workflows/ "$TIP:.github/workflows" || return 1
+    fi
+    tree=$(GIT_INDEX_FILE=$index git write-tree) || return 1
+    [ "$tree" != "$(git rev-parse "$COMMIT^{tree}")" ] || continue
+    COMMIT=$(git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+      commit-tree "$tree" -p "$COMMIT" -m "Revert \"$(git show -s --format=%s "$landed")\"" \
+      -m "This reverts commit $landed, $REVERTED_BY$RUN") || return 1
+  done
+  git diff --quiet "$BASE" "$COMMIT" -- . ':!.github/workflows'
+}
+
+# The workflow files that stay changed although a file they seem to use is reverted.
+orphans() {
+  local workflow file dir
+  while read -r workflow; do
+    while read -r file; do
+      dir=$(dirname "$file")
+      if git show "$TIP:$workflow" | grep -F -e "$(basename "$file")" -e "$([ "$dir" = . ] && echo "$file" || echo "$dir")" > /dev/null; then
+        echo "- \`$workflow\` (\`$file\`)"
+        break
       fi
+    done < <(git diff --name-only --no-renames --diff-filter=d "$BASE" "$TIP" -- . ':!.github/workflows')
+  done < <(git diff --name-only --no-renames --diff-filter=d "$BASE" "$TIP" -- .github/workflows)
+}
+
+describe() {
+  local kept
+  kept=$(orphans)
+  echo "Production stopped answering: $1. The control site answered all the while."
+  echo
+  echo "The watchdog takes back everything that landed after $BASE, newest first:"
+  echo
+  # In backticks, or an @name in a subject would notify somebody.
+  # shellcheck disable=SC2016
+  git log --first-parent --format='%h %s' "$BASE..$TIP" | tr '`' "'" | sed -E 's/^([^ ]+) (.*)$/- \1 `\2`/'
+  echo
+  echo "It cannot tell which of them is the cause, or whether any is. Land the healthy ones again. Workflow files and database migrations are not undone."
+  [ -z "$kept" ] || printf '\nThese workflow files stay changed while a file they seem to use is taken back, so they may fail until it lands again:\n\n%s\n' "$kept"
+  [ "$BASE_AGE" -ge "$YOUNG" ] || printf '\n%s\n' "$(young)"
+  printf '\n%s\n' "$RUN"
+}
+
+# Lands the revert as one pull request, or as a push should that be refused. When
+# something else lands first, it is made again to take that back too. Never forced.
+# Sets TIP, COMMIT and PULL; when it fails, WHY.
+land() {
+  local failed=$1 way now_at branch=""
+  TIP="" COMMIT="" PULL="" WHY="GitHub refused the pull request and the push (see the run)"
+  for way in pr pr pr push push look; do
+    if git fetch -q origin "$BRANCH"; then
+      now_at=$(git rev-parse FETCH_HEAD)
+      # In already: the last try did land, whatever it said.
+      if [ -n "$COMMIT" ] && git merge-base --is-ancestor "$COMMIT" "$now_at"; then return 0; fi
+      if [ "$now_at" != "$TIP" ]; then
+        [ -z "$PULL" ] || gh pr close "$PULL" --comment "$BRANCH has moved on to $now_at; another one follows." >&2 || true
+        TIP=$now_at PULL="" COMMIT=""
+        branch="fix/watchdog-revert-$GITHUB_RUN_ID-${TIP:0:9}"
+        if ! git merge-base --is-ancestor "$BASE" "$TIP"; then WHY="${BASE:0:9} is no longer part of $BRANCH"; return 1; fi
+        if git diff --quiet "$BASE" "$TIP" -- "${DEPLOYS[@]}"; then
+          WHY="nothing in what $BRANCH has over ${BASE:0:9} deploys, so it cannot be the cause"
+          return 1
+        fi
+        if ! make_reverts; then WHY="the revert could not be made (see the run)"; return 1; fi
+      fi
+      case $way in
+        pr)
+          git push -q origin "$COMMIT:refs/heads/$branch" >&2 || true
+          [ -n "$PULL" ] || PULL=$(gh pr create --base "$BRANCH" --head "$branch" \
+            --title "Revert everything after ${BASE:0:9}: production stopped answering" --body "$(describe "$failed")") ||
+            PULL=$(gh pr view "$branch" --json url -q .url) || PULL=""
+          if [ -n "$PULL" ] && gh pr merge "$PULL" --merge --match-head-commit "$COMMIT" >&2; then return 0; fi ;;
+        push) if git push -q origin "$COMMIT:refs/heads/$BRANCH" >&2; then return 0; fi ;;
+      esac
     fi
     sleep 5
   done
-  echo "GitHub refused the push and the pull request (see the run)"
   return 1
 }
 
 # A push with this workflow's token starts no CI, and CI passing on main starts a
 # deploy, so an earlier push's CI is run again. Which run does not matter, not even
-# the reverted merge's own: what is deployed is main's tip, never the run's commit.
+# a reverted merge's own: what is deployed is main's tip, never the run's commit.
 # One at a time.
 RERUN=""
 start_deploy() {
@@ -276,8 +376,8 @@ start_deploy() {
     status=$(gh run view "$RERUN" --json status -q .status) || status=""
     if [ -n "$status" ] && [ "$status" != completed ]; then say "run $RERUN is still $status"; return; fi
   fi
-  for ci in api-edge.yml computer.yml web.yml; do
-    run=$(gh run list -w "$ci" -b main -e push -s success -L 1 --json databaseId -q '.[0].databaseId') || continue
+  for ci in api-edge.yml computer.yml web.yml managed-agents.yml; do
+    run=$(retry gh run list -w "$ci" -b "$BRANCH" -e push -s success -L 1 --json databaseId -q '.[0].databaseId') || continue
     if [ -n "$run" ] && gh run rerun "$run"; then
       RERUN=$run
       say "asked for a deploy: re-running $ci, run $run"
@@ -287,20 +387,20 @@ start_deploy() {
   say "no CI run could be started again"
 }
 
-recover() {
-  local failed=$1 commit why issue end next ok=0
-  note "Production is down: $FAILS rounds in a row ($failed), while the control site answers."
-  why=$(unrevertable)
-  if [ -n "$why" ]; then :
-  elif ! commit=$(revert_commit); then why="the revert could not be made (see the run)"
-  elif why=$(push_revert "$commit"); then why=""; fi
-  [ -z "$why" ] ||
-    stand_down "production is down after #$PR" "production stopped answering after #$PR (${MERGE}) merged ($failed), and $why."
-  note "Reverted #$PR on $BRANCH as ${commit:0:9}."
-  issue=$(tell "Reverted #$PR: production stopped answering after it" \
-    "Production stopped answering after #$PR (${MERGE}) merged: $failed."$'\n\n'"The watchdog reverted it on \`$BRANCH\` in $commit and is waiting for that to deploy. Workflow files and database migrations are not undone."$'\n\n'"Before it, \`$BRANCH\` was at $BEFORE, which landed $(((MERGED_AT - BEFORE_AT) / 60)) minutes before this merge. If that one deployed late, it may be the cause instead.")
+revert() {
+  local failed=$FAILED within=$RECOVER_WITHIN record began next ok=0 end
+  if ! land "$failed"; then
+    [ -z "$PULL" ] || WHY="$WHY. The revert is ready in $PULL"
+    stand_down "production is down" "production stopped answering ($failed), and $WHY.$(young)"
+  fi
+  record=${PULL:-$(tell "Reverted everything after ${BASE:0:9}: production stopped answering" "$(describe "$failed")")}
+  note "Reverted everything on $BRANCH after ${BASE:0:9}, up to ${TIP:0:9}: ${record:-${COMMIT:0:9}}."
+  if git fetch -q origin "$BRANCH" && ! git diff --quiet "$COMMIT" FETCH_HEAD; then
+    comment "$record" "Something else landed on \`$BRANCH\` in the same seconds. It stays."
+  fi
 
-  end=$((SECONDS + RECOVER_WITHIN)); next=$SECONDS
+  [ "$BASE_AGE" -ge "$YOUNG" ] || within=$YOUNG
+  began=$SECONDS; end=$((SECONDS + within)); next=$SECONDS
   while [ $SECONDS -lt $end ]; do
     # Again and again: while an earlier deploy still runs, one can go unheard.
     if [ $SECONDS -ge $next ]; then start_deploy; next=$((SECONDS + DEPLOY_EVERY)); fi
@@ -308,17 +408,22 @@ recover() {
     round
     if [ -z "$DOWN" ]; then ok=$((ok + 1)); else ok=0; say "still down: $DOWN"; fi
     if [ $ok -ge 3 ]; then
-      [ -z "$issue" ] || retry gh issue comment "$issue" --body "Production answers again." || true
-      die "Production answers again. #$PR took it down and was reverted."
+      comment "$record" "Production answers again, $(((SECONDS - began) / 60)) minutes after the revert landed."
+      die "Production answers again, after everything that landed after ${BASE:0:9} was reverted."
     fi
   done
-  [ -z "$issue" ] || retry gh issue comment "$issue" --body "Still down $((RECOVER_WITHIN / 60)) minutes after the revert: $DOWN. It needs a person." || true
-  die "Reverted #$PR, but production is still down: $DOWN."
+  WHY="Production is still down $((within / 60)) minutes after the revert landed: $DOWN.$(young) The watchdog stops here and takes back nothing older. It needs a person."
+  comment "$record" "$WHY"
+  tell "Watchdog: production is still down after the revert" "$WHY"$'\n\n'"The revert: ${record:-$COMMIT}" > /dev/null
+  die "$WHY"
 }
+
+# comment <pull request or issue URL> <text>; not being able to never stops the rest.
+comment() { [ -z "$1" ] || retry gh api "repos/$GH_REPO/issues/${1##*/}/comments" -f body="$2" --silent || true; }
 
 case ${1:-} in
   arm) arm ;;
-  wait) wait_for_merge ;;
   guard) guard ;;
-  *) echo "usage: $0 arm|wait|guard" >&2; exit 2 ;;
+  revert) revert ;;
+  *) echo "usage: $0 arm|guard|revert" >&2; exit 2 ;;
 esac

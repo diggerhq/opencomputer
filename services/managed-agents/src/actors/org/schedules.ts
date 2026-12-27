@@ -22,7 +22,6 @@ import { nextOf } from "./schedule-time.js";
 import { startThread } from "./start-thread.js";
 import { emptySummary } from "./summary.js";
 import { transact, type Tx } from "./tx.js";
-import { attend } from "./unattended.js";
 import { quoted } from "./work.js";
 
 /** A schedule whose claim fails, and whose failure cannot be recorded either, is tried again after this, not at once. */
@@ -71,7 +70,7 @@ function sweep(sql: Sql, now: number, failed: (what: string, error: unknown) => 
 
 // ------------------------------------------------------------------ one slot
 
-type Slot = { at: number | null; manual: boolean; /** The person who asked for it. */ attendedBy?: string };
+type Slot = { at: number | null; manual: boolean };
 
 /** Take the latest of a schedule's due slots, move it to its next, and `start` a run. */
 function claim(tx: Tx, id: string, start: (tx: Tx, s: ScheduleRec, slot: Slot) => unknown): void {
@@ -172,8 +171,6 @@ export function startRun(tx: Tx, s: ScheduleRec, slot: Slot): string {
       { firstInput: threadInput(tx, s, run, at), turnId, runId: run.id },
     );
   }
-  // Whoever asked for it attends to this thread, also when its turn is in another.
-  if (slot.attendedBy) attend(tx, s.session_id, slot.attendedBy);
   armSchedules(tx.sql);
   return run.id;
 }
