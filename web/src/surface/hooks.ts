@@ -135,8 +135,9 @@ export function useLast(s: ScheduleRow): string | null {
 }
 
 /** The bot or thing home's box sends to, or null when it starts one. */
-export function useScope(): ThreadView | null {
+export function useScope(): { target: ThreadView | null; targets: ThreadView[] } {
   const id = useS((s) => s.scope)
   const { bots, things } = useList()
-  return [...bots, ...things].find((t) => t.id === id) ?? null
+  const targets = [...bots, ...things]
+  return { target: targets.find((t) => t.id === id) ?? null, targets }
 }

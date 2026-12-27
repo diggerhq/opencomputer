@@ -1,6 +1,6 @@
 import { derive, type ResultRow, type ScheduleRow } from '@opencomputer/sdk/computer'
 import type { Rows } from '../store/rows'
-import { ixOf, schedulesOf, type ThreadView } from '../store/views'
+import { ixOf, nameOf, schedulesOf, type ThreadView } from '../store/views'
 
 // What the column holds for a page, or null when it has nothing and is not drawn.
 export interface SideOf {
@@ -24,7 +24,7 @@ export function sideOf(rows: Rows, thread: ThreadView, device: ResultRow | null)
     ...below.flatMap((t) =>
       [...rows.result.values()]
         .filter((r) => r.sessionId === t.id && r.type !== 'device')
-        .map((result) => ({ result, from: rows.session.get(t.id)?.title || 'New thread' })),
+        .map((result) => ({ result, from: nameOf(rows.session.get(t.id)) })),
     ),
   ].map((m) => ({ ...m, visible: visible(m.result) }))
   const under = derive.childrenOf(ix, thread.id).length > 0

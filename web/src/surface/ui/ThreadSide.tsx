@@ -9,7 +9,7 @@ import { useHighlights, useS, useSurface, useUnder } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { paneMoves, paneRole, scrimMoves, usePaneFocus } from '../phone/pane'
 import { SIDE_WIDTH } from '../store/surface-state'
-import { askLine, failureLine, type ThreadView } from '../store/views'
+import { askLine, failureLine, nameOf, type ThreadView } from '../store/views'
 import { foldMade, type SideOf } from './side-of'
 import { DeviceLabel, DevicePanel } from './DevicePanel'
 import { DocView } from './DocView'
@@ -359,7 +359,7 @@ function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
       <span className="min-w-0 flex-1">
         <span className="block truncate">{text}</span>
         {r.threadId !== here && (
-          <span className="text-muted-foreground block truncate text-xs">{s?.title || 'New thread'}</span>
+          <span className="text-muted-foreground block truncate text-xs">{nameOf(s)}</span>
         )}
       </span>
     </Pressable>

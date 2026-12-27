@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { PHONE } from '../phone/use-phone'
-import { scheduledView, threadView, underView, type ListView, type ThreadView } from '../store/views'
+import { nameOf, scheduledView, threadView, underView, type ListView, type ThreadView } from '../store/views'
 import type { Rows } from '../store/rows'
 import { linked } from '../store/passage'
 import { Hint } from './Acts'
@@ -214,7 +214,7 @@ function RowMenu() {
     const st = surface.store.getState()
     const was = st.drafts[key] ?? ''
     const url = surface.linkOf({ thread: id })
-    const name = st.rows.session.get(id)?.title || 'New thread'
+    const name = nameOf(st.rows.session.get(id))
     surface.setDraft(key, `${was}${was && !/\s$/.test(was) ? ' ' : ''}${linked(name, url)} `)
     setTimeout(() => document.querySelector<HTMLElement>(`[data-draft="${key}"]`)?.focus(), 30)
   }

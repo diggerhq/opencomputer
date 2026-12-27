@@ -1,7 +1,6 @@
 import { derive, type NoteRow } from '@opencomputer/sdk/computer'
 import type { Rows } from './rows'
-import { unmarked } from './transcript'
-import { askLine, failureLine, homeView, ixOf, readLine } from './views'
+import { askLine, failureLine, homeView, ixOf, nameOf, readLine } from './views'
 
 /** Something said that waits on nobody. */
 type Note = { threadId: string; title: string; body: string }
@@ -24,7 +23,7 @@ export function blockedIn(rows: Rows, me: string): Map<string, Blocked> {
     const ask = r.kind === 'ask' ? s.asks.find((a) => a.id === r.id) : undefined
     now.set(`${r.kind}:${r.id}`, {
       threadId: r.threadId,
-      title: s.title || 'New thread',
+      title: nameOf(s),
       body: r.what ?? (ask ? askLine(ask) : r.kind === 'failure' ? (failureLine(s) ?? 'Failed') : 'Needs you'),
       askId: ask?.id,
       approval: ask?.kind === 'approval',
@@ -43,8 +42,8 @@ export function botsSpoke(rows: Rows, me: string): Map<string, Note> {
     if ((s.lastAgentSeq ?? 0) <= derive.readSeq(ix, me, s.id)) continue
     // Its run left a note, which is announced itself.
     if (t.cause?.startsWith('run:') && derive.unseenNotes(ix, me, s.id).length) continue
-    const body = readLine(unmarked(t.text ?? ''))
-    if (body) out.set(t.id, { threadId: s.id, title: s.title || 'New thread', body })
+    const body = readLine(t.text)
+    if (body) out.set(t.id, { threadId: s.id, title: nameOf(s), body })
   }
   return out
 }
@@ -66,7 +65,7 @@ export function runNotes(rows: Rows, me: string): Map<string, Note> {
     if (!s || s.owner.id !== me || !(s.runOf || here.has(id))) continue
     for (const n of derive.unseenNotes(ix, me, id) as NoteRow[])
       if (s.runOf || here.get(id)!.some((r) => n.createdAt >= r.from && (!r.to || n.createdAt <= r.to)))
-        out.set(n.id, { threadId: id, title: s.title || 'New thread', body: n.what })
+        out.set(n.id, { threadId: id, title: nameOf(s), body: n.what })
   }
   return out
 }

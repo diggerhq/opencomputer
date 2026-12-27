@@ -10,7 +10,7 @@ import { exampleAsks } from '@/managed-agents/computer-state'
 import { trackSuggestionUsed } from '@/managed-agents/computer-analytics'
 import { Receipts } from './Receipts'
 import { useHome, useList, useS, useScope, useSurface, useWorkingCount } from '../hooks'
-import { askLine, emptyList, failureLine, ixOf } from '../store/views'
+import { askLine, emptyList, failureLine, ixOf, nameOf } from '../store/views'
 import { choices } from './ask-choices'
 import { Composer } from './Composer'
 import { ASK, accepts, LIST, meta, since, suggests, usePath } from './home-row'
@@ -139,7 +139,7 @@ export function Section(props: { title: string; count?: number; children: ReactN
 // stays on home, as the reply lands in its conversation.
 function Box() {
   const surface = useSurface()
-  const target = useScope()
+  const { target } = useScope()
   const bot = useS((s) => s.startBot)
   const settings = useS((s) => s.startSettings)
   return (
@@ -160,7 +160,7 @@ function Box() {
       }}
       tools={
         <div className="flex min-w-0 flex-wrap items-center gap-1">
-          <StartAs targets />
+          <StartAs />
           {!target && (
             <SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />
           )}
@@ -434,7 +434,7 @@ function Suggested({ r }: { r: derive.SuggestedRow }) {
 
 function LookAt({ r }: { r: derive.ToLookAtRow }) {
   const surface = useSurface()
-  const title = useS((s) => s.rows.session.get(r.topId)?.title || 'New thread')
+  const title = useS((s) => nameOf(s.rows.session.get(r.topId)))
   return (
     <Row
       mark={null}

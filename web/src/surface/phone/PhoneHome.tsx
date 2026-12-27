@@ -4,7 +4,7 @@ import { Pressable } from '@/components/ui/pressable'
 import { cn } from '@/lib/utils'
 import { derive, type NeedRow } from '@opencomputer/sdk/computer'
 import { useHome, useList, useS, useSurface } from '../hooks'
-import { askLine, emptyList, failureLine, ixOf, openTops, underView, type ThreadView } from '../store/views'
+import { askLine, emptyList, failureLine, ixOf, nameOf, openTops, underView, type ThreadView } from '../store/views'
 import { choices } from '../ui/ask-choices'
 import { Clear, Examples } from '../ui/Home'
 import { accepts, meta, since, suggests, usePath } from '../ui/home-row'
@@ -222,7 +222,7 @@ function Working({ t }: { t: ThreadView }) {
 
 function LookAt({ r }: { r: derive.ToLookAtRow }) {
   const surface = useSurface()
-  const title = useS((s) => s.rows.session.get(r.topId)?.title || 'New thread')
+  const title = useS((s) => nameOf(s.rows.session.get(r.topId)))
   return (
     <Row
       text={title}

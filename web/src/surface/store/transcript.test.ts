@@ -121,7 +121,7 @@ describe('a log read from its end', () => {
   })
 })
 
-// Text beside the marker is the agent's to itself (design 028 5.4): never shown as said, never lost.
+// What it wrote on the way is the agent's to itself (design 028 5.4): never shown as said, never lost.
 describe('a turn that ended with nothing to say', () => {
   const quiet = (turnId: string) => [
     ev('message.received', turnId, { input: 'The nightly ran', messageId: `m-${turnId}` }),
@@ -129,7 +129,7 @@ describe('a turn that ended with nothing to say', () => {
     ev('message.completed', turnId, { text: 'Reading the run.', blockId: `a-${turnId}` }),
     ev('tool.started', turnId, { callId: `k-${turnId}`, title: 'Read the run' }),
     ev('tool.completed', turnId, { callId: `k-${turnId}` }),
-    ev('message.completed', turnId, { text: 'All green. <no-reply/>', blockId: `b-${turnId}` }),
+    ev('message.completed', turnId, { text: 'All green.', blockId: `b-${turnId}` }),
     ev('turn.completed', turnId, { silent: true }),
   ]
 

@@ -1,3 +1,4 @@
+import { nameOf } from '../store/views'
 import { derive } from '@opencomputer/sdk/computer'
 import { useS } from '../hooks'
 import { ago } from './day-label'
@@ -13,7 +14,7 @@ export const LIST = 'divide-border/50 divide-y'
 // Where a row came from: its thing, then the thread in it when that is another.
 export function usePath(threadId: string, topId: string): string {
   return useS((s) => {
-    const title = (id: string) => s.rows.session.get(id)?.title || 'New thread'
+    const title = (id: string) => nameOf(s.rows.session.get(id))
     return threadId === topId ? title(topId) : `${title(topId)} › ${title(threadId)}`
   })
 }
