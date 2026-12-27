@@ -113,7 +113,9 @@ task that did not name and authorize the exact production target.
 instead.
 
 **NEVER push to main.** Always create a feature branch and open a pull request.
-Direct pushes to `main` are not allowed in this repo.
+Direct pushes to `main` are not allowed in this repo. The one exception is the
+watchdog workflow (`.github/workflows/watchdog.yml`), which reverts a merge that
+takes production down.
 
 **Branch naming.** Prefix branches by intent: `feat/<kebab-name>` for new
 functionality, `fix/<kebab-name>` for bug fixes, `docs/<kebab-name>` for
