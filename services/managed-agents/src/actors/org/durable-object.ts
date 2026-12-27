@@ -515,7 +515,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   async start(p: Principal, sessionId: string): Promise<Start | null> {
     this.seen(p);
-    return work.start(this.sql, p, sessionId);
+    return work.start(this.sql, p, sessionId, Date.now());
   }
 
   async page(p: Principal, sessionId: string): Promise<Page | null> {
