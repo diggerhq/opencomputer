@@ -15,7 +15,7 @@ import path from "node:path";
 import { createGenerator } from "ts-json-schema-generator";
 
 import { MUTATION_TABLE } from "../src/actors/org/mutations/table.js";
-import { API_ROUTES, scopeOf } from "../src/http/api/route-table.js";
+import { API_ROUTES, ARGS, scopeOf } from "../src/http/api/route-table.js";
 
 type Json = Record<string, any>;
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -26,7 +26,7 @@ const PUBLISHED = path.join(ROOT, "../../opc/schema/computer-api.v1.json");
 const NAMES: Record<string, string> = { list: "sessions.list", create: "sessions.create", get: "sessions.get", patch: "sessions.update" };
 
 const routes = [
-  ...API_ROUTES.map((r) => ({ name: NAMES[r.op] ?? r.op, method: r.method, path: r.path, scope: r.scope })),
+  ...API_ROUTES.map((r) => ({ name: NAMES[r.op] ?? r.op, method: r.method, path: r.path, scope: scopeOf(r.op) })),
   ...MUTATION_TABLE.map((m) => ({ name: m.name as string, method: m.method, path: m.path, scope: scopeOf("mutate") })),
 ];
 
@@ -81,6 +81,12 @@ function publishedSchema(): Json {
     if (routed.has(name) === socketOnly.includes(name)) wrong.push(`${name} has ${routed.has(name) ? "a route, and says it is WebSocket only" : "a shape and no route"}`);
   }
   for (const name of Object.keys(work.methods)) if (name in sessions.properties.methods.properties) wrong.push(`${name} is declared twice`);
+  for (const r of API_ROUTES) {
+    // What is enforced is the op's scope (`scopeOf`), and a route hands its handler one `sub`.
+    if (r.scope !== scopeOf(r.op)) wrong.push(`${r.method} ${r.path}: ${r.op} has routes of different scopes`);
+    const subs = [...r.path.matchAll(/\{(\w+)\}/g)].filter(([, param]) => param !== "sessionId" && !ARGS.has(param!));
+    if (subs.length > 1) wrong.push(`${r.method} ${r.path} has more than one parameter that is neither sessionId nor in ARGS`);
+  }
   for (const r of routes) {
     const shape = methods[r.name];
     if (!shape) {

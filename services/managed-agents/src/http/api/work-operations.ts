@@ -5,7 +5,7 @@
 // `params` holds the path's parameters, a GET's or DELETE's query and any other method's body. The bounds of a value
 // are the handler's, which names them when it refuses one.
 
-import type { DocRev, GrantingInstallation, MutationArgs, MutationName, MutationValues, Overview, Page, Repository, RepositoryChoice, ReviewRow, Row, Start, ThreadLinks } from "../../actors/org/contract.js";
+import type { DocRev, GrantingInstallation, MutateReply, MutationArgs, MutationName, MutationValues, Overview, Page, Repository, RepositoryChoice, ReviewRow, Row, Start, ThreadLinks } from "../../actors/org/contract.js";
 import type { Reply } from "./reply.js";
 
 type Protocol = { protocol: 1 };
@@ -63,8 +63,8 @@ export interface WorkOperations {
 }
 export type WorkOp = keyof WorkOperations;
 
-/** A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply. */
-type Applied<V> = { protocol: 1; version: number; value?: V; opId?: string; replayed?: true };
+/** A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply. */
+type Applied<V> = Omit<Exclude<MutateReply, { error: unknown }>, "value"> & { value?: V };
 export type WorkMutations = { [N in MutationName]: { params: MutationArgs[N]; result: Applied<N extends keyof MutationValues ? MutationValues[N] : unknown> } };
 
 /** A `/work` operation's answer, as declared above. */

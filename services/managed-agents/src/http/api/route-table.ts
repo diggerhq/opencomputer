@@ -164,7 +164,7 @@ const MUTATION_OPS = ["mutate", "work.merge", "work.revert"] as const;
 const SPLIT = API_ROUTES.map((route) => ({ route, parts: route.path.split("/").filter(Boolean) }));
 
 /** The path's parameters a handler reads by name, from `args`. */
-const ARGS: ReadonlySet<string> = new Set(["sid", "rev", "scheduleId", "runId"]);
+export const ARGS: ReadonlySet<string> = new Set(["sid", "rev", "scheduleId", "runId"]);
 
 /** A path id's shape, by its argument's name: a malformed one is `not_found`. */
 export const PATH_ID: Record<string, (value: string) => boolean> = {

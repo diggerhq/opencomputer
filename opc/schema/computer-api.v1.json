@@ -3532,6 +3532,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -3539,7 +3540,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -3552,7 +3552,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -3590,6 +3590,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -3597,7 +3598,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -3610,7 +3610,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -3639,6 +3639,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -3646,7 +3647,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -3659,7 +3659,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -3684,6 +3684,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -3691,7 +3692,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -3704,7 +3704,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -3733,6 +3733,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -3740,7 +3741,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -3753,7 +3753,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -3783,6 +3783,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -3790,7 +3791,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -3803,7 +3803,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -3836,13 +3836,6 @@
             "result": {
               "type": "object",
               "properties": {
-                "protocol": {
-                  "type": "number",
-                  "const": 1
-                },
-                "version": {
-                  "type": "number"
-                },
                 "value": {
                   "type": "object",
                   "properties": {
@@ -3853,6 +3846,13 @@
                   "required": [
                     "noteId"
                   ]
+                },
+                "protocol": {
+                  "type": "number",
+                  "const": 1
+                },
+                "version": {
+                  "type": "number"
                 },
                 "opId": {
                   "type": "string"
@@ -3866,7 +3866,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -3911,13 +3911,6 @@
             "result": {
               "type": "object",
               "properties": {
-                "protocol": {
-                  "type": "number",
-                  "const": 1
-                },
-                "version": {
-                  "type": "number"
-                },
                 "value": {
                   "type": "object",
                   "properties": {
@@ -3928,6 +3921,13 @@
                   "required": [
                     "needId"
                   ]
+                },
+                "protocol": {
+                  "type": "number",
+                  "const": 1
+                },
+                "version": {
+                  "type": "number"
                 },
                 "opId": {
                   "type": "string"
@@ -3941,7 +3941,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -3982,6 +3982,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -3989,7 +3990,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4002,7 +4002,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4035,6 +4035,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4042,7 +4043,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4055,7 +4055,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4093,6 +4093,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4100,7 +4101,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4113,7 +4113,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4142,6 +4142,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4149,7 +4150,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4162,7 +4162,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4191,6 +4191,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4198,7 +4199,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4211,7 +4211,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4239,6 +4239,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4246,7 +4247,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4259,7 +4259,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4284,6 +4284,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4291,7 +4292,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4304,7 +4304,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4333,6 +4333,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4340,7 +4341,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4353,7 +4353,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4386,6 +4386,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4393,7 +4394,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4406,7 +4406,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4431,6 +4431,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4438,7 +4439,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4451,7 +4451,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4480,6 +4480,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4487,7 +4488,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4500,7 +4500,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4527,6 +4527,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4534,7 +4535,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4547,7 +4547,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4605,6 +4605,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4612,7 +4613,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4625,7 +4625,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4678,6 +4678,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4685,7 +4686,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4698,7 +4698,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4733,6 +4733,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4740,7 +4741,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4753,7 +4753,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4785,6 +4785,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4792,7 +4793,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4805,7 +4805,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4831,6 +4831,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4838,7 +4839,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4851,7 +4851,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4898,6 +4898,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4905,7 +4906,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4918,7 +4918,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4943,6 +4943,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4950,7 +4951,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -4963,7 +4963,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -4988,6 +4988,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -4995,7 +4996,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -5008,7 +5008,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -5040,6 +5040,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -5047,7 +5048,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -5060,7 +5060,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -5092,6 +5092,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -5099,7 +5100,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -5112,7 +5112,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -5154,6 +5154,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -5161,7 +5162,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -5174,7 +5174,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -5215,6 +5215,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -5222,7 +5223,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -5235,7 +5235,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -5267,6 +5267,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -5274,7 +5275,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -5287,7 +5287,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -5316,6 +5316,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -5323,7 +5324,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -5336,7 +5336,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -5376,13 +5376,6 @@
             "result": {
               "type": "object",
               "properties": {
-                "protocol": {
-                  "type": "number",
-                  "const": 1
-                },
-                "version": {
-                  "type": "number"
-                },
                 "value": {
                   "type": "object",
                   "properties": {
@@ -5394,6 +5387,13 @@
                     "opId"
                   ],
                   "description": "The `route` op, whose `args` say where it went and why, once that is known."
+                },
+                "protocol": {
+                  "type": "number",
+                  "const": 1
+                },
+                "version": {
+                  "type": "number"
                 },
                 "opId": {
                   "type": "string"
@@ -5407,7 +5407,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -5442,6 +5442,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -5449,7 +5450,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -5462,7 +5462,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -5488,6 +5488,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -5495,7 +5496,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -5508,7 +5508,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -5540,6 +5540,7 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {},
                 "protocol": {
                   "type": "number",
                   "const": 1
@@ -5547,7 +5548,6 @@
                 "version": {
                   "type": "number"
                 },
-                "value": {},
                 "opId": {
                   "type": "string"
                 },
@@ -5560,7 +5560,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -5596,13 +5596,6 @@
             "result": {
               "type": "object",
               "properties": {
-                "protocol": {
-                  "type": "number",
-                  "const": 1
-                },
-                "version": {
-                  "type": "number"
-                },
                 "value": {
                   "type": "object",
                   "properties": {
@@ -5628,6 +5621,13 @@
                     "items"
                   ]
                 },
+                "protocol": {
+                  "type": "number",
+                  "const": 1
+                },
+                "version": {
+                  "type": "number"
+                },
                 "opId": {
                   "type": "string"
                 },
@@ -5640,7 +5640,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -5691,16 +5691,16 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {
+                  "$ref": "#/$defs/Work.ScheduleValue",
+                  "description": "The schedule (the feed's `schedule` row says the rest)."
+                },
                 "protocol": {
                   "type": "number",
                   "const": 1
                 },
                 "version": {
                   "type": "number"
-                },
-                "value": {
-                  "$ref": "#/$defs/Work.ScheduleValue",
-                  "description": "The schedule (the feed's `schedule` row says the rest)."
                 },
                 "opId": {
                   "type": "string"
@@ -5714,7 +5714,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -5773,15 +5773,15 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {
+                  "$ref": "#/$defs/Work.ScheduleValue"
+                },
                 "protocol": {
                   "type": "number",
                   "const": 1
                 },
                 "version": {
                   "type": "number"
-                },
-                "value": {
-                  "$ref": "#/$defs/Work.ScheduleValue"
                 },
                 "opId": {
                   "type": "string"
@@ -5795,7 +5795,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -5824,15 +5824,15 @@
             "result": {
               "type": "object",
               "properties": {
+                "value": {
+                  "$ref": "#/$defs/Work.ScheduleValue"
+                },
                 "protocol": {
                   "type": "number",
                   "const": 1
                 },
                 "version": {
                   "type": "number"
-                },
-                "value": {
-                  "$ref": "#/$defs/Work.ScheduleValue"
                 },
                 "opId": {
                   "type": "string"
@@ -5846,7 +5846,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
@@ -5876,13 +5876,6 @@
             "result": {
               "type": "object",
               "properties": {
-                "protocol": {
-                  "type": "number",
-                  "const": 1
-                },
-                "version": {
-                  "type": "number"
-                },
                 "value": {
                   "type": "object",
                   "properties": {
@@ -5952,6 +5945,13 @@
                   ],
                   "description": "The run it started; `failed` when it could not."
                 },
+                "protocol": {
+                  "type": "number",
+                  "const": 1
+                },
+                "version": {
+                  "type": "number"
+                },
                 "opId": {
                   "type": "string"
                 },
@@ -5964,7 +5964,7 @@
                 "protocol",
                 "version"
               ],
-              "description": "A mutation applied. `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
             }
           },
           "required": [
