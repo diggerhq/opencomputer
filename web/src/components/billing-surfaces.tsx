@@ -21,7 +21,6 @@ import {
   PLAN_NAMES,
   billingActionHref,
   billingOnrampV2Enabled,
-  billingPillText,
   formatMinutes,
   haltNotice,
   maxPriceText,
@@ -30,42 +29,6 @@ import {
   warningNotice,
 } from '@/lib/billing-onramp'
 import { cn } from '@/lib/utils'
-
-// The app-shell billing surfaces of serverless-agents-ws 086 ("Surfaces"):
-// the header pill, the warning banner and the halt modal. All read the shared
-// 'autumn-billing' poll; legacy orgs 404 there and see none of them.
-
-export const BillingPill = SELFHOST ? () => null : BillingPillImpl
-
-function BillingPillImpl({ className }: { className?: string }) {
-  const { billing } = useCreditState()
-  const { firstMonth } = useBillingPromo()
-  const text = billing ? billingPillText(billing) : null
-  if (!billingOnrampV2Enabled || !text) return null
-  // The trial pill is filled and asks to upgrade, so a trial org can't miss it;
-  // a paid org's stays quiet.
-  const trial = billing?.usagePlan === 'trial' && !billing.isHalted
-  return (
-    <Link
-      to="/billing"
-      className={cn(
-        'rounded-full border font-sans whitespace-nowrap tabular-nums transition-colors',
-        trial
-          ? 'bg-primary text-primary-foreground border-primary inline-flex items-center gap-2 py-1 pr-1 pl-3 text-xs font-medium hover:opacity-90'
-          : 'text-muted-foreground hover:text-foreground hover:border-foreground/30 text-2xs px-3 py-1',
-        billing?.isHalted && 'border-destructive/40 text-destructive',
-        className,
-      )}
-    >
-      {text}
-      {trial && (
-        <span className="bg-primary-foreground text-primary rounded-full px-2 py-0.5 font-sans font-semibold">
-          {firstMonth ? 'Upgrade · $20 first month' : 'Upgrade'}
-        </span>
-      )}
-    </Link>
-  )
-}
 
 export const BillingWarningBanner = SELFHOST
   ? () => null

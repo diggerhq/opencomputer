@@ -7,7 +7,9 @@
   read its feed from a cursor, answer what it asks and read or write its Doc.
   An ended bot can still be read (`Bot.endedAt`; `list({ archived })`).
   A session that is a conversation says its key (`Session.conversation`).
-
+- Breaking: removed the `@opencomputer/sdk/agents` entry point (the
+  Serverless Agents management client). `@opencomputer/sdk/computer` is
+  unchanged. Code that needs `/agents` pins 3.9.0 or earlier.
 - `@opencomputer/sdk/computer`: schedules (design 027), an instruction a
   session runs at set times. `client.schedules` sets, lists, changes, ends and
   runs them (`Schedule`, `ScheduleRun`); the feed has a new kind, `schedule`
