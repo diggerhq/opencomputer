@@ -16,6 +16,7 @@ import { linksOwed } from "./links.js";
 import { closeNeeds, dismissedNotice, replyNotice, takeDismissed } from "./needs.js";
 import { forClient, rowOf } from "./feed-rows.js";
 import { LEGACY_KINDS, LEGACY_SESSION_WHERE, legacyCounts, legacyTables, project, projectGone } from "./legacy-projection.js";
+import { checkedIn } from "./check-in.js";
 import { iso } from "./iso.js";
 import { DAY_MS, FEED_ROWS_MAX, IDEM_TTL_MS, PUSH_BYTES_MAX } from "./limits.js";
 import { chainOf, readSession } from "./records.js";
@@ -294,7 +295,7 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     for (const o of pub.occurrences) {
       const written = tx.occur({ key: `${s.id}:${o.epoch}:${o.seq}`, kind: o.kind, sessionId: s.id, by: o.by, audience: s.audience, at: o.at, cause: o.cause ?? null });
       any ||= written;
-      if (written && o.turnId && TURN_ENDS.has(o.kind)) ended.push({ kind: o.kind, turnId: o.turnId, said: o.said !== 0 });
+      if (written && o.turnId && TURN_ENDS.has(o.kind)) ended.push({ kind: o.kind, turnId: o.turnId, said: o.said !== 0, cause: o.cause });
       const said = written && o.kind === "message.received" && isPerson(o.by);
       reply ||= said;
       if (said && first && o.by === `user:${s.owner}`) began(tx, s, o);
@@ -345,6 +346,7 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
         tx.stamp("session", t.id);
       }
     }
+    if (s.bot === 1) checkedIn(tx, s, ended);
     // A run's turn may be among them (design 027 5.3). After the above, so what this message said and brought back is in the rows.
     if (ended.length > 0 || s.run_of !== null) turnsOver(tx, readSession(sql, s.id)!, ended, next);
     tx.reblock(s.id);

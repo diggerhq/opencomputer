@@ -40,6 +40,8 @@ export interface SessionRow extends Session {
   keep: boolean;
   /** A bot (design 028): a top-level thread that does not end. */
   bot: boolean;
+  /** When a bot is next checked in on, if nothing else wakes it (check-in.ts); null for any other thread, and one that is Done. */
+  checkAt: string | null;
   broughtBackAt: string | null;
   earlierAt: string | null;
   /** Since when this top-level thread has had a thread or a result under it. */

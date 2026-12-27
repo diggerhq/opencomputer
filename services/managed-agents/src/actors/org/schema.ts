@@ -142,6 +142,8 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addBot,
   // The limit is gone: what it held goes on.
   letHeldGo,
+  // Design 028 5.10: when a bot was last checked in on (check-in.ts).
+  addCheckIn,
 ];
 
 /**
@@ -207,6 +209,13 @@ function addBot(sql: Sql): void {
   const have = columnsOf(sql, "session");
   if (!have.has("bot")) sql.exec("ALTER TABLE session ADD COLUMN bot INTEGER NOT NULL DEFAULT 0");
   if (!have.has("bot_by")) sql.exec("ALTER TABLE session ADD COLUMN bot_by TEXT");
+}
+
+/** `session.checked_at` and `checks`; each only when missing, so `completeFolded` may run it too. */
+function addCheckIn(sql: Sql): void {
+  const have = columnsOf(sql, "session");
+  if (!have.has("checked_at")) sql.exec("ALTER TABLE session ADD COLUMN checked_at INTEGER");
+  if (!have.has("checks")) sql.exec("ALTER TABLE session ADD COLUMN checks INTEGER NOT NULL DEFAULT 0");
 }
 
 /** `session.held` and `lifts`; only when missing, so `completeFolded` may run it too. */
@@ -362,6 +371,7 @@ export function completeFolded(sql: Sql): void {
   scheduleTables(sql);
   held(sql);
   addBot(sql);
+  addCheckIn(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */

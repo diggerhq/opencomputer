@@ -1,8 +1,10 @@
 // The thread mutations of spec 39, design 026 5.4 and design 028 7: rename, place, done, reopen, keep, bot, ready,
 // attention, writers, delete. A row the caller may not see or change is `not_found`.
 
+import { crockfordId } from "../../../ids/crockford.js";
 import { byOf, type Principal } from "../../../auth/principal.js";
 import { isPerson } from "../audience.js";
+import { thought } from "../check-in.js";
 import { parse } from "../parse-json.js";
 import { hasLink } from "../links.js";
 import { placeRefusal } from "../placement.js";
@@ -178,6 +180,10 @@ const threadBot: MutationFn = (tx, p, args) => {
     for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ? AND kind = 'done' AND state = 'open' AND by = ?", s.id, `agent:${s.id}`)) ch.set("proposal", r.id, { state: "void" });
   }
   const op = ch.op({ name: "thread.bot", args: { sid: s.id, bot: args.bot }, sessionId: s.id, audience: s.audience });
+  // Its person pressed a button in a conversation it already had: nothing else would start a turn in it as the bot it now is.
+  if (args.bot && isPerson(by) && s.done_at === null && summaryOf(s).lastTurn !== null) {
+    tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: thought("The person just made this thread a bot."), ifBusy: "queue" }, cause: "platform:made-bot" });
+  }
   return applied({ op });
 };
 

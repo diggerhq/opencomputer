@@ -39,6 +39,9 @@ export interface SessionRec {
   bot: number;
   /** Who last set `bot`, either way; null while nobody did. */
   bot_by: string | null;
+  /** When it was last checked in on, and how many times since anything else ran in it (check-in.ts). */
+  checked_at: number | null;
+  checks: number;
   brought_back_at: number | null;
   earlier_at: number | null;
   /** Since when this top-level thread has had a thread or a result under it; set once. */

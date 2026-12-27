@@ -14,7 +14,7 @@ import { RUN_MAX_MS, RUN_PENDING_MAX_MS, SCHEDULE_BATCH, SCHEDULE_RUNNING_MAX } 
 import { Changes } from "./mutations/changes.js";
 import { parse } from "./parse-json.js";
 import { placeRefusal } from "./placement.js";
-import { readSession, type SessionRec } from "./records.js";
+import { readSession, topOf, type SessionRec } from "./records.js";
 import { armSchedules } from "./schedule-active.js";
 import { endRun, pauseByPlatform, runNotTaken } from "./schedule-result.js";
 import { ownerLeft, readRun, readSchedule, whenOf, type RunRec, type ScheduleRec } from "./schedule-rows.js";
@@ -201,24 +201,36 @@ function whyNow(s: ScheduleRec, run: RunRec, now: number): string {
   return `This run is for ${instant(s, run.slot_at)}${late >= 5 ? `, and is ${late} minutes late` : ""}.`;
 }
 
-const SAID: Partial<Record<RunStatus, string>> = { quiet: "had nothing to report", reported: "reported something", failed: "failed", pending: "has not started yet", running: "is still under way" };
+const SAID: Partial<Record<RunStatus, string>> = { quiet: "raised nothing for the person", reported: "reported something", failed: "failed", pending: "has not started yet", running: "is still under way" };
 
 /** What the schedule's thread is about: the summary above its text box, which holds no HTML (mutations/summary-text.ts), so no tag that ends the block. */
 const threadNow = (at: SessionRec): string[] =>
   at.page_summary === null ? [] : [quoted(`That thread's summary, as its agent left it at ${iso(at.page_summary_at ?? at.created_at)}`, at.page_summary)];
 
+const TO_THE_PERSON = [
+  "What earlier runs saw is in the Doc; write there what the next run needs to know, such as what you saw this time.",
+  "If there is nothing the person asked to hear, end your turn without raising anything: this thread then closes itself.",
+  "To tell them something, call mark_ready; to ask them something, need_you. Words in your reply alone reach nobody.",
+];
+/** Beneath a bot, whose Doc no run writes: the bot is told, keeps it, and decides whether the person hears (design 028 5.9). */
+const TO_THE_BOT = [
+  "What the bot looks after, what is worth telling and what was seen before are in the Doc (doc_read). Read it first and compare with it. Only the bot writes it.",
+  "If something changed that it says is worth knowing, or the words above ask for a report each time, tell the bot in one tell_thread to the thread above: what changed or the report, with links, and what you see now, so that it can write it down for the next run. It decides whether the person hears of it, so call mark_ready only if tell_thread is refused.",
+  "Only if neither is so, end your turn without telling anyone. This thread then closes itself.",
+  "Call need_you only for what you cannot go on without. Words in your reply alone reach nobody.",
+];
+
 /** A run thread's first input (5.5): the instruction, word for word, then what the platform has to say of the run. */
 function threadInput(tx: Tx, s: ScheduleRec, run: RunRec, at: SessionRec): string {
+  const bot = topOf(tx.sql, at).bot === 1;
   const before = tx.sql.exec<RunRec>("SELECT * FROM schedule_run WHERE schedule_id = ? AND id != ? AND status NOT IN ('skipped', 'missed') ORDER BY created_at DESC, id DESC LIMIT 1", s.id, run.id)[0];
   return `${s.input}\n\n${block([
-    `This thread is a run of schedule ${s.id}, set in thread ${at.id}. The words above are its instruction.`,
+    `This thread is a run of schedule ${s.id}, set in thread ${at.id}${bot ? ", which is a bot's" : ""}. The words above are its instruction.`,
     ...threadNow(at),
     `You do not have that thread's conversation. If the instruction leans on something you do not know, read it with read_thread ${at.id} before you start.`,
     whyNow(s, run, tx.now),
     before ? `The run before it, at ${instant(s, before.slot_at ?? before.created_at)}, ${SAID[before.status]}${before.run_session !== null ? ` (thread ${before.run_session})` : ""}.` : "It is the first run.",
-    "What earlier runs saw is in the Doc; write there what the next run needs to know, such as what you saw this time.",
-    "If there is nothing the person asked to hear, end your turn without raising anything: this thread then closes itself.",
-    "To tell them something, call mark_ready; to ask them something, need_you. Words in your reply alone reach nobody.",
+    ...(bot ? TO_THE_BOT : TO_THE_PERSON),
     "If the schedule has done its job, end it with schedule_edit.",
   ])}`;
 }

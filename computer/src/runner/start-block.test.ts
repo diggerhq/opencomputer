@@ -132,6 +132,15 @@ describe('the start block', () => {
     expect((await timed()).block).toContain('Ship on Fridays.');
   });
 
+  it('says what wakes it, and what does when it has set nothing', async () => {
+    const bare = await rig(bot()).say();
+    expect(bare).toContain('You have no schedule that will run');
+    expect(bare).toContain('If nothing does for a day, OpenComputer does');
+    const set = { id: 'sch_1', status: 'active', when: { type: 'cron', cron: '0 9 * * *', timezone: 'UTC' }, nextAt: '2027-01-05T09:00:00.000Z', input: 'Look' };
+    const own = await rig({ ...bot(), threads: [{ id: ME, title: 'Ops', state: 'idle', results: 0, schedules: [set] }] }).say();
+    expect(own).toContain('and your schedules, listed with you below');
+  });
+
   it('takes an answer of another shape for none, and does not ask again for it', async () => {
     for (const odd of [{ bot: true }, { ...bot(), threads: undefined }, { ...bot(), threads: [null] }, { ...bot(), doc: { rev: 1 } }, { bot: 'yes' }]) {
       const { org, say } = rig(odd);

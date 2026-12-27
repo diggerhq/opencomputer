@@ -57,6 +57,12 @@ export function NoSchedule({ sid, className }: { sid: string; className: string 
   )
 }
 
+// What wakes a bot when none of its schedules do (design 028 5.10). Nothing to press: it is a rule, not one of them.
+export function CheckIn({ at }: { at?: string | null }) {
+  if (!at) return null
+  return <p className="text-muted-foreground px-2 py-1 text-xs text-pretty">OpenComputer wakes it if nothing else does · {moment(at)}</p>
+}
+
 // Label and value on one line, the value's text on one edge down the panel, edited or not.
 const FIELD = 'flex w-full items-baseline gap-3 rounded-md px-2 py-2 text-left text-sm phone:min-h-11 phone:py-2.5'
 const PRESSED = 'hover:bg-row-hover'
