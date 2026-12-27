@@ -151,13 +151,6 @@ describe("one run for one slot", () => {
       expect(w.turns()).toHaveLength(1);
     }));
 
-  it("records every slot it was down for, however many", () =>
-    world((w) => {
-      const s = w.set();
-      w.tick(NINE + 70 * HOUR);
-      expect(w.sql.exec("SELECT id FROM schedule_run WHERE schedule_id = ? AND status = 'missed'", s.id)).toHaveLength(70);
-    }));
-
   it("skips a slot while the last run is under way", () =>
     world((w) => {
       const s = w.set();

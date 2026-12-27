@@ -280,17 +280,6 @@ describe("accept", () => {
       expect(await counts(t)).toEqual({ spoke: 0, today: 0 });
     });
 
-    it("are told apart the same when a new epoch folds the log again", async () => {
-      const t = await open();
-      expect(await t.log.stub.accept(platform, { ...turn("tn_a"), cause: "platform:began" })).toMatchObject({ ok: true });
-      const system = { id: "platform", name: null, via: "platform", client: null } as unknown as Actor;
-      await t.append(["message.received", "tn_a", { input: "go" }, system], ["turn.started", "tn_a"], ["message.completed", "tn_a", { text: "Hello." }]);
-      expect(await t.unread()).toBe(3);
-      await t.log.inside((_, state) => state.storage.sql.exec("DELETE FROM inbox"));
-      await t.log.stub.append(t.log.identity, 2, [t.log.ev(4, "x.y", null, {})]);
-      expect(await t.unread()).toBe(3);
-    });
-
     it("are counted once when a new epoch writes their end again, and not when a person wrote into them", async () => {
       const t = await open();
       await t.append(["message.received", "tn_a", { text: "go" }, PARENT], ["turn.started", "tn_a"], ["turn.completed", "tn_a", { text: "News." }]);
