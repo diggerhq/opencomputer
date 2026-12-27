@@ -99,6 +99,7 @@ const ONLY_MEMBERS_TEXT = "Only full members of this workspace can drive session
 const INBOX_FULL_TEXT = "This session has too many messages waiting; try again once it has caught up.";
 const UNREACHABLE_TEXT = "The computer could not be reached, so this message did not run. Try again in a minute.";
 const REFUSED_TEXT = "This message did not run.";
+const HELD_TEXT = "This message has not run, and nothing in this thread will until we repair it on our side. What you write here is kept. To carry on now, start a new thread with me.";
 const FAILED_NOTICE = "Your computer could not start; messages wait until it does.";
 
 /**
@@ -941,7 +942,11 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     await this.ready();
     this.org();
     this.sql.transaction(() => this.noticesOf(e));
-    const keys = e.kind === "machine" ? e.threadKeys : [e.threadKey];
+    await this.sendPosts(e.kind === "machine" ? e.threadKeys : [e.threadKey]);
+  }
+
+  /** What these threads' posts owe, sent now; a failure is left to the alarm. */
+  private async sendPosts(keys: string[]): Promise<void> {
     await Promise.all(
       keys.map((key) =>
         owed
@@ -976,7 +981,27 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     } else if (e.code !== "insufficient_credits" && /^[UW][A-Z0-9]+$/.test(person)) {
       owePost(this.sql, e.threadKey, "chat.postEphemeral", { channel: where.channelId, user: person, thread_ts: where.threadTs, text: e.code === "model_refused" ? REFUSED_TEXT : `${REFUSED_TEXT} (${e.code})` });
     }
-    this.oweAckOff(e.threadKey, this.sql.exec<{ ts: string }>("SELECT ts FROM acks WHERE thread_key = ?", e.threadKey)[0]?.ts);
+    this.oweAckOff(e.threadKey, this.ackedIn(e.threadKey));
+  }
+
+  /** The message of a thread that has 👀 on it. */
+  private ackedIn(key: string): string | undefined {
+    return this.sql.exec<{ ts: string }>("SELECT ts FROM acks WHERE thread_key = ?", key)[0]?.ts;
+  }
+
+  async held(sessionId: string): Promise<void> {
+    await this.ready();
+    this.org();
+    const key = threads.keyOf(this.sql, sessionId);
+    const where = key ? parseSessionKey(key) : null;
+    if (!key || !where || !(await this.botToken())) return;
+    this.sql.transaction(() => {
+      // Computer owes this again when our answer is lost.
+      if (this.sql.exec("INSERT OR IGNORE INTO notices (thread_key, kind) VALUES (?, 'held') RETURNING 1", key).length === 0) return;
+      owePost(this.sql, key, "chat.postMessage", { channel: where.channelId, thread_ts: where.threadTs, text: HELD_TEXT });
+      this.oweAckOff(key, this.ackedIn(key));
+    });
+    await this.sendPosts([key]);
   }
 
   async billing(n: BillingNotice): Promise<BillingNoticeResult> {

@@ -697,6 +697,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         const socket = this.socket();
         return socket && socketProtocol(socket) >= SESSION_PROTOCOL ? deliveryRefusal(spec, this.api.rowByKey(spec.key)) : undefined;
       },
+      tellHeld: (sessionId) => this.oweHeld(sessionId),
       routeSession: async (session, member, slackUser) => {
         const socket = this.socket();
         const stale = socket !== undefined && staleProtocol(socket);
@@ -2262,11 +2263,25 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** A billing notice owed to Slack, in order with the others (one group), and sent now. */
   private oweSlack(key: string, n: BillingNotice): void {
     owed.add(this.store, { group: BILLING_NOTICES, key, call: "billing", body: n });
-    this.ctx.waitUntil(this.api.runOwed(BILLING_NOTICES).catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", event: "computer.billing_notice_failed", message: errorText(error) }))));
+    this.sendNotices(BILLING_NOTICES, "computer.billing_notice_failed");
   }
 
-  /** The calls owed here that are not drains: billing notices to Slack, measured when shown (086 funnel). */
+  /** That a session's messages are held, owed once to its Slack thread (`held:<id>`): its drain is tried again for a day. */
+  private oweHeld(sessionId: string): void {
+    const held = `held:${sessionId}`;
+    if (this.setting(held)) return;
+    this.put(held, "1");
+    owed.add(this.store, { group: held, call: "held", body: sessionId });
+    this.sendNotices(held, "computer.held_notice_failed");
+  }
+
+  private sendNotices(group: string, failed: string): void {
+    this.ctx.waitUntil(this.api.runOwed(group).catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", event: failed, message: errorText(error) }))));
+  }
+
+  /** The calls owed here that are not drains: notices to Slack, a billing one measured when shown (086 funnel). */
   private async sendOwed(call: string, body: unknown): Promise<void> {
+    if (call === "held") return this.actors.slack().held(body as string);
     if (call !== "billing") {
       console.warn(JSON.stringify({ level: "warn", event: "computer.owed_unknown", call }));
       return;
