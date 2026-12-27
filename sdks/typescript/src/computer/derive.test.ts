@@ -41,6 +41,21 @@ describe("bots (design 028)", () => {
   });
 });
 
+describe("a bot's conversations (design 028 3.3)", () => {
+  it("a conversation has a key and a bot for a parent; everything beneath a bot finds it", () => {
+    const ix = d.index({
+      threads: [thread("bot", { bot: true }), thread("talk", { parentSession: "bot", conversation: "user:usr_me" }), thread("work", { parentSession: "bot" }), thread("deep", { parentSession: "work" }), thread("loose")],
+    });
+    expect(["bot", "talk", "work", "deep", "loose"].map((id) => d.isConversation(ix, id))).toEqual([false, true, false, false, false]);
+    expect(["bot", "talk", "work", "deep", "loose", "none"].map((id) => d.botOf(ix, id))).toEqual(["bot", "bot", "bot", "bot", null, null]);
+  });
+
+  it("beneath a thread that is no longer a bot, it is an ordinary thread that keeps its key", () => {
+    const ix = d.index({ threads: [thread("was", { bot: false }), thread("talk", { parentSession: "was", conversation: "user:usr_me" })] });
+    expect([d.isConversation(ix, "talk"), d.botOf(ix, "talk")]).toEqual([false, null]);
+  });
+});
+
 describe("things and threads (3.2)", () => {
   it("a thing is a top-level thread with thingSince set; otherwise it is loose; a child is neither", () => {
     const ix = d.index({ threads: [thread("a", { thingSince: "t" }), thread("b"), thread("c", { parentSession: "a", thingSince: "t" })] });
