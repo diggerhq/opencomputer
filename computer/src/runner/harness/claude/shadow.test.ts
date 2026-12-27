@@ -74,6 +74,7 @@ function setup() {
     info: { cwd: '/w', sdkSessionId: 'live-1' },
     isBusy: false,
     openPrompt: undefined as string | undefined,
+    background: false,
     hooks: { turns: { compacted: (f: CompactionFact) => void facts.push(f) } },
     harness(inbox: Inbox, extra: Partial<HarnessSpec>) {
       const q = fakeQuery();
@@ -138,6 +139,43 @@ describe('ShadowCompaction', () => {
       }),
     ]);
     expect(deleted).toEqual([]);
+  });
+
+  it('reads past the empty result of a command left unfinished to its own', async () => {
+    const t = setup();
+    const f = await t.started();
+    f.q.feed({ type: 'result', subtype: 'success', result: '', num_turns: 0, origin: { kind: 'task-notification' } });
+    f.q.feed(boundary);
+    f.q.feed(done);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.adopted).toEqual([f.extra.forkTo]);
+  });
+
+  it('a failure says why', async () => {
+    const t = setup();
+    const f = await t.started();
+    f.q.feed({ type: 'result', subtype: 'success', result: 'Not enough messages to compact.' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.adopted).toEqual([]);
+    expect(warned).toEqual([expect.stringContaining('failed: Not enough messages to compact.')]);
+    expect(t.facts).toEqual([expect.objectContaining({ outcome: 'failed', error_type: 'harness_error', error_code: 'too_short' })]);
+  });
+
+  it('background work holds the fork, said once, and it starts when the work ended without a turn', async () => {
+    const t = setup();
+    t.host.background = true;
+    t.shadow.turnEnded(130_000);
+    await vi.advanceTimersByTimeAsync(3 * DEFAULT_SHADOW.recheckMs + 10);
+    expect(t.forks).toHaveLength(0);
+    expect(t.facts).toEqual([expect.objectContaining({ outcome: 'skipped', reason: 'background', before_tokens: 130_000 })]);
+    t.host.background = false;
+    await vi.advanceTimersByTimeAsync(DEFAULT_SHADOW.recheckMs);
+    expect(t.forks).toHaveLength(1);
+    t.host.background = true; // begun while the fork ran: a swap would end it
+    t.forks[0].q.feed(boundary);
+    t.forks[0].q.feed(done);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.adopted).toEqual([]);
   });
 
   it('a turn that took a message mid-way arms no settle trigger (the harness may hold it over); idle still runs', async () => {

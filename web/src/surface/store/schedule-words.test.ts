@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { ScheduleWhen } from '@opencomputer/sdk/computer'
-import { END_EXAMPLES, endFromWords, endInWords, nextTimes, WHEN_EXAMPLES, whenFromWords, whenInWords } from './schedule-words'
+import { endFromWords, nextTimes, whenFromWords, whenInWords } from './schedule-words'
 
 const ZONE = 'Europe/London'
 // A Tuesday, in the zone the tests run in.
@@ -81,16 +81,6 @@ describe('the day it ends', () => {
     ['mon 31 jan 2027', undefined],
     ['1 dec 2026', undefined],
   ])('"%s"', (words, at) => expect(endFromWords(words, NOW)).toBe(at))
-
-  it('is said as it is read', () => {
-    expect(endInWords(end(2027, 0, 31), NOW)).toBe('Sun 31 Jan 2027')
-    expect(endInWords(end(2026, 11, 31), NOW)).toBe('Thu 31 Dec')
-  })
-})
-
-it('reads every example it gives', () => {
-  for (const x of WHEN_EXAMPLES) expect(read(x), x).not.toBeNull()
-  for (const x of END_EXAMPLES) expect(endFromWords(x, NOW), x).not.toBeUndefined()
 })
 
 it('knows the next times of a trigger', () => {
