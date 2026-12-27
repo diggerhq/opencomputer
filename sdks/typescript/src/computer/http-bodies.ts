@@ -133,8 +133,6 @@ export interface CreateSessionBody {
   turnId?: string;
   /** The thread it starts under (design 026 5.5); null or absent, at the top level. */
   parent?: string | null;
-  /** Start it as a bot, which is at the top level. */
-  bot?: boolean;
   trackId?: string | null;
   role?: "start";
   model?: string;

@@ -104,8 +104,6 @@ export interface CreateSessionBody {
   mode?: string;
   speed?: "fast" | "standard";
   metadata?: Record<string, string>;
-  /** Start it as a bot (design 028): at the top level, also when an agent starts it. Made one once it is there, as `thread.bot` makes one. */
-  bot?: boolean;
   /** `claude` | `codex`: the Slack actor's `!claude` or `!codex` prefix. Absent: the owner's. */
   harness?: string;
   /** The Slack actor only: the thread's origin, as the API shows it. */
@@ -129,8 +127,6 @@ export type CreateSession = CreateSessionBody & {
   parent?: string | null;
   /** Ignored: there is no start session any more. */
   role?: "start";
-  /** Start it as a bot (design 028): at the top level, also when an agent starts it. Goes when the app makes its bots by `POST /bots`. */
-  bot?: boolean;
   writers?: "members" | string[];
   slackThread?: string;
   /** The creating member's name and email, for `Session.owner`: the edge's, from its credential. An agent's child takes its parent's. */

@@ -85,14 +85,13 @@ describe("a bot", () => {
   it("is made whole whichever way it is made: who made it one, its check-ins and its owner's conversation", async () => {
     const w = world();
     const plain = (await w.call("POST", "/sessions", {})).body.session.id;
-    // `bot` on a session goes when the app makes its bots by `POST /bots`.
-    const ids = [(await w.made()).id, (await w.call("POST", "/bots", { from: plain })).body.id, (await w.call("POST", "/sessions", { bot: true })).body.session.id];
+    const ids = [(await w.made()).id, (await w.call("POST", "/bots", { from: plain })).body.id];
     for (const id of ids) {
       const row = await w.store((sql) => sql.exec("SELECT bot, bot_by, checked_at, parent_session FROM session WHERE id = ?", id)[0]);
       expect(row).toEqual({ bot: 1, bot_by: `user:${ME}`, checked_at: expect.any(Number), parent_session: null });
       expect((await w.call("GET", `/bots/${id}/conversations/me`)).status).toBe(200);
     }
-    expect(error(await w.call("POST", "/sessions", { bot: true, parent: plain }))).toEqual([409, "refused", "not_top"]);
+    expect(error(await w.call("POST", "/sessions", { bot: true }))).toEqual([400, "invalid_request", "bot"]);
   });
 
   it("is read by an agent that sees it, and written to by people only", async () => {

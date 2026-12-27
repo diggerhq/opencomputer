@@ -153,7 +153,6 @@ describe("a bot's conversations", () => {
       const taken = { error: { code: "refused", reason: "conversation_taken" } };
       expect(await org.mutate(a, { name: "thread.bot", args: { sid: PLAIN, bot: true }, idem: "t1" })).toMatchObject(taken);
       expect(await org.writeBot(a, { op: "from", from: PLAIN }, { idem: "t2" })).toMatchObject({ ok: false, code: "refused", reason: "conversation_taken" });
-      expect(await org.createSession(a, { id: DEEP, bot: true })).toMatchObject({ ok: true });
       expect([row(sql, PLAIN).bot, row(sql, squatted)]).toEqual([0, before]);
       // The same for another key: refused where it is asked, and the hourly pass leaves it.
       await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b1" });
@@ -247,15 +246,14 @@ describe("a bot's conversations", () => {
     });
   });
 
-  it("starts a bot from sessions.create by the same way, and sends who may write to every thread beneath a bot when it becomes or stops being one", async () => {
+  it("makes the owner's conversation with a new bot, and sends who may write to every thread beneath a bot when it becomes or stops being one", async () => {
     await withActor("conv-create", async (org, fakes, sql) => {
       const a = member("usr_a", "conv-create");
-      expect(await org.createSession(a, { id: BOT, input: "Look after releases", bot: true })).toMatchObject({ ok: true, session: { id: BOT, bot: true } });
+      expect(await org.createSession(a, { id: BOT, input: "Look after releases" })).toMatchObject({ ok: true });
+      expect(await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b0" })).not.toHaveProperty("error");
       const mine = conversationId(BOT, personKey("usr_a"));
       expect(row(sql, mine)).toMatchObject({ parent_session: BOT, conversation_key: "user:usr_a" });
       expect(await org.createSession(a, { id: PLAIN })).toMatchObject({ ok: true });
-      expect(await org.createSession(a, { id: UNDER, parent: PLAIN, bot: true })).toMatchObject({ ok: false, code: "refused", reason: "not_top" });
-      expect(readSession(sql, UNDER)).toBeNull();
 
       await org.createSession(agentOf(a, BOT), { id: UNDER, input: "Look" });
       await org.createSession(agentOf(a, UNDER), { id: DEEP, input: "Deeper" });
