@@ -117,7 +117,8 @@ async function routeApi(
   }
   if (route.op.startsWith("service-connections.")) {
     // What the computer may use (work 080): the dashboard's route, which judges who may change it, answers as it does there.
-    const response = (await routeComputerServiceConnections(request, bindings as unknown as Parameters<typeof routeComputerServiceConnections>[1], identity))!;
+    const response = await routeComputerServiceConnections(request, bindings as unknown as Parameters<typeof routeComputerServiceConnections>[1], identity);
+    if (!response) return out.error(404, "not_found", "No such route.");
     response.headers.set("x-request-id", out.requestId);
     return response;
   }

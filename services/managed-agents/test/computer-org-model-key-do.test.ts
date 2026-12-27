@@ -11,6 +11,7 @@ import {
 } from "../src/actors/computer/held-for-org/model-access/model-key.js";
 import { CALVIN_PROTOCOL_VERSION } from "../src/host-protocol/frames.js";
 import { linkSlack } from "./fixtures/computer-link.js";
+import { memberId } from "../src/ids/session-ids.js";
 
 /**
  * The organization's Anthropic API key in the real ComputerDurableObject: an admin sets it, every member
@@ -541,4 +542,56 @@ describe("the organization's Anthropic API key", () => {
     expect(JSON.stringify(await events())).not.toContain(OPENAI.slice(0, -4));
     socket.close();
   }, 30_000);
+});
+
+describe("an API key on the org's model keys and fallbacks", () => {
+  /** An admin's API key naming `scopes`, as the edge asserts it (principal.ts). */
+  const keyCall = async (scopes: string[], method: string, path: string, body?: unknown) =>
+    SELF.fetch(`${ORIGIN}/v1/computer${path}`, {
+      method,
+      headers: {
+        "x-opencomputer-agent-token": await new SignJWT({
+          org_id: ORG,
+          user_id: "user_admin",
+          role: "admin",
+          oc_principal: {
+            org: ORG,
+            subject: await memberId("user_admin"),
+            kind: "key",
+            via: "api",
+            scopes,
+            audiences: ["org"],
+            admin: true,
+            credential: { id: "key_1", expiresAt: null },
+          },
+        })
+          .setProtectedHeader({ alg: "HS256" })
+          .setIssuer("opencomputer-edge")
+          .setAudience("managedagents")
+          .setSubject(ORG)
+          .setIssuedAt()
+          .setExpirationTime("2m")
+          .sign(new TextEncoder().encode(SECRET)),
+        "content-type": "application/json",
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+
+  it("changes them only with sessions:write, and reads them with sessions:read", async () => {
+    for (const [method, path] of [
+      ["PUT", "/model-key/anthropic"],
+      ["DELETE", "/model-key/openai"],
+      ["PUT", "/model-fallbacks/anthropic/order"],
+      ["DELETE", "/model-fallbacks/fb_0123456789abcdef"],
+      ["POST", "/model-fallbacks/openai"],
+    ] as const) {
+      const r = await keyCall(["sessions:read"], method, path, method === "PUT" ? { key: "sk-ant-x", ids: [] } : undefined);
+      expect(r.status, `${method} ${path}`).toBe(403);
+      expect(await r.text()).toContain("sessions:write");
+    }
+    expect((await keyCall(["asks:answer"], "GET", "/model-key")).status).toBe(403);
+    const read = await keyCall(["sessions:read"], "GET", "/model-key");
+    expect(read.status).toBe(200);
+    expect((await keyCall(["sessions:write"], "DELETE", "/model-key/openai")).status).not.toBe(403);
+  });
 });
