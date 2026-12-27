@@ -30,7 +30,7 @@ import { feedRows, type BotEventRec, type BotNeed } from "./bot-feed.js";
 import { iso } from "./iso.js";
 import { parse } from "./parse-json.js";
 import { readSession, type SessionRec } from "./records.js";
-import { HANDUP_CAUSE } from "../session-log/turn-cause.js";
+import { HANDUP_CAUSE } from "../session-log/contract.js";
 import type { Tx } from "./tx.js";
 
 export { HANDUP_CAUSE };

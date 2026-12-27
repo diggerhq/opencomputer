@@ -297,3 +297,6 @@ export interface Summary extends LogSummary {
    */
   inbox: { id: string; kind: string; by: string; at: string; text: string | null; error: string | null; message?: string | null }[];
 }
+
+/** Why a bot's own thread runs a hand-up (design 028 4.2). Only the platform can say it (`causeOf`). */
+export const HANDUP_CAUSE = "platform:handup";

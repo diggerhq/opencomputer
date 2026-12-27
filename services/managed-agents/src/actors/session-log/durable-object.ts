@@ -35,7 +35,7 @@ import { hashOf } from "../../encoding/canonical-json.js";
 import { migrate } from "../../durable/migrations.js";
 import { owed, OWED_PURPOSE } from "../../durable/outbox.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
-import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type Summary } from "./contract.js";
+import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, HANDUP_CAUSE, type Inbox, type InboxEntry, type InboxKind, type Summary } from "./contract.js";
 import { type ComputerRpc } from "../computer/contract.js";
 import { type LiveRpc } from "../live/contract.js";
 import { type OrgRpc, type SummaryPub } from "../org/contract.js";
@@ -51,7 +51,7 @@ import { summarize } from "./summary.js";
 import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
 import { MIGRATIONS, SCHEMA } from "./schema.js";
 import { bool, obj } from "./event-data.js";
-import { HANDUP_CAUSE, causeOf, causeOfTurn, sayRun, sayRuns } from "./turn-cause.js";
+import { causeOf, causeOfTurn, sayRun, sayRuns } from "./turn-cause.js";
 import { occurrenceWords, withinWords, wordsRow, type OccurrenceWords } from "./occurrence-words.js";
 import { publicTurn } from "./turns.js";
 import {
