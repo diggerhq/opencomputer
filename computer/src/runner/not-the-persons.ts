@@ -32,8 +32,8 @@ export function senderOf(actor: Actor | undefined): string | undefined {
 /**
  * Whether a message brings a person into its turn (design 028 5.4), as the log judges it too (managed-agents'
  * `personIn`): theirs; what the platform sends a person's own actor thread, as they asked for it; and the task a
- * thread was started with (`first`), which is all its reader has. The log calls that last one unattended, so that
- * threads starting threads stay bounded (5.6).
+ * thread was started with (`first`), which is all its reader has. The log differs on that last one: no person is
+ * in it there, so only its questions and its end are news.
  */
 export function attends(actor: Actor | undefined, thread: { first: boolean; actor: boolean }): boolean {
   if (!senderOf(actor)) return true;
