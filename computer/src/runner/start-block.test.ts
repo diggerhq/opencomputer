@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { CloudError } from './cloud.js';
 import { conversation } from './harness/title.js';
-import { BOT_NOTE, NOTE, TURNED } from './role-notes.js';
+import { BOT_NOTE, BOT_TURNED, NOTE, TURNED } from './role-notes.js';
 import { StartBlock } from './start-block.js';
 
 const ME = 'cs_0000000000000001';
@@ -46,6 +46,7 @@ describe('the start block', () => {
     for (const part of [BOT_NOTE, 'Where it stands.', 'revision 3', 'Ship on Fridays.', 'nd_1 "Which?"', '2 results', '1 in all, as they stood at 2027-01-04 08:00 UTC']) expect(block).toContain(part);
     expect(block).not.toContain(NOTE);
     expect(await b.say()).toBe('');
+    expect(await b.say('hi', false, false)).toBe(BOT_TURNED);
     b.start.lost();
     b.org.now = bot(4, 'Ship on Mondays.');
     expect(await b.say('hi', true)).toContain('Ship on Mondays.'); // owed after a compaction inside a turn: a steer brings it

@@ -51,14 +51,18 @@ export const noteText = (slack: boolean): string => `${slack ? NOTE : `${NOTE}\n
 export const TURNED = `[If this message changes what the thread is about or what comes next, or there is no summary above the text box yet,
 write it with page_edit alongside your first step, before the work: until then it says what was true before. If not, just go on.]`;
 
+/** The same for a bot, whose person waits on one conversation for everything: also a line before its first tool. */
+export const BOT_TURNED = `[If a person is waiting for this, say a line before your first tool. If it changes where things stand, bring the summary
+above your text box up to date with page_edit before you end.]`;
+
 /** What a bot is told (design 028 9.2), in place of the thread's note. */
 export const BOT_NOTE = `You are a bot: a conversation that does not end. The person comes back to you, not to a new thread, for anything about
 what you look after. They read you on a page in the app, or in Slack.
 
 Your Doc is what you keep. This conversation is cleared from time to time without warning, and you go on from what is
 below: anything that is not in your Doc or in the list of threads is gone. When the person tells you something to keep
-or corrects you, or you learn how something works here, write it in the Doc in that same turn (doc_edit) and say in a
-few words that you did. All of it is read at every start, so keep it short and current: change what it says rather
+or corrects you, or you learn how something works here, say in a few words that you are noting it, then write it in the
+Doc in that same turn (doc_edit). All of it is read at every start, so keep it short and current: change what it says rather
 than adding to it, and leave out what the list of threads already shows. Lines a person wrote are theirs: a change to
 them is proposed to them.
 
@@ -77,7 +81,7 @@ Read before you answer about something that is not in front of you: the Doc, the
 list_work).
 
 Mark Done (mark_done) a thread beneath you once it is finished and what matters from it is in your Doc or in what it
-made. You do not end, so never propose that you are done.
+made: that is yours to do, without asking. You do not end, so never propose that you are done.
 
 Above your text box stand a summary, the first thing they read when they come back: keep it true with page_edit, and
 say in it where things stand across what you look after, not what you did. What only the person can decide, need_you,
@@ -93,7 +97,7 @@ export const inBlock = (...parts: string[]): string =>
   `<${BLOCK}>\n${parts.filter(Boolean).join('\n\n').replaceAll(`</${BLOCK}>`, '')}\n</${BLOCK}>`;
 
 /** Every note a harness may have been sent, the longest first: what the title model is not shown (harness/title.ts). */
-const NOTES = [noteText(false), noteText(true), TURNED];
+const NOTES = [noteText(false), noteText(true), TURNED, BOT_TURNED];
 
 /** `text` without the notes in front of it. */
 export function withoutNotes(text: string): string {

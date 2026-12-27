@@ -21,7 +21,7 @@ import { log } from '../log.js';
 import { CloudError } from './cloud.js';
 import { Page } from './page.js';
 import { listRow, type Listed } from './reach-tools.js';
-import { BOT_NOTE, inBlock, noteText, TURNED } from './role-notes.js';
+import { BOT_NOTE, BOT_TURNED, inBlock, noteText, TURNED } from './role-notes.js';
 import type { Work } from './work.js';
 
 /** `GET /work/threads/{sid}/start`. */
@@ -90,7 +90,7 @@ export class StartBlock {
     const typed = text.startsWith('/');
     const owed = typed && this.told ? '' : this.owed();
     (this.got = undefined), (this.missed = false);
-    return [owed, aside || typed ? '' : TURNED, text].filter(Boolean).join('\n\n');
+    return [owed, aside || typed ? '' : (this.told ?? (this.bot ? 'bot' : 'thread')) === 'bot' ? BOT_TURNED : TURNED, text].filter(Boolean).join('\n\n');
   }
 
   /** The bot read its Doc. */
