@@ -203,6 +203,28 @@ describe("owed", () => {
       expect(owed.groups(sql)).toEqual([]);
     });
   });
+  it("a send that asks for a run before its first await is sent once, with one more round after it", async () => {
+    await withSql("owed-reenter", async (sql) => {
+      owed.add(sql, { group: "g", call: "first", at: 0 });
+      const sent: string[] = [];
+      let inner: Promise<void> | null = null;
+      const send = async (call: string): Promise<void> => {
+        sent.push(call);
+        if (sent.length > 3) return; // a second sender of the same row would recurse without end
+        if (call === "first") {
+          // What a send does when it settles its own work at once: it owes the next call and asks for a run.
+          owed.add(sql, { group: "g", call: "second", at: 0 });
+          inner = owed.run(sql, send, Date.now(), quiet, "g");
+        }
+      };
+      const outer = owed.run(sql, send, Date.now(), quiet, "g");
+      expect(sent).toEqual(["first"]);
+      await inner; // the run it asked for is the one under way: it ends after the round that sends what it owed
+      expect(sent).toEqual(["first", "second"]);
+      await outer;
+      expect(owed.groups(sql)).toEqual([]);
+    });
+  });
   it("due: a call that waited for an event goes now", async () => {
     await withSql("owed-due", async (sql) => {
       const later = Date.now() + 3_600_000;

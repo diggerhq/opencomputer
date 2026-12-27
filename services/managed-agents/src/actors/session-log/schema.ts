@@ -118,4 +118,15 @@ export const MIGRATIONS: ((sql: Sql) => void)[] = [
   (sql) => addColumn(sql, "occ_pending", "said", "INTEGER"),
   // Design 028 4.1: whether the thread is a bot's self, held with the rest of Org's access row. Null in a row from before it.
   (sql) => addColumn(sql, "access", "bot", "INTEGER"),
+  // Design 028 6.2: an occurrence's words wait with it until Org holds them. `text`: a received message's input, a
+  // turn's end's text, cut to FEED_TEXT_CHARS (`truncated`). `message_id`: of a received or withdrawn message.
+  // `person_in`: of a turn's end, whether a person was in the turn. `ask`: of an ask's opening or close, the ask, as JSON. `error`: of a failed turn, its code and message, as JSON.
+  (sql) => {
+    addColumn(sql, "occ_pending", "text", "TEXT");
+    addColumn(sql, "occ_pending", "truncated", "INTEGER");
+    addColumn(sql, "occ_pending", "message_id", "TEXT");
+    addColumn(sql, "occ_pending", "person_in", "INTEGER");
+    addColumn(sql, "occ_pending", "ask", "TEXT");
+    addColumn(sql, "occ_pending", "error", "TEXT");
+  },
 ];
