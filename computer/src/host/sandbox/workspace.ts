@@ -26,7 +26,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { log } from '../../log.js';
 import type { CheckoutResult } from '../../protocol.js';
 import {
-  cloneRepo, errText, fetchSucceeded, holding, isClone, prepareInBackground, safeKey, serial, workspacePrepared,
+  cloneRepo, errText, fetchSucceeded, holding, isClone, prepareInBackground, serial, storageNames, workspacePrepared,
 } from '../../workspaces/clones.js';
 import { type Definition, isLazy, loadDefinition, workspacesEnabled } from '../../workspaces/definition.js';
 import { findRepo, type ForkInfo } from '../../workspaces/fork.js';
@@ -97,7 +97,7 @@ function rootFiles(def: Definition, checkedOut: string[]): TarFile[] {
 
 export function sandboxWorkspaces(d: WorkspaceDeps) {
   const { mounts: m } = d;
-  const branchOf = (r: SandboxRecord) => `sp/${safeKey(r.key)}`;
+  const branchOf = (r: SandboxRecord) => `sp/${storageNames(r).dir}`;
   const need = (id: string) => {
     const r = d.records.get(id);
     if (!r) throw new Error(`no sandbox record ${id}`);

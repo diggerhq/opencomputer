@@ -3434,13 +3434,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
   }
 
+  /** One person, by the table's key: this is read for every spec sent, and for every row a first wake pins. */
   private person(slackUserId: string): CalvinPerson {
-    return this.people().find((p) => p.slackUserId === slackUserId) ?? personFor(slackUserId);
+    return this.people("WHERE slack_user_id = ?", slackUserId)[0] ?? personFor(slackUserId);
   }
 
-  private people(): CalvinPerson[] {
+  private people(where = "", ...values: string[]): CalvinPerson[] {
     return [...this.ctx.storage.sql.exec<{ slackUserId: string; dir: string; gitName: string; gitEmail: string }>(
-      "SELECT slack_user_id AS slackUserId, dir, git_name AS gitName, git_email AS gitEmail FROM people ORDER BY slack_user_id",
+      `SELECT slack_user_id AS slackUserId, dir, git_name AS gitName, git_email AS gitEmail FROM people ${where} ORDER BY slack_user_id`,
+      ...values,
     )].map((row) => ({ ...row }));
   }
 

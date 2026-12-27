@@ -229,11 +229,11 @@ describe("the Computer actor of tracks and threads", () => {
     // Its key is another row's id: a new one, so no row is lost.
     expect(id(clash)).toMatch(/^cs_/);
     expect(new Set(after.map((row) => row.session_id)).size).toBe(after.length);
-    // Nothing else changed, but that each row now names its files.
+    // Nothing else changed, but that each row now names its files and the folder they are in.
     expect(after).toEqual(
       before.map((row) => {
         const { dir, codexName } = storageNames(row.runner_key as string)!;
-        return { ...row, session_id: row.session_id ?? id(row.runner_key as string), storage_dir: dir, codex_name: codexName };
+        return { ...row, session_id: row.session_id ?? id(row.runner_key as string), storage_dir: dir, codex_name: codexName, owner_dir: row.owner_dir ?? "slack-" };
       }),
     );
     // The session's next start finds the row by its key and names it.
@@ -359,6 +359,42 @@ describe("the Computer actor of tracks and threads", () => {
       { level: "error", event: NAMED, organizationId: org, unnamed: 2, filled: 0, invalid: 0, error: expect.stringContaining("no names") },
       { level: "info", event: NAMED, organizationId: org, unnamed: 2, filled: 2, invalid: 0, named: 2, shared: 0 },
     ]);
+  });
+
+  it("pins a row's folder as it wakes: where the host has it, else its owner's of today, and never again", async () => {
+    const org = "tt-owner-dir";
+    const { stub } = await computer(org);
+    const PINNED = "computer.session_owner_dir_pinned";
+    const dirs = (state: DurableObjectState) =>
+      Object.fromEntries([...state.storage.sql.exec<{ key: string; dir: string | null }>("SELECT runner_key AS key, owner_dir AS dir FROM sessions")].map((r) => [r.key, r.dir]));
+    const said: any[] = [];
+    const { log } = console;
+    console.log = (line: unknown) => void (String(line).includes(PINNED) && said.push(JSON.parse(String(line))));
+    try {
+      await inside(stub, (instance, state) => {
+        const { sql } = state.storage;
+        const row = (key: string, id: string, owner: string | null, member: string | null, fork: string | null) => {
+          insertOld(state, key, id);
+          sql.exec("UPDATE sessions SET owner_id = ?, owner_user_id = ?, fork_path = ? WHERE runner_key = ?", owner, member, fork, key);
+        };
+        // Its member came after its workspace.
+        row("T1:C1:1.1", SESSION(1), null, "usr_a", "/data/people/slack-/sessions/T1-C1-1-1");
+        row("T1:C1:1.2", SESSION(2), "U1", "usr_a", "/data/people/slack-u1/sessions/T1-C1-1-2");
+        // Never ran; and a path that is not this session's says nothing.
+        row("T1:C1:1.3", SESSION(3), null, "usr_a", null);
+        row("T1:C1:1.4", SESSION(4), "U1", null, "/data/people/slack-/sessions/T1-C1-9-9");
+        row("T1:C1:1.5", SESSION(5), "U1", null, "/workspace");
+        new instance.constructor(state, instance.env);
+        const pinned = { "T1:C1:1.1": "slack-", "T1:C1:1.2": "slack-u1", "T1:C1:1.3": "user-usr_a", "T1:C1:1.4": "slack-u1", "T1:C1:1.5": "slack-u1" };
+        expect(dirs(state)).toEqual(pinned);
+        sql.exec("UPDATE sessions SET owner_id = NULL, owner_user_id = 'usr_b', fork_path = NULL");
+        new instance.constructor(state, instance.env);
+        expect(dirs(state)).toEqual(pinned);
+      });
+    } finally {
+      console.log = log;
+    }
+    expect(said).toEqual([{ level: "info", event: PINNED, organizationId: org, unpinned: 5, filled: 5, reported: 2, moved: 1 }]);
   });
 
   it("owns a linked member's Slack thread by the Slack user the Slack actor links them to", async () => {
