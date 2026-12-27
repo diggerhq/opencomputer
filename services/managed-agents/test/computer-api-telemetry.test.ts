@@ -4,7 +4,7 @@ import { routeComputerApi, type ComputerApiStub } from "../src/http/api/dispatch
 import { ComputerKeys } from "../src/actors/computer/held-for-org/keys/keys.js";
 import type { LogSummary } from "../src/api-objects/objects.js";
 import type { AppendResult } from "../src/actors/session-log/contract.js";
-import { ApiTelemetry, type EmitTelemetry, surfaceOfOrigin } from "../src/actors/computer/telemetry/api.js";
+import { ApiTelemetry, type EmitTelemetry, surfaceOfSession } from "../src/actors/computer/telemetry/api.js";
 import { BATCH_MS, TelemetryBatch } from "../src/telemetry/batch.js";
 import { gatewayTelemetry } from "../src/telemetry/gateway.js";
 import { createTelemetry } from "../src/telemetry/emitter.js";
@@ -138,8 +138,9 @@ describe("ApiTelemetry: one event per unit, ids only", () => {
     expect(() => throwing.journaled({ sessionId: SID, epoch: 1, events: [], appendMs: 1, result: { ok: true, ack: 0, summary: summary(0) } })).not.toThrow();
   });
 
-  it("surfaces: slack, opc is the CLI, the rest the API", () => {
-    expect([surfaceOfOrigin("slack"), surfaceOfOrigin("opc"), surfaceOfOrigin("api"), surfaceOfOrigin(null)]).toEqual(["slack", "cli", "api", "api"]);
+  it("surfaces: a Slack thread is slack, whatever started it; opc is the CLI, the rest the API", () => {
+    const surfaces = [["T1:C1:1.1", "slack"], [SID, "slack"], [SID, "opc"], [SID, "api"], [SID, null]] as const;
+    expect(surfaces.map(([key, originType]) => surfaceOfSession({ key, originType }))).toEqual(["slack", "api", "cli", "api", "api"]);
   });
 });
 

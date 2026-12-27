@@ -21,6 +21,7 @@
 // - The only state: when the current outage's first 503 went (a timestamp, not a counter).
 
 import type { AppendResult } from "../../session-log/contract.js";
+import { parseSessionKey } from "../../../host-protocol/session-key.js";
 import type { EventName } from "../../../telemetry/catalog.js";
 import type { EventFields, Telemetry } from "../../../telemetry/emitter.js";
 
@@ -29,9 +30,12 @@ export type EmitTelemetry = (write: (t: Telemetry) => void) => void;
 
 export type ApiSurface = "slack" | "api" | "cli";
 
-/** The surface of a session row's origin (`origin_type`): opc is the CLI. */
-export function surfaceOfOrigin(originType: string | null | undefined): ApiSurface {
-  return originType === "slack" ? "slack" : originType === "opc" ? "cli" : "api";
+/**
+ * A session's surface: `slack` when the session is a Slack thread, which its runner key says. Not its origin: a
+ * session an agent in Slack started has origin `slack` and no thread, and is `api`. `opc` is the CLI.
+ */
+export function surfaceOfSession(session: { key: string; originType: string | null }): ApiSurface {
+  return parseSessionKey(session.key) ? "slack" : session.originType === "opc" ? "cli" : "api";
 }
 
 const TURN_ENDINGS = new Set(["turn.completed", "turn.failed", "turn.cancelled"]);
@@ -64,8 +68,8 @@ export type RecoveryKind = "gap_4010" | "stale_epoch" | "recover_alarm" | "sessi
 
 export interface ApiTelemetryOptions {
   emit: EmitTelemetry;
-  /** The session's surface (a row read). */
-  surfaceOf: (sessionId: string) => ApiSurface;
+  /** The session's surface (a row read); undefined for a session without a row. */
+  surfaceOf: (sessionId: string) => ApiSurface | undefined;
   now?: () => number;
 }
 
@@ -108,7 +112,7 @@ export class ApiTelemetry {
       const st = r.ok ? r.stats : undefined;
       const turnId = turns.size === 1 ? [...turns][0]! : undefined;
       this.one("sessionlog.append", {
-        surface: this.o.surfaceOf(batch.sessionId),
+        ...this.surface(batch.sessionId),
         session_key: batch.sessionId,
         ...(turnId ? { turn_id: turnId } : {}),
         duration_ms: Math.round(batch.appendMs),
@@ -155,7 +159,7 @@ export class ApiTelemetry {
   /** One recovery-path occurrence (Q6). */
   recovery(kind: RecoveryKind, fields: { sessionId?: string; reason?: string; ms?: number; ok?: boolean; data?: Record<string, number | boolean | string> } = {}): void {
     this.one("sessionlog.recovery", {
-      ...(fields.sessionId ? { session_key: fields.sessionId } : {}),
+      ...(fields.sessionId ? { session_key: fields.sessionId, ...this.surface(fields.sessionId) } : {}),
       ...(fields.ms !== undefined ? { duration_ms: Math.round(fields.ms) } : {}),
       ...(fields.ok !== undefined ? { outcome: fields.ok ? "completed" : "failed" } : {}),
       data: { kind, ...(fields.reason ? { reason: fields.reason } : {}), ...fields.data },
@@ -210,6 +214,15 @@ export class ApiTelemetry {
       ...(fields.ok ? {} : { error_type: "unknown" }),
       data: { key_id: fields.keyId, known: fields.known, host_told: fields.hostTold },
     });
+  }
+
+  private surface(sessionId: string): { surface?: ApiSurface } {
+    try {
+      const surface = this.o.surfaceOf(sessionId);
+      return surface ? { surface } : {};
+    } catch {
+      return {};
+    }
   }
 
   private one<N extends EventName>(name: N, fields: EventFields<N>): void {

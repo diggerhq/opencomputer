@@ -1,5 +1,5 @@
 DESCRIPTION >
-    Every turn and event of one thread (`session_key`: `teamId:channel:threadTs` on the hosted gateway, `channel:threadTs` on the standalone gateway), oldest first. Take a turn's `trace_id` from here into `trace`.
+    Every turn and event with one `session_key`, oldest first. The key is the session id (`cs_…`), except on a Slack thread's runner, host and turn rows, and its gateway rows from before design 029 0b, which have `teamId:channel:threadTs`: ask for both to see such a thread whole. Take a turn's `trace_id` from here into `trace`.
 
 TOKEN "calvin_read" READ
 

@@ -152,12 +152,17 @@ FROM (SELECT * FROM calvin_events WHERE ${recent(60)} LIMIT 1 BY event_id)`,
   rule({
     uid: 'calvin-telemetry-dark-dispatch',
     title: 'Telemetry: dispatches with no runner events',
+    // By session, not by message: a runner from before `prompt.pushed` carried `public_turn_id` says nothing of a steer's id.
+    // Either join is enough, since a Slack session's runner still writes the Slack key.
     sql: `SELECT count() AS value FROM (
-  SELECT trace_id FROM ${EVENTS(['dispatch.sent'], 'occurred_at BETWEEN now() - INTERVAL 60 MINUTE AND now() - INTERVAL 5 MINUTE', true)}
-  WHERE trace_id NOT IN (SELECT trace_id FROM calvin_events WHERE ${recent(70)} AND service_name = 'runner'))`,
+  SELECT session_key FROM ${EVENTS(['dispatch.sent'], 'occurred_at BETWEEN now() - INTERVAL 60 MINUTE AND now() - INTERVAL 5 MINUTE', true)}
+  WHERE JSONExtractString(data, 'method') = 'turns.send'
+    AND session_key NOT IN (SELECT session_key FROM calvin_events WHERE ${recent(70)} AND service_name = 'runner')
+  GROUP BY session_key
+  HAVING countIf(dispatch_id IN (SELECT JSONExtractString(data, 'public_turn_id') FROM calvin_events WHERE ${recent(70)} AND service_name = 'runner')) = 0)`,
     value: 0,
     forDur: '15m',
-    summary: 'Messages reached a host (dispatch.sent) but no runner telemetry arrived for them.',
+    summary: 'Messages reached a host (dispatch.sent) but no runner telemetry arrived for their sessions.',
     panel: '/d/calvin-reliability',
   }),
   rule({

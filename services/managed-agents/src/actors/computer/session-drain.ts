@@ -42,6 +42,7 @@ import type { CalvinHarness, CalvinMode, CalvinRoleSpec, CalvinSessionReport, Ca
 import type { AppendResult, EpochTail, SessionLogRpc } from "../session-log/contract.js";
 import { isId, isMemberId, isSessionId, mintId } from "../../ids/session-ids.js";
 import { slackSessionIdNow } from "../../ids/slack-ids.js";
+import { surfaceOfSession } from "./telemetry/api.js";
 import { TicketTooLongError, mintTicket, validateTicketRequest } from "./held-for-org/keys/tickets.js";
 
 /** A `start` frame's answer from the host: 15 s, then it is let go. */
@@ -621,8 +622,8 @@ export class ComputerSessionsApi {
     if (current && current.token !== token) return;
     this.owe(sessionId, { start, at: Date.now() + HOST_AWAITED_MS });
     if (entries.length === 0) return;
-    const key = this.row(sessionId)?.key;
-    for (const entry of entries) this.emit("dispatch.parked", { ...dispatchOf(entry), session_key: key, method: DRAIN_METHODS[entry.kind] });
+    const row = this.row(sessionId);
+    for (const entry of entries) this.emit("dispatch.parked", { ...dispatchOf(entry), session_key: sessionId, ...(row ? { surface: surfaceOfSession(row) } : {}), method: DRAIN_METHODS[entry.kind] });
     this.wakeHost();
   }
 
@@ -653,7 +654,7 @@ export class ComputerSessionsApi {
     const { attachments, ...body } = entry.body && typeof entry.body === "object" ? (entry.body as Record<string, unknown>) : {};
     const method = DRAIN_METHODS[entry.kind];
     const surfaces = row.surfaces ? (JSON.parse(row.surfaces) as CalvinApiSurface[]) : undefined;
-    const dims = { ...dispatchOf(entry), session_key: row.key, method };
+    const dims = { ...dispatchOf(entry), session_key: row.sessionId, surface: surfaceOfSession(row), method };
     let sentAt: number | undefined;
     const sent = () => {
       sentAt = Date.now();

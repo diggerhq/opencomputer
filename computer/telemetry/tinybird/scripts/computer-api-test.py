@@ -239,8 +239,11 @@ ms29 = lambda t: int(D29.replace(tzinfo=datetime.timezone.utc).timestamp() * 100
 
 
 def slack(name, t, data=None, **env):
-    """One event `t` ms after D29 of an org o029 Slack thread; `*_at` in `data` are ms after D29 too."""
-    ev(name, (D29 - T0).total_seconds() + t / 1000, {k: ms29(v) if k.endswith("_at") else v for k, v in (data or {}).items()}, org_id="o029", session_key="C1:1.1", **env)
+    """One event `t` ms after D29 of an org o029 Slack thread; `*_at` in `data` are ms after D29 too. The gateway's have the thread's key in the first minute, as before 0b, and its session id and surface after."""
+    env = {"service": "gateway", **env}
+    if t >= 60000 and env["service"] == "gateway":
+        env = {"surface": "slack", "session_key": "cs_29", **env}
+    ev(name, (D29 - T0).total_seconds() + t / 1000, {k: ms29(v) if k.endswith("_at") else v for k, v in (data or {}).items()}, org_id="o029", **{"session_key": "C1:1.1", **env})
 
 
 def message(t, tn, turn=None, status=600, ingress=300, wait=100, runner=500, steer=False, cold=False):
@@ -278,6 +281,7 @@ slack("input.delivered", 62700, dict(public_turn_id="tn_steer"), turn_id="t29-2"
 slack("ack.done", 120900, dict(slack_sent_at=120000, received_at=120300, requested_at=120400, call_ms=500), dispatch_id="tn_lost", duration_ms=900, outcome="failed")
 slack("dispatch.sent", 130000, dict(method="turns.send", wait_ms=5), dispatch_id="tn_agent")
 slack("prompt.pushed", 130400, dict(public_turn_id="tn_agent", steer=False, by="agent"), service="runner")
+slack("dispatch.sent", 131000, dict(method="turns.send", wait_ms=5), dispatch_id="tn_app", surface="api")
 slack("ack.done", 130500, dict(slack_sent_at=130000, received_at=130000, requested_at=130400, call_ms=100, by="agent"), dispatch_id="tn_agent", duration_ms=500, outcome="completed")
 # Held for its sender to be allowed, five minutes: acknowledged at once and again when it ran.
 slack("ack.done", 200600, dict(slack_sent_at=200000, received_at=200300, requested_at=200500, call_ms=100, by="person"), dispatch_id="tn_held", duration_ms=600, outcome="completed")
