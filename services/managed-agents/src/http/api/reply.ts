@@ -53,7 +53,6 @@ const STATUS_OF: Record<string, number> = {
   conflict: 409,
   idempotency_conflict: 409,
   reset: 409,
-  agent_turns: 409,
   inbox_full: 429,
   unavailable: 503,
   computer_unavailable: 503,

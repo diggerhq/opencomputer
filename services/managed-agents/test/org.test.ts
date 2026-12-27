@@ -1,5 +1,5 @@
 import { env, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { migrate } from "../src/durable/migrations.js";
 import { owed } from "../src/durable/outbox.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
@@ -118,7 +118,7 @@ export async function withActor<T>(name: string, fn: (org: OrgDurableObject, fak
     const rec = (call: string) => async (...args: unknown[]) => void fakes.calls.push([call, ...args]);
     const out: OrgOut = {
       computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), setSurfaces: rec("Computer.setSurfaces"), changed: rec("Computer.changed"), accessCarry: async () => fakes.accessCarry ?? { accessDefault: null, apiAccessDefault: null } }),
-      log: (id) => ({ setAccess: rec("SessionLog.setAccess"), attended: rec("SessionLog.attended"), refusing: async () => null, destroy: rec("SessionLog.destroy"), events: async (query) => (fakes.events ? fakes.events(id, query) : ({ ok: false, code: "not_found" } as never)), accept: async (p, entry) => (fakes.calls.push(["SessionLog.accept", entry, p]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
+      log: (id) => ({ setAccess: rec("SessionLog.setAccess"), destroy: rec("SessionLog.destroy"), events: async (query) => (fakes.events ? fakes.events(id, query) : ({ ok: false, code: "not_found" } as never)), accept: async (p, entry) => (fakes.calls.push(["SessionLog.accept", entry, p]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
       slack: () => ({ announce: async (child) => (fakes.calls.push(["Slack.announce", child]), { threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify") }),
       live: () => ({ publish: async (stream, frame) => (fakes.calls.push(["Live.publish", stream, frame]), { head: "" }) }),
       created: rec("usage.created"),
@@ -1000,81 +1000,14 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
     });
   });
 
-  it("holds the reports a thread does not take, whether or not it has a schedule, and sends them as one once a person is back", async () => {
+  it("lets go, at the alarm its migration armed, of a thread the removed limit on unattended turns held", async () => {
     await withActor("held", async (org, _fakes, sql) => {
-      const a = member("usr_a", "held");
-      const [above, under] = ["cs_0000000000000080", "cs_0000000000000081"];
-      await org.createSession(a, { id: above, input: "Keep it running" });
-      await org.createSession(a, { id: under, input: "Fix the login redirect" });
-      sql.exec("UPDATE session SET parent_session = ? WHERE id = ?", above, under);
-      await org.drain();
-      const { log } = org.out;
-      let full = true;
-      const sent: string[] = [];
-      org.out = {
-        ...org.out,
-        log: (id) => ({
-          ...log(id),
-          accept: async (p, entry) => (full ? { ok: false, code: "agent_turns", until: null } : (sent.push((entry.body as { input: string }).input), log(id).accept(p, entry))),
-          attended: async () => void (full = false),
-          refusing: async () => (full ? { until: null } : null),
-        }),
-      };
-      const ends = async (seq: number) => {
-        await org.acceptSummary(pub(under, seq, { status: "idle", lastSeq: seq, lastText: `Said ${seq}.` }, [{ epoch: 1, seq, kind: "turn.completed", by: "platform", at: Date.now(), cause: `agent:${above}` } as never]));
-        sql.exec("UPDATE _owed SET at = 0 WHERE call = 'SessionLog.wake'");
-        await org.drain();
-      };
-      const needs = () => sql.exec<{ id: string }>("SELECT id FROM need WHERE state = 'open'");
-      await ends(1);
-      expect(needs()).toEqual([{ id: "nd_0000000000000080" }]);
-      await ends(2);
-      expect(needs()).toHaveLength(1);
-      expect(sql.exec("SELECT 1 FROM _owed WHERE call IN ('SessionLog.wake', 'SessionLog.accept')")).toEqual([]);
-
-      expect(await org.mutate(a, { name: "need.answer", args: { needId: "nd_0000000000000080", option: 0 } })).not.toHaveProperty("error");
-      await vi.waitFor(async () => {
-        sql.exec("UPDATE _owed SET at = 0 WHERE call = 'SessionLog.wake'");
-        await org.drain();
-        expect(sent).toEqual([expect.stringContaining("Said 2.")]);
-      });
-      expect(needs()).toEqual([]);
-    });
-  });
-
-  it("does not hold a thread by a refusal from before a person came", async () => {
-    await withActor("stale", async (org, _fakes, sql) => {
-      const a = member("usr_a", "stale");
-      const id = "cs_0000000000000090";
-      await org.createSession(a, { id, input: "Keep it running" });
-      await org.drain();
-      const { log } = org.out;
-      let at = 0;
-      const came = () => org.acceptSummary(pub(id, ++at, { status: "idle", lastSeq: at }, [{ epoch: 1, seq: at, kind: "message.received", by: "user:usr_a", at: Date.now() + at }]));
-      const refuses: { until: number | null } = { until: null };
-      let answers = 0;
-      org.out = {
-        ...org.out,
-        log: (sid) => ({
-          ...log(sid),
-          // The person's message reaches Org while the log's answer is on its way.
-          accept: async (p, entry) => {
-            if (++answers > 1) return log(sid).accept(p, entry);
-            await came();
-            return { ok: false, code: "agent_turns", ...refuses };
-          },
-          refusing: async () => (await came(), refuses),
-        }),
-      };
-      const held = () => sql.exec("SELECT held, lifts FROM session WHERE id = ?", id)[0];
-      await org.unattended(id);
-      expect(held()).toEqual({ held: null, lifts: 1 });
-      transact(sql, Date.now(), (tx) => tx.accept(id, { id: "tn_late", kind: "turn", body: { input: "Look again" }, cause: "platform:x" }));
-      await org.drain();
-      expect(held()).toEqual({ held: null, lifts: 2 });
-      sql.exec("UPDATE _owed SET at = 0");
-      await org.drain();
-      expect(answers).toBe(2);
+      const id = "cs_0000000000000080";
+      await org.createSession(member("usr_a", "held"), { id, input: "Keep it running" });
+      sql.exec("UPDATE session SET held = '{\"ns\":[],\"runs\":[],\"until\":null}' WHERE id = ?", id);
+      STEPS.at(-1)!(sql);
+      await org.alarm();
+      expect(sql.exec("SELECT held FROM session WHERE id = ?", id)).toEqual([{ held: null }]);
     });
   });
 

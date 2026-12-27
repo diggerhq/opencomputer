@@ -107,8 +107,7 @@ export const MIGRATIONS: ((sql: Sql) => void)[] = [
   },
   // Design 027 5.3: the turn an occurrence is of, so Org knows a schedule's run by its end.
   (sql) => addColumn(sql, "occ_pending", "turn_id", "TEXT"),
-  // Design 028 5.6: what was taken in on one UTC day from anyone but a person, beside `agent_turns`, now the turns that
-  // spoke since a person was here. It was every turn accepted since then, so it starts from none.
+  // Counts of turns with no person in them, for a limit since removed. Nothing reads them; the step stays, as steps are never taken back.
   (sql) => {
     addColumn(sql, "meta", "agent_day", "INTEGER");
     addColumn(sql, "meta", "agent_day_turns", "INTEGER");

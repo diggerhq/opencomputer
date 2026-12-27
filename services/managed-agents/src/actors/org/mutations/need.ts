@@ -9,7 +9,7 @@ import { readSession, type SessionRec } from "../records.js";
 import { RESUME } from "../schedule-need.js";
 import { ownerLeft, scheduleOfNeed, type ScheduleRec } from "../schedule-rows.js";
 import type { Tx } from "../tx.js";
-import { attend } from "../unattended.js";
+import { release } from "../unattended.js";
 import { isOwnSession, seesSession, writesSession } from "../who-may.js";
 import type { Principal } from "../../../auth/principal.js";
 import { optStr } from "./args.js";
@@ -67,7 +67,7 @@ const needAnswer: MutationFn = (tx, p, args) => {
   }
   if (ofThread) {
     if (words === null && ownerLeft(tx.sql, s.id)) return refuse("forbidden", "owner_gone");
-    attend(tx, s.id, by);
+    release(tx, s.id, by);
     // The agent did not raise it: what they wrote is a message like any other of theirs.
     return words === null ? applied() : applied({ turnId: say(tx, s, p, words) });
   }
