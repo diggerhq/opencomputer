@@ -30,6 +30,8 @@ export interface ThreadIn {
   thingSince?: When | null;
   keep?: boolean;
   bot?: boolean;
+  /** The key a conversation is addressed by beneath its bot (design 028); null or absent for any other thread. */
+  conversation?: string | null;
 }
 
 export interface NeedIn {
@@ -194,6 +196,21 @@ export function isTopLevel(ix: Index, id: string): boolean {
 /** A bot (design 028): a top-level thread that does not end. The only one of these that somebody says. */
 export function isBot(ix: Index, id: string): boolean {
   return ix.threads.get(id)?.bot === true && isTopLevel(ix, id);
+}
+
+/**
+ * A conversation of a bot (design 028 3.3): it has a key and its parent is a bot. Beneath a thread that is no
+ * longer a bot it is an ordinary thread that keeps its key.
+ */
+export function isConversation(ix: Index, id: string): boolean {
+  const t = ix.threads.get(id);
+  return t !== undefined && t.conversation != null && t.parentSession != null && isBot(ix, t.parentSession);
+}
+
+/** The bot a thread is or is beneath, else null. Whatever is beneath a bot and is no conversation is its work. */
+export function botOf(ix: Index, id: string): string | null {
+  const top = topOf(ix, id);
+  return isBot(ix, top) ? top : null;
 }
 
 /** A thing: top-level, not a bot, and `thingSince` is set. Derived, never created. */
