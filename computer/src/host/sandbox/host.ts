@@ -174,7 +174,7 @@ export function sandboxHost(d: SandboxHostDeps) {
     },
     /** Where a session's terminal and files are (api-host `sandbox`): from its record, never from what a runner said. */
     async place(spec: SessionSpec): Promise<SandboxPlace | undefined> {
-      const r = records.find(spec.owner.dir, spec.key);
+      const r = records.find(spec.owner.dir, spec);
       return r && { id: r.id, person: r.person, workspace: mnt.workspace(r), running: await all.unitActive(r.id) };
     },
     /** Where the `/files` scripts of a place run (api-wire.ts). */

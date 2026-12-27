@@ -12,6 +12,9 @@
 //   values must not replace live runners' after a host reconnect.
 // - A `people` update reaches a running session's commits (its owner's name
 //   and email) and warms new members' workspaces before their first mention.
+//   It says whose directory is whose and how their commits are signed, never
+//   who owns a session: a person is matched by directory, and the owner keeps
+//   the ids and rights its spec gave it.
 
 import type net from 'node:net';
 import type { GatewayToHost, HostCredentials, HostToRunner, Person } from '../protocol.js';
@@ -64,14 +67,17 @@ export function gatewayUpdates(o: UpdateTargets) {
       o.fillPool();
     },
     peopleChanged(m: People) {
-      const known = new Set(people.map((p) => p.slackUserId));
-      const added = m.people.filter((p) => !known.has(p.slackUserId));
+      const known = new Set(people.map((p) => p.dir));
+      const added = m.people.filter((p) => !known.has(p.dir));
       people = m.people;
       for (const r of o.runners()) {
-        const p = r.owner && m.people.find((p) => p.slackUserId === r.owner!.slackUserId);
-        if (!p || (p.gitName === r.owner!.gitName && p.gitEmail === r.owner!.gitEmail)) continue;
-        r.owner = p;
-        send(r.sock, { t: 'owner', owner: p } satisfies HostToRunner);
+        const { owner } = r;
+        if (!owner) continue;
+        const homes = m.people.filter((p) => p.dir === owner.dir);
+        const p = homes.find((p) => p.slackUserId === owner.slackUserId) ?? homes[0]; // one directory may be listed for each of a person's Slack users
+        if (!p || (p.gitName === owner.gitName && p.gitEmail === owner.gitEmail)) continue;
+        r.owner = { ...owner, name: p.name ?? owner.name, email: p.email ?? owner.email, gitName: p.gitName, gitEmail: p.gitEmail };
+        send(r.sock, { t: 'owner', owner: r.owner } satisfies HostToRunner);
       }
       for (const p of added) o.prepare(p);
     },

@@ -38,4 +38,13 @@ describe('gateway updates (welcome, credentials, people)', () => {
     expect(t.a.sent).toEqual([]);
     expect(t.spare.sent.length).toBe(1);
   });
+
+  it("a people update changes how a session's owner signs commits, never who the owner is", () => {
+    const t = setup();
+    t.a.owner = { ...person('U1'), userId: 'usr_1', admin: true };
+    t.org.peopleChanged({ t: 'people', people: [{ slackUserId: 'U9', dir: 'U1', gitName: 'New', gitEmail: 'new@x' }] });
+    const owner = { slackUserId: 'U1', userId: 'usr_1', admin: true, dir: 'U1', gitName: 'New', gitEmail: 'new@x' };
+    expect(t.a.sent).toEqual([{ t: 'owner', owner }]);
+    expect(t.a.owner).toMatchObject(owner);
+  });
 });

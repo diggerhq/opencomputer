@@ -18,12 +18,25 @@ describe('sandbox records', () => {
     const r = sandboxRecords(dir);
     r.write(rec(A));
     r.write(rec(B, { person: 'U2' }));
-    expect(r.find('U1', 'slack:C1:1.2')?.id).toBe(A);
-    expect(r.find('U2', 'slack:C1:1.2')?.id).toBe(B);
-    expect(r.find('U1', 'other')).toBeUndefined();
+    expect(r.find('U1', { key: 'slack:C1:1.2' })?.id).toBe(A);
+    expect(r.find('U2', { key: 'slack:C1:1.2' })?.id).toBe(B);
+    expect(r.find('U1', { key: 'other' })).toBeUndefined();
     const again = sandboxRecords(dir);
     expect(again.all().map((x) => x.id).sort()).toEqual([A, B]);
     expect(again.get(A)).toEqual(rec(A));
+  });
+
+  it('finds a thread by its session id first, then a record from before it had one, then one its row gave another id', () => {
+    const [old, now] = ['cs_0000000000000001', 'cs_0000000000000002'];
+    const find = (...rs: SandboxRecord[]) => {
+      const r = sandboxRecords(path.join(dir, String(Math.random())));
+      for (const x of rs) r.write(x);
+      return r.find('U1', { key: 'slack:C1:1.2', sessionId: now })?.id;
+    };
+    expect(find(rec(A), rec(B, { sessionId: now }))).toBe(B);
+    expect(find(rec(A, { sessionId: old }), rec(B))).toBe(B);
+    expect(find(rec(A, { sessionId: old }))).toBe(A);
+    expect(find(rec(A, { sessionId: now, person: 'U2' }))).toBeUndefined();
   });
 
   it('says which record files are there but did not load, until one is written again', () => {
