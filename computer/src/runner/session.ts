@@ -27,7 +27,6 @@ import { labelled, type Mentioned } from './names.js';
 import { log } from '../log.js';
 import type { PermissionMode } from '../protocol.js';
 import { attends, fromOther, senderOf } from './not-the-persons.js';
-import { prefaced, turned } from './role-notes.js';
 import { fileSender, type FileSender, type FileUpload } from './send-file.js';
 import { fmtBytes } from './format.js';
 import { cardSender } from './post-card.js';
@@ -81,8 +80,6 @@ export class Session {
   });
   /** A message went into the current harness; until then a credential change may replace it (prewarm). */
   private used = false;
-  /** The role note (role-notes.ts) went into the current harness's context, and no compaction has summarised it since. */
-  private noted = false;
   private touched = false;
   private timeline = new Timeline(
     () => this.out,
@@ -94,7 +91,7 @@ export class Session {
   private thinking = new ThinkingCards(this.timeline, () => this.hooks.turns?.thinkingShown());
   readonly compaction = new Compaction(
     this.timeline,
-    (f) => ((this.noted = false), this.hooks.turns?.compacted(f)),
+    (f) => (this.hooks.start?.lost(), this.hooks.turns?.compacted(f)),
     () => this.busy,
   );
   readonly shadow: Compactor;
@@ -200,6 +197,7 @@ export class Session {
       if (!typed && !(await files).length) return;
     }
     const named = mentioned === undefined ? typed : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned));
+    const start = this.hooks.start?.read(this.busy && !urgent);
     const [text, atts] = await Promise.all([named, files]);
     // What the model reads; the log keeps the text as sent.
     const person = !senderOf(from?.actor);
@@ -209,11 +207,11 @@ export class Session {
     const stopping = urgent && this.busy;
     if (stopping) this.hooks.api?.sent(text, userId, false, from);
     if (stopping) await (this.hooks.turns?.interrupting('interrupted'), this.stopTurn());
-    else if (this.busy) this.rotate();
+    await start;
+    if (!stopping && this.busy) this.rotate();
     const h = this.ensureHarness();
-    const asked = mentioned === false ? input : turned(this.hooks.work, input);
-    const body = this.notes.with(this.noted ? asked : prefaced(this.hooks.work, asked, this.hooks.page?.note()));
-    (this.used = true), (this.noted = true);
+    const body = this.notes.with(this.hooks.start?.before(input, mentioned === false) ?? input);
+    this.used = true;
     if (this.busy) this.pending = true;
     if (!stopping) this.hooks.api?.sent(text, userId, this.busy && !urgent, from);
     // Mid-turn messages land at the next tool boundary, like Claude Code's queue.
@@ -295,7 +293,7 @@ export class Session {
   /** The harness, started if it is not up. */
   ensureHarness(): Harness {
     if (this.run) return this.run.harness;
-    (this.used = false), (this.noted = false);
+    (this.used = false), this.hooks.start?.lost();
     const run = (this.run = this.kind.start(this.spec()));
     // Up once its start-up handshake answers, before any turn when prewarmed.
     Effect.runPromise(run.harness.ready).then(
@@ -317,13 +315,13 @@ export class Session {
 
   /** A claimed spare's harness (work 069, harness/claude/spare.ts): already up, as a prewarmed one is. */
   claimed(run: Running, parkedMs?: number) {
-    (this.run = run), (this.used = false), (this.noted = false), this.hooks.turns?.harnessStarted({ parkedMs }), void this.pump(run);
+    (this.run = run), (this.used = false), this.hooks.start?.lost(), this.hooks.turns?.harnessStarted({ parkedMs }), void this.pump(run);
   }
 
   /** Continue on a compacted fork (harness/claude/shadow.ts): it replaces the harness as prewarm(true) does, and its id is persisted. */
   adopt(run: Running, sdkSessionId: string, ctxTokens: number) {
     const old = this.run;
-    (this.run = run), (this.info.sdkSessionId = sdkSessionId), (this.ctxTokens = ctxTokens), (this.noted = false);
+    (this.run = run), (this.info.sdkSessionId = sdkSessionId), (this.ctxTokens = ctxTokens), this.hooks.start?.lost();
     old && close(old), this.persist();
     if (this.info.kind === 'channel') void this.updateContextBar();
     void this.pump(run);

@@ -1,8 +1,9 @@
 // What stands above the thread's text box, as the runner sees it (design 026
 // 4.3; work 189): the summary the agent keeps there, and whether this turn
 // left it behind. page-tools.ts writes it; the harness asks `reminder` when a
-// turn is about to end (harness/claude/hooks.ts); role-notes.ts gives the
-// agent its own summary back after a compaction.
+// turn is about to end (harness/claude/hooks.ts); start-block.ts says what
+// stands there before each turn, and gives the agent its own summary back
+// after a compaction.
 //
 // Invariants: a turn is asked at most once, whether it worked or only talked,
 // and not when it kept the summary after its last step of work; a message that
@@ -37,13 +38,17 @@ export class Page {
     if (e.t === 'turn_ended') this.turn = { spoke: false, worked: false, kept: false, asked: false };
     else if (e.t === 'text') this.turn.spoke = true;
     else if (e.t === 'tool' && !e.parent && !NOT_WORK.has(e.name)) (this.turn.worked = true), (this.turn.kept = false);
-    if (e.t === 'session') void this.read();
   }
 
   /** The agent kept it: with a new summary, or by saying the old one holds. */
   wrote(summary?: string): void {
     this.turn.kept = true;
     if (summary !== undefined) this.summary = summary.trim();
+  }
+
+  /** Org's word on it (start-block.ts). */
+  stands(summary: string | null): void {
+    this.summary = summary;
   }
 
   /** What to ask a turn that is about to end with `last`; undefined to let it. */
