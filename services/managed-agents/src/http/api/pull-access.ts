@@ -2,7 +2,6 @@
 // `GET /work/results/{id}/diff` reads with and `POST /work/results/{id}/merge` writes with.
 
 import type { ActorEnv } from "../../actors/addresses.js";
-import { type ComputerInstallation, selectTokenTarget } from "../../actors/computer/held-for-org/github.js";
 import type { ResultRow } from "../../actors/org/contract.js";
 import type { Principal } from "../../auth/principal.js";
 import { repoCall, type RepoCall } from "../../edge/github-pull.js";
@@ -29,16 +28,13 @@ export async function pullAccess(env: PullEnv, p: Principal, row: ResultRow | nu
   if (!pull) return out.error(404, "not_found", "This result is not a GitHub pull request.");
   const [, owner, repo, number] = pull as unknown as [string, string, string, string];
   const account = env.ACCOUNTS.getByName(p.org) as unknown as {
-    listGitHubInstallations(): Promise<{ id: string | number; accountLogin: string; state: string }[]>;
-    mintGitHubInstallationToken(input: { installationId: string; repositories?: string[]; permissions?: Record<string, "read" | "write"> }): Promise<GitHubTokenMint>;
+    gitHubRepoToken(input: { owner: string; repo: string; permissions: Record<string, "read" | "write"> }): Promise<GitHubTokenMint | { outcome: "no_installation"; message: string }>;
   };
   const unavailable = () => out.error(503, "unavailable", "GitHub did not answer. Try again shortly.", { retryAfterMs: 5_000 });
-  const installations: ComputerInstallation[] = (await account.listGitHubInstallations())
-    .filter((i) => i.state === "active")
-    .map((i) => ({ id: String(i.id), accountLogin: i.accountLogin }));
-  const target = selectTokenTarget([`${owner}/${repo}`], installations, []);
-  if (!target.ok) return out.error(409, "github_not_connected", target.error);
-  const minted = await account.mintGitHubInstallationToken({ installationId: target.installationId, repositories: [repo], permissions });
+  // One call: the owner's installation, and its token, which the account reuses while it lasts.
+  const minted = await account.gitHubRepoToken({ owner, repo, permissions });
+  if (minted.outcome === "no_installation") return out.error(409, "github_not_connected", minted.message);
+  if (minted.outcome === "not_connected") return out.error(409, "github_not_connected", "GitHub is not connected for this organization; connect it on the Computer page");
   if (minted.outcome !== "minted") return unavailable();
   return { owner, repo, number, github: repoCall(minted.token, owner, repo), unavailable };
 }

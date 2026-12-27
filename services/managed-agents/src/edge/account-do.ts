@@ -198,6 +198,8 @@ const SESSION_RECONCILE_INTERVAL_MS = 60 * 60_000;
 /** A live session is probed at most this often; a probe wakes its object. */
 const SESSION_RECONCILE_PROBE_INTERVAL_MS = 24 * 60 * 60_000;
 const SESSION_RECONCILE_BATCH = 100;
+/** A cached repository token is reused while it has at least this long left (GitHub gives an hour). */
+const REPO_TOKEN_SPARE_MS = 10 * 60_000;
 /** Maximum agent display-name length accepted from a deployment manifest. */
 const AGENT_DISPLAY_NAME_LIMIT = 80;
 // Slack names change rarely; a week keeps a rename from lingering forever.
@@ -1316,6 +1318,12 @@ export class AccountDurableObject extends DurableObject<Env> {
    * granted reads it again.
    */
   private readonly grantedPermissions = new Map<number, { permissions: Record<string, string>; readAt: number }>();
+
+  /**
+   * `gitHubRepoToken`'s tokens, by installation, repository and permissions.
+   * Memory only: a token lasts an hour, and one lost with the object is minted again.
+   */
+  private readonly repoTokens = new Map<string, { token: string; expiresAt: string }>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -3446,6 +3454,38 @@ export class AccountDurableObject extends DurableObject<Env> {
       return this.mintWithinGrant(installation, input.permissionsUpTo, input.repositories);
     }
     return this.mintForInstallation(installation, input.permissions, input.repositories);
+  }
+
+  /**
+   * A token for one repository's pull request (http/api/pull-access.ts): the
+   * installation of its owner, chosen as the Computer chooses, and a token
+   * minted once and reused while it has `REPO_TOKEN_SPARE_MS` left, so a
+   * click on Merge is not also a mint.
+   */
+  async gitHubRepoToken(input: {
+    owner: string;
+    repo: string;
+    permissions: Record<string, GitHubAppPermission>;
+  }): Promise<GitHubTokenMint | { outcome: "no_installation"; message: string }> {
+    const rows = this.ctx.storage.sql
+      .exec<GitHubInstallationRow>("SELECT * FROM github_installations WHERE state = 'active' ORDER BY account_login, id")
+      .toArray();
+    if (!rows.length) return { outcome: "no_installation", message: "GitHub is not connected for this organization; connect it on the Computer page" };
+    const installation = rows.find((r) => r.account_login.toLowerCase() === input.owner.toLowerCase());
+    if (!installation) {
+      const owners = rows.map((r) => r.account_login).join(", ");
+      return { outcome: "no_installation", message: `${input.owner}/${input.repo} is not in a GitHub account connected to this organization (connected: ${owners}); install the OpenComputer GitHub App there` };
+    }
+    const key = `${installation.id} ${input.repo.toLowerCase()} ${JSON.stringify(Object.entries(input.permissions).sort())}`;
+    const now = Date.now();
+    const had = this.repoTokens.get(key);
+    if (had && Date.parse(had.expiresAt) - now > REPO_TOKEN_SPARE_MS) return { outcome: "minted", ...had };
+    const minted = await this.mintForInstallation(installation, input.permissions, [input.repo]);
+    if (minted.outcome === "minted") {
+      for (const [k, v] of this.repoTokens) if (Date.parse(v.expiresAt) - now <= REPO_TOKEN_SPARE_MS) this.repoTokens.delete(k);
+      this.repoTokens.set(key, { token: minted.token, expiresAt: minted.expiresAt });
+    } else this.repoTokens.delete(key);
+    return minted;
   }
 
   /**

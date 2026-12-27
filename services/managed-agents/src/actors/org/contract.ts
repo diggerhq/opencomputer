@@ -67,6 +67,8 @@ export type PullRecord = {
   /** The head commit, whether it is a draft, and the conclusion of the last check suite completed on that head. */
   head?: string | null;
   draft?: boolean | null;
+  /** The branch it merges into, as GitHub last said. */
+  base?: string | null;
   checks?: string | null;
   /** A merge or revert begun from the surface and not yet answered by GitHub. `at`: ms. */
   merging?: { by: string; at: number; head: string };
@@ -247,8 +249,8 @@ export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert" | "anc
   /** Set by `proposal.accept` alone, for a `move` the copy from tracks carried: the depth cap does not refuse it. */
   carried?: true;
 };
-/** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. */
-export type MergeFacts = { number: number; base: string; head: string; method: MergeMethod | null; sha: string | null; branchDeleted: boolean };
+/** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. `base` null: not known yet (merged without reading the pull request first; the edge says it after). */
+export type MergeFacts = { number: number; base: string | null; head: string; method: MergeMethod | null; sha: string | null; branchDeleted: boolean };
 /** A merge's revert: its pull request, and whether GitHub merged it (`why` not, in its words). */
 export type RevertFacts = { number: number; url: string; title: string; merged: boolean; why: string | null };
 export type MutateReply =
@@ -373,7 +375,8 @@ export interface OrgRpc {
   search(p: Principal, q: { q: string; limit?: number; legacy?: boolean }): Promise<{ rows: Row[] }>;
   result(p: Principal, id: string): Promise<ResultRow | null>;
   /** Before the edge merges or reverts a result's pull request: whether `p` may, and the row. `replay`: the reply this request already got (its `Idempotency-Key`), to send again. */
-  mergeStart(p: Principal, id: string, m: Pick<MutateRequest, "name" | "args" | "idem">): Promise<Reply<{ result: ResultRow; replay: MutateReply | null }>>;
+  /** `intent`: begin the merge of that head too, as `mergeIntent` does, unless the request was already answered. */
+  mergeStart(p: Principal, id: string, m: Pick<MutateRequest, "name" | "args" | "idem">, intent?: { head: string }): Promise<Reply<{ result: ResultRow; replay: MutateReply | null }>>;
   /** The merge (of `head`) or revert `p` is about to ask GitHub for, so the webhook of it is theirs and nobody else begins one; null: GitHub refused, it is off. */
   mergeIntent(p: Principal, id: string, intent: { head: string } | "revert" | null): Promise<Reply<object>>;
   overview(p: Principal): Promise<Overview>;

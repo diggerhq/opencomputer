@@ -9534,6 +9534,22 @@ describe("GitHub repositories and the credential environment", () => {
       })).resolves.toMatchObject({ outcome: "failed", code: "github_permission_missing" });
       expect(github.mints).toEqual([]);
     });
+
+    it("a repository's token for its pull requests is minted once and reused; another owner's has no installation", async () => {
+      await installation("ghi_repo_token", 1685);
+      const github = grantingGitHub(appGrant);
+      const account = env.ACCOUNTS.getByName("local");
+      const token = (repo: string, owner = "octo-org") => account.gitHubRepoToken({ owner, repo, permissions: { contents: "write", pull_requests: "write" } });
+
+      await expect(token("service")).resolves.toMatchObject({ outcome: "minted", token: "ghs_agent" });
+      await expect(token("service")).resolves.toMatchObject({ outcome: "minted", token: "ghs_agent" });
+      await expect(token("other")).resolves.toMatchObject({ outcome: "minted" });
+      expect(github.mints).toEqual([
+        { permissions: { contents: "write", pull_requests: "write" }, repositories: ["service"] },
+        { permissions: { contents: "write", pull_requests: "write" }, repositories: ["other"] },
+      ]);
+      await expect(token("service", "someone-else")).resolves.toMatchObject({ outcome: "no_installation", message: expect.stringContaining("someone-else/service") });
+    });
   });
 });
 

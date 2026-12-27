@@ -7,7 +7,7 @@
 
 import type { CreateSession, MergeFacts, OrgRpc, RevertFacts } from "../../actors/org/contract.js";
 import type { Principal } from "../../auth/principal.js";
-import { deleteMergedBranch, findRevert, mergePull, openRevert, pullPub, readPull, type Failed, type RevertPull } from "../../edge/github-pull.js";
+import { deleteMergedBranch, findRevert, mergePull, openRevert, pullPub, readPull, type Failed, type Pull, type RevertPull } from "../../edge/github-pull.js";
 import { pullAccess, type PullEnv } from "./pull-access.js";
 import { refusalOf, Reply } from "./reply.js";
 import { asObject, bodyOf } from "./request-body.js";
@@ -60,8 +60,29 @@ function record(c: Call, name: "result.merge" | "result.revert", args: Record<st
 const failedOf = (c: Call, unavailable: () => Response, f: Failed): Response =>
   f.status >= 500 ? unavailable() : f.status === 404 ? c.out.error(404, "not_found", "No such pull request.") : refused(c.out, "blocked", f.message);
 
+/** Each step's time and the path taken, logged once per merge: what a click on Merge waits for. */
+type Timing = { at: number; last: number; path: "direct" | "read" | null; steps: Record<string, number> };
+const lap = (t: Timing, step: string) => {
+  const now = Date.now();
+  t.steps[step] = now - t.last;
+  t.last = now;
+};
+
 /** `POST /work/results/{id}/merge { head?, at? }`. `head`: the commit the person saw; `at`: when they clicked (ms). */
 export async function resultMerge(c: Call): Promise<Response> {
+  const now = Date.now();
+  const t: Timing = { at: now, last: now, path: null, steps: {} };
+  const response = await merge(c, t);
+  console.log(JSON.stringify({ level: "info", event: "result_merge", resultId: c.resultId, status: response.status, path: t.path, ms: Date.now() - t.at, steps: t.steps }));
+  return response;
+}
+
+/**
+ * With the head they saw, GitHub is asked at once (`direct`): its merge itself refuses a changed
+ * head, a draft, a closed or a conflicting pull request, which is read only then, to say why. Without
+ * it (`read`), the pull request is read first, as it has to be to know its head.
+ */
+async function merge(c: Call, t: Timing): Promise<Response> {
   const { out } = c;
   if (!PATH_ID.resultId!(c.resultId)) return out.error(404, "not_found", "No such result.");
   if (c.p.kind === "agent") return agentsDoNot(out);
@@ -71,48 +92,101 @@ export async function resultMerge(c: Call): Promise<Response> {
   if (head !== undefined && head !== null && !(typeof head === "string" && SHA.test(head))) return out.error(400, "invalid_request", "head is a commit.", { field: "head" });
   if (at !== undefined && at !== null && !(typeof at === "number" && Number.isFinite(at))) return out.error(400, "invalid_request", "at is a time in milliseconds.", { field: "at" });
   const args = { resultId: c.resultId, ...(typeof head === "string" ? { head } : {}), ...(typeof at === "number" ? { at } : {}) };
+  const stale = typeof at === "number" && Date.now() - at > STALE_MS;
+  const seen = typeof head === "string" ? head : null;
 
-  const started = await c.org().mergeStart(c.p, c.resultId, { name: "result.merge", args, ...(c.idem ? { idem: c.idem } : {}) });
+  // Org is told of the merge in the same call when the head is known: before GitHub is asked, as ever.
+  const started = await c.org().mergeStart(c.p, c.resultId, { name: "result.merge", args, ...(c.idem ? { idem: c.idem } : {}) }, seen && !stale ? { head: seen } : undefined);
+  lap(t, "start");
   if (!started.ok) return refusalOf(out, started);
   // A retry of a request already answered: its reply, and GitHub is not asked again.
   if (started.replay) return mutateReplyOf(out, started.replay);
-  if (typeof at === "number" && Date.now() - at > STALE_MS) return refused(out, "stale", "That click was a while ago. Merge again if you still mean it.");
+  if (stale) return refused(out, "stale", "That click was a while ago. Merge again if you still mean it.");
+  t.path = seen ? "direct" : "read";
+  /** The begun merge taken off again: GitHub refused it, or it was never asked. */
+  const letGo = () => c.org().mergeIntent(c.p, c.resultId, null).catch(() => undefined);
   const pull = await pullAccess(c.env, c.p, started.result, WRITE, out);
-  if (pull instanceof Response) return pull;
+  lap(t, "token");
+  if (pull instanceof Response) {
+    if (seen) await letGo();
+    return pull;
+  }
   const { github } = pull;
-  const read = await readPull(github, pull.number);
-  if (!read.ok) return failedOf(c, pull.unavailable, read);
-  const { pr } = read;
-  const base = pr.base?.ref;
-  const sha = pr.head?.sha;
-  if (typeof base !== "string" || typeof sha !== "string") return pull.unavailable();
   const number = Number(pull.number);
 
+  let pr: Pull | null = null;
+  let sha = seen;
+  let base = started.result.pull?.base ?? null;
+  if (sha === null) {
+    const read = await readPull(github, pull.number);
+    lap(t, "read");
+    if (!read.ok) return failedOf(c, pull.unavailable, read);
+    pr = read.pr;
+    if (typeof pr.base?.ref !== "string" || typeof pr.head?.sha !== "string") return pull.unavailable();
+    sha = pr.head.sha;
+    base = pr.base.ref;
+    const no = notMerging(c, args, pr, null);
+    if (no) return no;
+    const intent = await c.org().mergeIntent(c.p, c.resultId, { head: sha });
+    lap(t, "intent");
+    if (!intent.ok) return refusalOf(out, intent);
+  }
+
+  const merged = await mergePull(github, number, commitMessage("Merged", c.person), sha, `${pull.owner}/${pull.repo}`);
+  lap(t, "merge");
+  if (!merged.ok) {
+    // No answer is not a refusal: GitHub may have merged, and then the webhook's merge is this person's.
+    if (merged.status >= 500) return pull.unavailable();
+    await letGo();
+    // Why, in the words a refusal here has: read now when it was not before.
+    if (pr === null) {
+      const read = await readPull(github, pull.number);
+      lap(t, "why");
+      const no = read.ok ? notMerging(c, args, read.pr, seen) : null;
+      if (no) return no;
+    }
+    if (merged.status === 409) return refused(out, "changed", "The pull request changed since you looked.");
+    return refused(out, "blocked", merged.message);
+  }
+  const facts = { number, base, head: sha, method: merged.method, sha: merged.sha };
+  const done = record(c, "result.merge", args, { merge: { ...facts, branchDeleted: false } }).finally(() => lap(t, "record"));
+  // Past the reply: the branch's tidying, and what it adds to the record (a branch deleted, the base when it was not known).
+  c.waitUntil?.(
+    (async () => {
+      await done.catch(() => undefined);
+      if (pr === null) {
+        const read = await readPull(github, pull.number);
+        if (!read.ok) return;
+        pr = read.pr;
+      }
+      const branchDeleted = await deleteMergedBranch(github, pr).catch(() => false);
+      const truly = typeof pr.base?.ref === "string" ? pr.base.ref : base;
+      if (!branchDeleted && truly === base) return;
+      await c.org().mutate(c.p, { name: "result.merge", args, merge: { ...facts, base: truly, branchDeleted }, ...(c.trace ? { trace: c.trace } : {}) });
+    })().catch(() => undefined),
+  );
+  return done;
+}
+
+/**
+ * What stops this merge, read from the pull request: merged before (recorded, and nothing merged
+ * again), closed, a draft, changed since they looked (`seen`, or the request's own head), or conflicting.
+ */
+function notMerging(c: Call, args: Record<string, unknown>, pr: Pull, seen: string | null): Promise<Response> | Response | null {
+  const { out } = c;
+  const base = pr.base?.ref;
+  const sha = pr.head?.sha;
+  if (typeof base !== "string" || typeof sha !== "string") return null;
+  const number = Number(pr.number);
   // Merged before (on GitHub, or by a try of this click whose record was lost): Org takes the state, and says whose it was.
   if (pr.merged) return record(c, "result.merge", args, { merge: { number, base, head: sha, method: null, sha: pr.merge_commit_sha ?? null, branchDeleted: false } });
   if (pr.state !== "open") return refused(out, "closed", "The pull request is closed.");
   if (pr.draft) return refused(out, "draft", "The pull request is a draft.");
+  const head = seen ?? (args.head as string | undefined);
   if (typeof head === "string" && head !== sha) return refused(out, "changed", "The pull request changed since you looked.", { head: sha });
   if (pr.mergeable === false) return refused(out, "conflicts", `The pull request conflicts with ${base}.`);
-  // Checks are GitHub's to enforce: a required one refuses the merge below, and the rest never hold it back.
-
-  const intent = await c.org().mergeIntent(c.p, c.resultId, { head: sha });
-  if (!intent.ok) return refusalOf(out, intent);
-  const merged = await mergePull(github, number, commitMessage("Merged", c.person), sha);
-  if (!merged.ok) {
-    // No answer is not a refusal: GitHub may have merged, and then the webhook's merge is this person's.
-    if (merged.status >= 500) return pull.unavailable();
-    await c.org().mergeIntent(c.p, c.resultId, null).catch(() => undefined);
-    if (merged.status === 409) return refused(out, "changed", "The pull request changed since you looked.");
-    return refused(out, "blocked", merged.message);
-  }
-  // One promise past the response: a connection dropped now loses neither the branch's tidying nor the record.
-  const done = (async () => {
-    const branchDeleted = await deleteMergedBranch(github, pr).catch(() => false);
-    return record(c, "result.merge", args, { merge: { number, base, head: sha, method: merged.method, sha: merged.sha, branchDeleted } });
-  })();
-  c.waitUntil?.(done.catch(() => undefined));
-  return done;
+  // Checks are GitHub's to enforce: a required one refuses the merge, and the rest never hold it back.
+  return null;
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

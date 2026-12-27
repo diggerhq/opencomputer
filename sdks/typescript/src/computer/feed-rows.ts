@@ -217,6 +217,8 @@ export interface PullRecord {
   /** The head commit, whether it is a draft, and the conclusion of the last check suite completed on that head. */
   head?: string | null;
   draft?: boolean | null;
+  /** The branch it merges into, as GitHub last said. */
+  base?: string | null;
   checks?: string | null;
   /** A merge or revert a person began here and GitHub has not answered yet. */
   merging?: { by: string; at: number; head: string };

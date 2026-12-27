@@ -913,6 +913,26 @@ describe("Org: a merge made with the button (work 118)", () => {
     });
   });
 
+  it("begins the merge in the call that starts it, keeps the base GitHub said, and a later word adds the deleted branch to the one line", async () => {
+    await withActor("merge-direct", async (org, _fakes, sql) => {
+      const { a, url, id, facts } = await setUp(org, "merge-direct", 59);
+      await org.acceptPull({ url, state: "open", checks: "success", title: "Login PR", head: HEAD, draft: false, base: "main", at: Date.now() });
+      expect((await org.result(a, id))!.pull).toMatchObject({ base: "main" });
+      const start = { name: "result.merge", args: { resultId: id, head: HEAD }, idem: "d1" };
+      expect(await org.mergeStart(a, id, start, { head: HEAD })).toMatchObject({ ok: true, replay: null });
+      expect((await org.result(a, id))!.pull).toMatchObject({ merging: { by: "user:usr_a", head: HEAD } });
+      // Merged without reading the pull request: the base is not known yet, then the edge says it with the branch it deleted.
+      const reply = await org.mutate(a, { ...start, merge: { ...facts, base: null, branchDeleted: false } });
+      expect(reply).toMatchObject({ value: { op: lines(sql)[0]!.id, branchDeleted: false } });
+      await org.mutate(a, { name: "result.merge", args: start.args, merge: { ...facts, branchDeleted: true } });
+      expect(lines(sql)).toHaveLength(1);
+      expect(JSON.parse(sql.exec<{ args: string }>("SELECT args FROM op WHERE id = ?", lines(sql)[0]!.id)[0]!.args)).toMatchObject({ base: "main", branchDeleted: true });
+      // A request already answered is its reply, and begins nothing.
+      expect(await org.mergeStart(a, id, start, { head: HEAD })).toMatchObject({ ok: true, replay: reply });
+      expect((await org.result(a, id))!.pull!.merging).toBeUndefined();
+    });
+  });
+
   it("a merge whose record the edge lost is still its person's: the webhook makes the line, and a retry finds it", async () => {
     await withActor("merge-lost", async (org, _fakes, sql) => {
       const { a, thread, id, merged, facts } = await setUp(org, "merge-lost", 62);
