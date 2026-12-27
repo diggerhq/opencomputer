@@ -7,9 +7,8 @@
 
 import { crockfordId } from "../../ids/crockford.js";
 import type { Sql } from "../../durable/sql.js";
-import type { Raw } from "./records.js";
+import type { Raw, SessionRec } from "./records.js";
 import { raised } from "./schedule-result.js";
-import { IS_SCHEDULE_NEED } from "./schedule-rows.js";
 import type { Tx } from "./tx.js";
 
 export interface NeedRec extends Raw {
@@ -34,9 +33,14 @@ export type NeedAnswer = { option?: number; text?: string; via: "choice" | "repl
 
 export const readNeed = (sql: Sql, id: string): NeedRec | null => sql.exec<NeedRec>("SELECT * FROM need WHERE id = ?", id)[0] ?? null;
 
-/** A thread's open needs, oldest first: what its agent asks. The platform's own need about a schedule is not among them (schedule-need.ts). */
+/** The one need the platform raises about a thread that ran its fill of turns with nobody in it (unattended.ts) has the thread's own id for its suffix, as a schedule's has the schedule's (`needOfSchedule`), so there is never a second. */
+export const needOfThread = (id: string): string => `nd_${id.slice(3)}`;
+/** SQL: whether a `need` row is one of those two: the platform's own, which the agent did not raise and does not hear of. A schedule's is one until the schedule has ended: then there is nothing left to press, and it closes as any need does. */
+export const IS_PLATFORM_NEED = "(need.id = 'nd_' || substr(need.session_id, 4) OR EXISTS (SELECT 1 FROM schedule WHERE schedule.id = 'sch_' || substr(need.id, 4) AND schedule.status != 'ended'))";
+
+/** A thread's open needs, oldest first: what its agent asks. The platform's own, about a schedule or the thread itself, are not among them (schedule-need.ts, unattended.ts). */
 export const openNeeds = (sql: Sql, sessionId: string): NeedRec[] =>
-  sql.exec<NeedRec>(`SELECT * FROM need WHERE session_id = ? AND state = 'open' AND NOT ${IS_SCHEDULE_NEED} ORDER BY created_at, id`, sessionId);
+  sql.exec<NeedRec>(`SELECT * FROM need WHERE session_id = ? AND state = 'open' AND NOT ${IS_PLATFORM_NEED} ORDER BY created_at, id`, sessionId);
 
 /** All a thread shows as open: with the platform's own. */
 export const shownNeeds = (sql: Sql, sessionId: string): NeedRec[] =>
@@ -71,6 +75,25 @@ export function addNeed(
   settle(tx, n.sessionId);
   raised(tx, n.sessionId);
   return id;
+}
+
+/** Raise one of the platform's own needs, or say in it what is so now: its id is fixed, so there is never a second. */
+export function platformNeed(tx: Tx, n: { id: string; session: Pick<SessionRec, "id" | "audience">; what: string; options: { label: string }[] | null }): void {
+  tx.sql.exec(
+    `INSERT INTO need (id, session_id, what, options, recommend, holds, state, at_seq, at_call, turn_id, created_at, version, audience)
+     VALUES (?, ?, ?, ?, NULL, NULL, 'open', ?, NULL, NULL, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET what = excluded.what, options = excluded.options, state = 'open', answer = NULL, answered_by = NULL, answered_at = NULL,
+       at_seq = excluded.at_seq, created_at = excluded.created_at, version = excluded.version`,
+    n.id,
+    n.session.id,
+    n.what.slice(0, 500),
+    n.options && JSON.stringify(n.options),
+    tx.anchorFor(n.session.id).seq,
+    tx.now,
+    tx.version(),
+    n.session.audience,
+  );
+  settle(tx, n.session.id);
 }
 
 /** Close one open need. False when it was not open. */
@@ -147,7 +170,7 @@ export function answerNotice({ need, choice }: CardAnswer, open: readonly NeedRe
 
 /** The needs of a thread its owner put away that its agent has not heard of, marked as told. */
 export function takeDismissed(tx: Tx, sessionId: string): NeedRec[] {
-  const rows = tx.sql.exec<NeedRec>(`SELECT * FROM need WHERE session_id = ? AND state = 'void' AND json_extract(answer, '$.via') = 'dismiss' AND json_extract(answer, '$.told') IS NULL AND NOT ${IS_SCHEDULE_NEED} ORDER BY created_at, id`, sessionId);
+  const rows = tx.sql.exec<NeedRec>(`SELECT * FROM need WHERE session_id = ? AND state = 'void' AND json_extract(answer, '$.via') = 'dismiss' AND json_extract(answer, '$.told') IS NULL AND NOT ${IS_PLATFORM_NEED} ORDER BY created_at, id`, sessionId);
   for (const n of rows) {
     tx.sql.exec("UPDATE need SET answer = ? WHERE id = ?", JSON.stringify({ via: "dismiss", told: true } satisfies NeedAnswer), n.id);
     tx.stamp("need", n.id);

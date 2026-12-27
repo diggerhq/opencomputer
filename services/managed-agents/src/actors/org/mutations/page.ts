@@ -10,7 +10,7 @@
 import type { Principal } from "../../../auth/principal.js";
 import { isPerson } from "../audience.js";
 import { hasLink, linkSummary } from "../links.js";
-import { openNeeds, readNeed, settle, type NeedAnswer } from "../needs.js";
+import { needOfThread, openNeeds, readNeed, settle, type NeedAnswer } from "../needs.js";
 import { arrangementOf, madeOnPage } from "../page.js";
 import { parse } from "../parse-json.js";
 import { readSession } from "../records.js";
@@ -114,6 +114,8 @@ const pageDismiss: MutationFn = (tx, p, args) => {
     const need = readNeed(tx.sql, needId);
     if (need?.session_id !== s.id) return refuse("not_found", "needId");
     if (need.state !== "open") return refuse("refused", "not_open", { state: need.state });
+    // It says how the thread is, held until someone is back (unattended.ts), and goes when that does.
+    if (need.id === needOfThread(s.id)) return refuse("refused", "not_dismissable");
     ch.set("need", need.id, { state: "void", answer: JSON.stringify({ via: "dismiss" } satisfies NeedAnswer), answered_by: by, answered_at: tx.now });
     settle(tx, s.id);
   }

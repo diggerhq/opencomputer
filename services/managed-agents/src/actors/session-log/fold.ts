@@ -25,6 +25,7 @@ import type { ApiEvent, Ask, SessionStatus, Steering, Subagent, SubagentStatus, 
 import { actorOf, bool, int, normalizeAsk, normalizeSubagent, obj, personOf, str } from "./event-data.js";
 import type { FoldState, FoldStore, TurnRecord } from "./fold-state.js";
 import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
+import { personIn, wrote } from "./turn-cause.js";
 import { addUsage, newTurn, publicTurn, turnSummary } from "./turns.js";
 import { truncateUtf8 } from "./utf8.js";
 
@@ -36,12 +37,24 @@ const ENDED_SUBAGENT_STATUSES = new Set<SubagentStatus>(["completed", "failed", 
 /** The events in which the agent said something to the session's people (spec 35.2, `lastAgentSeq`). */
 const AGENT_SPOKE = new Set(["message.completed", "ask.opened", "turn.completed", "turn.failed"]);
 
+/**
+ * Whether the event is news to the session's people. In a turn no person is in, only a question is, and its end, unless it
+ * ended silent (design 028 5.4): until then nobody knows whether it has anything to say.
+ */
+function isNews(state: FoldState, store: FoldStore, event: ApiEvent, data: Record<string, unknown>): boolean {
+  if (!AGENT_SPOKE.has(event.type) || (event.type === "message.completed" && data.parentCallId != null)) return false;
+  const turn = event.turnId ? store.turn(event.turnId)?.turn : undefined;
+  if (!turn || personIn(state, turn)) return true;
+  return event.type === "ask.opened" || event.type === "turn.failed" || (event.type === "turn.completed" && !bool(data.silent));
+}
+
 /** Fold one recorded event into `state` and `store`. */
 export function applyEvent(state: FoldState, store: FoldStore, sessionId: string, event: ApiEvent): void {
   state.lastActiveAt = event.createdAt;
   const data = obj(event.data);
   const turnId = event.turnId;
-  if (AGENT_SPOKE.has(event.type) && (event.type !== "message.completed" || data.parentCallId == null)) state.lastAgentSeq = event.seq;
+  const news = isNews(state, store, event, data);
+  if (news) state.lastAgentSeq = event.seq;
   switch (event.type) {
     case "session.created": {
       state.title = str(data.title) ?? state.title;
@@ -170,7 +183,7 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
       if (event.type === "turn.completed") {
         turn.status = "completed";
         turn.text = str(data.text);
-        if (turn.text !== null) state.lastText = turn.text.slice(0, LAST_TEXT_CHARS);
+        if (news && turn.text !== null) state.lastText = turn.text.slice(0, LAST_TEXT_CHARS);
       } else if (event.type === "turn.failed") {
         turn.status = "failed";
         const e = obj(data.error);
@@ -189,7 +202,7 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
       return;
     }
     case "message.completed": {
-      if (data.parentCallId == null) {
+      if (news) {
         const text = str(data.text);
         if (text !== null) state.lastText = text.slice(0, LAST_TEXT_CHARS);
       }
@@ -234,6 +247,7 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
         answer: closed.answer,
       };
       store.putAsk({ ask, seq: existing?.seq ?? event.seq });
+      if (ask.turnId && wrote(ask.closedBy)) state.answeredTurn = ask.turnId;
       return;
     }
     case "subagent.started": {

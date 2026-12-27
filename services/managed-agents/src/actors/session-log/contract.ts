@@ -208,7 +208,9 @@ export type Inbox = { entries: InboxEntry[]; epoch: number; lastSeq: number };
 export type AcceptResult =
   /** `outcome`: the entry's as `accept` returned (`waiting` unless it waited and the drain was done). */
   | { ok: true; id: string; duplicate: boolean; outcome: EntryOutcome }
-  | { ok: false; code: "not_found" | "forbidden" | "idempotency_conflict" | "inbox_full" | "agent_turns" };
+  | { ok: false; code: "not_found" | "forbidden" | "idempotency_conflict" | "inbox_full" }
+  /** No person has been here for too many turns (unattended.ts); `until` is when it takes them again of itself, null for never. */
+  | { ok: false; code: "agent_turns"; until: number | null };
 /** A refused entry's error as the host (or the drain) gave it: its HTTP `status` when it has one, and its other fields (`turn`, `feature`, …). */
 export type EntryError = { code: string; message: string; status?: number; [field: string]: unknown };
 export type DeliveredOutcome = { ok: true; result?: unknown } | ({ ok: false } & EntryError);
@@ -259,8 +261,10 @@ export interface SessionLogRpc {
   // ---------------------------------------------------------------- Org
   /** Kept only if `access.revision` is newer. */
   setAccess(access: Access): Promise<void>;
-  /** A person attends to what runs here without writing in it (design 027 5.1): the turns nobody asked for are counted from none again. */
+  /** A person attends to what runs here without writing in it (design 028 5.6): the turns nobody asked for are counted from none again. */
   attended(): Promise<void>;
+  /** Whether it takes no turns nobody asked for now, and until when. */
+  refusing(): Promise<{ until: number | null } | null>;
   destroy(): Promise<void>;
 
   // ---------------------------------------------------------------- readers (the HTTP API, Live)
@@ -290,7 +294,7 @@ export interface SessionLogRpc {
 export interface Summary extends LogSummary {
   /** Counts changes to this summary; never reused, also across epochs. */
   revision: number;
-  /** seq of the newest message.completed, ask.opened, turn.completed or turn.failed. */
+  /** seq of the newest message.completed, ask.opened, turn.completed or turn.failed; of a turn no person is in, only its end, unless it ended silent (design 028 5.4). */
   lastAgentSeq: number;
   agentTitle: string | null;
   /**

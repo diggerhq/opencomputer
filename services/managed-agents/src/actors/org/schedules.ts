@@ -22,6 +22,7 @@ import { nextOf } from "./schedule-time.js";
 import { startThread } from "./start-thread.js";
 import { emptySummary } from "./summary.js";
 import { transact, type Tx } from "./tx.js";
+import { attend } from "./unattended.js";
 import { quoted } from "./work.js";
 
 /** A schedule whose claim fails, and whose failure cannot be recorded either, is tried again after this, not at once. */
@@ -70,7 +71,7 @@ function sweep(sql: Sql, now: number, failed: (what: string, error: unknown) => 
 
 // ------------------------------------------------------------------ one slot
 
-type Slot = { at: number | null; manual: boolean; attended?: boolean };
+type Slot = { at: number | null; manual: boolean; /** The person who asked for it. */ attendedBy?: string };
 
 /** Take the latest of a schedule's due slots, move it to its next, and `start` a run. */
 function claim(tx: Tx, id: string, start: (tx: Tx, s: ScheduleRec, slot: Slot) => unknown): void {
@@ -95,8 +96,8 @@ function claim(tx: Tx, id: string, start: (tx: Tx, s: ScheduleRec, slot: Slot) =
   if (claimed(tx, s, at)) return;
   const underWay = runsUnderWay(tx, s.id);
   // Its one time is never given up to a run a person asked for.
-  if (when.type !== "at" && underWay >= (s.overlap === "skip" ? 1 : SCHEDULE_RUNNING_MAX)) addRun(tx, s, { at, manual: false, status: "skipped" });
-  else start(tx, readSchedule(tx.sql, s.id)!, { at, manual: false });
+  if (when.type === "cron" && underWay >= (s.overlap === "skip" ? 1 : SCHEDULE_RUNNING_MAX)) addRun(tx, s, { at, manual: false, status: "skipped" });
+  else start(tx, readSchedule(tx.sql, s.id)!, { at: when.type === "event" ? null : at, manual: false });
 }
 
 export const runsUnderWay = (tx: Tx, scheduleId: string): number =>
@@ -145,7 +146,7 @@ export function startRun(tx: Tx, s: ScheduleRec, slot: Slot): string {
     endRun(tx, run, "failed", { code: "session_done", message: "Its thread is Done." });
   } else if (s.action === "turn") {
     tx.sql.exec("UPDATE schedule_run SET run_session = ?, turn_id = ? WHERE id = ?", at.id, turnId, run.id);
-    tx.accept(at.id, { id: turnId, kind: "turn", body: { input: turnInput(s, run), ifBusy: "queue" }, runId: run.id, ...(slot.attended ? { attended: true } : {}) });
+    tx.accept(at.id, { id: turnId, kind: "turn", body: { input: turnInput(s, run), ifBusy: "queue" }, runId: run.id });
   } else if (placeRefusal(tx.sql, null, at.id) === "too_deep") {
     endRun(tx, run, "failed", { code: "too_deep", message: "Its thread is too deep for a thread under it." });
   } else {
@@ -170,11 +171,20 @@ export function startRun(tx: Tx, s: ScheduleRec, slot: Slot): string {
       },
       { firstInput: threadInput(tx, s, run, at), turnId, runId: run.id },
     );
-    // The turn is in another thread, and the person who asked for it is in this one: it counts as one attending here too.
-    if (slot.attended) tx.owe({ group: at.id, call: "SessionLog.attended", body: { sessionId: at.id } });
   }
+  // Whoever asked for it attends to this thread, also when its turn is in another.
+  if (slot.attendedBy) attend(tx, s.session_id, slot.attendedBy);
   armSchedules(tx.sql);
   return run.id;
+}
+
+/** Run a `turn` run once more that its thread did not take: the same run, from now, so its row says what became of it. */
+export function runAgain(tx: Tx, s: ScheduleRec, run: RunRec): void {
+  const turnId = crockfordId("tn", 12);
+  tx.sql.exec("UPDATE schedule_run SET status = 'pending', error = NULL, ended_at = NULL, created_at = ?, turn_id = ? WHERE id = ?", tx.now, turnId, run.id);
+  tx.accept(s.session_id, { id: turnId, kind: "turn", body: { input: turnInput(s, readRun(tx.sql, run.id)!), ifBusy: "queue" }, runId: run.id });
+  tx.stamp("schedule", s.id);
+  armSchedules(tx.sql);
 }
 
 const block = (lines: string[]): string => ["<platform-notice>", ...lines, "</platform-notice>"].join("\n");

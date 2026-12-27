@@ -26,7 +26,7 @@ import { orgOut, type OrgOut } from "./out.js";
 import { SCHEDULE_DUE } from "./schedule-active.js";
 import * as reads from "./schedule-reads.js";
 import { scheduledThread } from "./schedule-rows.js";
-import { ownerGone, runAccepted, unattended } from "./schedule-turns.js";
+import { ownerGone, runAccepted } from "./schedule-turns.js";
 import { runSchedules } from "./schedules.js";
 import { completeFolded, START_PURGE, STEPS, turnless } from "./schema.js";
 import * as sessions from "./sessions.js";
@@ -39,6 +39,7 @@ import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { attachmentKey, attachmentPrefix, type AttachmentsEnv } from "../../attachments/store.js";
 import { readSession, type SessionRec } from "./records.js";
+import { attendedOwed, HELD_DUE, hold, isOver, liftDue, liftsOf } from "./unattended.js";
 import { transact, wokenBy, type PublishOwed, type Tx, type WakeOwed } from "./tx.js";
 import { deleteThread } from "./mutations/thread.js";
 import { LINKS_DUE, linksOf, readLinks } from "./links.js";
@@ -159,17 +160,24 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const runId = body.runId as string | undefined;
         if (runId !== undefined && !reads.runPending(sql, runId)) return;
         const log = this.out.log(sessionId);
-        if (body.attended) await log.attended();
+        // A person is back: it hears that first, so it takes this.
+        if (attendedOwed(sql, sessionId)) await log.attended();
+        const lifts = liftsOf(sql, sessionId);
         // From whom the transaction owed it (a session's creator, a patch's caller), else the platform.
         const as = (body.principal as Principal | undefined) ?? platformPrincipal(this.org);
         const result = await log.accept(as, { id: body.id as string, kind: body.kind as never, body: body.body, ...(body.trace ? { trace: body.trace as string } : {}), ...(body.cause ? { cause: body.cause as string } : {}) });
+        if (!result.ok && result.code === "agent_turns") {
+          // A person came while it answered, or the day it was full for is over: its answer is from before that. Again.
+          if (liftsOf(sql, sessionId) !== lifts || isOver(result.until, Date.now())) throw new Error(result.code);
+          if (runId === undefined) {
+            const ns = body.ns as number[] | undefined;
+            this.settle((tx) => hold(tx, sessionId, { ns, until: result.until ?? null }));
+            if (ns) return;
+          }
+        }
         if (runId !== undefined) return this.settle((tx) => runAccepted(tx, runId, result));
         // Not there or not allowed: nothing a retry changes. Full: later.
-        if (!result.ok && result.code !== "not_found" && result.code !== "forbidden" && result.code !== "idempotency_conflict") {
-          // Reports nobody reads, to a thread whose schedules send them: they stop until a person is back (design 027 5.1).
-          if (result.code === "agent_turns" && body.report && this.settle((tx) => unattended(tx, sessionId))) return;
-          throw new Error(result.code);
-        }
+        if (!result.ok && result.code !== "not_found" && result.code !== "forbidden" && result.code !== "idempotency_conflict") throw new Error(result.code);
         return;
       }
       case "SessionLog.attended":
@@ -188,10 +196,12 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         // Queued behind a turn under way, never steered into it. A parent Done by now is not woken (5.4).
         const parent = readSession(sql, sessionId);
         if (!parent || parent.done_at !== null) return;
-        const { text, from } = work.digest(sql, sessionId, wokenBy(body as WakeOwed));
+        const ns = wokenBy(body as WakeOwed);
+        if (parent.held !== null) return this.settle((tx) => hold(tx, sessionId, { ns }));
+        const { text, from } = work.digest(sql, sessionId, ns);
         if (from.length === 0) return;
         const cause = from.length === 1 ? `report:${from[0]}` : "platform:report";
-        return this.send("SessionLog.accept", { sessionId, id: body.id, kind: "turn", body: { input: text, ifBusy: "queue" }, cause, report: true });
+        return this.send("SessionLog.accept", { sessionId, id: body.id, kind: "turn", body: { input: text, ifBusy: "queue" }, cause, ns });
       }
       case "Actor.began": {
         // Threads that began outside the app with no place: each one's first message, read from its log now (org/actor.ts).
@@ -299,8 +309,12 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         runSchedules(sql, Date.now(), (schedule, error) => this.emit("org.schedule_failed", { schedule, error: errorText(error) }, "error"));
         this.flush();
       },
+      // The day's bound on turns nobody attends to ended for the threads held by it (unattended.ts).
+      [HELD_DUE]: () => this.settle(liftDue),
       age: () => {
         work.age(sql, Date.now());
+        // One an Undo of its Done brought back held is let go here.
+        transact(sql, Date.now(), liftDue);
         alarms.set(sql, "age", Date.now() + AGE_EVERY_MS);
         this.flush();
       },
@@ -594,6 +608,13 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async addSurface(sessionId: string, surface: SurfaceSpec): Promise<void> {
     sessions.addSurface(this.sql, Date.now(), sessionId, surface);
     this.flush();
+  }
+
+  async unattended(sessionId: string): Promise<void> {
+    // Asked again, as a person can have come since it said so, and be known here or there first.
+    const lifts = liftsOf(this.sql, sessionId);
+    const refusing = await this.out.log(sessionId).refusing();
+    if (refusing && !isOver(refusing.until, Date.now()) && !attendedOwed(this.sql, sessionId) && liftsOf(this.sql, sessionId) === lifts) this.settle((tx) => hold(tx, sessionId, { until: refusing.until }));
   }
 
   async isAdmin(member: string): Promise<boolean> {

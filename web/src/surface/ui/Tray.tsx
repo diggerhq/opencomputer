@@ -322,7 +322,8 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
               </Button>
             </Tip>
           )}
-          {dismiss(need.id)}
+          {/* The thread's own need, on what it holds: it closes when the thread goes on, and only then. */}
+          {need.id !== `nd_${thread.id.slice(3)}` && dismiss(need.id)}
         </div>
       </>
     )

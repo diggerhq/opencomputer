@@ -7,8 +7,9 @@ import { SCHEDULE_FAILURES_MAX } from "./limits.js";
 import { Changes } from "./mutations/changes.js";
 import { markDone, reopenChain } from "./mutations/done.js";
 import { chainOf, descendantsOf, readSession, type SessionRec } from "./records.js";
+import { IS_PLATFORM_NEED } from "./needs.js";
 import { clearNeed, raiseNeed } from "./schedule-need.js";
-import { IS_SCHEDULE_NEED, liveSchedules, readRun, readSchedule, type RunRec, type ScheduleRec } from "./schedule-rows.js";
+import { readRun, readSchedule, type RunRec, type ScheduleRec } from "./schedule-rows.js";
 import { summaryOf, working } from "./summary.js";
 import type { Tx } from "./tx.js";
 
@@ -16,8 +17,8 @@ export type RunError = { code: string; message: string };
 
 /** `rule:quiet-run`: a run that raised nothing closes its own thread (5.3). */
 export const QUIET_RULE = "rule:quiet-run";
-/** Failures that say nothing of the schedule: a person stopped the run, or deleted its thread. */
-const UNCOUNTED: ReadonlySet<string> = new Set(["cancelled", "deleted"]);
+/** Failures that say nothing of the schedule: a person stopped the run, or deleted its thread, or the thread takes no turns until a person is back (unattended.ts). */
+const UNCOUNTED: ReadonlySet<string> = new Set(["cancelled", "deleted", "agent_turns"]);
 
 /** Whether the thread's harness itself waits for the person: a secret, a connection, an approval. Read from its log's summary, as it has no need. */
 const asks = (s: SessionRec | null, since = 0): boolean => s !== null && summaryOf(s).asks.some((a) => a.status === "open" && Date.parse(a.createdAt) >= since);
@@ -29,19 +30,12 @@ function shown(tx: Tx, run: Pick<RunRec, "id" | "schedule_id">): void {
   if (readSchedule(tx.sql, run.schedule_id)?.last_run === run.id) tx.stamp("schedule", run.schedule_id);
 }
 
-/** Pause a schedule by the platform, and say so. */
+/** Pause a schedule by the platform, and say so: of one paused as `unattended`, its thread's one need does (unattended.ts), and a need of its own, of a run that failed, stays. */
 export function pauseByPlatform(tx: Tx, s: ScheduleRec, reason: "failures" | "unattended" | "owner_gone", error: RunError | null = null): void {
   const ch = new Changes(tx, "platform");
   ch.set("schedule", s.id, { status: "paused", status_by: "platform", status_reason: reason });
   ch.op({ name: "schedule.change", args: { sid: s.session_id, scheduleId: s.id, status: "paused" }, sessionId: s.session_id, audience: s.audience });
-  raiseNeed(tx, readSchedule(tx.sql, s.id)!, error);
-}
-
-/** The brake (5.1): the thread takes no more turns until a person writes in it, so nothing on it runs until they resume it. */
-export function brake(tx: Tx, sessionId: string): boolean {
-  const active = liveSchedules(tx.sql, sessionId).filter((s) => s.status === "active");
-  for (const s of active) pauseByPlatform(tx, s, "unattended");
-  return active.length > 0;
+  if (reason !== "unattended") raiseNeed(tx, readSchedule(tx.sql, s.id)!, error);
 }
 
 /** A run is over: its status, and what that means for its schedule. */
@@ -59,8 +53,6 @@ export function endRun(tx: Tx, run: RunRec, status: Extract<RunStatus, "quiet" |
   if (UNCOUNTED.has(error!.code)) return;
   const failures = s.failures + 1;
   tx.sql.exec("UPDATE schedule SET failures = ? WHERE id = ?", failures, s.id);
-  // The thread takes no turns, so its other schedules stop too, also when this one ran its one time and has ended.
-  if (error!.code === "agent_turns" && brake(tx, s.session_id) && s.status === "active") return;
   if (s.status === "active" && failures >= SCHEDULE_FAILURES_MAX) pauseByPlatform(tx, { ...s, failures }, "failures", error);
   // Paused already: its need says why, and a run asked for by hand that failed shows on its row.
   else if (s.status !== "paused") raiseNeed(tx, { ...s, failures }, error);
@@ -96,7 +88,7 @@ function raisedBy(tx: Tx, run: RunRec, s: Pick<ScheduleRec, "action">): boolean 
   const since = run.created_at;
   return (
     asks(readSession(tx.sql, at), since) ||
-    any(tx, `SELECT 1 FROM need WHERE session_id = ? AND created_at >= ? AND NOT ${IS_SCHEDULE_NEED}`, at, since) ||
+    any(tx, `SELECT 1 FROM need WHERE session_id = ? AND created_at >= ? AND NOT ${IS_PLATFORM_NEED}`, at, since) ||
     any(tx, "SELECT 1 FROM note WHERE session_id = ? AND created_at >= ?", at, since) ||
     any(tx, "SELECT 1 FROM result WHERE session_id = ? AND created_at >= ?", at, since) ||
     any(tx, "SELECT 1 FROM occurrence WHERE session_id = ? AND kind = 'result.changed' AND at > ?", at, since) ||

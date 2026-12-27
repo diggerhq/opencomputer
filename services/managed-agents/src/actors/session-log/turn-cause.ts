@@ -1,11 +1,20 @@
 // Why a turn ran (design 026 5.7), and the one cause the public API shows: a schedule's run (design 027 8.3).
 
 import type { ApiEvent, Turn } from "../../api-objects/objects.js";
-import type { Principal } from "../../auth/principal.js";
+import { byOfActor, type Principal } from "../../auth/principal.js";
 import { answersOne } from "../org/contract.js";
+import type { FoldState } from "./fold-state.js";
 
 /** What a person's actor is woken with (org/actor.ts). */
 export const ACTOR_CAUSES: ReadonlySet<string> = new Set(["platform:asked", "platform:began"]);
+
+/** Whether an actor is a person. */
+export const wrote = (actor: Turn["author"]): boolean => byOfActor(actor)?.startsWith("user:") ?? false;
+
+/** Whether a person is in a turn (design 028 5.4): they asked for it, or wrote or answered in it while it ran. */
+export function personIn(state: Pick<FoldState, "answeredTurn">, turn: Pick<Turn, "id" | "author" | "cause" | "steering">): boolean {
+  return state.answeredTurn === turn.id || wrote(turn.author) || turn.steering.some((s) => wrote(s.author)) || ACTOR_CAUSES.has(turn.cause ?? "");
+}
 
 /** Why turn `id` ran: the cause its inbox entry was accepted with; null when no entry asked for it. */
 export function causeOfTurn(sql: SqlStorage, id: string): string | null {

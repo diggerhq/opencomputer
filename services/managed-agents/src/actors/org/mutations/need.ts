@@ -4,11 +4,12 @@ import { crockfordId } from "../../../ids/crockford.js";
 import { byOf } from "../../../auth/principal.js";
 import { parse } from "../parse-json.js";
 import { answerCause } from "../contract.js";
-import { answerNotice, closeNeed, openNeeds, readNeed, settle, type NeedAnswer, type NeedRec } from "../needs.js";
+import { answerNotice, closeNeed, needOfThread, openNeeds, readNeed, settle, type NeedAnswer, type NeedRec } from "../needs.js";
 import { readSession, type SessionRec } from "../records.js";
 import { RESUME } from "../schedule-need.js";
-import { scheduleOfNeed, type ScheduleRec } from "../schedule-rows.js";
+import { ownerLeft, scheduleOfNeed, type ScheduleRec } from "../schedule-rows.js";
 import type { Tx } from "../tx.js";
+import { attend } from "../unattended.js";
 import { isOwnSession, seesSession, writesSession } from "../who-may.js";
 import type { Principal } from "../../../auth/principal.js";
 import { optStr } from "./args.js";
@@ -50,6 +51,9 @@ const needAnswer: MutationFn = (tx, p, args) => {
   if ("ok" in found) return found;
   const { need, s } = found;
   if (p.kind === "agent" || !writesSession(tx.sql, p, s)) return refuse("not_found");
+  const ofThread = need.id === needOfThread(s.id);
+  // What the platform's own said is over, as when the day ended while they typed: what they wrote is still their message.
+  if (need.state !== "open" && words !== null && (ofThread || scheduleOfNeed(tx.sql, need.id))) return applied({ turnId: say(tx, s, p, words) });
   if (need.state !== "open") return refuse("refused", "not_open", { state: need.state });
   const options = parse<NeedOption[]>(need.options, []);
   const index = typeof option === "number" ? option : null;
@@ -57,7 +61,16 @@ const needAnswer: MutationFn = (tx, p, args) => {
   const answer: NeedAnswer = { ...(index !== null ? { option: index } : {}), ...(words !== null ? { text: words } : {}), via: index !== null ? "choice" : "reply" };
   const by = byOf(p);
   const schedule = index === null ? null : scheduleOfNeed(tx.sql, need.id);
-  if (schedule) return pressed(tx, p, args, schedule, options[index!]!.label);
+  if (schedule) {
+    const done = pressed(tx, p, args, schedule, options[index!]!.label);
+    return done.ok && words !== null ? applied({ ...(done.value as object | undefined), turnId: say(tx, s, p, words) }) : done;
+  }
+  if (ofThread) {
+    if (words === null && ownerLeft(tx.sql, s.id)) return refuse("forbidden", "owner_gone");
+    attend(tx, s.id, by);
+    // The agent did not raise it: what they wrote is a message like any other of theirs.
+    return words === null ? applied() : applied({ turnId: say(tx, s, p, words) });
+  }
   closeNeed(tx, need, "answered", by, answer);
   settle(tx, s.id);
   const choice = index !== null ? options[index]! : null;
@@ -68,7 +81,14 @@ const needAnswer: MutationFn = (tx, p, args) => {
   return applied({ turnId });
 };
 
-/** A choice on the platform's own need about a schedule does what it says, and sends no turn: the need closes with it (`scheduleChanged`). */
+/** A person's words to the thread, as their own turn: its id. */
+function say(tx: Tx, s: SessionRec, p: Principal, input: string): string {
+  const id = crockfordId("tn", 12);
+  tx.accept(s.id, { id, kind: "turn", body: { input, ifBusy: "queue" } }, p.kind === "platform" ? undefined : p);
+  return id;
+}
+
+/** A choice on the platform's own need about a schedule does what it says, and sends no turn of itself: the need closes with it (`scheduleChanged`). */
 function pressed(tx: Tx, p: Principal, args: Record<string, unknown>, l: ScheduleRec, label: string): MutationOutcome {
   const at = { ...args, sid: l.session_id, scheduleId: l.id };
   return label === RESUME ? scheduleChange(tx, p, { ...at, status: "active" }, {}) : scheduleEnd(tx, p, at, {});
@@ -80,7 +100,7 @@ const needWithdraw: MutationFn = (tx, p, args) => {
   const found = needOf(tx, p, args.needId);
   if ("ok" in found) return found;
   const { need, s } = found;
-  if (!(p.kind === "platform" || isOwnSession(p, s.id))) return refuse("not_found");
+  if (!(p.kind === "platform" || isOwnSession(p, s.id)) || need.id === needOfThread(s.id)) return refuse("not_found");
   if (need.state !== "open") return need.state === "withdrawn" ? applied() : refuse("refused", "not_open", { state: need.state });
   closeNeed(tx, need, "withdrawn", byOf(p));
   settle(tx, s.id);
