@@ -91,6 +91,8 @@ export class Segment {
   private flushing = false;
   private chain: Promise<unknown>;
   private closed = false;
+  /** Never posted. */
+  private dropped = false;
   private started = false;
   private mode: 'native' | 'edit' = nativeStreaming ? 'native' : 'edit';
   /** When the oldest change not yet written was made (`performance.now()`); a timer tick is not a change. Telemetry only. */
@@ -98,13 +100,20 @@ export class Segment {
   /** The same for the oldest model text not yet written (design 022, 8.2: Slack's text lag). Telemetry only. */
   private textSince?: number;
 
-  /** `after`: nothing is posted before it settles (a session's intro, which must read above this message). */
+  /** `after`: nothing is posted before it settles (a session's intro, which must read above this message), and nothing at all when it says false (a silent turn's, silence.ts). */
   constructor(
     private client: WebClient,
     private target: Target,
     after?: Promise<unknown>,
   ) {
-    this.chain = after ? after.catch(() => {}) : Promise.resolve();
+    const ready = (show: unknown) => {
+      this.dropped = show === false;
+      if (show !== 'withheld') return;
+      const now = performance.now(); // what was withheld on purpose waits for Slack only from here
+      if (this.since !== undefined) this.since = now;
+      if (this.textSince !== undefined) this.textSince = now;
+    };
+    this.chain = after ? after.then(ready, () => {}) : Promise.resolve();
   }
 
   get empty() {
@@ -264,7 +273,7 @@ export class Segment {
   }
 
   private enqueue(fn: () => Promise<unknown>) {
-    this.chain = this.chain.then(fn).catch((e) => log.error('segment', e?.data ?? e));
+    this.chain = this.chain.then(() => (this.dropped ? undefined : fn())).catch((e) => log.error('segment', e?.data ?? e));
     return this.chain;
   }
 

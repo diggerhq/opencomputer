@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { Button } from '@/components/ui/button'
 import {
@@ -54,10 +54,12 @@ export function MenuItems({ items, before }: { items: MenuItem[]; before?: () =>
 export function MenuButton({
   items,
   label = 'More',
+  icon = I.dots,
   className,
 }: {
   items: () => MenuItem[]
   label?: string
+  icon?: ReactNode
   className?: string
 }) {
   const phone = useIsPhone()
@@ -74,7 +76,7 @@ export function MenuButton({
             // Pressed at a thumb's size on a phone.
             className={cn('phone:relative phone:after:absolute phone:after:-inset-2', className)}
           >
-            {I.dots}
+            {icon}
           </Button>
         </DropdownMenuTrigger>
       </Tip>

@@ -212,9 +212,9 @@ export class TurnEvents {
   }
 
   /** Claude Code compacted the conversation (compaction.ts): the turn it paused, if any; a fork's (shadow.ts) belongs to none. */
-  compacted({ duration_ms, between_turns, ...data }: CompactionFact) {
+  compacted({ duration_ms, between_turns, error_type, error_code, ...data }: CompactionFact) {
     const turn = between_turns ? undefined : this.turn;
-    this.t.emit('context.compacted', { ...(turn ? this.fields(turn) : {}), duration_ms, data });
+    this.t.emit('context.compacted', { ...(turn ? this.fields(turn) : {}), duration_ms, ...(error_type ? { error_type, error_code } : {}), data });
   }
 
   /** Session finished one turn's end-of-turn work (final flush, footer, status), in the order the turns ended. */

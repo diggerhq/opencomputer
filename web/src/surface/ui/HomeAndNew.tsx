@@ -3,6 +3,7 @@ import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
 import { I } from './icons'
+import { MenuButton } from './MenuButton'
 import { startThread } from './start-thread'
 import { Tip } from './Tip'
 
@@ -41,13 +42,19 @@ export function HomeAndNew() {
       <Tip label={<>New thread <Kbd>⌘⇧O</Kbd></>}>
         <Pressable
           type="button"
-          className={cn(HALF, 'hover:bg-row-hover flex-none font-medium')}
+          className={cn(HALF, 'hover:bg-row-hover flex-none pr-1.5 font-medium')}
           aria-label="New thread"
           onClick={() => startThread(surface)}
         >
           {I.plus}New
         </Pressable>
       </Tip>
+      <MenuButton
+        label="More ways to start"
+        icon={I.chev}
+        className="text-muted-foreground hover:bg-row-hover h-full w-6 flex-none rounded-none"
+        items={() => [{ label: 'New bot', onSelect: () => startThread(surface, undefined, true) }]}
+      />
     </div>
   )
 }

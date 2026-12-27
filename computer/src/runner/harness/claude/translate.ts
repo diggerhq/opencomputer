@@ -11,7 +11,9 @@
 // - a turn that ended on an API error (`is_error` on a `success` result, or
 //   the main thread's last message carrying an `error`) ends `error`, so it
 //   is failed, not completed; unless it was a refusal for credits or a denied
-//   model, which their own records already report.
+//   model, which their own records already report;
+// - a `result` for no turn is dropped (`isNoTurn`), when the main thread said
+//   nothing since the last one: a turn that began always ends.
 
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { resultText } from '../../format.js';
@@ -38,6 +40,10 @@ interface Fields {
   usage?: RawUsage;
   duration_api_ms?: number;
   total_cost_usd?: number;
+  num_turns?: number;
+  origin?: { kind?: string };
+  /** `background_tasks_changed`: every task running now. */
+  tasks?: { ambient?: boolean }[];
 }
 interface RawUsage {
   input_tokens?: number;
@@ -77,6 +83,19 @@ export function isModelDenied(m: SDKMessage): boolean {
   return m.type === 'assistant' && !m.parent_tool_use_id && m.error === 'model_not_found';
 }
 
+/**
+ * A `result` that ends no turn. A conversation resumed (or forked) with a
+ * background command that never reported its end gets a notification that it
+ * stopped, and Claude Code (2.1.356) closes that with an empty `result` of its
+ * own, without asking the model, before it reads the first message. Taken for
+ * that message's, it ended the person's turn with no answer. A command that
+ * finishes while the harness runs starts a real turn (`num_turns` above 0).
+ */
+export function isNoTurn(m: { type: string }): boolean {
+  const e = m as Fields;
+  return e.type === 'result' && e.subtype === 'success' && e.num_turns === 0 && e.origin?.kind === 'task-notification';
+}
+
 /** One harness's translator: it remembers which blocks are open and whether the current message streamed. */
 export class Translator {
   /** The open blocks of the current message, by index; text and thinking gather their deltas. */
@@ -87,6 +106,10 @@ export class Translator {
   private held: HarnessEvent[] = [];
   /** The main thread's last message's `error` this turn; null: one its own record reports (credits, a denied model). */
   private apiError?: string | null;
+  /** The main thread said something since the last `result`: the next one ends its turn. */
+  private spoke = false;
+  /** Commands or subagents run in the background; Claude Code's housekeeping (`ambient`) does not count. */
+  background = false;
 
   /** The PostCompact hook: the compaction's summary is written, `chars` long. */
   summarized(chars: number) {
@@ -111,6 +134,7 @@ export class Translator {
 
   private message(m: SDKMessage): HarnessEvent[] {
     const e = m as unknown as Fields;
+    if ((e.type === 'stream_event' || e.type === 'assistant') && !e.parent_tool_use_id) this.spoke = true;
     switch (e.type) {
       case 'system':
         return this.system(e);
@@ -121,6 +145,8 @@ export class Translator {
       case 'user':
         return e.parent_tool_use_id ? [] : results(e.message?.content);
       case 'result': {
+        if (isNoTurn(m) && !this.spoke) return [];
+        this.spoke = false;
         const apiError = this.apiError;
         this.apiError = undefined;
         // `error_during_execution` is a stopped turn or a failed one: Session and TurnEvents know which.
@@ -151,6 +177,7 @@ export class Translator {
       const c = e.compact_metadata ?? {};
       return [{ t: 'compaction', phase: 'end', trigger: c.trigger, before: c.pre_tokens, durationMs: c.duration_ms }];
     }
+    if (e.subtype === 'background_tasks_changed') return (this.background = !!e.tasks?.some((t) => !t.ambient)), [];
     const task = taskOf(e as unknown as Record<string, any>);
     return task ? [task] : [];
   }

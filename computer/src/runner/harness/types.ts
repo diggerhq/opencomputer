@@ -188,6 +188,8 @@ export interface Harness {
    * when it was read (or never sent). Absent where the harness cannot (Codex steers at once).
    */
   withdraw?(id: string): Effect.Effect<boolean>;
+  /** Work it started in the background still runs, and ends with it. Absent where the harness cannot tell. */
+  readonly background?: boolean;
   /** Stops the open turn; never fails (a dead harness is already interrupted). */
   readonly interrupt: Effect.Effect<void>;
   setModel(model: string): Effect.Effect<void, Error>;
@@ -266,6 +268,8 @@ export interface CalvinTools {
   hooks: SessionHooks;
   sendFile: FileSender;
   postCard: CardSender;
+  /** What a turn that is about to end with `last` is asked first (page.ts). */
+  remind(last?: string): Promise<string | undefined>;
 }
 
 /** Everything a harness is started with for one session. */
@@ -297,6 +301,8 @@ export interface CompactorHost {
   readonly isBusy: boolean;
   readonly openPrompt?: string;
   readonly hooks: SessionHooks;
+  /** The harness the session runs on now. */
+  readonly run?: Running;
   spec(): StartSpec;
   /** Continue on `run`, the compacted conversation `id`, with `ctx` tokens left. */
   adopt(run: Running, id: string, ctx: number): void;

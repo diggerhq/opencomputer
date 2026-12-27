@@ -16,6 +16,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { DataOf } from '../telemetry/catalog.js';
+import type { ErrorType } from '../telemetry/envelope.js';
 import { fmtDuration } from './format.js';
 import type { HarnessEvent } from './harness/types.js';
 import type { TaskSink } from './thinking.js';
@@ -24,6 +25,9 @@ export type CompactionFact = DataOf<'context.compacted'> & {
   duration_ms: number;
   /** Ran between turns (a fork): never stamped with a turn that may have begun since. */
   between_turns?: true;
+  /** Why a fork failed (shadow.ts). */
+  error_type?: ErrorType;
+  error_code?: string;
 };
 
 /** Where the card goes (the session's timeline); its run is closed on both sides, so it stands as its own card. */

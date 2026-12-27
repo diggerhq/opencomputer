@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import { I } from '../ui/icons'
 import { List } from '../ui/List'
+import { MenuButton } from '../ui/MenuButton'
 import { startThread } from '../ui/start-thread'
 import type { Surface } from '../store/surface-store'
 import { useKeptScroll } from './context'
@@ -88,6 +89,12 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
           <Button variant="secondary" size="touch" className="flex-none" aria-label="New thread" onClick={() => startThread(surface, atOnce)}>
             {I.plus}New
           </Button>
+          <MenuButton
+            label="More ways to start"
+            icon={I.chev}
+            className="size-11 flex-none"
+            items={() => [{ label: 'New bot', onSelect: () => startThread(surface, atOnce, true) }]}
+          />
         </div>
       </div>
     </div>
