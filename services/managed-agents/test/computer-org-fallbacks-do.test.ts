@@ -6,7 +6,6 @@ import type { ComputerDurableObject } from "../src/actors/computer/durable-objec
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
 import { chatgptFallbackKey, modelKey } from "../src/actors/computer/held-for-org/model-access/model-key.js";
 import { seal } from "../src/crypto/seal.js";
-import { CALVIN_PROTOCOL_VERSION } from "../src/host-protocol/frames.js";
 import { linkSlack } from "./fixtures/computer-link.js";
 
 /**
@@ -80,7 +79,7 @@ async function setUp(org: string, team: string): Promise<{ stub: Stub; socket: W
   socket.send(
     JSON.stringify({
       t: "hello",
-      protocol: CALVIN_PROTOCOL_VERSION,
+      protocol: 8,
       hostId: org,
       version: "test",
       sessions: [],

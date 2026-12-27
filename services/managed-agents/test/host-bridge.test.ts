@@ -1,0 +1,94 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { decode, deliveryRefusal, encode, type BridgeRow, type BridgeRows } from "../src/actors/computer/host-bridge.js";
+import type { CalvinGatewayToHost, CalvinHostToGateway } from "../src/host-protocol/frames.js";
+import { PLAIN_ID, SLACK_ID, SLACK_KEY, specs, surfaces, toGateway, toHost } from "./fixtures/host-protocol-9.js";
+
+/** The socket's edge for a host at 9: a mistake here runs a session as another, or gives one person's rights to another. */
+
+const slackRow: BridgeRow = { key: SLACK_KEY, sessionId: SLACK_ID, teamId: "T01ACME", channelId: "C02GENERAL", threadTs: "1791000000.000100", ownerId: "U03ANA", ownerUserId: "usr_ana", surfaces: JSON.stringify(surfaces) };
+const plainRow: BridgeRow = { key: PLAIN_ID, sessionId: PLAIN_ID, teamId: "", channelId: "", threadTs: "", ownerId: "", ownerUserId: "usr_cy", surfaces: "" };
+const rowsOf = (...all: BridgeRow[]): BridgeRows => ({ byId: (id) => all.find((row) => row.sessionId === id), byKey: (key) => all.find((row) => row.key === key) });
+const rows = rowsOf(slackRow, plainRow);
+const none = rowsOf();
+const wire = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown;
+
+const slackApi = toHost.api[1]!.eight;
+const encoded = (frame: CalvinGatewayToHost, among = rows) => {
+  const said = encode(frame, among);
+  if ("refused" in said) throw new Error(said.refused);
+  return said.frame as any;
+};
+
+describe("a frame to a host at 9", () => {
+  it.each(Object.values(toHost).flat().map((pair) => [pair.eight.t, pair] as const))("says %s as the protocol does", (_t, { eight, nine }) => {
+    expect(wire(encoded(eight))).toEqual(nine);
+  });
+
+  it("is refused, not sent without its session, when no row has the key or id", () => {
+    for (const { eight } of [...toHost.secrets, ...toHost["connection-granted"], ...toHost.model, ...toHost.start, ...toHost.api]) expect(encode(eight, none), eight.t).toHaveProperty("refused");
+  });
+
+  it("is refused when what it says of the session disagrees", () => {
+    const start = toHost.start[0]!.eight;
+    expect(encode({ ...start, role: null }, rows)).toHaveProperty("refused");
+    expect(encode({ ...slackApi, params: { sessionId: PLAIN_ID } }, rows)).toHaveProperty("refused");
+    expect(encode({ ...slackApi, session: specs.plain.eight }, rows)).toHaveProperty("refused");
+  });
+
+  it("names the Slack workspace by the row or the thread's own key, and refuses one it would have to guess", () => {
+    const spec = { ...specs.slack.eight, teamId: undefined };
+    const of = (row: BridgeRow, key = row.key) => deliveryRefusal({ ...spec, key }, row);
+    expect(of({ ...slackRow, teamId: "" })).toBeUndefined();
+    expect(of({ ...slackRow, teamId: "T02OTHER" })).toMatch(/different Slack workspaces/);
+    // A key that is not this thread's address says nothing of its workspace.
+    expect(of({ ...slackRow, key: SLACK_ID, teamId: "" })).toMatch(/not known/);
+    expect(of({ ...slackRow, key: SLACK_ID })).toBeUndefined();
+  });
+
+  it("gives the owner's rights only for the owner's own Slack message, and never by what the params claim", () => {
+    const by = (userId: string, actor: Partial<typeof slackApi.actor>) =>
+      encoded({ ...slackApi, params: { sessionId: SLACK_ID, input: "x", slack: { userId, ts: "1.2" } }, actor: { ...slackApi.actor, ...actor } });
+    expect(by("U03ANA", {}).input.authority).toBe("owner");
+    expect(by("U04BO", { id: "usr_bo" }).input.authority).toBe("driver");
+    const claimed = by("U03ANA", { via: "app", id: "usr_bo" });
+    expect(claimed).not.toHaveProperty("input");
+    expect(claimed.params).not.toHaveProperty("slack");
+  });
+
+  it("sends no home for a folder two people claim differently", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const [ana, bo] = toHost.welcome[0]!.eight.people;
+    expect(encoded({ t: "people", people: [ana!, bo!, { ...ana!, gitEmail: "other@example.com" }] }).people.map((p: { dir: string }) => p.dir)).toEqual([bo!.dir]);
+  });
+});
+
+describe("a frame from a host at 9", () => {
+  it.each(Object.values(toGateway).flat().map((pair) => [pair.nine.t, pair] as const))("is read from %s as today's", (_t, { eight, nine }) => {
+    const said = decode(nine, rows) as { frame: CalvinHostToGateway };
+    // A 9 host may say more than 8 can: it stays, unread.
+    if (eight.t === "hello") expect(said.frame).toMatchObject({ ...eight, protocol: 9 });
+    else if (eight.t === "session") expect(said.frame).toMatchObject(eight);
+    else expect(wire(said.frame)).toEqual(eight);
+  });
+
+  it("answers a request for a session it does not know, and never takes it as one with no session", () => {
+    const requests = [toGateway.token[0]!, ...toGateway.preview, ...toGateway.unpreview, ...toGateway["secret-request"], ...toGateway["connection-request"]];
+    const answers = requests.map(({ nine }) => decode(nine, none) as any);
+    expect(answers.map(({ answer }) => [answer.t, answer.id, !!answer.error])).toEqual([
+      ["token", "r5", true], ["previewed", "r8", true], ["previewed", "r9", true], ["secret-asked", "r10", true], ["connection-asked", "r11", true],
+    ]);
+    expect(decode(toGateway.token[1]!.nine, none)).toHaveProperty("frame");
+  });
+
+  it("drops only the reports it does not know from a hello", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect((decode(toGateway.hello[0]!.nine, rowsOf(plainRow)) as any).frame.sessions.map((s: { key: string }) => s.key)).toEqual([PLAIN_ID]);
+  });
+
+  it("refuses what 8 has and 9 does not, and events of another session", () => {
+    expect(decode({ t: "session-ended" }, rows)).toHaveProperty("refused");
+    expect(decode({ t: "journal", sessionId: SLACK_ID, epoch: 1, events: [{ sessionId: PLAIN_ID }] } as never, rows)).toHaveProperty("refused");
+    expect(decode({ ...toGateway.delta[0]!.nine, sessionId: SLACK_ID } as never, rows)).toHaveProperty("refused");
+  });
+});

@@ -61,6 +61,8 @@ export const CATALOG = {
   // Inbox path (the Computer's drain): dispatch_id = the inbox entry's id, session_key = the runner's key.
   'dispatch.sent': gateway('attempt', 'wait_ms', 'method'),
   'dispatch.parked': gateway('method'),
+  // Inbox path: the connected host's protocol cannot name this session truthfully; the entry stays owed (host-bridge.ts).
+  'dispatch.blocked': gateway('method', 'reason'),
   'dispatch.resent': gateway('attempt'),
   // Inbox path: the host's answer to a drained entry; duration_ms = frame sent → answer; outcome completed |
   // failed (refused, `code`) | timed_out (no answer in HOST_CALL_HELD_TIMEOUT_MS: the held-writes alert).

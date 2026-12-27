@@ -64,7 +64,8 @@
 import { threadHistoryUrls, type ThreadHistoryEnv } from "../../edge/thread-history.js";
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
 import type { AccessCarry, CiAnswer, CiAsk, CiReadiness, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
-import { actorRefusal, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, standing, HOST_AGAIN } from "./ci-link.js";
+import { actorRefusal, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, standing, welcomed, HOST_AGAIN } from "./ci-link.js";
+import { type BridgeRows, decode, deliveryRefusal, encode } from "./host-bridge.js";
 import type { OrgCiSettings } from "../org/contract.js";
 import type { SessionSurface } from "../../api-objects/objects.js";
 import type { BillingNotice, SlackRpc } from "../slack/contract.js";
@@ -141,7 +142,16 @@ import { type Ahead, type ApiRow, ComputerSessionsApi } from "./session-drain.js
 import type { ApiOp, ApiReply, ApiRequest, SessionComputerOp } from "./contract.js";
 import type { PreviewComputerState } from "../../previews/worker.js";
 import type { CalvinGitHubToken } from "../../host-protocol/credentials.js";
-import { CALVIN_PROTOCOL_MIN, UPGRADE_REQUIRED, type CalvinGatewayToHost, type CalvinHostToGateway } from "../../host-protocol/frames.js";
+import {
+  CALVIN_PROTOCOL_MIN,
+  CALVIN_PROTOCOL_VERSION,
+  GATEWAY_TOO_OLD,
+  SESSION_PROTOCOL,
+  UPGRADE_REQUIRED,
+  type CalvinGatewayToHost,
+  type CalvinHostToGateway,
+} from "../../host-protocol/frames.js";
+import type { GatewayToHost9, HelloHead, HostToGateway9 } from "../../host-protocol/protocol-9.js";
 import type { ModelProfile, ModelRoute } from "../../host-protocol/model.js";
 import { type CalvinPerson, personFor } from "../../host-protocol/person.js";
 import type { CalvinPreviewConfig } from "../../host-protocol/previews.js";
@@ -682,6 +692,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       organizationId: () => this.accountId(),
       host: () => this.apiHost(),
       send: (frame) => this.send(frame),
+      blocked: (spec) => {
+        const socket = this.socket();
+        return socket && socketProtocol(socket) >= SESSION_PROTOCOL ? deliveryRefusal(spec, this.api.rowByKey(spec.key)) : undefined;
+      },
       routeSession: async (session, member, slackUser) => {
         const socket = this.socket();
         const stale = socket !== undefined && staleProtocol(socket);
@@ -2702,19 +2716,20 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   override async webSocketMessage(ws: WebSocket, message: ArrayBuffer | string): Promise<void> {
-    let event: CalvinHostToGateway;
+    let said: { t: string };
     try {
-      event = JSON.parse(typeof message === "string" ? message : new TextDecoder().decode(message)) as CalvinHostToGateway;
+      said = JSON.parse(typeof message === "string" ? message : new TextDecoder().decode(message)) as { t: string };
     } catch {
       return;
     }
+    if (said?.t === "hello") return this.hello(ws, said as HelloHead);
     // Nothing is taken before a hello, or from a host closed for its protocol, whose frames under way this build may no longer read.
-    if (event.t !== "hello" && standing(ws) !== "usable") return;
+    if (typeof said?.t !== "string" || standing(ws) !== "usable") return;
+    const event = this.read(ws, said);
+    if (!event) return;
     // A pool computer runs no sessions: only its hello, and answers to its own token checks (work 081; `model-response` at protocol 5).
-    if (event.t !== "hello" && event.t !== "probed" && event.t !== "model-response" && isPoolId(this.setting("accountId") ?? "")) return;
+    if (event.t !== "probed" && event.t !== "model-response" && isPoolId(this.setting("accountId") ?? "")) return;
     switch (event.t) {
-      case "hello":
-        return this.hello(ws, event);
       case "session":
         return this.report(event.report);
       case "disk":
@@ -2731,25 +2746,25 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
                   : event.kind === "thread-history"
                     ? await this.threadHistoryCredential(event.history)
                     : await this.mintToken(event.repos);
-          this.send({ t: "token", id: event.id, result });
+          this.reply(ws, { t: "token", id: event.id, result });
         } catch (error) {
-          this.send({ t: "token", id: event.id, error: errorText(error) });
+          this.reply(ws, { t: "token", id: event.id, error: errorText(error) });
         }
         return;
       case "secret-request":
         try {
           await this.secrets.request(event.from, event.req as SecretRequest);
-          this.send({ t: "secret-asked", id: event.id });
+          this.reply(ws, { t: "secret-asked", id: event.id });
         } catch (error) {
-          this.send({ t: "secret-asked", id: event.id, error: errorText(error) });
+          this.reply(ws, { t: "secret-asked", id: event.id, error: errorText(error) });
         }
         return;
       case "connection-request":
         try {
           await this.connections.request(event.from, event.req as ConnectionRequest);
-          this.send({ t: "connection-asked", id: event.id });
+          this.reply(ws, { t: "connection-asked", id: event.id });
         } catch (error) {
-          this.send({ t: "connection-asked", id: event.id, error: errorText(error) });
+          this.reply(ws, { t: "connection-asked", id: event.id, error: errorText(error) });
         }
         return;
       case "out-of-credits":
@@ -2780,10 +2795,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       case "unpreview":
         try {
           const result = event.t === "preview" ? await this.previews.register(event.from, event.req) : await this.previews.unregister(event.req.name);
-          this.send({ t: "previewed", id: event.id, result });
+          this.reply(ws, { t: "previewed", id: event.id, result });
           this.ctx.waitUntil(this.publishMachine());
         } catch (error) {
-          this.send({ t: "previewed", id: event.id, error: errorText(error) });
+          this.reply(ws, { t: "previewed", id: event.id, error: errorText(error) });
         }
         return;
       // Work 084: the session API's frames (session-drain.ts).
@@ -2814,14 +2829,57 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.ctx.waitUntil(this.publishMachine());
   }
 
-  private async hello(ws: WebSocket, event: Extract<CalvinHostToGateway, { t: "hello" }>): Promise<void> {
-    // Protocol 6 (tracks and threads) or more; a host that says less upgrades first. Welcomed with
-    // the lower of its number and ours (work 168: 7 adds only the CI frames).
-    if (!(typeof event.protocol === "number" && event.protocol >= CALVIN_PROTOCOL_MIN)) {
-      console.warn(JSON.stringify({ level: "warn", event: "computer.host_upgrade_required", hostId: event.hostId, version: event.version, protocol: event.protocol }));
+  private get bridgeRows(): BridgeRows {
+    return { byId: (sessionId) => this.api.row(sessionId), byKey: (key) => this.api.rowByKey(key) };
+  }
+
+  /**
+   * A frame in the shape this object reads, by the format its socket was welcomed with; undefined when there is nothing
+   * more to do with it. Nothing is awaited here: a frame below 9 is returned as it came.
+   */
+  private read(ws: WebSocket, said: { t: string }): CalvinHostToGateway | undefined {
+    if (socketProtocol(ws) < SESSION_PROTOCOL) return said as CalvinHostToGateway;
+    // A replaced socket's last frames: its successor speaks for the host now, and a request here has nobody to answer.
+    if (ws.readyState !== WebSocket.OPEN) return undefined;
+    const decoded = decode(said, this.bridgeRows);
+    if ("frame" in decoded) return decoded.frame;
+    if ("refused" in decoded) {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.host_frame_refused", t: said.t, reason: decoded.refused }));
+      if (decoded.answer) this.reply(ws, decoded.answer);
+    } else this.ctx.waitUntil(this.cleanPreview(ws, decoded.cleanup));
+    return undefined;
+  }
+
+  /** A removed sandbox's preview, released while it is still that sandbox's (protocol 9's `preview-cleanup`). */
+  private async cleanPreview(ws: WebSocket, { id, name, registered }: Extract<HostToGateway9, { t: "preview-cleanup" }>): Promise<void> {
+    const was = !registered ? {} : "port" in registered ? { port: registered.port } : { key: "runnerKey" in registered ? registered.runnerKey : this.api.row(registered.sessionId)?.key };
+    let answer: Extract<GatewayToHost9, { t: "preview-cleaned" }>;
+    try {
+      answer = { t: "preview-cleaned", id, outcome: await this.previews.cleanup(name, was) };
+    } catch (error) {
+      answer = { t: "preview-cleaned", id, error: errorText(error) };
+    }
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(answer));
+    if (answer.outcome === "released") this.ctx.waitUntil(this.publishMachine());
+  }
+
+  private async hello(ws: WebSocket, head: HelloHead): Promise<void> {
+    // What it speaks is judged before anything it reports is read or anything here changes. Protocol 6 (tracks and
+    // threads) or more; a host that says less upgrades first.
+    const { protocol } = head;
+    if (!(typeof protocol === "number" && protocol >= CALVIN_PROTOCOL_MIN)) {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.host_upgrade_required", hostId: head.hostId, version: head.version, protocol }));
       ws.close(UPGRADE_REQUIRED, "upgrade required");
       return;
     }
+    if (!Number.isInteger(protocol) || protocol > CALVIN_PROTOCOL_VERSION) {
+      console.error(JSON.stringify({ level: "error", event: "computer.host_ahead_of_gateway", hostId: head.hostId, version: head.version, protocol }));
+      ws.close(GATEWAY_TOO_OLD, "gateway too old");
+      return;
+    }
+    const decoded = protocol >= SESSION_PROTOCOL ? decode(head, this.bridgeRows) : { frame: head as CalvinHostToGateway };
+    if (!("frame" in decoded) || decoded.frame.t !== "hello") return;
+    const event = decoded.frame;
     // The host dialed: the start's bound is met.
     this.hostDialed(true);
     // A reconnect replaces the host's old socket, which may be half-open.
@@ -2832,7 +2890,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       hostId: event.hostId,
       version: event.version,
       connectedAt: Date.now(),
-      hostProtocol: event.protocol,
+      hostProtocol: protocol,
+      format: protocol,
       ...(features ? { features } : {}),
       welcomed: false,
     } satisfies HostAttachment);
@@ -2862,19 +2921,20 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const stored = this.setting("definition");
     const definition = stored ? (JSON.parse(stored) as WorkspaceDefinition) : await this.definition();
     const preview = await this.previewWelcome();
-    ws.send(
-      JSON.stringify({
-        t: "welcome",
-        protocol: socketProtocol(ws),
-        ...(await this.hostCredentials()),
-        people: this.people(),
-        ...(definition ? { definition } : {}),
-        ...(await this.telemetry.credential(event.hostId)),
-        ...preview,
-        // The relay verifies X-Wire-Auth with the previews key.
-        ...this.wireWelcome(preview),
-      } satisfies CalvinGatewayToHost),
-    );
+    const welcome: CalvinGatewayToHost = {
+      t: "welcome",
+      protocol,
+      ...(await this.hostCredentials()),
+      people: this.people(),
+      ...(definition ? { definition } : {}),
+      ...(await this.telemetry.credential(event.hostId)),
+      ...preview,
+      // The relay verifies X-Wire-Auth with the previews key.
+      ...this.wireWelcome(preview),
+    };
+    // Replaced or gone while this was read: what it reported is no longer what runs, and its successor's hello says what is.
+    if (ws.readyState !== WebSocket.OPEN) return;
+    this.sendOn(ws, welcome);
     // The API sees the host only once it has its welcome (and the wire key in it).
     this.markWelcomed(ws);
     if (stored) this.ctx.waitUntil(this.refreshDefinition());
@@ -2902,7 +2962,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       "UPDATE sessions SET subagents = 0 WHERE subagents > 0 AND runner_key NOT IN (SELECT value FROM json_each(?))",
       reported,
     );
-    for (const report of event.sessions ?? []) await this.report(report);
+    for (const report of event.sessions ?? []) {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      await this.report(report);
+    }
     // Work 077: a restarted host and proxy have no tokens; its sessions on a seat (or refused) get their routes again.
     await this.access.models.helloed((event.sessions ?? []).map((report) => report.key)).catch((error) =>
       console.error(JSON.stringify({ level: "error", event: "computer.model_hello_push_failed", message: errorText(error) })),
@@ -2928,14 +2991,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       return;
     }
     this.lifecycle.noteHostSeen();
-    ws.send(
-      JSON.stringify({
-        t: "welcome",
-        protocol: socketProtocol(ws),
-        credentials: { slackBotToken: "", slackBotUserId: "" },
-        people: [],
-      } satisfies CalvinGatewayToHost),
-    );
+    this.sendOn(ws, { t: "welcome", protocol: socketProtocol(ws), credentials: { slackBotToken: "", slackBotUserId: "" }, people: [] });
+    this.markWelcomed(ws);
     if (this.lifecycle.row()?.state === "ready") {
       this.ctx.waitUntil(
         this.poolObject()
@@ -2993,8 +3050,33 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private send(command: CalvinGatewayToHost): boolean {
     const socket = this.socket();
     if (!socket) return false;
-    socket.send(JSON.stringify(command));
+    // At 9 the welcome comes first: what is sent before it would be read by a host that does not know yet it is taken.
+    if (socketProtocol(socket) >= SESSION_PROTOCOL && !welcomed(socket)) return false;
+    return this.sendOn(socket, command);
+  }
+
+  /** The one place a session's frame is written to a socket, in the format it was welcomed with. False: not sayable in it, so not sent. */
+  private sendOn(ws: WebSocket, command: CalvinGatewayToHost): boolean {
+    if (socketProtocol(ws) < SESSION_PROTOCOL) {
+      ws.send(JSON.stringify(command));
+      return true;
+    }
+    const encoded = encode(command, this.bridgeRows);
+    if ("refused" in encoded) {
+      console.error(JSON.stringify({ level: "error", event: "computer.frame_refused", t: command.t, reason: encoded.refused }));
+      return false;
+    }
+    ws.send(JSON.stringify(encoded.frame));
     return true;
+  }
+
+  /**
+   * The answer to a request that came on `ws`. At 9 it goes there or nowhere: a host's next connection did not ask.
+   * A host below 9 keeps waiting across a reconnect, so its answer goes to the socket it has now.
+   */
+  private reply(ws: WebSocket, command: CalvinGatewayToHost): void {
+    if (socketProtocol(ws) < SESSION_PROTOCOL) this.send(command);
+    else if (ws.readyState === WebSocket.OPEN) this.sendOn(ws, command);
   }
 
   /**
