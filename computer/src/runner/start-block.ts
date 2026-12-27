@@ -10,13 +10,15 @@
 //   with the first message after a compaction, which may have summarised it
 //   away. It is given from the read made for that message, never an older one;
 // - a message is never lost to the read, nor held long: a thread that is not
-//   a bot waits THREAD_MS at most and is told nothing of a failure; a bot, or
-//   a thread not known yet, waits BOT_MS and is told, and the block stays owed;
+//   a bot waits THREAD_MS at most and is told nothing of a failure; a bot
+//   waits BOT_MS and is told, and the block stays owed. A thread not known yet
+//   waits as a bot does once, and after that as a thread, until Org answers;
 // - a bot is told once of a Doc that someone else changed, never of its own
 //   edit; how much of the Doc and of the threads it starts from is Org's to say;
 // - what is written here is in what the model reads only, inside BLOCK, so it
 //   is never taken for the person's words (harness/title.ts).
 
+import { z } from 'zod';
 import { log } from '../log.js';
 import { CloudError } from './cloud.js';
 import { Page } from './page.js';
@@ -24,19 +26,25 @@ import { listRow, type Listed } from './reach-tools.js';
 import { BOT_NOTE, BOT_TURNED, inBlock, noteText, TURNED } from './role-notes.js';
 import type { Work } from './work.js';
 
-/** `GET /work/threads/{sid}/start`. */
-type Start =
-  | { bot: false; summary: string | null }
-  | {
-      bot: true;
-      summary: string | null;
-      at: string;
-      /** `text`: its beginning, of `length` characters. `by`: who saved it last. */
-      doc: { rev: number; by: string | null; text: string; length: number };
-      /** The bot, then those beneath it, what it may have to act on first; `open`: how many there are, listed or not. */
-      threads: Listed[];
-      open: number;
-    };
+const LISTED = z.object({ id: z.string(), needs: z.array(z.object({})).nullish(), schedules: z.array(z.object({ when: z.object({ type: z.string() }) })).nullish() });
+/** A thread as Org lists it, checked for what `listRow` cannot do without. */
+const row = z.custom<Listed>((t) => LISTED.safeParse(t).success);
+
+/** `GET /work/threads/{sid}/start`. An answer of another shape is no answer. */
+const START = z.discriminatedUnion('bot', [
+  z.object({ bot: z.literal(false), summary: z.string().nullable() }),
+  z.object({
+    bot: z.literal(true),
+    summary: z.string().nullable(),
+    at: z.string(),
+    /** `text`: its beginning, of `length` characters. `by`: who saved it last. */
+    doc: z.object({ rev: z.number(), by: z.string().nullable(), text: z.string(), length: z.number() }),
+    /** The bot, then those beneath it, what it may have to act on first; `open`: how many there are, listed or not. */
+    threads: z.array(row),
+    open: z.number(),
+  }),
+]);
+type Start = z.infer<typeof START>;
 
 const THREAD_MS = 1000;
 const BOT_MS = 10_000;
@@ -55,6 +63,8 @@ export class StartBlock {
   private got?: Start;
   /** Whether the thread is a bot, as last known. */
   private bot?: boolean;
+  /** A read got no answer since the last that did. */
+  private failing = false;
   /** Whose note is in the conversation. */
   private told?: 'thread' | 'bot';
   /** The Doc's revision the conversation knows. */
@@ -138,16 +148,18 @@ export class StartBlock {
   private async ask(): Promise<void> {
     this.got = undefined;
     const from = Date.now();
-    const left = () => (this.bot === false ? this.ms.thread : this.ms.bot) - (Date.now() - from);
+    const patient = this.bot ?? !this.failing;
+    const left = () => (patient ? this.ms.bot : this.ms.thread) - (Date.now() - from);
     let why: unknown;
     do {
       try {
-        const start = await within(Math.min(this.ms.try, left()), this.work.api.call('GET', `/work/threads/${this.work.session().id}/start`));
-        if (typeof start?.start?.bot !== 'boolean') throw new Error('no start in the answer');
-        this.got = start.start as Start;
+        const answer = await within(Math.min(this.ms.try, left()), this.work.api.call('GET', `/work/threads/${this.work.session().id}/start`));
+        const start = START.safeParse(answer?.start);
+        if (!start.success) throw new Error('an answer of another shape');
+        this.got = start.data;
         this.bot = this.got.bot;
         this.page.stands(this.got.summary);
-        this.missed = false;
+        this.missed = this.failing = false;
         return;
       } catch (e) {
         why = e;
@@ -155,7 +167,8 @@ export class StartBlock {
         if (e instanceof CloudError && e.status < 500 && e.status !== 429) break;
         await new Promise((r) => setTimeout(r, Math.max(0, Math.min(this.ms.again, left()))));
       }
-    } while (this.bot !== false && left() > 0);
+    } while (patient && left() > 0);
+    this.failing = true;
     const refused = why instanceof CloudError && why.status < 500 && why.status !== 429;
     this.missed = this.bot ?? !refused;
     log.warn(`start block not read in ${Date.now() - from} ms`, (why as Error)?.message ?? why);

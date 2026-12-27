@@ -7,16 +7,19 @@ import type { Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeSlack } from '../dev/fake-slack.js';
 import type { HarnessSpec } from './harness/claude/process.js';
+import type { SessionHooks } from './session-types.js';
 import { configureShadow, DEFAULT_SHADOW } from './harness/claude/shadow.js';
 
 /** A harness the test feeds; `forkTo` tells a fork from the live one. */
-function fakeQuery(spec: HarnessSpec) {
+function fakeQuery(inbox: AsyncIterable<unknown>, spec: HarnessSpec) {
   const queue: SDKMessage[] = [];
   let wake: (() => void) | undefined;
   const q = {
     spec,
     closed: false,
     interrupted: 0,
+    /** The messages it was sent. */
+    sent: [] as string[],
     feed(m: object) {
       queue.push(m as SDKMessage);
       wake?.();
@@ -39,17 +42,21 @@ function fakeQuery(spec: HarnessSpec) {
     setModel: async () => {},
     setPermissionMode: async () => {},
   };
+  void (async () => {
+    for await (const m of inbox) q.sent.push(JSON.stringify(m));
+  })();
   return q;
 }
 type Fake = ReturnType<typeof fakeQuery>;
 const harnesses: Fake[] = [];
 vi.mock('./harness/claude/process.js', () => ({
-  startHarness: (_inbox: unknown, spec: HarnessSpec) => harnesses[harnesses.push(fakeQuery(spec)) - 1] as unknown as Query,
+  startHarness: (inbox: AsyncIterable<unknown>, spec: HarnessSpec) => harnesses[harnesses.push(fakeQuery(inbox, spec)) - 1] as unknown as Query,
 }));
 vi.mock('./skills.js', () => ({ ensureSkills: () => [] }));
 vi.mock('@anthropic-ai/claude-agent-sdk', async (orig) => ({ ...(await orig<object>()), deleteSession: async () => {} }));
 
 const { Session } = await import('./session.js');
+const { StartBlock } = await import('./start-block.js');
 
 const start = (read: number) => ({
   type: 'stream_event',
@@ -64,13 +71,14 @@ const text = (t: string) => ({
 const result = { type: 'result', subtype: 'success', total_cost_usd: 0.01 };
 const requesting = { type: 'system', subtype: 'status', status: 'requesting' };
 
-async function setup() {
+async function setup(hooks: SessionHooks = {}) {
   harnesses.length = 0;
   const cwd = mkdtempSync(path.join(os.tmpdir(), 'calvin-shadow-'));
   const s = new Session(
     { key: 'k', kind: 'thread', channel: 'C', threadTs: '1.0', userId: 'U', cwd, title: 't', mode: 'bypassPermissions', sdkSessionId: 'live-1' },
     fakeSlack(() => {}),
     () => {},
+    hooks,
   );
   const live = () => harnesses[0];
   const fork = () => harnesses.find((h) => h.spec.forkTo);
@@ -123,5 +131,41 @@ describe('Session with the fork compaction', () => {
     expect(s.statusLine()).toContain('ctx 900');
     await vi.advanceTimersByTimeAsync(DEFAULT_SHADOW.idleMs + 1000); // no fork of the compacted conversation
     expect(harnesses).toHaveLength(2);
+  });
+});
+
+// The other half of start-block.test.ts: that a message does wait for the read, carries what it brought, and no longer than it may.
+describe('Session with the start block', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  const withStart = (call: () => Promise<unknown>) =>
+    setup({ start: new StartBlock({ api: { call }, session: () => ({ id: 'cs_0000000000000001' }), role: () => undefined }) });
+
+  it('sends a message once Org has answered, behind what it answered', async () => {
+    let answer!: (a: object) => void;
+    const { s, live } = await withStart(() => new Promise((r) => (answer = r)));
+    void s.send('do it', 'U');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(live()?.sent ?? []).toEqual([]);
+    answer({ start: { bot: false, summary: 'Where it stands.' } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(live().sent).toHaveLength(1);
+    expect(live().sent[0]).toMatch(/Where it stands\..*do it/);
+  });
+
+  it('does not hold the message of a thread that is no bot more than a second for an Org that hangs', async () => {
+    const answers: Array<Promise<unknown>> = [Promise.resolve({ start: { bot: false, summary: null } })];
+    const { s, live } = await withStart(() => answers.shift() ?? new Promise(() => {}));
+    void s.send('one', 'U');
+    await vi.advanceTimersByTimeAsync(0);
+    live().feed(result);
+    await vi.advanceTimersByTimeAsync(0);
+    void s.send('two', 'U');
+    await vi.advanceTimersByTimeAsync(900);
+    expect(live().sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(live().sent).toHaveLength(2);
+    expect(live().sent[1]).toContain('two');
   });
 });
