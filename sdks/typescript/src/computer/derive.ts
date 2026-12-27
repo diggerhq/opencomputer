@@ -207,6 +207,16 @@ export function isConversation(ix: Index, id: string): boolean {
   return t !== undefined && t.conversation != null && t.parentSession != null && isBot(ix, t.parentSession);
 }
 
+/**
+ * The conversation a member has with a bot (design 028 3.3, 8.3): the thread beneath it under the key `user:<member>`,
+ * which is where that person's words go and what the bot's page shows as its chat. Null when they have none yet.
+ */
+export function conversationOf<T extends ThreadIn>(ix: Index<T>, bot: string, member: string): T | null {
+  if (!isBot(ix, bot)) return null;
+  const key = `user:${member}`;
+  return childrenOf(ix, bot).find((c) => c.conversation === key) ?? null;
+}
+
 /** The bot a thread is or is beneath, else null. Whatever is beneath a bot and is no conversation is its work. */
 export function botOf(ix: Index, id: string): string | null {
   const top = topOf(ix, id);
@@ -506,10 +516,14 @@ export interface ThreadsUnder<T extends ThreadIn = ThreadIn> {
   done: T[];
 }
 
-/** The threads directly under a thread, as its row in the list and its page's Threads section show them. */
+/**
+ * The threads directly under a thread, as its row in the list and its page's Threads section show them. A bot's
+ * conversations are not among them (design 028 8.1): a conversation is the bot's chat, never a row.
+ */
 export function threadsUnder<T extends ThreadIn>(ix: Index<T>, id: string): ThreadsUnder<T> {
   const under: ThreadsUnder<T> = { open: [], finished: [], done: [] };
   for (const c of childrenOf(ix, id)) {
+    if (isConversation(ix, c.id)) continue;
     if (isDone(c)) under.done.push(c);
     else if (stateOf(ix, c.id) === "finished") under.finished.push(c);
     else under.open.push(c);

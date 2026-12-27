@@ -1,6 +1,6 @@
 import { derive, type NoteRow } from '@opencomputer/sdk/computer'
 import type { Rows } from './rows'
-import { askLine, failureLine, homeView, ixOf, nameOf, readLine } from './views'
+import { askLine, failureLine, homeView, ixOf, nameIn, nameOf, readLine } from './views'
 
 /** Something said that waits on nobody. */
 type Note = { threadId: string; title: string; body: string }
@@ -23,7 +23,7 @@ export function blockedIn(rows: Rows, me: string): Map<string, Blocked> {
     const ask = r.kind === 'ask' ? s.asks.find((a) => a.id === r.id) : undefined
     now.set(`${r.kind}:${r.id}`, {
       threadId: r.threadId,
-      title: nameOf(s),
+      title: nameIn(rows, r.threadId),
       body: r.what ?? (ask ? askLine(ask) : r.kind === 'failure' ? (failureLine(s) ?? 'Failed') : 'Needs you'),
       askId: ask?.id,
       approval: ask?.kind === 'approval',
@@ -32,18 +32,20 @@ export function blockedIn(rows: Rows, me: string): Map<string, Blocked> {
   return now
 }
 
-// What a bot said without a person having asked (design 028 4.4), by the turn it said it in, until it is read.
+// What a bot said to the person without their having asked (design 028 8.1), by the turn it said it in, until it is
+// read: it says it in their conversation with it, and the note opens the bot's page.
 export function botsSpoke(rows: Rows, me: string): Map<string, Note> {
   const out = new Map<string, Note>()
   const ix = ixOf(rows)
-  for (const s of rows.session.values()) {
-    const t = s.lastTurn
-    if (!s.bot || s.owner.id !== me || derive.isDone(s) || t?.status !== 'completed' || t.silent || !unasked(t.cause)) continue
+  for (const bot of rows.session.values()) {
+    const s = derive.conversationOf(ix, bot.id, me)
+    const t = s?.lastTurn
+    if (!s || derive.isDone(bot) || derive.isDone(s) || t?.status !== 'completed' || t.silent || !unasked(t.cause)) continue
     if ((s.lastAgentSeq ?? 0) <= derive.readSeq(ix, me, s.id)) continue
     // Its run left a note, which is announced itself.
     if (t.cause?.startsWith('run:') && derive.unseenNotes(ix, me, s.id).length) continue
     const body = readLine(t.text)
-    if (body) out.set(t.id, { threadId: s.id, title: nameOf(s), body })
+    if (body) out.set(t.id, { threadId: bot.id, title: nameOf(bot), body })
   }
   return out
 }

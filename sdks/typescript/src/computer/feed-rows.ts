@@ -53,6 +53,13 @@ export interface SessionRow extends RowBase<"session">, Omit<Session, "id"> {
   keep?: boolean;
   /** A bot (design 028): a top-level thread that does not end. Absent on a row from a server without bots. */
   bot?: boolean;
+  /** The key a conversation is addressed by beneath its bot (design 028 3.3); null for any other thread. Absent on a row from a server without conversations. */
+  conversation?: string | null;
+  /**
+   * On a bot that was a thread first: the last sequence number of its log when it became a bot (design 028 3.2, 8.3).
+   * What a person said there up to it is shown above the line on its page. Null for a bot from its start and for any other thread.
+   */
+  botFromSeq?: number | null;
   /** When OpenComputer next wakes a bot in which nothing else has run; null for any other thread. Absent on a row from a server without it. */
   checkAt?: string | null;
   broughtBackAt?: string | null;

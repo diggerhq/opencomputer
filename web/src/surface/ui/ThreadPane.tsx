@@ -6,7 +6,7 @@ import { Pressable } from '@/components/ui/pressable'
 import { Input } from '@/components/ui/input'
 import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
-import { useConversation, useRefused, useS, useSurface, useThread } from '../hooks'
+import { useChat, useConversation, useRefused, useS, useSurface, useThread } from '../hooks'
 import { takesBack } from '../store/transcript'
 import { ixOf, nameOf, type ThreadView } from '../store/views'
 import { I } from './icons'
@@ -196,21 +196,30 @@ export function ThreadPane({ sid, sheet = false }: {
   const surface = useSurface()
   const phone = useIsPhone()
   const seen = useThread(sid)
+  // A bot's page is two sessions (design 028 8.3): the bot, which the page is of (its name, what it made,
+  // what is under it), and the reader's conversation with it, which is what is read and written here.
+  // Any other thread is both. `cid` is the one talked in: the bot itself until its conversation is known.
+  const chat = useChat(sid)
+  const seenTalk = useThread(chat && chat !== sid ? chat : null)
   // Less what has an answer, or a merge, that waits to go (a phone's Undo).
   const held = useHeld((s) => s.held)
-  const thread = useMemo(
-    () =>
-      seen && held.length
+  const [thread, talk] = useMemo(() => {
+    const less = (t: ThreadView | undefined) =>
+      t && held.length
         ? {
-            ...seen,
-            needs: seen.needs.filter((n) => !held.includes(heldKey('need', n.id))),
-            ask: seen.ask && held.includes(heldKey('ask', seen.ask.id)) ? null : seen.ask,
+            ...t,
+            needs: t.needs.filter((n) => !held.includes(heldKey('need', n.id))),
+            ask: t.ask && held.includes(heldKey('ask', t.ask.id)) ? null : t.ask,
           }
-        : seen,
-    [seen, held],
-  )
+        : t
+    const page = less(seen)
+    return [page, seenTalk ? less(seenTalk) : page]
+  }, [seen, seenTalk, held])
+  const cid = talk?.id ?? sid
+  // The bot's own turns, in place of the conversation (the side column's entry).
+  const own = useS((s) => s.own === sid) && cid !== sid
   const answerNeed = useAnswerNeed()
-  const refused = useRefused(sid)
+  const refused = useRefused(cid)
   // Whose name is being edited, so moving to another thread ends the edit.
   const [renaming, setRenaming] = useState<string | null>(null)
   const [confirm, dialog] = useConfirm()
@@ -234,9 +243,9 @@ export function ThreadPane({ sid, sheet = false }: {
   // Where the person arrived in this thread (a need's call, a note's line): Inspect opens there.
   const arrived = useS((s) => (s.arrive?.sid === sid ? s.arrive : null))
   const ownerId = thread?.session.owner.id
-  const status = thread?.session.status
+  const status = talk?.session.status
   // The open turn can be running before the feed's session row says so.
-  const shown = useConversation(sid).items
+  const shown = useConversation(cid).items
   const liveTurn = shown.some((i) => i.kind === 'work' && !i.settled)
   // The last message the agent has not read yet: ↑ in an empty box takes it back to edit.
   const takeBack = useMemo(() => [...shown].reverse().find(takesBack) ?? null, [shown])
@@ -286,23 +295,23 @@ export function ThreadPane({ sid, sheet = false }: {
         </Button>
       </div>
     )
-  if (!thread) return <div className={IN} data-pane="thread" />
+  if (!thread || !talk) return <div className={IN} data-pane="thread" />
 
   // A thread opened by link may be someone else's: say whose.
   const owner =
     thread.session.owner.id === me ? null : thread.session.owner.name
   const slack = thread.session.origin.slack
-  const settings = thread.session.settings
+  const settings = talk.session.settings
   const working = status === 'running' || status === 'starting' || liveTurn
 
-  const next = nextStep(thread, turned, refused)
+  const next = nextStep(talk, turned, refused)
   const step = next?.kind === 'merge' && held.includes(heldKey('merge', next.pull.id)) ? null : next
   const reply = replyTo(
     surface,
-    thread,
+    talk,
     step?.kind === 'need' ? step.need.id : null,
     phone && step?.kind === 'need'
-      ? (_, text) => answerNeed(step.need, { text, box: `t:${sid}` })
+      ? (_, text) => answerNeed(step.need, { text, box: `t:${cid}` })
       : undefined,
   )
   const side = sideInfo
@@ -361,12 +370,20 @@ export function ThreadPane({ sid, sheet = false }: {
 
   const foot = (
     <>
-      <LiveStatus sid={sid} />
-      <Receipts sid={sid} {...(phone && { className: 'mb-2' })} />
-      {thread.standIn ? (
+      <LiveStatus sid={own ? sid : cid} />
+      {!own && <Receipts sid={cid} {...(phone && { className: 'mb-2' })} />}
+      {own ? (
+        // No one writes in a bot's own thread (design 028 3.1): the way back to where they do.
+        <div className={cn(!phone && COMPOSER, 'mb-0 flex items-center gap-3 rounded-xl border py-1.5 pr-1.5 pl-4')} data-slot="own">
+          <p className="text-muted-foreground text-meta min-w-0 flex-1">What {thread.title} did on its own: schedules, reports from its threads.</p>
+          <Button size="sm" variant="outline" onClick={() => surface.closeOwn()}>
+            Back to the conversation
+          </Button>
+        </div>
+      ) : thread.standIn ? (
         // Nothing runs it: a message here would have no one to read it. What waits on the person still shows.
         <div className={cn(!phone && COMPOSER, 'mb-0 rounded-xl border p-1.5')} data-slot="stand-in">
-          <Tray key={sid} thread={thread} step={step} onTurn={setTurned} />
+          <Tray key={cid} thread={talk} step={step} onTurn={setTurned} />
           <p className="text-muted-foreground text-meta px-2.5 py-2">
             This groups the threads of a track whose agent no longer exists. Nothing answers here; open a thread under it, or
             start a new one.
@@ -374,7 +391,7 @@ export function ThreadPane({ sid, sheet = false }: {
         </div>
       ) : (
         <Composer
-          draftKey={`t:${sid}`}
+          draftKey={`t:${cid}`}
           placeholder={
             step?.kind === 'need'
               ? step.need.options?.length
@@ -388,18 +405,18 @@ export function ThreadPane({ sid, sheet = false }: {
                   ? 'Reply…'
                   : 'Reply in this thread…'
           }
-          above={<Tray key={sid} thread={thread} step={step} onTurn={setTurned} onDone={phone && proposed ? onDone : undefined} />}
+          above={<Tray key={cid} thread={talk} step={step} onTurn={setTurned} onDone={phone && proposed ? onDone : undefined} />}
           onSend={reply}
           onUp={() => {
             if (!takeBack) return false
-            void surface.withdraw(sid, takeBack, { edit: true })
+            void surface.withdraw(cid, takeBack, { edit: true })
             return true
           }}
           onElsewhere={(text) => {
-            surface.elsewhere(sid, text)
-            document.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)?.focus()
+            surface.elsewhere(cid, text)
+            document.querySelector<HTMLElement>(`[data-draft="t:${cid}"]`)?.focus()
           }}
-          onStop={working ? () => surface.stop(sid) : undefined}
+          onStop={working ? () => surface.stop(cid) : undefined}
           className={phone ? undefined : cn(COMPOSER, 'mb-0')}
           // A thread from Slack keeps the settings Slack gave it.
           tools={
@@ -409,7 +426,7 @@ export function ThreadPane({ sid, sheet = false }: {
                   model: settings.model ?? undefined,
                   effort: settings.effort ?? undefined,
                 }}
-                onChange={(p) => surface.setSettings(sid, p)}
+                onChange={(p) => surface.setSettings(cid, p)}
               />
             )
           }
@@ -421,9 +438,9 @@ export function ThreadPane({ sid, sheet = false }: {
   )
 
   const pane = (
-    <div className={cn(IN, side && 'flex-1')} data-pane="thread" data-highlight={sid} inert={sheet}>
-      <HighlightBar sid={sid} />
-      <PassageMarks sid={sid} />
+    <div className={cn(IN, side && 'flex-1')} data-pane="thread" data-highlight={own ? sid : cid} inert={sheet}>
+      <HighlightBar sid={own ? sid : cid} />
+      <PassageMarks sid={own ? sid : cid} />
       {dialog}
       {phone && renaming !== sid ? (
         <PhoneThreadHead
@@ -526,7 +543,7 @@ export function ThreadPane({ sid, sheet = false }: {
         </div>
       )}
       <Delivered results={thread.results} />
-      <Conversation sid={sid} />
+      {own ? <Conversation sid={sid} /> : <Conversation sid={cid} above={cid !== sid ? sid : undefined} />}
       <ConnectCard />
       {phone ? <Foot>{foot}</Foot> : foot}
     </div>

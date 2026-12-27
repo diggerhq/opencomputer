@@ -22,6 +22,7 @@ import type { RouteView } from './routes'
 import type { Location, Pane } from '../host'
 import { NOWHERE } from '../host'
 import { trackLinkCopied } from '@/lib/funnel-analytics'
+import { readAbove } from './above'
 import { blockedIn, botsSpoke, runNotes } from './blocked'
 import { watchConversations } from './conversations'
 import { hotPathMeter, appTurnFact } from './hot-path'
@@ -38,7 +39,7 @@ import { serverReads } from './server-reads'
 import { isCompacting } from './transcript'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
 import { KEPT, NO_COUNTS, type Counts, type Kept, type Landing, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
-import { homeView, ixOf, listView, openTops, pinsOf, PINNED, placesView, threadView, underView, type ListView, type ThreadView } from './views'
+import { chatOf, homeView, ixOf, listView, pageOf, openTops, pinsOf, PINNED, placesView, threadView, underView, type ListView, type ThreadView } from './views'
 
 // The surface's one store (spec 26.2): what the server last said, the
 // person's unconfirmed writes replayed on top, and what is open on screen.
@@ -104,6 +105,8 @@ export function createSurface(o: SurfaceOptions) {
     stale: false,
     device: null,
     doc: null,
+    own: null,
+    above: {},
     schedule: null,
     listHidden: false,
     sideHidden: false,
@@ -231,9 +234,22 @@ export function createSurface(o: SurfaceOptions) {
   function after() {
     const s = get()
     if (!s.ready) return
-    // Opening a thread reads it (R7): the bold and the ring clear.
     const sid = s.loc.thread
-    const reading = visible() && !s.loc.result ? sid : null
+    // The caller's own conversation with a bot is read on the bot's page (design 028 8.3): a link to it opens
+    // there, at the message it names. The place it names is the conversation's, so it leaves the address,
+    // where it would read as a place in the bot's own log.
+    const page = sid ? pageOf(s.rows, me, sid) : sid
+    if (sid && page !== sid) {
+      const loc = { ...s.loc, thread: page, at: null, call: null, q: null }
+      set({ loc, own: null })
+      host.location.set(loc, { replace: true })
+      return after()
+    }
+    // Opening a thread reads it (R7): the bold and the ring clear. A bot's page reads the caller's conversation
+    // with it, made the first time they open it (design 028 4.1); the bot's own read mark is left as it was.
+    const open = visible() && !s.loc.result ? sid : null
+    const reading = open ? chatIn(s, open) : null
+    if (sid && s.synced && derive.isBot(ixOf(s.rows), sid) && !chatIn(s, sid)) void conversationWith(sid)
     if (reading) {
       const row = s.rows.session.get(reading)
       const read = readRow((id) => s.rows.read.get(id), me, reading)?.readSeq ?? 0
@@ -276,7 +292,7 @@ export function createSurface(o: SurfaceOptions) {
     // Not what is said in the thread the person has open in the window they are in: they are reading it.
     // On another screen or behind another app, it is open and nobody sees it.
     const told = new Map([...botsSpoke(s.rows, me), ...runNotes(s.rows, me)])
-    if (toldBefore && s.synced) for (const [id, n] of told) if (!toldBefore.has(id) && !(n.threadId === reading && focused())) host.notify(n)
+    if (toldBefore && s.synced) for (const [id, n] of told) if (!toldBefore.has(id) && !(n.threadId === open && focused())) host.notify(n)
     toldBefore = new Set(told.keys())
   }
 
@@ -301,6 +317,33 @@ export function createSurface(o: SurfaceOptions) {
         if (!get().unopened[sid]) set({ unopened: { ...get().unopened, [sid]: true } })
       },
     )
+  }
+
+  // The caller's conversation with a bot: found in the rows, else asked for, which makes it when there is none.
+  // Null when the bot refuses them one; a call that did not get through is made again when next wanted.
+  let makingBot = false
+  const chatIn = (s: State, sid: string) => chatOf(s.rows, me, sid)
+  const meeting = new Map<string, Promise<string | null>>()
+  function conversationWith(bot: string): Promise<string | null> {
+    // By the rows' own word, not `chatOf`: a bot just made has no row yet, and would pass for a thread.
+    const have = derive.conversationOf(ixOf(get().rows), bot, me)?.id
+    if (have) return Promise.resolve(have)
+    let p = meeting.get(bot)
+    if (p) return p
+    p = (async () => {
+      try {
+        const c = await client.bots.conversations.open(bot, 'me')
+        looked.add(c.sessionId)
+        addUnder((await client.read<{ rows: Row[] }>(`/work/threads/${encodeURIComponent(c.sessionId)}`)).rows)
+        return c.sessionId
+      } catch (e) {
+        // A refusal stands until the page is loaded again; anything else is asked again.
+        if (!(e instanceof Refused)) meeting.delete(bot)
+        return null
+      }
+    })()
+    meeting.set(bot, p)
+    return p
   }
 
   // ---- where the person is ----
@@ -333,6 +376,7 @@ export function createSurface(o: SurfaceOptions) {
     // A device shown in the side column belongs to the page it was opened on.
     if (s.device && s.device.page !== loc.thread) change.device = null
     if (s.doc && s.doc !== loc.thread) change.doc = null
+    if (s.own && s.own !== loc.thread) change.own = null
     if (s.schedule && s.schedule.page !== loc.thread) change.schedule = null
     if (!isHome(loc)) change.startBot = stillBot()
     opens.at(loc.thread, { started: opt?.started })
@@ -541,6 +585,7 @@ export function createSurface(o: SurfaceOptions) {
     stops.push(() => document.removeEventListener('visibilitychange', changed))
   }
   const { watching, begin, watch, earlier, ahead, recall } = watchConversations({ client, store, onServer, meter })
+  const above = readAbove({ client, store })
 
   // ---- a newer build ----
 
@@ -689,6 +734,19 @@ export function createSurface(o: SurfaceOptions) {
     closeDoc() {
       set({ doc: null })
     },
+    // What a bot did on its own (its own log), in place of the reader's conversation with it on its page (design 028 8.3).
+    openOwn() {
+      const page = get().loc.thread
+      if (page) set({ own: page })
+    },
+    closeOwn() {
+      set({ own: null })
+    },
+    // A page more of what is above a bot's line: its own log before it was one.
+    earlierAbove(bot: string) {
+      const from = get().rows.session.get(bot)?.botFromSeq
+      if (typeof from === 'number') void above.earlier(bot, from)
+    },
     // -- schedules (design 027 4.2, 4.3) --
     // One schedule, in the side column of its thread's page, which is opened when it is not there already.
     // `pane`: on a phone, where the column is a pane over the thread.
@@ -828,18 +886,37 @@ export function createSurface(o: SurfaceOptions) {
     // A1, A22: the agent decides what this becomes; `open` lands on it. The
     // start box's files were uploaded to `startSession` (D8): that is the id.
     // `draftKey`: the composer it was typed in, cleared here. `parent`: the thread it starts under,
-    // named on its create. `bot`: it is made one once it is started. `replace`: it takes the place it was started from, in the host's history.
-    start(input: string, opt: { open: boolean; draftKey?: string; parent?: string | null; bot?: boolean; settings?: SettingsPatch; replace?: boolean }) {
+    // named on its create. `replace`: it takes the place it was started from, in the host's history.
+    start(input: string, opt: { open: boolean; draftKey?: string; parent?: string | null; settings?: SettingsPatch; replace?: boolean }) {
       const attachments = attachmentsOf('new')
       const id = attachments ? (get().startSession ?? undefined) : undefined
       const r = client.createSession({ id, input, ...(opt.parent ? { parent: opt.parent } : {}), ...opt.settings, attachments })
-      if (opt.bot) mutate('thread.bot', { sid: r.id, bot: true })
       meter.sent(r.id, r.turnId, { newThread: true, typingMs: opt.draftKey ? takeDraft(opt.draftKey) : undefined, ...prepare.started() })
       setDraftAttachments('new', [])
       set({ startSession: null, ...(opt.draftKey === 'new' && { startSettings: {}, startBot: false }) })
       settle(r)
       if (opt.open) go({ ...NOWHERE, thread: r.id }, { started: true, replace: opt.replace })
       return r.id
+    },
+    // Home's box, a bot chosen (design 028 4.1): the bot is made, then the person's conversation with it, and what
+    // they wrote is its first message. Until the bot is there the box keeps what was written, so nothing is lost
+    // when it cannot be made.
+    async startBot(input: string, opt?: { settings?: SettingsPatch; replace?: boolean }) {
+      if (makingBot) return
+      makingBot = true
+      try {
+        const bot = await client.bots.create(opt?.settings)
+        const chat = await conversationWith(bot.id)
+        if (!chat) throw new Error('no conversation')
+        actions.send(chat, input, { draftKey: 'new' })
+        set({ startSettings: {}, startBot: false })
+        sync()
+        go({ ...NOWHERE, thread: bot.id }, { started: true, replace: opt?.replace })
+      } catch (e) {
+        toast({ text: `The bot was not started: ${e instanceof Refused ? sayFailure(e) : 'something went wrong'}`, tone: 'error' })
+      } finally {
+        makingBot = false
+      }
     },
     // Elsewhere (work 182): the person says only that it is not for this thread, and their actor finds
     // where it goes. They stay where they are, and so does what they wrote, saying where it went: the `route` op (store/routes.ts).
@@ -864,7 +941,15 @@ export function createSurface(o: SurfaceOptions) {
     // `now` stops what it is doing so it reads this at once (work 134).
     // `draftKey`: the composer it was typed in, cleared here, whose files go
     // with it (work 126); the message waits for their uploads.
-    send(sid: string, input: string, opt?: { now?: boolean; draftKey?: string }) {
+    send(to: string, input: string, opt?: { now?: boolean; draftKey?: string }) {
+      // What is written to a bot goes to the writer's conversation with it (design 028 4.1), made now when this is their first.
+      const chat = chatIn(get(), to)
+      // No one writes in the bot's own thread: when the conversation cannot be had, what was written stays in the box.
+      if (!chat)
+        return void conversationWith(to).then((c) =>
+          c ? actions.send(c, input, opt) : toast({ text: 'Not sent: the bot could not be reached', tone: 'error' }),
+        )
+      const sid = chat
       const st = get().rows.session.get(sid)?.status
       const busy = st === 'running' || st === 'starting'
       let attachments = opt?.draftKey ? attachmentsOf(opt.draftKey) : undefined

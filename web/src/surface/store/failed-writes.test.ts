@@ -127,15 +127,18 @@ describe('a refused read mark', () => {
   })
 })
 
-describe('what a bot says unasked, in the thread that is open', () => {
-  const bot = (lastSeq: number, lastTurn: object) =>
-    ({ kind: 'session', id: 'cs_1', version: lastSeq, bot: true, title: 'Releases', status: 'idle', lastSeq, lastAgentSeq: lastSeq, lastTurn, asks: [], inbox: [], owner: { kind: 'member', id: 'usr_me', name: 'Me' }, origin: {}, settings: {}, parentSession: null, position: 1, lastActiveAt: '2026-01-01T00:00:00.000Z', earlierAt: null, doneAt: null }) as unknown as Row
+describe('what a bot says unasked, on its page that is open', () => {
+  const row = (id: string, lastSeq: number, more: object) =>
+    ({ kind: 'session', id, version: lastSeq, title: 'Releases', status: 'idle', lastSeq, lastAgentSeq: lastSeq, asks: [], inbox: [], owner: { kind: 'member', id: 'usr_me', name: 'Me' }, origin: {}, settings: {}, parentSession: null, position: 1, lastActiveAt: '2026-01-01T00:00:00.000Z', earlierAt: null, doneAt: null, ...more }) as unknown as Row
+  const bot = row('cs_1', 1, { bot: true })
+  // It says it in the reader's conversation with it (design 028 8.1), which the bot's page shows.
+  const talk = (lastSeq: number, lastTurn: object) => row('cs_2', lastSeq, { parentSession: 'cs_1', conversation: 'user:usr_me', lastTurn })
 
   for (const [focused, said] of [[true, []], [false, ['Three are late.']]] as const)
     it(focused ? 'is not announced to who is reading it' : 'is announced when the window is open and they are elsewhere', async () => {
-      feedRows = [bot(5, { id: 'tn_1', status: 'completed', text: 'Hello', cause: 'person' })]
+      feedRows = [bot, talk(5, { id: 'tn_1', status: 'completed', text: 'Hello', cause: 'person' })]
       const { s, notified } = await open(undefined, 'cs_1', focused)
-      deliver([bot(9, { id: 'tn_2', status: 'completed', text: 'Three are late.', cause: 'run:run_1' })])
+      deliver([talk(9, { id: 'tn_2', status: 'completed', text: 'Three are late.', cause: 'run:run_1' })])
       await settle()
       expect(notified).toEqual(said)
       s.close()

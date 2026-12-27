@@ -54,6 +54,25 @@ describe("a bot's conversations (design 028 3.3)", () => {
     const ix = d.index({ threads: [thread("was", { bot: false }), thread("talk", { parentSession: "was", conversation: "user:usr_me" })] });
     expect([d.isConversation(ix, "talk"), d.botOf(ix, "talk")]).toEqual([false, null]);
   });
+
+  it("a member's conversation is the one under their key, and no conversation is listed under the bot (8.1)", () => {
+    const ix = d.index({
+      threads: [
+        thread("bot", { bot: true }),
+        thread("mine", { parentSession: "bot", conversation: "user:usr_me" }),
+        thread("theirs", { parentSession: "bot", conversation: "user:usr_other" }),
+        thread("work", { parentSession: "bot" }),
+        thread("plain"),
+        thread("kept", { parentSession: "plain", conversation: "user:usr_me" }),
+      ],
+    });
+    expect(d.conversationOf(ix, "bot", "usr_me")?.id).toBe("mine");
+    expect(d.conversationOf(ix, "bot", "usr_none")).toBeNull();
+    expect(d.conversationOf(ix, "plain", "usr_me")).toBeNull();
+    expect(d.threadsUnder(ix, "bot").open.map((t) => t.id)).toEqual(["work"]);
+    // Beneath a thread that is not a bot it is an ordinary thread, and listed.
+    expect(d.threadsUnder(ix, "plain").open.map((t) => t.id)).toEqual(["kept"]);
+  });
 });
 
 describe("things and threads (3.2)", () => {

@@ -76,9 +76,12 @@ export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
   return null
 }
 
-/** Whether the person may make it a bot, or make it one no longer: their own open thread, at the top (design 028 2). */
+/**
+ * Whether the person may make it a bot, or make it one no longer: their own open thread, at the top (design 028 2).
+ * Not one that runs on a Slack thread: people write to a bot in their own conversations with it, and that thread's are Slack's.
+ */
 export const mayBeBot = (surface: Surface, t: ThreadView): boolean =>
-  !t.done && !t.parent && !t.standIn && t.session.owner.id === surface.get().me
+  !t.done && !t.parent && !t.standIn && t.session.owner.id === surface.get().me && (t.bot || !t.session.origin.slack)
 
 /** The switch, both ways. */
 export const botItem = (surface: Surface, t: ThreadView) => ({
