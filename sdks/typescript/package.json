@@ -1,13 +1,9 @@
 {
   "name": "@opencomputer/sdk",
   "version": "3.9.0",
-  "description": "TypeScript client for the OpenComputer Serverless Agents management API (@opencomputer/sdk/agents)",
+  "description": "TypeScript client for OpenComputer's Computer tracks and threads (@opencomputer/sdk/computer)",
   "type": "module",
   "exports": {
-    "./agents": {
-      "types": "./dist/agents/index.d.ts",
-      "import": "./dist/agents/index.js"
-    },
     "./computer": {
       "types": "./dist/computer/index.d.ts",
       "import": "./dist/computer/index.js"
@@ -27,9 +23,7 @@
   },
   "keywords": [
     "opencomputer",
-    "serverless-agents",
-    "agents",
-    "management-api"
+    "computer"
   ],
   "author": "OpenComputer",
   "license": "MIT",
