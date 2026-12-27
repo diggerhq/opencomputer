@@ -156,3 +156,9 @@ On an Azure test VM (Ubuntu 24.04, Podman 4.9.3, podman-compose 1.6.0), driven o
 - The host connected to `ws://127.0.0.1:8080/v1/computer/host?organizationId=org_selfhost` as `org_selfhost` with the token from `/data/host-token`; sessions ran turns in rootless Podman containers (runners up in about 600 ms).
 - `--link-gateway` rewrote `selfhost.env` (root:root 0600, the three values identical to the ones tested by hand, the other 51 lines kept), restarted the host, which took back its live session container in 3 ms and reconnected. Run from the checkout under a directory `oc-gateway` cannot enter, it works too (it changes to `/` first).
 - The host reconnected on its own after a `podman kill` of the gateway (6.3 s), a gateway restart and a VM reboot (13 s after boot).
+
+An unattended upgrade across a release (work 211, piece H), on an Azure test VM (Ubuntu 24.04), one run of `host-install.sh` with both the gateway and the host changed:
+
+- The new gateway was healthy 6 s after the old one stopped; only then did the host restart, and it reconnected 1 s later.
+- A gateway that never answers: the script exits 1 with "The host was not changed", and the host keeps its process and its release. The same command, once the gateway is fixed, completes the upgrade.
+- A stack started by hand, without `opencomputer-gateway.service`: the script installs and enables the unit, and the host reconnects.
