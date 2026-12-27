@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils'
 import { MarkdownLinkContext } from './markdown-link'
 import { MermaidBlock } from './MermaidBlock'
 import { remarkFenceClosed } from './mermaid'
+import { slackTokens } from './slack-tokens'
 
 // A list's markers sit in its left padding. A reader with room beside the text
 // sets --marks to 0 (the conversation does), and they hang in the margin there,
@@ -89,7 +90,7 @@ export function AgentMarkdown({
         }
         components={components}
       >
-        {children}
+        {slackTokens(children)}
       </ReactMarkdown>
     </Wrap>
   )
