@@ -41,7 +41,7 @@ export function PhoneSettings({ models, model, effort, onModel, onEffort }: {
             onMouseDown={keepFocus}
           >
             <span className="truncate">{model.name}</span>
-            {model.efforts.length > 1 && <span className="text-faint flex-none capitalize">{effort}</span>}
+            {model.efforts.length > 1 && <span className="text-faint flex-none capitalize max-[374px]:hidden">{effort}</span>}
           </Button>
         </PopoverTrigger>
       }

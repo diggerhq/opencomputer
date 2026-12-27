@@ -19,7 +19,8 @@ export function startThread(surface: Surface, now?: (change: () => void) => void
 /** Home with `text` in the box of a new thread, to edit and send. What is written there and not sent stays, with
  *  the text after it, unless it is one of `ours`, put there by an earlier press. */
 export function startWith(surface: Surface, text: string, ours: readonly string[], now?: (change: () => void) => void) {
-  surface.setScope(null)
+  const { startBot, drafts } = surface.get()
+  surface.setScope(null, startBot && !!drafts.new?.trim())
   put(surface, 'new', text, ours)
   startThread(surface, now)
 }
