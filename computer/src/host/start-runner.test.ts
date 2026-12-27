@@ -72,3 +72,40 @@ describe('a container found running after a host restart', () => {
     }
   });
 });
+
+// Outside containers a runner's own report is all that names its session: what it says must not get it a token before the host agrees.
+describe('the token socket of a runner found outside a container', () => {
+  const report = (key: string) => ({ t: 'report', report: { key, status: 'busy' }, writes: 'cs_0123456789abcdef' });
+  function found(sock: net.Socket, refuse?: string) {
+    let session: () => string | undefined = () => undefined;
+    const d = {
+      tm: createTelemetry({ service: 'host', version: 'v', region: 'r', send: () => {} }),
+      serveTokens: (_run: string, _id: string, s: typeof session) => ((session = s), { close: () => {} }),
+      creds: () => undefined, models: { up: true, forRunner: () => undefined },
+      register: () => refuse, closed: () => {}, message: () => {}, exit: () => {},
+    } as unknown as StartDeps;
+    return { adopted: runnerStarts(d).adopt('b', sock, { verify: true }), token: () => session() };
+  }
+
+  it('names no session before its report, nor after the host refused it, though its connection is still open', async () => {
+    const p = await pair();
+    const t = found(p.host, 'it is not the writer');
+    expect(t.token).toThrow(/serves no session/);
+    send(p.runner, report('C1:9.9'));
+    await expect(t.adopted).rejects.toThrow(/not the writer/);
+    expect(p.host.destroyed).toBe(false);
+    expect(t.token).toThrow(/serves no session/);
+    p.close();
+  });
+
+  it('names its session once taken on, and none once it reports another', async () => {
+    const p = await pair();
+    const t = found(p.host);
+    send(p.runner, report('C1:1.1'));
+    await t.adopted;
+    expect(t.token()).toBe('C1:1.1');
+    send(p.runner, report('C1:9.9'));
+    await expect.poll(() => { try { return t.token(); } catch { return 'none'; } }).toBe('none');
+    p.close();
+  });
+});

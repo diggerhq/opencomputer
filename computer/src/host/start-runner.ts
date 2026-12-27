@@ -161,7 +161,12 @@ export function runnerStarts(d: StartDeps) {
     const r: Runner = { id, key: o.sandbox?.record.key ?? o.key ?? '', sock, lastDelivery: Date.now(), connectedAt: Date.now(), calls: new Map(), harness: o.harness, sandbox: o.sandbox };
     // Its own token socket names the session it serves now (work 080). A container's is open since before its start (the same one: idempotent).
     // `run`: the run root of a spare in a container, which has no record yet.
-    const tokens = d.serveTokens(o.sandbox?.run ?? o.run ?? d.run, id, () => r.key);
+    /** Its socket serves nobody before the runner is taken on, nor once it is refused: a refused one may take 8 s to go. */
+    let serves = false;
+    const tokens = d.serveTokens(o.sandbox?.run ?? o.run ?? d.run, id, () => {
+      if (!serves) throw new Error('this runner serves no session here');
+      return r.key;
+    });
     sock.once('close', () => tokens.close()); // gone with the runner
     return new Promise((resolve, reject) => {
       const take = (m?: First) => {
@@ -174,6 +179,7 @@ export function runnerStarts(d: StartDeps) {
           if (!d.sandbox) send(sock, { t: 'exit', ms: 8000 } satisfies HostToRunner);
           return stop(no);
         }
+        serves = true;
         if (!r.key) {
           d.pool.add(r);
           d.pool.changed(r);
@@ -188,6 +194,7 @@ export function runnerStarts(d: StartDeps) {
       const stopped = (why: string) => {
         log.warn(`runner ${id}: ${why}; stopping it`);
         refused = true;
+        serves = false;
         if (!d.sandbox) return d.exit(sock);
         sock.destroy();
         void d.stopSandbox?.(id).catch((e) => log.warn(`sandbox ${id} not stopped: ${e?.message ?? e}`));
@@ -204,6 +211,8 @@ export function runnerStarts(d: StartDeps) {
         // Which thread a container serves is the record's word, never the runner's; a spare's container has none until it is bound.
         if (r.sandbox && m.t === 'report' && m.report.key !== r.sandbox.record.key) return stop(`it reports ${m.report.key}, not its record's ${r.sandbox.record.key}`);
         if (d.sandbox && !r.sandbox && m.t === 'report') return stop(`it reports ${m.report.key} and has no record`);
+        // Outside a container the host's word is the session it was launched, claimed or found for; '' until then.
+        if (r.key && m.t === 'report' && m.report.key !== r.key) return stop(`it reports ${m.report.key}, not its session's ${r.key}`);
         // With no record it serves no thread: nothing it asks for is handled, for the session '' or any other (spare-frames.ts).
         if (d.sandbox && !r.sandbox && !spareMay(m)) {
           const no = refusal(m);
