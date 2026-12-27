@@ -4,10 +4,9 @@ import { useAuth } from '@/hooks/useAuth'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { BillingWarningBanner, HaltModal } from '@/components/billing-surfaces'
 import { AccountMenu } from '@/surface/AccountMenu'
-import { cn } from '@/lib/utils'
 
-// The flat icon rail every page but projects and the onboarding opens in
-// (automations, secrets, settings…), so nothing leads back to the old shell.
+// The flat icon rail every page but the onboarding opens in
+// (secrets, connections, settings…), so nothing leads back to the old shell.
 // The computer's sessions are the work surface (/computer/work), its own
 // full-screen route.
 export default function RailLayout() {
@@ -24,13 +23,7 @@ export default function RailLayout() {
         <ErrorBoundary key={`${user?.orgId ?? ''}:${pathname}`}>
           <Suspense fallback={null}>
             <div
-              className={cn(
-                'mx-auto flex w-full flex-1 flex-col px-8 py-8 lg:px-12',
-                pathname.startsWith('/projects/') ||
-                  pathname.startsWith('/managed-agents/')
-                  ? 'max-w-[1600px]'
-                  : 'max-w-7xl',
-              )}
+              className="mx-auto flex w-full max-w-7xl flex-1 flex-col px-8 py-8 lg:px-12"
             >
               <Outlet />
             </div>
@@ -46,7 +39,7 @@ function Rail() {
   return (
     <nav className="bg-sidebar border-sidebar-border flex w-16 shrink-0 flex-col items-center border-r py-3">
       <Link
-        to={user?.computerEnabled ? '/computer/work' : '/automations'}
+        to={user?.computerEnabled ? '/computer/work' : '/'}
         aria-label="Work"
         className="flex size-11 items-center justify-center"
       >

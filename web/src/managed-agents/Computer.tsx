@@ -127,7 +127,7 @@ import {
 
 export default function ComputerPage() {
   // Behind the rollout flag (work 052): an organization without its computer
-  // goes to its projects. Rendered outside an AuthProvider (tests), no gate.
+  // goes home. Rendered outside an AuthProvider (tests), no gate.
   const auth = useContext(AuthContext)
   if (auth?.user && !auth.user.computerEnabled)
     return <Navigate to="/" replace />
@@ -295,7 +295,7 @@ function ComputerPageContent() {
       !firstTaskDismissed &&
       (waitedForFirstTask || sessionIsLive(first))
     return (
-      <WithDeveloperFooter>
+      <div className="flex flex-1 flex-col">
         <div className="space-y-8">
           <Overview
             status={status.data}
@@ -322,7 +322,7 @@ function ComputerPageContent() {
           <AgentCard status={status.data} />
           <IdeasToTry repoConnected={status.data.github.connected} />
         </div>
-      </WithDeveloperFooter>
+      </div>
     )
   }
 
@@ -338,35 +338,6 @@ function ComputerPageContent() {
       creating={create.isPending}
       onRetry={() => create.mutate()}
     />
-  )
-}
-
-/**
- * The page with its footer pinned to the bottom of the viewport. Projects are
- * for developers building agents of their own: a separate track, so it sits
- * below everything, set apart, and says who it is for.
- */
-function WithDeveloperFooter({ children }: { children: ReactNode }) {
-  return (
-    // Takes the rest of the shell's full-height column; the footer then runs
-    // into main's bottom padding so it sits on the window's edge.
-    <div className="flex flex-1 flex-col">
-      <div className="flex flex-1 flex-col">{children}</div>
-      {/* Built like the sidebar's profile block (border, py-3, a 40px row)
-          so the two rules line up. */}
-      <footer className="text-muted-foreground mt-8 -mb-6 border-t py-3 text-xs">
-        <p className="flex h-10 items-center gap-1">
-          Building your own agent?
-          <Link
-            to="/new"
-            className="text-foreground decoration-foreground/40 hover:decoration-foreground inline-flex items-center gap-1 underline underline-offset-4 transition-colors"
-          >
-            Set it up on OpenComputer infrastructure
-            <ArrowRight className="size-3" aria-hidden />
-          </Link>
-        </p>
-      </footer>
-    </div>
   )
 }
 
@@ -892,7 +863,7 @@ function Setup({
     trackSetupStepShown(step)
   }, [step])
   return (
-    <WithDeveloperFooter>
+    <div className="flex flex-1 flex-col">
       <div className="flex flex-1 flex-col gap-6">
         <header className="max-w-2xl">
           <div className="flex items-center justify-between gap-4">
@@ -1093,7 +1064,7 @@ function Setup({
           </div>
         </div>
       </div>
-    </WithDeveloperFooter>
+    </div>
   )
 }
 
@@ -1187,7 +1158,7 @@ function PayStep() {
   return (
     <>
       <p>
-        Max runs your computer and its automations, with{' '}
+        Max runs your computer, with{' '}
         {formatMinutes(PLAN_OFFERS.max.minutes)} of work a month. Your computer
         starts once it is on.
       </p>
@@ -1350,7 +1321,7 @@ function SetupContext({
                 `${formatMinutes(PLAN_OFFERS.max.minutes)} of work a month`,
               ],
               [MessagesSquare, 'Tasks from the web, Slack and the CLI'],
-              [RotateCcw, 'Automations that run on their own schedule'],
+              [RotateCcw, 'Work that runs on a schedule'],
             ]}
           />
         </div>

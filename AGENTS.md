@@ -14,10 +14,11 @@ Two products share it:
   the web app, the desktop app, the phone app and `opc`. Each organization gets
   its own machine (hosted, or self-hosted on one VM); each thread runs Claude
   Code, Codex or OpenCode in a rootless Podman container on it.
-- **Serverless agents**: agent projects built with `@opencomputer/agent`,
-  deployed with the `opencomputer` CLI and run by `services/managed-agents`.
-  Computer's automations are serverless agent projects, so Computer depends on
-  it.
+- **Serverless agents** (being removed): agent projects run by
+  `services/managed-agents`. The client side (`@opencomputer/agent`,
+  `@opencomputer/react`, `create-start`, the CLI's project commands and the
+  SDK's `/agents`) was removed; removing the backend is pending. Computer's
+  thread schedules live in the Computer org actor and stay.
 
 The Go sandbox platform (control plane, worker, in-VM agent, `proto/`,
 `internal/`) was deleted on 2026-11-09. Anything that still names it
@@ -38,22 +39,20 @@ This repository holds no deploy workflow and no deploy secret.
 | `services/managed-agents/` | both | The backend Workers and Durable Objects. `src/actors/` and `src/http/` are Computer (org, threads, hosts, Slack); `src/edge/`, `src/platform/`, `src/runtime/`, `src/microvm/`, `src/workerd-runtime/` are serverless agents |
 | `cloudflare-workers/api-edge/` | both | The public edge: auth (WorkOS, API keys, app devices), billing (Autumn), the D1 schema and migrations, the API proxy into managed-agents, and hosting of the web app |
 | `cloudflare-workers/log-tail/` | both | Tail Worker that forwards every Worker's logs to Axiom and Sazabi |
-| `web/` | both | The web app. `src/surface/` is Computer's work surface (also bundled for desktop and mobile); `src/managed-agents/` is the serverless agents dashboard; `src/pages/` holds account pages (billing, API keys, settings, CI) |
+| `web/` | both | The web app. `src/surface/` is Computer's work surface (also bundled for desktop and mobile); `src/managed-agents/` holds Computer's landing, setup and connections pages (the serverless agents dashboard was removed); `src/pages/` holds account pages (billing, API keys, settings, CI) |
 | `desktop/` | Computer | Electron shell around the surface's desktop bundle |
 | `mobile/` | Computer | Capacitor shell (iOS, Android) around the same bundle |
 | `opc/` | Computer | Rust terminal client of the Computer API (own `AGENTS.md`, own `docs/`) |
 | `selfhost/` | Computer | One-VM self-hosting: the gateway under Miniflare (`gateway/`), host install, and `CONTRACT.md` between them |
-| `cli/` | both | The `opencomputer` CLI (`@opencomputer/cli`): agent projects, deploys, sessions, and Computer commands |
-| `agent/` | serverless agents | `@opencomputer/agent`, the authoring API of agent projects |
-| `sdks/typescript/` | both | `@opencomputer/sdk`: `/agents` (management API) and `/computer` (Computer client) |
-| `react/`, `create-start/` | serverless agents | `@opencomputer/react` hooks; `create-start`, a shim for the old initializer |
-| `docs/` | both | The public docs site (Mintlify, `docs.json` is the nav): `slack/`, `self-hosting/`, `agents/`, `api/` |
+| `cli/` | Computer | The `opencomputer` CLI (`@opencomputer/cli`): sign-in, billing, connections, Computer memory and model access |
+| `sdks/typescript/` | Computer | `@opencomputer/sdk`: `/computer` (Computer client) |
+| `docs/` | both | The public docs site (Mintlify, `docs.json` is the nav): `slack/`, `self-hosting/`, `api/` |
 | `sdks/python/` | none | Deprecated client of the deleted sandbox platform; no further releases |
 | `.agents/` | | Older in-repo design and work notes; new ones go to the knowledge repository |
 
 Most components have a CI workflow in `.github/workflows/` named after them
-and filtered to their paths; `cli/`, `agent/`, `react/` and `create-start/`
-share `publish-opencomputer-packages.yml`, and `log-tail` has none. The checks
+and filtered to their paths; `cli/` uses
+`publish-opencomputer-packages.yml`, and `log-tail` has none. The checks
 a component's CI runs are the checks to run before pushing a change to it.
 
 ## Contracts across components
@@ -65,7 +64,9 @@ Change both sides together, or keep the old shape readable:
   and the backend's hand-written port of the gateway side in
   `services/managed-agents/src/host-protocol/`. A test holds its version
   numbers to those in `computer/src/protocol.ts` and `protocol-ci.ts`; the
-  frames' shapes it does not check. Editing any `computer/src/protocol*.ts`
+  frames' shapes it does not check. From protocol 9 there is one source,
+  `computer/contracts/host/`, which managed-agents imports; no host speaks it
+  yet. Editing any `computer/src/protocol*.ts`
   or `ipc.ts`, a comment included, stops every running turn at rollout
   (`runnerWire`, `computer/src/host/release.ts`). A host's websocket outlives a managed-agents deploy, so the
   backend must read what an older host sends.
@@ -74,8 +75,8 @@ Change both sides together, or keep the old shape readable:
   `sdks/typescript/schema/`; managed-agents imports them. The principal and
   the key scopes are `services/managed-agents/src/auth/`; api-edge imports
   them. A Worker that imports a new path outside its directory needs it in
-  its CI workflow's `paths`, in `selfhost/gateway/Dockerfile`, and in the
-  `paths` of its deployable in opencomputer-deploy.
+  its CI workflow's `paths`, in `selfhost/gateway/Dockerfile` and the lists
+  that file names, and in the `paths` of its deployable in opencomputer-deploy.
 - **Copies CI checks**: `computer/` ships alone, so it keeps byte-equal copies
   of the mutation table (`src/runner/mutation-table.ts`) and the review schema
   (`schema/review.v1.json`).

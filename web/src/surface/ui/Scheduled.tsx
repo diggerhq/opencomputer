@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import type { ScheduleRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
@@ -7,9 +6,8 @@ import { cn } from '@/lib/utils'
 import { useLast, usePull, useS, useScheduled, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { atOnce } from '../phone/nav'
-import { broken, moment, nextInWords, whenInWords } from '../store/schedule-words'
+import { broken, nextInWords, whenInWords } from '../store/schedule-words'
 import { nameOf, threadView } from '../store/views'
-import { readAutomations, type Automation } from './automations'
 import { ASK, LIST } from './home-row'
 import { I } from './icons'
 import { TitleMk } from './Mark'
@@ -26,21 +24,13 @@ const EXAMPLES = [
 ]
 const OURS = [...EXAMPLES, NEW_SCHEDULE]
 
-// Scheduled (design 027 4.3): every schedule the person owns, the ones to look at first, then the
-// code-defined ones of the organization's agent projects. A row is a schedule and opens its thread there.
+// Scheduled (design 027 4.3): every schedule the person owns, the ones to look at first. A row is a
+// schedule and opens its thread there.
 export function Scheduled() {
   const surface = useSurface()
   const phone = useIsPhone()
   const mine = useScheduled()
   const synced = useS((s) => s.synced)
-  // Only the dashboard's own host serves the projects' reads.
-  const { data: automations = [] } = useQuery({
-    queryKey: ['scheduled-automations', surface.host.principal.org],
-    queryFn: readAutomations,
-    enabled: surface.host.platform === 'web',
-    staleTime: 60_000,
-    retry: false,
-  })
   const start = (text: string) => startWith(surface, text, OURS, phone ? atOnce : undefined)
   return (
     <div className={cn(IN, 'animate-in fade-in-0 duration-200 phone:animate-none')} data-pane="scheduled">
@@ -66,13 +56,10 @@ export function Scheduled() {
             </div>
           </>
         )}
-        {mine.length + automations.length > 0 && (
+        {mine.length > 0 && (
           <div className={LIST}>
             {mine.map((s) => (
               <Mine key={s.id} s={s} />
-            ))}
-            {automations.map((a) => (
-              <Theirs key={a.id} a={a} />
             ))}
           </div>
         )}
@@ -130,23 +117,6 @@ function Mine({ s }: { s: ScheduleRow }) {
           {paused ? 'Resume' : 'Pause'}
         </Button>
       </span>
-    </div>
-  )
-}
-
-function Theirs({ a }: { a: Automation }) {
-  return (
-    <div className={ROW}>
-      <a className={OPEN} href={a.href}>
-        <Line
-          does={a.does}
-          where={`${a.project} · ${whenInWords({ type: 'cron', cron: a.cron, timezone: a.timezone })}`}
-          next={a.paused ? 'Paused' : moment(a.nextAt)}
-          last={a.lastAt && moment(a.lastAt)}
-          dim={a.paused}
-        />
-        <span className="text-muted-foreground flex w-24 flex-none items-center justify-end gap-1 text-xs phone:hidden">Automation{I.out}</span>
-      </a>
     </div>
   )
 }

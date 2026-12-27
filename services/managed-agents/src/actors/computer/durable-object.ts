@@ -151,7 +151,7 @@ import {
   type CalvinGatewayToHost,
   type CalvinHostToGateway,
 } from "../../host-protocol/frames.js";
-import type { GatewayToHost9, HelloHead, HostToGateway9 } from "../../host-protocol/protocol-9.js";
+import type { GatewayToHost9, HelloHead, HostToGateway9 } from "../../../../../computer/contracts/host/frames.js";
 import type { ModelProfile, ModelRoute } from "../../host-protocol/model.js";
 import { type CalvinPerson, personFor } from "../../host-protocol/person.js";
 import type { CalvinPreviewConfig } from "../../host-protocol/previews.js";

@@ -1,24 +1,70 @@
 // The same message in protocol 8 and in 9, for every frame 9 changes: what the gateway's bridge must turn one into
 // the other by (test/host-bridge.test.ts). Two sessions: a Slack thread's, whose key is its address, and one with no thread, whose key is its id.
 
-import type { CalvinGatewayToHost, CalvinHostToGateway } from "../../src/host-protocol/frames.js";
+import type * as Nine from "../../../../computer/contracts/host/frames.js";
+import type { GatewayToHost9, HostToGateway9, UnchangedToGateway, UnchangedToHost, UNCHANGED_TO_GATEWAY, UNCHANGED_TO_HOST } from "../../../../computer/contracts/host/frames.js";
+import type { ApiInput9 } from "../../../../computer/contracts/host/input.js";
+import type { Harness9, Home9, SessionRole9, SessionSpec9, SessionStatus9 } from "../../../../computer/contracts/host/shapes.js";
+import type { CalvinApiActor, CalvinDelta, CalvinJournalReport } from "../../src/host-protocol/api-shapes.js";
+import type { CalvinApiAttachment, CalvinGatewayToHost, CalvinHostToGateway } from "../../src/host-protocol/frames.js";
+import type { ModelObserved, ModelProfile, ModelRoute } from "../../src/host-protocol/model.js";
 import type { CalvinPerson } from "../../src/host-protocol/person.js";
-import type { GatewayToHost9, Home9, HostToGateway9, UNCHANGED_TO_GATEWAY, UNCHANGED_TO_HOST, GONE_TO_GATEWAY } from "../../src/host-protocol/protocol-9.js";
-import type { CalvinSessionSpec } from "../../src/host-protocol/session.js";
-import type { SessionSpec9 } from "../../src/host-protocol/protocol-9.js";
+import type { CalvinPreviewRequest } from "../../src/host-protocol/previews.js";
+import type { SecretRequest, SessionSecret } from "../../src/host-protocol/secrets.js";
+import type { CalvinHarness, CalvinRoleSpec, CalvinSessionSpec, CalvinSessionStatus } from "../../src/host-protocol/session.js";
 
 type Pair<Eight, Nine> = { eight: Eight; nine: Nine };
 type ToHost = Exclude<GatewayToHost9["t"] & CalvinGatewayToHost["t"], (typeof UNCHANGED_TO_HOST)[number]>;
 type ToGateway = Exclude<HostToGateway9["t"] & CalvinHostToGateway["t"], (typeof UNCHANGED_TO_GATEWAY)[number]>;
 /** In 9 and not before: nothing sends or takes them yet, but `preview-cleanup`. */
 type Only9 = Exclude<GatewayToHost9["t"] | HostToGateway9["t"], CalvinGatewayToHost["t"] | CalvinHostToGateway["t"]>;
+/** Host → gateway frames of protocols below 6, which no host sends. */
+type Gone = "probed" | "model-health" | "wake";
 /** Fails to compile when a frame of today's is neither in 9, nor said to be gone. */
 type Missing =
   | Exclude<CalvinGatewayToHost["t"], GatewayToHost9["t"] | "probe">
-  | Exclude<CalvinHostToGateway["t"], HostToGateway9["t"] | (typeof GONE_TO_GATEWAY)[number]>;
+  | Exclude<CalvinHostToGateway["t"], HostToGateway9["t"] | Gone>;
 export const noFrameForgotten: [Missing] extends [never] ? true : Missing = true;
 
-export const SLACK_KEY = "T01ACME:C02GENERAL:1791000000.000100";
+/** Every field written out with whether it may be absent, which being assignable to each other does not see. */
+type Plain<T> = T extends readonly (infer E)[] ? Plain<E>[] : T extends object ? { [K in keyof T]-?: [{} extends Pick<T, K> ? "may be absent" : "always", Plain<T[K]>] } : T;
+type Same<A, B> = [Plain<A>, Plain<B>] extends [Plain<B>, Plain<A>] ? true : false;
+/** The frames 9 does not change are declared on both sides until the floor is 9: names each that is not the same in both, and each part in `Carried`. */
+type Drifted =
+  | { [T in UnchangedToHost["t"]]: Same<Extract<UnchangedToHost, { t: T }>, Extract<CalvinGatewayToHost, { t: T }>> extends true ? never : T }[UnchangedToHost["t"]]
+  | { [T in UnchangedToGateway["t"]]: Same<Extract<UnchangedToGateway, { t: T }>, Extract<CalvinHostToGateway, { t: T }>> extends true ? never : T }[UnchangedToGateway["t"]]
+  | Exclude<UnchangedToHost["t"], (typeof UNCHANGED_TO_HOST)[number]>
+  | Exclude<UnchangedToGateway["t"], (typeof UNCHANGED_TO_GATEWAY)[number]>
+  | { [K in keyof Carried]: Carried[K] extends true ? never : K }[keyof Carried];
+export const noFrameDrifted: [Drifted] extends [never] ? true : Drifted = true;
+
+type To9<T extends GatewayToHost9["t"]> = Extract<GatewayToHost9, { t: T }>;
+type From9<T extends HostToGateway9["t"]> = Extract<HostToGateway9, { t: T }>;
+type WelcomeChanged = "protocol" | "credentials" | "people" | "models";
+/**
+ * What a frame 9 does change still carries as it was: the bridge passes each through untouched, so it too is declared
+ * on both sides until the floor is 9. A field added to one alone would compile, and a host at 9 would never hear of it.
+ */
+type Carried = {
+  welcome: Same<Omit<To9<"welcome">, WelcomeChanged>, Omit<Extract<CalvinGatewayToHost, { t: "welcome" }>, WelcomeChanged>>;
+  secret: Same<Nine.SessionSecret9, SessionSecret>;
+  secretRequest: Same<Nine.SecretRequest9, SecretRequest>;
+  attachment: Same<Nine.Attachment9, CalvinApiAttachment>;
+  actor: Same<Nine.Actor9, CalvinApiActor>;
+  journalReport: Same<Nine.JournalReport9, CalvinJournalReport>;
+  profile: Same<Nine.ModelProfile9, ModelProfile>;
+  profileRoute: Same<Nine.ProfileRoute9, Omit<Extract<ModelRoute, { mode: "profile" }>, "owner">>;
+  refuseRoute: Same<Nine.RefuseRoute9, Extract<ModelRoute, { mode: "refuse" }>>;
+  observed: Same<Omit<Nine.ModelObserved9, "sessionId">, Omit<ModelObserved, "sessionKey">>;
+  delta: Same<Omit<Nine.Delta9, "afterSeq">, CalvinDelta>;
+  token: Same<Omit<From9<"token">, "sessionId">, Omit<Extract<CalvinHostToGateway, { t: "token" }>, "sessionKey">>;
+  previewRequest: Same<From9<"preview">["req"], CalvinPreviewRequest>;
+  harness: Same<Harness9, CalvinHarness>;
+  role: Same<SessionRole9, CalvinRoleSpec>;
+  status: Same<SessionStatus9, CalvinSessionStatus>;
+};
+
+export const SLACK_KEY = "T01ACME:C0GENERAL1:1791000000.000100";
 export const SLACK_ID = "cs_4k7m2p9q3r8s5t6v";
 export const PLAIN_ID = "cs_8h3j6n2w7x4y9z5b";
 
@@ -29,23 +75,23 @@ const unlinked9: Home9 = { dir: "slack-u04bo", gitName: "Computer", gitEmail: "u
 const member: CalvinPerson = { slackUserId: "", userId: "usr_cy", name: "Cy", email: "cy@example.com", dir: "user-usr_cy", gitName: "Cy via Computer", gitEmail: "cy@example.com" };
 const member9: Home9 = { name: "Cy", email: "cy@example.com", dir: "user-usr_cy", gitName: "Cy via Computer", gitEmail: "cy@example.com" };
 
-const slackOrigin: SessionSpec9["origin"] = { type: "slack", slack: { teamId: "T01ACME", channelId: "C02GENERAL", channelName: null, threadTs: "1791000000.000100", url: null } };
+const slackOrigin: SessionSpec9["origin"] = { type: "slack", slack: { teamId: "T01ACME", channelId: "C0GENERAL1", channelName: null, threadTs: "1791000000.000100", url: null } };
 
 /** Every kind of spec: a linked owner's thread, an unlinked owner's, a session with none, and a Slack thread's child, which has its origin and no thread. */
 export const specs: Record<"slack" | "unlinked" | "plain" | "child", Pair<CalvinSessionSpec, SessionSpec9>> = {
   slack: {
-    eight: { key: SLACK_KEY, kind: "thread", channel: "C02GENERAL", threadTs: "1791000000.000100", teamId: "T01ACME", sessionId: SLACK_ID, origin: { type: "slack" }, owner: linked, title: "Fix login", mode: "bypassPermissions", metadata: {}, sdkSessionId: "sdk-1" },
+    eight: { key: SLACK_KEY, kind: "thread", channel: "C0GENERAL1", threadTs: "1791000000.000100", teamId: "T01ACME", sessionId: SLACK_ID, origin: { type: "slack" }, owner: linked, title: "Fix login", mode: "bypassPermissions", metadata: {}, sdkSessionId: "sdk-1" },
     nine: {
-      sessionId: SLACK_ID, storage: { dir: "T01ACME-C02GENERAL-1791000000-000100", codexName: "07d1cd1ef3e4b4f556aa06ad" }, origin: slackOrigin, owner: { id: "usr_ana", ...linked9 },
-      delivery: { mode: "slack", generation: 0, surfaceId: "sf_1", team: "T01ACME", channel: "C02GENERAL", threadTs: "1791000000.000100", buttonAddress: SLACK_KEY, ownerSlackId: "U03ANA" },
+      sessionId: SLACK_ID, storage: { dir: "T01ACME-C0GENERAL1-1791000000-000100", codexName: "6e347c13a480b49f700e7ec0" }, origin: slackOrigin, owner: { id: "usr_ana", ...linked9 },
+      delivery: { mode: "slack", generation: 0, surfaceId: "sf_1", team: "T01ACME", channel: "C0GENERAL1", threadTs: "1791000000.000100", buttonAddress: SLACK_KEY, ownerSlackId: "U03ANA" },
       title: "Fix login", mode: "bypassPermissions", metadata: {}, sdkSessionId: "sdk-1",
     },
   },
   unlinked: {
-    eight: { key: SLACK_KEY, kind: "thread", channel: "C02GENERAL", threadTs: "1791000000.000100", teamId: "T01ACME", sessionId: SLACK_ID, origin: { type: "slack" }, owner: unlinked, title: "Fix login", mode: "plan" },
+    eight: { key: SLACK_KEY, kind: "thread", channel: "C0GENERAL1", threadTs: "1791000000.000100", teamId: "T01ACME", sessionId: SLACK_ID, origin: { type: "slack" }, owner: unlinked, title: "Fix login", mode: "plan" },
     nine: {
-      sessionId: SLACK_ID, storage: { dir: "T01ACME-C02GENERAL-1791000000-000100", codexName: "07d1cd1ef3e4b4f556aa06ad" }, origin: slackOrigin, owner: { id: "slack:T01ACME:U04BO", ...unlinked9 },
-      delivery: { mode: "slack", generation: 0, surfaceId: "sf_1", team: "T01ACME", channel: "C02GENERAL", threadTs: "1791000000.000100", buttonAddress: SLACK_KEY, ownerSlackId: "U04BO" },
+      sessionId: SLACK_ID, storage: { dir: "T01ACME-C0GENERAL1-1791000000-000100", codexName: "6e347c13a480b49f700e7ec0" }, origin: slackOrigin, owner: { id: "slack:T01ACME:U04BO", ...unlinked9 },
+      delivery: { mode: "slack", generation: 0, surfaceId: "sf_1", team: "T01ACME", channel: "C0GENERAL1", threadTs: "1791000000.000100", buttonAddress: SLACK_KEY, ownerSlackId: "U04BO" },
       title: "Fix login", mode: "plan",
     },
   },
@@ -66,7 +112,7 @@ const noRoute = { mode: "refuse" as const, reason: "No model credential is confi
 /** The Slack thread's surfaces: two, so the one written to has to be found. */
 export const surfaces = [
   { id: "sf_0", kind: "app", link: { slack: null, client: "app" }, since: "2026-12-27T00:00:00.000Z" },
-  { id: "sf_1", kind: "slack", link: { slack: { team: "T01ACME", channel: "C02GENERAL", ts: "1791000000.000100" }, client: null }, since: "2026-12-27T00:00:00.000Z" },
+  { id: "sf_1", kind: "slack", link: { slack: { team: "T01ACME", channel: "C0GENERAL1", ts: "1791000000.000100" }, client: null }, since: "2026-12-27T00:00:00.000Z" },
 ];
 const slackActor = { id: "usr_ana", name: null, via: "slack", client: null };
 const turn = { userId: "U03ANA", ts: "1791000001.000200", files: [{ id: "F1", name: "a.png" }], mentioned: true };
@@ -102,11 +148,11 @@ export const toHost: { [T in ToHost]: Array<Pair<Extract<CalvinGatewayToHost, { 
     // From Slack: what the message was is beside the params, with whose rights it has. The surfaces are in the spec's delivery.
     {
       eight: { t: "api", id: "r12", sessionId: SLACK_ID, method: "turns.send", params: { sessionId: SLACK_ID, input: "look", slack: turn }, actor: slackActor, member: "usr_ana", session: specs.slack.eight, surfaceId: "sf_1", surfaces },
-      nine: { t: "api", id: "r12", sessionId: SLACK_ID, method: "turns.send", params: { sessionId: SLACK_ID, input: "look" }, input: { authority: "owner", as: "slack-turn", turn }, actor: slackActor, member: "usr_ana", session: specs.slack.nine, surfaceId: "sf_1" },
+      nine: { t: "api", id: "r12", sessionId: SLACK_ID, method: "turns.send", params: { sessionId: SLACK_ID, input: "look" }, input: { authority: "owner", as: "slack-turn", turn } satisfies ApiInput9, actor: slackActor, member: "usr_ana", session: specs.slack.nine, surfaceId: "sf_1" },
     },
     {
       eight: { t: "api", id: "r13", sessionId: SLACK_ID, method: "asks.answer", params: { sessionId: SLACK_ID, askId: "ask_1", slack: { userId: "U04BO", value: "allow" } }, actor: { ...slackActor, id: "slack:T01ACME:U04BO" }, member: "slack:T01ACME:U04BO", session: specs.slack.eight },
-      nine: { t: "api", id: "r13", sessionId: SLACK_ID, method: "asks.answer", params: { sessionId: SLACK_ID, askId: "ask_1" }, input: { authority: "driver", as: "slack-press", press: { userId: "U04BO", value: "allow" } }, actor: { ...slackActor, id: "slack:T01ACME:U04BO" }, member: "slack:T01ACME:U04BO", session: specs.slack.nine },
+      nine: { t: "api", id: "r13", sessionId: SLACK_ID, method: "asks.answer", params: { sessionId: SLACK_ID, askId: "ask_1" }, input: { authority: "driver", as: "slack-press", press: { userId: "U04BO", value: "allow" } } satisfies ApiInput9, actor: { ...slackActor, id: "slack:T01ACME:U04BO" }, member: "slack:T01ACME:U04BO", session: specs.slack.nine },
     },
     // No spec: the host knows the session.
     { eight: { t: "api", id: "r4", sessionId: PLAIN_ID, method: "sessions.suspend", params: { sessionId: PLAIN_ID }, actor, member: "platform" }, nine: { t: "api", id: "r4", sessionId: PLAIN_ID, method: "sessions.suspend", params: { sessionId: PLAIN_ID }, actor, member: "platform" } },
@@ -130,7 +176,7 @@ export const toGateway: { [T in ToGateway]: Array<Pair<Extract<CalvinHostToGatew
     { eight: { t: "token", id: "r5", sessionKey: SLACK_KEY, kind: "opencomputer" }, nine: { t: "token", id: "r5", sessionId: SLACK_ID, kind: "opencomputer" } },
     // A shared helper: no session, before or after.
     { eight: { t: "token", id: "r6", repos: ["acme/web"] }, nine: { t: "token", id: "r6", repos: ["acme/web"] } },
-    { eight: { t: "token", id: "r7", kind: "thread-history", history: "slack-u03ana/T01ACME-C02GENERAL-1791000000-000100/turns.json" }, nine: { t: "token", id: "r7", kind: "thread-history", history: "slack-u03ana/T01ACME-C02GENERAL-1791000000-000100/turns.json" } },
+    { eight: { t: "token", id: "r7", kind: "thread-history", history: "slack-u03ana/T01ACME-C0GENERAL1-1791000000-000100/turns.json" }, nine: { t: "token", id: "r7", kind: "thread-history", history: "slack-u03ana/T01ACME-C0GENERAL1-1791000000-000100/turns.json" } },
   ],
   preview: [{ eight: { t: "preview", id: "r8", from: PLAIN_ID, req: { port: 3000 } }, nine: { t: "preview", id: "r8", sessionId: PLAIN_ID, req: { port: 3000 } } }],
   unpreview: [{ eight: { t: "unpreview", id: "r9", from: SLACK_KEY, req: { name: "demo" } }, nine: { t: "unpreview", id: "r9", sessionId: SLACK_ID, req: { name: "demo" } } }],

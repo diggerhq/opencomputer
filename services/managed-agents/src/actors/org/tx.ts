@@ -30,6 +30,7 @@ import { isConversation, readSession, type Raw, type SessionRec } from "./record
 import { audienceOf } from "./audience.js";
 import { summaryOf } from "./summary.js";
 import { refusalIsTheirs } from "./derive.js";
+import { HANDUP_CALL, HANDUP_CAUSE, handUpAhead } from "./hand-up.js";
 import { rowOf } from "./feed-rows.js";
 import { nameTrack } from "./legacy-projection.js";
 
@@ -360,6 +361,8 @@ export class Tx {
   accept(sessionId: string, entry: { id: string; kind: string; body: unknown; trace?: string; cause?: string; runId?: string; starts?: boolean }, as?: Principal): void {
     const run = entry.runId === undefined ? null : `run:${entry.runId}`;
     const cause = run ?? entry.cause;
+    // Another turn for a bot's own thread while its feed holds what it was not told (design 028 4.2): that goes first.
+    if (entry.kind === "turn" && entry.cause !== HANDUP_CAUSE && handUpAhead(this, sessionId)) this.owe({ group: run ?? sessionId, call: HANDUP_CALL, body: { sessionId, ahead: true } });
     this.owe({
       group: run ?? sessionId,
       ...(run === null ? {} : { key: run, schedule: NOTICE_RETRY_MS }),

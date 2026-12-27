@@ -19,11 +19,6 @@ export const MeResponseSchema = z.object({
   orgs: z.array(OrgInfoSchema).optional(),
   /** Work 052 rollout: the organization has its computer. Absent on older edges. */
   computerEnabled: z.boolean().optional(),
-  /** Administrator-selected workspace landing experience; absent on older edges. */
-  onboardingExperience: z
-    .enum(['computer', 'automations'])
-    .nullable()
-    .optional(),
   /** ISO time this membership started. Absent on older edges. */
   memberSince: z.string().optional(),
   authMode: z.string().optional(),
@@ -107,16 +102,6 @@ export const AutumnAutoTopupSchema = z.object({
   budget: z.number().nullable(),
 })
 
-export const AutumnModelUsageSchema = z.object({
-  enabled: z.boolean(),
-  status: z.string(),
-  markupBps: z.number(),
-  providerSpendCents: z.number(),
-  billedCreditsCents: z.number(),
-  activeKeyCount: z.number(),
-  billingStartedAt: z.string().nullable().optional(),
-})
-
 export const AutumnBillingSchema = z.object({
   creditsRemainingCents: z.number(),
   creditBreakdown: z.object({
@@ -158,7 +143,6 @@ export const AutumnBillingSchema = z.object({
   hasToppedUp: z.boolean(),
   hasPaidSubscription: z.boolean(),
   autoTopup: AutumnAutoTopupSchema.nullable(),
-  modelUsage: AutumnModelUsageSchema.optional(),
 })
 
 // The org's plan offer (GET /billing/promo, serverless-agents-ws 169): the
@@ -192,27 +176,6 @@ export const BillingPromoSchema = z.object({
       endsAt: z.string(),
     })
     .nullable(),
-})
-
-export const AgentSessionUsageRowSchema = z.object({
-  id: z.string(),
-  agentId: z.string(),
-  deploymentId: z.string(),
-  projectId: z.string().optional(),
-  projectName: z.string().optional(),
-  source: z.string(),
-  status: z.string(),
-  title: z.string().optional(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
-  modelCalls: z.number(),
-  modelProviderCostUsd: z.number(),
-  modelUsage: z.array(z.object({ timestamp: z.string(), costUsd: z.number() })),
-  runtimeSecondsByTier: z.record(z.string(), z.number()),
-})
-
-export const AgentSessionUsageSchema = z.object({
-  sessions: z.array(AgentSessionUsageRowSchema),
 })
 
 export const StripeInvoiceSchema = z.object({
@@ -380,8 +343,6 @@ export type BillingState = z.infer<typeof BillingStateSchema>
 export type AutumnAutoTopup = z.infer<typeof AutumnAutoTopupSchema>
 export type AutumnBilling = z.infer<typeof AutumnBillingSchema>
 export type BillingPromo = z.infer<typeof BillingPromoSchema>
-export type AgentSessionUsageRow = z.infer<typeof AgentSessionUsageRowSchema>
-export type AgentSessionUsage = z.infer<typeof AgentSessionUsageSchema>
 export type StripeInvoice = z.infer<typeof StripeInvoiceSchema>
 export type InspectSession = z.infer<typeof InspectSessionSchema>
 export type InspectUsage = z.infer<typeof InspectUsageSchema>
