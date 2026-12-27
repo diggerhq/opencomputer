@@ -114,8 +114,8 @@ instead.
 
 **NEVER push to main.** Always create a feature branch and open a pull request.
 Direct pushes to `main` are not allowed in this repo. The one exception is the
-watchdog workflow (`.github/workflows/watchdog.yml`), which reverts a merge that
-takes production down.
+watchdog workflow (`.github/workflows/watchdog.yml`), which reverts what landed
+since it was started when production goes down.
 
 **Branch naming.** Prefix branches by intent: `feat/<kebab-name>` for new
 functionality, `fix/<kebab-name>` for bug fixes, `docs/<kebab-name>` for
