@@ -10,14 +10,13 @@
 # Needs git, gh and jq, a checkout whose `origin` may be pushed to, and GH_TOKEN,
 # GH_REPO, PR. The rest has defaults; a rehearsal sets them to probe something
 # else and to revert on a scratch branch.
-# shellcheck disable=SC2153,SC2317  # MERGE, BEFORE and MERGED_AT come from the wait step
+# shellcheck disable=SC2153,SC2317  # MERGE, BEFORE and the like come from the steps before
 set -euo pipefail
 
 BRANCH=${BRANCH:-main}
 APP=${APP:-https://app.opencomputer.dev}
 AGENTS=${AGENTS:-https://managedagents.opencomputer.dev}
-# Somebody else's site on the same network as ours. When it does not answer
-# either, the trouble is the runner's or the network's, not the merge's.
+# Somebody else's site. When it does not answer either, it is not the merge's doing.
 CONTROL=${CONTROL:-https://www.cloudflare.com/cdn-cgi/trace}
 EVERY=${EVERY:-20}                  # seconds from one round to the next
 FAILS=${FAILS:-15}                  # rounds down in a row that count as an outage: 5 minutes
@@ -27,6 +26,7 @@ DEPLOY_BEGINS=${DEPLOY_BEGINS:-60}  # no deploy changes production sooner after 
 WATCH_FOR=${WATCH_FOR:-3600}        # from the merge
 RECOVER_WITHIN=${RECOVER_WITHIN:-2700}
 DEPLOY_EVERY=${DEPLOY_EVERY:-180}
+DEPLOYS=(cloudflare-workers computer sdks/typescript services/managed-agents web)  # what production is made of
 TMP=${RUNNER_TEMP:-$(mktemp -d)}
 RUN="${GITHUB_SERVER_URL:-https://github.com}/$GH_REPO/actions/runs/${GITHUB_RUN_ID:-0}"
 
@@ -73,18 +73,16 @@ probe() {
 # whether the control site answered in the same round.
 #   edge, agents  the two public services run
 #   page          the web app is served
-#   database      a made-up key, new each time so that no cache answers; only a key
-#                 that starts with osb_ is looked up in the database
-#   objects       a made-up connect code: looking it up starts a computer's object
-#                 and reads its storage
+#   key           a made-up key, new each time, is looked up and refused
+#   connect       a made-up connect code is looked up and refused
 round() {
   rm -f "$TMP"/*.down "$TMP"/*.wrong "$TMP"/*.body
   probe edge 200 '"ok":true' "$APP/health" &
   probe agents 200 '"ok":true' "$AGENTS/health" &
   probe page 200 '<title>OpenComputer</title>' "$APP/" &
-  probe database 401 '"unauthenticated"' -H "X-API-Key: osb_watchdog$RANDOM$RANDOM$RANDOM" \
+  probe key 401 '"unauthenticated"' -H "X-API-Key: osb_watchdog$RANDOM$RANDOM$RANDOM" \
     "$APP/api/managed-agents/computer/me" &
-  probe objects 401 '"computer_connect_code_invalid"' -H 'Content-Type: application/json' \
+  probe connect 401 '"computer_connect_code_invalid"' -H 'Content-Type: application/json' \
     -d '{"code":"oc_0000000000000000","provider":"claude"}' \
     "$AGENTS/v1/computer/agent/connect" &
   probe control 200 '' "$CONTROL" &
@@ -118,11 +116,12 @@ arm() {
   [ -z "$DOWN" ] || die "Not armed: production does not answer ($DOWN)."
   [ -z "$WRONG" ] || die "Not armed: production answers, but not as this script expects ($WRONG)."
   keep ARMED_AT "$tip"
+  keep BEFORE_AT "$(date -d "$(jq -r .timestamp <<<"$last")" +%s)"
   note "Armed for #$PR on ${tip:0:9}. Production answers every check. Waiting up to $((MERGE_WITHIN / 60)) minutes for the merge."
 }
 
 wait_for_merge() {
-  local end=$((SECONDS + MERGE_WITHIN)) pr merge push="" before
+  local end=$((SECONDS + MERGE_WITHIN)) pr merge push="" before why
   while :; do
     if pr=$(gh api "repos/$GH_REPO/pulls/$PR"); then
       [ "$(jq -r .merged <<<"$pr")" != true ] || break
@@ -156,11 +155,33 @@ wait_for_merge() {
   keep BEFORE "$before"
   keep MERGED_AT "$(date -d "$(jq -r .timestamp <<<"$push")" +%s)"
   note "#$PR merged as ${merge:0:9}, on ${before:0:9}. Watching production until $((WATCH_FOR / 60)) minutes after the merge."
+  why=$(MERGE=$merge BEFORE=$before unrevertable)
+  [ -z "$why" ] || note "An outage would open an issue, not revert it: $why."
+}
+
+# Why the merge must stay even if production goes down; prints nothing when it need not.
+unrevertable() {
+  local workflow file dir
+  if git diff --quiet "$BEFORE" "$MERGE" -- "${DEPLOYS[@]}"; then
+    echo "#$PR changes nothing that deploys, so it cannot be the cause"
+    return
+  fi
+  # The revert keeps workflow files. One that this merge changed may call a file,
+  # or something in a folder, that this merge changed too and the revert would undo.
+  while read -r workflow; do
+    while read -r file; do
+      dir=$(dirname "$file")
+      if git show "$MERGE:$workflow" | grep -F -e "$(basename "$file")" -e "$([ "$dir" = . ] && echo "$file" || echo "$dir")" > /dev/null; then
+        echo "#$PR changes $workflow and also $file, which it seems to use; a revert keeps the workflow and would break it"
+        return
+      fi
+    done < <(git diff --name-only --no-renames --diff-filter=d "$BEFORE" "$MERGE" -- . ':!.github/workflows')
+  done < <(git diff --name-only --no-renames --diff-filter=d "$BEFORE" "$MERGE" -- .github/workflows)
 }
 
 guard() {
   if [ -z "${MERGE:-}" ]; then return; fi
-  local end=$((MERGED_AT + WATCH_FOR)) down=0 since=0 wrong=0 at
+  local end=$((MERGED_AT + WATCH_FOR)) down=0 since=0 wrong=0 told=no at
   # Past the end only to settle an outage that has begun.
   while [ "$(now)" -lt $end ] || [ $down -gt 0 ]; do
     at=$(now)
@@ -169,7 +190,8 @@ guard() {
       [ $down -eq 0 ] || say "answers again after $down rounds"
       down=0
     elif [ $ONLINE = no ]; then
-      say "not counted, the control site does not answer either: $DOWN"
+      say "not counted, and the count starts again, the control site does not answer either: $DOWN"
+      down=0
     else
       [ $down -gt 0 ] || since=$at
       down=$((down + 1))
@@ -185,7 +207,8 @@ guard() {
     else
       wrong=$((wrong + 1))
       say "unexpected: $WRONG"
-      if [ $wrong -eq "$FAILS" ]; then
+      if [ $wrong -ge "$FAILS" ] && [ $told = no ]; then
+        told=yes
         note "Production answers, but not as expected ($WRONG). Not reverted."
         tell "Watchdog: production answers differently after #$PR" \
           "Since #$PR (${MERGE}) merged, production answers, but not as the watchdog expects: $WRONG."$'\n\n'"**Nothing was reverted.** If the change is meant, update \`round\` in \`.github/watchdog/watchdog.sh\`, or the watchdog will not arm again."
@@ -242,36 +265,44 @@ push_revert() {
   return 1
 }
 
-# A push with this workflow's token starts no CI, and CI on main is what gets main
-# deployed at once rather than within half an hour. A passing re-run of an earlier
-# push's CI does the same. Which run it is does not matter, not even the reverted
-# merge's own: it is only the signal. What is deployed is main's tip at that moment,
-# never the re-run's commit. (Seen in the rehearsal of #1639: CI of eed0468de was
-# re-run, and it was the tip, 63d4f6498, that was looked at.)
+# A push with this workflow's token starts no CI, and CI passing on main starts a
+# deploy, so an earlier push's CI is run again. Which run does not matter, not even
+# the reverted merge's own: what is deployed is main's tip, never the run's commit.
+# One at a time.
+RERUN=""
 start_deploy() {
-  local ci run
+  local ci run status
+  if [ -n "$RERUN" ]; then
+    status=$(gh run view "$RERUN" --json status -q .status) || status=""
+    if [ -n "$status" ] && [ "$status" != completed ]; then say "run $RERUN is still $status"; return; fi
+  fi
   for ci in api-edge.yml computer.yml web.yml; do
     run=$(gh run list -w "$ci" -b main -e push -s success -L 1 --json databaseId -q '.[0].databaseId') || continue
-    if [ -n "$run" ] && gh run rerun "$run"; then say "asked for a deploy: re-running $ci, run $run"; return; fi
+    if [ -n "$run" ] && gh run rerun "$run"; then
+      RERUN=$run
+      say "asked for a deploy: re-running $ci, run $run"
+      return
+    fi
   done
-  say "no CI run could be started again; main is looked at anyway within half an hour"
+  say "no CI run could be started again"
 }
 
 recover() {
   local failed=$1 commit why issue end next ok=0
   note "Production is down: $FAILS rounds in a row ($failed), while the control site answers."
-  if git diff --quiet "$BEFORE" "$MERGE" -- . ':!.github/workflows'; then why="#$PR changed only workflow files, so it did not cause this"
+  why=$(unrevertable)
+  if [ -n "$why" ]; then :
   elif ! commit=$(revert_commit); then why="the revert could not be made (see the run)"
   elif why=$(push_revert "$commit"); then why=""; fi
   [ -z "$why" ] ||
     stand_down "production is down after #$PR" "production stopped answering after #$PR (${MERGE}) merged ($failed), and $why."
   note "Reverted #$PR on $BRANCH as ${commit:0:9}."
   issue=$(tell "Reverted #$PR: production stopped answering after it" \
-    "Production stopped answering after #$PR (${MERGE}) merged: $failed."$'\n\n'"The watchdog reverted it on \`$BRANCH\` in $commit and is waiting for that to deploy. Workflow files and database migrations are not undone.")
+    "Production stopped answering after #$PR (${MERGE}) merged: $failed."$'\n\n'"The watchdog reverted it on \`$BRANCH\` in $commit and is waiting for that to deploy. Workflow files and database migrations are not undone."$'\n\n'"Before it, \`$BRANCH\` was at $BEFORE, which landed $(((MERGED_AT - BEFORE_AT) / 60)) minutes before this merge. If that one deployed late, it may be the cause instead.")
 
   end=$((SECONDS + RECOVER_WITHIN)); next=$SECONDS
   while [ $SECONDS -lt $end ]; do
-    # Again and again: while an earlier deploy still runs, a signal can go unheard.
+    # Again and again: while an earlier deploy still runs, one can go unheard.
     if [ $SECONDS -ge $next ]; then start_deploy; next=$((SECONDS + DEPLOY_EVERY)); fi
     sleep "$EVERY"
     round
