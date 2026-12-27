@@ -2,10 +2,10 @@ import { Select } from '@/components/form'
 import { useIsPhone } from '../phone/context'
 import { useS, useScope, useSurface } from '../hooks'
 import { oneLayer } from './one-layer'
+import { focusDraft } from './start-thread'
 
-// Where home's box sends what is written in it: a new thread, or one of the bots and things. There when
-// there is one to choose. A bot is started from the list (design 028 4.2); while the box starts one,
-// this says so, and takes it back. On a phone it is there for that alone.
+// What home's box does with what is written in it: starts a thread, starts a bot (design 028 4.2), or
+// tells one of the bots and things. Those are not offered on a phone, which opens them from the list.
 
 const NEW = 'new'
 const BOT = 'bot'
@@ -16,19 +16,24 @@ export function StartAs() {
   const { target, targets } = useScope()
   const bot = useS((s) => s.startBot)
   const to = phone ? [] : targets
-  if (!to.length && !bot) return null
   return (
     <Select
-      aria-label="Send to"
+      aria-label="Start or send to"
       value={bot ? BOT : (target?.id ?? NEW)}
-      onValueChange={(v) => v !== BOT && surface.setScope(v === NEW ? null : v)}
+      onValueChange={(v) => (v === BOT ? surface.setStartBot() : surface.setScope(v === NEW ? null : v))}
       options={[
         { value: NEW, label: 'New thread' },
-        ...(bot ? [{ value: BOT, label: 'New bot' }] : []),
+        { value: BOT, label: 'New bot', hint: 'looks after something' },
         ...(to.length ? [{ separator: true as const }, ...to.map((t) => ({ value: t.id, label: t.title }))] : []),
       ]}
-      className="text-muted-foreground hover:bg-hover hover:text-foreground h-7 w-auto max-w-48 border-transparent px-2 text-xs whitespace-nowrap"
+      className="text-muted-foreground hover:bg-hover hover:text-foreground phone:relative phone:after:absolute phone:after:inset-x-0 phone:after:-inset-y-2 h-7 w-auto max-w-48 border-transparent px-2 text-xs whitespace-nowrap"
       onEscapeKeyDown={oneLayer}
+      // Chosen, it is written next. A phone's keyboard comes up only at a tap on the box.
+      onCloseAutoFocus={(e) => {
+        if (phone) return
+        e.preventDefault()
+        focusDraft('new')
+      }}
     />
   )
 }
