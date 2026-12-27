@@ -2,7 +2,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { Principal } from "../src/auth/principal.js";
 import { accessOf } from "../src/actors/org/access.js";
-import { becomeBot, conversationId, conversationOf, convertBots, personKey } from "../src/actors/org/conversations.js";
+import { becomeBot, ConversationIdTaken, conversationId, conversationOf, convertBots, personKey } from "../src/actors/org/conversations.js";
 import { authored } from "../src/actors/org/mutations/doc.js";
 import { removeSession } from "../src/actors/org/mutations/remove-session.js";
 import { runMutation } from "../src/actors/org/mutations/run.js";
@@ -139,6 +139,44 @@ describe("a bot's conversations", () => {
       expect([row(sql, BOT).bot_from_seq, row(sql, BOT).told]).toEqual([41, 2]);
       transact(sql, Date.now(), (tx) => becomeBot(tx, row(sql, BOT)));
       expect(sql.exec("SELECT id FROM session WHERE parent_session = ? AND conversation_key IS NOT NULL", BOT)).toHaveLength(1);
+    });
+  });
+
+  it("does not adopt a thread a client made under a conversation's id, and takes back one moved while its bot was un-made, shared as the bot is", async () => {
+    await withActor("conv-find", async (org, _fakes, sql) => {
+      const a = member("usr_a", "conv-find");
+      for (const id of [BOT, PLAIN]) await org.createSession(a, { id });
+      await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b1" });
+      const squatted = conversationId(BOT, "user:usr_b");
+      await org.createSession(member("usr_b", "conv-find"), { id: squatted });
+      expect(() => transact(sql, Date.now(), (tx) => conversationOf(tx, row(sql, BOT), "user:usr_b", { firstInput: "Hello" }))).toThrow(ConversationIdTaken);
+      expect(row(sql, squatted)).toMatchObject({ owner: "usr_b", parent_session: null, conversation_key: null });
+
+      const mine = conversationId(BOT, personKey("usr_a"));
+      await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: false }, idem: "b2" });
+      expect(await org.mutate(a, { name: "thread.place", args: { sid: mine, parent: PLAIN }, idem: "p1" })).not.toHaveProperty("error");
+      expect(await org.patchSession(a, mine, { access: { mode: "owner" } })).toMatchObject({ ok: true });
+      await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b3" });
+      expect(row(sql, mine)).toMatchObject({ parent_session: BOT, audience: row(sql, BOT).audience, writers: row(sql, BOT).writers });
+    });
+  });
+
+  it("gives the self a person's answer to a need it raised before it was a bot, as a turn it takes", async () => {
+    await withActor("conv-need", async (org, fakes, sql) => {
+      const a = member("usr_a", "conv-need");
+      await org.createSession(a, { id: BOT });
+      sql.exec("UPDATE session SET owner_name = 'Ada' WHERE id = ?", BOT);
+      const raised = await org.mutate(agentOf(a, BOT), { name: "thread.attention", args: { sid: BOT, what: "Ship it?", options: [{ label: "Yes" }, { label: "No" }] }, idem: "n1" });
+      expect(raised).not.toHaveProperty("error");
+      await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b1" });
+      const need = sql.exec<{ id: string }>("SELECT id FROM need WHERE session_id = ? AND state = 'open'", BOT)[0]!;
+      fakes.calls.length = 0;
+      expect(await org.mutate(a, { name: "need.answer", args: { needId: need.id, option: 0, text: "On Friday" }, idem: "n2" })).not.toHaveProperty("error");
+      await org.drain();
+      const turn = fakes.calls.find((c) => c[0] === "SessionLog.accept" && (c[1] as { cause?: string }).cause?.startsWith("answer")) as [string, { body: { input: string } }, Principal];
+      // The platform's turn, which the self's log takes, saying whose answer it is.
+      expect(turn[2].kind).toBe("platform");
+      expect(turn[1].body.input).toBe('Ada answered the need "Ship it?":\n\nYes\n\nOn Friday');
     });
   });
 
