@@ -127,6 +127,8 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   { methods: new Set(["POST"]), pattern: route("/prepare"), scope: "sessions:write" },
   { methods: new Set(["GET"]), pattern: route("/work/threads"), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route("/work/overview"), scope: "work:read" },
+  // One thread by its id, whatever its age: a link to one the app has not loaded.
+  { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}`), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}/page`), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}/links`), scope: "work:read" },
   {

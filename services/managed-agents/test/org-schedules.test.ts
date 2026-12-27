@@ -87,9 +87,9 @@ class World {
     expect(acceptSummary(this.sql, this.now, pub).accepted).toBe(true);
   }
   /** The run's turn ends, as its thread's log says. */
-  end(run: ScheduleRun, kind = "completed", summary: Partial<Summary> = {}): void {
+  end(run: ScheduleRun, kind = "completed", summary: Partial<Summary> = {}, said = 0): void {
     this.seq += 1;
-    this.reports(run.started!.sessionId!, summary, [{ epoch: 1, seq: this.seq, kind: `turn.${kind}`, by: "platform", at: this.now + 1, cause: `run:${run.id}`, turnId: run.started!.turnId }]);
+    this.reports(run.started!.sessionId!, summary, [{ epoch: 1, seq: this.seq, kind: `turn.${kind}`, by: "platform", at: this.now + 1, cause: `run:${run.id}`, turnId: run.started!.turnId, said }]);
   }
   needs(): { what: string; options: string | null; state: string; id: string }[] {
     return this.sql.exec("SELECT id, what, options, state FROM need WHERE session_id = ? AND state = 'open'", T);
@@ -318,8 +318,9 @@ describe("quiet, or reported", () => {
     it(`is ${silent ? "quiet when a turn run ended with nothing to say" : "not quiet when a turn run said something"}`, () =>
       world((w) => {
         const { s, run } = running(w, "turn");
-        const lastTurn = { id: run.started!.turnId!, status: "completed", text: "Failed requests went up.", ...(silent && { silent }) } as Summary["lastTurn"];
-        w.end(run, "completed", { lastTurn });
+        // Another turn is the thread's last by the time its log is heard: the run is judged by its own.
+        const lastTurn = { id: "tn_0000000000000009", status: "completed", text: "Done.", ...(!silent && { silent: true }) } as Summary["lastTurn"];
+        w.end(run, "completed", { lastTurn }, silent ? 0 : 1);
         expect(w.runs(s.id)[0]).toMatchObject({ status: silent ? "quiet" : "reported" });
       }));
   }

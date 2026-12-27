@@ -2618,6 +2618,10 @@
           ],
           "description": "null when no one sent it: `trigger` is `subagent` or `schedule`"
         },
+        "cause": {
+          "type": "string",
+          "description": "What caused it: `person`; `answer:<need>`, a person's answer to one need; `agent:<session>`, another thread's agent; `report:<session>`, a thread under it that finished or asked; `platform:<what>`; `run:<run>`, a schedule's run. Absent when not known; expect others"
+        },
         "steering": {
           "type": "array",
           "items": {
@@ -3178,6 +3182,17 @@
           "type": "string",
           "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
           "description": "`tn_` + 12 lowercase Crockford base32"
+        },
+        "cause": {
+          "type": "string",
+          "description": "What caused it, as on Turn. Absent when not known"
+        },
+        "silent": {
+          "type": "boolean",
+          "enum": [
+            true
+          ],
+          "description": "true when no person was in it and it ended with nothing to say, so `text` is news to nobody; absent otherwise"
         },
         "status": {
           "type": "string",

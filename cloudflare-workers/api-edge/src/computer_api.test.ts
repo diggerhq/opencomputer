@@ -174,6 +174,9 @@ describe("computer API allowlist", () => {
     ["GET", "/computer/work/threads/cs_01h/doc/revisions"],
     ["GET", "/computer/work/threads/cs_01h/doc/revisions/3"],
     ["PUT", "/computer/work/threads/cs_01h/doc"],
+    ["PUT", "/computer/work/threads/cs_01h/bot"],
+    // Every other route of the API is held to this list by managed-agents' test/computer-api-http-edge.test.ts.
+    ["GET", "/computer/work/threads/cs_01h"],
   ])("opens %s %s", (method, suffix) => {
     expect(isComputerApiRoute(method, suffix)).toBe(true);
   });

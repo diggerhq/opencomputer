@@ -23,11 +23,8 @@ const UNCOUNTED: ReadonlySet<string> = new Set(["cancelled", "deleted", "agent_t
 /** Whether the thread's harness itself waits for the person: a secret, a connection, an approval. Read from its log's summary, as it has no need. */
 const asks = (s: SessionRec | null, since = 0): boolean => s !== null && summaryOf(s).asks.some((a) => a.status === "open" && Date.parse(a.createdAt) >= since);
 
-/** Whether the turn said something to the thread's people: they are told of it (028 4.4), so the run was not quiet. */
-const spoke = (s: SessionRec | null, turnId: string | null): boolean => {
-  const last = s && summaryOf(s).lastTurn;
-  return !!last && last.id === turnId && last.status === "completed" && !last.silent && !!last.text;
-};
+/** How a turn ended. `said`: it said something to the thread's people, who are told of it (028 4.4), so a run it was is not quiet; true when its log does not say. */
+export type TurnEnd = { kind: string; turnId: string; said?: boolean };
 
 const any = (tx: Tx, query: string, ...args: (string | number)[]): boolean => tx.sql.exec(`${query} LIMIT 1`, ...args).length > 0;
 
@@ -85,7 +82,7 @@ export function runNotTaken(tx: Tx, runId: string, error: RunError): void {
 // ------------------------------------------------------------------ the turn ended
 
 /** What the run raised (5.3): in doubt, it did. */
-function raisedBy(tx: Tx, run: RunRec, s: Pick<ScheduleRec, "action">): boolean {
+function raisedBy(tx: Tx, run: RunRec, s: Pick<ScheduleRec, "action">, said: boolean): boolean {
   const at = run.run_session!;
   if (s.action === "session") {
     return asks(readSession(tx.sql, at)) || descendantsOf(tx.sql, at).length > 0 || ["need", "note", "result"].some((table) => any(tx, `SELECT 1 FROM ${table} WHERE session_id = ?`, at));
@@ -93,7 +90,7 @@ function raisedBy(tx: Tx, run: RunRec, s: Pick<ScheduleRec, "action">): boolean 
   // By time, as what the platform records of a pull request names no turn. The change an event run was started by has the run's own time.
   const since = run.created_at;
   return (
-    spoke(readSession(tx.sql, at), run.turn_id) ||
+    said ||
     asks(readSession(tx.sql, at), since) ||
     any(tx, `SELECT 1 FROM need WHERE session_id = ? AND created_at >= ? AND NOT ${IS_PLATFORM_NEED}`, at, since) ||
     any(tx, "SELECT 1 FROM note WHERE session_id = ? AND created_at >= ?", at, since) ||
@@ -104,13 +101,13 @@ function raisedBy(tx: Tx, run: RunRec, s: Pick<ScheduleRec, "action">): boolean 
 }
 
 /** A turn of a thread ended, or was refused: the run it was, if it was one, is over. */
-export function turnOver(tx: Tx, turnId: string, kind: "completed" | "failed" | "cancelled" | "refused", error: RunError | null = null): void {
+export function turnOver(tx: Tx, turnId: string, kind: "completed" | "failed" | "cancelled" | "refused", error: RunError | null = null, said = true): void {
   const run = tx.sql.exec<RunRec>("SELECT * FROM schedule_run WHERE turn_id = ? AND status IN ('pending', 'running')", turnId)[0];
   if (!run || run.run_session === null) return;
   // Its log can say it ended before the call that sent it has answered.
   if (run.started_at === null && kind !== "refused") tx.sql.exec("UPDATE schedule_run SET started_at = ? WHERE id = ?", tx.now, run.id);
   const s = readSchedule(tx.sql, run.schedule_id);
-  if (kind === "completed") endRun(tx, run, s && !raisedBy(tx, run, s) ? "quiet" : "reported");
+  if (kind === "completed") endRun(tx, run, s && !raisedBy(tx, run, s, said) ? "quiet" : "reported");
   else if (kind === "cancelled") endRun(tx, run, "failed", { code: "cancelled", message: "It was stopped." });
   else if (kind === "failed") endRun(tx, run, "failed", { code: "turn_failed", message: error?.message || "Its turn failed." });
   else endRun(tx, run, "failed", error ?? { code: "forbidden", message: "Its turn was refused." });
@@ -121,12 +118,12 @@ export function turnOver(tx: Tx, turnId: string, kind: "completed" | "failed" | 
  * thread can be closed. Asked at every report, not only at an ending: the log says a turn ended before it says the
  * thread is idle.
  */
-export function turnsOver(tx: Tx, s: SessionRec, ended: { kind: string; turnId: string }[], summary: Summary): void {
+export function turnsOver(tx: Tx, s: SessionRec, ended: TurnEnd[], summary: Summary): void {
   for (const o of ended) {
     const entry = o.kind === "turn.refused" ? summary.inbox.find((e) => e.id === o.turnId) : undefined;
     const refused = entry?.error ? { code: entry.error, message: entry.message || "Its turn was refused." } : null;
     const failed = o.kind === "turn.failed" && summary.lastTurn?.id === o.turnId ? (summary.lastTurn as { error?: RunError | null }).error : null;
-    turnOver(tx, o.turnId, o.kind.slice(5) as "completed", refused ?? failed ?? null);
+    turnOver(tx, o.turnId, o.kind.slice(5) as "completed", refused ?? failed ?? null, o.said);
   }
   if (s.run_of === null) return;
   // It can ask after its turn is said to have ended.
