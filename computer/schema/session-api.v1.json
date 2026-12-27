@@ -1871,6 +1871,15 @@
                 },
                 "cursor": {
                   "type": "string"
+                },
+                "archived": {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false",
+                    "all"
+                  ],
+                  "description": "Ended ones: `false` leaves them out (default), `true` gives only them"
                 }
               },
               "additionalProperties": true
@@ -2218,7 +2227,7 @@
                 },
                 "before": {
                   "type": "string",
-                  "description": "What came before this cursor, newest first. Not with `after`"
+                  "description": "Newest first, from the event at this cursor and including it, or `latest`, from the end. Not with `after`"
                 },
                 "limit": {
                   "type": "integer",
@@ -2232,7 +2241,7 @@
                 },
                 "types": {
                   "type": "string",
-                  "description": "Event types, comma separated, each whole or a beginning and `*`"
+                  "description": "Event types, comma separated, at most 20, each whole or a beginning and `*`"
                 }
               },
               "required": [
@@ -4846,6 +4855,18 @@
           ],
           "additionalProperties": true
         },
+        "settings": {
+          "$ref": "#/$defs/Settings"
+        },
+        "access": {
+          "$ref": "#/$defs/SessionAccess"
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
         "cursor": {
           "type": "string"
         },
@@ -4865,6 +4886,18 @@
               "type": "null"
             }
           ]
+        },
+        "endedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "ISO 8601, UTC, milliseconds",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -4872,9 +4905,13 @@
         "name",
         "summary",
         "doc",
+        "settings",
+        "access",
+        "metadata",
         "cursor",
         "createdAt",
-        "lastActiveAt"
+        "lastActiveAt",
+        "endedAt"
       ],
       "additionalProperties": true
     },
