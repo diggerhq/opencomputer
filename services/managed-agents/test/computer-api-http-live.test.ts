@@ -164,6 +164,33 @@ describe("result diffs (spec 37.1)", () => {
     expect((await call("GET", `/work/results/${RID}/diff`, { headers: { "if-none-match": '"abc"' } })).status).toBe(304);
   });
 
+  it("a diff GitHub finds too large (406) is put together from the files list", async () => {
+    const org = { result: vi.fn(async () => ({ id: RID, ref: "https://github.com/o/r/pull/7" })) };
+    const accounts = {
+      listGitHubInstallations: vi.fn(async () => [{ id: 5, accountLogin: "o", state: "active" }]),
+      mintGitHubInstallationToken: vi.fn(async () => ({ outcome: "minted", token: "t" })),
+    };
+    const files = [
+      { filename: "a.ts", status: "modified", patch: "@@ -1 +1 @@\n-x\n+y" },
+      { filename: "gone.ts", status: "removed", patch: "@@ -1 +0,0 @@\n-z" },
+      { filename: "new.ts", previous_filename: "old.ts", status: "renamed" },
+      { filename: "logo.png", status: "added" },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      if ((init.headers as Record<string, string>).accept === "application/vnd.github.diff") return new Response("{}", { status: 406 });
+      if (url.includes("/files?")) return Response.json(url.endsWith("page=1") ? files.slice(0, 2) : files.slice(2));
+      return Response.json({ head: { sha: "abc" }, changed_files: 101 });
+    }));
+    const r = await setup({ ORGS: ns(org), ACCOUNTS: ns(accounts) })("GET", `/work/results/${RID}/diff`);
+    expect(r.status).toBe(200);
+    expect(r.body.diff).toBe([
+      "diff --git a/a.ts b/a.ts", "--- a/a.ts", "+++ b/a.ts", "@@ -1 +1 @@", "-x", "+y",
+      "diff --git a/gone.ts b/gone.ts", "deleted file mode 100644", "--- a/gone.ts", "+++ /dev/null", "@@ -1 +0,0 @@", "-z",
+      "diff --git a/old.ts b/new.ts", "rename from old.ts", "rename to new.ts",
+      "diff --git a/logo.png b/logo.png", "new file mode 100644", "Binary files a/logo.png and b/logo.png differ", "",
+    ].join("\n"));
+  });
+
   it("a result that is no pull request is 404; another owner's is 409", async () => {
     const org = { result: vi.fn(async () => ({ id: RID, ref: "https://example.test/x" })) };
     expect((await setup({ ORGS: ns(org) })("GET", `/work/results/${RID}/diff`)).status).toBe(404);
