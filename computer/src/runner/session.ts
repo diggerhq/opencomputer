@@ -62,7 +62,7 @@ const NO_COMPACTOR: Compactor = { running: false, cancel() {}, turnEnded() {} };
 
 export class Session {
   readonly thread: Surface;
-  private run?: Running;
+  run?: Running;
   /** Subagent panels of this session; the last one takes new agents while any of its agents run. */
   private panels: AgentsPanel[] = [];
   private seg?: Segment;
