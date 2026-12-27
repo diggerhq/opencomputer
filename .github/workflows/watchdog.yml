@@ -6,10 +6,16 @@ name: Watchdog
 #
 #   gh workflow run watchdog.yml -f pr=<number>
 #
-# and merge once the run's "Arm" step has passed. It then probes production for
-# 30 minutes. When five rounds in a row fail and that merge is still the tip of
-# main, it reverts the merge on main, gets the revert deployed, and opens an
-# issue. Once: the revert itself is not guarded. Cancel the run to disarm.
+# and merge once the run's "Arm" step has passed. It then probes production until
+# an hour after the merge. When production has been down for five minutes, and that
+# merge is still the tip of main, it reverts the merge on main, gets the revert
+# deployed, and opens an issue. Once: the revert itself is not guarded. Cancel the
+# run to disarm.
+#
+# "Down" is no answer or a 5xx while an unrelated site does answer. An answer that
+# only differs from the expected one opens an issue and reverts nothing; so does an
+# outage that began before the merge could have been deployed. It does not arm
+# within half an hour of another change to main, which may still be deploying.
 #
 # What it does not see: anything behind a sign-in. It has no credential, so a
 # release that breaks sessions, Slack or the computers' hosts while the public
@@ -43,13 +49,13 @@ jobs:
     name: Guard the merge
     if: github.repository == 'diggerhq/opencomputer' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 200
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       PR: ${{ inputs.pr }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           filter: blob:none
