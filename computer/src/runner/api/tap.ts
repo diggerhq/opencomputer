@@ -26,6 +26,7 @@ import { toolTitle } from '../format.js';
 import type { HarnessEvent } from '../harness/types.js';
 import { Unmarking, unmarked } from '../silence.js';
 import { Anchors } from '../anchor.js';
+import { earlier } from '../earlier.js';
 import { Asks } from './asks.js';
 import { type PersonFile, TakenFiles, type Waiting } from './person-files.js';
 import { Files, type FileLog } from './files.js';
@@ -79,6 +80,8 @@ export interface SessionTap {
   readonly asks: Asks;
   /** send_file's record (files.ts). */
   readonly files: FileLog;
+  /** The last messages of the conversation, for one that goes on from them (../earlier.ts). */
+  earlier(): string;
 }
 
 /** Inline limit of a tool's input or output in an event. */
@@ -204,6 +207,10 @@ export class Tap implements SessionTap {
       () => this.now(),
       (p) => (path.isAbsolute(p) ? path.relative(h.cwd(), p) || p : p),
     );
+  }
+
+  earlier() {
+    return earlier(this.log.journal);
   }
 
   private now() {

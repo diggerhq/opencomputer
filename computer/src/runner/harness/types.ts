@@ -304,8 +304,8 @@ export interface CompactorHost {
   /** The harness the session runs on now. */
   readonly run?: Running;
   spec(): StartSpec;
-  /** Continue on `run`, the compacted conversation `id`, with `ctx` tokens left. */
-  adopt(run: Running, id: string, ctx: number): void;
+  /** Continue on `run`, the conversation `id`, with `ctx` tokens left; `anew`: one that nothing was said in yet. */
+  adopt(run: Running, id: string, ctx: number, anew?: boolean): void;
   setStatus(s: SessionStatus): unknown;
 }
 

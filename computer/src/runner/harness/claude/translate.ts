@@ -108,6 +108,8 @@ export class Translator {
   private apiError?: string | null;
   /** The main thread said something since the last `result`: the next one ends its turn. */
   private spoke = false;
+  /** What its first request carried. */
+  startedAt?: number;
   /** Commands or subagents run in the background; Claude Code's housekeeping (`ambient`) does not count. */
   background = false;
 
@@ -185,10 +187,13 @@ export class Translator {
   private stream(ev: NonNullable<Fields['event']>): HarnessEvent[] {
     const index = ev.index ?? -1;
     switch (ev.type) {
-      case 'message_start':
+      case 'message_start': {
         this.blocks.clear();
         this.streamed = false;
-        return [{ t: 'request', phase: 'first_token', usage: usage(ev.message?.usage) }];
+        const u = usage(ev.message?.usage);
+        this.startedAt ??= u.input + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
+        return [{ t: 'request', phase: 'first_token', usage: u }];
+      }
       case 'message_stop':
         return [{ t: 'request', phase: 'end' }];
       case 'content_block_start': {

@@ -30,6 +30,8 @@ export interface SessionInfo {
   effort?: EffortLevel; // `!effort` (model-switch.ts); DEFAULT_EFFORT without
   speed?: Speed; // `!speed` (model-switch.ts); fast without
   sdkSessionId?: string;
+  /** It had a harness conversation once, whether or not that can be resumed. */
+  began?: boolean;
 }
 
 /** Observers for a process that hosts the session (the runner reports these to its host). */

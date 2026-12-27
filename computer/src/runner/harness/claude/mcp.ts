@@ -3,12 +3,14 @@
 
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import type { CalvinTools } from '../types.js';
+import type { CalvinTool } from '../../tool.js';
 import { calvinTools } from '../../tools.js';
 
-export function calvinServer({ cwd, hooks, sendFile, postCard }: CalvinTools) {
+/** `limit`: what becomes of each tool, its name, description and input as they are (a fork's, ../../doc-turn.ts). */
+export function calvinServer({ cwd, hooks, sendFile, postCard }: CalvinTools, limit = (t: CalvinTool) => t) {
   return createSdkMcpServer({
     name: 'calvin',
-    tools: calvinTools(cwd, hooks, sendFile, postCard).map((t) =>
+    tools: calvinTools(cwd, hooks, sendFile, postCard).map(limit).map((t) =>
       tool(t.name, t.description, t.inputSchema, async (args, extra) => ({ ...(await t.handler(args, toolCall(extra))) }), t.alwaysLoad ? { alwaysLoad: true } : undefined),
     ),
   });
