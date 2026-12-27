@@ -36,7 +36,7 @@ const PAGE = 200;
 const slot = (bot: string): string => `handup:${bot}`;
 
 /** A bot a hand-up can be sent to: a self that is not Done. */
-function selfOf(sql: Sql, id: string): SessionRec | null {
+function tellable(sql: Sql, id: string): SessionRec | null {
   const s = readSession(sql, id);
   return s && s.bot === 1 && s.parent_session === null && s.done_at === null ? s : null;
 }
@@ -103,12 +103,13 @@ function fix(tx: Tx, bot: SessionRec): number | null {
 
 /**
  * Org is about to owe a bot's own thread another turn (a report's digest, a schedule's run, a check-in, `tell`) while
- * rows wait and no hand-up is outstanding: the quiet is not waited for. The range is fixed here, in that transaction,
- * and the caller owes the hand-up ahead of its turn in the same ordered group. False: nothing to put ahead.
+ * rows wait: the quiet is not waited for. A range is fixed here, in that transaction, unless one is outstanding, and
+ * the caller sends the hand-up ahead of its turn in the same ordered group; one sent from two places is one entry,
+ * by its id. False: nothing to put ahead.
  */
 export function handUpAhead(tx: Tx, sessionId: string): boolean {
-  const bot = selfOf(tx.sql, sessionId);
-  return bot !== null && bot.telling === null && fix(tx, bot) !== null;
+  const bot = tellable(tx.sql, sessionId);
+  return bot !== null && (bot.telling !== null || fix(tx, bot) !== null);
 }
 
 /** What the send needs: the range, and its text; null text when the range holds nothing to say. */
@@ -120,7 +121,7 @@ export interface HandUp {
 
 /** Step 2. `now`: the quiet is not waited for. Null: nothing to send, and what waits is owed for its time. */
 export function beginHandUp(tx: Tx, botId: string, now: boolean): HandUp | null {
-  const bot = selfOf(tx.sql, botId);
+  const bot = tellable(tx.sql, botId);
   if (!bot) return null;
   const told = bot.told ?? 0;
   let telling = bot.telling;

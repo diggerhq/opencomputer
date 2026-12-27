@@ -142,6 +142,9 @@ function runGroup(sql: Sql, group: string, send: (call: string, body: unknown) =
     return current.done;
   }
   const state = { again: false, done: Promise.resolve() };
+  // Before the first send, which runs at once: a send that itself asks for a run (it settled before its first await)
+  // finds the group running and asks for one more round, and is not a second sender of the same row.
+  groups.set(group, state);
   state.done = (async () => {
     try {
       let at = now;
@@ -156,7 +159,6 @@ function runGroup(sql: Sql, group: string, send: (call: string, body: unknown) =
       if (next !== null && next !== undefined) alarms.set(sql, OWED_PURPOSE, next);
     }
   })();
-  groups.set(group, state);
   return state.done;
 }
 

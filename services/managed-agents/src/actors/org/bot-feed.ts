@@ -227,7 +227,8 @@ export const feedCursor = (bot: string, n: number): string => cursor.encode("p",
 
 /** The end of a bot's feed as it is now (`Bot.cursor`, and a send's answer, 7.4). */
 export function feedEnd(sql: Sql, bot: string): string {
-  return feedCursor(bot, sql.exec<{ n: number | null }>("SELECT MAX(n) AS n FROM bot_event WHERE bot = ?", bot)[0]?.n ?? 0);
+  // The store's count, not this bot's newest row: that one drops when its newest rows go with their session.
+  return feedCursor(bot, given(sql));
 }
 
 /** The `n` a cursor of this bot's feed stands after, or null: not this feed's, or ahead of it. */
