@@ -11,6 +11,7 @@
 // - `n` orders a bot's rows and is never given twice (schema.ts), so a cursor names a place that stays.
 
 import { createHash } from "node:crypto";
+import type { BotEvent, BotNeed } from "../../api-objects/bot.js";
 import { cursor } from "../../durable/cursor.js";
 import type { Sql } from "../../durable/sql.js";
 import { crockfordId } from "../../ids/crockford.js";
@@ -21,6 +22,7 @@ import type { NeedRec } from "./needs.js";
 import { parse } from "./parse-json.js";
 import { botOf, chainOf, isConversation, readSession, type Raw, type SessionRec } from "./records.js";
 import type { Tx } from "./tx.js";
+import type { Sees } from "./who-may.js";
 
 export interface BotEventRec extends Raw {
   n: number;
@@ -38,33 +40,7 @@ export interface BotEventRec extends Raw {
   at: number;
 }
 
-/** An event as a client reads it (7.1). */
-export interface BotEvent {
-  id: string;
-  type: string;
-  createdAt: string;
-  /** The key; null for work beneath the bot and for the bot's own thread. */
-  conversation: string | null;
-  sessionId: string;
-  turnId: string | null;
-  seq: number | null;
-  actor: string | null;
-  data: Record<string, unknown>;
-}
-
-/** A need as the bots API states it (7.1). */
-export interface BotNeed {
-  id: string;
-  sessionId: string;
-  conversation: string | null;
-  what: string;
-  options: { label: string; then?: string }[];
-  recommend: number | null;
-  holds: string | null;
-  state: NeedRec["state"];
-  answer: { option?: number; text?: string } | null;
-  createdAt: string;
-}
+export type { BotEvent, BotNeed };
 
 /** Where a session's events go: its bot, and whether it is one of the bot's conversations. */
 export interface Feed {
@@ -80,9 +56,14 @@ export function feedFor(sql: Sql, s: SessionRec): Feed | null {
   return bot ? { bot, conversation: isConversation(sql, s) } : null;
 }
 
-/** The key of the conversation a thread is, or that started the work it is; else null. */
+/** The key of the conversation a thread is, or that started the work it is part of (7.1); else null. */
 export function conversationKeyOf(sql: Sql, s: SessionRec): string | null {
-  for (const t of chainOf(sql, s)) if (isConversation(sql, t)) return t.conversation_key;
+  for (const t of chainOf(sql, s)) {
+    if (isConversation(sql, t)) return t.conversation_key;
+    // Work a conversation starts is beneath the bot, beside it: who started it says which.
+    const starter = t.created_by.startsWith("agent:") ? readSession(sql, t.created_by.slice("agent:".length)) : null;
+    if (starter && isConversation(sql, starter)) return starter.conversation_key;
+  }
   return null;
 }
 
@@ -248,10 +229,12 @@ export interface FeedRange {
   /** Rows with `n` at most this, newest first. */
   before?: number;
   limit: number;
-  /** A conversation's key: that conversation's rows alone. */
+  /** A conversation's key: that conversation's rows, and the needs of the work it started. */
   conversation?: string;
   /** Types, each exact or a prefix ending in `*`. */
   types?: readonly string[];
+  /** The sessions whose rows the reader sees; absent, every one. */
+  sees?: Sees;
 }
 
 /** The rows of a bot's feed in a range, and whether more lie beyond `limit`. The one SELECT over `bot_event`'s rows. */
@@ -260,7 +243,11 @@ export function feedRows(sql: Sql, bot: string, q: FeedRange): { rows: BotEventR
   const args: (string | number)[] = [bot];
   if (q.before !== undefined) (where.push("n <= ?"), args.push(q.before));
   else (where.push("n > ?"), args.push(q.after ?? 0));
-  if (q.conversation !== undefined) (where.push("session_id IN (SELECT id FROM session WHERE parent_session = ? AND conversation_key = ?)"), args.push(bot, q.conversation));
+  if (q.conversation !== undefined) {
+    where.push("(session_id IN (SELECT id FROM session WHERE parent_session = ? AND conversation_key = ?) OR (need_id IS NOT NULL AND json_extract(data, '$.need.conversation') = ?))");
+    args.push(bot, q.conversation, q.conversation);
+  }
+  if (q.sees !== undefined) (where.push(`EXISTS (SELECT 1 FROM session WHERE session.id = bot_event.session_id AND ${q.sees.sql})`), args.push(...q.sees.args));
   if (q.types !== undefined) {
     const any = q.types.map((t) => (t.endsWith("*") ? "substr(type, 1, ?) = ?" : "type = ?"));
     where.push(any.length === 0 ? "0" : `(${any.join(" OR ")})`);
@@ -305,19 +292,20 @@ export type FeedPage =
 
 /**
  * A page of a bot's feed (7.2, 7.4). `after`: the events past that cursor, oldest first; omitted, from the start.
- * `before`: the events up to that cursor, newest first. The answer's `cursor` continues the way the read went, and
- * stands where the read did when it returned nothing. The caller has established that `bot` is a bot its caller reads.
+ * `before`: the events up to that cursor, newest first; `latest` stands for the feed's end. The answer's `cursor` continues the way the read went, and
+ * stands where the read did when it returned nothing. The caller has established that `bot` is a bot its caller reads,
+ * and gives in `sees` which of the sessions beneath it they read too.
  */
-export function feedOf(sql: Sql, bot: string, q: FeedQuery = {}): FeedPage {
+export function feedOf(sql: Sql, bot: string, q: FeedQuery = {}, sees?: Sees): FeedPage {
   if (q.after !== undefined && q.before !== undefined) return { ok: false, code: "invalid_request", field: "after" };
   const limit = q.limit ?? FEED_LIMIT_DEFAULT;
   if (!Number.isInteger(limit) || limit < 1 || limit > FEED_LIMIT_MAX) return { ok: false, code: "invalid_request", field: "limit" };
   if (q.types !== undefined && !q.types.every((t) => t.length <= 64 && (TYPE.test(t) || TYPE_PREFIX.test(t)))) return { ok: false, code: "invalid_request", field: "types" };
-  const given = q.before ?? q.after;
-  const place = given === undefined ? 0 : placeOf(sql, bot, given);
+  const from = q.before ?? q.after;
+  const place = q.before === "latest" ? given(sql) : from === undefined ? 0 : placeOf(sql, bot, from);
   if (place === null) return { ok: false, code: "reset", cursor: feedEnd(sql, bot) };
   const back = q.before !== undefined;
-  const { rows, more } = feedRows(sql, bot, { ...(back ? { before: place } : { after: place }), limit, ...(q.conversation !== undefined ? { conversation: q.conversation } : {}), ...(q.types !== undefined ? { types: q.types } : {}) });
+  const { rows, more } = feedRows(sql, bot, { ...(back ? { before: place } : { after: place }), limit, ...(q.conversation !== undefined ? { conversation: q.conversation } : {}), ...(q.types !== undefined ? { types: q.types } : {}), ...(sees ? { sees } : {}) });
   const keys = new Map<string, string | null>();
   const last = rows.at(-1);
   // Forward: after the last event read. Backward: before the oldest read, which is after the event preceding it.

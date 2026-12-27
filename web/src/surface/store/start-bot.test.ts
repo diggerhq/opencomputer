@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Host, Location } from '../host'
 import { NOWHERE } from '../host'
 
-const mutated: unknown[] = []
+const started: { bot?: boolean }[] = []
 const signal = <T,>(v: T) => ({ get: () => v, subscribe: () => () => {} })
 
 vi.mock('@opencomputer/sdk/computer', async (actual) => ({
@@ -19,8 +19,7 @@ vi.mock('@opencomputer/sdk/computer', async (actual) => ({
     failures: { subscribe: () => () => {} },
     feed: () => ({ subscribe: () => () => {} }),
     read: () => Promise.resolve({ rows: [] }),
-    createSession: () => ({ id: 'cs_new', turnId: 'tn_1', settled: Promise.resolve() }),
-    mutate: (name: string, args: object) => (mutated.push({ name, args }), { op: Promise.resolve(null), settled: Promise.resolve() }),
+    createSession: (o: { bot?: boolean }) => (started.push(o), { id: 'cs_new', turnId: 'tn_1', settled: Promise.resolve() }),
     events: () => ({ subscribe: () => () => {} }),
     held: () => Promise.resolve(null),
     prefetch: () => Promise.resolve(),
@@ -109,7 +108,7 @@ describe('what home starts', () => {
     s.openStart(true)
     s.setDraft('new', 'Look after our releases')
     s.start('Look after our releases', { open: false, draftKey: 'new', bot: s.get().startBot })
-    expect(mutated).toContainEqual({ name: 'thread.bot', args: { sid: 'cs_new', bot: true } })
+    expect(started).toMatchObject([{ bot: true }])
     expect(s.get().startBot).toBe(false)
   })
 })

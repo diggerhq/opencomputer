@@ -123,6 +123,8 @@ export type CreateSession = CreateSessionBody & {
   parent?: string | null;
   /** Ignored: there is no start session any more. */
   role?: "start";
+  /** Start it as a bot (design 028): at the top level, also when an agent starts it. Goes when the app makes its bots by `POST /bots`. */
+  bot?: boolean;
   writers?: "members" | string[];
   slackThread?: string;
   /** The creating member's name and email, for `Session.owner`: the edge's, from its credential. An agent's child takes its parent's. */
@@ -136,7 +138,7 @@ export type CreateSession = CreateSessionBody & {
   /** With `input`: the first turn's attachments, reserved by the edge (`attachmentReserve`) before the create; what the turn carries. */
   attachments?: AttachmentMeta[];
 };
-/** A read of a bot's feed: after a cursor, or before one with the newest first. `types`: whole, or a prefix and `*`. */
+/** A read of a bot's feed: after a cursor, or before one with the newest first (`before: "latest"`: from the end). `types`: whole, or a prefix and `*`. */
 export interface BotEventsQuery {
   after?: string;
   before?: string;
@@ -160,7 +162,7 @@ export type BotWritten =
   | { op: "bot"; bot: Bot; made: boolean }
   | { op: "deleted" }
   | { op: "conversation"; conversation: Conversation; made: boolean }
-  /** `owed`: Org sends it, with the conversation it made; else the caller does, under `messageId`. */
+  /** The caller sends it under `messageId`. `owed`: Org does too, with the conversation it made, and the log takes it once. */
   | { op: "message"; conversation: string; sessionId: string; messageId: string; cursor: string; owed: boolean }
   | { op: "answer"; state: NeedState; turnId?: string }
   | { op: "doc"; rev: number }
@@ -477,7 +479,7 @@ export interface OrgRpc {
   memberLeft(member: string): Promise<void>;
 
   // bots (design 028 7)
-  listBots(p: Principal, q: { limit?: number; cursor?: string }): Promise<Reply<{ bots: Bot[]; nextCursor: string | null }>>;
+  listBots(p: Principal, q: { limit?: number; cursor?: string; archived?: boolean | "all" }): Promise<Reply<{ bots: Bot[]; nextCursor: string | null }>>;
   getBot(p: Principal, id: string): Promise<Reply<{ bot: Bot }>>;
   listConversations(p: Principal, bot: string, q: { limit?: number; cursor?: string }): Promise<Reply<{ conversations: Conversation[]; nextCursor: string | null }>>;
   getConversation(p: Principal, bot: string, key: string): Promise<Reply<{ conversation: Conversation }>>;

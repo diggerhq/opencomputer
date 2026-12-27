@@ -62,15 +62,16 @@ export function relocate(oldText: string, oldSpans: Span[], text: string): { spa
   return { spans: out, kept };
 }
 
-/** Above this many pairs of lines, a save's changed middle is taken as changed whole. */
-const AUTHORED_PAIRS_MAX = 4_000_000;
+/** Most pairs of lines a save's change is compared over: 4,000 lines changed against 4,000. A byte each while it is. */
+const AUTHORED_PAIRS_MAX = 16_000_000;
 
 /**
  * The spans of `text` after `by` saved it over `old` and said nothing of who wrote what (design 028 6.1): every line
  * that changed is theirs, and each that did not keeps its author. Lines are matched in order (the longest run of them
- * in common), so one moved counts as written anew. Past `SPANS_MAX` spans the whole text is theirs.
+ * in common), so one moved counts as written anew. Null when that cannot be told or kept (more changed than
+ * `AUTHORED_PAIRS_MAX`, more than `SPANS_MAX` spans): the save is refused, for no line is given to one who did not write it.
  */
-export function authored(oldText: string, oldSpans: Span[], text: string, by: string): Span[] {
+export function authored(oldText: string, oldSpans: Span[], text: string, by: string): Span[] | null {
   const before = lines(oldText);
   const after = lines(text);
   const was: (string | null)[] = before.map(() => null);
@@ -82,17 +83,32 @@ export function authored(oldText: string, oldSpans: Span[], text: string, by: st
   while (tail < before.length - head && tail < after.length - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
   for (let i = 0; i < head; i++) is[i] = was[i]!;
   for (let i = 1; i <= tail; i++) is[after.length - i] = was[before.length - i]!;
-  const n = before.length - head - tail;
-  const m = after.length - head - tail;
-  if (n > 0 && m > 0 && n * m <= AUTHORED_PAIRS_MAX) {
-    // len[i][j]: the longest run in common of before[head + i…] and after[head + j…].
-    const len = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
-    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) len[i]![j] = before[head + i] === after[head + j] ? len[i + 1]![j + 1]! + 1 : Math.max(len[i + 1]![j]!, len[i]![j + 1]!);
-    for (let i = 0, j = 0; i < n && j < m; ) {
-      if (before[head + i] === after[head + j]) is[head + j++] = was[head + i++]!;
-      else if (len[i + 1]![j]! >= len[i]![j + 1]!) i++;
-      else j++;
+  // Of the changed middle, only a line that is on both sides can have kept its author.
+  const common = (from: string[], of: string[]): number[] => {
+    const there = new Set(of.slice(head, of.length - tail));
+    return from.flatMap((line, i) => (i >= head && i < from.length - tail && there.has(line) ? [i] : []));
+  };
+  const a = common(before, after);
+  const b = common(after, before);
+  if (a.length * b.length > AUTHORED_PAIRS_MAX) return null;
+  // `run[j]`: the longest run in common of a[i…] and b[j…], for the row in hand. `skip`: whether that run leaves out a[i].
+  const width = b.length;
+  const skip = new Uint8Array(a.length * width);
+  let run = new Uint32Array(width + 1);
+  let below = new Uint32Array(width + 1);
+  for (let i = a.length - 1; i >= 0; i--) {
+    [run, below] = [below, run];
+    const line = before[a[i]!];
+    for (let j = width - 1; j >= 0; j--) {
+      if (line === after[b[j]!]) run[j] = below[j + 1]! + 1;
+      else if (below[j]! >= run[j + 1]!) (run[j] = below[j]!), (skip[i * width + j] = 1);
+      else run[j] = run[j + 1]!;
     }
+  }
+  for (let i = 0, j = 0; i < a.length && j < width; ) {
+    if (before[a[i]!] === after[b[j]!]) is[b[j++]!] = was[a[i++]!]!;
+    else if (skip[i * width + j] === 1) i++;
+    else j++;
   }
   const out: Span[] = [];
   for (let i = 0; i < is.length; i++) {
@@ -103,8 +119,7 @@ export function authored(oldText: string, oldSpans: Span[], text: string, by: st
     else out.push({ from: i, to: i + 1, by: who });
   }
   // More than a save may state would refuse the app's next save of this text.
-  if (out.length > SPANS_MAX) return [{ from: 0, to: after.length, by }];
-  return out;
+  return out.length > SPANS_MAX ? null : out;
 }
 
 /** An open proposal of a kind on a target, voiding older open ones of that kind (spec 39, `proposal.create`). */
@@ -175,7 +190,9 @@ const docSave: MutationFn = (tx, p, args) => {
     }
     spans = moved.spans;
   } else if (args.spans === undefined) {
-    spans = authored(doc.text, parse<Span[]>(doc.spans, []), text, by);
+    const told = authored(doc.text, parse<Span[]>(doc.spans, []), text, by);
+    if (!told) return refuse("refused", "too_many_changes");
+    spans = told;
   } else {
     if (!validSpans(args.spans, lines(text).length)) return refuse("invalid_request", "spans");
     spans = args.spans;

@@ -2,36 +2,38 @@
 // refusal is a value.
 //
 // Invariants:
-// - a bot here is an open self (conversations.ts `isSelf`) the caller sees; anything else is `not_found`, also one that
-//   was ended, which only the repeat of its ending still finds;
+// - a bot here is a self (conversations.ts `isSelf`) the caller sees; anything else is `not_found`. One that was ended
+//   is read as before, with what it had, and every write but its ending and its opening again is refused (`bot_ended`);
+// - seeing a bot is not seeing each session beneath it: every read asks for each (`seesSession`, or its SQL);
 // - a write runs in one transaction with the answer kept for its `Idempotency-Key`, and only an answer that did
 //   something is kept: a refusal that would pass later, as a full inbox does, is tried again;
 // - it is the same write as the app's: the mutations and `sessions.ts` do the work, and nothing is decided twice.
 
 import type { Bot, BotDoc, BotNeed, Conversation, NeedState } from "../../api-objects/bot.js";
-import { byOf, type Principal } from "../../auth/principal.js";
+import type { Principal } from "../../auth/principal.js";
 import { cursor } from "../../durable/cursor.js";
 import { idem } from "../../durable/idempotency.js";
 import type { Refusal, Reply } from "../../durable/rpc-reply.js";
 import type { Sql } from "../../durable/sql.js";
 import { crockfordId } from "../../ids/crockford.js";
 import { INBOX_MAX_WAITING } from "../session-log/contract.js";
-import { feedEnd } from "./bot-feed.js";
-import type { BotWrite, BotWritten, CreateSession } from "./contract.js";
-import { becomeBot, conversationId, conversationOf, isSelf } from "./conversations.js";
+import { accessView } from "./audience.js";
+import { feedEnd, feedOf, needOf, type FeedPage } from "./bot-feed.js";
+import type { BotEventsQuery, BotWrite, BotWritten, CreateSession } from "./contract.js";
+import { becomeBot, conversationId, conversationOf, conversationsOf, isSelf } from "./conversations.js";
 import { idemKey } from "./feed.js";
 import { iso, isoOrNull } from "./iso.js";
 import { IDEM_TTL_MS } from "./limits.js";
 import { docOf } from "./mutations/doc.js";
 import { runMutation } from "./mutations/run.js";
-import { readNeed, shownNeeds, type NeedAnswer, type NeedRec } from "./needs.js";
+import { readNeed, shownNeeds } from "./needs.js";
 import { parse } from "./parse-json.js";
-import { chainOf, descendantsOf, isConversation, readSession, type SessionRec } from "./records.js";
+import { descendantsOf, isConversation, readSession, topOf, type SessionRec } from "./records.js";
 import { createSession, patchSession, refusal } from "./sessions.js";
-import { statusOf, summaryOf } from "./summary.js";
+import { emptySummary, statusOf, summaryOf } from "./summary.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
 import { transact, type Tx } from "./tx.js";
-import { isMember, ownsSession, seesSession, writesSession } from "./who-may.js";
+import { isMember, ownsSession, seesSession, seesSql, writesSession } from "./who-may.js";
 
 // ------------------------------------------------------------------ what a caller may reach
 
@@ -39,23 +41,33 @@ const noBot = (): Refusal => refusal("not_found", 404, "No such bot.");
 const ownerOnly = (message: string): Refusal => refusal("forbidden", 403, message, { reason: "owner_only" });
 const isRefusal = (v: object): v is Refusal => "ok" in v && v.ok === false;
 
-/** The bot of this id, for a reader. */
+/** The bot of this id, for a reader: an ended one too. */
 function botFor(sql: Sql, p: Principal, id: string): SessionRec | Refusal {
   const s = readSession(sql, id);
-  return s && isSelf(s) && s.done_at === null && seesSession(sql, p, s) ? s : noBot();
+  return s && isSelf(s) && seesSession(sql, p, s) ? s : noBot();
 }
+
+/** `bot` as one that is written to: who may is asked before this. */
+const unlessEnded = (bot: SessionRec): SessionRec | Refusal => (bot.done_at === null ? bot : refusal("refused", 409, "The bot has ended. POST /bots with its id as from opens it again.", { reason: "bot_ended" }));
 
 /** The bot of this id, for one who writes to it. */
 function writable(sql: Sql, p: Principal, id: string): SessionRec | Refusal {
   const bot = botFor(sql, p, id);
-  if (isRefusal(bot) || writesSession(sql, p, bot)) return bot;
-  return refusal("forbidden", 403, "Only a person who may write to the bot does this.", { reason: "writers_only" });
+  if (isRefusal(bot)) return bot;
+  return writesSession(sql, p, bot) ? unlessEnded(bot) : refusal("forbidden", 403, "Only a person who may write to the bot does this.", { reason: "writers_only" });
 }
 
-/** The conversation of `bot` with this key, if there is one. */
+/** The bot of this id, for its owner; `message` is for anyone else. */
+function owned(sql: Sql, p: Principal, id: string, message: string): SessionRec | Refusal {
+  const bot = botFor(sql, p, id);
+  if (isRefusal(bot)) return bot;
+  return ownsSession(p, bot) ? unlessEnded(bot) : ownerOnly(message);
+}
+
+/** The conversation of `bot` with this key, if there is one. An ended bot's ended with it. */
 function conversationWith(sql: Sql, bot: SessionRec, key: string): SessionRec | null {
   const s = readSession(sql, conversationId(bot.id, key));
-  return s && s.parent_session === bot.id && s.done_at === null ? s : null;
+  return s && s.parent_session === bot.id && (s.done_at === null || bot.done_at !== null) ? s : null;
 }
 
 // ------------------------------------------------------------------ rows as the API says them
@@ -68,9 +80,13 @@ function botView(sql: Sql, s: SessionRec): Bot {
     name: s.title ?? summary.agentTitle ?? summary.title ?? null,
     summary: s.page_summary?.trim().split(/\n\s*\n/)[0] || null,
     doc: { rev: doc.rev, at: doc.at },
-    cursor: feedEnd(sql, s),
+    settings: summary.settings ?? emptySummary({}, null).settings!,
+    access: accessView(s),
+    metadata: parse<Record<string, string>>(s.metadata, {}),
+    cursor: feedEnd(sql, s.id),
     createdAt: iso(s.created_at),
     lastActiveAt: isoOrNull(s.last_active_at),
+    endedAt: isoOrNull(s.done_at),
   };
 }
 
@@ -78,33 +94,6 @@ function docView(sql: Sql, s: SessionRec): BotDoc {
   const doc = docOf(sql, s);
   const saved = sql.exec<{ by: string; at: number }>("SELECT by, at FROM doc_rev WHERE track_id = ? AND rev = ?", doc.key, doc.rev)[0];
   return { text: doc.text, rev: doc.rev, by: saved?.by ?? null, at: isoOrNull(saved?.at ?? null) };
-}
-
-/** The conversation `s` is, or the one that started the work it is part of (7.1). */
-function keyFor(sql: Sql, s: SessionRec): string | null {
-  if (isConversation(sql, s)) return s.conversation_key;
-  for (const at of chainOf(sql, s)) {
-    const starter = at.created_by.startsWith("agent:") ? readSession(sql, at.created_by.slice("agent:".length)) : null;
-    if (starter && isConversation(sql, starter)) return starter.conversation_key;
-  }
-  return null;
-}
-
-/** A need as the API and the feed's events say it. */
-export function needView(sql: Sql, need: NeedRec, s: SessionRec): BotNeed {
-  const answer = parse<NeedAnswer | null>(need.answer, null);
-  return {
-    id: need.id,
-    sessionId: s.id,
-    conversation: keyFor(sql, s),
-    what: need.what,
-    options: parse<BotNeed["options"]>(need.options, []),
-    recommend: need.recommend,
-    holds: need.holds,
-    state: need.state,
-    answer: answer && { ...(answer.option !== undefined ? { option: answer.option } : {}), ...(answer.text !== undefined ? { text: answer.text } : {}) },
-    createdAt: iso(need.created_at),
-  };
 }
 
 /** When a conversation was last written in, by either side. */
@@ -117,7 +106,7 @@ function conversationView(sql: Sql, bot: SessionRec, s: SessionRec): Conversatio
     botId: bot.id,
     sessionId: s.id,
     status: statusOf(summaryOf(s)),
-    needs: shownNeeds(sql, s.id).map((n) => needView(sql, n, s)),
+    needs: shownNeeds(sql, s.id).map((n) => needOf(sql, n)),
     createdAt: iso(s.created_at),
     lastMessageAt: isoOrNull(last),
   };
@@ -128,6 +117,10 @@ function conversationView(sql: Sql, bot: SessionRec, s: SessionRec): Conversatio
 export interface PageQuery {
   limit?: number;
   cursor?: string;
+}
+export interface BotsQuery extends PageQuery {
+  /** Ended bots: none (the default), those alone, or all. */
+  archived?: boolean | "all";
 }
 
 /** One page of sessions, the latest first by `at` (SQL over `session`), then by id. `list`: what its cursor is of. */
@@ -146,19 +139,13 @@ function pageOf(sql: Sql, list: string, where: string, args: unknown[], at: stri
   return { rows: page, nextCursor: rows.length > limit && last ? cursor.encode("p", [list, last.at, last.id]) : null };
 }
 
-export function listBots(sql: Sql, p: Principal, q: PageQuery): Reply<{ bots: Bot[]; nextCursor: string | null }> {
-  // `isSelf` and `seesSession` as SQL, so that a page is full. An agent sees by what it reaches, which SQL does not say: the few it may see are named.
-  const where = ["bot = 1", "parent_session IS NULL", "slack_thread_key IS NULL", "done_at IS NULL", "role IS NULL"];
-  const args: unknown[] = [];
-  if (isMember(p)) {
-    where.push("(audience = 'org' OR owner = ? OR EXISTS (SELECT 1 FROM json_each(session.writers) WHERE value = ?))");
-    args.push(p.subject, byOf(p));
-  } else if (p.kind === "agent") {
-    const seen = sql.exec<SessionRec>(`SELECT * FROM session WHERE ${where.join(" AND ")}`).filter((s) => seesSession(sql, p, s));
-    where.push("id IN (SELECT value FROM json_each(?))");
-    args.push(JSON.stringify(seen.map((s) => s.id)));
-  }
-  const page = pageOf(sql, "bots", where.join(" AND "), args, "COALESCE(last_active_at, created_at)", q);
+export function listBots(sql: Sql, p: Principal, q: BotsQuery): Reply<{ bots: Bot[]; nextCursor: string | null }> {
+  const archived = q.archived ?? false;
+  // `isSelf` as SQL.
+  const where = ["bot = 1", "parent_session IS NULL", "slack_thread_key IS NULL", "role IS NULL"];
+  if (archived !== "all") where.push(`done_at IS ${archived ? "NOT NULL" : "NULL"}`);
+  const sees = seesSql(sql, p, () => sql.exec<SessionRec>(`SELECT * FROM session WHERE ${where.join(" AND ")}`));
+  const page = pageOf(sql, `bots:${archived}`, [...where, ...(sees ? [sees.sql] : [])].join(" AND "), sees?.args ?? [], "COALESCE(last_active_at, created_at)", q);
   return isRefusal(page) ? page : { ok: true, bots: page.rows.map((s) => botView(sql, s)), nextCursor: page.nextCursor };
 }
 
@@ -167,13 +154,21 @@ export function getBot(sql: Sql, p: Principal, id: string): Reply<{ bot: Bot }> 
   return isRefusal(bot) ? bot : { ok: true, bot: botView(sql, bot) };
 }
 
-/** The bot whose feed a caller asked for: `feedOf` reads it. */
-export const feedBot = botFor;
+export function readFeed(sql: Sql, p: Principal, id: string, q: BotEventsQuery): FeedPage | Refusal {
+  const bot = botFor(sql, p, id);
+  if (isRefusal(bot)) return bot;
+  // Seeing the bot is not seeing all beneath it: work there may be its owner's alone, and access is as it is now.
+  return feedOf(sql, bot.id, q, seesSql(sql, p, () => [bot, ...descendantsOf(sql, bot.id)]) ?? undefined);
+}
 
 export function listConversations(sql: Sql, p: Principal, id: string, q: PageQuery): Reply<{ conversations: Conversation[]; nextCursor: string | null }> {
   const bot = botFor(sql, p, id);
   if (isRefusal(bot)) return bot;
-  const page = pageOf(sql, `conversations:${bot.id}`, "parent_session = ? AND conversation_key IS NOT NULL AND done_at IS NULL", [bot.id], `COALESCE(${LAST_MESSAGE}, created_at)`, q);
+  const where = ["parent_session = ?", "conversation_key IS NOT NULL"];
+  if (bot.done_at === null) where.push("done_at IS NULL");
+  const sees = seesSql(sql, p, () => conversationsOf(sql, bot));
+  // One nobody has written in comes after every one somebody has.
+  const page = pageOf(sql, `conversations:${bot.id}`, [...where, ...(sees ? [sees.sql] : [])].join(" AND "), [bot.id, ...(sees?.args ?? [])], `COALESCE(${LAST_MESSAGE}, created_at - 1000000000000000)`, q);
   return isRefusal(page) ? page : { ok: true, conversations: page.rows.map((s) => conversationView(sql, bot, s)), nextCursor: page.nextCursor };
 }
 
@@ -181,15 +176,15 @@ export function getConversation(sql: Sql, p: Principal, id: string, key: string)
   const bot = botFor(sql, p, id);
   if (isRefusal(bot)) return bot;
   const s = conversationWith(sql, bot, key);
-  return s ? { ok: true, conversation: conversationView(sql, bot, s) } : refusal("not_found", 404, "No such conversation.");
+  return s && seesSession(sql, p, s) ? { ok: true, conversation: conversationView(sql, bot, s) } : refusal("not_found", 404, "No such conversation.");
 }
 
 export function listNeeds(sql: Sql, p: Principal, id: string, conversation?: string): Reply<{ needs: BotNeed[] }> {
   const bot = botFor(sql, p, id);
   if (isRefusal(bot)) return bot;
   const needs = [bot, ...descendantsOf(sql, bot.id)]
-    .filter((s) => s.done_at === null && seesSession(sql, p, s))
-    .flatMap((s) => shownNeeds(sql, s.id).map((n) => ({ at: n.created_at, need: needView(sql, n, s) })))
+    .filter((s) => (s.done_at === null || bot.done_at !== null) && seesSession(sql, p, s))
+    .flatMap((s) => shownNeeds(sql, s.id).map((n) => ({ at: n.created_at, need: needOf(sql, n) })))
     .filter(({ need }) => conversation === undefined || need.conversation === conversation)
     .sort((a, b) => a.at - b.at || (a.need.id < b.need.id ? -1 : 1));
   return { ok: true, needs: needs.map(({ need }) => need) };
@@ -239,18 +234,17 @@ function run(tx: Tx, p: Principal, w: BotWrite, edge: WriteEdge): Reply<BotWritt
     case "from":
       return adopt(tx, p, w.from);
     case "update": {
-      const bot = botFor(sql, p, w.bot);
+      const bot = owned(sql, p, w.bot, "Only the bot's owner changes it.");
       if (isRefusal(bot)) return bot;
-      if (!isMember(p) || !ownsSession(p, bot)) return ownerOnly("Only the bot's owner changes it.");
       const { settings, ...rest } = w.patch;
       const changed = patchSession(sql, tx.now, p, bot.id, { ...rest, ...(settings ? { settings: { id: crockfordId("ie"), body: settings, ...(edge.trace ? { trace: edge.trace } : {}) } } : {}) });
       return changed.ok ? { ok: true, op: "bot", bot: botView(sql, readSession(sql, bot.id)!), made: false } : changed;
     }
     case "delete": {
-      const s = readSession(sql, w.bot);
-      if (!s || !isSelf(s) || !seesSession(sql, p, s)) return noBot();
-      if (!isMember(p) || !ownsSession(p, s)) return ownerOnly("Only the bot's owner ends it.");
-      return mutation(tx, p, "thread.done", { sid: s.id }) ?? { ok: true, op: "deleted" };
+      const bot = botFor(sql, p, w.bot);
+      if (isRefusal(bot)) return bot;
+      if (!ownsSession(p, bot)) return ownerOnly("Only the bot's owner ends it.");
+      return (bot.done_at === null ? mutation(tx, p, "thread.done", { sid: bot.id }) : null) ?? { ok: true, op: "deleted" };
     }
     case "conversation": {
       const bot = writable(sql, p, w.bot);
@@ -262,7 +256,7 @@ function run(tx: Tx, p: Principal, w: BotWrite, edge: WriteEdge): Reply<BotWritt
     case "message": {
       const bot = writable(sql, p, w.bot);
       if (isRefusal(bot)) return bot;
-      const end = feedEnd(sql, bot);
+      const end = feedEnd(sql, bot.id);
       const messageId = crockfordId("tn", 12);
       const found = conversationWith(sql, bot, w.key);
       // One made here is owed its first message with it. To one there was, the edge sends it, and hears if it is full.
@@ -274,25 +268,26 @@ function run(tx: Tx, p: Principal, w: BotWrite, edge: WriteEdge): Reply<BotWritt
       if (isRefusal(bot)) return bot;
       const need = readNeed(sql, w.need);
       const s = need && readSession(sql, need.session_id);
-      if (!s || chainOf(sql, s).at(-1)!.id !== bot.id) return refusal("not_found", 404, "No such need.");
+      if (!need || !s || topOf(sql, s).id !== bot.id || !seesSession(sql, p, s)) return refusal("not_found", 404, "No such need.");
+      // Asked here, since the app's late words on a need of the platform's go on as a message, and an API's answer does not.
+      if (need.state !== "open") return refusal("refused", 409, WORDS.not_open!, { reason: "not_open", state: need.state });
       const out = runMutation(tx, p, "need.answer", { needId: w.need, ...(w.option !== undefined ? { option: w.option } : {}), ...(w.text !== undefined ? { text: w.text } : {}) });
       if (!out.ok) return refusedAs(out);
       const turnId = (out.value as { turnId?: string } | undefined)?.turnId;
       return { ok: true, op: "answer", state: readNeed(sql, w.need)!.state as NeedState, ...(turnId ? { turnId } : {}) };
     }
     case "doc": {
-      const bot = botFor(sql, p, w.bot);
+      const bot = owned(sql, p, w.bot, "Only the bot's owner writes in its Doc.");
       if (isRefusal(bot)) return bot;
-      if (!isMember(p) || !ownsSession(p, bot)) return ownerOnly("Only the bot's owner writes in its Doc.");
       return saveDoc(tx, p, bot, w.baseRev, w.text) ?? { ok: true, op: "doc", rev: docOf(sql, bot).rev };
     }
     case "tell": {
       const bot = writable(sql, p, w.bot);
       if (isRefusal(bot)) return bot;
-      // As its log last said. What passes this and finds the inbox full is owed, and lands when there is room.
-      if ((summaryOf(bot).inbox ?? []).length >= INBOX_MAX_WAITING) return refusal("inbox_full", 429, `The bot has ${INBOX_MAX_WAITING} messages waiting. Try again when it has read some.`);
+      // As its log last said. What passes this and finds the inbox full is owed for a day, and lands when there is room.
+      if ((summaryOf(bot).inbox ?? []).filter((e) => e.error === null).length >= INBOX_MAX_WAITING) return refusal("inbox_full", 429, `The bot has ${INBOX_MAX_WAITING} messages waiting. Try again when it has read some.`);
       const turnId = crockfordId("tn", 12);
-      tx.accept(bot.id, { id: turnId, kind: "turn", body: { input: `${TOLD}\n\n${w.text}`, ifBusy: "queue" }, cause: "platform:told", ...(edge.trace ? { trace: edge.trace } : {}) });
+      tx.accept(bot.id, { id: turnId, kind: "turn", body: { input: `${TOLD}\n\n${w.text}`, ifBusy: "queue" }, cause: "platform:told", apart: true, ...(edge.trace ? { trace: edge.trace } : {}) });
       return { ok: true, op: "told", turnId };
     }
   }
@@ -340,6 +335,7 @@ function mutation(tx: Tx, p: Principal, name: string, args: object): Refusal | n
 const WORDS: Record<string, string> = {
   conflict: "The Doc has changed since baseRev.",
   not_open: "The need is not open any more.",
+  too_many_changes: "The change is too large to keep who wrote each line. Save it in smaller parts.",
   owner_gone: "The bot's owner has left the organization.",
   is_conversation: "This is a conversation of a bot.",
 };

@@ -21,7 +21,6 @@ import { memberId, mintId } from "../../ids/session-ids.js";
 import { begunOf, begunText, begunTold, begunTurn, ROUTE_DUE, routesDue } from "./actor.js";
 import { cursor } from "../../durable/cursor.js";
 import * as bots from "./bots.js";
-import { feedOf } from "./bot-feed.js";
 import * as feeds from "./feed.js";
 import * as repositories from "./repository.js";
 import { orgOut, type OrgOut } from "./out.js";
@@ -172,6 +171,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const as = (body.principal as Principal | undefined) ?? platformPrincipal(this.org);
         const result = await log.accept(as, { id: body.id as string, kind: body.kind as never, body: body.body, ...(body.trace ? { trace: body.trace as string } : {}), ...(body.cause ? { cause: body.cause as string } : {}) }, body.starts === true ? { starts: true } : {});
         if (runId !== undefined) return this.settle((tx) => runAccepted(tx, runId, result));
+        // One that goes apart may come before the log heard whose it is.
+        if (!result.ok && result.code === "not_found" && body.apart === true) throw new Error(result.code);
         // Not there, not allowed, or a bot's own thread that takes no person's turn: nothing a retry changes. Full: later.
         if (!result.ok && result.code !== "not_found" && result.code !== "forbidden" && result.code !== "idempotency_conflict" && result.code !== "refused") throw new Error(result.code);
         return;
@@ -607,7 +608,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return reads.getRun(this.sql, p, sessionId, id, runId);
   }
 
-  async listBots(p: Principal, q: bots.PageQuery): ReturnType<OrgRpc["listBots"]> {
+  async listBots(p: Principal, q: bots.BotsQuery): ReturnType<OrgRpc["listBots"]> {
     this.seen(p);
     return bots.listBots(this.sql, p, q);
   }
@@ -629,8 +630,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   async botEvents(p: Principal, bot: string, q: BotEventsQuery): ReturnType<OrgRpc["botEvents"]> {
     this.seen(p);
-    const found = bots.feedBot(this.sql, p, bot);
-    return "ok" in found ? found : feedOf(this.sql, found, q);
+    return bots.readFeed(this.sql, p, bot, q);
   }
 
   async botNeeds(p: Principal, bot: string, conversation?: string): ReturnType<OrgRpc["botNeeds"]> {

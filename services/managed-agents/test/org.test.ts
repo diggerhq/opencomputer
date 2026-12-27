@@ -455,7 +455,7 @@ describe("Org: session access (spec 36.2)", () => {
       expect(await org.createSession(a, { id: plain })).toMatchObject({ ok: true, session: { bot: false } });
       const agent: Principal = { ...a, subject: plain, kind: "agent", via: "agent", audiences: [], session: plain };
       expect(await org.createSession(agent, { id: fromAgent, input: "Mind the inbox" })).toMatchObject({ ok: true, session: { bot: false } });
-      expect(await mark(fromAgent, true)).toMatchObject({ ok: false, reason: "not_top" });
+      expect(await mark(fromAgent, true)).toMatchObject({ error: { code: "refused", reason: "not_top" } });
       await mark(plain, true);
       expect(await isBot(plain)).toBe(true);
       await mark(plain, false);

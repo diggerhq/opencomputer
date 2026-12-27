@@ -267,7 +267,7 @@ describe("whose line is whose", () => {
       { from: 2, to: 3, by: "user:usr_a" },
     ];
     const by = (text: string) => {
-      const out = authored(old, spans, text, "user:usr_c");
+      const out = authored(old, spans, text, "user:usr_c")!;
       return text.split("\n").map((_, i) => out.find((s) => s.from <= i && i < s.to)?.by ?? null);
     };
     expect(by("one\nTWO\nthree")).toEqual(["agent:cs_b", "user:usr_c", "user:usr_a"]);

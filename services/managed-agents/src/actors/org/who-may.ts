@@ -82,7 +82,7 @@ function beneathBot(sql: Sql, bot: string, s: Pick<SessionRec, "id" | "parent_se
 /**
  * Whether `p` may see a session at all; a mutation answers `not_found` when not (spec 39). The one
  * rule for reading a session: `getSession`, `patchSession`, the mutations, Org's work reads; the
- * member filter of `listSessions` is its SQL, and SessionLog's `mayRead` its copy over `Access`. A
+ * member filter of the lists is its SQL (`memberSees`), and SessionLog's `mayRead` its copy over `Access`. A
  * member, or a member's key (`sessions:read` is the route's), by audience or as a person it is
  * shared with; an agent what it reaches (`reach`).
  */
@@ -90,6 +90,29 @@ export function seesSession(sql: Sql, p: Principal, s: SessionRec): boolean {
   // An actor's audience is nobody's, which keeps it out of every list and feed: only its person reads it, by its id.
   if (p.kind !== "agent") return visible(p, s.audience) || (isMember(p) && (sharedWith(s).includes(byOf(p)) || (s.role === "actor" && s.owner === p.subject)));
   return reach(sql, p, s) !== null || sentFrom(sql, p.session, s.id) || linkedTo(sql, p.session, s.id);
+}
+
+/** A condition over `session`'s columns, named so: the rows a caller sees. */
+export interface Sees {
+  sql: string;
+  args: (string | number)[];
+}
+
+/** `seesSession` for a member or their key, as SQL over the table `as` names. */
+export const memberSees = (p: Principal, as = "session"): Sees => ({
+  sql: `(${as}.audience = 'org' OR ${as}.owner = ? OR EXISTS (SELECT 1 FROM json_each(${as}.writers) WHERE value = ?))`,
+  args: [p.subject, byOf(p)],
+});
+
+/**
+ * `seesSession` as SQL, for a read that pages, so that a page is full and says nothing of what it left out; null when
+ * `p` sees every session. What an agent sees SQL does not say: those it sees `among` the read's own are named.
+ */
+export function seesSql(sql: Sql, p: Principal, among: () => SessionRec[]): Sees | null {
+  if (p.kind === "platform") return null;
+  if (isMember(p)) return memberSees(p);
+  const seen = among().filter((s) => seesSession(sql, p, s));
+  return { sql: "session.id IN (SELECT value FROM json_each(?))", args: [JSON.stringify(seen.map((s) => s.id))] };
 }
 
 /** Whether a message sent elsewhere brought `source` to thread `id` (org/actor.ts), which may then read it. */

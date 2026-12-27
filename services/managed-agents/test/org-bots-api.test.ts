@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Principal } from "../src/auth/principal.js";
 import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
 import { authored } from "../src/actors/org/mutations/doc.js";
+import type { SessionLogDurableObject as SessionLog } from "../src/actors/session-log/durable-object.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 import { routeComputerApi } from "../src/http/api/dispatch.js";
@@ -56,7 +57,7 @@ describe("a bot", () => {
   it("is made, talked to and read in three calls, and nothing says how it works inside", async () => {
     const w = world();
     const bot = await w.made({ name: "Support", doc: "Answers customers.\n\nBe brief." });
-    expect(bot).toEqual({ id: expect.stringMatching(/^cs_/), name: "Support", summary: null, doc: { rev: 1, at: expect.any(String) }, cursor: expect.any(String), createdAt: expect.any(String), lastActiveAt: expect.anything() });
+    expect(bot).toEqual({ id: expect.stringMatching(/^cs_/), name: "Support", summary: null, doc: { rev: 1, at: expect.any(String) }, settings: { model: expect.any(String), effort: null, mode: expect.any(String), speed: null }, access: { mode: expect.any(String), people: [] }, metadata: {}, cursor: expect.any(String), createdAt: expect.any(String), lastActiveAt: expect.anything(), endedAt: null });
     const sent = await w.call("POST", `/bots/${bot.id}/conversations/customer-7/messages`, { text: "Hello" });
     expect(sent).toMatchObject({ status: 202 });
     expect(Object.keys(sent.body).sort()).toEqual(["conversation", "cursor", "messageId", "sessionId"]);
@@ -80,18 +81,59 @@ describe("a bot", () => {
     expect(error(await w.call("POST", "/bots", { from: s, name: "x" }))).toEqual([400, "invalid_request", "from"]);
   });
 
-  it("is made nowhere else: a session takes no `bot`", async () => {
+  it("is made whole whichever way it is made: who made it one, its check-ins and its owner's conversation", async () => {
     const w = world();
-    expect(error(await w.call("POST", "/sessions", { bot: true }))).toEqual([400, "invalid_request", "bot"]);
-    const s = (await w.call("POST", "/sessions", {})).body.session.id;
-    expect(error(await w.call("PATCH", `/sessions/${s}`, { bot: true }))).toEqual([400, "invalid_request", "bot"]);
+    const plain = (await w.call("POST", "/sessions", {})).body.session.id;
+    // `bot` on a session goes when the app makes its bots by `POST /bots`.
+    const ids = [(await w.made()).id, (await w.call("POST", "/bots", { from: plain })).body.id, (await w.call("POST", "/sessions", { bot: true })).body.session.id];
+    for (const id of ids) {
+      const row = await w.store((sql) => sql.exec("SELECT bot, bot_by, checked_at, parent_session FROM session WHERE id = ?", id)[0]);
+      expect(row).toEqual({ bot: 1, bot_by: `user:${ME}`, checked_at: expect.any(Number), parent_session: null });
+      expect((await w.call("GET", `/bots/${id}/conversations/me`)).status).toBe(200);
+    }
+    expect(error(await w.call("POST", "/sessions", { bot: true, parent: plain }))).toEqual([409, "refused", "not_top"]);
   });
 
-  it("is changed and ended by its owner, and gone to every call then but the repeat", async () => {
+  it("is read by an agent that sees it, and written to by people only", async () => {
+    const w = world();
+    const { id } = await w.made({ access: { mode: "org" } });
+    const k = (await w.call("PUT", `/bots/${id}/conversations/k`)).body.sessionId;
+    const other = (await w.call("PUT", `/bots/${id}/conversations/other`)).body.sessionId;
+    await w.store((sql) => {
+      event(sql, id, k, "1", "message.sent", { text: "mine" });
+      event(sql, id, other, "2", "message.sent", { text: "theirs" });
+    });
+    const agentOf = (session: string): Principal => w.person(session, { kind: "agent", via: "agent", session, scopes: ["work:read", "work:write", "sessions:read", "sessions:write"], audiences: [] });
+    const texts = async (as: Principal) => (await w.call("GET", `/bots/${id}/events`, undefined, { as })).body.events.map((e: any) => e.data.text);
+    expect(await texts(agentOf(id))).toEqual(["mine", "theirs"]);
+    // A conversation's agent: whether it finds the bot or not, no other conversation.
+    const own = agentOf(k);
+    for (const path of ["", "/events", "/conversations", "/conversations/other", "/needs"]) {
+      const r = await w.call("GET", `/bots/${id}${path}`, undefined, { as: own });
+      expect([path, JSON.stringify(r.body).includes("theirs"), JSON.stringify(r.body).includes(other)]).toEqual([path, false, false]);
+    }
+    const as = agentOf(id);
+    const writes: [string, string, object | undefined, unknown[]][] = [
+      ["POST", `/bots/${id}/conversations/k/messages`, { text: "x" }, [403, "forbidden", "writers_only"]],
+      ["PUT", `/bots/${id}/conversations/new`, undefined, [403, "forbidden", "writers_only"]],
+      ["POST", `/bots/${id}/tell`, { text: "x" }, [403, "forbidden", "writers_only"]],
+      ["PUT", `/bots/${id}/doc`, { text: "x", baseRev: 0 }, [403, "forbidden", "owner_only"]],
+      ["PATCH", `/bots/${id}`, { name: "x" }, [403, "forbidden", "owner_only"]],
+      ["DELETE", `/bots/${id}`, undefined, [403, "forbidden", "owner_only"]],
+      ["POST", "/bots", {}, [403, "forbidden", "members_only"]],
+      ["POST", "/bots", { from: id }, [403, "forbidden", "owner_only"]],
+      ["PUT", `/bots/${id}/conversations/me`, undefined, [400, "invalid_request", "key"]],
+    ];
+    for (const [method, path, body, refusal] of writes) expect([method, path, ...error(await w.call(method, path, body, { as }))]).toEqual([method, path, ...refusal]);
+  });
+
+  it("is changed and ended by its owner; an ended one is read as before and written to by nobody, until it is opened again", async () => {
     const w = world();
     const bot = await w.made({ name: "One", access: { mode: "org" } });
     const other = w.person("usr_b");
-    expect(await w.call("PATCH", `/bots/${bot.id}`, { name: "Two", metadata: { a: "b" } })).toMatchObject({ status: 200, body: { name: "Two" } });
+    expect(await w.call("PATCH", `/bots/${bot.id}`, { name: "Two", metadata: { a: "b" } })).toMatchObject({ status: 200, body: { name: "Two", metadata: { a: "b" }, access: { mode: "org", people: [] } } });
+    expect((await w.call("PATCH", `/bots/${bot.id}`, { metadata: { a: null, c: "d" } })).body.metadata).toEqual({ c: "d" });
+    await w.call("PUT", `/bots/${bot.id}/conversations/k`);
     expect(error(await w.call("PATCH", `/bots/${bot.id}`, { name: "Mine" }, { as: other }))).toEqual([403, "forbidden", "owner_only"]);
     expect(error(await w.call("PATCH", `/bots/${bot.id}`, {}))[0]).toBe(400);
     expect(error(await w.call("PATCH", `/bots/${bot.id}`, { archived: true }))).toEqual([400, "invalid_request", "archived"]);
@@ -99,8 +141,17 @@ describe("a bot", () => {
     expect(error(await w.call("DELETE", `/bots/${bot.id}`, undefined, { as: other }))).toEqual([403, "forbidden", "owner_only"]);
     expect(await w.call("DELETE", `/bots/${bot.id}`)).toEqual({ status: 204, body: null });
     expect(await w.call("DELETE", `/bots/${bot.id}`)).toEqual({ status: 204, body: null });
-    expect(error(await w.call("GET", `/bots/${bot.id}`))[1]).toBe("not_found");
-    expect((await w.call("GET", "/bots")).body).toEqual({ bots: [], nextCursor: null });
+    expect(await w.call("GET", `/bots/${bot.id}`)).toMatchObject({ status: 200, body: { name: "Two", endedAt: expect.any(String) } });
+    for (const path of ["/events", "/needs", "/doc", "/conversations/k"]) expect([path, (await w.call("GET", `/bots/${bot.id}${path}`)).status]).toEqual([path, 200]);
+    expect((await w.call("GET", `/bots/${bot.id}/conversations`)).body.conversations).toHaveLength(2);
+    const listed = async (q: string) => (await w.call("GET", `/bots${q}`)).body.bots.map((b: { id: string }) => b.id);
+    expect([await listed(""), await listed("?archived=true"), await listed("?archived=all")]).toEqual([[], [bot.id], [bot.id]]);
+    expect(error(await w.call("GET", "/bots?archived=1"))).toEqual([400, "invalid_request", "archived"]);
+    const writes: [string, string, object?][] = [["PATCH", "", { name: "x" }], ["POST", "/conversations/k/messages", { text: "x" }], ["PUT", "/conversations/k"], ["POST", "/needs/nd_0000000000000000/answer", { text: "x" }], ["PUT", "/doc", { text: "x", baseRev: 0 }], ["POST", "/tell", { text: "x" }]];
+    for (const [method, path, body] of writes) expect([path, ...error(await w.call(method, `/bots/${bot.id}${path}`, body))]).toEqual([path, 409, "refused", "bot_ended"]);
+    expect(error(await w.call("PATCH", `/bots/${bot.id}`, { name: "x" }, { as: other }))).toEqual([403, "forbidden", "owner_only"]);
+    expect(await w.call("POST", "/bots", { from: bot.id })).toMatchObject({ status: 200, body: { id: bot.id, endedAt: null } });
+    expect((await w.call("POST", `/bots/${bot.id}/conversations/k/messages`, { text: "x" })).status).toBe(202);
   });
 
   it("is not found by who may not see it, on every route", async () => {
@@ -186,6 +237,53 @@ describe("a conversation", () => {
     expect(statuses).toEqual([...Array(20).fill(202), 429]);
   });
 
+  it("asks for a message again while the conversation's log has not heard whose it is", async () => {
+    const w = world();
+    const { id } = await w.made();
+    const { sessionId } = (await w.call("PUT", `/bots/${id}/conversations/k`)).body;
+    const logs = (env as unknown as { SESSION_LOG: DurableObjectNamespace<SessionLog> }).SESSION_LOG;
+    const inLog = <T>(fn: (sql: Sql) => T) => runInDurableObject(logs.getByName(sessionId), (_log, state) => fn(sqlOf(state.storage)));
+    await vi.waitFor(async () => expect(await inLog((sql) => sql.exec("SELECT k FROM access"))).toHaveLength(1), 10_000);
+    await inLog((sql) => sql.exec("CREATE TABLE kept AS SELECT * FROM access"));
+    await inLog((sql) => sql.exec("DELETE FROM access"));
+    const say = () => w.call("POST", `/bots/${id}/conversations/k/messages`, { text: "x" }, { idem: "k1" });
+    expect(await say()).toMatchObject({ status: 503, body: { error: { code: "unavailable", retryAfterMs: 1_000 } } });
+    await inLog((sql) => sql.exec("INSERT INTO access SELECT * FROM kept"));
+    expect((await say()).status).toBe(202);
+  });
+
+  it("says of a message sent again that it was refused, also once that was dismissed", async () => {
+    const w = world();
+    const { id } = await w.made();
+    const say = () => w.call("POST", `/bots/${id}/conversations/k/messages`, { text: "x" }, { idem: "k1" });
+    const { sessionId, messageId } = (await say()).body;
+    const log = (env as unknown as { SESSION_LOG: DurableObjectNamespace<SessionLog> }).SESSION_LOG.getByName(sessionId);
+    await log.delivered(messageId, { ok: false, code: "unavailable", message: "The agent could not be started." });
+    expect(error(await say())[1]).toBe("unavailable");
+    await log.accept(w.person(ME), { id: "ds_1", kind: "dismiss", body: { entryId: messageId } });
+    expect(error(await say())[1]).toBe("unavailable");
+  });
+
+  it("is listed by its last message, and after those when it has none", async () => {
+    const w = world();
+    const { id } = await w.made();
+    const at: Record<string, string> = {};
+    for (const key of ["old", "new", "none"]) at[key] = (await w.call("PUT", `/bots/${id}/conversations/${key}`)).body.sessionId;
+    await w.store((sql) => {
+      event(sql, id, at.new!, "n");
+      event(sql, id, at.old!, "o");
+      sql.exec("UPDATE bot_event SET at = 1000 WHERE key = 'o'");
+      sql.exec("UPDATE session SET created_at = created_at + 1000 WHERE id = ?", at.none!);
+    });
+    const keys: string[] = [];
+    for (let next: string | null = ""; next !== null; ) {
+      const page: any = (await w.call("GET", `/bots/${id}/conversations?limit=1${next ? `&cursor=${next}` : ""}`)).body;
+      keys.push(page.conversations[0].key);
+      next = page.nextCursor;
+    }
+    expect(keys).toEqual(["new", "old", "none", `user:${ME}`]);
+  });
+
   it("is where a person writes: the bot's own session refuses their turn", async () => {
     const w = world();
     const { id } = await w.made();
@@ -212,13 +310,56 @@ describe("the feed", () => {
     expect([texts(rest), rest.body.hasMore]).toEqual([["t3", "turn.silent"], false]);
     expect(rest.body.events.map((e: any) => e.conversation)).toEqual(["k", null]);
     expect((await read(`after=${rest.body.cursor}`)).body).toEqual({ events: [], cursor: rest.body.cursor, hasMore: false });
-    expect(texts(await read(`before=${rest.body.cursor}&limit=2`))).toEqual(["t3", "t2"]);
+    expect(texts(await read(`before=${rest.body.cursor}&limit=2`))).toEqual(["turn.silent", "t3"]);
     expect(texts(await read("types=message.*&conversation=k"))).toEqual(["t1", "t2", "t3"]);
+    expect(texts(await read("before=latest&limit=1&conversation=k"))).toEqual(["t3"]);
+    expect(error(await read("before="))[1]).toBe("reset");
     const foreign = await read(`after=${b.cursor}`);
     expect(foreign).toMatchObject({ status: 409, body: { error: { code: "reset", cursor: expect.any(String) } } });
     expect((await read(`after=${foreign.body.error.cursor}`)).status).toBe(200);
     expect((await read(`after=${a.cursor}&before=${a.cursor}`)).status).toBe(400);
     expect(error(await read("types=a,b%20c"))[2]).toBe("types");
+  });
+});
+
+describe("what a reader of the bot sees beneath it", () => {
+  it("is what they may read now: private work is not on the feed nor among the needs, in either direction", async () => {
+    const w = world();
+    const other = w.person("usr_b");
+    const { id } = await w.made({ access: { mode: "org" } });
+    const c = (await w.call("PUT", `/bots/${id}/conversations/k`)).body.sessionId;
+    const work = (await w.call("POST", "/sessions", { parent: id })).body.session.id;
+    await w.store((sql) => {
+      sql.exec("UPDATE session SET audience = ?, writers = ? WHERE id = ?", `member:${ME}`, JSON.stringify([`user:${ME}`]), work);
+      event(sql, id, c, "1", "message.sent", { text: "one" });
+      event(sql, id, work, "2", "turn.failed", { text: "private" });
+      event(sql, id, c, "3", "message.sent", { text: "two" });
+    });
+    const read = async (q: string, as?: Principal) => (await w.call("GET", `/bots/${id}/events?${q}`, undefined, as ? { as } : {})).body;
+    const texts = (r: any) => r.events.map((e: any) => e.data.text);
+    expect(texts(await read(""))).toEqual(["one", "private", "two"]);
+    const first = await read("limit=1", other);
+    expect([texts(first), first.hasMore]).toEqual([["one"], true]);
+    const rest = await read(`limit=1&after=${first.cursor}`, other);
+    expect([texts(rest), rest.hasMore]).toEqual([["two"], false]);
+    expect(texts(await read("before=latest", other))).toEqual(["two", "one"]);
+    const agent: Principal = { ...w.person(work), kind: "agent", via: "agent", session: work, scopes: ["work:read", "work:write"], audiences: [] };
+    await runInDurableObject(bindings.ORGS.getByName(w.org), (org) => org.mutate(agent, { name: "thread.attention", args: { sid: work, what: "Private?" } } as never));
+    expect((await w.call("GET", `/bots/${id}/needs`)).body.needs).toHaveLength(1);
+    expect((await w.call("GET", `/bots/${id}/needs`, undefined, { as: other })).body.needs).toEqual([]);
+  });
+
+  it("ends with their access, by the bot's routes and by the conversation's session", async () => {
+    const w = world();
+    const other = w.person("usr_b");
+    const { id } = await w.made({ access: { mode: "org" } });
+    const { sessionId } = (await w.call("PUT", `/bots/${id}/conversations/me`, undefined, { as: other })).body;
+    const paths = [`/bots/${id}`, `/bots/${id}/events`, `/bots/${id}/conversations/me`, `/sessions/${sessionId}`];
+    const statuses = async () => Promise.all(paths.map(async (path) => (await w.call("GET", path, undefined, { as: other })).status));
+    expect(await statuses()).toEqual([200, 200, 200, 200]);
+    await w.call("PATCH", `/bots/${id}`, { access: { mode: "owner" } });
+    expect(await statuses()).toEqual([404, 404, 404, 404]);
+    expect((await w.call("POST", `/bots/${id}/conversations/me/messages`, { text: "x" }, { as: other })).status).toBe(404);
   });
 });
 
@@ -230,8 +371,14 @@ describe("a need", () => {
     const agent: Principal = { ...w.person(c), kind: "agent", via: "agent", session: c, scopes: ["work:read", "work:write"], audiences: [] };
     const asked = await runInDurableObject(bindings.ORGS.getByName(w.org), (org) => org.mutate(agent, { name: "thread.attention", args: { sid: c, what: "Send it?", options: [{ label: "Yes" }, { label: "No" }], recommend: 0 } } as never));
     expect(asked).not.toHaveProperty("error");
+    // What the conversation started, beside it beneath the bot, asks for it.
+    const work = (await w.call("POST", "/sessions", { parent: id })).body.session.id;
+    await w.store((sql) => sql.exec("UPDATE session SET created_by = ? WHERE id = ?", `agent:${c}`, work));
+    await runInDurableObject(bindings.ORGS.getByName(w.org), (org) => org.mutate({ ...agent, subject: work, session: work }, { name: "thread.attention", args: { sid: work, what: "Which one?" } } as never));
+    const opened = (await w.call("GET", `/bots/${id}/events?types=need.*&conversation=k`)).body.events;
+    expect(opened.map((e: any) => [e.data.need.what, e.data.need.conversation, e.sessionId])).toEqual([["Send it?", "k", c], ["Which one?", "k", work]]);
     const { needs } = (await w.call("GET", `/bots/${id}/needs?conversation=k`)).body;
-    expect(needs).toMatchObject([{ sessionId: c, conversation: "k", what: "Send it?", options: [{ label: "Yes" }, { label: "No" }], recommend: 0, state: "open", answer: null }]);
+    expect(needs).toMatchObject([{ sessionId: c, conversation: "k", what: "Send it?", options: [{ label: "Yes" }, { label: "No" }], recommend: 0, state: "open", answer: null }, { sessionId: work, conversation: "k" }]);
     expect((await w.call("GET", `/bots/${id}/needs?conversation=me`)).body.needs).toEqual([]);
     const answer = () => w.call("POST", `/bots/${id}/needs/${needs[0].id}/answer`, { option: 0 });
     expect(await answer()).toMatchObject({ status: 200, body: { state: "answered" } });
@@ -255,12 +402,52 @@ describe("the Doc", () => {
     expect(authored("one\ntwo\nthree", old, "zero\none\ntwo\n3", "user:b")).toEqual([{ from: 0, to: 1, by: "user:b" }, { from: 1, to: 2, by: "user:a" }, { from: 3, to: 4, by: "user:b" }]);
     expect(authored("one\ntwo", old, "two\none", "user:b")).toHaveLength(1);
   });
+
+  it("gives nobody a line they did not write, however long the Doc: what cannot be told is refused", () => {
+    const long = Array.from({ length: 2_001 }, (_, i) => `line ${i}`);
+    const edited = ["first", ...long.slice(1, -1), "last"].join("\n");
+    expect(authored(long.join("\n"), [{ from: 0, to: 2_001, by: "user:a" }], edited, "user:b")).toEqual([{ from: 0, to: 1, by: "user:b" }, { from: 1, to: 2_000, by: "user:a" }, { from: 2_000, to: 2_001, by: "user:b" }]);
+    const many = Array.from({ length: 4_100 }, (_, i) => `line ${i}`);
+    expect(authored(many.join("\n"), [], [...many].reverse().join("\n"), "user:b")).toBeNull();
+    // Every other line changed: more spans than a Doc keeps.
+    expect(authored(many.join("\n"), [{ from: 0, to: 4_100, by: "user:a" }], many.map((l, i) => (i % 2 ? l : `${l}!`)).join("\n"), "user:b")).toBeNull();
+  });
+});
+
+describe("a Doc's save too large to tell its authors", () => {
+  it("is refused, and the Doc is as it was", async () => {
+    const w = world();
+    const many = Array.from({ length: 4_100 }, (_, i) => `line ${i}`);
+    const { id, doc } = await w.made({ doc: many.join("\n") });
+    expect(error(await w.call("PUT", `/bots/${id}/doc`, { text: many.reverse().join("\n"), baseRev: doc.rev }))).toEqual([409, "refused", "too_many_changes"]);
+    expect((await w.call("GET", `/bots/${id}/doc`)).body.rev).toBe(doc.rev);
+  });
 });
 
 describe("tell", () => {
-  it("reaches the bot itself, as a turn no person sent", async () => {
+  it("reaches the bot itself, as a turn no person sent, in a line that holds nothing else owed it", async () => {
     const w = world();
     const { id } = await w.made();
-    expect(await w.call("POST", `/bots/${id}/tell`, { text: "Deployed" })).toMatchObject({ status: 202, body: { turnId: expect.stringMatching(/^tn_/) } });
+    const told = await w.call("POST", `/bots/${id}/tell`, { text: "Deployed" });
+    expect(told).toMatchObject({ status: 202, body: { turnId: expect.stringMatching(/^tn_/) } });
+    const log = (env as unknown as { SESSION_LOG: DurableObjectNamespace<SessionLog> }).SESSION_LOG.getByName(id);
+    await vi.waitFor(async () => {
+      const entry = await runInDurableObject(log, (_log, state) => sqlOf(state.storage).exec<{ body: string; by: string }>("SELECT * FROM inbox WHERE id = ?", told.body.turnId)[0]);
+      expect(JSON.stringify(entry)).toContain("Deployed");
+      expect(JSON.stringify(entry)).toContain("not by a person");
+      expect(JSON.stringify(entry)).not.toContain(ME);
+    }, 10_000);
+  });
+
+  it("is refused while the bot has as much waiting as it takes, not counting what was refused", async () => {
+    const w = world();
+    const { id } = await w.made();
+    // Its inbox is full of what waits, not of what was refused.
+    const inbox = (error: string | null) => JSON.stringify(Array.from({ length: 20 }, (_, i) => ({ id: `tn_${i}`, kind: "turn", by: "platform", at: "", text: "", error, message: null })));
+    const holds = (error: string | null) => w.store((sql) => sql.exec("UPDATE session SET summary = json_set(summary, '$.inbox', json(?)) WHERE id = ?", inbox(error), id));
+    await holds("unavailable");
+    expect((await w.call("POST", `/bots/${id}/tell`, { text: "x" })).status).toBe(202);
+    await holds(null);
+    expect(error(await w.call("POST", `/bots/${id}/tell`, { text: "x" })).slice(0, 2)).toEqual([429, "inbox_full"]);
   });
 });

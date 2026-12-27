@@ -30,7 +30,7 @@ import { transact, type NewSession, type Tx } from "./tx.js";
 import { startThread } from "./start-thread.js";
 import { connect, surfacesOf } from "./surfaces.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
-import { isMember, ownsSession, reach, seesSession, visible } from "./who-may.js";
+import { isMember, memberSees, ownsSession, reach, seesSession, visible } from "./who-may.js";
 
 export const refusal = (code: string, status: number, message?: string, more: Record<string, unknown> = {}): Refusal => ({ ...more, ok: false, code, status, ...(message ? { message } : {}) });
 const notFound = (): Refusal => refusal("session_not_found", 404, "No such session.");
@@ -221,8 +221,9 @@ export function createSession(
       const from = parse<Origin>(starter.origin, { type: "api", client: null, slack: null });
       origin = { type: from.type, client: from.client, slack: null };
       // What a bot's conversation starts goes beneath the bot (design 028 5.1): a runner names itself when it is told no place.
-      if (named === undefined || named === starter.id) parent = selfOf(sql, starter) ?? starter;
-      else if (named !== null) {
+      if ((named === undefined && !body.bot) || named === starter.id) parent = selfOf(sql, starter) ?? starter;
+      // A bot is at the top level, whoever starts it.
+      else if (typeof named === "string") {
         // Under a thread it acts on, or another top-level thread of the same owner.
         const t = readSession(sql, named);
         if (!t || t.role === "actor" || !(reach(sql, p, t) === "act" || (t.parent_session === null && t.owner === owner))) return noParent();
@@ -242,6 +243,7 @@ export function createSession(
       return refusal("taken", 409, "A session with this id exists.");
     }
 
+    if (parent && body.bot) return refusal("refused", 409, "A bot is a top-level session: start it without a parent.", { reason: "not_top" });
     const no = parent ? placeRefusal(sql, null, parent.id) : null;
     if (no === "is_conversation") return refusal("refused", 409, "Nothing is started under a bot's conversation. Start it under the bot.", { reason: "is_conversation" });
     if (no) return refusal("refused", 409, "Threads go at most three deep. Start it under a thread higher up, or at the top level.", { reason: "too_deep" });
@@ -291,6 +293,8 @@ export function createSession(
       parentSession: parent?.id ?? null,
     };
     startThread(tx, made, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments }, surfaces);
+    const unmade = body.bot ? mutation(tx, p, "thread.bot", { sid: id, bot: true }) : null;
+    if (unmade) return unmade;
     if (starter?.slack_thread_key) tx.owe({ group: id, call: "Slack.announce", body: { sessionId: id, parent: starter.id, brief: (body.input ?? "").slice(0, 280) } });
     const s = readSession(sql, id)!;
     return { ok: true, session: apiSession(sql, s, p), place: null, duplicate: false, acts: acts(s) };
@@ -446,8 +450,9 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
     where.push("id IN (WITH RECURSIVE under(id) AS (SELECT ? UNION SELECT c.id FROM session c JOIN under ON c.parent_session = under.id) SELECT id FROM under)");
     args.push(p.session ?? "");
   } else if (p.kind !== "platform") {
-    where.push("(audience = 'org' OR owner = ? OR EXISTS (SELECT 1 FROM json_each(session.writers) WHERE value = ?))");
-    args.push(p.subject, byOf(p));
+    const sees = memberSees(p);
+    where.push(sees.sql);
+    args.push(...sees.args);
   }
   if (owner === "me") {
     where.push("owner = ?");
