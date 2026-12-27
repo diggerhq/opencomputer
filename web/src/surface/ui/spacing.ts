@@ -12,6 +12,7 @@ const TURN = 28
 export type RowKind = Item['kind'] | 'day'
 
 const mine = (k?: RowKind) => k === 'user' || k === 'sent'
+const note = (k?: RowKind) => k === 'line' || k === 'passed'
 const boxed = (k?: RowKind) => k === 'ask' || k === 'file' || k === 'subagents'
 
 /**
@@ -22,7 +23,7 @@ export function gapAbove(prev: RowKind | undefined, row: RowKind): number {
   if (row === 'day') return TURN
   if (prev === 'day') return APART
   if (mine(row)) return mine(prev) ? PARAGRAPH : TURN
-  if (row === 'line') return prev === 'work' || prev === 'line' ? CLOSE : APART
+  if (note(row)) return prev === 'work' || note(prev) ? CLOSE : APART
   if (row === 'agent') return prev === 'work' ? CLOSE : prev === 'agent' ? PARAGRAPH : APART
   if (row === 'work' ? boxed(prev) : prev === 'work') return PARAGRAPH
   return APART
