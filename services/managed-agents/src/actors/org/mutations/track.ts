@@ -62,6 +62,7 @@ const trackCreate: MutationFn = (tx, p, args, { person }) => {
     owner = p.subject;
   }
   if (w && w.parent_session !== null) return refuse("refused", "in_track");
+  if (w && w.bot === 1) return refuse("refused", "not_top");
   if (threadOfTrack(tx.sql, tid) || readSession(tx.sql, agentSessionId)) return refuse("taken");
 
   const by = byFor(p, args);

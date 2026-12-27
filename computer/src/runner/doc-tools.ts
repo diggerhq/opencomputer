@@ -11,7 +11,7 @@
 import { z } from 'zod';
 import { CloudError } from './cloud.js';
 import { tool, type CalvinTool } from './tool.js';
-import { answer, keyOf, mutate, type Work } from './work.js';
+import { answer, explain, keyOf, mutate, type Work } from './work.js';
 
 interface Doc {
   rev: number;
@@ -50,7 +50,7 @@ export function docTools(w: Work): CalvinTool[] {
     ),
     tool(
       'doc_edit',
-      'Edit the Doc: replace `old`, which must occur exactly once in the text doc_read returned, with `new`. A change to lines a person wrote is proposed to them instead of made.',
+      'Edit the Doc: replace `old`, which must occur exactly once in the text doc_read returned, with `new`. A change to lines a person wrote is proposed to them instead of made. A bot\'s Doc is edited by the bot alone: under one, tell_thread it what belongs there.',
       { old: z.string().describe('The text to replace; empty to append `new` at the end'), new: z.string() },
       ({ old, new: next }, call) =>
         answer('Doc not edited', async () => {
@@ -66,7 +66,7 @@ export function docTools(w: Work): CalvinTool[] {
             doc = undefined; // whatever was refused, the next edit starts from a fresh read
             if (e instanceof CloudError && e.reason === 'proposed') return 'These are a person\'s lines: the change is proposed to them and applies when they accept. Do not retry it.';
             if (e instanceof CloudError && e.code === 'conflict') throw new Error('the Doc changed since you read it; doc_read it again, then edit');
-            throw e;
+            return explain({ doc_read_only: 'this Doc is a bot\'s own memory, which only the bot and the person write; tell_thread the bot what belongs in it' })(e);
           }
         }),
     ),

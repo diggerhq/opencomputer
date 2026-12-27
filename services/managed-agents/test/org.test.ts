@@ -9,6 +9,8 @@ import { STEPS } from "../src/actors/org/schema.js";
 import { sessionRow } from "../src/actors/org/feed-rows.js";
 import { readSession } from "../src/actors/org/records.js";
 import { emptySummary } from "../src/actors/org/summary.js";
+import type { SessionLogRpc } from "../src/actors/session-log/contract.js";
+import { agent, openLog, ORG } from "./session-log-kit.js";
 import { changesAt, transact } from "../src/actors/org/tx.js";
 
 /** Org's transaction helpers and one mutation, on a real Durable Object's storage (spec 35.1, 37.3). */
@@ -441,6 +443,26 @@ describe("Org: session access (spec 36.2)", () => {
     });
   });
 
+  it("creates, lists and changes bots, for a key too; an agent's is at the top level", async () => {
+    await withActor("bots", async (org) => {
+      const key: Principal = { ...member("usr_a", "bots"), kind: "key", via: "api", scopes: ["sessions:read", "sessions:write"], credential: { id: "key_a", expiresAt: null } };
+      const [bot, plain, fromAgent] = ["cs_0000000000000041", "cs_0000000000000042", "cs_0000000000000043"] as const;
+      expect(await org.createSession(key, { id: bot, bot: true })).toMatchObject({ ok: true, session: { bot: true } });
+      expect(await org.createSession(key, { id: plain })).toMatchObject({ ok: true, session: { bot: false } });
+      const agent: Principal = { ...key, subject: plain, kind: "agent", via: "agent", audiences: [], session: plain };
+      expect(await org.createSession(agent, { id: fromAgent, bot: true, input: "Mind the inbox" })).toMatchObject({ ok: true, session: { bot: true, parentSession: null } });
+      expect(await org.createSession(key, { id: "cs_0000000000000044", bot: true, parent: plain })).toMatchObject({ ok: false, code: "refused", reason: "not_top" });
+      const ids = async (q: { bot?: boolean }) => {
+        const r = await org.listSessions(key, q);
+        return r.ok ? r.sessions.map((s) => s.id).sort() : r;
+      };
+      expect([await ids({ bot: true }), await ids({ bot: false })]).toEqual([[bot, fromAgent], [plain]]);
+      expect(await org.patchSession(key, plain, { bot: true })).toMatchObject({ ok: true, session: { bot: true } });
+      expect(await org.patchSession(key, bot, { bot: false })).toMatchObject({ ok: true, session: { bot: false } });
+      expect(await ids({})).toEqual([bot, plain, fromAgent]);
+    });
+  });
+
   it("lets a key read and change its member's sessions with sessions:read alone, and keeps Work for work:read (spec 34.3)", async () => {
     await withActor("access-key", async (org, _fakes, sql) => {
       const a = member("usr_a", "access-key");
@@ -660,6 +682,29 @@ describe("Org's knowledge repository", () => {
 import { age } from "../src/actors/org/work.js";
 
 describe("Org: a thread under another, a pull request and the work reads", () => {
+  it("starts a thread for an agent that may not act on it, and its log takes the first turn", async () => {
+    const [starter, other] = ["cs_0000000000000090", "cs_0000000000000091"];
+    // Not under the agent: at the top level, and under another top-level thread of its owner.
+    for (const [parent, id] of [[null, "cs_0000000000000092"], [other, "cs_0000000000000093"]] as const) {
+      const org = `starts-${parent ?? "top"}`;
+      const { sent, access } = await withActor(org, async (actor) => {
+        const sent: Parameters<SessionLogRpc["accept"]>[] = [];
+        const log = actor.out.log;
+        actor.out = { ...actor.out, log: (sid) => ({ ...log(sid), accept: async (...args) => (sid === id && sent.push(args), log(sid).accept(...args)) }) };
+        await actor.createSession(member("usr_a", org), { id: starter });
+        await actor.createSession(member("usr_a", org), { id: other });
+        expect(await actor.createSession(agent(starter, { org }), { id, input: "Look into it", parent })).toMatchObject({ ok: true, acts: false });
+        await actor.drain();
+        return { sent, access: await actor.access(id) };
+      });
+      expect(sent).toHaveLength(1);
+      const [p, entry, opts] = sent[0]!;
+      const log = await openLog({ access });
+      expect(await log.stub.accept({ ...p, org: ORG }, entry)).toEqual({ ok: false, code: "forbidden" });
+      expect(await log.stub.accept({ ...p, org: ORG }, entry, opts)).toMatchObject({ ok: true, duplicate: false });
+    }
+  });
+
   it("starts a thread under the caller with no role, applies the rules and answers the reads", async () => {
     await withActor("work", async (org, fakes, sql) => {
       const a = member("usr_a", "work");

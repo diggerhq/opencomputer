@@ -8,7 +8,7 @@ import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
 import { useConversation, useRefused, useS, useSurface, useThread } from '../hooks'
 import { takesBack } from '../store/transcript'
-import { ixOf, type ThreadView } from '../store/views'
+import { ixOf, nameOf, type ThreadView } from '../store/views'
 import { I } from './icons'
 import { COMPOSER, HD, IN } from './pane-classes'
 import { nextStep } from '../store/next-step'
@@ -36,7 +36,7 @@ import { ConnectCard } from './ConnectCard'
 import { Conversation } from './Conversation'
 import { LiveStatus } from './LiveStatus'
 import { Delivered } from './Delivered'
-import { deleteAsk, markDone, replyTo } from './thread-acts'
+import { botItem, deleteAsk, markDone, mayBeBot, replyTo } from './thread-acts'
 import { InspectLink } from './InspectLink'
 import { SettingsPickers } from './SettingsPickers'
 import { deviceOf } from './device-meta'
@@ -226,7 +226,7 @@ export function ThreadPane({ sid, sheet = false }: {
   )
   // Where it sits: the threads above it, the top one first.
   const path = useMemo(
-    () => derive.ancestorsOf(ixOf(rows), sid).reverse().map((a) => ({ id: a.id, title: rows.session.get(a.id)?.title || 'New thread' })),
+    () => derive.ancestorsOf(ixOf(rows), sid).reverse().map((a) => ({ id: a.id, title: nameOf(rows.session.get(a.id)) })),
     [rows, sid],
   )
   const unopened = useS((s) => s.unopened[sid] === true)
@@ -316,7 +316,7 @@ export function ThreadPane({ sid, sheet = false }: {
       { label: 'Find in thread', onSelect: () => (phone ? atOnce(() => surface.openFind()) : surface.openFind()) },
       { label: 'Rename', onSelect: () => setRenaming(sid) },
     ]
-    const targets = surface.targets(sid)
+    const targets = thread.bot ? [] : surface.targets(sid)
     if (targets.length)
       items.push({
         label: 'Move under',
@@ -337,7 +337,8 @@ export function ThreadPane({ sid, sheet = false }: {
       items.push({ label: 'Mark done', onSelect: onDone })
     if (!thread.done && thread.earlier)
       items.push({ label: 'Bring back', onSelect: () => surface.reopen(sid) })
-    if (!thread.done)
+    if (mayBeBot(surface, thread)) items.push(botItem(surface, thread))
+    if (!thread.done && !thread.bot)
       items.push({
         label: thread.keep ? 'Stop keeping' : 'Keep in list',
         className: NARROW,

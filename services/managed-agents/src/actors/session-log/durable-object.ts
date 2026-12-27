@@ -590,12 +590,16 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   /**
    * `wait`: the caller answers with the entry's outcome (the API's writes, spec 40.2): the drain is
    * awaited, ACCEPT_WAIT_MS at most, and the outcome is the entry's as it then is.
+   * `starts`: Org's alone, for the turn the thread was started with. Who may start it was decided there, and an
+   * agent that starts one it is not above (at the top level, say) may write nothing more to it: it is honoured
+   * only for a turn, on a log that holds nothing else.
    */
-  async accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string; surfaceId?: string }, opts: { wait?: boolean } = {}): Promise<AcceptResult> {
+  async accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string; surfaceId?: string }, opts: { wait?: boolean; starts?: boolean } = {}): Promise<AcceptResult> {
     const access = await this.accessFor(p);
     if (!access) return { ok: false, code: "not_found" };
     const sessionId = this.sessionId()!;
-    if (!mayWrite(p, entry.kind, access, sessionId)) return { ok: false, code: isPerson(p) && !knows(p, access, sessionId) ? "not_found" : "forbidden" };
+    const starts = opts.starts === true && entry.kind === "turn" && this.holdsOnly(entry.id);
+    if (!starts && !mayWrite(p, entry.kind, access, sessionId)) return { ok: false, code: isPerson(p) && !knows(p, access, sessionId) ? "not_found" : "forbidden" };
     const body = entry.body ?? null;
     const hash = await hashOf({ kind: entry.kind, body });
     const now = Date.now();
@@ -720,6 +724,12 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     this.kick();
   }
 
+  /** Nothing is in the log but, sent again, this entry and what it led to. */
+  private holdsOnly(id: string): boolean {
+    if (this.sql.exec("SELECT 1 FROM inbox WHERE id = ?", id).toArray().length > 0) return true;
+    return this.meta.ack === 0 && this.sql.exec("SELECT 1 FROM inbox LIMIT 1").toArray().length === 0;
+  }
+
   private waiting(): number {
     return this.sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM inbox WHERE state = 'waiting'").toArray()[0]!.c;
   }
@@ -756,7 +766,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const org = this.meta.organizationId;
     if (!sessionId || !org) throw new Error("summary: the log does not know its organization");
     const occurrences = this.sql
-      .exec<SummaryPub["occurrences"][number]>(`SELECT epoch, seq, kind, "by", at, cause, turn_id AS turnId FROM occ_pending ORDER BY epoch, seq`)
+      .exec<SummaryPub["occurrences"][number]>(`SELECT epoch, seq, kind, "by", at, cause, turn_id AS turnId, said FROM occ_pending ORDER BY epoch, seq`)
       .toArray();
     const pub: SummaryPub = { sessionId, revision: this.meta.revision, summary: this.orgSummary(), occurrences };
     const answer = await this.peers.org(org).acceptSummary(pub);
@@ -971,7 +981,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         if (!OCCURRENCES.has(r.event.type)) continue;
         occurred = true;
         this.sql.exec(
-          `INSERT OR REPLACE INTO occ_pending (epoch, seq, kind, "by", at, cause, turn_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT OR REPLACE INTO occ_pending (epoch, seq, kind, "by", at, cause, turn_id, said) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           epoch,
           r.event.seq,
           r.event.type,
@@ -980,6 +990,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           // From the turn, which took it when it began: the entry may be swept by the time the turn ends.
           r.event.turnId ? (store.turn(r.event.turnId)?.turn.cause ?? causeOfTurn(this.sql, r.event.turnId)) : null,
           r.event.turnId ?? null,
+          r.event.type === "turn.completed" ? Number(!bool(obj(r.event.data).silent) && !!obj(r.event.data).text) : null,
         );
       }
       // Spec 40.3 step 1. Any other append's lastSeq, lastText and lastActiveAt go with the next revision.

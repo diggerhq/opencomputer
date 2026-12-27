@@ -77,6 +77,13 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
   'thread.reopen': (d, a, c) => reopen(d, a.sid, c),
   'thread.keep': (d, a) =>
     d.patch('session', a.sid, a.keep ? { keep: true, earlierAt: null } : { keep: false }),
+  // Its own proposal to finish ends when it becomes a bot: a bot does not end by itself (design 028 5.7).
+  'thread.bot': (d, a) => {
+    d.patch('session', a.sid, a.bot ? { bot: true, earlierAt: null } : { bot: false })
+    if (a.bot)
+      for (const p of [...d.all('proposal')])
+        if (p.target === a.sid && p.type === 'done' && p.state === 'open' && p.by === `agent:${a.sid}`) d.patch('proposal', p.id, { state: 'void' })
+  },
   // An agent's, never the person's.
   'thread.ready': nothing,
   'thread.attention': nothing,
@@ -250,6 +257,7 @@ const newSession = (p: Extract<Pending, { kind: 'session' }>, me: string): Sessi
     machine: '',
     role: null,
     parentSession: p.body.parent ?? null,
+    bot: p.body.bot ?? false,
     position: p.at,
     placedBy: me,
     doneAt: null,

@@ -9,7 +9,7 @@ import { useHighlights, useS, useSurface, useUnder } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { paneMoves, paneRole, scrimMoves, usePaneFocus } from '../phone/pane'
 import { SIDE_WIDTH } from '../store/surface-state'
-import { askLine, failureLine, type ThreadView } from '../store/views'
+import { askLine, failureLine, nameOf, type ThreadView } from '../store/views'
 import { foldMade, type SideOf } from './side-of'
 import { DeviceLabel, DevicePanel } from './DevicePanel'
 import { DocView } from './DocView'
@@ -129,7 +129,7 @@ export function ThreadSide({
             <ChevronLeft className="size-5 wide:hidden" />
           </Button>
           <span className={cn('flex min-w-0 flex-1 items-center gap-1.5 truncate px-1 font-medium', back && 'phone:pl-0')}>
-            {view === 'device' ? <DeviceLabel /> : view === 'doc' ? 'Doc' : view === 'schedule' ? 'Schedule' : thread.thing ? 'In this thing' : 'In this thread'}
+            {view === 'device' ? <DeviceLabel /> : view === 'doc' ? 'Doc' : view === 'schedule' ? 'Schedule' : thread.bot ? 'In this bot' : thread.thing ? 'In this thing' : 'In this thread'}
           </span>
           <Tip
             label={
@@ -174,8 +174,16 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
   const [allOpen, setAllOpen] = useState(false)
   const { kept, folded } = foldMade(side.made.filter((m) => m.visible))
   const hidden = side.made.filter((m) => !m.visible)
+  const doc = side.doc && (
+    <Pressable type="button" className={ROW} onClick={() => surface.openDoc()}>
+      <span className="text-muted-foreground flex-none">{I.doc}</span>
+      <span className="min-w-0 flex-1 truncate">Doc</span>
+    </Pressable>
+  )
   return (
     <div className="flex-1 overflow-y-auto pr-3 pb-4 pl-1.5">
+      {/* A bot is what its Doc says: first (design 028 4.3). */}
+      {thread.bot && doc}
       {side.needs.length > 0 && (
         <Section title="Needs you" count={side.needs.length}>
           {side.needs.map((r) => (
@@ -226,14 +234,9 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
           ))}
         </Section>
       )}
-      {(side.made.length > 0 || side.doc) && (
+      {(side.made.length > 0 || (doc && !thread.bot)) && (
         <Section title="Made">
-          {side.doc && (
-            <Pressable type="button" className={ROW} onClick={() => surface.openDoc()}>
-              <span className="text-muted-foreground flex-none">{I.doc}</span>
-              <span className="min-w-0 flex-1 truncate">Doc</span>
-            </Pressable>
-          )}
+          {!thread.bot && doc}
           {kept.map((m) => (
             <Made key={m.result.id} m={m} page={thread.id} />
           ))}
@@ -356,7 +359,7 @@ function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
       <span className="min-w-0 flex-1">
         <span className="block truncate">{text}</span>
         {r.threadId !== here && (
-          <span className="text-muted-foreground block truncate text-xs">{s?.title || 'New thread'}</span>
+          <span className="text-muted-foreground block truncate text-xs">{nameOf(s)}</span>
         )}
       </span>
     </Pressable>

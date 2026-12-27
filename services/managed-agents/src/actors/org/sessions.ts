@@ -184,7 +184,7 @@ export function createSession(
   hash: string,
   machine: string,
   surfaces: SurfaceSpec[],
-): Reply<{ session: SessionRow; place: null; duplicate: boolean }> {
+): Reply<{ session: SessionRow; place: null; duplicate: boolean; acts: boolean }> {
   if (body.id !== undefined && !isSessionId(body.id)) return refusal("invalid_request", 400, "id must be cs_ and 16 lowercase Crockford base32 characters.", { field: "id" });
   if (body.turnId !== undefined && !(isId("tn", body.turnId) && body.input !== undefined)) return refusal("invalid_request", 400, "turnId is tn_ and 12 lowercase Crockford base32 characters, sent only with input.", { field: "turnId" });
   if (body.parent !== undefined && body.parent !== null && !isSessionId(body.parent)) return refusal("invalid_request", 400, "parent is a session id, or null for the top level.", { field: "parent" });
@@ -209,7 +209,9 @@ export function createSession(
       person = { name: starter.owner_name, email: starter.owner_email };
       const from = parse<Origin>(starter.origin, { type: "api", client: null, slack: null });
       origin = { type: from.type, client: from.client, slack: null };
-      if (named === undefined || named === starter.id) parent = starter;
+      // A bot is a top-level thread, whoever starts it.
+      if ((named === undefined && !body.bot) || named === starter.id) parent = starter;
+      else if (named === undefined) parent = null;
       else if (named !== null) {
         // Under a thread it acts on, or another top-level thread of the same owner.
         const t = readSession(sql, named);
@@ -222,13 +224,15 @@ export function createSession(
       parent = t;
     }
 
+    const acts = (s: SessionRec) => p.kind !== "agent" || reach(sql, p, s) === "act";
     const existing = readSession(sql, id);
     if (existing) {
       // The same owner and body: the first call's answer. Anything else: taken, seen or not (spec 19.2).
-      if (existing.owner === owner && existing.create_hash === hash) return { ok: true, session: apiSession(sql, existing, p), place: null, duplicate: true };
+      if (existing.owner === owner && existing.create_hash === hash) return { ok: true, session: apiSession(sql, existing, p), place: null, duplicate: true, acts: acts(existing) };
       return refusal("taken", 409, "A session with this id exists.");
     }
 
+    if (parent && body.bot) return refusal("refused", 409, "A bot is a top-level session: start it without a parent.", { reason: "not_top" });
     if (parent && placeRefusal(sql, null, parent.id)) {
       return refusal("refused", 409, "Threads go at most three deep. Start it under a thread higher up, or at the top level.", { reason: "too_deep" });
     }
@@ -273,10 +277,12 @@ export function createSession(
       createHash: hash,
       audience: rows.audience,
       parentSession: parent?.id ?? null,
+      bot: body.bot,
     };
     startThread(tx, made, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments }, surfaces);
     if (starter?.slack_thread_key) tx.owe({ group: id, call: "Slack.announce", body: { sessionId: id, parent: starter.id, brief: (body.input ?? "").slice(0, 280) } });
-    return { ok: true, session: apiSession(sql, readSession(sql, id)!, p), place: null, duplicate: false };
+    const s = readSession(sql, id)!;
+    return { ok: true, session: apiSession(sql, s, p), place: null, duplicate: false, acts: acts(s) };
   });
 }
 
@@ -305,14 +311,20 @@ export function getSession(sql: Sql, p: Principal, id: string): Reply<{ session:
 
 const STATUS_OF: Record<string, number> = { not_found: 404, invalid_request: 400, forbidden: 403 };
 
+const WORDS: Record<string, string> = { not_top: "Only a top-level session can be a bot." };
+
 /** A mutation run for the session API (spec 37.2): its refusal as the API's. */
 function mutation(tx: Tx, p: Principal, name: string, args: Record<string, unknown>): Refusal | null {
   const out = runMutation(tx, p, name, args);
   if (out.ok) return null;
   if (out.code === "not_found") return notFound();
   const { ok: _ok, code, reason, ...more } = out;
-  return refusal(code, STATUS_OF[code] ?? 409, undefined, { ...more, reason });
+  return refusal(code, STATUS_OF[code] ?? 409, reason === undefined ? undefined : WORDS[reason], { ...more, reason });
 }
+
+/** A bot's agent ends a thread with an outcome, which `archived` has no room for: said of the field that was sent. */
+const ended = (refused: Refusal | null): Refusal | null =>
+  refused?.code === "invalid_request" ? refusal("invalid_request", 400, "A bot's agent cannot archive a session here: ending one takes an outcome.", { field: "archived" }) : refused;
 
 export function patchSession(sql: Sql, now: number, p: Principal, id: string, patch: SessionPatch): Reply<{ session: SessionRow }> {
   return transact(sql, now, (tx) => {
@@ -320,7 +332,7 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
     // Owner first (spec 36.1): to anyone who may not use it the session does not exist, an admin included.
     if (!s || !seesSession(sql, p, s)) return notFound();
     // A person it is shared with uses it but changes nothing of it: its title, archive, metadata and settings are its owner's.
-    const fields = patch.title !== undefined || patch.archived !== undefined || patch.metadata !== undefined || patch.settings !== undefined;
+    const fields = patch.title !== undefined || patch.archived !== undefined || patch.bot !== undefined || patch.metadata !== undefined || patch.settings !== undefined;
     if (fields && isMember(p) && !ownsSession(p, s)) return ownerOnly("Only the session's owner can rename, archive or change its settings.");
     // An agent changes only what it acts on, and its parent, as `reach` has it; one that merely reads a thread changes nothing of it.
     if (fields && p.kind === "agent" && !["act", "tell"].includes(reach(sql, p, s) ?? "")) return notFound();
@@ -329,8 +341,9 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
     // All or nothing: one refused part undoes the parts before it.
     tx.attempt(() => {
       if (patch.title !== undefined && patch.title !== s.title) refused = mutation(tx, p, "thread.rename", { sid: id, title: patch.title });
-      if (!refused && patch.archived === true && done === null) refused = mutation(tx, p, "thread.done", { sid: id });
+      if (!refused && patch.archived === true && done === null) refused = ended(mutation(tx, p, "thread.done", { sid: id }));
       if (!refused && patch.archived === false && done !== null) refused = mutation(tx, p, "thread.reopen", { sid: id });
+      if (!refused && patch.bot !== undefined) refused = mutation(tx, p, "thread.bot", { sid: id, bot: patch.bot });
       if (!refused && patch.metadata !== undefined) {
         const metadata = parse<Record<string, string>>(s.metadata, {});
         for (const [key, value] of Object.entries(patch.metadata)) {
@@ -443,6 +456,7 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
     where.push("parent_session = ?");
     args.push(q.parent);
   }
+  if (q.bot !== undefined) where.push(`bot = ${q.bot ? 1 : 0}`);
   if (q.slackThread) {
     const match = slackThreadMatch(q.slackThread);
     where.push(match.sql);
@@ -454,7 +468,7 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
   const limit = q.limit ?? 20;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return invalid("limit", "limit is 1 to 100.");
   // The cursor binds the filters it was made under: another set is invalid_cursor.
-  const filter = fnv1a(JSON.stringify([owner, [...statuses].sort(), [...origins].sort(), archived, [...metadata].sort(), q.q ?? "", q.slackThread ?? "", ...(q.parent ? [q.parent] : [])]));
+  const filter = fnv1a(JSON.stringify([owner, [...statuses].sort(), [...origins].sort(), archived, [...metadata].sort(), q.q ?? "", q.slackThread ?? "", ...(q.parent ? [q.parent] : []), ...(q.bot === undefined ? [] : [{ bot: q.bot }])]));
   if (q.cursor) {
     const c = cursor.read("p", q.cursor);
     if (!c || c[0] !== order || c[3] !== filter || typeof c[1] !== "number" || !isSessionId(c[2])) {

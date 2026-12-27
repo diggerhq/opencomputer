@@ -24,7 +24,7 @@ import type { ApiAttachment } from '../../protocol.js';
 import { mintId } from '../../session-ids.js';
 import { toolTitle } from '../format.js';
 import type { HarnessEvent } from '../harness/types.js';
-import { unmarked } from '../silence.js';
+import { Unmarking, unmarked } from '../silence.js';
 import { Anchors } from '../anchor.js';
 import { Asks } from './asks.js';
 import { type PersonFile, TakenFiles, type Waiting } from './person-files.js';
@@ -131,6 +131,7 @@ export class Tap implements SessionTap {
   private next?: string;
   private calls = new Map<string, Call>();
   private blocks = new Map<string, number>(); // thinking block → its start
+  private unmarking = new Map<string, Unmarking>(); // text block, while it streams (silence.ts)
   /**
    * A text or thinking block's `blockId` in the log, by the harness's id for it. Minted per block: the harness's id is
    * only unique within one model message (Claude's is the block's index), and readers key a block by `blockId` across
@@ -394,6 +395,13 @@ export class Tap implements SessionTap {
     return blockId;
   }
 
+  /** What a text block shows of `delta` as it streams. Nothing is owed at its end: `message.completed` has all of it. */
+  private streamed(id: string, delta: string): string {
+    let block = this.unmarking.get(id);
+    if (!block) this.unmarking.set(id, (block = new Unmarking()));
+    return block.push(delta);
+  }
+
   private callData(c: Call) {
     return { subagentId: c.subagentId, toolName: c.toolName, callId: c.callId, parentCallId: c.parentCallId, title: c.title };
   }
@@ -416,14 +424,19 @@ export class Tap implements SessionTap {
         if (e.kind !== 'text' && e.kind !== 'thinking') return;
         if (e.phase === 'start') {
           this.blockIds.delete(`${e.kind}:${e.id}`);
+          if (e.kind === 'text') this.unmarking.delete(e.id);
           if (e.kind === 'thinking') this.blocks.set(this.blockIdOf(e.kind, e.id), this.now());
         } else {
           this.lastBlock[e.kind] = this.blockIdOf(e.kind, e.id);
           this.blockIds.delete(`${e.kind}:${e.id}`);
+          if (e.kind === 'text') this.unmarking.delete(e.id);
         }
         return;
-      case 'live':
-        return this.log.delta({ type: e.kind === 'text' ? 'message.delta' : 'reasoning.delta', turnId, data: { blockId: this.blockIdOf(e.kind, e.id), parentCallId: null, text: e.delta }, ...(e.at !== undefined ? { at: e.at } : {}) });
+      case 'live': {
+        const text = e.kind === 'text' ? this.streamed(e.id, e.delta) : e.delta;
+        if (!text) return;
+        return this.log.delta({ type: e.kind === 'text' ? 'message.delta' : 'reasoning.delta', turnId, data: { blockId: this.blockIdOf(e.kind, e.id), parentCallId: null, text }, ...(e.at !== undefined ? { at: e.at } : {}) });
+      }
       case 'tool_input':
         return this.preparing.input(e.id, e.delta);
       case 'text': {

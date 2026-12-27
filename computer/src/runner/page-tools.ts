@@ -9,12 +9,11 @@
 // changes only this page, never the thing; a refused call applied nothing.
 
 import { z } from 'zod';
-import { CloudError } from './cloud.js';
 import { PAGE_ITEMS_MAX, REPLIES_MAX, SUMMARY_MAX } from './mutation-table.js';
 import type { Page } from './page.js';
 import { overview } from './reach-tools.js';
 import { type CalvinTool, tool } from './tool.js';
-import { answer, keyOf, mutate, type Work } from './work.js';
+import { answer, explain, keyOf, mutate, type Work } from './work.js';
 
 const always = { alwaysLoad: true };
 
@@ -67,15 +66,6 @@ const WHY: Record<string, string> = {
   not_on_page: 'these are not on this page; page_read lists what is',
 };
 
-/** A refusal of an edit, with the things it is about; anything else as it was. */
-function explained(e: unknown): unknown {
-  const why = e instanceof CloudError && e.reason ? WHY[e.reason] : undefined;
-  if (!why) return e;
-  const body = (e as CloudError).body;
-  const items: unknown = body?.error?.items ?? body?.items;
-  return new Error(`${why}${Array.isArray(items) ? `: ${items.join(', ')}` : ''}. Nothing was changed.`);
-}
-
 export function pageTools(w: Work, page?: Page): CalvinTool[] {
   const own = () => w.session().id;
   const lists = async () => listsText((await w.api.call('GET', `/work/threads/${own()}/page`)).page);
@@ -105,9 +95,7 @@ export function pageTools(w: Work, page?: Page): CalvinTool[] {
       },
       ({ summary, replies, items }, call) =>
         answer('not saved', async () => {
-          await mutate(w, 'page.set', { sid: own(), ...(summary !== undefined ? { summary } : {}), ...(replies !== undefined ? { replies } : {}), ...(items ? { items } : {}) }, { key: keyOf(call) }).catch((e) => {
-            throw explained(e);
-          });
+          await mutate(w, 'page.set', { sid: own(), ...(summary !== undefined ? { summary } : {}), ...(replies !== undefined ? { replies } : {}), ...(items ? { items } : {}) }, { key: keyOf(call) }).catch(explain(WHY));
           // Items alone say nothing of whether the summary holds.
           if (!items || summary !== undefined || replies !== undefined) page?.wrote(summary);
           // The edit is in: lists that cannot be read back are not a failed edit.

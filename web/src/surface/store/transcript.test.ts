@@ -108,6 +108,39 @@ describe('a log read from its end', () => {
   })
 })
 
+// What it wrote on the way is the agent's to itself (design 028 5.4): never shown as said, never lost.
+describe('a turn that ended with nothing to say', () => {
+  const quiet = (turnId: string) => [
+    ev('message.received', turnId, { input: 'The nightly ran', messageId: `m-${turnId}` }),
+    ev('turn.started', turnId),
+    ev('message.completed', turnId, { text: 'Reading the run.', blockId: `a-${turnId}` }),
+    ev('tool.started', turnId, { callId: `k-${turnId}`, title: 'Read the run' }),
+    ev('tool.completed', turnId, { callId: `k-${turnId}` }),
+    ev('message.completed', turnId, { text: 'All green.', blockId: `b-${turnId}` }),
+    ev('turn.completed', turnId, { silent: true }),
+  ]
+
+  it('is one line, last, which holds what it wrote', () => {
+    const items = buildTranscript(quiet('q1'))
+    expect(items.map((i) => i.kind)).toEqual(['user', 'work'])
+    expect(items[1]).toMatchObject({ silent: true, settled: true, entries: [{ text: 'Reading the run.' }, { kind: 'step' }, { text: 'All green.' }] })
+  })
+
+  it('has its line also when it did nothing', () => {
+    const items = buildTranscript([ev('message.received', 'q2', { input: 'Hm' }), ev('turn.started', 'q2'), ev('turn.completed', 'q2', { silent: true })])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'work'])
+  })
+
+  it('read from its end, it only gains items above', () => {
+    const all = [...quiet('q3'), ...quiet('q4')]
+    const whole = buildTranscript(all).map((i) => i.key)
+    for (let cut = 0; cut < all.length; cut++) {
+      const tail = buildTranscript(all.slice(cut)).map((i) => i.key)
+      expect(whole.slice(-tail.length), `from ${cut}`).toEqual(tail)
+    }
+  })
+})
+
 describe('refused turns of agents and the platform (work 207)', () => {
   const entry = (id: string, by: string, error: string) => ({ id, kind: 'turn', by, at: '2026-01-01T00:00:01Z', text: 'x', error, message: null })
   it('says each was not taken on, with the fix when it is credits, and nothing of one still waiting', () => {

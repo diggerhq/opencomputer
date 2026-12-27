@@ -127,6 +127,8 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   { methods: new Set(["POST"]), pattern: route("/prepare"), scope: "sessions:write" },
   { methods: new Set(["GET"]), pattern: route("/work/threads"), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route("/work/overview"), scope: "work:read" },
+  // One thread by its id, whatever its age: a link to one the app has not loaded.
+  { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}`), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}/page`), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}/links`), scope: "work:read" },
   {
@@ -151,7 +153,7 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   // 37.3: the mutations, each its own request, all `work:write`.
   {
     methods: new Set(["PUT"]),
-    pattern: route(`/work/threads/${SEG}/(?:title|track|keep|ready|attention|writers|page)`),
+    pattern: route(`/work/threads/${SEG}/(?:title|track|keep|bot|ready|attention|writers|page)`),
     scope: "work:write",
   },
   { methods: new Set(["POST"]), pattern: route(`/work/threads/${SEG}/page/dismiss`), scope: "work:write" },

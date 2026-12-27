@@ -100,6 +100,7 @@ export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audien
     doneBy: s.done_by,
     outcome: s.outcome,
     keep: s.keep === 1,
+    bot: s.bot === 1,
     broughtBackAt: isoOrNull(s.brought_back_at),
     earlierAt: isoOrNull(s.earlier_at),
     thingSince: isoOrNull(s.thing_since),

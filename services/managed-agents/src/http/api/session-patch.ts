@@ -19,12 +19,13 @@ export interface PatchInput {
   mode?: string;
   speed?: "fast" | "standard";
   archived?: boolean;
+  bot?: boolean;
   metadata?: Record<string, string | null>;
   /** Who may use it: Org checks it (org/sessions.ts `parseAccess`). */
   access?: unknown;
 }
 
-const PATCH_FIELDS = new Set(["title", "model", "effort", "mode", "speed", "archived", "metadata", "access"]);
+const PATCH_FIELDS = new Set(["title", "model", "effort", "mode", "speed", "archived", "bot", "metadata", "access"]);
 
 export function validatePatch(body: unknown): { value: PatchInput } | { error: Invalid } {
   if (body !== undefined && body !== null && (typeof body !== "object" || Array.isArray(body))) return invalid("", "The body must be a JSON object.");
@@ -46,6 +47,10 @@ export function validatePatch(body: unknown): { value: PatchInput } | { error: I
   if (input.archived !== undefined) {
     if (typeof input.archived !== "boolean") return invalid("archived", "archived must be a boolean.");
     value.archived = input.archived;
+  }
+  if (input.bot !== undefined) {
+    if (typeof input.bot !== "boolean") return invalid("bot", "bot must be a boolean.");
+    value.bot = input.bot;
   }
   if (input.metadata !== undefined) {
     const m = input.metadata;
@@ -72,7 +77,7 @@ export async function patchSession(request: Request, env: ActorEnv, p: Principal
   if ("error" in parsed) return out.error(...parsed.error);
   const patch = validatePatch(parsed.value);
   if ("error" in patch) return out.error(...patch.error);
-  const { title, archived, metadata, model, effort, mode, speed, access } = patch.value;
+  const { title, archived, bot, metadata, model, effort, mode, speed, access } = patch.value;
   const checked = checkSettings({ ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(mode !== undefined ? { mode } : {}) });
   if (!checked.ok) return out.error(400, checked.code, checked.message, { field: checked.field });
   let settings: SettingsEntry | undefined;
@@ -83,6 +88,7 @@ export async function patchSession(request: Request, env: ActorEnv, p: Principal
   const changes: SessionPatch = {
     ...(title !== undefined ? { title } : {}),
     ...(archived !== undefined ? { archived } : {}),
+    ...(bot !== undefined ? { bot } : {}),
     ...(metadata ? { metadata } : {}),
     ...(access !== undefined ? { access: access as SessionPatch["access"] } : {}),
     ...(settings ? { settings } : {}),

@@ -10,6 +10,7 @@ import {
   type ScheduleRun,
   type SessionRow,
 } from '@opencomputer/sdk/computer'
+import { plain as summaryText, parseSummary } from '../ui/summary'
 import { headline } from './approval'
 import type { Rows } from './rows'
 
@@ -43,6 +44,8 @@ export interface ThreadView {
   depth: number
   // A top-level thread with threads under it or results: listed under Things.
   thing: boolean
+  // A top-level thread that starts from its own Doc and is told first (design 028): listed under Bots.
+  bot: boolean
   // A track whose agent was gone when tracks became threads: it groups its threads and has no agent to answer.
   standIn: boolean
   // For a thing: "2 working · 1 needs you", over its open threads.
@@ -68,6 +71,7 @@ export interface ThreadView {
 }
 
 export interface ListView {
+  bots: ThreadView[]
   things: ThreadView[]
   loose: ThreadView[]
   earlier: ThreadView[]
@@ -106,7 +110,7 @@ export const firstLine = (s: string | null | undefined) => (s ? (s.split('\n').f
 
 // The first line as it reads, without its markdown. The last text is a prefix of
 // the message, so a link at its end may be cut before it closes.
-const readLine = (s: string | null | undefined) =>
+export const readLine = (s: string | null | undefined) =>
   s ? (firstLine(plain(s.replace(/!?\[([^\]\n]*)\]\([^)\s]*$/, '$1')))?.trim() ?? null) : null
 
 export const askLine = (ask: Ask): string => {
@@ -116,6 +120,15 @@ export const askLine = (ask: Ask): string => {
     return qs[0]?.text ?? 'Has a question'
   }
   return 'Needs a secret'
+}
+
+/** A thread's title, or what it is until it has one. */
+export const nameOf = (s: SessionRow | undefined): string => s?.title || (s?.bot ? 'New bot' : 'New thread')
+
+// What a bot looks after: the first paragraph of the summary it keeps.
+function looksAfter(s: SessionRow): string | null {
+  const first = parseSummary(s.page?.summary ?? '').find((b) => b.kind === 'text')
+  return first ? summaryText(first.text) : null
 }
 
 export function failureLine(s: SessionRow): string | null {
@@ -204,11 +217,12 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
   const state = derive.stateOf(ix, sid)
   const own = markOf(ix, session, state)
   const thing = derive.isThing(ix, sid)
-  // A thing's mark is the strongest of its own and its open threads' (a finish below is in its line, not its mark).
+  const bot = derive.isBot(ix, sid)
+  // A thing's or a bot's mark is the strongest of its own and its open threads' (a finish below is in its line, not its mark).
   let mark = own
   let under = ''
-  if (thing) {
-    under = derive.lineText(derive.lineUnder(ix, sid))
+  if (thing) under = derive.lineText(derive.lineUnder(ix, sid))
+  if (thing || bot) {
     for (const d of derive.descendantsOf(ix, sid)) {
       const m = markOf(ix, d, derive.stateOf(ix, d.id))
       if (m !== 'finished' && rank(m) > rank(mark)) mark = m
@@ -226,7 +240,7 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
   const done = derive.isDone(session)
   const view = stable({
     id: sid,
-    title: session.title || 'New thread',
+    title: nameOf(session),
     state,
     mark,
     unread: (session.lastAgentSeq ?? 0) > derive.readSeq(ix, me, sid),
@@ -238,6 +252,7 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
       notes[notes.length - 1]?.what ??
       waiting ??
       (subagents && session.status !== 'running' ? `${subagents} ${subagents === 1 ? 'subagent' : 'subagents'} running` : null) ??
+      (bot ? looksAfter(session) : null) ??
       session.lastText,
     ),
     waiting,
@@ -246,6 +261,7 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
     topId: derive.topOf(ix, sid),
     depth: derive.depthOf(ix, sid),
     thing,
+    bot,
     standIn: session.wasTrack != null && session.machine === '',
     under,
     done,
@@ -270,15 +286,23 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
 const views = (rows: Rows, me: string, list: readonly SessionRow[]) =>
   list.map((t) => threadView(rows, me, t.id)).filter((v): v is ThreadView => !!v)
 
+/** The open top-level threads, in the list's order. */
+export const openTops = (l: ListView): ThreadView[] => [...l.bots, ...l.things, ...l.loose]
+
+/** Nothing is listed: a person with no threads yet. */
+export const emptyList = (l: ListView): boolean =>
+  !openTops(l).length && !l.earlier.length && !l.done.length && !l.earlierMore && !l.doneMore
+
 const lists = new WeakMap<Rows, { me: string; more: { earlier: number; done: number }; view: ListView }>()
 
-// The list (design 026 4.1): Things, Loose, then Earlier and Done, each in `position` order.
+// The list (design 026 4.1, 028 4.2): Bots, Things, Loose, then Earlier and Done, each in `position` order.
 export function listView(rows: Rows, me: string, more: { earlier: number; done: number }): ListView {
   const hit = lists.get(rows)
   if (hit && hit.me === me && hit.more.earlier === more.earlier && hit.more.done === more.done) return hit.view
   const ix = ixOf(rows)
   const l = derive.listOf(ix, me)
   const view: ListView = {
+    bots: views(rows, me, l.bots),
     things: views(rows, me, l.things),
     loose: views(rows, me, l.loose),
     earlier: views(rows, me, l.earlier),
@@ -311,7 +335,7 @@ export function workingCount(rows: Rows, me: string): number {
   const count = (ts: readonly ThreadView[]): number =>
     ts.reduce((n, t) => n + (derive.isWorking(t.session) ? 1 : 0) + count(underView(rows, me, t.id).open), 0)
   const l = derive.listOf(ixOf(rows), me)
-  return count(views(rows, me, l.things)) + count(views(rows, me, l.loose))
+  return count(views(rows, me, l.bots)) + count(views(rows, me, l.things)) + count(views(rows, me, l.loose))
 }
 
 // The open threads a message can go to, by last activity, each with the ones under it, but for `but`.
@@ -323,7 +347,7 @@ export function placesView(rows: Rows, me: string, l: ListView, but: string | nu
     if (listed) out.push({ ...t, nested })
     for (const k of underView(rows, me, t.id).open) walk(k, nested || listed)
   }
-  for (const t of [...l.things, ...l.loose].sort((a, b) => b.session.lastActiveAt.localeCompare(a.session.lastActiveAt))) walk(t, false)
+  for (const t of openTops(l).sort((a, b) => b.session.lastActiveAt.localeCompare(a.session.lastActiveAt))) walk(t, false)
   return out
 }
 
@@ -341,7 +365,8 @@ export function scheduledView(rows: Rows, me: string): ScheduleRow[] {
   return view
 }
 
-// What a run reported, as its row says it: its thread's last note, else that thread's title.
+// What a run reported, as its row says it: its thread's last note, else that thread's title,
+// or what it said in the schedule's own thread.
 export function reportOf(rows: Rows, run: ScheduleRun | null): string | null {
   const sid = run?.started?.sessionId
   if (!run || !sid) return null
@@ -352,7 +377,11 @@ export function reportOf(rows: Rows, run: ScheduleRun | null): string | null {
     const at = new Date(n.createdAt).getTime()
     if (n.sessionId === sid && at >= from && at <= to && (!last || at >= last.at)) last = { what: n.what, at }
   }
-  return last?.what ?? (sid === run.sessionId ? null : (rows.session.get(sid)?.title ?? null))
+  if (last) return last.what
+  const s = rows.session.get(sid)
+  if (sid !== run.sessionId) return s?.title ?? null
+  // In the schedule's own thread, what it said there, until another turn has ended.
+  return s?.lastTurn?.id === run.started?.turnId ? readLine(s?.lastTurn?.text) : null
 }
 
 const homes = new WeakMap<Rows, { me: string; view: derive.HomeView }>()

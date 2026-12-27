@@ -31,8 +31,12 @@ export const HIGHLIGHT_MAX = { passage: 400, count: 500 } as const;
 /** The depth of a thread under a top-level one, which is depth 1 (`refused` `too_deep`, 026 5.5). */
 export const THREAD_DEPTH_MAX = 3;
 
-/** The reasons of `refused` that the parent rules add (026 5.2, 5.4, 5.5). */
-export type ThingRefusal = "cycle" | "too_deep" | "too_many_needs" | "choose_threads";
+/**
+ * The reasons of `refused` that the parent rules add (026 5.2, 5.4, 5.5), and those of a bot (028 7): `not_top`, a
+ * bot is a top-level thread; `is_bot`, it neither says it is finished nor goes to Earlier; `doc_read_only`, its Doc is
+ * written by it and its person; `scheduled`, what a bot would end has a schedule, which would end with it.
+ */
+export type ThingRefusal = "cycle" | "too_deep" | "too_many_needs" | "choose_threads" | "not_top" | "is_bot" | "doc_read_only" | "scheduled";
 
 /** A page takes at most this many changes in one `page.set`. */
 export const PAGE_ITEMS_MAX = 200;
@@ -48,14 +52,21 @@ export interface PageItem {
 export interface MutationArgs {
   "thread.rename": { sid: string; title: string };
   /**
-   * `parent`: the thread it goes under, or null for top level (`refused` `cycle`, `too_deep`). One of the two is sent.
+   * `parent`: the thread it goes under, or null for top level (`refused` `cycle`, `too_deep`, `not_top`). One of the two is sent.
    * @deprecated `trackId`: the shape before parents; resolved through `was_track` until removal.
    */
   "thread.place": { sid: string; parent?: string | null; trackId?: string | null };
-  /** Also marks Done every open thread under it and voids what they had open (026 5.4). */
+  /**
+   * Also marks Done every open thread under it and voids what they had open (026 5.4). A bot's agent may end a thread
+   * directly under it that it or its schedule started, with an `outcome` (028 7). `refused` to it, for the thread or any open
+   * one under it: `user_set` when a person started, placed or reopened it, `scheduled` when it has a schedule that is
+   * not ended, `waits_on_them` and `working`.
+   */
   "thread.done": { sid: string; outcome?: string };
   "thread.reopen": { sid: string };
   "thread.keep": { sid: string; keep: boolean };
+  /** Makes a top-level thread a bot, or an ordinary thread again (028 7). `refused`: `not_top`, and to an agent `user_set`, where a person last set it. */
+  "thread.bot": { sid: string; bot: boolean };
   /** Writes a note; the reply's value has its `noteId` (`MutationValues`). */
   "thread.ready": { sid: string; what: string; resultId?: string };
   /**
@@ -204,6 +215,7 @@ export const MUTATION_ROUTES: Record<MutationName, readonly [method: string, pat
   "thread.done": ["PUT", "/work/threads/{sid}/done"],
   "thread.reopen": ["DELETE", "/work/threads/{sid}/done"],
   "thread.keep": ["PUT", "/work/threads/{sid}/keep"],
+  "thread.bot": ["PUT", "/work/threads/{sid}/bot"],
   "thread.ready": ["PUT", "/work/threads/{sid}/ready"],
   "thread.attention": ["PUT", "/work/threads/{sid}/attention"],
   "thread.writers": ["PUT", "/work/threads/{sid}/writers"],

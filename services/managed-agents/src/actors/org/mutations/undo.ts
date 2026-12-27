@@ -6,6 +6,7 @@
 // before threads had parents (work 174 5.1 rule 23) has no inverse over today's rows: `no_inverse`.
 
 import { actorOwner, correction, nameOf } from "../actor.js";
+import { isPerson } from "../audience.js";
 import { parse } from "../parse-json.js";
 import { placeRefusal } from "../placement.js";
 import { readSession } from "../records.js";
@@ -114,8 +115,17 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   for (const [rk, values] of inverse) {
     const [table, key] = split(rk);
     const back = { ...values };
-    // Where it was may be gone, or under it by now: then it goes to the top level.
-    if (table === "session" && typeof back.parent_session === "string" && (!readSession(tx.sql, back.parent_session) || placeRefusal(tx.sql, key, back.parent_session) === "cycle")) back.parent_session = null;
+    // A thread a person opens again by Undo, whoever ended it, is as if by Reopen: no agent or rule ends it again (thread.ts `notForBot`, schedule-result.ts).
+    if (table === "session" && back.done_at === null && isPerson(by) && (readSession(tx.sql, key)?.done_at ?? null) !== null) back.brought_back_at = tx.now;
+    // Nor does an agent set again whether a thread is a bot where a person took that back.
+    if (table === "session" && back.bot !== undefined && isPerson(by)) back.bot_by = by;
+    if (table === "session" && typeof back.parent_session === "string") {
+      // Where it was may be gone, or under it by now, or it was made a bot since: then it goes to the top level.
+      const no = placeRefusal(tx.sql, key, back.parent_session);
+      if (!readSession(tx.sql, back.parent_session) || no === "cycle" || no === "not_top") back.parent_session = null;
+    }
+    // It was put under another since: that comes back first.
+    if (table === "session" && back.bot === 1 && (readSession(tx.sql, key)?.parent_session ?? null) !== null) return refuse("refused", "not_top");
     // The schedule an op set is ended by who undid it, not by who set it.
     if (table === "schedule" && back.status_reason === "undone") back.status_by = by;
     const ended = table === "schedule" && readSchedule(tx.sql, key)?.status === "ended";
