@@ -244,28 +244,28 @@ export class ComputerSessionsApi {
   }
 
   /**
-   * `sessions.session_id` filled on every row and made NOT NULL, once, on a table from before it was. A null is
-   * filled with the id the row's next `start` names: the key itself, or a Slack key's hash. An id already there
-   * stays, also one that is not its key's hash (random ids were given until 2026-11-26): Org, SessionLog and Slack
-   * know the thread by it. How many differ is logged.
+   * `sessions.session_id` filled on every row and made NOT NULL, once, on a table from before it was. Only a null is
+   * filled: with the key when that is a session id, else with a new id, as nothing on the row says which session it is;
+   * its next `start` finds it by its key and names it. An id already there stays, also a Slack thread's that is not
+   * its key's hash (ids were random until 2026-11-26): the rest of the service knows the thread by it. Counts are logged.
    */
   private requireSessionIds(): void {
     const { sql } = this.deps;
     const columns = [...sql.exec<{ name: string; type: string; notnull: number; dflt_value: string | null; pk: number }>("PRAGMA table_info(sessions)")];
     if (columns.find((c) => c.name === "session_id")?.notnull) return;
-    const counts = { rows: 0, filled: 0, minted: 0, differ: 0 };
+    // `conflicts`: a null row whose key is another row's id. `differ`: a Slack thread's id that is not today's hash of its key.
+    const counts = { rows: 0, nulls: 0, conflicts: 0, differ: 0 };
     const rebuild = () => {
       for (const { key, id } of [...sql.exec<{ key: string; id: string | null }>("SELECT runner_key AS key, session_id AS id FROM sessions")]) {
         counts.rows++;
-        const derived = isSessionId(key) ? key : slackSessionIdNow(key);
         if (id !== null) {
-          if (parseSessionKey(key) && id !== derived) counts.differ++;
+          if (parseSessionKey(key) && id !== slackSessionIdNow(key)) counts.differ++;
           continue;
         }
-        // Another row already goes by that id: this one is reached by its key alone, and keeps its data under a new id.
-        const taken = this.row(derived) !== undefined;
-        sql.exec("UPDATE sessions SET session_id = ? WHERE runner_key = ?", taken ? mintId("cs") : derived, key);
-        counts[taken ? "minted" : "filled"]++;
+        counts.nulls++;
+        const taken = isSessionId(key) && this.row(key) !== undefined;
+        if (taken) counts.conflicts++;
+        sql.exec("UPDATE sessions SET session_id = ? WHERE runner_key = ?", isSessionId(key) && !taken ? key : mintId("cs"), key);
       }
       // SQLite adds NOT NULL to a column only by a new table: the same columns, in the same order.
       const defs = columns.map((c) =>

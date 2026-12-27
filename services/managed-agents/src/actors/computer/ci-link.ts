@@ -52,14 +52,14 @@ export function actorRefusal(session: Pick<CalvinSessionSpec, "role">, protocol:
   return { code: "computer_outdated", message: "This computer's host is too old to run a person's actor. It updates itself.", status: 503, retryable: true };
 }
 
-/** The protocol agreed with the host on `ws` (CALVIN_PROTOCOL_MIN for an attachment from before 7). */
+/** The protocol agreed with the host on `ws`; 0, which no feature is at, when nothing says (never the minimum: that moves). */
 export function socketProtocol(ws: WebSocket): number {
   try {
     const a = ws.deserializeAttachment() as HostAttachment | null;
     if (typeof a?.hostProtocol === "number") return agreedProtocol(a.hostProtocol);
-    return typeof a?.protocol === "number" ? a.protocol : CALVIN_PROTOCOL_MIN;
+    return typeof a?.protocol === "number" ? a.protocol : 0;
   } catch {
-    return CALVIN_PROTOCOL_MIN;
+    return 0;
   }
 }
 
@@ -72,27 +72,32 @@ export function staleProtocol(ws: WebSocket): boolean {
   }
 }
 
-/** Whether the host on `ws` said a protocol below the minimum. False when what it said is not known. */
-export function belowMinimum(ws: WebSocket): boolean {
+/**
+ * What the socket's own record says of the minimum. `usable`: the host speaks it (what an earlier build agreed on is at
+ * most what the host speaks). `old`: it said less. `unknown`: welcomed, with nothing that proves either. `unsaid`: no hello yet.
+ */
+export function standing(ws: WebSocket): "usable" | "old" | "unknown" | "unsaid" {
   try {
-    const said = (ws.deserializeAttachment() as HostAttachment | null)?.hostProtocol;
-    return typeof said === "number" && said < CALVIN_PROTOCOL_MIN;
+    const a = ws.deserializeAttachment() as HostAttachment | null;
+    if (!a) return "unsaid";
+    if (typeof a.hostProtocol === "number") return a.hostProtocol >= CALVIN_PROTOCOL_MIN ? "usable" : "old";
+    return typeof a.protocol === "number" && a.protocol >= CALVIN_PROTOCOL_MIN ? "usable" : "unknown";
   } catch {
-    return false;
+    return "unknown";
   }
 }
 
 /**
  * As the object wakes: the minimum `hello` checks, for sockets welcomed by an earlier build, which hibernate through
- * the deploy that raises it. A host that said less upgrades (4426). One whose number is not known is asked to say hello
- * again and is judged by that: it may be current, and 4426 would have it update for nothing. One that has not said
- * hello yet (no attachment) is about to be judged.
+ * the deploy that raises it. An `old` host upgrades (4426). An `unknown` one is asked to say hello again and is judged
+ * by that: it may be current, and 4426 would have it update for nothing.
  */
 export function closeOldHosts(sockets: WebSocket[]): void {
   for (const ws of sockets) {
     if (ws.readyState !== WebSocket.OPEN) continue;
-    if (belowMinimum(ws)) ws.close(UPGRADE_REQUIRED, "upgrade required");
-    else if (staleProtocol(ws) && ws.deserializeAttachment() !== null) ws.close(HOST_AGAIN, "say hello again");
+    const is = standing(ws);
+    if (is === "old") ws.close(UPGRADE_REQUIRED, "upgrade required");
+    else if (is === "unknown") ws.close(HOST_AGAIN, "say hello again");
   }
 }
 

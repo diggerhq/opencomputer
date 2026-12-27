@@ -172,17 +172,39 @@ describe("the Computer actor of tracks and threads", () => {
       return open ? "open" : closed;
     };
     expect(await wakes("tt-woke-old", { welcomed: true, protocol: 5, hostProtocol: 5 })).toBe(4426);
-    // Welcomed before the number was kept: asked to say hello again, not to update.
-    expect(await wakes("tt-woke-unknown", { welcomed: true, protocol: 6 })).toBe(4011);
+    // Nothing says what it speaks: asked to say hello again, not to update.
+    expect(await wakes("tt-woke-unknown", { welcomed: true })).toBe(4011);
+    // An earlier build agreed on the minimum with it: the host speaks at least that.
+    expect(await wakes("tt-woke-agreed", { welcomed: true, protocol: 6 })).toBe("open");
     expect(await wakes("tt-woke-minimum")).toBe("open");
+  });
+
+  it("sends nothing to a socket that has not said hello, and takes nothing but a hello from it", async () => {
+    const org = "tt-unsaid";
+    const { stub } = await computer(org);
+    const upgraded = await SELF.fetch(`${ORIGIN}/v1/computer/host?organizationId=${org}`, { headers: { upgrade: "websocket", authorization: `Bearer ${await hostToken(KEY, org)}` } });
+    const socket = upgraded.webSocket!;
+    socket.accept();
+    await stub.start(spec(org, SESSION(1)));
+    const status = await inside(stub, async (instance, state) => {
+      expect(instance.send({ t: "people", people: [] })).toBe(false);
+      const report = { t: "session", report: { key: SESSION(1), sessionId: SESSION(1), status: "busy" } };
+      await instance.webSocketMessage(state.getWebSockets()[0], JSON.stringify(report));
+      expect(instance.api.row(SESSION(1)).status).not.toBe("busy");
+      // The same report once it has said hello.
+      state.getWebSockets()[0]!.serializeAttachment({ welcomed: true, hostProtocol: 6 });
+      await instance.webSocketMessage(state.getWebSockets()[0], JSON.stringify(report));
+      return instance.api.row(SESSION(1)).status;
+    });
+    expect(status).toBe("busy");
+    socket.close();
   });
 
   it("fills sessions.session_id where it is null, keeps every id there is, and makes it NOT NULL", async () => {
     const { stub } = await computer("tt-ids");
     await stub.start(spec("tt-ids", SESSION(1)));
     const rows = (state: DurableObjectState) => [...state.storage.sql.exec<Record<string, SqlStorageValue>>("SELECT * FROM sessions ORDER BY runner_key")];
-    const [kept, nulled, random, clash] = ["T1:C1:1.1", "T1:C1:1.2", "T1:C1:1.3", "T1:C1:1.4"] as const;
-    const hashed = await sessionIdFor(nulled);
+    const [kept, nulled, random, own, clash] = ["T1:C1:1.1", "T1:C1:1.2", "T1:C1:1.3", "cs_0000000000000001", "cs_0000000000000002"] as const;
     const before = await inside(stub, async (_i, state) => {
       const { sql } = state.storage;
       // The table as it was: session_id nullable.
@@ -190,7 +212,7 @@ describe("the Computer actor of tracks and threads", () => {
       const old = ddl.replace(/session_id TEXT NOT NULL/, "session_id TEXT").replace(/^CREATE TABLE "?sessions"?/, "CREATE TABLE sessions_old");
       expect(old).not.toBe(ddl);
       sql.exec(`${old}; INSERT INTO sessions_old SELECT * FROM sessions; DROP TABLE sessions; ALTER TABLE sessions_old RENAME TO sessions;`);
-      for (const [key, id] of [[kept, await sessionIdFor(kept)], [nulled, null], [random, "cs_randomrandomrand"], [clash, null], ["T1:C1:1.5", await sessionIdFor(clash)]]) {
+      for (const [key, id] of [[kept, await sessionIdFor(kept)], [nulled, null], [random, "cs_randomrandomrand"], [own, null], [clash, null], ["T1:C1:1.5", clash]]) {
         sql.exec("INSERT INTO sessions (runner_key, session_id, team_id, channel_id, thread_ts, title, created_at, updated_at) VALUES (?, ?, 'T1', 'C1', '1', 'Old', 1, 2)", key, id);
       }
       return rows(state);
@@ -198,13 +220,21 @@ describe("the Computer actor of tracks and threads", () => {
     await evictDurableObject(stub);
     const after = await inside(stub, (_i, state) => rows(state));
     const id = (key: string) => after.find((row) => row.runner_key === key)!.session_id;
-    expect(id(nulled)).toBe(hashed);
+    // Nothing says which session it is: a new id, not one made from the Slack key.
+    expect(id(nulled)).toMatch(/^cs_/);
+    expect(id(nulled)).not.toBe(await sessionIdFor(nulled));
+    expect(id(own)).toBe(own);
     expect(id(random)).toBe("cs_randomrandomrand");
-    // Its hash is another row's id: a new one, so no row is lost.
+    // Its key is another row's id: a new one, so no row is lost.
     expect(id(clash)).toMatch(/^cs_/);
     expect(new Set(after.map((row) => row.session_id)).size).toBe(after.length);
     // Nothing else changed.
     expect(after).toEqual(before.map((row) => ({ ...row, session_id: row.session_id ?? id(row.runner_key as string) })));
+    // The session's next start finds the row by its key and names it.
+    const start = slackSpec("tt-ids", await sessionIdFor(nulled)) as any;
+    start.session.origin.slack = { ...start.session.origin.slack, teamId: "T1", threadTs: "1.2" };
+    await stub.start(start);
+    expect(await inside(stub, (_i, state) => rows(state).find((row) => row.runner_key === nulled)!.session_id)).toBe(await sessionIdFor(nulled));
     await expect(inside(stub, (_i, state) => void state.storage.sql.exec("UPDATE sessions SET session_id = NULL"))).rejects.toThrow(/NOT NULL/);
     expect(await inside(stub, (_i, state) => [...state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'sessions' AND sql IS NOT NULL ORDER BY name")].map((r) => r.name))).toEqual(["sessions_session_id", "sessions_updated"]);
   });

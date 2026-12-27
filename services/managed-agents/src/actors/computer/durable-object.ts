@@ -64,7 +64,7 @@
 import { threadHistoryUrls, type ThreadHistoryEnv } from "../../edge/thread-history.js";
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
 import type { AccessCarry, CiAnswer, CiAsk, CiReadiness, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
-import { actorRefusal, belowMinimum, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, HOST_AGAIN } from "./ci-link.js";
+import { actorRefusal, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, standing, HOST_AGAIN } from "./ci-link.js";
 import type { OrgCiSettings } from "../org/contract.js";
 import type { SessionSurface } from "../../api-objects/objects.js";
 import type { BillingNotice, SlackRpc } from "../slack/contract.js";
@@ -2708,8 +2708,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     } catch {
       return;
     }
-    // A host closed for its protocol still has frames under way, in a shape this build may no longer read.
-    if (event.t !== "hello" && belowMinimum(ws)) return;
+    // Nothing is taken before a hello, or from a host closed for its protocol, whose frames under way this build may no longer read.
+    if (event.t !== "hello" && standing(ws) !== "usable") return;
     // A pool computer runs no sessions: only its hello, and answers to its own token checks (work 081; `model-response` at protocol 5).
     if (event.t !== "hello" && event.t !== "probed" && event.t !== "model-response" && isPoolId(this.setting("accountId") ?? "")) return;
     switch (event.t) {
@@ -2985,8 +2985,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return row && ownerId ? { key: row.key, ownerId, channelId: row.channelId, threadTs: row.threadTs } : undefined;
   }
 
+  /** The connected host's socket: one whose hello was taken, at the minimum or above. */
   private socket(): WebSocket | undefined {
-    return this.ctx.getWebSockets().find((socket) => socket.readyState === WebSocket.OPEN);
+    return this.ctx.getWebSockets().find((socket) => socket.readyState === WebSocket.OPEN && standing(socket) === "usable");
   }
 
   private send(command: CalvinGatewayToHost): boolean {
