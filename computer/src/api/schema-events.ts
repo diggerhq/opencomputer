@@ -72,7 +72,7 @@ export const EVENT_DATA = {
   'message.withdrawn': Schema.Struct({ messageSeq: Count, messageId: TurnId }),
   'turn.started': Schema.Struct({ model: NullString, effort: NullString, mode: NullString, trigger: TurnTrigger, subagentId: Schema.NullOr(SubagentId), runId: Schema.optionalKey(ScheduleRunId) }),
   'turn.status_changed': Schema.Struct({ from: Schema.String, to: Schema.String }),
-  /** `silent`: the agent chose not to reply (no text is shown for the turn, not even an end line). */
+  /** `silent`: the agent chose not to reply: nobody is notified, and Slack shows nothing of the turn. `text` may hold what it said on the way. */
   'turn.completed': Schema.Struct({ text: NullString, durationMs: Count, silent: Schema.Boolean }),
   'turn.failed': Schema.Struct({ error: TurnError }),
   'turn.cancelled': Schema.Struct({ reason: open(['interrupted', 'withdrawn']), forced: Schema.Boolean, input: NullString }),

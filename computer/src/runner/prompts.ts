@@ -18,9 +18,11 @@ import type { KnownBlock } from '@slack/types';
 import { encodeActionId } from '../protocol.js';
 import type { GateAsk, GateDecision } from './harness/types.js';
 import type { Task } from './segment.js';
+import { senderOf } from './not-the-persons.js';
 import { SEND_FILE_TOOL } from './send-file.js';
 import { REQUEST_SECRET_TOOL } from './session-secrets.js';
 import type { SessionInfo } from './session.js';
+import type { Silence } from './silence.js';
 import { START_THREAD_TOOL } from './spawn.js';
 import { POST_THREAD_TOOL } from './threads.js';
 import type { Surface } from './api/surface.js';
@@ -38,6 +40,8 @@ export interface PromptHost {
   /** Work 112: the driver whose message started the current turn; undefined for the owner's (or an older gateway's). */
   readonly driver?: string;
   patchTask(id: string, patch: Partial<Task>): void;
+  /** Who is in the running turn: a person who answers its prompt is (silence.ts). */
+  readonly silence: Pick<Silence, 'joined'>;
   /** Finalize the live message; what follows continues in a new one below. */
   rotate(): void;
   persist(): void;
@@ -222,7 +226,7 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
       );
     prompts.set(pid, {
       session: host,
-      onAction: (value, user) => act(value, user),
+      onAction: (value, user) => (host.silence.joined(), act(value, user)),
       askId: tracked?.id,
       asked,
       onText: async (text, user, reply) => {
@@ -234,6 +238,7 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
     host.openPrompt = pid;
     ask.signal.addEventListener('abort', () => void finish({ behavior: 'deny', message: 'aborted' }, 'cancelled'));
     api.bind((r) => {
+      if (!senderOf(r.actor)) host.silence.joined();
       if (r.how === 'dismissed') return void finish({ behavior: 'deny', message: r.message ? `The user dismissed this and said: ${r.message}` : 'The user denied this action.' }, 'dismissed', undefined, nameOf(r));
       const a = r.answer as Extract<AskAnswer, { decision: unknown }>;
       if (a.decision === 'deny' && a.message) return void declined(a.message, undefined, nameOf(r));
@@ -342,6 +347,7 @@ export async function questionPrompt(
     prompts.set(pid, {
       session: host,
       onAction: async (value, user) => {
+        host.silence.joined();
         lastUser = user;
         const [qi, oi] = value.split('.').map(Number);
         await answer(qi, qs[qi]?.options?.[oi]?.label);
@@ -379,6 +385,7 @@ export async function questionPrompt(
     host.openPrompt = pid;
     signal.addEventListener('abort', () => void finish({ behavior: 'deny', message: 'aborted' }));
     api.bind((r) => {
+      if (!senderOf(r.actor)) host.silence.joined();
       const ask = tracked && host.asks?.get(tracked.id);
       if (r.how === 'answered' && ask && 'answers' in r.answer) {
         Object.assign(answers, answersByQuestion(ask, r.answer));

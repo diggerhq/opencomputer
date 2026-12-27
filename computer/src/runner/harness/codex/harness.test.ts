@@ -80,6 +80,7 @@ function start(name: string, spec: Partial<StartSpec> = {}, env: Record<string, 
       hooks: { work: { api: { call: async () => Promise.reject(new Error('offline')) }, session: () => ({ id: 'cs_0000000000000001' }), role: () => null } },
       sendFile: (async () => ({ ok: true })) as Wire,
       postCard: (async () => ({ ok: true })) as Wire,
+      remind: async () => undefined,
     },
     ...spec,
   });
