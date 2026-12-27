@@ -18,7 +18,7 @@ export { ATTACHMENT_BYTES_MAX } from "./limits.js";
 export { attachmentKey, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
 
 /** The mutation table: the API's `/work` routes match it (org/mutations/table.ts, which the SDK copies). */
-export { EDGE_MUTATIONS, matchMutation } from "./mutations/table.js";
+export { EDGE_MUTATIONS, matchMutation, type MutationArgs, type MutationName, type MutationValues } from "./mutations/table.js";
 
 /** The `session` feed row and the API's object (spec 35.1): today's `Session` and Org's fields. */
 export interface SessionRow extends Session {
@@ -274,7 +274,8 @@ export type ThreadLine<R> = {
   schedules: (Pick<Schedule, "id" | "when" | "status" | "nextAt" | "input"> & { lastRun: RunStatus | null })[];
 };
 export type LineResult = { id: string; type: string; ref: string; title: string | null; state: string | null };
-export type Overview = { tracks: unknown[]; threads: ThreadLine<LineResult[]>[] };
+export type LineResults = LineResult[];
+export type Overview = { tracks: unknown[]; threads: ThreadLine<LineResults>[] };
 /** What a thread's own agent starts from (design 028 5.1), `at` the time it was read. */
 export type Start =
   | { bot: false; summary: string | null }

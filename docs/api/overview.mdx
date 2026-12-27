@@ -3,7 +3,7 @@ title: "Overview"
 description: "The Computer API drives the same sessions as Slack threads, over HTTP, with Live to watch them and a WebSocket (JSON-RPC 2.0) to the computer for terminals"
 ---
 
-The schema is `computer/schema/computer-api.v1.json`; [API schema](/reference/api-schema) lists its operations, objects, events and errors. The relay, a process on the computer (`SP_WIRE_LISTEN`, default `127.0.0.1:7071`), serves the WebSocket and the workspace file routes. The client is the [opc CLI](/api/cli).
+The schema is `opc/schema/computer-api.v1.json`: every HTTP route with its scope, and the shapes of the operations. [API schema](/reference/api-schema) lists the session operations, objects, events and errors. The relay, a process on the computer (`SP_WIRE_LISTEN`, default `127.0.0.1:7071`), serves the WebSocket and the workspace file routes. The client is the [opc CLI](/api/cli).
 
 ## Transport
 
@@ -105,4 +105,4 @@ Over HTTP an API error is `{"error": {...}}` with the matching status; for a rea
 
 All codes: [API schema](/reference/api-schema#errors).
 
-{/* Sources: computer/schema/computer-api.v1.json; computer/src/protocol-api.ts; computer/src/wire/main.ts, relay.ts, connection.ts, rpc.ts, limits.ts, edge-auth.ts, files.ts; computer/src/signed-header.ts; computer/src/api/read-methods.ts; computer/src/api/journal.ts (IDEM_TTL_MS); computer/src/runner/api/api.ts; services/managed-agents/src/http/api/route-table.ts (scopes, writes), dispatch.ts (Idempotency-Key), session-routes.ts (events, reset); services/managed-agents/src/actors/session-log (minSeq); opc/src/config.rs (API_PREFIX, OPENCOMPUTER_API_URL); opc/src/http.rs and opc/src/wire/client.rs (x-api-key, opc.v1); opc/src/cmd/auth.rs; work doc 099 section 4 */}
+{/* Sources: opc/schema/computer-api.v1.json; computer/src/protocol-api.ts; computer/src/wire/main.ts, relay.ts, connection.ts, rpc.ts, limits.ts, edge-auth.ts, files.ts; computer/src/signed-header.ts; computer/src/api/read-methods.ts; computer/src/api/journal.ts (IDEM_TTL_MS); computer/src/runner/api/api.ts; services/managed-agents/src/http/api/route-table.ts (scopes, writes), dispatch.ts (Idempotency-Key), session-routes.ts (events, reset); services/managed-agents/src/actors/session-log (minSeq); opc/src/config.rs (API_PREFIX, OPENCOMPUTER_API_URL); opc/src/http.rs and opc/src/wire/client.rs (x-api-key, opc.v1); opc/src/cmd/auth.rs; work doc 099 section 4 */}

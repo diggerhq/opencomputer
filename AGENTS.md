@@ -34,7 +34,7 @@ This repository holds no deploy workflow and no deploy secret.
 
 | Path | Product | What it is |
 |---|---|---|
-| `computer/` | Computer | Gateway, host agent and runner (TypeScript, own `AGENTS.md`); the session image and VM provisioning under `deploy/`; `modelproxy/`, `telemetry/`; `schema/computer-api.v1.json`, the public Computer API |
+| `computer/` | Computer | Gateway, host agent and runner (TypeScript, own `AGENTS.md`); the session image and VM provisioning under `deploy/`; `modelproxy/`, `telemetry/`; `schema/session-api.v1.json`, the sessions' part of the public Computer API |
 | `services/managed-agents/` | both | The backend Workers and Durable Objects. `src/actors/` and `src/http/` are Computer (org, threads, hosts, Slack); `src/edge/`, `src/platform/`, `src/runtime/`, `src/microvm/`, `src/workerd-runtime/` are serverless agents |
 | `cloudflare-workers/api-edge/` | both | The public edge: auth (WorkOS, API keys, app devices), billing (Autumn), the D1 schema and migrations, the API proxy into managed-agents, and hosting of the web app |
 | `cloudflare-workers/log-tail/` | both | Tail Worker that forwards every Worker's logs to Axiom and Sazabi |
@@ -82,8 +82,10 @@ Change both sides together, or keep the old shape readable:
 - **The session fold** is written twice, `computer/src/api/fold.ts` and
   `services/managed-agents/src/actors/session-log/fold.ts`; both run
   `computer/schema/fold-vectors.json`.
-- **The Computer API**: `computer/schema/computer-api.v1.json`; `opc/schema/`
-  must equal it (`opc/ci/schema-check.sh`).
+- **The Computer API**: `opc/schema/computer-api.v1.json`, the published schema,
+  emitted by `npm run gen:api-schema` in managed-agents from its route table
+  (`src/http/api/route-table.ts`), its `/work` shapes (`work-operations.ts`) and
+  `computer/schema/session-api.v1.json`; `npm run check` there compares it.
 - **The Computer API's routes and scopes**: one table,
   `services/managed-agents/src/http/api/route-table.ts`. api-edge forwards
   every `/api/managed-agents/computer/*` call as it came; a route is served

@@ -286,8 +286,12 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
 const views = (rows: Rows, me: string, list: readonly SessionRow[]) =>
   list.map((t) => threadView(rows, me, t.id)).filter((v): v is ThreadView => !!v)
 
+/** Things and loose threads as one list, newest first: a new question starts at the top, not under every thing. */
+export const threadsOf = (l: ListView): ThreadView[] =>
+  [...l.things, ...l.loose].sort((a, b) => b.position - a.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+
 /** The open top-level threads, in the list's order. */
-export const openTops = (l: ListView): ThreadView[] => [...l.bots, ...l.things, ...l.loose]
+export const openTops = (l: ListView): ThreadView[] => [...l.bots, ...threadsOf(l)]
 
 /** Nothing is listed: a person with no threads yet. */
 export const emptyList = (l: ListView): boolean =>
@@ -295,7 +299,7 @@ export const emptyList = (l: ListView): boolean =>
 
 const lists = new WeakMap<Rows, { me: string; more: { earlier: number; done: number }; view: ListView }>()
 
-// The list (design 026 4.1, 028 4.2): Bots, Things, Loose, then Earlier and Done, each in `position` order.
+// The list (design 026 4.1, 028 4.2): Bots, then things and loose threads together, then Earlier and Done, each in `position` order.
 export function listView(rows: Rows, me: string, more: { earlier: number; done: number }): ListView {
   const hit = lists.get(rows)
   if (hit && hit.me === me && hit.more.earlier === more.earlier && hit.more.done === more.done) return hit.view

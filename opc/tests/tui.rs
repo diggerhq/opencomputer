@@ -410,6 +410,8 @@ fn telemetry_measures_an_answer_and_an_interrupt() {
     std::thread::sleep(Duration::from_millis(900));
     p.keys(b"y");
     assert!(fake.wait_idle(&sid, T));
+    // The server being idle is not opc having read it: leaving before the ask's close arrives sends no control.
+    p.wait_for("approval: ");
     p.keys(b"\x04");
     assert_eq!(p.wait_exit(), 0);
     let c = telemetry(&fake, "cli.control");

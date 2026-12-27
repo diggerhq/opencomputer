@@ -156,7 +156,7 @@ describe("computer size follows the usage plan", () => {
     // Not before the host is free: a working session holds the resize.
     await inside(stub, (_instance, state) =>
       state.storage.sql.exec(
-        "INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, status, created_at, updated_at) VALUES ('T0SIZE:CSIZE:1.1', 'T0SIZE', 'CSIZE', '1.1', 'U1', 't', 'busy', 0, 0)",
+        "INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, status, created_at, updated_at, session_id) VALUES ('T0SIZE:CSIZE:1.1', 'T0SIZE', 'CSIZE', '1.1', 'U1', 't', 'busy', 0, 0, 'cs_00000000000000s1')",
       ),
     );
     await billing(stub, "max");
@@ -306,7 +306,7 @@ describe("leftovers from an older deploy do not hold the computer busy", () => {
     const stub = await readySmall(ORG);
     await inside(stub, (_instance, state) =>
       state.storage.sql.exec(
-        "INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, status, subagents, created_at, updated_at) VALUES ('T0SUB:CSUB:1.1', 'T0SUB', 'CSUB', '1.1', 'U1', 't', 'idle', 2, 0, 0)",
+        "INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, status, subagents, created_at, updated_at, session_id) VALUES ('T0SUB:CSUB:1.1', 'T0SUB', 'CSUB', '1.1', 'U1', 't', 'idle', 2, 0, 0, 'cs_00000000000000s2')",
       ),
     );
     const socket = await connectHost(ORG);

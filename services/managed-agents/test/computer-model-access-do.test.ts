@@ -98,7 +98,7 @@ describe("vault secrets for API sessions", () => {
         );
       }
       state.storage.sql.exec(
-        "INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, status, created_at, updated_at) VALUES ('T1:C1:1.2', 'T1', 'C1', '1.2', 'U_SLACK', 'Slack thread', 'idle', 1, 2)",
+        "INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, status, created_at, updated_at, session_id) VALUES ('T1:C1:1.2', 'T1', 'C1', '1.2', 'U_SLACK', 'Slack thread', 'idle', 1, 2, 'cs_00000000000000s1')",
       );
       instance.frames = [];
       instance.send = (frame: unknown) => (instance.frames.push(frame), true);

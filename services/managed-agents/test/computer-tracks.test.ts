@@ -1,8 +1,9 @@
-import { env, runInDurableObject, SELF } from "cloudflare:test";
+import { env, evictDurableObject, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import type { DeliveredOutcome, InboxEntry } from "../src/actors/session-log/contract.js";
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
+import { sessionIdFor } from "../src/ids/slack-ids.js";
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
 import { linkSlack } from "./fixtures/computer-link.js";
 
@@ -158,6 +159,122 @@ describe("the Computer actor of tracks and threads", () => {
     expect(frames.some((frame) => frame.t === "welcome")).toBe(false);
   });
 
+  it("judges the sockets that hibernated through a deploy as it wakes", async () => {
+    const wakes = async (org: string, attachment?: Record<string, unknown>) => {
+      const { stub } = await computer(org);
+      const { closed } = await host(org);
+      await inside(stub, (instance, state) => {
+        if (attachment) state.getWebSockets().forEach((ws) => ws.serializeAttachment(attachment));
+        // What waking does; a real eviction waits 15 s for this object's calls to drain.
+        new instance.constructor(state, instance.env);
+      });
+      const open = await inside(stub, (_i, state) => state.getWebSockets().some((ws) => ws.readyState === WebSocket.OPEN));
+      return open ? "open" : closed;
+    };
+    expect(await wakes("tt-woke-old", { welcomed: true, protocol: 5, hostProtocol: 5 })).toBe(4426);
+    // Nothing says what it speaks: asked to say hello again, not to update.
+    expect(await wakes("tt-woke-unknown", { welcomed: true })).toBe(4011);
+    // An earlier build agreed on the minimum with it: the host speaks at least that.
+    expect(await wakes("tt-woke-agreed", { welcomed: true, protocol: 6 })).toBe("open");
+    expect(await wakes("tt-woke-minimum")).toBe("open");
+  });
+
+  it("sends nothing to a socket that has not said hello, and takes nothing but a hello from it", async () => {
+    const org = "tt-unsaid";
+    const { stub } = await computer(org);
+    const upgraded = await SELF.fetch(`${ORIGIN}/v1/computer/host?organizationId=${org}`, { headers: { upgrade: "websocket", authorization: `Bearer ${await hostToken(KEY, org)}` } });
+    const socket = upgraded.webSocket!;
+    socket.accept();
+    await stub.start(spec(org, SESSION(1)));
+    const status = await inside(stub, async (instance, state) => {
+      expect(instance.send({ t: "people", people: [] })).toBe(false);
+      const report = { t: "session", report: { key: SESSION(1), sessionId: SESSION(1), status: "busy" } };
+      await instance.webSocketMessage(state.getWebSockets()[0], JSON.stringify(report));
+      expect(instance.api.row(SESSION(1)).status).not.toBe("busy");
+      // The same report once it has said hello.
+      state.getWebSockets()[0]!.serializeAttachment({ welcomed: true, hostProtocol: 6 });
+      await instance.webSocketMessage(state.getWebSockets()[0], JSON.stringify(report));
+      return instance.api.row(SESSION(1)).status;
+    });
+    expect(status).toBe("busy");
+    socket.close();
+  });
+
+  it("fills sessions.session_id where it is null, keeps every id there is, and makes it NOT NULL", async () => {
+    const { stub } = await computer("tt-ids");
+    await stub.start(spec("tt-ids", SESSION(1)));
+    const rows = (state: DurableObjectState) => [...state.storage.sql.exec<Record<string, SqlStorageValue>>("SELECT * FROM sessions ORDER BY runner_key")];
+    const [kept, nulled, random, own, clash] = ["T1:C1:1.1", "T1:C1:1.2", "T1:C1:1.3", "cs_0000000000000001", "cs_0000000000000002"] as const;
+    const before = await inside(stub, async (_i, state) => {
+      const { sql } = state.storage;
+      // The table as it was: session_id nullable.
+      const ddl = [...sql.exec<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sessions'")][0]!.sql;
+      const old = ddl.replace(/session_id TEXT NOT NULL/, "session_id TEXT").replace(/^CREATE TABLE "?sessions"?/, "CREATE TABLE sessions_old");
+      expect(old).not.toBe(ddl);
+      sql.exec(`${old}; INSERT INTO sessions_old SELECT * FROM sessions; DROP TABLE sessions; ALTER TABLE sessions_old RENAME TO sessions;`);
+      for (const [key, id] of [[kept, await sessionIdFor(kept)], [nulled, null], [random, "cs_randomrandomrand"], [own, null], [clash, null], ["T1:C1:1.5", clash]]) {
+        sql.exec("INSERT INTO sessions (runner_key, session_id, team_id, channel_id, thread_ts, title, created_at, updated_at) VALUES (?, ?, 'T1', 'C1', '1', 'Old', 1, 2)", key, id);
+      }
+      return rows(state);
+    });
+    await evictDurableObject(stub);
+    const after = await inside(stub, (_i, state) => rows(state));
+    const id = (key: string) => after.find((row) => row.runner_key === key)!.session_id;
+    // Nothing says which session it is: a new id, not one made from the Slack key.
+    expect(id(nulled)).toMatch(/^cs_/);
+    expect(id(nulled)).not.toBe(await sessionIdFor(nulled));
+    expect(id(own)).toBe(own);
+    expect(id(random)).toBe("cs_randomrandomrand");
+    // Its key is another row's id: a new one, so no row is lost.
+    expect(id(clash)).toMatch(/^cs_/);
+    expect(new Set(after.map((row) => row.session_id)).size).toBe(after.length);
+    // Nothing else changed.
+    expect(after).toEqual(before.map((row) => ({ ...row, session_id: row.session_id ?? id(row.runner_key as string) })));
+    // The session's next start finds the row by its key and names it.
+    const start = slackSpec("tt-ids", await sessionIdFor(nulled)) as any;
+    start.session.origin.slack = { ...start.session.origin.slack, teamId: "T1", threadTs: "1.2" };
+    await stub.start(start);
+    expect(await inside(stub, (_i, state) => rows(state).find((row) => row.runner_key === nulled)!.session_id)).toBe(await sessionIdFor(nulled));
+    await expect(inside(stub, (_i, state) => void state.storage.sql.exec("UPDATE sessions SET session_id = NULL"))).rejects.toThrow(/NOT NULL/);
+    expect(await inside(stub, (_i, state) => [...state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'sessions' AND sql IS NOT NULL ORDER BY name")].map((r) => r.name))).toEqual(["sessions_session_id", "sessions_updated"]);
+  });
+
+  it("leaves the table as it was and says so when making session_id NOT NULL fails", async () => {
+    const { stub } = await computer("tt-ids-fail");
+    await stub.start(spec("tt-ids-fail", SESSION(1)));
+    const said: string[] = [];
+    const error = console.error;
+    console.error = (line: unknown) => void said.push(String(line));
+    try {
+      await inside(stub, (instance, state) => {
+        const { sql } = state.storage;
+        const tables = () => [...sql.exec<{ name: string; sql: string }>("SELECT name, sql FROM sqlite_master WHERE name IN ('sessions', 'sessions_new') ORDER BY name")];
+        const rows = () => [...sql.exec("SELECT * FROM sessions ORDER BY runner_key")];
+        const ddl = tables()[0]!.sql;
+        const old = ddl.replace(/session_id TEXT NOT NULL/, "session_id TEXT").replace(/^CREATE TABLE "?sessions"?/, "CREATE TABLE sessions_old");
+        sql.exec(`${old}; INSERT INTO sessions_old SELECT * FROM sessions; DROP TABLE sessions; ALTER TABLE sessions_old RENAME TO sessions;`);
+        sql.exec("INSERT INTO sessions (runner_key, session_id, team_id, channel_id, thread_ts, title, created_at, updated_at) VALUES ('T1:C1:1.2', NULL, 'T1', 'C1', '1', 'Old', 1, 2)");
+        // What the rebuild cannot get past, after it has filled the null.
+        sql.exec("CREATE TABLE sessions_new (x)");
+        const before = { tables: tables(), rows: rows() };
+        expect(() => new instance.constructor(state, instance.env)).toThrow(/sessions_new/);
+        expect({ tables: tables(), rows: rows() }).toEqual(before);
+        // And again, the same: nothing is half done.
+        expect(() => new instance.constructor(state, instance.env)).toThrow(/sessions_new/);
+        expect({ tables: tables(), rows: rows() }).toEqual(before);
+        sql.exec("DROP TABLE sessions_new");
+        new instance.constructor(state, instance.env);
+        expect(rows().every((row) => typeof row.session_id === "string")).toBe(true);
+      });
+    } finally {
+      console.error = error;
+    }
+    const reports = said.filter((line) => line.includes("computer.session_ids_required")).map((line) => JSON.parse(line));
+    expect(reports).toHaveLength(2);
+    expect(reports[0]).toMatchObject({ level: "error", rows: 2, nulls: 1, conflicts: 0 });
+    expect(reports[0].error).toMatch(/sessions_new/);
+  });
+
   it("owns a linked member's Slack thread by the Slack user the Slack actor links them to", async () => {
     const { stub } = await computer("tt-owner");
     const member = "usr_01hzy3v8k2m4n6p8q0r2s4t6v8";
@@ -178,6 +295,30 @@ describe("the Computer actor of tracks and threads", () => {
     await stub.start(spec("tt-start", SESSION(1), { name: "track", trackId: "trk_1" }));
     const start = await until(() => frames.find((frame) => frame.t === "start"), (frame) => !!frame, "start frame");
     expect(start).toMatchObject({ epoch: 3, lastSeq: 7, role: { name: "track", trackId: "trk_1" }, session: { sessionId: SESSION(1), kind: "api", role: { name: "track", trackId: "trk_1" } } });
+  });
+
+  it("a child of a Slack thread, in no Slack thread of its own, goes to the host as an API session of the same owner", async () => {
+    const org = "tt-slack-child";
+    const { stub } = await computer(org);
+    const { frames } = await host(org);
+    const child = slackSpec(org, SESSION(2)) as any;
+    child.session.origin.slack = null;
+    // Its brief was announced in the channel: Slack is among its surfaces, and still no thread the runner writes to.
+    const announced = slackSpec(org, SESSION(3)) as any;
+    announced.session.origin.slack = null;
+    announced.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: { teamId: `T${org}`, channelId: "C1", channelName: null, threadTs: "9.9", url: null }, client: null }, since: new Date().toISOString() }];
+    await stub.start(slackSpec(org, SESSION(1)));
+    await stub.start(child);
+    await stub.start(announced);
+    const [parent, ...children] = await until(() => frames.filter((frame) => frame.t === "start").map((frame) => frame.session), (all) => all.length === 3, "start frames");
+    expect(parent).toMatchObject({ kind: "thread", channel: "C1", threadTs: "1.2", teamId: `T${org}` });
+    expect(children.map((session) => session.sessionId)).toEqual([SESSION(2), SESSION(3)]);
+    for (const session of children) {
+      expect(session).toMatchObject({ key: session.sessionId, kind: "api", origin: { type: "slack" } });
+      for (const field of ["channel", "threadTs", "teamId"]) expect(session).not.toHaveProperty(field);
+      // The host finds a thread's workspace by its owner's folder: the child keeps the one it has.
+      expect(session.owner).toEqual(parent.owner);
+    }
   });
 
   it("drains an inbox entry as an api frame keyed by the entry's id and reports it delivered", async () => {

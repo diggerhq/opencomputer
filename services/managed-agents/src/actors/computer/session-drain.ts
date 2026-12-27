@@ -37,10 +37,11 @@ import type { CalvinApiError, CalvinJournalReport } from "../../host-protocol/ap
 import type { CalvinApiAttachment, CalvinApiSurface, CalvinGatewayToHost, CalvinHostToGatewayV4 } from "../../host-protocol/frames.js";
 import { type CalvinPerson, personForMember } from "../../host-protocol/person.js";
 import type { SessionSecret } from "../../host-protocol/secrets.js";
-import { sessionKey } from "../../host-protocol/session-key.js";
+import { parseSessionKey, sessionKey } from "../../host-protocol/session-key.js";
 import type { CalvinHarness, CalvinMode, CalvinRoleSpec, CalvinSessionReport, CalvinSessionSpec } from "../../host-protocol/session.js";
 import type { AppendResult, EpochTail, SessionLogRpc } from "../session-log/contract.js";
-import { isId, isMemberId } from "../../ids/session-ids.js";
+import { isId, isMemberId, isSessionId, mintId } from "../../ids/session-ids.js";
+import { slackSessionIdNow } from "../../ids/slack-ids.js";
 import { TicketTooLongError, mintTicket, validateTicketRequest } from "./held-for-org/keys/tickets.js";
 
 /** A `start` frame's answer from the host: 15 s, then it is let go. */
@@ -235,9 +236,55 @@ export class ComputerSessionsApi {
     const sql = deps.sql;
     const have = new Set([...sql.exec<{ name: string }>("PRAGMA table_info(sessions)")].map((c) => c.name));
     for (const [name, type] of COLUMNS) if (!have.has(name)) sql.exec(`ALTER TABLE sessions ADD COLUMN ${name} ${type}`);
+    this.requireSessionIds();
     sql.exec(`
+      CREATE INDEX IF NOT EXISTS sessions_updated ON sessions (updated_at);
       CREATE UNIQUE INDEX IF NOT EXISTS sessions_session_id ON sessions (session_id);
     `);
+  }
+
+  /**
+   * `sessions.session_id` filled on every row and made NOT NULL, once, on a table from before it was. Only a null is
+   * filled: with the key when that is a session id, else with a new id, as nothing on the row says which session it is;
+   * its next `start` finds it by its key and names it. An id already there stays, also a Slack thread's that is not
+   * its key's hash (ids were random until 2026-11-26): the rest of the service knows the thread by it. Counts are logged.
+   */
+  private requireSessionIds(): void {
+    const { sql } = this.deps;
+    const columns = [...sql.exec<{ name: string; type: string; notnull: number; dflt_value: string | null; pk: number }>("PRAGMA table_info(sessions)")];
+    if (columns.find((c) => c.name === "session_id")?.notnull) return;
+    // `conflicts`: a null row whose key is another row's id. `differ`: a Slack thread's id that is not today's hash of its key.
+    const counts = { rows: 0, nulls: 0, conflicts: 0, differ: 0 };
+    const rebuild = () => {
+      for (const { key, id } of [...sql.exec<{ key: string; id: string | null }>("SELECT runner_key AS key, session_id AS id FROM sessions")]) {
+        counts.rows++;
+        if (id !== null) {
+          if (parseSessionKey(key) && id !== slackSessionIdNow(key)) counts.differ++;
+          continue;
+        }
+        counts.nulls++;
+        const taken = isSessionId(key) && this.row(key) !== undefined;
+        if (taken) counts.conflicts++;
+        sql.exec("UPDATE sessions SET session_id = ? WHERE runner_key = ?", isSessionId(key) && !taken ? key : mintId("cs"), key);
+      }
+      // SQLite adds NOT NULL to a column only by a new table: the same columns, in the same order.
+      const defs = columns.map((c) =>
+        [c.name, c.type, c.pk ? "PRIMARY KEY" : "", c.notnull || c.name === "session_id" ? "NOT NULL" : "", c.dflt_value === null ? "" : `DEFAULT ${c.dflt_value}`].filter(Boolean).join(" "),
+      );
+      sql.exec(`CREATE TABLE sessions_new (${defs.join(", ")})`);
+      sql.exec("INSERT INTO sessions_new SELECT * FROM sessions");
+      sql.exec("DROP TABLE sessions");
+      sql.exec("ALTER TABLE sessions_new RENAME TO sessions");
+    };
+    try {
+      if (this.deps.transaction) this.deps.transaction(rebuild);
+      else rebuild();
+    } catch (error) {
+      // Rolled back: the table is as it was, and the object does not start on it. Said, so that it is seen.
+      console.error(JSON.stringify({ level: "error", event: "computer.session_ids_required", ...counts, error: String(error) }));
+      throw error;
+    }
+    console.log(JSON.stringify({ level: "info", event: "computer.session_ids_required", ...counts }));
   }
 
   // ---------------------------------------------------------------- rows
@@ -259,7 +306,11 @@ export class ComputerSessionsApi {
     return logOf(this.deps.env, sessionId);
   }
 
-  /** The runner's spec for a session: an API one (`kind: "api"`) or a Slack thread. */
+  /**
+   * The runner's spec for a session: a Slack thread's (`kind: "thread"`), or any other's (`kind: "api"`), which has no
+   * Slack to write to. Who started it does not say which: a child of a Slack thread has that origin and owner, and no
+   * thread of its own. The owner goes by the origin, as it names the folder the host keeps the workspace in.
+   */
   private spec(row: ApiRow): CalvinSessionSpec {
     const common = {
       sessionId: row.sessionId,
@@ -272,23 +323,29 @@ export class ComputerSessionsApi {
       ...(row.role ? { role: JSON.parse(row.role) as CalvinRoleSpec } : {}),
       ...(row.sdkSessionId ? { sdkSessionId: row.sdkSessionId } : {}),
     };
-    if (row.originType !== "slack") {
+    let owner: CalvinPerson;
+    if (row.originType === "slack") {
+      const person = this.deps.slackPerson(row.ownerId ?? "");
+      owner = row.ownerUserId ? { ...person, userId: row.ownerUserId } : person;
+    } else {
+      owner = personForMember(row.ownerUserId ?? "", { ...(row.ownerName ? { name: row.ownerName } : {}), ...(row.ownerEmail ? { email: row.ownerEmail } : {}) });
+    }
+    if (row.originType !== "slack" || !row.channelId || !row.threadTs) {
       return {
         key: row.key,
         kind: "api",
         origin: { type: row.originType, ...(row.originClient ? { client: row.originClient } : {}) },
-        owner: personForMember(row.ownerUserId ?? "", { ...(row.ownerName ? { name: row.ownerName } : {}), ...(row.ownerEmail ? { email: row.ownerEmail } : {}) }),
+        owner,
         ...common,
       };
     }
-    const person = this.deps.slackPerson(row.ownerId ?? "");
     return {
       key: row.key,
       kind: "thread",
       channel: row.channelId,
       threadTs: row.threadTs,
       origin: { type: "slack" },
-      owner: row.ownerUserId ? { ...person, userId: row.ownerUserId } : person,
+      owner,
       ...(row.teamId ? { teamId: row.teamId } : {}),
       ...common,
     };
@@ -943,7 +1000,7 @@ export class ComputerSessionsApi {
     return (
       [
         ...this.deps.sql.exec<{ n: number }>(
-          `SELECT COUNT(*) AS n FROM sessions WHERE session_id IS NOT NULL AND active_turn_id IS NOT NULL`,
+          `SELECT COUNT(*) AS n FROM sessions WHERE active_turn_id IS NOT NULL`,
         ),
       ][0]?.n ?? 0
     );
@@ -967,14 +1024,14 @@ export class ComputerSessionsApi {
       if (now - goneAt < RECOVER_AFTER_MS) return void (await this.deps.scheduleRecover(goneAt + RECOVER_AFTER_MS));
       rows = [
         ...this.deps.sql.exec<Record<string, SqlStorageValue>>(
-          `${ROW_SELECT} WHERE session_id IS NOT NULL AND active_turn_id IS NOT NULL`,
+          `${ROW_SELECT} WHERE active_turn_id IS NOT NULL`,
         ),
       ] as unknown as ApiRow[];
     } else {
       if (!host) return;
       rows = [
         ...this.deps.sql.exec<Record<string, SqlStorageValue>>(
-          `${ROW_SELECT} WHERE session_id IS NOT NULL AND active_turn_id IS NOT NULL AND (status IS NULL OR status IN ('stopped', 'error'))`,
+          `${ROW_SELECT} WHERE active_turn_id IS NOT NULL AND (status IS NULL OR status IN ('stopped', 'error'))`,
         ),
       ] as unknown as ApiRow[];
       const later = rows.filter((r) => r.updatedAt > now - RECOVER_AFTER_MS);

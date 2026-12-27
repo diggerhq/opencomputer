@@ -161,7 +161,7 @@ setInterval(flushTelemetry, 2000).unref();
 const turns = new TurnEvents(telemetry, {
   model: () => s?.info.model,
   tierOf, apiClients: () => api?.api.log.hub.clients, // Q1: turn.started splits by protocol and clients
-  provider: () => sub.profile(),
+  provider: () => sub.profile(), steersUnreported: () => s?.kind.id === 'codex',
 });
 sampleLoopLag((l) => turns.loopLag(l));
 // Work 097: the session's route through the host's model proxy; the prompt cache TTL (cache-ttl.ts) comes with it.
@@ -453,7 +453,7 @@ async function handle(text: string, m: SlackTurn, from: SentFrom) {
   // On the way out: the host waits for this process to go and starts a new one.
   if (quitting) throw new Error('runner gone');
   if (!s || !ss) throw new Error('this runner has no session yet');
-  turns.delivered();
+  turns.delivered(undefined, from.turnId);
   exiting = false; // new work cancels a pending idle exit
   // The owner rule (section 40.11): the session's owner, or someone who may write to it (SessionLog let the message in).
   const owner = !ss.owner.slackUserId || m.userId === ss.owner.slackUserId;
