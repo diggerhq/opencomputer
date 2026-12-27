@@ -168,6 +168,15 @@ afterEach(() => {
 });
 
 describe("computer API allowlist", () => {
+  // The agent's doc_read and doc_edit read this route; it was served and not open, so every Doc read answered 404.
+  it.each([
+    ["GET", "/computer/work/threads/cs_01h/doc"],
+    ["GET", "/computer/work/threads/cs_01h/doc/revisions"],
+    ["GET", "/computer/work/threads/cs_01h/doc/revisions/3"],
+    ["PUT", "/computer/work/threads/cs_01h/doc"],
+  ])("opens %s %s", (method, suffix) => {
+    expect(isComputerApiRoute(method, suffix)).toBe(true);
+  });
 
   it.each([
     // Blue's internal key sync is the edge's to call, never a client's.
