@@ -156,7 +156,7 @@ GATEWAY_HOME_DEFAULT=/var/lib/oc-gateway
 # The stack's copy, from this checkout into $GATEWAY_HOME.
 GATEWAY_STACK_PATHS=(selfhost/compose.yaml selfhost/.env.example selfhost/gateway selfhost/systemd)
 # --build-gateway: selfhost/gateway/Dockerfile's context, source-tag.sh's GATEWAY_SOURCE.
-GATEWAY_BUILD_PATHS=(selfhost/gateway services/managed-agents cloudflare-workers/api-edge cloudflare-workers/shared web sdks/typescript/src/computer sdks/typescript/schema)
+GATEWAY_BUILD_PATHS=(selfhost/gateway services/managed-agents cloudflare-workers/api-edge cloudflare-workers/shared web sdks/typescript/src/computer sdks/typescript/schema computer/contracts)
 GATEWAY_REPOSITORY=ghcr.io/diggerhq/computer-gateway
 GATEWAY_NETWORKS="/srv/$GATEWAY_USER/networks"   # its Podman networks: not under /var/lib (gateway_user)
 PODMAN_COMPOSE_VERSION="${PODMAN_COMPOSE_VERSION:-1.6.0}"

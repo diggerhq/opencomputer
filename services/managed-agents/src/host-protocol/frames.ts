@@ -14,8 +14,9 @@
 // takes a hello from CALVIN_PROTOCOL_MIN, welcomes with the lower of the host's number and its own,
 // and sends the CI frames only to a host at CALVIN_CI_PROTOCOL or more (calvin src/protocol-ci.ts).
 //
-// Protocol 9 (design 029) names a session by its id alone. Its frames are in protocol-9.ts, and only the socket's edge
-// reads and writes them (actors/computer/host-bridge.ts): the shapes below, 6 to 8, are what this service speaks inside.
+// Protocol 9 (design 029) names a session by its id alone. Its frames are in computer/contracts/host/, and only the
+// socket's edge reads and writes them (actors/computer/host-bridge.ts): the shapes below, 6 to 8, are what this service
+// speaks inside.
 
 import type { CalvinApiActor, CalvinApiError, CalvinDelta, CalvinJournalEvent, CalvinJournalReport } from "./api-shapes.js";
 import type { CalvinGitHubToken, CalvinHostCredentials } from "./credentials.js";
@@ -38,7 +39,7 @@ export const CALVIN_PROTOCOL_MIN = 6;
 export const CALVIN_CI_PROTOCOL = 7;
 /** The first protocol whose host runs a person's actor (role `actor`, work 182): an older one would run it as a thread, with a shell. */
 export const CALVIN_ACTOR_PROTOCOL = 8;
-/** The first protocol whose frames are protocol-9.ts's. */
+/** The first protocol whose frames are computer/contracts/host/'s. */
 export const SESSION_PROTOCOL = 9;
 /** The close code of a host below CALVIN_PROTOCOL_MIN: it runs its self-update at once. */
 export const UPGRADE_REQUIRED = 4426;

@@ -18,6 +18,7 @@ on:
       - sdks/typescript/src/computer/mutation-table.ts
       - sdks/typescript/src/computer/derive.ts
       - sdks/typescript/schema/review.v1.json
+      - computer/contracts/**
       - computer/schema/**
       - computer/src/api/list-cursor.ts
       - computer/src/protocol.ts
@@ -37,6 +38,7 @@ on:
       - sdks/typescript/src/computer/mutation-table.ts
       - sdks/typescript/src/computer/derive.ts
       - sdks/typescript/schema/review.v1.json
+      - computer/contracts/**
       - computer/schema/**
       - computer/src/api/list-cursor.ts
       - computer/src/protocol.ts
@@ -94,7 +96,7 @@ jobs:
           echo "skip=false" >> "$GITHUB_OUTPUT"
           fingerprint=$(
           {
-            for path in services/managed-agents sdks/typescript/src/computer/mutation-table.ts sdks/typescript/src/computer/derive.ts sdks/typescript/schema/review.v1.json computer/schema computer/src/api/list-cursor.ts computer/src/protocol.ts computer/src/protocol-ci.ts computer/src/codex-home.ts computer/src/workspaces/clones.ts computer/offload/ci-runner computer/telemetry/tinybird/endpoints/hot_path.pipe web/src/lib/page-load.ts opc/schema/computer-api.v1.json .github/workflows/managed-agents.yml .github/actions/managed-agents-setup; do
+            for path in services/managed-agents sdks/typescript/src/computer/mutation-table.ts sdks/typescript/src/computer/derive.ts sdks/typescript/schema/review.v1.json computer/contracts computer/schema computer/src/api/list-cursor.ts computer/src/protocol.ts computer/src/protocol-ci.ts computer/src/codex-home.ts computer/src/workspaces/clones.ts computer/offload/ci-runner computer/telemetry/tinybird/endpoints/hot_path.pipe web/src/lib/page-load.ts opc/schema/computer-api.v1.json .github/workflows/managed-agents.yml .github/actions/managed-agents-setup; do
               printf '%s %s\n' "$path" "$(git rev-parse "HEAD:$path" 2>/dev/null || echo missing)"
             done
           } | sha256sum | cut -d' ' -f1
@@ -289,7 +291,7 @@ jobs:
           set -euo pipefail
           fingerprint=$(
           {
-            for path in services/managed-agents sdks/typescript/src/computer/mutation-table.ts sdks/typescript/src/computer/derive.ts sdks/typescript/schema/review.v1.json computer/schema computer/src/api/list-cursor.ts computer/src/protocol.ts computer/src/protocol-ci.ts computer/src/codex-home.ts computer/src/workspaces/clones.ts computer/offload/ci-runner computer/telemetry/tinybird/endpoints/hot_path.pipe web/src/lib/page-load.ts opc/schema/computer-api.v1.json .github/workflows/managed-agents.yml .github/actions/managed-agents-setup; do
+            for path in services/managed-agents sdks/typescript/src/computer/mutation-table.ts sdks/typescript/src/computer/derive.ts sdks/typescript/schema/review.v1.json computer/contracts computer/schema computer/src/api/list-cursor.ts computer/src/protocol.ts computer/src/protocol-ci.ts computer/src/codex-home.ts computer/src/workspaces/clones.ts computer/offload/ci-runner computer/telemetry/tinybird/endpoints/hot_path.pipe web/src/lib/page-load.ts opc/schema/computer-api.v1.json .github/workflows/managed-agents.yml .github/actions/managed-agents-setup; do
               printf '%s %s\n' "$path" "$(git rev-parse "HEAD:$path" 2>/dev/null || echo missing)"
             done
           } | sha256sum | cut -d' ' -f1

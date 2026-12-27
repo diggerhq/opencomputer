@@ -13,6 +13,8 @@ RUN npm ci --ignore-scripts --no-audit --no-fund
 # Contracts it imports from the SDK's source: the mutation table, derive.ts, the review schema.
 COPY sdks/typescript/src/computer/ /src/sdks/typescript/src/computer/
 COPY sdks/typescript/schema/ /src/sdks/typescript/schema/
+# And from the computer's: the host contract.
+COPY computer/contracts/ /src/computer/contracts/
 COPY services/managed-agents/ ./
 RUN WRANGLER_SEND_METRICS=false npx wrangler deploy --dry-run --config wrangler.selfhost.jsonc --outdir /bundle
 
