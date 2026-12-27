@@ -3,17 +3,33 @@ name: Managed agents
 # CI for services/managed-agents: its tests, typecheck, build, a dry-run
 # bundle of each Worker, and a secret scan. Nothing here deploys, and no job
 # has a secret.
+#
+# The paths outside services/managed-agents are the contracts it imports from
+# their owners. The two tree fingerprints below hash the same list: keep the
+# four in step.
 
 on:
   pull_request:
     paths:
       - services/managed-agents/**
+      - sdks/typescript/src/computer/mutation-table.ts
+      - sdks/typescript/src/computer/derive.ts
+      - sdks/typescript/schema/review.v1.json
+      - computer/schema/**
+      - computer/src/api/list-cursor.ts
+      - computer/src/protocol-version.ts
       - .github/workflows/managed-agents.yml
       - .github/actions/managed-agents-setup/**
   push:
     branches: [main]
     paths:
       - services/managed-agents/**
+      - sdks/typescript/src/computer/mutation-table.ts
+      - sdks/typescript/src/computer/derive.ts
+      - sdks/typescript/schema/review.v1.json
+      - computer/schema/**
+      - computer/src/api/list-cursor.ts
+      - computer/src/protocol-version.ts
       - .github/workflows/managed-agents.yml
       - .github/actions/managed-agents-setup/**
 
@@ -61,7 +77,7 @@ jobs:
           echo "skip=false" >> "$GITHUB_OUTPUT"
           fingerprint=$(
           {
-            for path in services/managed-agents .github/workflows/managed-agents.yml .github/actions/managed-agents-setup; do
+            for path in services/managed-agents sdks/typescript/src/computer/mutation-table.ts sdks/typescript/src/computer/derive.ts sdks/typescript/schema/review.v1.json computer/schema computer/src/api/list-cursor.ts computer/src/protocol-version.ts .github/workflows/managed-agents.yml .github/actions/managed-agents-setup; do
               printf '%s %s\n' "$path" "$(git rev-parse "HEAD:$path" 2>/dev/null || echo missing)"
             done
           } | sha256sum | cut -d' ' -f1
@@ -256,7 +272,7 @@ jobs:
           set -euo pipefail
           fingerprint=$(
           {
-            for path in services/managed-agents .github/workflows/managed-agents.yml .github/actions/managed-agents-setup; do
+            for path in services/managed-agents sdks/typescript/src/computer/mutation-table.ts sdks/typescript/src/computer/derive.ts sdks/typescript/schema/review.v1.json computer/schema computer/src/api/list-cursor.ts computer/src/protocol-version.ts .github/workflows/managed-agents.yml .github/actions/managed-agents-setup; do
               printf '%s %s\n' "$path" "$(git rev-parse "HEAD:$path" 2>/dev/null || echo missing)"
             done
           } | sha256sum | cut -d' ' -f1

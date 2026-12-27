@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { cursor } from "../src/durable/cursor.js";
 import type { Actor } from "../src/api-objects/objects.js";
 import type { SessionLogDurableObject } from "../src/actors/session-log/durable-object.js";
-import schema from "./fixtures/calvin/computer-api.v1.json" with { type: "json" };
+import schema from "../../../computer/schema/computer-api.v1.json" with { type: "json" };
 import { member, openLog } from "./session-log-kit.js";
 
 /**

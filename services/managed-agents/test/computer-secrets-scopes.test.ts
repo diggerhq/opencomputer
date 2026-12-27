@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { routeComputerApi, type ComputerApiStub } from "../src/http/api/dispatch.js";
-import { apiScopes } from "../src/actors/computer/held-for-org/keys/keys.js";
+import { apiScopes } from "../src/auth/scopes.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 import { agentIdentity, keyIdentity, memberIdentity } from "./fixtures/identity.js";
 

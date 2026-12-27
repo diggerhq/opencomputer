@@ -34,8 +34,7 @@ import {
   secretNameProblem,
   setBlocks,
 } from "./secrets.js";
-import { driversCommandText } from "../../copied/access.js";
-import { LOOKUP_FAILED_TEXT } from "../../../../slack-api/threads.js";
+import { LOOKUP_FAILED_TEXT, driversCommandText } from "../../../../slack-api/threads.js";
 import { type VariableCommand, VARIABLE_HELP, credentialHint, parseVariableCommand, showValue } from "./variables.js";
 import { apiVia, type Principal } from "../../../../auth/principal.js";
 import type { ApiReply, ApiRequest } from "../../contract.js";

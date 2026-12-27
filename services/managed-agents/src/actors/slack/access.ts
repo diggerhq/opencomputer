@@ -1,6 +1,5 @@
-// Who may drive a Slack thread, as Slack shows it (copied from computer/access.ts and
-// access-views.ts, without `drivers`: a session's writers are Org's now, changed by
-// `thread.writers`). Pure: the commands as typed, the texts, and the `ac:` buttons.
+// Who may drive a Slack thread, as Slack shows it. A session's writers are Org's, changed by
+// `thread.writers`; the computer's own roles (computer/src/access.ts) are another rule. Pure: the commands as typed, the texts, and the `ac:` buttons.
 
 import { base64url } from "../../encoding/base64url.js";
 

@@ -346,7 +346,8 @@ import { routeAttachmentObject } from "../http/api/attachment-objects.js";
 import { API_SURFACE_HEADER, offApiTable } from "../http/api/dispatch.js";
 import { routeComputerPublic } from "../http/public-routes.js";
 import { routeComputerServiceConnections } from "./computer-service-connections.js";
-import { COMPUTER_PRINCIPAL, isComputerGrantRoute } from "./computer-principal.js";
+import { COMPUTER_PRINCIPAL } from "../auth/principal.js";
+import { isComputerGrantRoute } from "./computer-principal.js";
 import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../http/slack/webhooks.js";
 
 export {

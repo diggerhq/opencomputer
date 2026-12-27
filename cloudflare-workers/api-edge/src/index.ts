@@ -103,7 +103,7 @@ import {
   memberPrincipal,
   parseCookieCredentialId,
   principalHeaderMatches,
-  SESSION_ID,
+  isSessionId,
   type Principal,
 } from "./principal";
 import { appDeviceLive, appTokenPrincipal, handleAppAuth, verifyAppToken } from "./app_auth";
@@ -2363,7 +2363,7 @@ const edge = {
       const parsed = JSON.parse(body) as { org_id?: string; session_key?: unknown };
       if (!parsed.org_id) return json({ error: "org_id required" }, 400);
       const sessionKey = parsed.session_key;
-      if (typeof sessionKey !== "string" || !SESSION_ID.test(sessionKey)) {
+      if (!isSessionId(sessionKey)) {
         return json({ error: "session_key must be a cs_ session id" }, 400);
       }
       const org = await env.OPENCOMPUTER_DB.prepare(`SELECT id FROM orgs WHERE id = ?1`).bind(parsed.org_id).first();

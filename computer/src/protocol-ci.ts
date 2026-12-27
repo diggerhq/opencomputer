@@ -14,9 +14,6 @@
 
 import type { CiErrorCode, CiSize, CiStatus } from './ci-protocol.js';
 
-/** The first protocol with the CI frames. */
-export const CI_PROTOCOL = 7;
-
 export type GatewayToHostCi =
   /** Run job `jobId` with this JIT config; with `reject`, fail it with that reason before its first step. */
   | { t: 'ci-assign'; id: string; jobId: string; size: CiSize; jitConfig: string; reject?: string }

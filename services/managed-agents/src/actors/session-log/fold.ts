@@ -2,8 +2,8 @@
 // The SessionLog DO runs it incrementally on every append against its SQL tables (a FoldStore);
 // `foldEvents` (memory-fold.ts) runs it over an array against memory (tests, the Computer DO, a rebuild).
 //
-// Event shapes follow the public schema (opc docs/api/reference/events.mdx, the vendored
-// computer-api.v1.json). Unknown types, and fields the fold does not use, are ignored.
+// Event shapes follow the public schema (opc docs/api/reference/events.mdx;
+// computer/schema/computer-api.v1.json). Unknown types, and fields the fold does not use, are ignored.
 //
 // Turns:
 // - `message.received` with delivery `started`/`queued` (or any other) creates its turn, `queued`

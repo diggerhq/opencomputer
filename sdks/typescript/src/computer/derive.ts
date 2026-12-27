@@ -2,8 +2,8 @@
 // needs the person, the state a thread shows, the sections of home, and the order of the list.
 //
 // One module, pure, importing nothing. Org and the web client both compute from it, so the list, home
-// and `list_work` cannot disagree. This file is the source; `sdks/typescript/src/computer/derive.ts`
-// is a copy written by `npm run mutations` there and held equal by a test. Edit here.
+// and `list_work` cannot disagree: Org imports this file
+// (services/managed-agents/src/actors/org/derive.ts).
 //
 // The inputs are the feed's rows in camelCase, named structurally so that a feed row is one and Org
 // can build one from its records. A time is only ever read as set or null, or compared with another
