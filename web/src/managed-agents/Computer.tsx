@@ -41,6 +41,7 @@ import { EmptyState } from '@/components/empty-state'
 import { GithubMark } from '@/components/github-mark'
 import { CopyRow } from '@/components/copy-row'
 import { Panel } from '@/components/panel'
+import { LoadingPage } from '@/components/loading'
 import { ResourceTable, type Column } from '@/components/resource-table'
 import { StatusBadge } from '@/components/status-badge'
 import {
@@ -50,6 +51,7 @@ import {
   AlertTitle,
 } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Pressable } from '@/components/ui/pressable'
 import {
   DropdownMenu,
@@ -236,11 +238,7 @@ function ComputerPageContent() {
 
   if (status.isLoading) {
     return (
-      <div role="status" aria-label="Loading" className="flex flex-col gap-3">
-        <div className="bg-muted h-6 w-48 animate-pulse rounded-md" />
-        <div className="bg-muted h-4 w-full max-w-xl animate-pulse rounded-md" />
-        <div className="bg-muted h-4 max-w-lg animate-pulse rounded-md" />
-      </div>
+      <LoadingPage />
     )
   }
 
@@ -284,11 +282,7 @@ function ComputerPageContent() {
   // work, so wait for the sessions rather than flash one and then the other.
   if (sessionsLoading && step === null) {
     return (
-      <div role="status" aria-label="Loading" className="flex flex-col gap-3">
-        <div className="bg-muted h-6 w-48 animate-pulse rounded-md" />
-        <div className="bg-muted h-4 w-full max-w-xl animate-pulse rounded-md" />
-        <div className="bg-muted h-4 max-w-lg animate-pulse rounded-md" />
-      </div>
+      <LoadingPage />
     )
   }
 
@@ -1184,8 +1178,8 @@ function PayStep() {
   if (!promo.settled) {
     return (
       <div role="status" aria-label="Loading" className="space-y-3">
-        <div className="bg-muted h-4 w-full max-w-sm animate-pulse rounded-md" />
-        <div className="bg-muted h-10 w-48 animate-pulse rounded-md" />
+        <Skeleton className="h-4 w-full max-w-sm" />
+        <Skeleton className="h-10 w-48" />
       </div>
     )
   }

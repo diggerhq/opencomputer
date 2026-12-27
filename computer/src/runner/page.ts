@@ -16,8 +16,8 @@ import type { Work } from './work.js';
 
 /** The tools that keep the summary, as a harness names them: no step of the work, and not shown as one. */
 export const PAGE_TOOLS = ['mcp__calvin__page_edit', 'mcp__calvin__page_read'] as const;
-/** Calls that do not put a summary behind: what a turn says of its work as it ends, beside the summary. */
-const NOT_WORK = new Set<string>([
+/** Calls that are no step of the work: what a turn says of it as it ends. They put no summary behind, and the words before them are still the reply (silence.ts). */
+export const NOT_WORK = new Set<string>([
   ...PAGE_TOOLS,
   'ToolSearch',
   ...['add_result', 'mark_ready', 'need_you', 'propose_done', 'review_summary', 'withdraw_need'].map((t) => `mcp__calvin__${t}`),

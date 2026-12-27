@@ -79,7 +79,7 @@ class ClaudeHarness implements Harness {
   constructor(
     private q: Query,
     private inbox: Inbox,
-    t: Translator,
+    private t: Translator,
   ) {
     this.events = Stream.fromAsyncIterable(q, (e) => new HarnessFailed({ reason: 'exit', message: (e as Error)?.message ?? String(e) })).pipe(
       Stream.map((m) => t.translate(m)),
@@ -93,6 +93,10 @@ class ClaudeHarness implements Harness {
     this.models = Effect.tryPromise({ try: () => q.supportedModels(), catch: asError }).pipe(
       Effect.map((ms) => ms.map((m) => ({ id: m.value, label: m.displayName }))),
     );
+  }
+
+  get background() {
+    return this.t.background;
   }
 
   send(input: Input, how: Admission, id?: string): Effect.Effect<void> {
@@ -156,7 +160,7 @@ function running(q: Query, inbox: Inbox, t: Translator): Running {
 }
 
 /** What a turn that is about to end is asked (page.ts); read then, as a spare has no session yet. */
-const reminder = (tools: CalvinTools) => async (last?: string) => tools.hooks.page?.reminder(last);
+const reminder = (tools: CalvinTools) => (last?: string) => tools.remind(last);
 
 /** The process options for `spec`, with the hooks reporting through `t`. */
 function processSpec(spec: StartSpec, t: Translator): HarnessSpec {
@@ -188,6 +192,9 @@ function shadowHost(host: CompactorHost): ShadowHost {
     },
     get openPrompt() {
       return host.openPrompt;
+    },
+    get background() {
+      return host.run?.harness.background ?? false;
     },
     get hooks() {
       return host.hooks;
