@@ -159,7 +159,7 @@ Pushed only on a Live `deltas:` stream; see [Live](/api/live#deltas). Each has `
 | Object | Fields |
 | --- | --- |
 | Session | `id` (`cs_` and 16 characters), `title`, `status` (`starting`, `running`, `waiting`, `idle`, `suspended`), `archived`, `aside?` (absent: false), `owner` (Person), `origin` (Origin), `surfaces` (SessionSurface list), `settings` (`model`, `effort`, `mode`, `speed`), `metadata`, `activeTurnId`, `queued` (Turn list), `asks` (Ask list), `subagents` (Subagent list), `lastTurn` (TurnSummary or null), `lastText`, `context` (`usedTokens`, `windowTokens`), `lastSeq`, `createdAt`, `lastActiveAt`, `syncedAt`, `urls.dashboard`, `parent?` (a session id or null), `run?` (`scheduleId`, `runId`, or null), `bot?` (the hosted API always sends it, true or false), `conversation?` (a bot's conversation: its key; otherwise null) |
-| Bot | `id` (also its session's id), `name`, `summary`, `doc` (`rev`, `at`), `cursor`, `createdAt`, `lastActiveAt`. See [Bots](/api/bots) |
+| Bot | `id` (also its session's id), `name`, `summary`, `doc` (`rev`, `at`), `settings` (as a Session's), `access` (`mode`, `people`), `metadata`, `cursor`, `createdAt`, `lastActiveAt`, `endedAt` (null until it ends). See [Bots](/api/bots) |
 | Conversation | `key`, `botId`, `sessionId`, `status` (as a Session's), `needs` (BotNeed list), `createdAt`, `lastMessageAt` |
 | BotEvent | `id`, `type`, `createdAt`, `conversation`, `sessionId`, `turnId`, `seq`, `actor`, `data`. See [Events](/api/bots#events) |
 | BotNeed | `id`, `sessionId`, `conversation`, `what`, `options` (each `label`, `then?`), `recommend`, `holds`, `state` (`open`, `answered`, `withdrawn`, `void`), `answer` (`option?`, `text?`) or null, `createdAt` |
