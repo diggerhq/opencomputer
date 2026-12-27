@@ -22,12 +22,14 @@
 #   the hand-made host is updated by deploy/update.sh's push, as before.
 # - The version URL is the bootstrap URL with calvin-latest.bundle replaced by
 #   calvin-latest.version: a signed (SAS) URL must therefore be a container SAS.
+# - A release named in /var/lib/slack-presence/refused is not pulled: sp-rollback
+#   (deploy/vm/rollback.sh) wrote it there when it took this host back from it.
 # - Never logs a token or a URL's query string.
 set -euo pipefail
 
 ENV_FILE="${CALVIN_COMPUTER_ENV:-/root/calvin-computer.env}"
-BOOT_SCRIPT=/opt/bootstrap/calvin-src/deploy/vm/azure-computer-boot.sh
-CURRENT=/opt/slack-presence/current
+BOOT_SCRIPT="${SP_BOOT_SCRIPT:-/opt/bootstrap/calvin-src/deploy/vm/azure-computer-boot.sh}"
+CURRENT="${SP_ROOT:-/opt/slack-presence}/current"
 TRIGGER="${SP_RUN:-/run/slack-presence}/update-now"
 
 if [[ ${1:-} == install ]]; then
@@ -100,6 +102,19 @@ want="$(fetch "$version_url" 2>/dev/null | tr -d '[:space:]')" || { echo "could 
 [[ $want =~ ^[0-9a-f]{7,40}$ ]] || { echo "published version '${want:0:40}' is not a commit; not updating"; exit 0; }
 have="$(basename "$(readlink "$CURRENT" 2>/dev/null || echo none)")"
 if [[ $have == "$want"* || $want == "$have"* ]]; then exit 0; fi
+# A release this host was taken back from by hand (deploy/vm/rollback.sh) is
+# not pulled again: the next one is. Forgotten once the published release is
+# another, so the file never holds more than what is refused now.
+REFUSED="${SP_REFUSED:-/var/lib/slack-presence/refused}"
+if [[ -s $REFUSED ]]; then
+  while read -r refused; do
+    if [[ -n $refused && ( $refused == "$want"* || $want == "$refused"* ) ]]; then
+      echo "published release $want was rolled back on this host (sp-rollback); staying on $have"
+      exit 0
+    fi
+  done < "$REFUSED"
+  rm -f "$REFUSED"
+fi
 [[ -f $BOOT_SCRIPT ]] || { echo "no $BOOT_SCRIPT yet (first boot still running?)"; exit 0; }
 echo "updating Calvin: $have -> $want"
 CODE_ONLY=1 BOOTSTRAP_FETCH=1 bash "$BOOT_SCRIPT"

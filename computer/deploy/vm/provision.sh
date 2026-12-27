@@ -582,6 +582,14 @@ if [[ -n $previous && $previous != "$release" && -d $previous ]]; then
   touch "$previous/.sp-superseded"   # pruning clock starts now, not at creation
 fi
 rm -f "$release/.sp-superseded"
+# sp-rollback, the way back by hand on this host (deploy/vm/rollback.sh): the
+# copy of the release being left, which ran here, so a release cannot break
+# the tool that undoes it. This release's own copy only when there is none.
+if [[ -n $previous && $previous != "$release" && -f $previous/deploy/vm/rollback.sh ]]; then
+  install -m 0755 "$previous/deploy/vm/rollback.sh" /usr/local/sbin/sp-rollback
+elif [[ ! -x /usr/local/sbin/sp-rollback ]]; then
+  install -m 0755 "$release/deploy/vm/rollback.sh" /usr/local/sbin/sp-rollback
+fi
 ln -sfn "$release" "$SP_CURRENT.tmp" && mv -T "$SP_CURRENT.tmp" "$SP_CURRENT"
 echo "current -> $release"
 for f in bin/git-credential-slack-presence bin/gh bin/opencomputer definitions/computer.json; do
