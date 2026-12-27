@@ -156,7 +156,7 @@ function running(q: Query, inbox: Inbox, t: Translator): Running {
 }
 
 /** What a turn that is about to end is asked (page.ts); read then, as a spare has no session yet. */
-const reminder = (tools: CalvinTools) => async (last?: string) => tools.hooks.page?.reminder(last);
+const reminder = (tools: CalvinTools) => (last?: string) => tools.remind(last);
 
 /** The process options for `spec`, with the hooks reporting through `t`. */
 function processSpec(spec: StartSpec, t: Translator): HarnessSpec {

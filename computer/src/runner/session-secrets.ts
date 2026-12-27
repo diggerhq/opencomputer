@@ -61,6 +61,8 @@ export class SessionSecrets {
   /** Every variable a layer ever set: those no layer sets now are unset. */
   private layered = new Set<string>();
   private patterns: { text: string; label: string }[] = [];
+  /** Asked of the person (request_secret) and not set yet. */
+  readonly wanted = new Set<string>();
 
   constructor(readonly dir: string) {
     this.envFile = path.join(dir, 'env.sh');
@@ -72,8 +74,8 @@ export class SessionSecrets {
     this.write([]);
   }
 
-  /** The session's complete set of secrets, replacing the previous one. */
-  apply(list: SessionSecret[]) {
+  /** The session's complete set of secrets, replacing the previous one. True when one asked for is in it now: a person filled in the form. */
+  apply(list: SessionSecret[]): boolean {
     const ok = list.filter((s) => !secretNameProblem(s.name));
     this.write(ok);
     for (const s of this.current) if (!ok.some((n) => n.name === s.name)) delete process.env[s.name];
@@ -89,6 +91,7 @@ export class SessionSecrets {
       ])
       .filter((p) => p.text.length >= MIN_REDACT)
       .sort((a, b) => b.text.length - a.text.length);
+    return ok.filter((s) => this.wanted.delete(s.name)).length > 0;
   }
 
   /** The session's own variables, exported ahead of its secrets and set in this process too. */

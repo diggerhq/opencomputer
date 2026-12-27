@@ -62,7 +62,7 @@ check('SILENT split across deltas → nothing posted', posted(a).length === 0, a
 check('SILENT → status back to active', a.some((x) => x.args.status === 'active'), a);
 
 const b = await turn(['Hello ', 'there']);
-check('normal reply streamed with footer', shown(b).includes('Hello there') && /\$0\.00/.test(shown(b)), b);
+check('normal reply streamed with footer', shown(b).includes('Hello there') && / · \d+s/.test(shown(b)), b);
 
 const c = await turn(['<b>bold</b> ok']);
 check('text starting like a tag is shown', shown(c).includes('<b>bold</b> ok'), c);
@@ -75,7 +75,7 @@ check('SILENT followed by text → text shown, SILENT not', shown(e).includes('A
 
 const f = await turn([SILENT], 1800);
 check('SILENT after a visible thinking card → card message deleted, no footer',
-  f.some((x) => x.method === 'chat.delete') && !/\$0\.00/.test(shown(f)), f);
+  f.some((x) => x.method === 'chat.delete') && !/ · \d+s/.test(shown(f)), f);
 
 calls.length = 0;
 await ev({ type: 'message_start', message: { usage: {} } });

@@ -29,11 +29,11 @@ export interface Surface extends Names {
   /** The Slack client; the runner replaces it when the bot token rotates. */
   client: WebClient;
   readonly target: Target;
-  /** A new live message, streaming only once `after` settles. */
+  /** A new live message, streaming only once `after` settles; never when it says false. */
   segment(after: Promise<unknown>): Segment;
   history(): History;
-  /** A subagents panel; `stop` stops one subagent. */
-  panel(stop: (taskId: string) => Promise<void>): AgentsPanel;
+  /** A subagents panel; `stop` stops one subagent; `after` as for `segment`. */
+  panel(stop: (taskId: string) => Promise<void>, after?: Promise<unknown>): AgentsPanel;
   say(text: string): Promise<void>;
   /** `text` under Slack user `id`'s name and photo; false (nothing posted) when Slack won't. */
   sayAs(id: string, text: string): Promise<boolean>;
@@ -63,8 +63,8 @@ export class SlackSurface extends SlackThread implements Surface {
     return new History(this.client, this.target);
   }
 
-  panel(stop: (taskId: string) => Promise<void>) {
-    return new AgentsPanel(this.client, this.target, stop);
+  panel(stop: (taskId: string) => Promise<void>, after?: Promise<unknown>) {
+    return new AgentsPanel(this.client, this.target, stop, after);
   }
 }
 
@@ -91,8 +91,8 @@ export class NullSurface implements Surface {
   history() {
     return new History(this.client, this.target);
   }
-  panel(stop: (taskId: string) => Promise<void>) {
-    return new AgentsPanel(this.client, this.target, stop);
+  panel(stop: (taskId: string) => Promise<void>, after?: Promise<unknown>) {
+    return new AgentsPanel(this.client, this.target, stop, after);
   }
   async say() {}
   async sayAs() {

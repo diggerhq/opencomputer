@@ -24,7 +24,7 @@ import type { ApiAttachment } from '../../protocol.js';
 import { mintId } from '../../session-ids.js';
 import { toolTitle } from '../format.js';
 import type { HarnessEvent } from '../harness/types.js';
-import { SILENT } from '../system-prompt.js';
+import { unmarked } from '../silence.js';
 import { Anchors } from '../anchor.js';
 import { Asks } from './asks.js';
 import { type PersonFile, TakenFiles, type Waiting } from './person-files.js';
@@ -74,7 +74,8 @@ export interface SessionTap {
   /** A message sent while prompts are open (prompts.ts replyToPrompts), declining the asks named: its `message.received` seq. */
   replied(text: string, slackUser: string | undefined, declined: string[], from?: SentFrom): number;
   began(): void;
-  ended(failure?: string): void;
+  /** `silent`: as silence.ts judged it. */
+  ended(failure?: string, silent?: boolean): void;
   readonly asks: Asks;
   /** send_file's record (files.ts). */
   readonly files: FileLog;
@@ -99,7 +100,6 @@ interface OpenTurn {
   started: number;
   texts: string[];
   firstTokenMs: number | null;
-  silent?: boolean; // the agent chose not to reply (SILENT)
   error?: Extract<HarnessEvent, { t: 'error' }>; context?: boolean;
 }
 
@@ -311,7 +311,7 @@ export class Tap implements SessionTap {
     this.setStatus(this.asks.openIds().length ? 'waiting' : 'running');
   }
 
-  ended(failure?: string) {
+  ended(failure?: string, silent = false) {
     const t = this.cur;
     if (!t) return;
     const reason = this.cancelling;
@@ -319,7 +319,7 @@ export class Tap implements SessionTap {
     const ending = !failure ? 'turn.completed' : cancelled ? 'turn.cancelled' : 'turn.failed';
     this.settle(t.id, ending);
     if (ending === 'turn.completed')
-      this.append('turn.completed', { text: t.texts.join('\n\n') || null, durationMs: count(this.now() - t.started), silent: !!t.silent }, t.id);
+      this.append('turn.completed', { text: t.texts.join('\n\n') || null, durationMs: count(this.now() - t.started), silent }, t.id);
     else if (ending === 'turn.cancelled') this.append('turn.cancelled', { reason: reason ?? 'interrupted', forced: false, input: null }, t.id);
     else this.append('turn.failed', { error: this.failure(failure!, t) }, t.id);
     this.closeTurn();
@@ -429,11 +429,8 @@ export class Tap implements SessionTap {
       case 'text': {
         const blockId = this.lastBlock.text ?? mintId('ev');
         this.lastBlock.text = undefined;
-        const silent = e.delta.trimStart().startsWith(SILENT);
-        const text = silent ? e.delta.trimStart().slice(SILENT.length).trimStart() : e.delta;
-        if (t && silent && !t.texts.length) t.silent = true;
+        const text = unmarked(e.delta);
         if (!t || !text) return;
-        t.silent = false;
         t.texts.push(text);
         this.append('message.completed', { blockId, parentCallId: null, text }, turnId);
         this.personFiles.taken(t.id);
