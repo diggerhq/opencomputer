@@ -1,6 +1,6 @@
 {
   "name": "@opencomputer/sdk",
-  "version": "3.10.2",
+  "version": "3.11.0",
   "description": "TypeScript client for the OpenComputer Serverless Agents management API (@opencomputer/sdk/agents)",
   "type": "module",
   "exports": {
