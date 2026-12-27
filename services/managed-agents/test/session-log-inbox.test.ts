@@ -41,6 +41,36 @@ describe("access", () => {
     await log.stub.setAccess(accessOf({ revision: 6, writers: "members" }));
     expect(await log.stub.accept(member(), turn("tn_b"))).toMatchObject({ ok: true });
   });
+
+  it("refuses a person's turn at a bot's own thread from the access it stores, and not one it already took (design 028 4.1)", async () => {
+    const log = await openLog();
+    expect(await log.stub.accept(member(), turn("tn_before"))).toMatchObject({ ok: true });
+    await log.stub.setAccess(accessOf({ revision: 2, bot: true }));
+    // Read back from the table, as after the object slept: what it stored is what it judges by.
+    const stored = await log.inside((_instance, state) => state.storage.sql.exec("SELECT bot FROM access").toArray());
+    expect(stored).toEqual([{ bot: 1 }]);
+    const refused = { ok: false, code: "refused", reason: "use_conversation" };
+    expect(await log.stub.accept(member(), turn("tn_a"))).toEqual(refused);
+    expect(await log.stub.accept(member(MATE_ID), turn("tn_b"))).toEqual(refused);
+    // A resend of the turn taken before it was a bot is answered as taken.
+    expect(await log.stub.accept(member(), turn("tn_before"))).toMatchObject({ ok: true, duplicate: true });
+    // Its own agent and the platform still write there; a person's answer to an ask is not a turn.
+    expect(await log.stub.accept(platform, turn("tn_p"))).toMatchObject({ ok: true });
+    expect(log.fakes.accessReads).toBe(1);
+    // A thread again: a newer access without the mark, and it takes a person's turn.
+    await log.stub.setAccess(accessOf({ revision: 3 }));
+    expect(await log.stub.accept(member(), turn("tn_a"))).toMatchObject({ ok: true });
+    // An access held before it became a bot is replaced by the one that says so.
+    await log.stub.setAccess(accessOf({ revision: 4, bot: true }));
+    expect(await log.stub.accept(member(), turn("tn_c"))).toEqual(refused);
+  });
+
+  it("holds a bot's mark learned from Org's access read", async () => {
+    const log = await openLog({ access: accessOf({ bot: true }) });
+    expect(await log.stub.accept(member(), turn("tn_a"))).toEqual({ ok: false, code: "refused", reason: "use_conversation" });
+    expect(await log.stub.accept(member(), turn("tn_a"))).toEqual({ ok: false, code: "refused", reason: "use_conversation" });
+    expect(log.fakes.accessReads).toBe(1);
+  });
 });
 
 describe("accept", () => {
