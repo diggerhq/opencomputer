@@ -1,5 +1,5 @@
 import { env, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { migrate } from "../src/durable/migrations.js";
 import { owed } from "../src/durable/outbox.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
@@ -91,7 +91,7 @@ describe("Org's transaction", () => {
 
 // ------------------------------------------------------------------ the actor, with fakes for the others
 
-import type { FeedFrame, FeedPush, OrgRpc, SummaryPub } from "../src/actors/org/contract.js";
+import type { FeedFrame, FeedPush, OrgRpc, Start, SummaryPub } from "../src/actors/org/contract.js";
 import type { EventsPage, EventsQuery, Summary } from "../src/actors/session-log/contract.js";
 import type { OrgDurableObject, OrgOut } from "../src/actors/org/durable-object.js";
 import type { StoredRepository, TokenMinter } from "../src/actors/org/repository.js";
@@ -118,7 +118,7 @@ export async function withActor<T>(name: string, fn: (org: OrgDurableObject, fak
     const rec = (call: string) => async (...args: unknown[]) => void fakes.calls.push([call, ...args]);
     const out: OrgOut = {
       computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), setSurfaces: rec("Computer.setSurfaces"), changed: rec("Computer.changed"), accessCarry: async () => fakes.accessCarry ?? { accessDefault: null, apiAccessDefault: null } }),
-      log: (id) => ({ setAccess: rec("SessionLog.setAccess"), attended: rec("SessionLog.attended"), refusing: async () => null, destroy: rec("SessionLog.destroy"), events: async (query) => (fakes.events ? fakes.events(id, query) : ({ ok: false, code: "not_found" } as never)), accept: async (p, entry) => (fakes.calls.push(["SessionLog.accept", entry, p]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
+      log: (id) => ({ setAccess: rec("SessionLog.setAccess"), destroy: rec("SessionLog.destroy"), events: async (query) => (fakes.events ? fakes.events(id, query) : ({ ok: false, code: "not_found" } as never)), accept: async (p, entry) => (fakes.calls.push(["SessionLog.accept", entry, p]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
       slack: () => ({ announce: async (child) => (fakes.calls.push(["Slack.announce", child]), { threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify") }),
       live: () => ({ publish: async (stream, frame) => (fakes.calls.push(["Live.publish", stream, frame]), { head: "" }) }),
       created: rec("usage.created"),
@@ -460,6 +460,51 @@ describe("Org: session access (spec 36.2)", () => {
       expect(await org.patchSession(key, plain, { bot: true })).toMatchObject({ ok: true, session: { bot: true } });
       expect(await org.patchSession(key, bot, { bot: false })).toMatchObject({ ok: true, session: { bot: false } });
       expect(await ids({})).toEqual([bot, plain, fromAgent]);
+    });
+  });
+
+  const started = (s: Start | null) => {
+    if (!s?.bot) throw new Error("not a bot's start");
+    return s;
+  };
+
+  it("starts a thread's own agent, and nobody else, from its summary; a bot's also from its Doc and what is open under it", async () => {
+    await withActor("start", async (org, _fakes, sql) => {
+      const a = member("usr_a", "start");
+      const agentOf = (id: string): Principal => ({ ...a, subject: id, kind: "agent", via: "agent", audiences: [], session: id });
+      const [open, over, below] = ["cs_0000000000000051", "cs_0000000000000052", "cs_0000000000000053"] as const;
+      await org.createSession(a, { id: SID });
+      await org.createSession(agentOf(SID), { id: open, input: "Look" });
+      await org.createSession(agentOf(SID), { id: over, input: "Look too" });
+      await org.createSession(agentOf(open), { id: below, input: "Look closer" });
+      await org.mutate(a, { name: "thread.done", args: { sid: over }, idem: "d1" });
+      await org.mutate(agentOf(SID), { name: "doc.save", args: { sid: SID, baseRev: 0, text: "Kept" }, idem: "s1" });
+      sql.exec("UPDATE session SET page_summary = 'Minds the inbox' WHERE id = ?", SID);
+
+      expect(await org.start(agentOf(SID), SID)).toEqual({ bot: false, summary: "Minds the inbox" });
+      await org.mutate(a, { name: "thread.bot", args: { sid: SID, bot: true }, idem: "b1" });
+      expect(await org.start(agentOf(SID), SID)).toMatchObject({ bot: true, summary: "Minds the inbox", doc: { rev: 1, by: `agent:${SID}`, text: "Kept", length: 4 }, open: 2 });
+      expect(started(await org.start(agentOf(SID), SID)).threads.map((t) => [t.id, t.parent])).toEqual(expect.arrayContaining([[SID, null], [open, SID], [below, open]]));
+      const long = `${"a".repeat(24_000)}TAIL`;
+      await org.mutate(a, { name: "doc.save", args: { sid: SID, baseRev: 1, text: long, spans: [] }, idem: "s2" });
+      expect(started(await org.start(agentOf(SID), SID)).doc).toEqual({ rev: 2, by: "user:usr_a", text: "a".repeat(24_000), length: 24_004 });
+      for (const other of [a, agentOf(open), { ...agentOf(SID), role: "actor" as never, session: over }]) expect(await org.start(other, SID)).toBeNull();
+    });
+  });
+
+  it("lists more threads than a query has parameters for, and says how many it leaves out of a bot's start", async () => {
+    await withActor("many", async (org, _fakes, sql) => {
+      const a = member("usr_a", "many");
+      await org.createSession(a, { id: SID });
+      const columns = sql.exec<{ name: string }>("PRAGMA table_info(session)").map((c) => c.name);
+      const from = columns.map((c) => (c === "id" ? "printf('cs_%016d', n + 1000)" : c === "parent_session" ? "s.id" : `s.${c}`)).join(", ");
+      sql.exec(`WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < 300) INSERT INTO session (${columns.join(", ")}) SELECT ${from} FROM k, session s WHERE s.id = ?`, SID);
+      const agent: Principal = { ...a, subject: SID, kind: "agent", via: "agent", audiences: [], session: SID };
+      expect((await org.overview(agent)).threads).toHaveLength(301);
+      sql.exec("UPDATE session SET bot = 1 WHERE id = ?", SID);
+      sql.exec("UPDATE session SET blocked = 1 WHERE id = 'cs_0000000000001300'");
+      const start = started(await org.start(agent, SID));
+      expect([start.open, start.threads.length, start.threads[1]]).toMatchObject([300, 101, { id: "cs_0000000000001300", state: "needs_you" }]);
     });
   });
 
@@ -1000,81 +1045,14 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
     });
   });
 
-  it("holds the reports a thread does not take, whether or not it has a schedule, and sends them as one once a person is back", async () => {
+  it("lets go, at the alarm its migration armed, of a thread the removed limit on unattended turns held", async () => {
     await withActor("held", async (org, _fakes, sql) => {
-      const a = member("usr_a", "held");
-      const [above, under] = ["cs_0000000000000080", "cs_0000000000000081"];
-      await org.createSession(a, { id: above, input: "Keep it running" });
-      await org.createSession(a, { id: under, input: "Fix the login redirect" });
-      sql.exec("UPDATE session SET parent_session = ? WHERE id = ?", above, under);
-      await org.drain();
-      const { log } = org.out;
-      let full = true;
-      const sent: string[] = [];
-      org.out = {
-        ...org.out,
-        log: (id) => ({
-          ...log(id),
-          accept: async (p, entry) => (full ? { ok: false, code: "agent_turns", until: null } : (sent.push((entry.body as { input: string }).input), log(id).accept(p, entry))),
-          attended: async () => void (full = false),
-          refusing: async () => (full ? { until: null } : null),
-        }),
-      };
-      const ends = async (seq: number) => {
-        await org.acceptSummary(pub(under, seq, { status: "idle", lastSeq: seq, lastText: `Said ${seq}.` }, [{ epoch: 1, seq, kind: "turn.completed", by: "platform", at: Date.now(), cause: `agent:${above}` } as never]));
-        sql.exec("UPDATE _owed SET at = 0 WHERE call = 'SessionLog.wake'");
-        await org.drain();
-      };
-      const needs = () => sql.exec<{ id: string }>("SELECT id FROM need WHERE state = 'open'");
-      await ends(1);
-      expect(needs()).toEqual([{ id: "nd_0000000000000080" }]);
-      await ends(2);
-      expect(needs()).toHaveLength(1);
-      expect(sql.exec("SELECT 1 FROM _owed WHERE call IN ('SessionLog.wake', 'SessionLog.accept')")).toEqual([]);
-
-      expect(await org.mutate(a, { name: "need.answer", args: { needId: "nd_0000000000000080", option: 0 } })).not.toHaveProperty("error");
-      await vi.waitFor(async () => {
-        sql.exec("UPDATE _owed SET at = 0 WHERE call = 'SessionLog.wake'");
-        await org.drain();
-        expect(sent).toEqual([expect.stringContaining("Said 2.")]);
-      });
-      expect(needs()).toEqual([]);
-    });
-  });
-
-  it("does not hold a thread by a refusal from before a person came", async () => {
-    await withActor("stale", async (org, _fakes, sql) => {
-      const a = member("usr_a", "stale");
-      const id = "cs_0000000000000090";
-      await org.createSession(a, { id, input: "Keep it running" });
-      await org.drain();
-      const { log } = org.out;
-      let at = 0;
-      const came = () => org.acceptSummary(pub(id, ++at, { status: "idle", lastSeq: at }, [{ epoch: 1, seq: at, kind: "message.received", by: "user:usr_a", at: Date.now() + at }]));
-      const refuses: { until: number | null } = { until: null };
-      let answers = 0;
-      org.out = {
-        ...org.out,
-        log: (sid) => ({
-          ...log(sid),
-          // The person's message reaches Org while the log's answer is on its way.
-          accept: async (p, entry) => {
-            if (++answers > 1) return log(sid).accept(p, entry);
-            await came();
-            return { ok: false, code: "agent_turns", ...refuses };
-          },
-          refusing: async () => (await came(), refuses),
-        }),
-      };
-      const held = () => sql.exec("SELECT held, lifts FROM session WHERE id = ?", id)[0];
-      await org.unattended(id);
-      expect(held()).toEqual({ held: null, lifts: 1 });
-      transact(sql, Date.now(), (tx) => tx.accept(id, { id: "tn_late", kind: "turn", body: { input: "Look again" }, cause: "platform:x" }));
-      await org.drain();
-      expect(held()).toEqual({ held: null, lifts: 2 });
-      sql.exec("UPDATE _owed SET at = 0");
-      await org.drain();
-      expect(answers).toBe(2);
+      const id = "cs_0000000000000080";
+      await org.createSession(member("usr_a", "held"), { id, input: "Keep it running" });
+      sql.exec("UPDATE session SET held = '{\"ns\":[],\"runs\":[],\"until\":null}' WHERE id = ?", id);
+      STEPS.at(-1)!(sql);
+      await org.alarm();
+      expect(sql.exec("SELECT held FROM session WHERE id = ?", id)).toEqual([{ held: null }]);
     });
   });
 

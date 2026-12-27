@@ -67,7 +67,7 @@ import { askKey, cloudApi } from './cloud.js';
 import { anchoredApi } from './anchor.js';
 import { redriveSent } from './sent-redrive.js';
 import { copyPersonFiles as copySlackFiles, withPersonFiles } from './slack-files.js';
-import { Page } from './page.js';
+import { StartBlock } from './start-block.js';
 import { type Work, workSession } from './work.js';
 import { endDevices } from './device.js';
 import { createTelemetry } from '../telemetry/emitter.js';
@@ -95,7 +95,7 @@ import { resumable } from './harness/claude/resume.js';
 import { nameSession } from './harness/claude/title.js';
 
 const env = process.env;
-type Bound = NonNullable<RunnerSpec['session']>;
+type Bound = NonNullable<RunnerSpec['session']> & { began?: boolean };
 const spec: RunnerSpec = JSON.parse(env.RUNNER_SPEC ?? '');
 /** The session: from the start, or once a spare is claimed. */
 let ss: Bound | undefined = spec.session;
@@ -239,6 +239,7 @@ const work: Work = {
   role: () => ss?.role,
   session: () => workSession(ss),
 };
+const start = new StartBlock(work);
 const hooks: SessionHooks = {
   busy: (busy) => {
     out({ t: 'report', report: report(), writes });
@@ -252,8 +253,7 @@ const hooks: SessionHooks = {
     out({ t: 'report', report: report(), writes });
     if (exiting && !working() && !s?.isBusy) setImmediate(quit);
   },
-  work, page: new Page(work),
-  previews,
+  work, start, page: start.page, previews,
   ...(workspacesEnabled() && { checkout: (repos: string[]) => checkouts.ask(repos) }),
   ...(depsAvailable() && { depsAdd: (p: string[]) => deps.add(p) }),
   restart: () => {
@@ -263,7 +263,7 @@ const hooks: SessionHooks = {
   event: (e) => {
     if (e.t === 'task' && tasks.seen(e)) out({ t: 'report', report: report(), writes }), exiting && !working() && !s?.isBusy && setImmediate(quit);
     if (e.t === 'limit' && e.kind === 'credits') out({ t: 'out-of-credits' });
-    void sub.event(e), hooks.page!.event(e);
+    void sub.event(e), start.page.event(e);
     if (e.t === 'turn_ended' && e.reason === 'done') void retitle();
   },
   secrets,
@@ -337,7 +337,7 @@ function bind(b: Bound, kind?: HarnessKind) {
       model: b.model,
       effort: b.effort,
       speed: b.speed,
-      sdkSessionId: b.sdkSessionId,
+      sdkSessionId: b.sdkSessionId, began: b.began,
     },
     isSlackSpec(b) ? makeClient(botToken) : new NullSurface(),
     () => out({ t: 'report', report: report(), writes }),
@@ -416,7 +416,7 @@ async function claimCold(b: Bound, a?: RunnerApi) {
 
 // A cold start: Codex answers a thread it cannot resume by starting one; Claude Code is asked first (harness/claude/resume.ts).
 if (ss?.harness === 'codex') bind(ss, await codexFor(ss)), await link(ss);
-else if (ss) bind({ ...ss, sdkSessionId: await resumable(ss.sdkSessionId, ss.forkPath) }), await link(ss);
+else if (ss) bind({ ...ss, began: !!ss.sdkSessionId, sdkSessionId: await resumable(ss.sdkSessionId, ss.forkPath) }), await link(ss);
 
 // The gateway acknowledges a message on receipt with 👀 (or the assistant
 // thread status, which Slack clears when we post). Once output starts, the 👀

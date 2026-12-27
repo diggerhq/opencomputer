@@ -257,7 +257,36 @@ export type MutateReply =
 /** Whose schedules, and which: `status` defaults to those not ended. `owner`: `me`, `anyone` or a member. */
 export type SchedulesQuery = { session?: string; owner?: string; status?: ScheduleStatus[]; limit?: number; cursor?: string };
 export type RunsQuery = { status?: RunStatus[]; limit?: number; cursor?: string };
-export type Overview = { tracks: unknown[]; threads: unknown[] };
+/** A thread as list_work and the start block say it. */
+export type ThreadLine<R> = {
+  id: string;
+  title: string;
+  parent: string | null;
+  state: "done" | "needs_you" | "finished" | "working" | "earlier" | "idle";
+  outcome: string | null;
+  status: string;
+  /** The open ones a person sees. */
+  needs: { id: string; what: string }[];
+  results: R;
+  /** Not yet ended; `input` cut short. */
+  schedules: (Pick<Schedule, "id" | "when" | "status" | "nextAt" | "input"> & { lastRun: RunStatus | null })[];
+};
+export type LineResult = { id: string; type: string; ref: string; title: string | null; state: string | null };
+export type Overview = { tracks: unknown[]; threads: ThreadLine<LineResult[]>[] };
+/** What a thread's own agent starts from (design 028 5.1), `at` the time it was read. */
+export type Start =
+  | { bot: false; summary: string | null }
+  | {
+      bot: true;
+      summary: string | null;
+      at: string;
+      /** `by`: who saved `rev` (`agent:cs_…` for an agent), null before the first save. `text`: its beginning, of `length` characters. */
+      doc: { rev: number; by: string | null; text: string; length: number };
+      /** The bot itself, then those open beneath it: waiting on the person first, then the latest active. `results`: how many. */
+      threads: ThreadLine<number>[];
+      /** How many are open beneath it, listed here or not. */
+      open: number;
+    };
 /** A thread's page, section by section, in the order it shows them. */
 export type Page = { id: string; title: string; sections: { name: "needs" | "threads" | "made"; rows: PageRow[] }[] };
 /** `thread`: the one it is from when that is not the page's own. `setBy`: who last set `visible`; null when nobody has. */
@@ -345,6 +374,8 @@ export interface OrgRpc {
   /** The merge (of `head`) or revert `p` is about to ask GitHub for, so the webhook of it is theirs and nobody else begins one; null: GitHub refused, it is off. */
   mergeIntent(p: Principal, id: string, intent: { head: string } | "revert" | null): Promise<Reply<object>>;
   overview(p: Principal): Promise<Overview>;
+  /** What `sessionId` starts from; null unless `p` is its own agent. */
+  start(p: Principal, sessionId: string): Promise<Start | null>;
   /** A thread's page as a person sees it (design 026 4.3); null when `p` may not see the thread. */
   page(p: Principal, sessionId: string): Promise<Page | null>;
   /** The links in a thread and to it, and its highlights (links.ts); null when `p` may not see the thread. */
@@ -377,8 +408,6 @@ export interface OrgRpc {
   forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access; surfaces: SessionSurface[] }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings }>;
   /** SessionLog only: a surface a message was first written from (an API key's, `opc`'s), connected to the session (design 022 3.1). */
   addSurface(sessionId: string, surface: SurfaceSpec): Promise<void>;
-  /** SessionLog only: it refused an agent's turn, as no person is in the thread (design 028 5.6). */
-  unattended(sessionId: string): Promise<void>;
   /** The CI queue (work 168) only: the organization's CI settings. */
   ciSettings(): Promise<OrgCiSettings>;
   /** Computer only: whether a member (`usr_…`) is an admin, as Org last saw them (a session secret's owner rule in Slack). */

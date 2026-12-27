@@ -249,7 +249,7 @@ export const CATALOG = {
   // Claude Code compacted the conversation (runner/compaction.ts, work 068): `trigger` auto/manual as it reports it;
   // `before_tokens` its count, `after_tokens` the next request's context; `paused_turn` a turn waited on it;
   // `duration_ms` (the envelope's) from the start to the next request, or to the turn's end without one.
-  // Fork compaction (runner/harness/claude/shadow.ts): `trigger` shadow, `outcome` swapped/discarded/failed (`error_type`, `error_code`: why), `reason` turn/idle;
+  // Fork compaction (runner/harness/claude/shadow.ts): `trigger` shadow, or renewal (a bot's: a new conversation from its Doc; failed is followed by a shadow), `outcome` swapped/discarded/failed (`error_type`, `error_code`: why), `reason` turn/idle;
   // or `outcome` skipped, `reason` background: work still running held it, once per turn end;
   // `post_tokens` Claude Code's count of the compacted conversation (no system prompt or tools).
   'context.compacted': runner('trigger', 'before_tokens', 'after_tokens', 'summary_chars', 'paused_turn', 'outcome', 'reason', 'post_tokens'),

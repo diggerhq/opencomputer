@@ -54,3 +54,14 @@ export function harnessHooks(onSummary: (chars: number) => void, remind?: (last?
     ],
   };
 }
+
+/** Allows the tools `only` does, without asking, and refuses every other, Claude Code's own too. */
+export const onlyTools = (only: { allows(tool: string): boolean; readonly refusal: string }): HookCallbackMatcher => ({
+  hooks: [
+    async (input) => {
+      if (input.hook_event_name !== 'PreToolUse') return {};
+      const ok = only.allows(input.tool_name);
+      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: ok ? 'allow' : 'deny', ...(ok ? {} : { permissionDecisionReason: only.refusal }) } };
+    },
+  ],
+});

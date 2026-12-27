@@ -8,6 +8,7 @@ import type { Page } from './page.js';
 import type { PreviewHooks } from './preview.js';
 import type { PromptGuard } from './prompt-guard.js';
 import type { SessionSecrets } from './session-secrets.js';
+import type { StartBlock } from './start-block.js';
 import type { TurnEvents } from './turn-events.js';
 import type { Work } from './work.js';
 
@@ -29,6 +30,8 @@ export interface SessionInfo {
   effort?: EffortLevel; // `!effort` (model-switch.ts); DEFAULT_EFFORT without
   speed?: Speed; // `!speed` (model-switch.ts); fast without
   sdkSessionId?: string;
+  /** It had a harness conversation once, whether or not that can be resumed. */
+  began?: boolean;
 }
 
 /** Observers for a process that hosts the session (the runner reports these to its host). */
@@ -40,6 +43,7 @@ export interface SessionHooks {
   /** The public API as this session's agent (work 118, section 41); offers the tools that reach the cloud when set. */
   work?: Work;
   page?: Page; // the summary above the text box (work 189): what the agent keeps there, and when to ask for it
+  start?: StartBlock; // what a conversation starts from (design 028 5.1), in front of the messages that need it
   previews?: PreviewHooks; // public URLs for the session's servers (work 074); offers preview and unpreview
   /** The session's secrets (work 046): usable by commands, redacted from everything posted. */
   secrets?: SessionSecrets;

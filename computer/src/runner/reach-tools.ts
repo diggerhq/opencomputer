@@ -42,7 +42,8 @@ export interface Listed {
   mark?: string;
   needs?: Array<{ id?: string; what?: string }>;
   attention?: string | null;
-  results?: unknown[];
+  /** Them, or how many (start-block.ts). */
+  results?: unknown[] | number;
   schedules?: ListedSchedule[];
 }
 
@@ -62,7 +63,8 @@ export function listRow(t: Listed, me: string): string {
   if (parent) parts.push(`under ${parent}${parent === me ? ' (you)' : ''}`);
   const needs = Array.isArray(t.needs) ? t.needs.map((n) => `${n.id ?? ''} ${JSON.stringify(n.what ?? '')}`.trim()) : t.attention ? [JSON.stringify(t.attention)] : [];
   if (needs.length) parts.push(`needs: ${needs.join('; ')}`);
-  if (Array.isArray(t.results) && t.results.length) parts.push(`${t.results.length} result${t.results.length === 1 ? '' : 's'}`);
+  const made = Array.isArray(t.results) ? t.results.length : (t.results ?? 0);
+  if (made) parts.push(`${made} result${made === 1 ? '' : 's'}`);
   if (t.schedules?.length) parts.push(`schedules: ${t.schedules.map(scheduleWords).join('; ')}`);
   return parts.join('  ');
 }
