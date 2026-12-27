@@ -12,9 +12,11 @@
 //   away. It is given from the read made for that message, never an older one;
 // - a message is never lost to the read, nor held long: a thread that is no
 //   part of a bot waits THREAD_MS at most and is told nothing of a failure; one
-//   that is waits BOT_MS and is told, and the block stays owed. A thread not
-//   known yet waits as a bot does once, and after that as a thread, until Org
-//   answers;
+//   that is waits BOT_MS and is told, has its note once, and the rest stays owed
+//   to a message that starts a turn. A thread not known yet waits as a bot does
+//   once, and after that as a thread, until Org answers;
+// - an answer that cannot be read decides which note a session is given only
+//   where it has none: one it has stands until an answer that can be read;
 // - what is compared is what was shown, never what was read: a read whose
 //   message was not sent loses no change. The agent's own writes count as shown;
 // - a session that is new, though its thread is not, is given the last
@@ -93,11 +95,16 @@ class OtherShape extends Error {
 /** A refusal: a server from before the route, or one that does not know the thread. */
 const refused = (e: unknown): boolean => e instanceof CloudError && e.status < 500 && e.status !== 429;
 
+/** Asked again, it would say the same. */
+const lasting = (e: unknown): boolean => refused(e) || e instanceof OtherShape;
+
 const THREAD_MS = 1000;
 const BOT_MS = 10_000;
 /** One try within them. */
 const TRY_MS = 4000;
 const AGAIN_MS = 300;
+/** Answers in a row, a minute or a turn apart, that say nothing of whether a session may start anew and will not by themselves. */
+const UNREAD_MAX = 3;
 
 const UNLOADED = {
   self: 'Your Doc and what is open beneath you could not be loaded just now. Read the Doc with doc_read, and list_work, before you rely on what you remember.',
@@ -112,6 +119,7 @@ const NOW = {
 };
 const REPLACES = 'What follows replaces what you were told about this session when it started.';
 const MOVED = 'Changed since you were last shown it:';
+const LOADED = 'What could not be loaded before:';
 
 export class StartBlock {
   /** Org's answer for the message on its way in, used once; undefined when there is none. */
@@ -122,6 +130,10 @@ export class StartBlock {
   private failing = false;
   /** Whose note is in the session. */
   private told?: Role;
+  /** Only the note: the rest of a bot's block could not be loaded, and is owed still. */
+  private bare = false;
+  /** Answers in a row that were refused or could not be read, when asked whether it may start anew. */
+  private unread = 0;
   /** What the session was last shown: the Doc's revision, and what is open. */
   private shown = { rev: 0, open: '' };
   /** That message's read got no answer, and it matters. */
@@ -149,7 +161,7 @@ export class StartBlock {
   /** The harness session has nothing of the block: one started, or it was compacted. `anew`: nor of anything else said in it. `attended`: what tells whether a person is in its running turn. */
   lost(anew = false, attended = this.attended): void {
     this.attended = attended;
-    this.told = undefined;
+    (this.told = undefined), (this.bare = false);
     this.anew ||= anew;
   }
 
@@ -165,11 +177,18 @@ export class StartBlock {
 
   /**
    * Whether the session may be cleared and go on from the block: a self's, and a conversation's once the self was told all
-   * that was said in it. `later`: not yet, or Org does not say. A read of its own: a message on its way in has another.
+   * that was said in it. `later`: not yet, or Org does not say. After UNREAD_MAX answers that were refused or cannot be read
+   * it is `no`: compacted as any thread, it loses nothing, and does not grow without end. A read of its own: a message on its
+   * way in has another.
    */
   async mayStartAnew(): Promise<'yes' | 'no' | 'later'> {
-    const s = await this.fetch(this.ms.try).catch(() => undefined);
-    if (!s) return 'later';
+    let s: Start;
+    try {
+      s = await this.fetch(this.ms.try);
+    } catch (e) {
+      return lasting(e) && ++this.unread >= UNREAD_MAX ? 'no' : 'later';
+    }
+    this.unread = 0;
     return s.bot || s.conversation?.told ? 'yes' : s.conversation ? 'later' : 'no';
   }
 
@@ -213,7 +232,7 @@ export class StartBlock {
 
   /** The agent changed its Doc from `base` to `rev`. Whether it knew `base`: a bot edits from the block, and a person may have edited since. */
   docSaved(base: number, rev: number): boolean {
-    const knew = this.told !== 'self' || this.shown.rev === base;
+    const knew = this.told !== 'self' || this.bare || this.shown.rev === base;
     this.shown.rev = rev;
     return knew;
   }
@@ -230,6 +249,7 @@ export class StartBlock {
     if (role === 'thread') return '';
     if (this.missed) return inBlock(UNLOADED[role]);
     const now = ofBot(got);
+    if (now && this.bare) return this.asBot(role, now, earlier, told);
     return now ? this.moved(role, now) : '';
   }
 
@@ -245,7 +265,7 @@ export class StartBlock {
   private asThread(earlier: () => string, was?: Role): string {
     const before = this.anew ? earlier() : '';
     if (this.anew) (this.first = !before), (this.anew = false); // it may yet turn out a bot's
-    this.told = 'thread';
+    (this.told = 'thread'), (this.bare = false);
     const note = `${noteText(!!this.work.session().slackThread)}${this.page.note('thread')}`;
     const more = [this.missed ? UNKNOWN : '', ...(before ? [ANEW, before] : [])].filter(Boolean);
     return [was ? inBlock(`${NOW.thread} ${REPLACES}`) : '', note, more.length ? inBlock(...more) : ''].filter(Boolean).join('\n\n');
@@ -255,13 +275,16 @@ export class StartBlock {
     let before = this.anew ? earlier() : '';
     if (this.anew) (this.first = !before), (this.anew = false);
     const note = role === 'self' ? SELF_NOTE : CONVERSATION_NOTE;
-    if (!got) return inBlock(note, UNLOADED[role], before); // owed still
+    const head = was === role ? [LOADED] : [was ? `${NOW[role]} ${REPLACES}` : '', note];
+    this.told = role;
+    this.bare = !got;
+    if (!got) return inBlock(...head, UNLOADED[role], before);
     if (this.first && 'earlier' in got) before = quoted(got.earlier ?? []);
-    (this.told = role), (this.first = false);
+    this.first = false;
     this.page.shown();
     this.shown = { rev: got.doc.rev, open: openKey(got, this.self) };
     const who = 'conversation' in got && got.conversation?.who;
-    return inBlock(was ? `${NOW[role]} ${REPLACES}` : '', note, who ? `The person here is ${who}.` : '', this.page.note(role), docText(got.doc), this.open(role, got), before);
+    return inBlock(...head, who ? `The person here is ${who}.` : '', this.page.note(role), docText(got.doc), this.open(role, got), before);
   }
 
   /** What is open, and in a self, which it wakes, what wakes it. */
@@ -291,13 +314,13 @@ export class StartBlock {
         return;
       } catch (e) {
         why = e;
-        if (refused(e) || e instanceof OtherShape) break; // asked again, it would say the same
+        if (lasting(e)) break;
         await new Promise((r) => setTimeout(r, Math.max(0, Math.min(this.ms.again, left()))));
       }
     } while (patient && left() > 0);
     this.failing = true;
     // A part of a bot goes by its own note though the rest cannot be read: as an ordinary thread it would speak and act as one.
-    if (why instanceof OtherShape && why.role) (this.role = why.role), this.page.stands(undefined, why.role);
+    if (why instanceof OtherShape && why.role && !this.told) (this.role = why.role), this.page.stands(undefined, why.role);
     this.missed = this.role ? this.role !== 'thread' : !refused(why);
     log.warn(`start block not read in ${Date.now() - from} ms`, (why as Error)?.message ?? why);
   }
