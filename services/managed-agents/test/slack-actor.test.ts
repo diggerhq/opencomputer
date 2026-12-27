@@ -356,6 +356,62 @@ describe("the Slack actor: commands, buttons, held messages", () => {
     expect(await inSlack(org, (exec) => exec("SELECT COUNT(*) AS n FROM session_context"))).toEqual([{ n: 0 }]);
   });
 
+  it("opens the Access button's modal while Slack waits: the owner changes who drives with it, anyone else only reads", async () => {
+    const org = "org_access_button";
+    await linked(org);
+    const key = "T1:C1:620.1";
+    const sid = await sessionIdFor(key);
+    await slackOf(org).accept(message({ text: "start", ts: "620.1" }));
+    await settled(org);
+    await orgOf(org).set({ writers: ["user:slack:T1:U1", "user:slack:T1:U2"] });
+    const calls = await recordSlack(org, (method, body) => (method === "users.info" ? { ok: true, user: { id: body.user, team_id: "T1" } } : undefined));
+    const press = (user: string, k = key) =>
+      slackOf(org).interact(`P${user}`, { type: "block_actions", team: { id: "T1" }, user: { id: user }, trigger_id: "t1", channel: { id: "C1" }, container: { thread_ts: "620.1" }, actions: [{ action_id: `ac:${btoa(k).replace(/=+$/, "")}:open` }] });
+    const opened = async () => (await calls()).filter(([method]) => method !== "users.info");
+    const writersSet = async () => (await callsOf(orgOf(org))).filter((c) => c.method === "mutate").map((c) => c.args);
+
+    await press("U1");
+    const [[method, body]] = (await opened()) as [[string, { trigger_id: string; view: { submit?: unknown; private_metadata: string; blocks: unknown[] } }]];
+    expect(method).toBe("views.open");
+    expect(body).toMatchObject({ trigger_id: "t1", view: { callback_id: "access", submit: { text: "Save" } } });
+    expect(body.view.blocks).toMatchObject([{ type: "section" }, { element: { initial_option: { value: "people" } } }, { element: { initial_users: ["U2"] } }]);
+
+    // The owner saves: the writers are who the form names, the owner always among them.
+    const save = (user: string, who: string, people: string[] = []) =>
+      slackOf(org).interact(`S${user}`, {
+        type: "view_submission",
+        team: { id: "T1" },
+        user: { id: user },
+        view: { callback_id: "access", private_metadata: body.view.private_metadata, state: { values: { who: { v: { selected_option: { value: who } } }, people: { v: { selected_users: people } } } } },
+      });
+    expect(await save("U1", "people", ["U3"])).toEqual({});
+    expect(await save("U1", "owner", ["U3"])).toEqual({});
+    expect(await save("U1", "open")).toEqual({});
+    const sent = await writersSet();
+    expect(sent.map((args) => (args[1] as { args: unknown }).args)).toEqual([
+      { sid, writers: ["user:slack:T1:U1", "user:slack:T1:U3"] },
+      { sid, writers: ["user:slack:T1:U1"] },
+      { sid, writers: "members" },
+    ]);
+    // "Specific people" with nobody named changes nothing.
+    expect(await save("U1", "people")).toEqual({ errors: { people: expect.any(String) } });
+    expect(await writersSet()).toHaveLength(3);
+
+    // Someone else reads it, with nothing to submit; a submission made up anyway goes to Org as them, and its refusal shows.
+    await opened();
+    await press("U2");
+    const [[, read]] = (await opened()) as [[string, { view: Record<string, unknown> }]];
+    expect(read.view).toMatchObject({ callback_id: "access", blocks: [{ type: "section" }] });
+    expect(read.view.submit).toBeUndefined();
+    await orgOf(org).set({ mutateError: "not_found" });
+    expect(await save("U2", "open")).toEqual({ errors: { who: "Only <@U1> or an admin can change who drives this session." } });
+    expect((await writersSet()).at(-1)![0]).toMatchObject({ subject: "slack:T1:U2" });
+
+    // A thread with no session: said to the presser alone; the message the button is on stays.
+    await press("U1", "T1:C1:999.9");
+    expect(await opened()).toMatchObject([["chat.postEphemeral", { user: "U1" }]]);
+  });
+
   it("hands a held message's Slack file objects to the next turn with its poster, and an old row's names only (design 022 5.3)", async () => {
     const org = "org_held_files";
     await linked(org);
