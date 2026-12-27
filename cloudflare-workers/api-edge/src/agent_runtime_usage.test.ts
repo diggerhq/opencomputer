@@ -15,6 +15,17 @@ async function hmacHex(secret: string, data: string) {
     .join("");
 }
 
+// D1 holding one org with the given billing provider, or no org.
+function orgDb(provider: string | null): D1Database {
+  const first = async () => (provider ? { billing_provider: provider } : null);
+  return {
+    prepare: (sql: string) => {
+      if (!sql.startsWith("SELECT billing_provider")) throw new Error(`unexpected SQL: ${sql}`);
+      return { bind: () => ({ first }) };
+    },
+  } as unknown as D1Database;
+}
+
 function env(overrides: Partial<AutumnEnv> = {}): AutumnEnv {
   return {
     AUTUMN_SECRET_KEY: "autumn-secret",
@@ -22,7 +33,7 @@ function env(overrides: Partial<AutumnEnv> = {}): AutumnEnv {
     AUTUMN_WEBHOOK_SECRET: "whsec_test",
     EVENT_SECRET: "event-secret",
     AGENT_RUNTIME_USAGE_HMAC_SECRET: "agent-runtime-secret",
-    OPENCOMPUTER_DB: {} as D1Database,
+    OPENCOMPUTER_DB: orgDb("autumn"),
     ...overrides,
   };
 }
@@ -55,8 +66,6 @@ async function post(fields: Record<string, unknown>, envOverrides: Partial<Autum
 
 describe("managed-agent runtime usage billing", () => {
   afterEach(() => vi.restoreAllMocks());
-
-  // D1 holding one org with the given trial start and stored warning.
 
   it("bills an org on a work-minute plan in work minutes", async () => {
     const fetchMock = vi
@@ -105,6 +114,36 @@ describe("managed-agent runtime usage billing", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ ok: true, billed: false });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("acknowledges a segment of an org not billed through Autumn, and records it", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const response = await post({ close_reason: "idle" }, { OPENCOMPUTER_DB: orgDb("legacy") });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, billed: false });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(JSON.parse(log.mock.calls[0][0])).toMatchObject({
+      event: "agent_runtime_usage_unbilled",
+      account_id: "org_1",
+      quantity_seconds: 60,
+      idempotency_key: "lease_1:final",
+    });
+  });
+
+  it.each([
+    ["an Autumn org whose customer is missing", "autumn"],
+    ["an org D1 does not know", null],
+  ])("asks blue to retry for %s", async (_, provider) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ code: "customer_not_found" }, { status: 404 }),
+    );
+
+    const response = await post({}, { OPENCOMPUTER_DB: orgDb(provider) });
+
+    expect(response.status).toBe(502);
   });
 
   it("asks blue to retry when Autumn cannot be read", async () => {

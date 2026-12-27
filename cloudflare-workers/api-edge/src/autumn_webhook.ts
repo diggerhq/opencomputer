@@ -467,6 +467,7 @@ export async function agentRuntimeUsageInternal(
     microvm_id?: string;
     resource_tier?: string;
     quantity_seconds?: number;
+    segment_ended_at?: string;
     close_reason?: string;
     idempotency_key?: string;
   };
@@ -489,6 +490,30 @@ export async function agentRuntimeUsageInternal(
   }
 
   try {
+    // An org not on Autumn has no customer to charge, so tracking could never
+    // succeed: the segment is accepted unbilled, as model_meter.ts skips such
+    // an org, and this line is the record of it. An org D1 does not know, or an
+    // Autumn org whose customer is missing, is a fault and stays a failure.
+    const org = await env.OPENCOMPUTER_DB.prepare("SELECT billing_provider FROM orgs WHERE id = ?1")
+      .bind(p.org_id)
+      .first<{ billing_provider: string }>();
+    if (org && org.billing_provider !== "autumn") {
+      console.log(
+        JSON.stringify({
+          event: "agent_runtime_usage_unbilled",
+          account_id: p.org_id,
+          billing_provider: org.billing_provider,
+          session_id: p.session_id,
+          deployment_id: p.deployment_id,
+          quantity_seconds: p.quantity_seconds,
+          close_reason: p.close_reason,
+          segment_ended_at: p.segment_ended_at,
+          idempotency_key: p.idempotency_key,
+        }),
+      );
+      return json({ ok: true, billed: false, org_id: p.org_id, session_id: p.session_id });
+    }
+
     // An org on a work-minute plan pays for this time in work minutes, and
     // past its pool $0.01 a minute from credits; anyone else keeps paying
     // agent runtime in credits. Either way one segment is one track under its
