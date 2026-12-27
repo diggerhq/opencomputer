@@ -30,7 +30,9 @@ export const CATALOG = {
   'queue.retried': gateway('attempt'),
   'queue.failed': gateway('attempt'),
   'command.handled': gateway('command'),
-  'ack.done': gateway('indicator', 'call_ms'),
+  // Raw times, epoch ms: Slack's own of the message, the event received, the status asked for; `occurred_at`: confirmed. `dispatch_id`: the message's `tn_` id.
+  // `by`: `person`, or `agent` for a post into the thread from another one, which no person waits on.
+  'ack.done': gateway('indicator', 'by', 'call_ms', 'slack_sent_at', 'received_at', 'requested_at'),
   'links.resolved': gateway('count', 'timed_out', 'forwarded'),
   'dispatch.created': gateway('attempt'),
   'dispatch.sent': gateway('attempt'),
@@ -206,8 +208,13 @@ export const CATALOG = {
   'telemetry.dropped': host('reason', 'count'),
   // ---------------------------------------------------------------- runner
   // Facts only (runner/turn-events.ts); every interval is SQL in telemetry/tinybird `turns`.
-  'delivery.received': runner(),
-  'prompt.pushed': runner('steer', 'by'),
+  // `public_turn_id` on these three: the message's own `tn_` id, a steer's too. It is the gateway's `dispatch_id`, so a Slack
+  // message's chain joins on it from the event to what Slack showed (design 029, 0c; tinybird `slack_chain`).
+  'delivery.received': runner('public_turn_id'),
+  'prompt.pushed': runner('steer', 'by', 'public_turn_id'),
+  // The first request to the model that carries the message started. Absent for a steer into a Codex turn, which reports no such request,
+  // and for a message the harness died holding.
+  'input.delivered': runner('public_turn_id'),
   // host_protocol 4: this runner writes the session's journal (work 084); api_clients: non-mirror API subscribers then (Q1).
   // public_turn_id: the API's `tn_` id when the sender named one, which `app.turn` carries (work 184).
   'turn.started': runner('turn_seq', 'host_protocol', 'api', 'api_clients', 'public_turn_id'),
@@ -233,12 +240,20 @@ export const CATALOG = {
   // `command_kinds`: a Bash call's kinds, comma-joined (runner/command-kinds.ts); never the command.
   'tool.completed': runner('is_error', 'command_kinds'),
   // A file in the thread (work 063): `kind` image/video/pdf/text/other, `source` tool/script; `tool_call_id` names the running call when there is one.
-  'file.posted': runner('kind', 'bytes', 'source'),
+  // `*_at` here and below are raw times, epoch ms: when it was asked for, copied, shown in Slack, readable from the store.
+  'file.posted': runner('kind', 'bytes', 'source', 'called_at', 'copied_at', 'slack_shown_at', 'store_ready_at'),
+  // Slack took a card (post_card).
+  'card.posted': runner('called_at'),
   // prompt-guard.ts withheld a copy of Calvin's prompt: `words` withheld, `where` stream or slack (a Slack call's strings).
   'prompt.withheld': runner('words', 'where'),
   // `queued_ms`: how long the oldest content in the write waited before the call (work 082, `client.lag` = queued_ms + duration_ms);
   // absent on a write that carries no new content (a timer tick, a footer). `placeholder`: only the opening card (work 068).
-  'surface.call': runner('method', 'status', 'rate_limited', 'retry_after_s', 'placeholder', 'queued_ms', 'text_queued_ms'),
+  // `requested_at`: the call was made. Of the model text in a write (runner/text-source.ts): when its first and last deltas were
+  // heard, their blocks' ids in the session's log and offsets, when the first left the filters, and when withholding it ended.
+  'surface.call': runner(
+    'method', 'status', 'rate_limited', 'retry_after_s', 'placeholder', 'queued_ms', 'text_queued_ms',
+    'requested_at', 'first_text_at', 'first_item', 'first_offset', 'last_text_at', 'last_item', 'last_offset', 'released_at', 'withheld_until',
+  ),
   // The runner's event-loop delay over one window while a turn is open or closing (work 082, `loop.lag`): `max_ms` and `mean_ms` of
   // node's delay histogram, `window_ms` its length. Windows, not ticks: a fact per tick would outweigh the turn it measures.
   'loop.lag': runner('max_ms', 'mean_ms', 'window_ms'),

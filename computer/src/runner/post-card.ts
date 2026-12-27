@@ -43,11 +43,17 @@ export function toSlack(spec: Spec): { blocks: KnownBlock[]; text: string } {
 
 /**
  * Posts one card through `post`. `leaks` names a secret the card holds. Never
- * throws: every failure is a reason the model can read.
+ * throws: every failure is a reason the model can read. `posted` hears of a card
+ * Slack took, and when it was asked for (epoch ms).
  */
-export function cardSender(post: (text: string, blocks: KnownBlock[]) => Promise<void>, leaks: (data: Buffer) => string | undefined = () => undefined) {
+export function cardSender(
+  post: (text: string, blocks: KnownBlock[]) => Promise<void>,
+  leaks: (data: Buffer) => string | undefined = () => undefined,
+  posted?: (calledAt: number) => void,
+) {
   let sent = 0;
   return async (spec: Spec): Promise<{ ok: boolean; text: string }> => {
+    const calledAt = Date.now();
     const fail = (text: string) => ({ ok: false, text });
     if (sent >= MAX_CARDS) return fail(`this session already posted ${MAX_CARDS} cards; ask the person before posting more`);
     let msg: { blocks: KnownBlock[]; text: string };
@@ -62,6 +68,7 @@ export function cardSender(post: (text: string, blocks: KnownBlock[]) => Promise
     sent++;
     try {
       await post(msg.text, msg.blocks);
+      posted?.(calledAt);
       return { ok: true, text: 'Posted the card to the thread.' };
     } catch (e) {
       sent--;

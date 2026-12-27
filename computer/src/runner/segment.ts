@@ -24,7 +24,8 @@
 import type { WebClient } from '@slack/web-api';
 import type { AnyChunk, KnownBlock } from '@slack/types';
 import { log } from '../log.js';
-import { placeholderWrites, queuedSince, textQueuedSince } from './surface-meter.js';
+import { placeholderWrites, queuedSince, textQueuedSince, textSources } from './surface-meter.js';
+import { joined, type TextSource } from './text-source.js';
 
 export type TaskStatus = 'pending' | 'in_progress' | 'complete' | 'error';
 export interface Task {
@@ -99,6 +100,8 @@ export class Segment {
   private since?: number;
   /** The same for the oldest model text not yet written (design 022, 8.2: Slack's text lag). Telemetry only. */
   private textSince?: number;
+  /** Where that text came from, oldest to newest (text-source.ts). Telemetry only. */
+  private source?: TextSource;
 
   /** `after`: nothing is posted before it settles (a session's intro, which must read above this message), and nothing at all when it says false (a silent turn's, silence.ts). */
   constructor(
@@ -112,6 +115,7 @@ export class Segment {
       const now = performance.now(); // what was withheld on purpose waits for Slack only from here
       if (this.since !== undefined) this.since = now;
       if (this.textSince !== undefined) this.textSince = now;
+      if (this.source) this.source = { ...this.source, withheldUntil: Date.now() };
     };
     this.chain = after ? after.then(ready, () => {}) : Promise.resolve();
   }
@@ -120,8 +124,8 @@ export class Segment {
     return this.items.length === 0;
   }
 
-  /** `made`: when the model made the oldest of this text (`performance.now()`), before any hold-back upstream (design 022, 8.2). */
-  text(delta: string, made?: number) {
+  /** `source`: the model's deltas it came from, timed before any hold-back upstream (design 022, 8.2). */
+  text(delta: string, source?: TextSource) {
     if (!delta || this.closed) return;
     const last = this.items.at(-1);
     if (last?.kind === 'text') last.text += delta;
@@ -132,7 +136,8 @@ export class Segment {
     this.size += delta.length;
     const now = performance.now();
     this.since ??= now;
-    this.textSince = Math.min(made ?? now, this.textSince ?? now);
+    this.textSince = Math.min(source?.made ?? now, this.textSince ?? now);
+    if (source) this.source = joined(this.source, source);
     this.schedule();
   }
 
@@ -260,7 +265,8 @@ export class Segment {
   private stamp<T extends object>(args: T): T {
     if (this.since !== undefined) queuedSince.set(args, this.since);
     if (this.textSince !== undefined) textQueuedSince.set(args, this.textSince);
-    this.since = this.textSince = undefined;
+    if (this.source) textSources.set(args, this.source);
+    this.since = this.textSince = this.source = undefined;
     return args;
   }
 
@@ -270,6 +276,8 @@ export class Segment {
     if (s !== undefined) this.since = Math.min(s, this.since ?? s);
     const t = textQueuedSince.get(args);
     if (t !== undefined) this.textSince = Math.min(t, this.textSince ?? t);
+    const from = textSources.get(args);
+    if (from) this.source = joined(from, this.source ?? from);
   }
 
   private enqueue(fn: () => Promise<unknown>) {
