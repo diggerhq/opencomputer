@@ -98,7 +98,7 @@ round() {
 found() { find "$TMP" -maxdepth 1 -name "*.$1" -exec cat {} + | sort | paste -sd ';' | sed 's/;/; /g'; }
 
 # Every run of this workflow on this branch, latest first.
-runs() { gh run list -w watchdog.yml -b "$GITHUB_REF_NAME" -L 30 --json databaseId,status,headSha,createdAt,url; }
+runs() { gh run list -w watchdog.yml -b "$GITHUB_REF_NAME" -L 100 --json databaseId,status,headSha,createdAt,url; }
 
 # The run that is guarding already: the oldest one before this that has not ended.
 live() { retry runs | jq -c --argjson me "$GITHUB_RUN_ID" 'map(select(.status != "completed" and .databaseId < $me)) | last // empty'; }
@@ -138,7 +138,8 @@ guard() {
   local tip=$BASE seen first=0 down=0 since=0 wrong=0 told=no at armed
   while :; do
     at=$(now)
-    seen=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1) || seen=""
+    # Bounded, or a connection that hangs would end the probing without a word.
+    seen=$(timeout 15 git ls-remote origin "refs/heads/$BRANCH" | cut -f1) || seen=""
     if [ -n "$seen" ] && [ "$seen" != "$tip" ]; then
       tip=$seen
       end=$((at + WATCH_FOR))
