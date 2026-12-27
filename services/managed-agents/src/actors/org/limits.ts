@@ -5,7 +5,8 @@ export const PUSH_BYTES_MAX = 256 * 1024;
 export const DAY_MS = 24 * 60 * 60 * 1_000;
 export const RETAIN_MS = 30 * DAY_MS;
 export const IDEM_TTL_MS = DAY_MS;
-export const AGENT_THREADS_MAX = 10;
+/** Open threads one agent started that are neither Done nor proposed done: a brake on a runaway agent, not a budget. A person's starts never count. */
+export const AGENT_THREADS_MAX = 100;
 
 /** A wake waits this long for more of the same target's occurrences, then goes as one turn. */
 export const WAKE_DEBOUNCE_MS = 20_000;
