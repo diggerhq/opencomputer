@@ -12,6 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
+import { atOnce } from '../phone/nav'
 import { PHONE } from '../phone/use-phone'
 import { nameOf, scheduledView, threadView, underView, type ListView, type ThreadView } from '../store/views'
 import type { Rows } from '../store/rows'
@@ -21,6 +22,7 @@ import { I } from './icons'
 import { when } from './day-label'
 import { Mk, TitleMk } from './Mark'
 import { MenuItems, type MenuItem } from './MenuButton'
+import { startThread } from './start-thread'
 
 // S1, design 026 4.1: the list. Things, then Loose, then the Earlier and Done
 // folds, each in `position` order, drawn as one virtual list so a long Earlier
@@ -394,6 +396,29 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
   )
 }
 
+// Its bots' label, with the way to one more. The first is started from home's box (StartAs).
+function BotsLabel() {
+  const surface = useSurface()
+  const phone = useIsPhone()
+  return (
+    <div className={cn(SEC, 'group/sec relative')}>
+      Bots
+      <Hint label="New bot">
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          tone="faint"
+          className="absolute right-1.5 bottom-0 opacity-0 transition-opacity group-hover/sec:opacity-100 focus-visible:opacity-100 phone:opacity-100 phone:after:absolute phone:after:-inset-2.5 [@media(hover:none)]:opacity-100"
+          aria-label="New bot"
+          onClick={() => startThread(surface, phone ? atOnce : undefined, true)}
+        >
+          {I.plus}
+        </Button>
+      </Hint>
+    </div>
+  )
+}
+
 function LooseLabel() {
   const surface = useSurface()
   // Dropped here, a thread goes out to the top.
@@ -427,6 +452,7 @@ function Scheduled({ n }: { n: number }) {
 // The list as rows, in the order they are drawn.
 type Row =
   | { kind: 'sec'; key: string; label: string }
+  | { kind: 'bots'; key: string }
   | { kind: 'loose'; key: string }
   | { kind: 'top'; key: string; t: ThreadView; open: boolean; kids: boolean; apart: boolean; dim?: boolean }
   | { kind: 'kid'; key: string; t: ThreadView; kids: boolean }
@@ -474,7 +500,7 @@ function rowsOf(list: ListView, s: Shown): Row[] {
     rows.push({ kind: 'top', key: `t:${t.id}`, t, open, kids, apart: levels(rows[rows.length - 1]) > 0, dim })
     if (open) under(t.id, 1)
   }
-  if (list.bots.length) rows.push({ kind: 'sec', key: 'sec:bots', label: 'Bots' })
+  if (list.bots.length) rows.push({ kind: 'bots', key: 'sec:bots' })
   for (const t of list.bots) top(t)
   if (list.things.length) rows.push({ kind: 'sec', key: 'sec:things', label: 'Things' })
   for (const t of list.things) top(t)
@@ -516,6 +542,7 @@ function sizeOf(r: Row): number {
   const phone = matchMedia(PHONE).matches
   switch (r.kind) {
     case 'sec':
+    case 'bots':
     case 'loose':
       return 36
     case 'gap':
@@ -635,6 +662,8 @@ export function List() {
     switch (r.kind) {
       case 'sec':
         return <div className={SEC}>{r.label}</div>
+      case 'bots':
+        return <BotsLabel />
       case 'loose':
         return <LooseLabel />
       case 'gap':

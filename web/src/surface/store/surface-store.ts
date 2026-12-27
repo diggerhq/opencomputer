@@ -752,6 +752,10 @@ export function createSurface(o: SurfaceOptions) {
     setScope(scope: string | null) {
       set({ scope, startBot: false })
     },
+    // It starts a bot.
+    setStartBot() {
+      set({ startBot: true, scope: null })
+    },
     setStartSettings(patch: SettingsPatch) {
       set({ startSettings: { ...get().startSettings, ...patch } })
     },
