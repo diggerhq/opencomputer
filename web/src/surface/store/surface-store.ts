@@ -38,7 +38,7 @@ import { serverReads } from './server-reads'
 import { isCompacting } from './transcript'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
 import { KEPT, NO_COUNTS, type Counts, type Kept, type Landing, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
-import { homeView, ixOf, listView, openTops, placesView, threadView, underView, type ListView, type ThreadView } from './views'
+import { homeView, ixOf, listView, openTops, pinsOf, PINNED, placesView, threadView, underView, type ListView, type ThreadView } from './views'
 
 // The surface's one store (spec 26.2): what the server last said, the
 // person's unconfirmed writes replayed on top, and what is open on screen.
@@ -1088,6 +1088,14 @@ export function createSurface(o: SurfaceOptions) {
     },
     keep(sid: string, keep: boolean) {
       mutate('thread.keep', { sid, keep })
+    },
+    // Pinned (a pref of the person's, so on all their devices): between Bots and Threads. A pinned thread is
+    // also kept, so it does not age into Earlier; unpinned, it may again.
+    pin(sid: string, on: boolean) {
+      const rows = get().rows
+      const pins = pinsOf(rows, me).filter((id) => id !== sid && rows.session.has(id))
+      mutate('pref.set', { key: PINNED, value: on ? [sid, ...pins] : pins })
+      mutate('thread.keep', { sid, keep: on })
     },
     // Its conversation, Doc, schedules and the threads under it stay as they are, either way (design 028 4.1).
     setBot(sid: string, bot: boolean) {

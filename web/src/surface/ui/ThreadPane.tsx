@@ -36,7 +36,7 @@ import { ConnectCard } from './ConnectCard'
 import { Conversation } from './Conversation'
 import { LiveStatus } from './LiveStatus'
 import { Delivered } from './Delivered'
-import { botItem, deleteAsk, markDone, mayBeBot, replyTo } from './thread-acts'
+import { botItem, deleteAsk, keepItem, markDone, mayBeBot, replyTo } from './thread-acts'
 import { InspectLink } from './InspectLink'
 import { SettingsPickers } from './SettingsPickers'
 import { deviceOf } from './device-meta'
@@ -338,12 +338,8 @@ export function ThreadPane({ sid, sheet = false }: {
     if (!thread.done && thread.earlier)
       items.push({ label: 'Bring back', onSelect: () => surface.reopen(sid) })
     if (mayBeBot(surface, thread)) items.push(botItem(surface, thread))
-    if (!thread.done && !thread.bot)
-      items.push({
-        label: thread.keep ? 'Stop keeping' : 'Keep in list',
-        className: NARROW,
-        onSelect: () => surface.keep(sid, !thread.keep),
-      })
+    const keep = keepItem(surface, thread)
+    if (keep) items.push({ ...keep, className: NARROW })
     if (surface.canLink)
       items.push({
         label: 'Copy link',
