@@ -13,6 +13,7 @@ import type { SessionSpec } from '../protocol.js';
 import { attachmentsDir } from './attachment-dir.js';
 import { Session } from './session.js';
 import { sessionVars } from './session-secrets.js';
+import { sessionInfo, specView } from './spec-view.js';
 import { workSession } from './work.js';
 
 const owner = { dir: 'ada', name: 'Ada', email: 'ada@example.com', gitName: 'Ada', gitEmail: 'ada@example.com' };
@@ -46,12 +47,6 @@ const RECORDED = [
   },
 ] satisfies { name: string; spec: SessionSpec; address: string; dir: string; codex: string; slackThread?: string }[];
 
-/** As main.ts binds it. */
-const infoOf = (b: SessionSpec) => ({
-  key: b.key, kind: b.kind === 'api' ? ('thread' as const) : b.kind, channel: b.channel, threadTs: b.threadTs, userId: b.owner.slackUserId, teamId: b.teamId,
-  title: b.title, mode: b.mode, cwd: mkdtempSync(path.join(tmpdir(), 'spec-view-')),
-});
-
 /** Every action id in the messages a new session posts: its first reply, a permission prompt and a question. */
 async function buttons(spec: SessionSpec) {
   const ids: string[] = [];
@@ -65,7 +60,7 @@ async function buttons(spec: SessionSpec) {
         return { ok: true, ts: '1.1' };
       },
     });
-  const s = new Session(infoOf(spec), node() as WebClient, () => {});
+  const s = new Session(sessionInfo({ ...spec, forkPath: mkdtempSync(path.join(tmpdir(), 'spec-view-')) }), node() as WebClient, () => {});
   const ask = (id: string) => ({ id, signal: new AbortController().signal, canRemember: true });
   await (s as unknown as { intro(): Promise<void> }).intro();
   void s.gate('Bash', { command: 'ls' }, { ...ask('a'), kind: 'command' });
@@ -91,8 +86,8 @@ describe.each(RECORDED)('$name', ({ spec, address, dir, codex, slackThread }) =>
   });
 
   it('keeps the names of its files and variables', () => {
-    expect(attachmentsDir(spec.key, '/h')).toBe(`/h/attachments/${dir}`);
-    expect(codexHome('/c', spec.key)).toBe(`/c/${codex}`);
+    expect(attachmentsDir(specView(spec).storage.dir, '/h')).toBe(`/h/attachments/${dir}`);
+    expect(codexHome('/c', specView(spec).storage.codex)).toBe(`/c/${codex}`);
     expect(sessionVars(spec)).toMatchObject({ SP_SESSION_KEY: spec.key, SP_SESSION_ID: 'cs_0123456789abcdef' });
     expect(workSession(spec).slackThread).toBe(slackThread);
   });

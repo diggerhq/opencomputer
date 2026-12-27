@@ -21,7 +21,7 @@ import type { AgentsPanel } from './agents.js';
 import type { History, Segment, Task } from './segment.js';
 import { bashDetails, editStats, HIDDEN_TOOLS, fmtStatus, summarizeOutput, todoDetails, toolTitle } from './format.js';
 import { gitDiff } from '../workspace.js';
-import { safeKey } from '../workspaces/index.js';
+import { sessionNames } from './spec-view.js';
 import type { Attachment } from './attachments.js';
 import { labelled, type Mentioned } from './names.js';
 import { log } from '../log.js';
@@ -168,7 +168,7 @@ export class Session {
   get isBusy() { return this.busy; }
 
   /** The thread's id in a copyable form: the fork directory and branch suffix (`sp/<id>`). */
-  get threadId() { return safeKey(this.info.key); }
+  get threadId() { return sessionNames(this.info).storage.dir; }
 
   private get out(): Segment {
     if (this.seg?.full) this.rotate();
@@ -581,7 +581,7 @@ export class Session {
 
   /** A brand-new session's first reply, above any output (thread.ts); posted once, never throws. */
   private intro() {
-    if (this.fresh) this.introducing ??= this.timed('intro', this.thread.intro(this.threadId, this.info.key));
+    if (this.fresh) this.introducing ??= this.timed('intro', this.thread.intro(this.threadId, sessionNames(this.info).buttonAddress));
     return this.introducing;
   }
 

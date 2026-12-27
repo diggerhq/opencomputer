@@ -23,6 +23,7 @@ import { SEND_FILE_TOOL } from './send-file.js';
 import { REQUEST_SECRET_TOOL } from './session-secrets.js';
 import type { SessionInfo } from './session.js';
 import type { Silence } from './silence.js';
+import { sessionNames } from './spec-view.js';
 import { START_THREAD_TOOL } from './spawn.js';
 import { POST_THREAD_TOOL } from './threads.js';
 import type { Surface } from './api/surface.js';
@@ -160,7 +161,7 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
       elements: buttons.map((b) => ({
         type: 'button',
         text: { type: 'plain_text', text: b.text },
-        action_id: encodeActionId(host.info.key, pid, b.value),
+        action_id: encodeActionId(sessionNames(host.info).buttonAddress, pid, b.value),
         value: b.value,
         ...(b.style ? { style: b.style } : {}),
       })),
@@ -274,7 +275,7 @@ export async function questionPrompt(
           elements: q.options.map((o: any, oi: number) => ({
             type: 'button',
             text: { type: 'plain_text', text: o.label.slice(0, 75) },
-            action_id: encodeActionId(host.info.key, pid, `${qi}.${oi}`),
+            action_id: encodeActionId(sessionNames(host.info).buttonAddress, pid, `${qi}.${oi}`),
             value: `${qi}.${oi}`,
           })),
         },
