@@ -240,12 +240,15 @@ export async function createSession(
   }
 }
 
-/** Slack's authorize URL, with a short-lived state bound to this organization. */
-export async function startComputerSlackInstall() {
+/**
+ * Slack's authorize URL, with a short-lived state bound to this organization.
+ * `returnTo` names the page Slack sends the browser back to; home otherwise.
+ */
+export async function startComputerSlackInstall(returnTo?: 'connections') {
   return (
     await apiFetch(
       '/managed-agents/computer/slack/install',
-      { method: 'POST', body: '{}' },
+      { method: 'POST', body: JSON.stringify(returnTo ? { returnTo } : {}) },
       computerSlackInstallSchema,
     )
   ).url
