@@ -163,7 +163,7 @@ describe("the work reads (spec 37.1)", () => {
       threads: vi.fn(async () => ({ rows: [{ id: SID }], next: null })),
       overview: vi.fn(async () => ({ tracks: [], threads: [] })),
       docRevisions: vi.fn(async () => [{ rev: 2, body: "b" }]),
-      doc: vi.fn(async (_p: unknown, tid: string) => (tid === TID ? { kind: "doc", id: TID, rev: 0, text: "", spans: [] } : null)),
+      doc: vi.fn(async (_p: unknown, tid: string) => (tid === TID || tid === SID ? { kind: "doc", id: tid, rev: 0, text: "", spans: [] } : null)),
       review: vi.fn(async (_p: unknown, id: string) => (id.endsWith("f") ? { resultId: id } : null)),
       search: vi.fn(async () => ({ rows: [] })),
     };
@@ -181,6 +181,8 @@ describe("the work reads (spec 37.1)", () => {
     expect(org.search).toHaveBeenLastCalledWith(expect.anything(), { q: "x", legacy: true });
     expect((await call("GET", "/work/overview")).body).toEqual({ protocol: 1, tracks: [], threads: [] });
     expect(await call("GET", `/work/tracks/${TID}/doc`, { identity: agent })).toEqual({ status: 200, body: { protocol: 1, doc: { kind: "doc", id: TID, rev: 0, text: "", spans: [] } } });
+    // By a thread's id, as doc_read asks for it.
+    expect(await call("GET", `/work/threads/${SID}/doc`, { identity: agent })).toEqual({ status: 200, body: { protocol: 1, doc: { kind: "doc", id: SID, rev: 0, text: "", spans: [] } } });
     expect((await call("GET", "/work/tracks/trk_0123456789abcdee/doc")).status).toBe(404);
     expect((await call("GET", `/work/tracks/${TID}/doc/revisions`)).body).toEqual({ protocol: 1, revisions: [{ rev: 2, body: "b" }] });
     expect((await call("GET", `/work/tracks/${TID}/doc/revisions/2`)).body).toEqual({ protocol: 1, revision: { rev: 2, body: "b" } });
