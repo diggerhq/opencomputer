@@ -64,8 +64,10 @@ Change both sides together, or keep the old shape readable:
 - **Computer protocols**: `computer/src/protocol*.ts` (gateway, host, runner)
   and the backend's hand-written port of the gateway side in
   `services/managed-agents/src/host-protocol/`. A test holds its version
-  numbers to `computer/src/protocol-version.ts`; the frames' shapes it does
-  not check. A host's websocket outlives a managed-agents deploy, so the
+  numbers to those in `computer/src/protocol.ts` and `protocol-ci.ts`; the
+  frames' shapes it does not check. Editing any `computer/src/protocol*.ts`
+  or `ipc.ts`, a comment included, stops every running turn at rollout
+  (`runnerWire`, `computer/src/host/release.ts`). A host's websocket outlives a managed-agents deploy, so the
   backend must read what an older host sends.
 - **One source, imported**: the org mutation table and `derive.ts` are the
   SDK's (`sdks/typescript/src/computer/`), the review schema is

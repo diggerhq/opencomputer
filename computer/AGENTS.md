@@ -27,7 +27,7 @@ ratchet (`scripts/max-lines.mjs`) enforces the first one mechanically.
    part.
 3. **`src/protocol.ts` is the only thing two processes share at runtime.**
    Changing it means: keep old `t` values readable, bump `PROTOCOL_VERSION`
-   (`protocol-version.ts`) when a field's meaning changes, and keep the backend's gateway side
+   when a field's meaning changes, and keep the backend's gateway side
    (its copy of the protocol in managed-agents) in step.
 4. **`any` only at the edge.** Untyped SDK events and Slack payloads are cast
    once where they enter; the rest of the code works on named types. Biome

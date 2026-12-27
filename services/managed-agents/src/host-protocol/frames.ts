@@ -23,7 +23,7 @@ import type { SecretRequest, SessionSecret } from "./secrets.js";
 import type { CalvinApiSessionStatus, CalvinHarness, CalvinRoleSpec, CalvinSessionAccess, CalvinSessionReport, CalvinSessionSpec } from "./session.js";
 import type { WorkspaceDefinition } from "./workspace.js";
 
-/** These numbers are what this port implements. test/computer-calvin-contract.test.ts holds them to computer/src/protocol-version.ts. */
+/** These numbers are what this port implements. test/computer-calvin-contract.test.ts holds them to computer/src/protocol.ts and protocol-ci.ts. */
 export const CALVIN_PROTOCOL_VERSION = 8;
 /** The oldest protocol a host may say in its hello; welcomed with min(its number, CALVIN_PROTOCOL_VERSION). */
 export const CALVIN_PROTOCOL_MIN = 6;

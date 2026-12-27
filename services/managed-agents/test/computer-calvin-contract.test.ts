@@ -1,9 +1,10 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { capabilities, PLAN_EXIT_MODES } from "../src/api-objects/capabilities.js";
 import { decodeCursor, encodeCursor } from "../src/api-objects/list-cursor.js";
 import { CALVIN_CI_PROTOCOL, CALVIN_PROTOCOL_MIN, CALVIN_PROTOCOL_VERSION } from "../src/host-protocol/frames.js";
-import * as version from "../../../computer/src/protocol-version.js";
 import fixture from "../../../computer/schema/capabilities.v1.json" with { type: "json" };
 import * as calvin from "../../../computer/src/api/list-cursor.js";
 import type { CursorKind } from "../../../computer/src/api/list-cursor.js";
@@ -60,8 +61,21 @@ describe("list cursors match calvin's", () => {
   });
 });
 
+/**
+ * Read as text, not imported: protocol.ts brings the whole computer with it, and moving the numbers to a file of
+ * their own would change the host-runner wire's hash (computer/src/host/release.ts), which stops every running turn.
+ */
 describe("the host protocol's numbers match calvin's", () => {
+  const calvinNumber = (file: string, name: string): number => {
+    const text = readFileSync(fileURLToPath(new URL(`../../../computer/src/${file}`, import.meta.url).href), "utf8");
+    return Number(new RegExp(`^export const ${name} = (\\d+);$`, "m").exec(text)?.[1]);
+  };
+
   it("both sides speak the same newest and oldest protocol, and CI from the same one", () => {
-    expect([CALVIN_PROTOCOL_VERSION, CALVIN_PROTOCOL_MIN, CALVIN_CI_PROTOCOL]).toEqual([version.PROTOCOL_VERSION, version.PROTOCOL_MIN, version.CI_PROTOCOL]);
+    expect([CALVIN_PROTOCOL_VERSION, CALVIN_PROTOCOL_MIN, CALVIN_CI_PROTOCOL]).toEqual([
+      calvinNumber("protocol.ts", "PROTOCOL_VERSION"),
+      calvinNumber("protocol.ts", "PROTOCOL_MIN"),
+      calvinNumber("protocol-ci.ts", "CI_PROTOCOL"),
+    ]);
   });
 });
