@@ -196,6 +196,20 @@ function RowLink({ id, className }: { id: string; className?: string }) {
   )
 }
 
+// A thread opened from its row is opened to answer: its box takes the keys once its page is up. Not on a
+// touch screen, where focus would raise the keyboard over what the person came to read.
+function openToType(surface: ReturnType<typeof useSurface>, id: string) {
+  surface.openThread(id)
+  if (matchMedia('(hover: none)').matches) return
+  let tries = 20
+  const focus = () => {
+    const box = document.querySelector<HTMLElement>(`[data-draft="t:${id}"]`)
+    if (box) box.focus({ preventScroll: true })
+    else if (--tries > 0) requestAnimationFrame(focus)
+  }
+  requestAnimationFrame(focus)
+}
+
 // Mark done from the row, beside its link: the thread's own Done (⌘E), so it asks first where the thread
 // page does (threads still running under it, a thread waiting on the person) and Undo brings it back.
 function RowDone({ t, className }: { t: ThreadView; className?: string }) {
@@ -299,9 +313,9 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       data-sel={sel || undefined}
       data-mark={t.mark ?? ''}
       data-drop={drop.over || undefined}
-      onClick={() => surface.openThread(t.id)}
+      onClick={() => openToType(surface, t.id)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && e.target === e.currentTarget) surface.openThread(t.id)
+        if (e.key === 'Enter' && e.target === e.currentTarget) openToType(surface, t.id)
       }}
       {...rest}
       {...drag}
@@ -378,7 +392,7 @@ function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
       data-sel={sel || undefined}
       data-mark={t.mark ?? ''}
       data-drop={drop.over || undefined}
-      onClick={() => surface.openThread(t.id)}
+      onClick={() => openToType(surface, t.id)}
       {...rest}
       {...drag}
       {...drop.props}
@@ -415,7 +429,7 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
       style={{ paddingLeft: markAt(depth) }}
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}
-      onClick={() => surface.openThread(t.id)}
+      onClick={() => openToType(surface, t.id)}
       {...rest}
       {...drag}
     >
