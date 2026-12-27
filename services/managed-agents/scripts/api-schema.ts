@@ -46,7 +46,11 @@ function workShapes(): { methods: Json; defs: Json } {
   const rename = (value: any): any => {
     if (Array.isArray(value)) return value.map(rename);
     if (!value || typeof value !== "object") return value;
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, k === "$ref" ? `#/$defs/${nameOf((v as string).slice("#/definitions/".length))}` : rename(v)]));
+    // The generator gives `@deprecated <what>` as text, where JSON Schema has a boolean. The text may name one member of
+    // a union, so it stays words.
+    const { deprecated, ...rest } = value;
+    const schema = typeof deprecated === "string" ? { ...rest, description: [rest.description, `Deprecated: ${deprecated}`].filter(Boolean).join("\n") } : value;
+    return Object.fromEntries(Object.entries(schema).map(([k, v]) => [k, k === "$ref" ? `#/$defs/${nameOf((v as string).slice("#/definitions/".length))}` : rename(v)]));
   };
   for (const root of roots) {
     const { definitions } = generator.createSchema(root) as { definitions: Json };

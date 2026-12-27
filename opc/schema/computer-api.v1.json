@@ -3585,8 +3585,7 @@
               "required": [
                 "sid"
               ],
-              "description": "`parent`: the thread it goes under, or null for top level (`refused` `cycle`, `too_deep`, `not_top`). One of the two is sent.",
-              "deprecated": "`trackId`: the shape before parents; resolved through `was_track` until removal."
+              "description": "`parent`: the thread it goes under, or null for top level (`refused` `cycle`, `too_deep`, `not_top`). One of the two is sent.\nDeprecated: `trackId`: the shape before parents; resolved through `was_track` until removal."
             },
             "result": {
               "type": "object",
@@ -4601,8 +4600,7 @@
                 "baseRev",
                 "text"
               ],
-              "description": "`sid`: the thread whose Doc it is, the top-level thread's (`PUT /work/threads/{sid}/doc`). One of `sid` and `tid` is sent. `spans` omitted: the caller wrote no lines of its own (an agent's save).",
-              "deprecated": "`tid`: the shape before parents; resolved through `was_track` until removal."
+              "description": "`sid`: the thread whose Doc it is, the top-level thread's (`PUT /work/threads/{sid}/doc`). One of `sid` and `tid` is sent. `spans` omitted: the caller wrote no lines of its own (an agent's save).\nDeprecated: `tid`: the shape before parents; resolved through `was_track` until removal."
             },
             "result": {
               "type": "object",
