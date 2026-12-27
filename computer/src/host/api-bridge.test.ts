@@ -105,4 +105,32 @@ describe('apiBridge', () => {
     expect(g.journal()).toEqual([3, 4, 5]);
     b.stop();
   });
+
+  it('holds the deltas that come before the epoch of their writer, and sends none twice when it follows again', async () => {
+    const w = fakeWriter();
+    const g = gateway();
+    w.append('turn.started');
+    // As a runner's socket may: the replay and the catch-up are heard before `subscribe` resolves.
+    const port: WriterPort = {
+      ...w.port,
+      async subscribe(so) {
+        const r = await w.port.subscribe(so);
+        if ('error' in r) return r;
+        so.onDelta?.({ sessionId: S, type: 'message.delta', turnId: 'tn_1', data: { blockId: 'b1', text: 'so far' } });
+        await tick(60); // longer than a merge
+        return { ...r, attached: { ...r.attached, epoch: 2 } };
+      },
+    };
+    const b = apiBridge({ send: g.send, writer: async () => port, disk: () => [], flushMs: 1 });
+    b.open(S, 1, 0); // the mirror knows epoch 1; the writer has adopted 2, so the bridge follows it again
+    b.watch(S, Date.now() + 10_000);
+    await b.follow(S);
+    expect(b.openBlocks(S)).toBe('unavailable');
+    await tick(150);
+    const deltas = g.sent.flatMap((m) => (m.t === 'delta' ? [m] : []));
+    expect(deltas.map((m) => [m.epoch, m.deltas.map((d) => (d.data as { text: string }).text)])).toEqual([[2, ['so far']]]);
+    expect(deltas[0]?.deltas[0]).not.toHaveProperty('afterSeq'); // not on this wire
+    expect(b.openBlocks(S)).toMatchObject({ epoch: 2, afterSeq: 1, blocks: [{ data: { text: 'so far' }, whole: true }] });
+    b.stop();
+  });
 });

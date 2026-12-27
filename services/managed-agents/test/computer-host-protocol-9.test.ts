@@ -200,17 +200,31 @@ describe("a host at protocol 9", () => {
     expect((await old.heard("api"))[0].session).toMatchObject({ key: keyOf(org), kind: "thread", channel: "C1" });
   });
 
-  it("keeps a message it cannot address truthfully, and delivers it to a host that can take it", async () => {
+  it("keeps a message it cannot address truthfully, tells its thread once, and delivers it to a host that can take it", async () => {
     const org = "nine-blocked";
     const { stub, fakes, waiting } = await computer(org);
     await inside(stub, (_i, state) => state.storage.sql.exec("UPDATE sessions SET team_id = 'TOTHER' WHERE session_id = ?", ID));
+    const told: string[] = [];
+    await inside(stub, (instance) => {
+      const slack = instance.actors.slack();
+      // The first call fails: it is owed, so it is made again.
+      let calls = 0;
+      instance.actors.slack = () => ({ ...slack, held: async (id: string) => { if (++calls === 1) throw new Error("slack is away"); told.push(id); } });
+    });
     const nine = await host(org, 9);
     await nine.heard("welcome");
+    // A start alone holds nobody's message.
+    await stub.drain(ID).catch(() => undefined);
+    expect(await inside(stub, (_i, state) => [...state.storage.sql.exec("SELECT 1 FROM settings WHERE key LIKE 'held:%'")])).toEqual([]);
     waiting("in_1");
+    await stub.drain(ID).catch(() => undefined);
+    await stub.drain(ID).catch(() => undefined);
+    await until(() => told, (all) => all.length > 0, "the thread told");
     await stub.drain(ID).catch(() => undefined);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(nine.frames.filter((frame) => frame.t === "api" || frame.t === "start")).toEqual([]);
     expect([fakes.entries.length, fakes.delivered.length, fakes.wakes]).toEqual([1, 0, 0]);
+    expect(told).toEqual([ID]);
     await (await host(org, 8)).heard("welcome");
     await until(() => fakes.delivered, (all) => all.length === 1, "delivered to the old host");
   });
