@@ -75,6 +75,32 @@ describe("a bot's conversations (design 028 3.3)", () => {
   });
 });
 
+describe("a conversation on home (design 028 8.1)", () => {
+  // The bot's owner owns every conversation; whose it is on home is its key's member.
+  const ix = () =>
+    d.index({
+      threads: [
+        thread("bot", { bot: true }),
+        thread("mine", { parentSession: "bot", conversation: `user:${ME}` }),
+        thread("theirs", { parentSession: "bot", conversation: `user:${OTHER}`, status: "running" }),
+        thread("work", { parentSession: "bot" }),
+      ],
+      needs: [need("nd_mine", "mine"), need("nd_theirs", "theirs"), need("nd_work", "work")],
+      notes: [note("nt_theirs", "theirs", 4)],
+    });
+  it("a need in a member's conversation is on that member's home, not on the owner's", () => {
+    expect(d.homeOf(ix(), ME).needsYou.map((r) => r.id).sort()).toEqual(["nd_mine", "nd_work"]);
+    expect(d.homeOf(ix(), OTHER).needsYou.map((r) => r.id)).toEqual(["nd_theirs"]);
+  });
+  it("what is new in a member's conversation is theirs to look at, under the bot", () => {
+    expect(d.homeOf(ix(), ME).toLookAt).toEqual([]);
+    expect(d.homeOf(ix(), OTHER).toLookAt.map((r) => [r.topId, r.note.id])).toEqual([["bot", "nt_theirs"]]);
+  });
+  it("the line under a bot does not count its conversations", () => {
+    expect(d.lineUnder(ix(), "bot")).toEqual({ working: 0, needsYou: 1, finished: 0 });
+  });
+});
+
 describe("things and threads (3.2)", () => {
   it("a thing is a top-level thread with thingSince set; otherwise it is loose; a child is neither", () => {
     const ix = d.index({ threads: [thread("a", { thingSince: "t" }), thread("b"), thread("c", { parentSession: "a", thingSince: "t" })] });

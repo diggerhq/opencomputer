@@ -3,10 +3,14 @@
 // accident would stay in the list and be told every message as its standing work.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { FeedFrame, Row } from '@opencomputer/sdk/computer'
 import type { Host, Location } from '../host'
 import { NOWHERE } from '../host'
 
 const calls: string[] = []
+let feedRows: Row[] = []
+// How many times the conversation cannot be reached before it can.
+let unreachable = 0
 const signal = <T,>(v: T) => ({ get: () => v, subscribe: () => () => {} })
 
 vi.mock('@opencomputer/sdk/computer', async (actual) => ({
@@ -17,12 +21,21 @@ vi.mock('@opencomputer/sdk/computer', async (actual) => ({
     pending: () => signal([]),
     attachments: () => signal([]),
     failures: { subscribe: () => () => {} },
-    feed: () => ({ subscribe: () => () => {} }),
+    feed: () => ({
+      subscribe: (cb: (f: FeedFrame) => void) => {
+        if (feedRows.length) cb({ protocol: 1, org: 'o', subject: 'usr_me', from: null, to: '1', more: false, rows: feedRows, gone: [], version: 1 })
+        return () => {}
+      },
+    }),
     read: () => Promise.resolve({ rows: [] }),
     bots: {
       create: () => (calls.push('bot'), Promise.resolve({ id: 'bot_new' })),
-      conversations: { open: (bot: string) => (calls.push(`conversation ${bot}`), Promise.resolve({ sessionId: 'cs_mine' })) },
+      conversations: {
+        open: (bot: string) => (calls.push(`conversation ${bot}`), unreachable-- > 0 ? Promise.reject(new Error('offline')) : Promise.resolve({ sessionId: 'cs_mine' })),
+      },
     },
+    mutate: () => ({ op: Promise.resolve(null), settled: Promise.resolve() }),
+    interrupt: (sid: string) => (calls.push(`stop ${sid}`), { settled: Promise.resolve() }),
     send: (sid: string) => (calls.push(`send ${sid}`), { turnId: 'tn_1', settled: Promise.resolve() }),
     events: () => ({ subscribe: () => () => {} }),
     held: () => Promise.resolve(null),
@@ -35,14 +48,18 @@ vi.mock('@opencomputer/sdk/computer', async (actual) => ({
 const { createSurface } = await import('./surface-store')
 const { startWith } = await import('../ui/start-thread')
 const { memoryStorage } = await import('@opencomputer/sdk/computer')
+const { talkOf } = await import('./views')
 
 let close = () => {}
 afterEach(() => {
+  calls.length = 0
+  feedRows = []
+  unreachable = 0
   vi.unstubAllGlobals()
   close()
 })
 
-function open() {
+function open(at: string | null = null) {
   let moved: (loc: Location) => void = () => {}
   const host = {
     platform: 'web',
@@ -53,7 +70,7 @@ function open() {
     badge: () => {},
     openExternal: () => {},
     onOpen: () => {},
-    location: { get: () => NOWHERE, set: () => {}, onChange: (cb: typeof moved) => ((moved = cb), () => {}) },
+    location: { get: () => ({ ...NOWHERE, thread: at }), set: () => {}, onChange: (cb: typeof moved) => ((moved = cb), () => {}) },
   } as unknown as Host
   const s = createSurface({ host, storage: memoryStorage(), visible: () => true, focused: () => true, wake: () => () => {} })
   close = () => s.close()
@@ -116,5 +133,49 @@ describe('what home starts', () => {
     // The bot is made, then the person's conversation with it, and what they wrote goes there (design 028 4.1).
     expect(calls).toEqual(['bot', 'conversation bot_new', 'send cs_mine'])
     expect(s.get().startBot).toBe(false)
+  })
+})
+
+describe('a bot that was made and whose conversation could not be reached', () => {
+  it('keeps the words in its own box, and a second try makes no second bot', async () => {
+    const { s } = open()
+    unreachable = 1
+    s.openStart(true)
+    s.setDraft('new', 'Look after our releases')
+    await s.startBot('Look after our releases')
+    expect(calls).toEqual(['bot', 'conversation bot_new'])
+    expect(s.get()).toMatchObject({ loc: { thread: 'bot_new' }, startBot: false, drafts: { 't:bot_new': 'Look after our releases' } })
+    expect(s.get().drafts.new).toBeUndefined()
+    // Sent again from the bot's page: the conversation is asked for again, and the words go there, never to the bot itself.
+    s.send('bot_new', 'Look after our releases', { draftKey: 't:bot_new' })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(calls).toEqual(['bot', 'conversation bot_new', 'conversation bot_new', 'send cs_mine'])
+    expect(s.get().drafts['t:bot_new']).toBeUndefined()
+  })
+})
+
+describe("the thread a bot's page talks to", () => {
+  const row = (id: string, more: object) =>
+    ({ kind: 'session', id, version: 1, title: 'Releases', status: 'idle', lastSeq: 0, lastAgentSeq: 0, asks: [], inbox: [], owner: { kind: 'member', id: 'usr_me', name: 'Me' }, origin: {}, settings: {}, parentSession: null, position: 1, lastActiveAt: '2026-01-01T00:00:00.000Z', earlierAt: null, doneAt: null, ...more }) as unknown as Row
+  const rows = [row('cs_bot', { bot: true }), row('cs_talk', { parentSession: 'cs_bot', conversation: 'user:usr_me' }), row('cs_plain', {})]
+
+  it("is the reader's conversation with it: find looks there, and the bot's own turns only while those are shown", async () => {
+    feedRows = rows
+    const { s } = open('cs_bot')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(talkOf(s.get())).toBe('cs_talk')
+    s.openFind('notes')
+    expect(s.get().find).toMatchObject({ sid: 'cs_talk', q: 'notes' })
+    s.openOwn()
+    expect(talkOf(s.get())).toBe('cs_bot')
+    s.openFind()
+    expect(s.get().find?.sid).toBe('cs_bot')
+  })
+
+  it('is the thread itself on any other page', async () => {
+    feedRows = rows
+    const { s } = open('cs_plain')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(talkOf(s.get())).toBe('cs_plain')
   })
 })

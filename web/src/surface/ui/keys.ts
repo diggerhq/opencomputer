@@ -2,6 +2,7 @@ import { startThread } from './start-thread'
 import { EditorView } from '@codemirror/view'
 import { tinykeys } from 'tinykeys'
 import { nextStep } from '../store/next-step'
+import { talkOf } from '../store/views'
 import type { Surface } from '../store/surface-store'
 
 // Spec section 12: one key per frequent action. Actions that change something
@@ -94,7 +95,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
       // From reading to answering.
       Enter: (e) => {
         const at = document.activeElement
-        const sid = surface.get().loc.thread
+        const sid = talkOf(surface.get())
         if (!sid || e.defaultPrevented) return
         if (at !== document.body && !at?.matches('[data-conversation]')) return
         if (at === document.body && !conversation(root, surface)) return
@@ -126,7 +127,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
       },
       '$mod+r': mod(() => {
         const s = surface.get()
-        const key = s.loc.thread ? `t:${s.loc.thread}` : 'new'
+        const key = s.loc.thread ? `t:${talkOf(s)}` : 'new'
         root.querySelector<HTMLElement>(`[data-draft="${key}"]`)?.focus()
       }),
       '$mod+e': mod(() => {

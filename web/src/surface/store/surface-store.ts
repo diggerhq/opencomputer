@@ -39,7 +39,7 @@ import { serverReads } from './server-reads'
 import { isCompacting } from './transcript'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
 import { KEPT, NO_COUNTS, type Counts, type Kept, type Landing, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
-import { chatOf, homeView, ixOf, listView, pageOf, openTops, pinsOf, PINNED, placesView, threadView, underView, type ListView, type ThreadView } from './views'
+import { chatOf, talkOf, homeView, ixOf, listView, pageOf, openTops, pinsOf, PINNED, placesView, threadView, underView, type ListView, type ThreadView } from './views'
 
 // The surface's one store (spec 26.2): what the server last said, the
 // person's unconfirmed writes replayed on top, and what is open on screen.
@@ -249,7 +249,7 @@ export function createSurface(o: SurfaceOptions) {
     // with it, made the first time they open it (design 028 4.1); the bot's own read mark is left as it was.
     const open = visible() && !s.loc.result ? sid : null
     const reading = open ? chatIn(s, open) : null
-    if (sid && s.synced && derive.isBot(ixOf(s.rows), sid) && !chatIn(s, sid)) void conversationWith(sid)
+    if (sid && s.synced && derive.isBot(ixOf(s.rows), sid) && !chatIn(s, sid)) void conversationWith(sid).then((c) => c && carryDraft(sid, c))
     if (reading) {
       const row = s.rows.session.get(reading)
       const read = readRow((id) => s.rows.read.get(id), me, reading)?.readSeq ?? 0
@@ -322,8 +322,20 @@ export function createSurface(o: SurfaceOptions) {
   // The caller's conversation with a bot: found in the rows, else asked for, which makes it when there is none.
   // Null when the bot refuses them one; a call that did not get through is made again when next wanted.
   let makingBot = false
-  const chatIn = (s: State, sid: string) => chatOf(s.rows, me, sid)
+  // Bots made here, before their rows arrive: without its row one would pass for a thread and be written to itself.
+  const made = new Set<string>()
+  const chatIn = (s: State, sid: string) => {
+    const chat = chatOf(s.rows, me, sid)
+    return chat === sid && made.has(sid) && !s.rows.session.has(sid) ? null : chat
+  }
   const meeting = new Map<string, Promise<string | null>>()
+  // What was being written on the bot's page before its conversation was there goes on in the conversation's box.
+  function carryDraft(bot: string, chat: string) {
+    const typed = get().drafts[`t:${bot}`]
+    if (!typed || get().drafts[`t:${chat}`]) return
+    actions.setDraft(`t:${chat}`, typed)
+    actions.setDraft(`t:${bot}`, '')
+  }
   function conversationWith(bot: string): Promise<string | null> {
     // By the rows' own word, not `chatOf`: a bot just made has no row yet, and would pass for a thread.
     const have = derive.conversationOf(ixOf(get().rows), bot, me)?.id
@@ -838,7 +850,7 @@ export function createSurface(o: SurfaceOptions) {
     },
     // Opens the find bar in the open thread, or puts the caret back in it.
     openFind(q?: string) {
-      const sid = get().loc.thread
+      const sid = talkOf(get())
       if (!sid) return
       const was = get().find
       set({ find: { sid, q: q ?? was?.q ?? '', n: (was?.n ?? 0) + 1 } })
@@ -898,25 +910,36 @@ export function createSurface(o: SurfaceOptions) {
       if (opt.open) go({ ...NOWHERE, thread: r.id }, { started: true, replace: opt.replace })
       return r.id
     },
-    // Home's box, a bot chosen (design 028 4.1): the bot is made, then the person's conversation with it, and what
-    // they wrote is its first message. Until the bot is there the box keeps what was written, so nothing is lost
-    // when it cannot be made.
+    // Home's box, a bot chosen (design 028 4.1): the bot is made, and what they wrote is the first message of
+    // their conversation with it. Until the bot is there, home's box keeps what was written. Once it is, the words
+    // are the bot's page's: a conversation that cannot be had leaves them in that page's box to send again, so a
+    // second try never makes a second bot.
     async startBot(input: string, opt?: { settings?: SettingsPatch; replace?: boolean }) {
       if (makingBot) return
       makingBot = true
+      let bot: string
       try {
-        const bot = await client.bots.create(opt?.settings)
-        const chat = await conversationWith(bot.id)
-        if (!chat) throw new Error('no conversation')
-        actions.send(chat, input, { draftKey: 'new' })
-        set({ startSettings: {}, startBot: false })
-        sync()
-        go({ ...NOWHERE, thread: bot.id }, { started: true, replace: opt?.replace })
+        bot = (await client.bots.create(opt?.settings)).id
       } catch (e) {
-        toast({ text: `The bot was not started: ${e instanceof Refused ? sayFailure(e) : 'something went wrong'}`, tone: 'error' })
-      } finally {
         makingBot = false
+        return void toast({ text: `The bot was not started: ${e instanceof Refused ? sayFailure(e) : 'something went wrong'}`, tone: 'error' })
       }
+      made.add(bot)
+      const key = `t:${bot}`
+      actions.setDraft(key, input)
+      setDraftAttachments(key, get().draftAttachments.new ?? [])
+      actions.setDraft('new', '')
+      setDraftAttachments('new', [])
+      set({ startSession: null, startSettings: {}, startBot: false })
+      makingBot = false
+      sync()
+      go({ ...NOWHERE, thread: bot }, { started: true, replace: opt?.replace })
+      const chat = await conversationWith(bot)
+      if (chat) {
+        actions.send(chat, input, { draftKey: key })
+        // Opening the page may have carried the words to the conversation's box already.
+        if (get().drafts[`t:${chat}`] === input) actions.setDraft(`t:${chat}`, '')
+      } else toast({ text: 'Not sent: the bot could not be reached', tone: 'error' })
     },
     // Elsewhere (work 182): the person says only that it is not for this thread, and their actor finds
     // where it goes. They stay where they are, and so does what they wrote, saying where it went: the `route` op (store/routes.ts).

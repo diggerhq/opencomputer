@@ -217,6 +217,14 @@ export function conversationOf<T extends ThreadIn>(ix: Index<T>, bot: string, me
   return childrenOf(ix, bot).find((c) => c.conversation === key) ?? null;
 }
 
+/**
+ * Whose a thread is on home (design 028 8.1): a conversation under the key `user:<member>` is that member's, though the
+ * bot's owner owns it; any other thread is its owner's.
+ */
+export function holderOf(ix: Index, t: ThreadIn): string {
+  return isConversation(ix, t.id) && t.conversation!.startsWith("user:") ? t.conversation!.slice(5) : t.owner.id;
+}
+
 /** The bot a thread is or is beneath, else null. Whatever is beneath a bot and is no conversation is its work. */
 export function botOf(ix: Index, id: string): string | null {
   const top = topOf(ix, id);
@@ -466,6 +474,8 @@ export interface UnderLine {
 export function lineUnder(ix: Index, id: string): UnderLine {
   const line: UnderLine = { working: 0, needsYou: 0, finished: 0 };
   for (const d of descendantsOf(ix, id)) {
+    // A conversation is not a thread of the bot's: what waits in one shows on the bot's own row, to whose it is.
+    if (isConversation(ix, d.id)) continue;
     const s = stateOf(ix, d.id);
     if (s === "working") line.working++;
     else if (s === "needs_you") line.needsYou++;
@@ -614,7 +624,7 @@ function newer(a: NoteIn, b: NoteIn): boolean {
  * Home for one person (design 026 4.2): three queries over the rows the client already holds.
  *
  * - Needs you: one row for each open need, open harness ask or failure on a thread the person owns,
- *   at any depth. Done threads have none.
+ *   at any depth. Done threads have none. A bot's conversation counts as its member's (`holderOf`).
  * - Suggested: the open proposals on the person's top-level threads. A child's finish is on its
  *   parent's page (`threadsUnder`) and never here.
  * - To look at: one row per top-level thread with unseen notes anywhere under it.
@@ -625,13 +635,15 @@ function newer(a: NoteIn, b: NoteIn): boolean {
 export function homeOf(ix: Index, person: string): HomeView {
   const home: HomeView = { needsYou: [], suggested: [], toLookAt: [] };
   for (const top of ix.top) {
-    const under = [top, ...descendantsOf(ix, top.id)].filter((t) => t.owner.id === person && !isDone(t));
+    const under = [top, ...descendantsOf(ix, top.id)].filter((t) => holderOf(ix, t) === person && !isDone(t));
     for (const t of under) home.needsYou.push(...needsYouRows(ix, t.id));
-    if (top.owner.id !== person || isDone(top)) continue;
-    for (const p of ix.proposals.get(top.id) ?? NONE) home.suggested.push({ proposal: p, threadId: top.id, raisedIn: raisedIn(p) });
+    if (isDone(top)) continue;
+    const mine = top.owner.id === person;
+    if (mine) for (const p of ix.proposals.get(top.id) ?? NONE) home.suggested.push({ proposal: p, threadId: top.id, raisedIn: raisedIn(p) });
     let newest: NoteIn | null = null;
     let count = 0;
-    for (const t of under) {
+    // Under another's bot, only the person's own conversation with it is theirs to look at.
+    for (const t of mine ? under : under.filter((t) => isConversation(ix, t.id))) {
       for (const n of unseenNotes(ix, person, t.id)) {
         count++;
         if (newest === null || newer(n, newest)) newest = n;

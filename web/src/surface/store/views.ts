@@ -218,6 +218,17 @@ export function chatOf(rows: Rows, me: string, sid: string): string | null {
   return derive.isBot(ix, sid) ? (derive.conversationOf(ix, sid, me)?.id ?? null) : sid
 }
 
+/**
+ * The thread the open page talks to and shows: a bot's page talks to the reader's conversation with it, every other
+ * page to its own thread. The bot itself while its own turns are shown, or while the reader has no conversation yet.
+ * What acts on "the open thread's conversation" (find, the box's keys, stop) asks here, never `loc.thread`.
+ */
+export function talkOf(s: { rows: Rows; me: string; loc: { thread: string | null }; own: string | null }): string | null {
+  const sid = s.loc.thread
+  if (!sid || s.own === sid) return sid
+  return chatOf(s.rows, s.me, sid) ?? sid
+}
+
 /** The page a thread is read on: the caller's own conversation with a bot is on the bot's page, every other thread on its own. */
 export function pageOf(rows: Rows, me: string, sid: string): string {
   const ix = ixOf(rows)

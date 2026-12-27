@@ -217,14 +217,17 @@ export function ThreadPane({ sid, sheet = false }: {
   }, [seen, seenTalk, held])
   const cid = talk?.id ?? sid
   // The bot's own turns, in place of the conversation (the side column's entry).
-  const own = useS((s) => s.own === sid) && cid !== sid
+  const own = useS((s) => s.own === sid) && chat !== sid
+  // A bot the reader has no conversation with yet: there is nothing to act on, only a box, whose first message
+  // makes the conversation. Nothing here reads or changes the bot's own thread (design 028 3.1).
+  const lone = chat === null
   const answerNeed = useAnswerNeed()
   const refused = useRefused(cid)
   // Whose name is being edited, so moving to another thread ends the edit.
   const [renaming, setRenaming] = useState<string | null>(null)
   const [confirm, dialog] = useConfirm()
   // The question turned to above the box, when several are open (an id, so another thread's never matches).
-  const [turned, setTurned] = useState<string | null>(() => landing(surface.get().arrive, sid)?.need ?? null)
+  const [turned, setTurned] = useState<string | null>(() => (landing(surface.get().arrive, sid) ?? landing(surface.get().arrive, cid))?.need ?? null)
   const missing = useS((s) => s.missing[sid] === true)
   const listHidden = useS((s) => s.listHidden)
   const sideHidden = useS((s) => s.sideHidden)
@@ -248,7 +251,7 @@ export function ThreadPane({ sid, sheet = false }: {
   const shown = useConversation(cid).items
   const liveTurn = shown.some((i) => i.kind === 'work' && !i.settled)
   // The last message the agent has not read yet: ↑ in an empty box takes it back to edit.
-  const takeBack = useMemo(() => [...shown].reverse().find(takesBack) ?? null, [shown])
+  const takeBack = useMemo(() => (lone ? null : ([...shown].reverse().find(takesBack) ?? null)), [shown, lone])
   const finished =
     !!thread &&
     status !== 'running' &&
@@ -302,9 +305,9 @@ export function ThreadPane({ sid, sheet = false }: {
     thread.session.owner.id === me ? null : thread.session.owner.name
   const slack = thread.session.origin.slack
   const settings = talk.session.settings
-  const working = status === 'running' || status === 'starting' || liveTurn
+  const working = !lone && (status === 'running' || status === 'starting' || liveTurn)
 
-  const next = nextStep(talk, turned, refused)
+  const next = lone ? null : nextStep(talk, turned, refused)
   const step = next?.kind === 'merge' && held.includes(heldKey('merge', next.pull.id)) ? null : next
   const reply = replyTo(
     surface,
@@ -370,8 +373,8 @@ export function ThreadPane({ sid, sheet = false }: {
 
   const foot = (
     <>
-      <LiveStatus sid={own ? sid : cid} />
-      {!own && <Receipts sid={cid} {...(phone && { className: 'mb-2' })} />}
+      {(own || !lone) && <LiveStatus sid={own ? sid : cid} />}
+      {!own && !lone && <Receipts sid={cid} {...(phone && { className: 'mb-2' })} />}
       {own ? (
         // No one writes in a bot's own thread (design 028 3.1): the way back to where they do.
         <div className={cn(!phone && COMPOSER, 'mb-0 flex items-center gap-3 rounded-xl border py-1.5 pr-1.5 pl-4')} data-slot="own">
@@ -405,22 +408,27 @@ export function ThreadPane({ sid, sheet = false }: {
                   ? 'Reply…'
                   : 'Reply in this thread…'
           }
-          above={<Tray key={cid} thread={talk} step={step} onTurn={setTurned} onDone={phone && proposed ? onDone : undefined} />}
+          above={lone ? undefined : <Tray key={cid} thread={talk} step={step} onTurn={setTurned} onDone={phone && proposed ? onDone : undefined} />}
+          noFiles={lone}
           onSend={reply}
           onUp={() => {
             if (!takeBack) return false
             void surface.withdraw(cid, takeBack, { edit: true })
             return true
           }}
-          onElsewhere={(text) => {
-            surface.elsewhere(cid, text)
-            document.querySelector<HTMLElement>(`[data-draft="t:${cid}"]`)?.focus()
-          }}
+          onElsewhere={
+            lone
+              ? undefined
+              : (text) => {
+                  surface.elsewhere(cid, text)
+                  document.querySelector<HTMLElement>(`[data-draft="t:${cid}"]`)?.focus()
+                }
+          }
           onStop={working ? () => surface.stop(cid) : undefined}
           className={phone ? undefined : cn(COMPOSER, 'mb-0')}
           // A thread from Slack keeps the settings Slack gave it.
           tools={
-            !slack && (
+            !slack && !lone && (
               <SettingsPickers
                 value={{
                   model: settings.model ?? undefined,
@@ -433,7 +441,7 @@ export function ThreadPane({ sid, sheet = false }: {
         />
       )}
       {/* A phone has these at its head. */}
-      {!phone && <ThreadLine thread={thread} working={working} menu={menu} onDone={onDone} />}
+      {!phone && <ThreadLine thread={thread} working={working} menu={menu} onDone={onDone} onStop={() => surface.stop(cid)} />}
     </>
   )
 
@@ -543,7 +551,13 @@ export function ThreadPane({ sid, sheet = false }: {
         </div>
       )}
       <Delivered results={thread.results} />
-      {own ? <Conversation sid={sid} /> : <Conversation sid={cid} above={cid !== sid ? sid : undefined} />}
+      {own ? (
+        <Conversation sid={sid} />
+      ) : lone ? (
+        <div className="min-h-0 flex-1" data-conversation-pending />
+      ) : (
+        <Conversation sid={cid} above={cid !== sid ? sid : undefined} />
+      )}
       <ConnectCard />
       {phone ? <Foot>{foot}</Foot> : foot}
     </div>
