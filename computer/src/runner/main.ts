@@ -558,7 +558,7 @@ function quit() {
   quitting = true;
   log.info('runner exiting', ss?.key ?? `spare ${spec.id}`);
   if (s) out({ t: 'report', report: report('stopped') });
-  s?.end();
+  const said = s?.end().catch(() => {}); // what its turn withheld from Slack
   void api?.close();
   spare?.close();
   server.close();
@@ -569,7 +569,7 @@ function quit() {
   secrets.cleanup();
   host?.end();
   // Interrupted downloads leave `<path>.error` for the next runner's model to find.
-  void Promise.race([interruptDownloads(), new Promise((r) => setTimeout(r, 2000))]).then(() => setTimeout(() => process.exit(0), 200));
+  void Promise.race([Promise.all([interruptDownloads(), said]), new Promise((r) => setTimeout(r, 2000))]).then(() => setTimeout(() => process.exit(0), 200));
 }
 
 mkdirSync(path.dirname(spec.socket), { recursive: true });

@@ -26,7 +26,7 @@ import type { Attachment } from './attachments.js';
 import { labelled, type Mentioned } from './names.js';
 import { log } from '../log.js';
 import type { PermissionMode } from '../protocol.js';
-import { fromOther, senderOf } from './not-the-persons.js';
+import { attends, fromOther, senderOf } from './not-the-persons.js';
 import { prefaced, turned } from './role-notes.js';
 import { fileSender, type FileSender, type FileUpload } from './send-file.js';
 import { fmtBytes } from './format.js';
@@ -34,7 +34,7 @@ import { cardSender } from './post-card.js';
 import { TIERS, takeTier } from '../tiers.js';
 import { FIRST_THINKING_CARD_MS, OPENING_THINKING_CARD_MS, THINKING_CARD_MS, ThinkingCards } from './thinking.js';
 import { ReminderFilter } from './stream.js';
-import { Silence } from './silence.js';
+import { Silence, Unmarking, unmarked } from './silence.js';
 import { SILENT } from './system-prompt.js';
 import { close, type Compactor, type Gate, type Harness, type HarnessEvent, type HarnessKind, type Running, type StartSpec, type TaskRecord } from './harness/types.js';
 import { claude } from './harness/claude/harness.js';
@@ -105,11 +105,11 @@ export class Session {
     const g = this.guard(t, end);
     return this.hooks.secrets?.filter(g, end) ?? g;
   });
-  /** Start of the current text block, held back while it could still be SILENT. */
-  private held?: string;
+  /** The current text block, less a SILENT at either end. */
+  private block?: Unmarking;
   /** When the oldest model text not yet passed to the segment was made (`performance.now()`): held text is timed from the model's delta, not its release (design 022, 8.2). */
   private heldSince?: number;
-  private silence = new Silence();
+  readonly silence = new Silence();
   /** This turn showed something besides thinking. */
   private spoke = false;
   /** A message went into a running turn and no turn began since: the harness may start one on its own (shadow.ts). */
@@ -219,7 +219,7 @@ export class Session {
     // Mid-turn messages land at the next tool boundary, like Claude Code's queue.
     Effect.runSync(h.send({ text: body, attachments: atts }, this.busy && !urgent ? 'steer' : 'queue', from?.turnId));
     this.hooks.turns?.pushed(this.busy && !urgent, person ? 'person' : 'agent', from?.turnId);
-    this.silence.sent(person, this.busy && !urgent);
+    this.silence.sent(attends(from?.actor, { first: this.fresh && !this.turnStart, actor: this.hooks.work?.role()?.name === 'actor' }), this.busy && !urgent, mentioned === false);
     if (this.busy) return void (person && !urgent && this.heldSteer.arm());
     this.addressed = mentioned === undefined || mentioned === true;
     this.beginTurn();
@@ -284,10 +284,13 @@ export class Session {
     this.ensureHarness();
   }
 
-  /** The runner is quitting: the harness's scope closes now (its finalizers end its process), not at exit. */
-  end() {
+  /** The runner is quitting: the harness's scope closes now (its finalizers end its process), not at exit. Settles once what a running turn withheld is posted. */
+  async end() {
     const run = this.run;
     (this.run = undefined), run && close(run);
+    if (!this.silence.shown) return;
+    this.emit(this.textFilter.flush(), true);
+    await Promise.all([this.silence.release(), this.seg?.close()]);
   }
 
   /** The harness, started if it is not up. */
@@ -311,7 +314,7 @@ export class Session {
   }
 
   /** What a turn about to end with `last` is asked first (page.ts). */
-  readonly remind = async (last?: string) => this.silence.asked(await this.hooks.page?.reminder(last), last);
+  readonly remind = (last?: string) => this.silence.asked(this.hooks.page?.reminder(last), last);
 
   /** A claimed spare's harness (work 069, harness/claude/spare.ts): already up, as a prewarmed one is. */
   claimed(run: Running, parkedMs?: number) {
@@ -392,7 +395,7 @@ export class Session {
         return;
       case 'block':
         this.output();
-        if (e.phase === 'end') return this.emit(this.textFilter.flush(), true), this.thinking.stop(e.id);
+        if (e.phase === 'end') return this.emit(this.textFilter.flush(), true), (this.block = undefined), this.thinking.stop(e.id);
         if (e.kind === 'thinking')
           this.thinking.start(e.id, this.timeline.opening ? OPENING_THINKING_CARD_MS : this.addressed && !this.seg && !this.spoke ? FIRST_THINKING_CARD_MS : THINKING_CARD_MS);
         else if (e.kind === 'tool' && e.name) {
@@ -401,7 +404,7 @@ export class Session {
             this.spoke = true;
             this.timeline.setTask({ id: e.id, name: e.name, title: `${e.name}…`, status: 'in_progress' });
           }
-        } else if (e.kind === 'text') this.held = '';
+        } else if (e.kind === 'text') this.block = new Unmarking();
         return;
       case 'live':
         this.output();
@@ -442,17 +445,13 @@ export class Session {
   }
 
   /**
-   * Model text → the live message. The start of each text block is held back
-   * while it could still be SILENT; SILENT itself is never shown.
+   * Model text → the live message, without a SILENT that begins or ends its
+   * block (silence.ts), which is never shown.
    */
   private emit(t: string, end = false) {
-    if (this.held !== undefined) {
-      const s = (this.held += t).trimStart();
-      if (!end && SILENT.startsWith(s)) return;
-      this.held = undefined;
-      t = s.startsWith(SILENT) ? s.slice(SILENT.length).trimStart() : s;
-      if (t && this.seg?.endsWithText()) this.out.text('\n\n');
-    }
+    const first = this.block && !this.block.shown;
+    t = this.block ? this.block.push(t, end) : unmarked(t);
+    if (t && first && this.seg?.endsWithText()) this.out.text('\n\n');
     if (!t) {
       if (end) this.heldSince = undefined; // a block that showed nothing (whitespace, SILENT, all filtered) leaves no stamp for the next
       return;
@@ -473,6 +472,7 @@ export class Session {
     if (!panel?.running || panel.dropped) {
       if (this.busy) this.rotate(); // the panel is posted below what streamed so far; narration continues under it
       panel = this.thread.panel((id) => this.stopTask(id), this.silence.shown && this.silence.after());
+      this.silence.closing(panel.posted);
       this.panels.push(panel);
     }
     panel.onEvent(e);
@@ -512,21 +512,20 @@ export class Session {
   private endTurn(failure?: string) {
     if (!this.busy) return;
     // A stopped turn never sees its text block end: post what the filters still hold.
-    const rest = this.textFilter.flush();
-    if (rest) this.emit(rest, true);
+    this.emit(this.textFilter.flush(), true);
     this.shadow.turnEnded(this.ctxTokens, !this.pending); // a held-over message may start the next turn at once
-    const silent = this.silence.ended(!!failure);
+    const { silent, hidden } = this.silence.ended(!!failure);
     const reason = failure && (failure === 'error_during_execution' ? 'interrupted' : failure); // Claude Code's word for a stop (or a failure)
-    this.hooks.turns?.ended(silent, failure), this.hooks.api?.ended(failure, silent);
+    this.hooks.turns?.ended(hidden, failure), this.hooks.api?.ended(failure, silent);
     clearInterval(this.ticker), this.heldSteer.cancel();
     this.thinking.clear();
     this.timeline.endTurn(reason);
-    this.history = this.held = this.heldSince = undefined;
+    this.history = this.block = this.heldSince = undefined;
     const seg = this.seg;
     this.seg = undefined;
     this.busy = false;
     // Off the pump (turn-close.ts): the next turn's events don't wait for chat.stopStream.
-    if (silent) return (log.info(`${this.info.key}: stayed silent`), this.closer.discard(seg));
+    if (hidden) return (log.info(`${this.info.key}: stayed silent`), this.closer.discard(seg));
     const footer = (reason ? `⏹ ${reason} · ` : '') + this.statusLine(Date.now() - this.turnStart, false);
     const touched = this.touched;
     this.closer.finish(seg ?? this.segment(), footer, () => {

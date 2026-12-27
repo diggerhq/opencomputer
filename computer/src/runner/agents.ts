@@ -51,6 +51,8 @@ export class AgentsPanel {
   private waiting: boolean;
   /** Its turn ended silent: never posted. */
   dropped = false;
+  /** Of a panel that waits: its first message is out, or never will be. */
+  readonly posted: Promise<void>;
 
   constructor(
     private client: WebClient,
@@ -60,7 +62,11 @@ export class AgentsPanel {
   ) {
     panels.set(this.id, this);
     this.waiting = !!after;
-    void after?.then((show) => ((this.waiting = false), show ? this.render(true) : (this.dropped = true)));
+    this.posted = (after ?? Promise.resolve(false)).then(async (show) => {
+      this.waiting = false;
+      if (show) await this.write();
+      else this.dropped = !!after;
+    });
   }
 
   get running() {
@@ -147,8 +153,12 @@ export class AgentsPanel {
     else if (this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      this.chain = this.chain.then(() => this.send()).catch((e) => log.warn('agents panel', e?.data?.error ?? e?.message ?? e));
+      void this.write();
     }, now ? 0 : RENDER_MS);
+  }
+
+  private write(): Promise<unknown> {
+    return (this.chain = this.chain.then(() => this.send()).catch((e) => log.warn('agents panel', e?.data?.error ?? e?.message ?? e)));
   }
 
   private async send() {
