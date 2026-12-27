@@ -54,6 +54,7 @@ import {
 } from '@/components/ui/dialog'
 import { NativeSelect } from '@/components/ui/native-select'
 import { notifyError } from '@/lib/errors'
+import { useCopy } from '@/lib/use-copy'
 import { cn } from '@/lib/utils'
 import {
   admitManagedAgentInput,
@@ -632,8 +633,6 @@ export default function ManagedAgentDetail({
   const [searchParams] = useSearchParams()
   const agentId = agentIdOverride ?? params.agentId ?? ''
   const [standaloneTab, setStandaloneTab] = useState<DetailTab>('playground')
-  const [starterCopied, setStarterCopied] = useState(false)
-  const [continuationCopied, setContinuationCopied] = useState(false)
   const requestedRouteTab = params.tab as DetailTab | undefined
   const routeTab =
     requestedRouteTab === 'github' ? 'connections' : requestedRouteTab
@@ -819,6 +818,16 @@ export default function ManagedAgentDetail({
     projectCloneCommand(project.project.id)
   const continuationPreparing =
     project?.templateSource && !project.templateSource.cloneReady
+  const [continuationCopied, copyContinuation] = useCopy(
+    () => continuationCommand || '',
+    undefined,
+    "Couldn't copy the command.",
+  )
+  const [starterCopied, copyStarter] = useCopy(
+    () => (project ? createStartCommand(project.project.slug) : ''),
+    undefined,
+    "Couldn't copy the command.",
+  )
 
   const selectPlaygroundSession = (sessionId?: string) => {
     setAdoptedPlaygroundId(undefined)
@@ -1000,11 +1009,7 @@ export default function ManagedAgentDetail({
         }
         actions={
           project && continuationCommand ? (
-            <Dialog
-              onOpenChange={(open) => {
-                if (!open) setContinuationCopied(false)
-              }}
-            >
+            <Dialog>
               <DialogTrigger asChild>
                 <Button variant="outline" size="sm">
                   <TerminalSquare /> Continue locally
@@ -1022,16 +1027,7 @@ export default function ManagedAgentDetail({
                   <code>{continuationCommand}</code>
                 </pre>
                 <div className="flex justify-end">
-                  <Button
-                    onClick={() => {
-                      void navigator.clipboard
-                        .writeText(continuationCommand)
-                        .then(() => setContinuationCopied(true))
-                        .catch((error) =>
-                          notifyError("Couldn't copy the command.", error),
-                        )
-                    }}
-                  >
+                  <Button onClick={copyContinuation}>
                     {continuationCopied ? <Check /> : <Clipboard />}
                     {continuationCopied ? 'Copied' : 'Copy command'}
                   </Button>
@@ -1154,18 +1150,7 @@ export default function ManagedAgentDetail({
                     {starterCommands(project.project.slug).join('\n')}
                   </code>
                 </pre>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    void navigator.clipboard
-                      .writeText(createStartCommand(project.project.slug))
-                      .then(() => setStarterCopied(true))
-                      .catch((error) =>
-                        notifyError("Couldn't copy the command.", error),
-                      )
-                  }}
-                >
+                <Button variant="outline" size="sm" onClick={copyStarter}>
                   {starterCopied ? <Check /> : <Clipboard />}
                   {starterCopied ? 'Copied' : 'Copy command'}
                 </Button>

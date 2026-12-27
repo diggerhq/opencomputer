@@ -199,5 +199,22 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    // A screen copies through useCopy, which says "Copied" only once the clipboard has it and
+    // tells of a failure, the same on every screen.
+    files: ['src/**/*.tsx'],
+    ignores: ['src/**/*.test.tsx'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'navigator',
+          property: 'clipboard',
+          message:
+            'Use useCopy (src/lib/use-copy.ts), or CopyRow, CopyCommand or CopyOver (src/components/copy-row.tsx) for a value with its Copy button.',
+        },
+      ],
+    },
+  },
   prettier,
 )

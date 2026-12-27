@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Copy, Mail, MoreHorizontal, UserPlus } from 'lucide-react'
 import { notifyError } from '@/lib/errors'
 import { useTransientFlag } from '@/lib/use-transient-flag'
+import { useCopy } from '@/lib/use-copy'
 import { useAuth } from '@/hooks/useAuth'
 import { organizationPlanLabel } from '@/lib/plan-label'
 import {
@@ -222,18 +223,9 @@ function Organization() {
 
 /** Copy, then "Copied" with a check for a moment once the clipboard has it. */
 function CopyButton({ value }: { value: string }) {
-  const [copied, markCopied] = useTransientFlag(1500)
+  const [copied, copy] = useCopy(value)
   return (
-    <SettingsAction
-      type="button"
-      onClick={() =>
-        void navigator.clipboard
-          .writeText(value)
-          .then(markCopied, (e) =>
-            notifyError("Couldn't copy to clipboard.", e),
-          )
-      }
-    >
+    <SettingsAction type="button" onClick={copy}>
       {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
       {copied ? 'Copied' : 'Copy'}
     </SettingsAction>

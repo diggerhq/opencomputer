@@ -44,6 +44,7 @@ import {
   type Tab,
 } from './route'
 import { useLog, type Log } from './use-log'
+import { useCopy } from '@/lib/use-copy'
 
 // Inspect (work 026, 4.4 and 4.5): every thread that ever ran, the latest
 // first, and the open one raw: its whole log as a terminal draws it, its
@@ -913,6 +914,7 @@ function TermLine({
   pick: () => void
   pickCall?: () => void
 }) {
+  const [, copyLink] = useCopy(() => location.origin + link())
   return (
     <div
       data-seq={l.seq}
@@ -959,9 +961,7 @@ function TermLine({
         <Pressable
           type="button"
           className="text-faint hover:text-strong"
-          onClick={() =>
-            void navigator.clipboard?.writeText(location.origin + link())
-          }
+          onClick={copyLink}
         >
           copy link
         </Pressable>

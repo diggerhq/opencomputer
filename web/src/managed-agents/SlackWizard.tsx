@@ -23,7 +23,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { StatusBadge } from '@/components/status-badge'
 import { notifyError, notifySuccess } from '@/lib/errors'
-import { useTransientFlag } from '@/lib/use-transient-flag'
+import { useCopy } from '@/lib/use-copy'
 import { cn } from '@/lib/utils'
 import {
   completeManagedAgentSlack,
@@ -202,7 +202,9 @@ export function ManagedSlackWizard({
   const [editing, setEditing] = useState(false)
   const [verificationBaseline, setVerificationBaseline] = useState<string>()
   const [confirmDisconnect, setConfirmDisconnect] = useState(false)
-  const [copied, markCopied] = useTransientFlag(1500)
+  const [copied, copy] = useCopy(() =>
+    JSON.stringify(manifest?.manifest, null, 2),
+  )
   // The platform's reason a manual save is refused while an automated setup
   // owns this connection or the pasted manifest is stale.
   // A platform refusal the person can act on from here: an automated setup
@@ -514,15 +516,7 @@ export function ManagedSlackWizard({
                     Copy this manifest, then create the app from it in Slack.
                   </p>
                   <div className="flex flex-wrap items-center gap-3">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        void navigator.clipboard
-                          .writeText(JSON.stringify(manifest.manifest, null, 2))
-                          .then(markCopied)
-                      }}
-                    >
+                    <Button variant="outline" size="sm" onClick={copy}>
                       {copied ? <Check /> : <Copy />}
                       {copied ? 'Copied' : 'Copy manifest'}
                     </Button>
