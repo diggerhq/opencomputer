@@ -527,6 +527,7 @@ export default defineConfig({
             "test/computer-ci-link.test.ts",
             "test/ci-overflow.test.ts",
             "test/ci-overflow-images.test.ts",
+            "test/ci-paths.test.ts",
             "test/ci-status.test.ts",
             "test/managed-model-fallback.test.ts",
             "test/workspace-export.test.ts",
