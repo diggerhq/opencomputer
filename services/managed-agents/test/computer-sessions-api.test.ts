@@ -240,6 +240,7 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
     waitUntil: (p) => void pendingWork.push(p),
     scheduleRecover: async (at) => void recovers.push(at),
     setting: (key) => settings.get(key),
+    put: (key, value) => void settings.set(key, value),
     machineGone: () => state.machineGone,
     now: () => clock,
     ...(options.telemetry ? { telemetry: options.telemetry } : {}),

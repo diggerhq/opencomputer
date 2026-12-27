@@ -215,6 +215,7 @@ export interface SessionsApiDeps {
   waitUntil: (promise: Promise<unknown>) => void;
   scheduleRecover: (at: number) => Promise<void>;
   setting: (key: string) => string | undefined;
+  put: (key: string, value: string) => void;
   /** The machine is torn down, or on its way (a park, a failed start, a deletion): the runners that were on it are gone. */
   machineGone: () => boolean;
   now?: () => number;

@@ -360,8 +360,8 @@ const MACHINE_RETRY_MS = 30_000;
 export const HOST_DIAL_MS = 15 * 60_000;
 /** Rebuilds in a row before the waiting entries are reported `computer_unavailable`. */
 const HOST_DIAL_REBUILDS = 1;
-/** The states in which no runner of the machine can still run: its VM is deleted, being deleted, or being built again. */
-const MACHINE_GONE: ReadonlySet<ComputerState> = new Set(["parking", "parked", "waking", "failed", "deleting", "deleted"]);
+/** The states in which no runner of the machine can still run: its VM is gone or going. Not `waking`: the new VM's host may be up. */
+const MACHINE_GONE: ReadonlySet<ComputerState> = new Set(["parking", "parked", "failed", "deleting", "deleted"]);
 /** The settings the Slack actor carries over (spec 43.1); the bot token goes sealed. */
 const SLACK_SETTINGS = ["slackTeamId", "slackTeamName", "slackBotUserId", "slackBotToken", "slackInstallerUserId"];
 
@@ -727,6 +727,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       waitUntil: (promise) => ctx.waitUntil(promise),
       scheduleRecover: (at) => this.scheduleRecover(at),
       setting: (key) => this.setting(key),
+      put: (key, value) => this.put(key, value),
       machineGone: () => MACHINE_GONE.has(this.lifecycle.row()?.state ?? "ready"),
       telemetry: this.apiTelemetry,
       log: (sessionId) => this.actors.log(sessionId),
