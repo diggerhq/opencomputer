@@ -13,7 +13,7 @@ export interface SubmittedView {
   callback_id?: string;
   private_metadata?: string;
   state?: {
-    values?: Record<string, Record<string, { value?: string | null; selected_option?: { value?: string } | null; selected_options?: { value?: string }[] | null }>>;
+    values?: Record<string, Record<string, { value?: string | null; selected_option?: { value?: string } | null; selected_options?: { value?: string }[] | null; selected_users?: string[] | null }>>;
   };
 }
 

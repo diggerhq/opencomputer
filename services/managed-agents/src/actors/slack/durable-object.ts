@@ -38,6 +38,7 @@ import {
   declinedText,
   defaultSetText,
   decodeAccessId,
+  decodeAccessOpenId,
   grantedText,
   listIsOpenText,
   noSessionText,
@@ -47,6 +48,7 @@ import {
   onlyGrantorChangesText,
   ownerDecidesText,
   parseAccessCommand,
+  pickSomeoneText,
   requestPost,
   requestSentText,
   type SlackCommand,
@@ -55,6 +57,7 @@ import {
   computerHeld,
   sessionGoneText,
 } from "./access.js";
+import { ACCESS_VIEW, ownerView, readOnlyView, submittedKey, submittedPeople } from "./access-view.js";
 import {
   joinRequestMessages,
   normalizeJob,
@@ -64,6 +67,7 @@ import {
   type SlackInteraction,
   type SlackMessageJob,
   type SlackResult,
+  type SubmittedView,
   slackApi,
   slackRateLimited,
   slackThreadUrl,
@@ -310,7 +314,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   /**
    * An interaction while Slack waits (a button's trigger lasts three seconds; a modal's errors keep it
    * open). The secret, variable, connection and subscription modals and their buttons are Computer's,
-   * as the presser; any other interaction is accepted and queued.
+   * as the presser; the Access button and its modal are answered here; any other interaction is accepted and queued.
    */
   async interact(id: string, body: unknown): Promise<SlackModalReply> {
     await this.ready();
@@ -318,6 +322,13 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     const interaction = isRecord(body) ? (body as SlackInteraction) : null;
     const userId = interaction?.user?.id;
     if (!interaction || !userId) return {};
+    const accessKey = decodeAccessOpenId(interaction.actions?.[0]?.action_id ?? "");
+    if (accessKey || (interaction.type === "view_submission" && interaction.view?.callback_id === ACCESS_VIEW)) {
+      if (interaction.team?.id !== settings.get(this.sql, "slackTeamId")) return {};
+      if (!accessKey) return this.accessSubmitted(interaction.view ?? {}, userId);
+      await this.openAccess(interaction, accessKey, userId);
+      return {};
+    }
     if (!computerHeld(interaction)) {
       await this.accept({ kind: "interaction", id, body });
       return {};
@@ -650,6 +661,43 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       this.ctx.waitUntil(this.sendOwedNow());
     }
     if (request.messageTs) await this.slack("chat.update", { channel: where.channelId, ts: request.messageTs, ...answeredPost(verb === "allow" ? grantedText(userId, requester) : declinedText(requester)) });
+  }
+
+  /**
+   * The Access button: a modal with who drives the session, which its owner can change. Answers that are no modal are
+   * ephemerals, not `respond`: the button sits under the session's first reply, which stays.
+   */
+  private async openAccess(interaction: SlackInteraction, key: string, userId: string): Promise<void> {
+    const where = this.whereOf(interaction, userId, key);
+    if (!where) return;
+    const p = await this.principal(userId);
+    if (!p) return this.ephemeral(where, ONLY_MEMBERS_TEXT);
+    const sid = threads.sessionOf(this.sql, key);
+    const session = sid ? await this.sessionOf(sid) : null;
+    if (!session) return this.ephemeral(where, noSessionText());
+    const owner = this.slackIdOf(session.owner);
+    const writers = this.shownWriters(session.writers, session.owner);
+    const view = p.subject === session.owner ? ownerView(key, owner, writers) : readOnlyView(owner, writers);
+    const r = await this.slack("views.open", { trigger_id: interaction.trigger_id, view });
+    if (!r.ok) console.warn(JSON.stringify({ level: "warn", event: "slack.access_modal_failed", error: r.error ?? "unknown_error" }));
+  }
+
+  /** The Access modal's Save: `thread.writers`, as `!access` sets it; Org decides who may. An error keeps the modal open. */
+  private async accessSubmitted(view: SubmittedView, userId: string): Promise<SlackModalReply> {
+    const p = await this.principal(userId);
+    if (!p) return { errors: { who: ONLY_MEMBERS_TEXT } };
+    const key = submittedKey(view);
+    const sid = key ? threads.sessionOf(this.sql, key) : undefined;
+    const session = sid ? await this.sessionOf(sid) : null;
+    if (!sid || !session) return { errors: { who: noSessionText() } };
+    const people = submittedPeople(view);
+    if (!people) return { errors: { people: pickSomeoneText() } };
+    const writers = people === "members" ? people : [...new Set([`user:${session.owner}`, ...people.map((id) => this.byOfSlack(id))])];
+    const reply = await orgOf(this.env, this.org()).mutate(p, { name: "thread.writers", args: { sid, writers } });
+    if (!("error" in reply)) return {};
+    const { code } = reply.error;
+    // Org answers `not_found` to a member who neither owns the session nor is an admin.
+    return { errors: { who: code === "refused" || code === "forbidden" || code === "not_found" ? onlyGrantorChangesText(this.slackIdOf(session.owner)) : `That did not work (${code}).` } };
   }
 
   /** Where an interaction's answers go: its channel and thread. */
