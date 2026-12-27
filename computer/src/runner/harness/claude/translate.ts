@@ -12,7 +12,8 @@
 //   the main thread's last message carrying an `error`) ends `error`, so it
 //   is failed, not completed; unless it was a refusal for credits or a denied
 //   model, which their own records already report;
-// - a `result` for no turn is dropped (`isNoTurn`): a turn ends on its own.
+// - a `result` for no turn is dropped (`isNoTurn`), when the main thread said
+//   nothing since the last one: a turn that began always ends.
 
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { resultText } from '../../format.js';
@@ -105,6 +106,8 @@ export class Translator {
   private held: HarnessEvent[] = [];
   /** The main thread's last message's `error` this turn; null: one its own record reports (credits, a denied model). */
   private apiError?: string | null;
+  /** The main thread said something since the last `result`: the next one ends its turn. */
+  private spoke = false;
   /** Commands or subagents run in the background; Claude Code's housekeeping (`ambient`) does not count. */
   background = false;
 
@@ -131,6 +134,7 @@ export class Translator {
 
   private message(m: SDKMessage): HarnessEvent[] {
     const e = m as unknown as Fields;
+    if ((e.type === 'stream_event' || e.type === 'assistant') && !e.parent_tool_use_id) this.spoke = true;
     switch (e.type) {
       case 'system':
         return this.system(e);
@@ -141,7 +145,8 @@ export class Translator {
       case 'user':
         return e.parent_tool_use_id ? [] : results(e.message?.content);
       case 'result': {
-        if (isNoTurn(m)) return [];
+        if (isNoTurn(m) && !this.spoke) return [];
+        this.spoke = false;
         const apiError = this.apiError;
         this.apiError = undefined;
         // `error_during_execution` is a stopped turn or a failed one: Session and TurnEvents know which.

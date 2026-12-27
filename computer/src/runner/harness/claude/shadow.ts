@@ -25,9 +25,11 @@
 //   `system/status: requesting`, then 3 s to `message_start`);
 // - a swap resets what the session knows (count, timers): the compacted
 //   conversation is never forked again on the old count;
-// - never started while a background command or subagent runs: a swap closes
-//   the old harness, and they would end with it. When they finish, the harness
-//   starts a turn, whose end asks again;
+// - never started, nor swapped in, while a background command or subagent
+//   runs: a swap closes the old harness, and they would end with it. (Only the
+//   swap is held: the runner's own idle exit still ends them.) When they
+//   finish, the harness mostly starts a turn, whose end asks again; for those
+//   that end without one it looks again every `recheckMs`;
 // - never adopted while a turn runs or a prompt is open, never more than one
 //   fork, at most `perHour` attempts per hour and one per `cooldownMs`;
 // - the fork's permission requests are denied until the swap (process.ts `deny`).
@@ -45,6 +47,9 @@ import { isNoTurn } from './translate.js';
 /** Why a fork failed, as its event tells it: codes only, the words go to the log. */
 type Failure = Pick<CompactionFact, 'error_type' | 'error_code'>;
 
+/** API errors that ask to wait, not ones that say something is wrong. */
+const LIMITED = new Set(['rate_limit', 'overloaded']);
+
 /** What Claude Code answers when there is nothing to compact. */
 const TOO_SHORT = 'Not enough messages';
 
@@ -59,6 +64,8 @@ export interface ShadowConfig {
   perHour: number;
   /** Wait this long after a turn ends, so its end-of-turn work goes first. */
   settleMs: number;
+  /** Look again this often while background work is all that holds a fork. */
+  recheckMs: number;
   /** A dropped fork's transcript is deleted this long after its process was told to go, and once more after its kill deadline. */
   deleteAfterMs: [number, number];
 }
@@ -70,6 +77,7 @@ export const DEFAULT_SHADOW: ShadowConfig = {
   cooldownMs: 2 * 60_000,
   perHour: 3,
   settleMs: 1_500,
+  recheckMs: 60_000,
   // Agent SDK close(): abort, SIGTERM 2 s later, SIGKILL 5 s after that; Claude Code flushing on SIGTERM can rewrite the file.
   deleteAfterMs: [500, 8_000],
 };
@@ -163,6 +171,8 @@ export class ShadowCompaction {
   private ctx = 0;
   private settle?: NodeJS.Timeout;
   private idle?: NodeJS.Timeout;
+  /** This turn's end already told of a fork held by background work. */
+  private held = false;
 
   constructor(
     private s: ShadowHost,
@@ -182,6 +192,7 @@ export class ShadowCompaction {
    */
   turnEnded(ctx: number, settle = true) {
     this.ctx = ctx;
+    this.held = false;
     this.clearTimers();
     const c = this.cfg();
     if (settle) this.settle = setTimeout(() => this.consider('turn'), c.settleMs);
@@ -219,6 +230,7 @@ export class ShadowCompaction {
       attempts: this.attempts,
       now,
     });
+    if (!due.start && due.why === 'background') return this.hold(kind);
     if (!due.start) return void (due.why !== 'small' && log.info(`fork compaction not started: ${due.why}`));
     this.attempts = [...this.attempts.filter((t) => now - t < 60 * 60_000), now];
     if (kind === 'idle') this.clearTimers();
@@ -231,6 +243,17 @@ export class ShadowCompaction {
     void this.s.setStatus('processing'); // housekeeping: the thread shows it is working
     inbox.push({ type: 'user', message: { role: 'user', content: '/compact' }, parent_tool_use_id: null } as never);
     void this.loop(a);
+  }
+
+  /** Background work holds the fork: say so once per turn end, and look again until it is done or something arrives. */
+  private hold(kind: 'turn' | 'idle') {
+    clearTimeout(this.settle);
+    this.settle = setTimeout(() => this.consider(kind), this.cfg().recheckMs);
+    this.settle.unref?.();
+    if (this.held) return;
+    this.held = true;
+    log.info('fork compaction not started: background');
+    this.s.hooks.turns?.compacted({ trigger: 'shadow', outcome: 'skipped', reason: 'background', before_tokens: this.ctx, paused_turn: false, duration_ms: 0, between_turns: true });
   }
 
   /** The fork's own loop: reads up to its `/compact` result, then swaps or drops it. Never reads past the result. */
@@ -264,12 +287,12 @@ export class ShadowCompaction {
     }
     if (a.cancelled) return this.drop(a, 'discarded', pre, post);
     log.warn(`fork compaction ${a.id}: failed: ${why.slice(0, 300)}`);
-    this.drop(a, 'failed', pre, post, { error_type: api ? 'provider_error' : 'harness_error', error_code: api ?? code });
+    this.drop(a, 'failed', pre, post, { error_type: !api ? 'harness_error' : LIMITED.has(api) ? 'provider_rate_limited' : 'provider_error', error_code: api ?? code });
   }
 
   private swap(a: Attempt, pre: number, post?: number, summary?: number) {
     // Synchronous from here: nothing can arrive between the check and the adoption.
-    if (a.cancelled || this.s.isBusy || this.s.openPrompt) {
+    if (a.cancelled || this.s.isBusy || this.s.openPrompt || this.s.background) {
       if (!a.cancelled) this.cancel();
       return this.drop(a, 'discarded', pre, post);
     }
