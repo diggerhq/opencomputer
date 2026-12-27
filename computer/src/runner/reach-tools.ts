@@ -8,12 +8,14 @@
 //
 // Invariants: what Org refuses is told, never worked around; a move a person's
 // choice stands in the way of becomes a proposal to them, never a retry; a
-// message to the caller's parent is queued behind its work, never steers it.
+// message to the caller's parent is queued behind its work, never steers it,
+// but for a bot's conversation, whose person waits (design 028 5.5).
 
 import { z } from 'zod';
 import { mintId } from '../session-ids.js';
 import { CloudError } from './cloud.js';
 import type { WhenInput } from './mutation-table.js';
+import type { StartBlock } from './start-block.js';
 import { sessionOf, underOf } from './threads.js';
 import { tool, type CalvinTool } from './tool.js';
 import { answer, explain, keyOf, mutate, type Work } from './work.js';
@@ -45,6 +47,8 @@ export interface Listed {
   /** Them, or how many (start-block.ts). */
   results?: unknown[] | number;
   schedules?: ListedSchedule[];
+  /** A conversation of the bot that reads the list: whose, when it last spoke, and that it wrote to the bot and was not written to since. */
+  conversation?: { key: string; spokeAt?: string | null; waits?: boolean | null } | null;
 }
 
 const parentOfRow = (t: Listed) => t.parent ?? t.parentSession ?? null;
@@ -65,6 +69,8 @@ export function listRow(t: Listed, me: string): string {
   if (needs.length) parts.push(`needs: ${needs.join('; ')}`);
   const made = Array.isArray(t.results) ? t.results.length : (t.results ?? 0);
   if (made) parts.push(`${made} result${made === 1 ? '' : 's'}`);
+  const talk = t.conversation;
+  if (talk) parts.push(`your conversation ${JSON.stringify(talk.key)}${talk.spokeAt ? `, last spoke ${talk.spokeAt.slice(0, 16).replace('T', ' ')} UTC` : ''}${talk.waits ? ', wrote to you and was not written to since' : ''}`);
   if (t.schedules?.length) parts.push(`schedules: ${t.schedules.map(scheduleWords).join('; ')}`);
   return parts.join('  ');
 }
@@ -85,7 +91,7 @@ export async function parentOf(w: Work): Promise<string | null> {
 const proposable = (e: unknown, other: boolean) =>
   e instanceof CloudError && (e.code === 'refused' ? e.reason === 'user_set' || e.reason === 'marked' : other && ['not_found', 'forbidden'].includes(e.code));
 
-export function reachTools(w: Work): CalvinTool[] {
+export function reachTools(w: Work, start?: StartBlock): CalvinTool[] {
   const own = () => w.session().id;
   const thisOr = (thread?: string) => (thread?.trim() ? sessionOf(w, thread) : Promise.resolve(own()));
   const tools = [
@@ -141,13 +147,13 @@ export function reachTools(w: Work): CalvinTool[] {
     ),
     tool(
       'tell_thread',
-      'Send a message to a thread under you, as a turn there: it steers the thread if it is working. Or to the thread you are under, your parent: what it would know, a finding, a blocker; it reads it when it is free.',
+      'Send a message to a thread under you, as a turn there: it steers the thread if it is working. Or to the thread you are under, your parent: what it would know, a finding, a blocker. It is read when the receiver next looks.',
       { thread: z.string().describe('The thread: a session id (cs_…) or its link'), message: z.string().min(1).max(100_000) },
       ({ thread, message }, call) =>
         answer('not told', async () => {
           const sid = await sessionOf(w, thread);
           const up = sid === (await parentOf(w));
-          await w.api.call('POST', `/sessions/${sid}/turns`, { body: { input: message, ifBusy: up ? 'queue' : 'steer' }, key: keyOf(call) });
+          await w.api.call('POST', `/sessions/${sid}/turns`, { body: { input: message, ifBusy: up && start?.is !== 'conversation' ? 'queue' : 'steer' }, key: keyOf(call) });
           return up ? `Told ${sid}, the thread you are under.` : `Told ${sid}.`;
         }),
     ),
@@ -160,7 +166,7 @@ export function reachTools(w: Work): CalvinTool[] {
     ),
     tool(
       'set_bot',
-      'Make this thread a bot, when the person asks for one: a conversation that does not end, which they come back to, and which keeps what it knows in its Doc. ' +
+      'Make this thread a bot, when the person asks for one: it does not end, keeps what it knows in its Doc, and talks with people in conversations of its own beneath it. ' +
         'Never on your own initiative. Only a top-level thread can be a bot: from a thread under another, start one with start_thread and `under: "top"`, then call this with its id. ' +
         '`bot: false` makes it an ordinary thread again; nothing else of it changes.',
       {

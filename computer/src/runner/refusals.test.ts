@@ -43,7 +43,7 @@ describe('a refusal, in words', () => {
     ['mark_done', done, 'waits_on_them', /waits on the person/],
     ['mark_done', done, 'working', /still at work/],
     ['propose_done', { outcome: 'Shipped' }, 'is_bot', /say what you did in your reply/],
-    ['doc_edit', { old: 'One', new: 'Two' }, 'doc_read_only', /tell_thread the bot/],
+    ['doc_edit', { old: 'One', new: 'Two' }, 'doc_read_only', /bot's own thread.*tell_thread/],
   ])('%s %o: %s', async (name, args, reason, words) => {
     expect(await answered(name, args, 409, refused(reason))).toMatch(words);
   });

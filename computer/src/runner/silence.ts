@@ -91,6 +91,11 @@ export class Silence {
     if (person && !aside) this.joined();
   }
 
+  /** Whether a person is in the running turn, or was in the last. */
+  get person(): boolean {
+    return this.attended;
+  }
+
   /** A person is in the running turn from here. */
   joined() {
     if (!this.running) return;

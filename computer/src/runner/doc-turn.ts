@@ -1,12 +1,12 @@
-// The Doc turn of a bot's renewal (design 028 5.2): in a fork of the
-// conversation that is about to be cleared, one turn in which the bot writes
-// its Doc, from which the next conversation goes on (start-block.ts). What it
+// The Doc turn of a bot's renewal (design 028 5.4): in a fork of the
+// session that is about to be cleared, one turn in which the bot writes
+// its Doc, from which the next session goes on (start-block.ts). What it
 // is told is most of what is kept (work 210, experiment A).
 //
 // Invariants:
 // - it can write the Doc and do nothing else. Every other tool is refused when
 //   it is called, and still listed: another list would cost the prompt cache of
-//   the whole conversation;
+//   the whole session;
 // - it writes once: the first save ends it, and TRIES refused ones do too;
 // - what is over the size, or drops a person's lines, is refused here, in
 //   words. Org would make the latter a proposal to someone who is not there.
@@ -24,7 +24,7 @@ const STRAYS = 8;
 /** `old` for the whole Doc. */
 const ALL = '*';
 
-const OTHER = 'Not now: this conversation is about to end, and only the Doc can be written. Write it with doc_edit.';
+const OTHER = 'Not now: this session is about to end, and only the Doc can be written. Write it with doc_edit.';
 
 export class DocTurn {
   saved = false;
@@ -44,17 +44,17 @@ export class DocTurn {
     const doc = (this.doc = await fetchDoc(this.work));
     const theirs = personsLines(doc);
     return [
-      `This conversation is about to end. You carry on in a new one that has only your Doc, the list of the threads beneath you that are not Done, and the last 20 messages. Bring the Doc up to date now. It is at most ${DOC_MAX} characters. Write only the Doc; do not reply to anyone, and use no other tool.`,
-      "Go through the conversation from its start, one message of the person's at a time, and for each ask what of it still holds. The Doc holds:",
+      `This session is about to end. You carry on in a new one that has only your Doc, the list of the threads beneath you that are not Done, and the last 20 messages. Bring the Doc up to date now. It is at most ${DOC_MAX} characters. Write only the Doc; do not reply to anyone, and use no other tool.`,
+      "Go through the session from its start, one thing a person said at a time, and for each ask what of it still holds. The Doc holds:",
       [
-        "- Standing instructions and preferences, in the person's own words, with any limits or exceptions.",
+        "- Standing instructions and preferences, in the person's own words, and whose where there are several people, with any limits or exceptions.",
         '- What they corrected: the value that holds now, and that the earlier one was wrong.',
         '- Decisions, each with its reason, who made it and when; and what was considered and turned down.',
         '- People: who they are, what they own, what each said or asked for that matters.',
         '- What is under way, what is open, who waits on whom, and dates.',
         '- Facts found by work that would be slow to find again, with exact names, numbers, paths and links.',
       ].join('\n'),
-      'Exact figures and names over description. Leave out what the list of threads shows, and what can be read again in a file or a thread, but say which. What the Doc already holds, revise: change what has changed, keep what still holds even if this conversation did not mention it, and drop only what is finished and will not be asked about.',
+      'Exact figures and names over description. Leave out what the list of threads shows, and what can be read again in a file or a thread, but say which. What the Doc already holds, revise: change what has changed, keep what still holds even if this session did not mention it, and drop only what is finished and will not be asked about.',
       `Write it with one call of doc_edit: \`old\` is \`${ALL}\` and \`new\` is the whole new Doc, which replaces all of it. Make the call even when little has changed.`,
       ...(theirs.length ? [`These lines the person wrote; they stay exactly as they are, in this order:\n---\n${theirs.join('\n---\n')}\n---`] : []),
       doc.text.trim() ? `The Doc now:\n---\n${doc.text}\n---` : 'The Doc is empty now.',

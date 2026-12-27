@@ -40,7 +40,7 @@ export interface HarnessSpec {
   only?: string;
 }
 
-const DENIED = { behavior: 'deny', message: 'Not now: this conversation is being compacted.' } as const;
+const DENIED = { behavior: 'deny', message: 'Not now: this session is being compacted.' } as const;
 
 /** What a spare is started with: everything but the session. */
 export type SpareSpec = Pick<HarnessSpec, 'canUseTool' | 'calvin' | 'hooks'>;

@@ -35,7 +35,7 @@ it('forks into a turn that may write the Doc and nothing else, then starts a con
   const turn = new DocTurn(work);
   const cwd = mkdtempSync(path.join(os.tmpdir(), 'calvin-renewal-'));
   const adopted: unknown[] = [];
-  const hooks = { start: { docTurn: () => turn, stillBot: async () => true } };
+  const hooks = { start: { is: 'self', docTurn: () => turn, mayStartAnew: async () => 'yes' } };
   const host = {
     info: { cwd, sdkSessionId: 'live-1' },
     isBusy: false,

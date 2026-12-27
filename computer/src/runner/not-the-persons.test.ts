@@ -24,4 +24,11 @@ describe('text that is not the person\'s', () => {
     expect(lines.at(-1)).toBe(`</${tag}>`);
     expect(block.split(`</${tag}>`)).toHaveLength(2);
   });
+
+  it("says between the threads of one bot that it is the bot speaking, and never that a person does", () => {
+    const line = (...a: Parameters<typeof fromOther>) => fromOther(...a).split('\n')[1];
+    expect(line('the thread cs_1', 'x', { t: 'self' })).toMatch(/your own thread.*not leave from the person/);
+    expect(line('the thread cs_2', 'x', { t: 'conversation', key: 'app:usr_a' })).toMatch(/your conversation "app:usr_a".*not that person's words/);
+    expect(line('OpenComputer', 'x', { t: 'platform' })).toContain('where it quotes a person, those are their words');
+  });
 });

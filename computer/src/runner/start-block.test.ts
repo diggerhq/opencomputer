@@ -1,9 +1,9 @@
-// What a bot's conversation starts from (design 028 5.1) and what a message is preceded by when Org does not answer: a
+// What a bot's sessions start from (design 028 5.3) and what a message is preceded by when Org does not answer: a
 // bot that goes on without its Doc, or a person's message held or lost for it, shows nowhere else.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CloudError } from './cloud.js';
 import { conversation } from './harness/title.js';
-import { BOT_NOTE, BOT_TURNED, inBlock, NOTE, TURNED } from './role-notes.js';
+import { CONVERSATION_NOTE, inBlock, NOTE, SELF_NOTE, TURNED } from './role-notes.js';
 import { StartBlock } from './start-block.js';
 
 const ME = 'cs_0000000000000001';
@@ -45,10 +45,10 @@ describe('the start block', () => {
 
     const b = rig(bot(3, 'Ship on Fridays.', [{ id: 'cs_a', title: 'Fix', state: 'needs_you', parent: ME, results: 2, needs: [{ id: 'nd_1', what: 'Which?' }] }]));
     const block = await b.say();
-    for (const part of [BOT_NOTE, 'Where it stands.', 'revision 3', 'Ship on Fridays.', 'nd_1 "Which?"', '2 results', '1 in all, as they stood at 2027-01-04 08:00 UTC']) expect(block).toContain(part);
+    for (const part of [SELF_NOTE, 'Where it stands.', 'revision 3', 'Ship on Fridays.', 'nd_1 "Which?"', '2 results', '1 in all, as they stood at 2027-01-04 08:00 UTC']) expect(block).toContain(part);
     expect(block).not.toContain(NOTE);
     expect(await b.say()).toBe('');
-    expect(await b.say('hi', false, false)).toBe(BOT_TURNED);
+    expect(await b.say('hi', false, false)).toBe('');
     b.start.lost();
     b.org.now = bot(4, 'Ship on Mondays.');
     expect(await b.say('hi', true)).toContain('Ship on Mondays.'); // owed after a compaction inside a turn: a steer brings it
@@ -72,9 +72,9 @@ describe('the start block', () => {
     org.now = bot(2);
     expect(await say()).toBe('');
     org.now = bot(3, 'x', [], `agent:${ME}`); // its own, but from a renewal that was dropped: this conversation does not know it
-    expect(await say()).toContain('changed');
+    expect(await say()).toContain('Changed since');
     org.now = bot(4);
-    expect(await say()).toContain('changed');
+    expect(await say()).toContain('Changed since');
     expect(await say()).toBe('');
     expect(start.docSaved(5, 6)).toBe(false); // on an edit it never read
   });
@@ -83,10 +83,10 @@ describe('the start block', () => {
     const { org, say } = rig(thread);
     await say();
     org.now = bot();
-    expect(await say()).toContain(BOT_NOTE);
+    expect(await say()).toContain(SELF_NOTE);
     org.now = thread;
     const back = await say();
-    expect(back).toContain('not a bot any more');
+    expect(back).toContain('no longer part of a bot');
     expect(back).toContain(NOTE);
     expect(await say()).toBe('');
   });
@@ -97,7 +97,7 @@ describe('the start block', () => {
     b.start.lost();
     b.org.now = null;
     const without = await b.say();
-    expect(without).toContain(BOT_NOTE);
+    expect(without).toContain(SELF_NOTE);
     expect(without).toContain('could not be loaded');
     b.org.now = bot();
     expect(await b.say()).toContain('Ship on Fridays.');
@@ -194,12 +194,110 @@ describe('the start block', () => {
     org.now = bot(2);
     const coming = start.read(false);
     org.now = thread;
-    expect(await start.stillBot()).toBe(false);
+    expect(await start.mayStartAnew()).toBe('no');
     await coming;
-    expect(start.before('hi', true)).toContain('changed');
+    expect(start.before('hi', true)).toContain('Changed since');
     org.now = null;
-    expect(await start.stillBot()).toBe(false);
+    expect(await start.mayStartAnew()).toBe('later');
     org.now = bot();
-    expect(await start.stillBot()).toBe(true);
+    expect(await start.mayStartAnew()).toBe('yes');
+  });
+});
+
+describe("the start block of a bot's conversation", () => {
+  const SELF = 'cs_0000000000000009';
+  const self = { id: SELF, title: 'Ops', state: 'idle', results: 0 };
+  const work = { id: 'cs_0000000000000005', title: 'Fix', state: 'working', parent: SELF, results: 0 };
+  const talk = (over: object = {}, told = true) => ({ ...bot(), bot: false, conversation: { key: 'app:usr_a', bot: SELF, told }, threads: [self], open: 0, ...over });
+
+  it("gives it its own note and the bot's summary, Doc and threads", async () => {
+    const { start, say } = rig(talk({ threads: [self, work], open: 1 }));
+    const block = await say();
+    for (const part of [CONVERSATION_NOTE, 'Where it stands.', 'Ship on Fridays.', `Your own thread, ${SELF}, and the threads beneath it`, work.id]) expect(block).toContain(part);
+    for (const not of [NOTE, SELF_NOTE, 'What wakes you']) expect(block).not.toContain(not);
+    expect([start.is, start.docTurn()]).toEqual(['conversation', undefined]);
+    expect(await say('hi', false, false)).toBe('');
+  });
+
+  it('shows before a later message what moved, in full, and nothing else', async () => {
+    const { org, say } = rig(talk());
+    await say();
+    org.now = talk({ threads: [{ ...self, state: 'working' }] });
+    expect(await say()).toBe(''); // that the bot is at work is not news
+    org.now = talk({ doc: { rev: 2, by: null, text: 'Ship on Mondays.', length: 16 } });
+    const doc = await say();
+    expect(doc).toContain('Ship on Mondays.');
+    expect(doc).not.toContain('Where it stands.');
+    org.now = talk({ ...org.now, summary: 'All shipped.' });
+    const summary = await say();
+    expect(summary).toContain('All shipped.');
+    expect(summary).not.toContain('Ship on');
+    org.now = talk({ ...org.now, threads: [self, work], open: 1 });
+    const open = await say();
+    expect(open).toContain(work.id);
+    expect(open).not.toContain('All shipped.');
+    expect(await say()).toBe('');
+  });
+
+  it('loses no change to a read whose message was not sent, nor to one that got no answer', async () => {
+    const { org, start, say } = rig(talk());
+    await say();
+    const moved = talk({ summary: 'All shipped.' });
+    org.now = moved;
+    await start.read(false); // and never sent
+    expect(await say()).toContain('All shipped.');
+    org.now = null;
+    expect(await say()).toContain('could not be loaded');
+    org.now = talk({ summary: 'Two left.' });
+    expect(await say()).toContain('Two left.');
+  });
+
+  it('may start anew once the bot was told all of it, and not while Org does not say', async () => {
+    const { org, start } = rig(talk({}, false));
+    expect(await start.mayStartAnew()).toBe('later');
+    org.now = talk();
+    expect(await start.mayStartAnew()).toBe('yes');
+    org.now = null;
+    expect(await start.mayStartAnew()).toBe('later');
+  });
+
+  it("is given what was said before the bot had conversations only while it has nothing of its own, and not lost to a read that fails", async () => {
+    const got = talk({ earlier: [{ at: '2027-01-03T08:00:00.000Z', who: 'Ann', text: 'Ship it?' }, { at: '2027-01-03T08:01:00.000Z', who: null, text: 'Shall I?' }] });
+    const { org, start, say } = rig(null);
+    start.lost(true);
+    await say();
+    org.now = got;
+    const block = await say();
+    expect(block).toMatch(/Ann:\n> Ship it\?[\s\S]*You:\n> Shall I\?/);
+    start.lost(true);
+    const own = await say('hi', false, true, 'ITS OWN');
+    expect(own).toContain('ITS OWN');
+    expect(own).not.toContain('Shall I?');
+  });
+
+  it('knows who speaks between the threads of the bot, and says who started a thread', async () => {
+    const actor = (id: string, via = 'agent') => ({ id, name: id, via, client: null }) as never;
+    const c = rig(talk());
+    await c.say();
+    expect([c.start.speaker(actor(SELF)), c.start.speaker(actor(work.id)), c.start.speaker(actor('system', 'system'))]).toEqual([{ t: 'self' }, undefined, undefined]);
+    c.start.lost(false, () => false);
+    expect(c.start.startedBy()).toContain(`${ME}, a bot's conversation with a person, in a turn no person was in`);
+
+    const s = rig(bot(1, 'x', [{ id: work.id, title: 'Ann', state: 'idle', parent: ME, results: 0, conversation: { key: 'app:usr_a', spokeAt: '2027-01-04T07:00:00.000Z', waits: true } }]));
+    expect(await s.say()).toContain('your conversation "app:usr_a", last spoke 2027-01-04 07:00 UTC, wrote to you and was not written to since');
+    expect(s.start.speaker(actor(work.id))).toEqual({ t: 'conversation', key: 'app:usr_a' });
+    expect(s.start.speaker(actor('system', 'system'))).toEqual({ t: 'platform' });
+    expect(s.start.speaker(actor(SELF))).toBeUndefined();
+
+    const t = rig(thread);
+    await t.say();
+    expect([t.start.startedBy(), t.start.speaker(actor(SELF)), t.start.speaker(actor('system', 'system'))]).toEqual(['', undefined, undefined]);
+  });
+
+  it('takes a conversation it cannot read for no answer, never for an ordinary thread', async () => {
+    const { org, start, say } = rig(talk({ doc: undefined }));
+    expect(await say()).toContain('If this thread is a bot');
+    expect(org.asked).toBe(1);
+    expect(start.is).toBe('thread');
   });
 });
