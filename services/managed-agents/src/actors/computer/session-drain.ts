@@ -37,10 +37,11 @@ import type { CalvinApiError, CalvinJournalReport } from "../../host-protocol/ap
 import type { CalvinApiAttachment, CalvinApiSurface, CalvinGatewayToHost, CalvinHostToGatewayV4 } from "../../host-protocol/frames.js";
 import { type CalvinPerson, personForMember } from "../../host-protocol/person.js";
 import type { SessionSecret } from "../../host-protocol/secrets.js";
-import { sessionKey } from "../../host-protocol/session-key.js";
+import { parseSessionKey, sessionKey } from "../../host-protocol/session-key.js";
 import type { CalvinHarness, CalvinMode, CalvinRoleSpec, CalvinSessionReport, CalvinSessionSpec } from "../../host-protocol/session.js";
 import type { AppendResult, EpochTail, SessionLogRpc } from "../session-log/contract.js";
-import { isId, isMemberId } from "../../ids/session-ids.js";
+import { isId, isMemberId, isSessionId, mintId } from "../../ids/session-ids.js";
+import { slackSessionIdNow } from "../../ids/slack-ids.js";
 import { TicketTooLongError, mintTicket, validateTicketRequest } from "./held-for-org/keys/tickets.js";
 
 /** A `start` frame's answer from the host: 15 s, then it is let go. */
@@ -235,9 +236,49 @@ export class ComputerSessionsApi {
     const sql = deps.sql;
     const have = new Set([...sql.exec<{ name: string }>("PRAGMA table_info(sessions)")].map((c) => c.name));
     for (const [name, type] of COLUMNS) if (!have.has(name)) sql.exec(`ALTER TABLE sessions ADD COLUMN ${name} ${type}`);
+    this.requireSessionIds();
     sql.exec(`
+      CREATE INDEX IF NOT EXISTS sessions_updated ON sessions (updated_at);
       CREATE UNIQUE INDEX IF NOT EXISTS sessions_session_id ON sessions (session_id);
     `);
+  }
+
+  /**
+   * `sessions.session_id` filled on every row and made NOT NULL, once, on a table from before it was. A null is
+   * filled with the id the row's next `start` names: the key itself, or a Slack key's hash. An id already there
+   * stays, also one that is not its key's hash (random ids were given until 2026-11-26): Org, SessionLog and Slack
+   * know the thread by it. How many differ is logged.
+   */
+  private requireSessionIds(): void {
+    const { sql } = this.deps;
+    const columns = [...sql.exec<{ name: string; type: string; notnull: number; dflt_value: string | null; pk: number }>("PRAGMA table_info(sessions)")];
+    if (columns.find((c) => c.name === "session_id")?.notnull) return;
+    const counts = { rows: 0, filled: 0, minted: 0, differ: 0 };
+    const rebuild = () => {
+      for (const { key, id } of [...sql.exec<{ key: string; id: string | null }>("SELECT runner_key AS key, session_id AS id FROM sessions")]) {
+        counts.rows++;
+        const derived = isSessionId(key) ? key : slackSessionIdNow(key);
+        if (id !== null) {
+          if (parseSessionKey(key) && id !== derived) counts.differ++;
+          continue;
+        }
+        // Another row already goes by that id: this one is reached by its key alone, and keeps its data under a new id.
+        const taken = this.row(derived) !== undefined;
+        sql.exec("UPDATE sessions SET session_id = ? WHERE runner_key = ?", taken ? mintId("cs") : derived, key);
+        counts[taken ? "minted" : "filled"]++;
+      }
+      // SQLite adds NOT NULL to a column only by a new table: the same columns, in the same order.
+      const defs = columns.map((c) =>
+        [c.name, c.type, c.pk ? "PRIMARY KEY" : "", c.notnull || c.name === "session_id" ? "NOT NULL" : "", c.dflt_value === null ? "" : `DEFAULT ${c.dflt_value}`].filter(Boolean).join(" "),
+      );
+      sql.exec(`CREATE TABLE sessions_new (${defs.join(", ")})`);
+      sql.exec("INSERT INTO sessions_new SELECT * FROM sessions");
+      sql.exec("DROP TABLE sessions");
+      sql.exec("ALTER TABLE sessions_new RENAME TO sessions");
+    };
+    if (this.deps.transaction) this.deps.transaction(rebuild);
+    else rebuild();
+    console.log(JSON.stringify({ level: "info", event: "computer.session_ids_required", ...counts }));
   }
 
   // ---------------------------------------------------------------- rows
@@ -943,7 +984,7 @@ export class ComputerSessionsApi {
     return (
       [
         ...this.deps.sql.exec<{ n: number }>(
-          `SELECT COUNT(*) AS n FROM sessions WHERE session_id IS NOT NULL AND active_turn_id IS NOT NULL`,
+          `SELECT COUNT(*) AS n FROM sessions WHERE active_turn_id IS NOT NULL`,
         ),
       ][0]?.n ?? 0
     );
@@ -967,14 +1008,14 @@ export class ComputerSessionsApi {
       if (now - goneAt < RECOVER_AFTER_MS) return void (await this.deps.scheduleRecover(goneAt + RECOVER_AFTER_MS));
       rows = [
         ...this.deps.sql.exec<Record<string, SqlStorageValue>>(
-          `${ROW_SELECT} WHERE session_id IS NOT NULL AND active_turn_id IS NOT NULL`,
+          `${ROW_SELECT} WHERE active_turn_id IS NOT NULL`,
         ),
       ] as unknown as ApiRow[];
     } else {
       if (!host) return;
       rows = [
         ...this.deps.sql.exec<Record<string, SqlStorageValue>>(
-          `${ROW_SELECT} WHERE session_id IS NOT NULL AND active_turn_id IS NOT NULL AND (status IS NULL OR status IN ('stopped', 'error'))`,
+          `${ROW_SELECT} WHERE active_turn_id IS NOT NULL AND (status IS NULL OR status IN ('stopped', 'error'))`,
         ),
       ] as unknown as ApiRow[];
       const later = rows.filter((r) => r.updatedAt > now - RECOVER_AFTER_MS);

@@ -64,7 +64,7 @@
 import { threadHistoryUrls, type ThreadHistoryEnv } from "../../edge/thread-history.js";
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
 import type { AccessCarry, CiAnswer, CiAsk, CiReadiness, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
-import { actorRefusal, ComputerCiLink, socketProtocol, staleProtocol, HOST_AGAIN } from "./ci-link.js";
+import { actorRefusal, belowMinimum, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, HOST_AGAIN } from "./ci-link.js";
 import type { OrgCiSettings } from "../org/contract.js";
 import type { SessionSurface } from "../../api-objects/objects.js";
 import type { BillingNotice, SlackRpc } from "../slack/contract.js";
@@ -428,6 +428,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       CREATE TABLE IF NOT EXISTS alarms (purpose TEXT PRIMARY KEY, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions (
         runner_key TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
         team_id TEXT NOT NULL,
         channel_id TEXT NOT NULL,
         thread_ts TEXT NOT NULL,
@@ -441,7 +442,6 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS sessions_updated ON sessions (updated_at);
       CREATE TABLE IF NOT EXISTS dispatches (
         id TEXT PRIMARY KEY,
         runner_key TEXT NOT NULL,
@@ -724,6 +724,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       DROP TRIGGER IF EXISTS work_stamp_people_insert; DROP TRIGGER IF EXISTS work_stamp_people_update; DROP TRIGGER IF EXISTS work_stamp_people_delete;
       DROP TABLE IF EXISTS work_stamp;
     `);
+    // A deploy that raises the minimum reaches the sockets that hibernated through it: they are closed here.
+    closeOldHosts(ctx.getWebSockets());
   }
 
   // ------------------------------------------------------------------ settings
@@ -1037,7 +1039,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       const domain = this.previews.config()?.domain;
       const previews = domain
         ? [...this.ctx.storage.sql.exec<{ name: string; sessionId: string }>(
-            "SELECT p.name AS name, s.session_id AS sessionId FROM previews p JOIN sessions s ON s.runner_key = p.session WHERE s.session_id IS NOT NULL ORDER BY p.name",
+            "SELECT p.name AS name, s.session_id AS sessionId FROM previews p JOIN sessions s ON s.runner_key = p.session ORDER BY p.name",
           )].map((row) => ({ sessionId: row.sessionId, name: row.name, url: `https://${row.name}.${domain}` }))
         : [];
       const body = JSON.stringify({ state: view.state, previews });
@@ -2706,6 +2708,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     } catch {
       return;
     }
+    // A host closed for its protocol still has frames under way, in a shape this build may no longer read.
+    if (event.t !== "hello" && belowMinimum(ws)) return;
     // A pool computer runs no sessions: only its hello, and answers to its own token checks (work 081; `model-response` at protocol 5).
     if (event.t !== "hello" && event.t !== "probed" && event.t !== "model-response" && isPoolId(this.setting("accountId") ?? "")) return;
     switch (event.t) {
@@ -3349,7 +3353,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   private sessionIdOf(key: string): string | undefined {
-    return [...this.ctx.storage.sql.exec<{ id: string | null }>("SELECT session_id AS id FROM sessions WHERE runner_key = ?", key)][0]?.id ?? undefined;
+    return [...this.ctx.storage.sql.exec<{ id: string }>("SELECT session_id AS id FROM sessions WHERE runner_key = ?", key)][0]?.id;
   }
 
   private session(key: string): SessionRow | undefined {
@@ -3445,7 +3449,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    */
   private keySession(key: unknown): string | undefined {
     if (typeof key !== "string") return undefined;
-    return [...this.ctx.storage.sql.exec<{ id: string }>("SELECT session_id AS id FROM sessions WHERE runner_key = ? AND session_id IS NOT NULL", key)][0]?.id;
+    return [...this.ctx.storage.sql.exec<{ id: string }>("SELECT session_id AS id FROM sessions WHERE runner_key = ?", key)][0]?.id;
   }
 
   private liveSessionKey(key: unknown): string | undefined {

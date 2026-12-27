@@ -21,6 +21,7 @@ import {
   CALVIN_PROTOCOL_MIN,
   CALVIN_ACTOR_PROTOCOL,
   CALVIN_PROTOCOL_VERSION,
+  UPGRADE_REQUIRED,
   type CalvinGatewayToHost,
   type CalvinGatewayToHostCi,
   type CalvinHostToGatewayCi,
@@ -68,6 +69,30 @@ export function staleProtocol(ws: WebSocket): boolean {
     return typeof (ws.deserializeAttachment() as HostAttachment | null)?.hostProtocol !== "number";
   } catch {
     return false;
+  }
+}
+
+/** Whether the host on `ws` said a protocol below the minimum. False when what it said is not known. */
+export function belowMinimum(ws: WebSocket): boolean {
+  try {
+    const said = (ws.deserializeAttachment() as HostAttachment | null)?.hostProtocol;
+    return typeof said === "number" && said < CALVIN_PROTOCOL_MIN;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * As the object wakes: the minimum `hello` checks, for sockets welcomed by an earlier build, which hibernate through
+ * the deploy that raises it. A host that said less upgrades (4426). One whose number is not known is asked to say hello
+ * again and is judged by that: it may be current, and 4426 would have it update for nothing. One that has not said
+ * hello yet (no attachment) is about to be judged.
+ */
+export function closeOldHosts(sockets: WebSocket[]): void {
+  for (const ws of sockets) {
+    if (ws.readyState !== WebSocket.OPEN) continue;
+    if (belowMinimum(ws)) ws.close(UPGRADE_REQUIRED, "upgrade required");
+    else if (staleProtocol(ws) && ws.deserializeAttachment() !== null) ws.close(HOST_AGAIN, "say hello again");
   }
 }
 

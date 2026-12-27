@@ -1,8 +1,9 @@
-import { env, runInDurableObject, SELF } from "cloudflare:test";
+import { env, evictDurableObject, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import type { DeliveredOutcome, InboxEntry } from "../src/actors/session-log/contract.js";
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
+import { sessionIdFor } from "../src/ids/slack-ids.js";
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
 import { linkSlack } from "./fixtures/computer-link.js";
 
@@ -156,6 +157,56 @@ describe("the Computer actor of tracks and threads", () => {
     const { closed, frames } = await host("tt-old-host", 5);
     expect(await closed).toBe(4426);
     expect(frames.some((frame) => frame.t === "welcome")).toBe(false);
+  });
+
+  it("judges the sockets that hibernated through a deploy as it wakes", async () => {
+    const wakes = async (org: string, attachment?: Record<string, unknown>) => {
+      const { stub } = await computer(org);
+      const { closed } = await host(org);
+      await inside(stub, (instance, state) => {
+        if (attachment) state.getWebSockets().forEach((ws) => ws.serializeAttachment(attachment));
+        // What waking does; a real eviction waits 15 s for this object's calls to drain.
+        new instance.constructor(state, instance.env);
+      });
+      const open = await inside(stub, (_i, state) => state.getWebSockets().some((ws) => ws.readyState === WebSocket.OPEN));
+      return open ? "open" : closed;
+    };
+    expect(await wakes("tt-woke-old", { welcomed: true, protocol: 5, hostProtocol: 5 })).toBe(4426);
+    // Welcomed before the number was kept: asked to say hello again, not to update.
+    expect(await wakes("tt-woke-unknown", { welcomed: true, protocol: 6 })).toBe(4011);
+    expect(await wakes("tt-woke-minimum")).toBe("open");
+  });
+
+  it("fills sessions.session_id where it is null, keeps every id there is, and makes it NOT NULL", async () => {
+    const { stub } = await computer("tt-ids");
+    await stub.start(spec("tt-ids", SESSION(1)));
+    const rows = (state: DurableObjectState) => [...state.storage.sql.exec<Record<string, SqlStorageValue>>("SELECT * FROM sessions ORDER BY runner_key")];
+    const [kept, nulled, random, clash] = ["T1:C1:1.1", "T1:C1:1.2", "T1:C1:1.3", "T1:C1:1.4"] as const;
+    const hashed = await sessionIdFor(nulled);
+    const before = await inside(stub, async (_i, state) => {
+      const { sql } = state.storage;
+      // The table as it was: session_id nullable.
+      const ddl = [...sql.exec<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sessions'")][0]!.sql;
+      const old = ddl.replace(/session_id TEXT NOT NULL/, "session_id TEXT").replace(/^CREATE TABLE "?sessions"?/, "CREATE TABLE sessions_old");
+      expect(old).not.toBe(ddl);
+      sql.exec(`${old}; INSERT INTO sessions_old SELECT * FROM sessions; DROP TABLE sessions; ALTER TABLE sessions_old RENAME TO sessions;`);
+      for (const [key, id] of [[kept, await sessionIdFor(kept)], [nulled, null], [random, "cs_randomrandomrand"], [clash, null], ["T1:C1:1.5", await sessionIdFor(clash)]]) {
+        sql.exec("INSERT INTO sessions (runner_key, session_id, team_id, channel_id, thread_ts, title, created_at, updated_at) VALUES (?, ?, 'T1', 'C1', '1', 'Old', 1, 2)", key, id);
+      }
+      return rows(state);
+    });
+    await evictDurableObject(stub);
+    const after = await inside(stub, (_i, state) => rows(state));
+    const id = (key: string) => after.find((row) => row.runner_key === key)!.session_id;
+    expect(id(nulled)).toBe(hashed);
+    expect(id(random)).toBe("cs_randomrandomrand");
+    // Its hash is another row's id: a new one, so no row is lost.
+    expect(id(clash)).toMatch(/^cs_/);
+    expect(new Set(after.map((row) => row.session_id)).size).toBe(after.length);
+    // Nothing else changed.
+    expect(after).toEqual(before.map((row) => ({ ...row, session_id: row.session_id ?? id(row.runner_key as string) })));
+    await expect(inside(stub, (_i, state) => void state.storage.sql.exec("UPDATE sessions SET session_id = NULL"))).rejects.toThrow(/NOT NULL/);
+    expect(await inside(stub, (_i, state) => [...state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'sessions' AND sql IS NOT NULL ORDER BY name")].map((r) => r.name))).toEqual(["sessions_session_id", "sessions_updated"]);
   });
 
   it("owns a linked member's Slack thread by the Slack user the Slack actor links them to", async () => {
