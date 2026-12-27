@@ -600,6 +600,7 @@ export default defineConfig({
             "test/computer-units.test.ts",
             "test/session-fold.test.ts",
             "test/computer-calvin-contract.test.ts",
+            "test/host-protocol-9.test.ts",
             "test/computer-telemetry.test.ts",
             "test/computer-api-telemetry.test.ts",
             "test/request-facts.test.ts",
