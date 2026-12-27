@@ -15,7 +15,7 @@ import { parse } from "../parse-json.js";
 import { threadOfTrack } from "../records.js";
 import type { Tx } from "../tx.js";
 import { placeRefusal } from "../placement.js";
-import { reach } from "../who-may.js";
+import { isOwnSession, reach } from "../who-may.js";
 import type { Principal } from "../../../auth/principal.js";
 import { isId } from "../../../ids/session-ids.js";
 import { byFor, isSid, isStr, isTid } from "./args.js";
@@ -50,6 +50,8 @@ const proposalCreate: MutationFn = (tx, p, args) => {
   if (!shape) return refuse("invalid_request", "kind");
   const s = targetThread(tx, target);
   if (!s || !(p.kind === "platform" || reach(tx.sql, p, s) === "act")) return refuse("not_found");
+  // A bot does not finish: its person says when it is done (design 028 5.7).
+  if (kind === "done" && s.bot === 1 && isOwnSession(p, s.id)) return refuse("refused", "is_bot");
   if (tx.sql.exec("SELECT 1 FROM proposal WHERE id = ?", proposalId).length > 0) return refuse("taken");
   if (kind === "move" && typeof a.parent === "string") {
     const no = placeRefusal(tx.sql, s.id, a.parent);

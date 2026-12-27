@@ -50,7 +50,7 @@ Every write (a method with `idempotencyKey`) is HTTP only, with the key in the `
 | `terminals.close` | WebSocket only | `terminalId` | empty |
 | `ping` | WebSocket only | none | `timing.serverUs` |
 
-Creating a session is HTTP only: `POST /sessions` with `CreateSessionBody`: `id?`, `input?`, `title?` (up to 200 characters), `model?`, `effort?`, `speed?`, `mode?`, `metadata?`, `parent?`.
+Creating a session is HTTP only: `POST /sessions` with `CreateSessionBody`: `id?`, `input?`, `title?` (up to 200 characters), `model?`, `effort?`, `speed?`, `mode?`, `metadata?`, `parent?`, `bot?`.
 
 Setting a session aside is HTTP only: `PUT /sessions/{id}/aside` with `ref` (1 to 255 characters), and `DELETE /sessions/{id}/aside`. Both return `session`. See [Sessions](/api/sessions#set-aside).
 
@@ -151,7 +151,7 @@ Pushed only on a Live `deltas:` stream; see [Live](/api/live#deltas). Each has `
 
 | Object | Fields |
 | --- | --- |
-| Session | `id` (`cs_` and 16 characters), `title`, `status` (`starting`, `running`, `waiting`, `idle`, `suspended`), `archived`, `aside?` (absent: false), `owner` (Person), `origin` (Origin), `surfaces` (SessionSurface list), `settings` (`model`, `effort`, `mode`, `speed`), `metadata`, `activeTurnId`, `queued` (Turn list), `asks` (Ask list), `subagents` (Subagent list), `lastTurn` (TurnSummary or null), `lastText`, `context` (`usedTokens`, `windowTokens`), `lastSeq`, `createdAt`, `lastActiveAt`, `syncedAt`, `urls.dashboard`, `parent?` (a session id or null), `run?` (`scheduleId`, `runId`, or null) |
+| Session | `id` (`cs_` and 16 characters), `title`, `status` (`starting`, `running`, `waiting`, `idle`, `suspended`), `archived`, `aside?` (absent: false), `owner` (Person), `origin` (Origin), `surfaces` (SessionSurface list), `settings` (`model`, `effort`, `mode`, `speed`), `metadata`, `activeTurnId`, `queued` (Turn list), `asks` (Ask list), `subagents` (Subagent list), `lastTurn` (TurnSummary or null), `lastText`, `context` (`usedTokens`, `windowTokens`), `lastSeq`, `createdAt`, `lastActiveAt`, `syncedAt`, `urls.dashboard`, `parent?` (a session id or null), `run?` (`scheduleId`, `runId`, or null), `bot?` |
 | Person | `id`, `name`, `email` |
 | SessionSurface | `id` (`sf_` and 16 characters), `kind` (`app`, `slack`, `opc`, `api`; open), `link` (`slack`: `team`, `channel`, `ts`, or null; `client`: the API key's id, or null), `since`. See [Surfaces](/api/surfaces) |
 | Origin | `type` (`slack`, `opc`, `app`, `api`; `dashboard` on sessions created before means `app`), `client`, `slack` (`teamId`, `channelId`, `channelName`, `threadTs`, `url`) or null |

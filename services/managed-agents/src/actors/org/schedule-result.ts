@@ -129,12 +129,12 @@ export function turnsOver(tx: Tx, s: SessionRec, ended: { kind: string; turnId: 
 
 /**
  * Mark a run's thread Done if nobody is to look at it: the run was quiet, or its turn never began. Not while it is
- * working, nor once a person wrote in it: it is an ordinary thread from then on. Nor twice: one opened again stays open.
+ * working, nor once a person wrote in it: it is an ordinary thread from then on. Not when it was made a bot. Nor twice: one opened again stays open.
  */
 function closeRun(tx: Tx, sessionId: string): void {
   const s = readSession(tx.sql, sessionId);
   const run = s && readRun(tx.sql, s.run_of);
-  if (!s || !run || s.done_at !== null || s.brought_back_at !== null) return;
+  if (!s || !run || s.done_at !== null || s.brought_back_at !== null || s.bot === 1) return;
   const empty = run.status === "failed" && run.started_at === null;
   if (run.status !== "quiet" && !empty) return;
   // Its first turn never came: its status is still `starting`, and there is nothing to wait for.

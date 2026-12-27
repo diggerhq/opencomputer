@@ -248,6 +248,8 @@ export interface Session {
   parent?: string | null;
   /** The schedule run it was started for; null for any other. Absent from a computer's own answer and on a feed row, where it is `runOf`. */
   run?: RunOf | null;
+  /** A bot: a top-level session that does not end. Absent from a computer's own answer. */
+  bot?: boolean;
 }
 
 export interface RunOf {

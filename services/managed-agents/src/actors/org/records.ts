@@ -35,6 +35,8 @@ export interface SessionRec {
   done_by: string | null;
   outcome: string | null;
   keep: number;
+  /** 1 for a bot (design 028): a top-level thread that does not end. */
+  bot: number;
   brought_back_at: number | null;
   earlier_at: number | null;
   /** Since when this top-level thread has had a thread or a result under it; set once. */

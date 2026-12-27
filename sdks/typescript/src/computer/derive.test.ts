@@ -37,6 +37,18 @@ describe("the copy", () => {
   });
 });
 
+describe("bots (design 028)", () => {
+  it("are listed apart, whatever is under them, and do not age; Done, one is with the Done", () => {
+    const ix = d.index({ threads: [thread("bot", { bot: true, thingSince: "2026-01-01T00:00:00Z" }), thread("kid", { parentSession: "bot" }), thread("deep", { parentSession: "kid" }), thread("loose"), thread("ended", { bot: true, doneAt: "2026-01-02T00:00:00Z" })] });
+    const list = d.listOf(ix);
+    expect([ids(list.bots), ids(list.things), ids(list.loose), ids(list.done)]).toEqual([["bot"], [], ["loose"], ["ended"]]);
+    expect([d.isThing(ix, "bot"), d.isLoose(ix, "bot")]).toEqual([false, false]);
+    expect(["bot", "kid", "deep", "loose"].map((id) => d.isUnderBot(ix, id))).toEqual([false, true, true, false]);
+    expect([d.mayAge(ix, "bot"), d.mayAge(ix, "loose")]).toEqual([false, true]);
+    expect(d.placeRefusal(ix, "bot", "loose", THREAD_DEPTH_MAX)).toBe("not_top");
+  });
+});
+
 describe("things and threads (3.2)", () => {
   it("a thing is a top-level thread with thingSince set; otherwise it is loose; a child is neither", () => {
     const ix = d.index({ threads: [thread("a", { thingSince: "t" }), thread("b"), thread("c", { parentSession: "a", thingSince: "t" })] });

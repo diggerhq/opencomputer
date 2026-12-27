@@ -94,6 +94,7 @@ function setEarlier(ch: Changes, s: SessionRec, earlier: boolean): Outcome {
     }
     return ok;
   }
+  if (s.bot === 1) return no("is_bot");
   const all = [s, ...descendantsOf(sql, s.id)].filter((t) => t.done_at === null && t.owner === s.owner);
   if (all.some((t) => t.blocked === 1)) return no("waits_on_them");
   if (all.some((t) => working(summaryOf(t)))) return no("working");
@@ -169,6 +170,8 @@ const LEFT: Record<string, string> = {
   done: "it is done",
   too_deep: "threads go three deep",
   cycle: "it would be under itself",
+  not_top: "a bot is not put under another thread",
+  is_bot: "a bot stays in the list",
   under_done: "that thread is done",
   not_found: "it is not one of your threads",
   under_not_found: "there is no such thread to put it under",

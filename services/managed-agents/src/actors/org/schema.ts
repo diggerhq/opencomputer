@@ -138,6 +138,8 @@ export const STEPS: ((sql: Sql) => void)[] = [
   reblockRefused,
   // Design 028 5.6: a thread that takes no more turns until a person is back, and the reports that wait for them (unattended.ts).
   held,
+  // Design 028 7: `session.bot`, a top-level thread that does not end.
+  addBot,
 ];
 
 /**
@@ -196,6 +198,11 @@ function addPage(sql: Sql): void {
 /** `meta.slack_files`; only when missing, so `completeFolded` may run it too. */
 function addSlackFiles(sql: Sql): void {
   if (!columnsOf(sql, "meta").has("slack_files")) sql.exec("ALTER TABLE meta ADD COLUMN slack_files TEXT");
+}
+
+/** `session.bot`; only when missing, so `completeFolded` may run it too. */
+function addBot(sql: Sql): void {
+  if (!columnsOf(sql, "session").has("bot")) sql.exec("ALTER TABLE session ADD COLUMN bot INTEGER NOT NULL DEFAULT 0");
 }
 
 /** `session.held` and `lifts`; only when missing, so `completeFolded` may run it too. */
@@ -342,6 +349,7 @@ export function completeFolded(sql: Sql): void {
   linkTables(sql);
   scheduleTables(sql);
   held(sql);
+  addBot(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */

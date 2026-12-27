@@ -271,13 +271,15 @@ export const CreateSessionBody = Schema.Struct({
   metadata: Schema.optionalKey(Metadata),
   /** The thread it is started under; null: none. */
   parent: Schema.optionalKey(Schema.NullOr(SessionId)),
+  /** Start it as a bot: a top-level session that does not end. Not with `parent`. */
+  bot: Schema.optionalKey(Schema.Boolean),
   /** Who may use it; omitted: the organization's `apiAccessDefault`. `people` as member ids, WorkOS user ids or emails. */
   access: Schema.optionalKey(AccessBody),
 }).annotate({ identifier: 'CreateSessionBody' });
 
 /**
- * The body of `PATCH /sessions/{id}` over HTTP: `sessions.update`'s fields and `access`, which only the hosted API
- * changes (its owner, someone in `people`, or an organization admin; an admin outside the session changes nothing else).
+ * The body of `PATCH /sessions/{id}` over HTTP: `sessions.update`'s fields, and `bot` and `access`, which only the hosted
+ * API changes (`access`: its owner, someone in `people`, or an organization admin; an admin outside the session changes nothing else).
  */
 export const UpdateSessionBody = Schema.Struct({
   title: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))),
@@ -286,6 +288,8 @@ export const UpdateSessionBody = Schema.Struct({
   speed: Schema.optionalKey(Speed),
   mode: Schema.optionalKey(Schema.String),
   archived: Schema.optionalKey(Schema.Boolean),
+  /** Make it a bot, or an ordinary session again. A session under another cannot be one. */
+  bot: Schema.optionalKey(Schema.Boolean),
   metadata: Schema.optionalKey(Schema.Record(Schema.String.check(Schema.isMaxLength(40)), Schema.NullOr(Schema.String.check(Schema.isMaxLength(500))))),
   access: Schema.optionalKey(AccessBody),
 }).annotate({ identifier: 'UpdateSessionBody' });

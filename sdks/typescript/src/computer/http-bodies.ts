@@ -102,7 +102,7 @@ export interface ComputerReply {
   };
 }
 
-/** `GET /sessions?archived=all&parent&q&status&order&cursor&limit`: each session as the feed has it, parent and Done included. */
+/** `GET /sessions?archived=all&parent&bot&q&status&order&cursor&limit`: each session as the feed has it, parent and Done included. */
 export interface SessionsPage {
   sessions: Omit<SessionRow, "kind" | "version">[];
   nextCursor: string | null;
@@ -133,6 +133,8 @@ export interface CreateSessionBody {
   turnId?: string;
   /** The thread it starts under (design 026 5.5); null or absent, at the top level. */
   parent?: string | null;
+  /** Start it as a bot, which is at the top level. */
+  bot?: boolean;
   trackId?: string | null;
   role?: "start";
   model?: string;

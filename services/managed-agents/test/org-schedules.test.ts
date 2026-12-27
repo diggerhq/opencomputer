@@ -216,6 +216,17 @@ describe("a pull request's event", () => {
       expect(w.runs(s.id)[0]).toMatchObject({ status: "quiet" });
     }));
 
+  it("does not end a bot when its pull request merges, as it does another thread (design 028 5.7)", () =>
+    withPull((w) => {
+      w.ok(A, "thread.bot", { sid: T, bot: true });
+      pull(w, "merged");
+      expect(w.session(T).done_at).toBeNull();
+      pull(w, "open");
+      w.ok(A, "thread.bot", { sid: T, bot: false });
+      pull(w, "merged");
+      expect(w.session(T).done_at).not.toBeNull();
+    }));
+
   it("ends without a run when it can no longer come, or came while the schedule was paused", () =>
     withPull((w) => {
       // Another still open, so that the merge does not make the thread Done.
@@ -249,6 +260,28 @@ describe("quiet, or reported", () => {
       expect(w.runs(s.id)[0]).toMatchObject({ status: "quiet" });
       expect(w.session(at).done_at).not.toBeNull();
       expect(w.needs()).toEqual([]);
+    }));
+
+  it("leaves it open when it was made a bot meanwhile", () =>
+    world((w) => {
+      const { s, run, at } = running(w);
+      w.ok(A, "thread.place", { sid: at, parent: null });
+      w.ok(A, "thread.bot", { sid: at, bot: true });
+      w.end(run);
+      expect(w.runs(s.id)[0]).toMatchObject({ status: "quiet" });
+      expect(w.session(at).done_at).toBeNull();
+    }));
+
+  it("is a bot's to end when it raised something, as the thread of its schedule", () =>
+    world((w) => {
+      w.ok(A, "thread.bot", { sid: T, bot: true });
+      const { run, at } = running(w);
+      w.ok(agent(at), "thread.ready", { sid: at, what: "The deploy failed" });
+      w.reports(at, { status: "running" });
+      expect(reason(w.send(agent(T), "thread.done", { sid: at, outcome: "Rolled back" }))).toBe("working");
+      w.end(run);
+      w.ok(agent(T), "thread.done", { sid: at, outcome: "Rolled back" });
+      expect(w.session(at)).toMatchObject({ outcome: "Rolled back" });
     }));
 
   it("closes it when the log says it is idle, which is after it says the turn ended, and only once", () =>
@@ -736,10 +769,13 @@ describe("who changes a schedule, and what a thread's Done does to it", () => {
     world((w) => {
       const s = w.set();
       w.thread("cs_0000000000000002");
+      w.thread("cs_0000000000000003");
+      w.ok(A, "thread.bot", { sid: "cs_0000000000000003", bot: true });
       const later = START + 400 * 24 * HOUR;
       age(w.sql, later);
       expect(w.session(T).earlier_at).toBeNull();
       expect(w.session("cs_0000000000000002").earlier_at).not.toBeNull();
+      expect(w.session("cs_0000000000000003").earlier_at).toBeNull(); // nor does a bot age
       const frame = feed(w.sql, later, A, {}) as { rows: { kind: string; id: string }[] };
       expect(frame.rows.filter((r) => r.kind === "schedule").map((r) => r.id)).toEqual([s.id]);
     }));

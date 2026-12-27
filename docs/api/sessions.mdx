@@ -25,15 +25,23 @@ HTTP only: `POST /sessions` with a `CreateSessionBody`, and `GET /sessions`.
 {"input":"Run the test suite and fix what fails","title":"Fix tests","mode":"acceptEdits","metadata":{"ticket":"ENG-123"}}
 ```
 
-Every field is optional ([API schema](/reference/api-schema#operations)). `id` is a session id chosen by the client; `input` is the first message; `parent` is the session to start this one under. Accepted values for `model`, `effort`, `speed` and `mode` are in the session's `capabilities`.
+Every field is optional ([API schema](/reference/api-schema#operations)). `id` is a session id chosen by the client; `input` is the first message; `parent` is the session to start this one under; `bot: true` starts it as a [bot](#bots). Accepted values for `model`, `effort`, `speed` and `mode` are in the session's `capabilities`.
 
 `access` sets who may use the session ([Access](#access)). Without it, the session gets the organization's `apiAccessDefault`.
 
 `GET /sessions` lists only the sessions you may use. That holds for admins too: being an admin shows you no one else's session. A session's own short-lived key lists only that session, and cannot create sessions (`403 forbidden`, `reason: "computer_principal"`).
 
-`archived` is `false` (the default), `true` or `all`; `parent` lists only the sessions a session started. Each listed session carries `parentSession` and `trackId`, where it is placed.
+`archived` is `false` (the default), `true` or `all`; `parent` lists only the sessions a session started; `bot` is `true` for bots only, `false` for the others. Each listed session carries `parentSession` and `trackId`, where it is placed.
 
 A session started by a [schedule](/api/schedules) has `run`, with the `scheduleId` and the `runId`.
+
+## Bots
+
+A bot is a top-level session that does not end. It is never moved to Earlier for being quiet, a merged pull request or a quiet scheduled run does not finish it, and its own agent cannot propose that it is done. Its agent can mark a session it started done. In the app it is listed under Bots.
+
+A bot is a session like any other: same id, same events, same access. `bot` on the session says whether it is one. Set it with `sessions.create` or `sessions.update`; `bot: false` makes it an ordinary session again and changes nothing else.
+
+A session under another cannot be a bot, and a bot cannot be put under another session: `409 refused`, `reason: "not_top"`.
 
 ## Read
 
@@ -45,7 +53,7 @@ To follow a session as it runs, read its [events](/api/events) over HTTP, then s
 
 ## Update
 
-`sessions.update` (`PATCH /sessions/{id}`, HTTP only like every write) changes any of `title`, `model`, `effort`, `speed`, `mode`, `archived`, `metadata` and `access` ([Access](#access)). It returns the session and a `seq`.
+`sessions.update` (`PATCH /sessions/{id}`, HTTP only like every write) changes any of `title`, `model`, `effort`, `speed`, `mode`, `archived`, `bot`, `metadata` and `access` ([Access](#access)). It returns the session and a `seq`.
 
 Only the session's owner may update it. Anyone else it is shared with, admins included, gets `403 forbidden` with `reason: "owner_only"`. They can still read and watch the session, send messages, answer asks, and stop or interrupt it. A new message un-archives an archived session, whoever sends it.
 

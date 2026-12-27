@@ -110,7 +110,8 @@ export function acceptPull(sql: Sql, now: number, pub: PullPub): void {
     if (pub.state !== "merged") return;
     for (const sid of sessions) {
       const s = readSession(sql, sid);
-      if (!s || s.done_at !== null || ran.has(sid)) continue;
+      // A merge does not end a bot (design 028 5.7).
+      if (!s || s.done_at !== null || s.bot === 1 || ran.has(sid)) continue;
       const status = statusOf(summaryOf(s));
       if (status === "running" || status === "starting") continue;
       const unmerged = sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM result WHERE session_id = ? AND kind = 'pr' AND COALESCE(state, '') != 'merged'", sid)[0]!.c;
@@ -473,7 +474,7 @@ export function age(sql: Sql, now: number): void {
     const cutoff = now - EARLIER_AFTER_MS;
     const quiet = sql.exec<SessionRec>(
       `SELECT s.* FROM session s
-       WHERE s.earlier_at IS NULL AND s.role IS NOT 'actor' AND s.done_at IS NULL AND s.keep = 0 AND s.blocked = 0
+       WHERE s.earlier_at IS NULL AND s.role IS NOT 'actor' AND s.done_at IS NULL AND s.keep = 0 AND s.bot = 0 AND s.blocked = 0
          AND COALESCE(s.last_active_at, s.created_at) < ? AND COALESCE(s.brought_back_at, 0) < ?
          AND NOT ${HAS_LIVE_SCHEDULE("s.id")}
          AND NOT EXISTS (SELECT 1 FROM proposal x WHERE x.target = s.id AND x.state = 'open'

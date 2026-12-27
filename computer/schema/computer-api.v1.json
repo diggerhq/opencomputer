@@ -3318,6 +3318,9 @@
             }
           ]
         },
+        "bot": {
+          "type": "boolean"
+        },
         "owner": {
           "$ref": "#/$defs/Person"
         },
@@ -8258,6 +8261,9 @@
             }
           ]
         },
+        "bot": {
+          "type": "boolean"
+        },
         "access": {
           "$ref": "#/$defs/AccessBody"
         }
@@ -8289,6 +8295,9 @@
           "type": "string"
         },
         "archived": {
+          "type": "boolean"
+        },
+        "bot": {
           "type": "boolean"
         },
         "metadata": {

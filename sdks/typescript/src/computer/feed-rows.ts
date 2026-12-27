@@ -51,6 +51,8 @@ export interface SessionRow extends RowBase<"session">, Omit<Session, "id"> {
   doneBy?: By | null;
   outcome?: string | null;
   keep?: boolean;
+  /** A bot (design 028): a top-level thread that does not end. Absent on a row from a server without bots. */
+  bot?: boolean;
   broughtBackAt?: string | null;
   earlierAt?: string | null;
   /** When a top-level thread first had a thread under it or a result: it is listed under Things from then on. Never cleared. */

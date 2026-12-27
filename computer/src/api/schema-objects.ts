@@ -267,6 +267,8 @@ export const Session = Schema.Struct({
   parent: Schema.optionalKey(Schema.NullOr(SessionId)),
   /** The schedule's run it was started as, or null. Sent as `parent` is. */
   run: Schema.optionalKey(Schema.NullOr(Schema.Struct({ scheduleId: ScheduleId, runId: ScheduleRunId }))),
+  /** A bot: a top-level session that does not end. Sent as `parent` is. */
+  bot: Schema.optionalKey(Schema.Boolean),
   owner: Person,
   origin: Origin,
   settings: Settings,
