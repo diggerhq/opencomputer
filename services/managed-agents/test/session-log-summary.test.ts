@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Actor } from "../src/api-objects/objects.js";
 import { SLOT_REFRESH_MS } from "../src/actors/session-log/durable-object.js";
-import { member, openLog, OWNER_ID } from "./session-log-kit.js";
+import { member, openLog, OWNER_ID, platform } from "./session-log-kit.js";
 
 /** Tracks and threads, spec 35.2 and 40.3: the summary slot the log owes Org, and the occurrences that go with it. */
 
@@ -104,6 +104,15 @@ describe("the summary slot", () => {
     await other.stub.append(other.identity, 1, running(other));
     await other.flush();
     expect(other.fakes.summaries.at(-1)!.occurrences).toMatchObject([{ kind: "message.received", cause: "person" }]);
+  });
+
+  it("says at a turn's end what the platform woke it for, which Org's check-ins count by", async () => {
+    const log = await openLog();
+    await log.stub.accept(platform, { id: T1, kind: "turn", body: { input: "Nothing has woken you" }, cause: "platform:check-in" });
+    await log.stub.append(log.identity, 1, running(log));
+    await log.stub.append(log.identity, 1, [log.ev(5, "turn.completed", T1, { text: "" })]);
+    await log.flush();
+    expect(log.fakes.summaries.at(-1)!.occurrences.at(-1)).toMatchObject({ kind: "turn.completed", cause: "platform:check-in" });
   });
 
   it("is one owed call, replaced by a newer one, whose body is built when it is sent", async () => {

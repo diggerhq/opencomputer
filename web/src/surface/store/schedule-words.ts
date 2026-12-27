@@ -77,6 +77,9 @@ export function moment(at: string | number, now = Date.now()): string {
   return `${day}${year}, ${clock(d.getHours(), d.getMinutes())}`
 }
 
+/** The same while it is still to come, else null: what is looked at once an hour can be a little late. */
+export const ahead = (at: string, now = Date.now()): string | null => (Date.parse(at) > now ? moment(at, now) : null)
+
 // ------------------------------------------------------------------ from words
 
 const TIME = String.raw`(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?`
