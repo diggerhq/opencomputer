@@ -21,7 +21,7 @@
 
 - name: slack_thread_by_its_session_id
   description: the same thread asked by the session id comes with the runner's rows under the Slack key
-  parameters: session_key=cs_4m8q2x7c1v9b3n5d
+  parameters: session_key=cs_0000000000000004
   expected_result: |
     {"kind":"event","at":"2030-01-03 10:00:00.450","trace_id":"","turn_id":"","name":"dispatch.sent","service":"gateway","outcome":"","duration_ms":40}
     {"kind":"event","at":"2030-01-03 10:00:00.500","trace_id":"","turn_id":"","name":"ack.done","service":"gateway","outcome":"","duration_ms":500}

@@ -93,11 +93,11 @@ turn(6, Ca, tCa, S3, "warm", synthetic=True, received_ms=200, model_requested_ms
 
 # A Slack thread after design 029 0b, two days on so no dated test counts it: the gateway's rows have the session id,
 # the runner's the Slack key, and the message's public id on both sides is what joins them (`session_timeline`).
-S4, C4 = "T1:C3:1893664800.000400", "cs_4m8q2x7c1v9b3n5d"
+S4, C4 = "T1:C3:1893664800.000400", "cs_0000000000000004"
 B, tB = uid(3, 7), T0 + timedelta(days=2)
-ev("", tB, C4, "ack.done", "gateway", 500, 500, {"indicator": "status"}, dispatch_id="tn_4m8q2x7c1v9b")
-ev("", tB, C4, "dispatch.sent", "gateway", 450, 40, {"method": "turns.send"}, dispatch_id="tn_4m8q2x7c1v9b")
-ev(B, tB, S4, "prompt.pushed", "runner", 900, 900, {"public_turn_id": "tn_4m8q2x7c1v9b"}, path="warm")
+ev("", tB, C4, "ack.done", "gateway", 500, 500, {"indicator": "status"}, dispatch_id="tn_000000000004")
+ev("", tB, C4, "dispatch.sent", "gateway", 450, 40, {"method": "turns.send"}, dispatch_id="tn_000000000004")
+ev(B, tB, S4, "prompt.pushed", "runner", 900, 900, {"public_turn_id": "tn_000000000004"}, path="warm")
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tinybird", "fixtures")
 with open(os.path.join(OUT, "calvin_events.ndjson"), "w") as f:
