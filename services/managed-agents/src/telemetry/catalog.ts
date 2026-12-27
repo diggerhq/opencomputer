@@ -58,7 +58,7 @@ export const CATALOG = {
   'links.resolved': gateway('count', 'timed_out', 'forwarded'),
   'dispatch.created': gateway('attempt'),
   // `wait_ms`: since the dispatch row was created (work 068); on the inbox path, since the entry was accepted.
-  // Inbox path (the Computer's drain): dispatch_id = the inbox entry's id. `surface`: the session's (`slack`: a Slack thread).
+  // Inbox path (the Computer's drain): dispatch_id = the inbox entry's id. `surface`: the session's (`slack`: a Slack thread, by `isSlackThread`; host and runner rows still say the writer's own until design 029 W1).
   'dispatch.sent': gateway('attempt', 'wait_ms', 'method'),
   'dispatch.parked': gateway('method'),
   'dispatch.resent': gateway('attempt'),

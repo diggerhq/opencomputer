@@ -91,6 +91,14 @@ Ca, tCa = uid(3, 6), T0 + timedelta(minutes=30)
 turn(6, Ca, tCa, S3, "warm", synthetic=True, received_ms=200, model_requested_ms=300, first_token_ms=8000, renderable_ms=8500,
      first_visible_ms=9000, ended_ms=9500, ttft_ms=7700, overhead_ms=800, model_calls=1, cost_usd=0.001)
 
+# A Slack thread after design 029 0b, two days on so no dated test counts it: the gateway's rows have the session id,
+# the runner's the Slack key, and the message's public id on both sides is what joins them (`session_timeline`).
+S4, C4 = "T1:C3:1893664800.000400", "cs_4m8q2x7c1v9b3n5d"
+B, tB = uid(3, 7), T0 + timedelta(days=2)
+ev("", tB, C4, "ack.done", "gateway", 500, 500, {"indicator": "status"}, dispatch_id="tn_4m8q2x7c1v9b")
+ev("", tB, C4, "dispatch.sent", "gateway", 450, 40, {"method": "turns.send"}, dispatch_id="tn_4m8q2x7c1v9b")
+ev(B, tB, S4, "prompt.pushed", "runner", 900, 900, {"public_turn_id": "tn_4m8q2x7c1v9b"}, path="warm")
+
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tinybird", "fixtures")
 with open(os.path.join(OUT, "calvin_events.ndjson"), "w") as f:
     f.writelines(json.dumps(e) + "\n" for e in events)

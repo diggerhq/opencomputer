@@ -4,7 +4,7 @@ import { routeComputerApi, type ComputerApiStub } from "../src/http/api/dispatch
 import { ComputerKeys } from "../src/actors/computer/held-for-org/keys/keys.js";
 import type { LogSummary } from "../src/api-objects/objects.js";
 import type { AppendResult } from "../src/actors/session-log/contract.js";
-import { ApiTelemetry, type EmitTelemetry, surfaceOfSession } from "../src/actors/computer/telemetry/api.js";
+import { ApiTelemetry, type EmitTelemetry, surfaceOfSession, surfaceOfSpec } from "../src/actors/computer/telemetry/api.js";
 import { BATCH_MS, TelemetryBatch } from "../src/telemetry/batch.js";
 import { gatewayTelemetry } from "../src/telemetry/gateway.js";
 import { createTelemetry } from "../src/telemetry/emitter.js";
@@ -138,9 +138,20 @@ describe("ApiTelemetry: one event per unit, ids only", () => {
     expect(() => throwing.journaled({ sessionId: SID, epoch: 1, events: [], appendMs: 1, result: { ok: true, ack: 0, summary: summary(0) } })).not.toThrow();
   });
 
-  it("surfaces: a Slack thread is slack, whatever started it; opc is the CLI, the rest the API", () => {
-    const surfaces = [["T1:C1:1.1", "slack"], [SID, "slack"], [SID, "opc"], [SID, "api"], [SID, null]] as const;
-    expect(surfaces.map(([key, originType]) => surfaceOfSession({ key, originType }))).toEqual(["slack", "api", "cli", "api", "api"]);
+  it("surfaces: a Slack thread is slack, by its origin and address; a Slack origin without a thread is the API; opc is the CLI", () => {
+    const thread = { channelId: "C1", threadTs: "1.1" };
+    const none = { channelId: "", threadTs: "" };
+    const rows = [
+      { originType: "slack", ...thread },
+      // A session an agent in Slack started: the origin, and no thread.
+      { originType: "slack", ...none },
+      { originType: "opc", ...none },
+      { originType: "api", ...none },
+      { originType: null, ...none },
+    ];
+    expect(rows.map(surfaceOfSession)).toEqual(["slack", "api", "cli", "api", "api"]);
+    // The spec the drain makes of a row gives the same answer without the row.
+    expect([{ kind: "thread", origin: { type: "slack" } }, { kind: "api", origin: { type: "slack" } }, { kind: "api", origin: { type: "opc" } }, { kind: "api" }].map(surfaceOfSpec)).toEqual(["slack", "api", "cli", "api"]);
   });
 });
 

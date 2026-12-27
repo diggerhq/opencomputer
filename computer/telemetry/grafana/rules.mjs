@@ -152,8 +152,11 @@ FROM (SELECT * FROM calvin_events WHERE ${recent(60)} LIMIT 1 BY event_id)`,
   rule({
     uid: 'calvin-telemetry-dark-dispatch',
     title: 'Telemetry: dispatches with no runner events',
-    // By session, not by message: a runner from before `prompt.pushed` carried `public_turn_id` says nothing of a steer's id.
-    // Either join is enough, since a Slack session's runner still writes the Slack key.
+    // By session, not by message. An API or CLI session's runner writes the session id, so any row of it clears the session.
+    // A Slack thread's runner writes the Slack key until design 029 W1, so there a message's public id is the only join:
+    // one message of the session named by a runner clears it. A runner from before `prompt.pushed` carried
+    // `public_turn_id` says nothing of a steer's id, so a Slack session whose only dispatch in the window is such a steer
+    // fires falsely (two such steers in production in the 72 h to 2026-12-27; none alone in its window).
     sql: `SELECT count() AS value FROM (
   SELECT session_key FROM ${EVENTS(['dispatch.sent'], 'occurred_at BETWEEN now() - INTERVAL 60 MINUTE AND now() - INTERVAL 5 MINUTE', true)}
   WHERE JSONExtractString(data, 'method') = 'turns.send'

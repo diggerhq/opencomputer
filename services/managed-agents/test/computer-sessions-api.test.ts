@@ -597,8 +597,8 @@ describe("the drain's alert events (no-host, dark dispatch, held writes)", () =>
     await created(f);
     f.answers.set("sessions.suspend", () => ({ result: {} }));
     f.answers.set("turns.cancel", () => ({ error: { code: "turn_not_cancellable", message: "no", status: 409, retryable: false } }));
-    // A Slack thread's row, whose runner key is not the session's id.
-    f.sql.exec("UPDATE sessions SET runner_key = 'T1:C1:1.1' WHERE session_id = ?", SID);
+    // A Slack thread's row: its origin and the thread's address. Its runner key is not the session's id.
+    f.sql.exec("UPDATE sessions SET runner_key = 'T1:C1:1.1', origin_type = 'slack', channel_id = 'C1', thread_ts = '1.1' WHERE session_id = ?", SID);
     // The start's drain is still in flight (it read an empty inbox) when the host goes and this drain is owed:
     // its re-owe must not push this one out, so the entries are reported parked now, not at the next hello.
     f.state.protocol = null;

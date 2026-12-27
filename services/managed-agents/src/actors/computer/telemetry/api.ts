@@ -21,7 +21,6 @@
 // - The only state: when the current outage's first 503 went (a timestamp, not a counter).
 
 import type { AppendResult } from "../../session-log/contract.js";
-import { parseSessionKey } from "../../../host-protocol/session-key.js";
 import type { EventName } from "../../../telemetry/catalog.js";
 import type { EventFields, Telemetry } from "../../../telemetry/emitter.js";
 
@@ -31,11 +30,23 @@ export type EmitTelemetry = (write: (t: Telemetry) => void) => void;
 export type ApiSurface = "slack" | "api" | "cli";
 
 /**
- * A session's surface: `slack` when the session is a Slack thread, which its runner key says. Not its origin: a
- * session an agent in Slack started has origin `slack` and no thread, and is `api`. `opc` is the CLI.
+ * Whether a session row is a Slack thread: it came from Slack and has the thread's address. The one test of it:
+ * the drain sends these rows to the host as `kind: "thread"`, and telemetry calls them `slack`. Not the origin
+ * alone (a session an agent in Slack started has it, and no thread), and never the shape of the runner key,
+ * which is the session id for new rows after design 029 W1.
  */
-export function surfaceOfSession(session: { key: string; originType: string | null }): ApiSurface {
-  return parseSessionKey(session.key) ? "slack" : session.originType === "opc" ? "cli" : "api";
+export function isSlackThread(row: { originType: string | null; channelId: string | null; threadTs: string | null }): boolean {
+  return row.originType === "slack" && !!row.channelId && !!row.threadTs;
+}
+
+/** A session's surface: `slack` for a Slack thread (`isSlackThread`), `cli` for one opc started, `api` for the rest. */
+export function surfaceOfSession(row: { originType: string | null; channelId: string | null; threadTs: string | null }): ApiSurface {
+  return isSlackThread(row) ? "slack" : row.originType === "opc" ? "cli" : "api";
+}
+
+/** The same answer from the spec the drain made of the row (`spec`: a thread exactly when `isSlackThread`), for a caller that holds it: no row read. */
+export function surfaceOfSpec(session: { kind: string; origin?: { type: string } }): ApiSurface {
+  return session.kind === "thread" ? "slack" : session.origin?.type === "opc" ? "cli" : "api";
 }
 
 const TURN_ENDINGS = new Set(["turn.completed", "turn.failed", "turn.cancelled"]);

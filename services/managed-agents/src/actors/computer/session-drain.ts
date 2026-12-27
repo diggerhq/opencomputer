@@ -42,7 +42,7 @@ import type { CalvinHarness, CalvinMode, CalvinRoleSpec, CalvinSessionReport, Ca
 import type { AppendResult, EpochTail, SessionLogRpc } from "../session-log/contract.js";
 import { isId, isMemberId, isSessionId, mintId } from "../../ids/session-ids.js";
 import { slackSessionIdNow } from "../../ids/slack-ids.js";
-import { surfaceOfSession } from "./telemetry/api.js";
+import { isSlackThread, surfaceOfSession } from "./telemetry/api.js";
 import { TicketTooLongError, mintTicket, validateTicketRequest } from "./held-for-org/keys/tickets.js";
 
 /** A `start` frame's answer from the host: 15 s, then it is let go. */
@@ -332,7 +332,7 @@ export class ComputerSessionsApi {
       // Work 183: a Slack thread whose member has no Slack user we know is theirs too, not everyone's `slack-`.
       owner = personForMember(row.ownerUserId ?? "", { ...(row.ownerName ? { name: row.ownerName } : {}), ...(row.ownerEmail ? { email: row.ownerEmail } : {}) });
     }
-    if (row.originType !== "slack" || !row.channelId || !row.threadTs) {
+    if (!isSlackThread(row)) {
       return {
         key: row.key,
         kind: "api",
