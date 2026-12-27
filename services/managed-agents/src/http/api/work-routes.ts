@@ -44,7 +44,8 @@ export async function orgRoute(
       return name === "sid" ? out.error(404, "session_not_found", "No such session.") : out.error(404, "not_found", `No such ${name}.`);
     }
   }
-  if (route.sub !== undefined && route.op !== "work.review" && !PATH_ID.tid!(route.sub)) return out.error(404, "not_found", "No such thread.");
+  // A Doc is named by a thread, or by the track one was (an older client).
+  if (route.sub !== undefined && route.op !== "work.review" && !PATH_ID.sid!(route.sub) && !PATH_ID.tid!(route.sub)) return out.error(404, "not_found", "No such thread.");
   if (route.op === "work.review" && !PATH_ID.resultId!(route.sub!)) return out.error(404, "not_found", "No such result.");
 
   switch (route.op) {
