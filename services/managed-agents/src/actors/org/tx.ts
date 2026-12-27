@@ -333,7 +333,7 @@ export class Tx {
     if (extra.firstInput !== undefined) {
       // The same body the edge's own `accept` of this turn sends (http/api/session-routes.ts), so a duplicate's hash matches.
       const turn = { input: extra.firstInput, ifBusy: "queue", ...(extra.attachments?.length ? { attachments: extra.attachments } : {}) };
-      this.accept(sessionId, { id: extra.turnId ?? firstTurnId(sessionId), kind: "turn", body: turn, trace: extra.trace, runId: extra.runId }, extra.as);
+      this.accept(sessionId, { id: extra.turnId ?? firstTurnId(sessionId), kind: "turn", body: turn, trace: extra.trace, runId: extra.runId, starts: true }, extra.as);
     }
     this.owe({ group: sessionId, key: `start:${sessionId}`, call: "Computer.start", body: { sessionId, harness: extra.harness, trace: extra.trace } });
   }
@@ -343,15 +343,16 @@ export class Tx {
    * turn the platform sends runs (design 026 5.7); one sent as a person or an agent says so by its principal.
    * `runId`: the run of a schedule it is the turn of. It goes on its own, not behind what else is owed the thread,
    * tried for less than RUN_PENDING_MAX_MS, and the sender writes back what became of it (schedule-result.ts).
+   * `starts`: it is what the thread was started with, so its log takes it from whoever started it.
    */
-  accept(sessionId: string, entry: { id: string; kind: string; body: unknown; trace?: string; cause?: string; runId?: string }, as?: Principal): void {
+  accept(sessionId: string, entry: { id: string; kind: string; body: unknown; trace?: string; cause?: string; runId?: string; starts?: boolean }, as?: Principal): void {
     const run = entry.runId === undefined ? null : `run:${entry.runId}`;
     const cause = run ?? entry.cause;
     this.owe({
       group: run ?? sessionId,
       ...(run === null ? {} : { key: run, schedule: NOTICE_RETRY_MS }),
       call: "SessionLog.accept",
-      body: { sessionId, id: entry.id, kind: entry.kind, body: entry.body, ...(entry.trace ? { trace: entry.trace } : {}), ...(cause ? { cause } : {}), ...(entry.runId ? { runId: entry.runId } : {}), ...(as ? { principal: as } : {}) },
+      body: { sessionId, id: entry.id, kind: entry.kind, body: entry.body, ...(entry.trace ? { trace: entry.trace } : {}), ...(cause ? { cause } : {}), ...(entry.runId ? { runId: entry.runId } : {}), ...(entry.starts ? { starts: true } : {}), ...(as ? { principal: as } : {}) },
     });
   }
 

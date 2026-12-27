@@ -56,6 +56,9 @@ describe("accept", () => {
       expect(await log.stub.accept(agent("cs_stranger"), { id: `s_${kind}`, kind, body: {} })).toEqual({ ok: false, code: "forbidden" });
       expect(await log.stub.accept(platform, { id: `p_${kind}`, kind, body: {} })).toMatchObject({ ok: true });
     }
+    // What Org says the thread was started with, from the agent that started it: that, and nothing after it.
+    expect(await log.stub.accept(agent("cs_stranger"), turn("tn_first"), { starts: true })).toMatchObject({ ok: true });
+    expect(await log.stub.accept(agent("cs_stranger"), turn("tn_second"))).toEqual({ ok: false, code: "forbidden" });
     // An interrupt: any person who reached the session, and a listed agent.
     expect(await log.stub.accept(owner, { id: "o_int", kind: "interrupt", body: {} })).toMatchObject({ ok: true });
     expect(await log.stub.accept(agent("cs_stranger"), { id: "s_int", kind: "interrupt", body: {} })).toEqual({ ok: false, code: "forbidden" });

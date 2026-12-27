@@ -313,7 +313,8 @@ export interface OrgRpc {
    */
   exportStore(limit?: number): Promise<OrgExport | OrgExportTooLarge>;
   // the directory
-  createSession(p: Principal, body: CreateSession): Promise<Reply<{ session: SessionRow; place: null; duplicate: boolean }>>;
+  /** `acts`: whether the caller may act on it. An agent may start a thread it then may not: at the top level, or under a thread it is not above. */
+  createSession(p: Principal, body: CreateSession): Promise<Reply<{ session: SessionRow; place: null; duplicate: boolean; acts: boolean }>>;
   getSession(p: Principal, id: string): Promise<Reply<{ session: SessionRow }>>;
   /** Owner first (spec 36.1): only the owner changes anything of it; one it is shared with gets `owner_only`, anyone else `session_not_found`. */
   patchSession(p: Principal, id: string, patch: SessionPatch): Promise<Reply<{ session: SessionRow }>>;
