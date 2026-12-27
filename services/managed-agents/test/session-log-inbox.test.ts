@@ -320,7 +320,7 @@ describe("inbox", () => {
     expect(inbox.entries[1]).toMatchObject({ by: `user:${MATE_ID}`, actor: { via: "slack" }, trace: null });
   });
 
-  it("drops a refused entry when a dismiss names it, and done entries after 24 h", async () => {
+  it("clears a refused entry when a dismiss names it, and drops done entries after 24 h", async () => {
     const log = await openLog();
     await log.stub.accept(member(), turn("tn_a"));
     await log.stub.accept(member(), turn("tn_b"));
@@ -330,7 +330,10 @@ describe("inbox", () => {
     expect(await states()).toEqual([{ id: "tn_a", state: "refused" }, { id: "tn_b", state: "delivered" }]);
     // The dismiss is done at once: nothing of it goes to the host.
     expect(await log.stub.accept(member(), { id: "ds_1", kind: "dismiss", body: { entryId: "tn_a" } })).toMatchObject({ ok: true, duplicate: false });
-    expect(await states()).toEqual([{ id: "tn_b", state: "delivered" }, { id: "ds_1", state: "delivered" }]);
+    expect(await states()).toEqual([{ id: "tn_a", state: "cleared" }, { id: "tn_b", state: "delivered" }, { id: "ds_1", state: "delivered" }]);
+    expect((await log.stub.inbox()).entries).toEqual([]);
+    // Sent again under its id, it is still the message that was refused, and is not taken a second time.
+    expect(await log.stub.accept(member(), turn("tn_a"))).toMatchObject({ ok: true, duplicate: true, outcome: { state: "refused", error: { code: "queue_full" } } });
     expect((await log.stub.inbox()).entries).toEqual([]);
     // 24 h on, the sweep removes what is done.
     await log.inside(async (instance, state) => {
@@ -341,7 +344,7 @@ describe("inbox", () => {
     expect(await states()).toEqual([]);
   });
 
-  it("drops a person's refused turns when a later turn of theirs is taken on, and no one else's", async () => {
+  it("clears a person's refused turns when a later turn of theirs is taken on, and no one else's", async () => {
     const log = await openLog();
     await log.stub.accept(member(), turn("tn_a"));
     await log.stub.accept(member(MATE_ID), turn("tn_m"));
@@ -352,10 +355,10 @@ describe("inbox", () => {
     await log.stub.accept(member(), turn("tn_c"));
     await log.stub.delivered("tn_c", { ok: true });
     const states = () => log.inside((_, state) => state.storage.sql.exec<{ id: string; state: string }>("SELECT id, state FROM inbox ORDER BY n").toArray());
-    expect(await states()).toEqual([{ id: "tn_m", state: "refused" }, { id: "tn_c", state: "delivered" }]);
+    expect(await states()).toEqual([{ id: "tn_a", state: "cleared" }, { id: "tn_m", state: "refused" }, { id: "tn_b", state: "cleared" }, { id: "tn_c", state: "delivered" }]);
   });
 
-  it("drops the refused turns of agents and the platform when any later turn is taken on (work 207)", async () => {
+  it("clears the refused turns of agents and the platform when any later turn is taken on (work 207)", async () => {
     const log = await openLog({ access: accessOf({ writers: ["agent:cs_parent", `user:${MATE_ID}`] }) });
     await log.stub.accept(agent("cs_parent"), turn("tn_a"));
     await log.stub.accept(platform, turn("tn_p"));
@@ -367,7 +370,7 @@ describe("inbox", () => {
     await log.stub.delivered("tn_b", { ok: true });
     const states = () => log.inside((_, state) => state.storage.sql.exec<{ id: string; state: string }>("SELECT id, state FROM inbox ORDER BY n").toArray());
     // The person's own refused message stays until they send again.
-    expect(await states()).toEqual([{ id: "tn_m", state: "refused" }, { id: "tn_b", state: "delivered" }]);
+    expect(await states()).toEqual([{ id: "tn_a", state: "cleared" }, { id: "tn_p", state: "cleared" }, { id: "tn_m", state: "refused" }, { id: "tn_b", state: "delivered" }]);
   });
 });
 

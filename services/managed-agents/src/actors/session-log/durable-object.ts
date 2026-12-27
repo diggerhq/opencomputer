@@ -174,7 +174,8 @@ type InboxRow = {
   actor: string;
   trace: string | null;
   at: number;
-  state: "waiting" | "delivered" | "refused";
+  /** `cleared`: refused, and no longer shown: dismissed, or sent past. Kept as long as any, so its id still answers what became of it. */
+  state: "waiting" | "delivered" | "refused" | "cleared";
   result: string | null;
   error: string | null;
   done_at: number | null;
@@ -640,9 +641,9 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           surfaceId,
         );
       if (entry.kind === "dismiss") {
-        // A dismiss naming a refused entry removes it, and is itself done: nothing goes to the host.
+        // A dismiss naming a refused entry clears it, and is itself done: nothing goes to the host.
         for (const id of namedEntry(body)) {
-          if (this.sql.exec("DELETE FROM inbox WHERE id = ? AND state = 'refused' RETURNING n", id).toArray().length === 0) continue;
+          if (this.sql.exec("UPDATE inbox SET state = 'cleared' WHERE id = ? AND state = 'refused' RETURNING n", id).toArray().length === 0) continue;
           insert("delivered");
           alarms.set(this.db, SWEEP_PURPOSE, now + INBOX_KEEP_MS);
           this.bump(this.meta, now);
@@ -683,7 +684,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   private outcome(id: string): EntryOutcome {
     const row = this.sql.exec<InboxRow>("SELECT * FROM inbox WHERE id = ?", id).toArray()[0];
     if (!row || row.state === "delivered") return { state: "delivered", result: row?.result ? (JSON.parse(row.result) as unknown) : null };
-    if (row.state === "refused") return { state: "refused", error: JSON.parse(row.error ?? "{}") as EntryError };
+    if (row.state === "refused" || row.state === "cleared") return { state: "refused", error: JSON.parse(row.error ?? "{}") as EntryError };
     return { state: "waiting" };
   }
 
@@ -706,7 +707,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       // Any turn taken on clears the earlier refused turns of agents and the platform (work 207): the agent is working again.
       if (ok)
         this.sql.exec(
-          `DELETE FROM inbox WHERE state = 'refused' AND kind = 'turn' AND n < ? AND EXISTS (SELECT 1 FROM inbox WHERE n = ? AND kind = 'turn')
+          `UPDATE inbox SET state = 'cleared' WHERE state = 'refused' AND kind = 'turn' AND n < ? AND EXISTS (SELECT 1 FROM inbox WHERE n = ? AND kind = 'turn')
              AND ("by" NOT LIKE 'user:%' OR "by" = (SELECT "by" FROM inbox WHERE n = ?))`,
           row.n,
           row.n,
@@ -718,7 +719,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     this.kick();
   }
 
-  /** Delivered and refused entries leave after 24 h. */
+  /** Delivered, refused and cleared entries leave after 24 h. */
   private sweep() {
     const now = Date.now();
     this.db.transaction(() => {
