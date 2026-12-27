@@ -141,11 +141,14 @@ function runGroup(sql: Sql, group: string, send: (call: string, body: unknown) =
     current.again = true;
     return current.done;
   }
-  const state = { again: false, done: Promise.resolve() };
-  // Before the first send, which runs at once: a send that itself asks for a run (it settled before its first await)
-  // finds the group running and asks for one more round, and is not a second sender of the same row.
+  // Registered before the first send, which runs at once: a send that itself asks for a run (it settled before its
+  // first await) finds the group running, asks for one more round and waits for this same run, and is not a second
+  // sender of the same row.
+  let settle!: () => void;
+  let fail!: (error: unknown) => void;
+  const state = { again: false, done: new Promise<void>((resolve, reject) => ((settle = resolve), (fail = reject))) };
   groups.set(group, state);
-  state.done = (async () => {
+  (async () => {
     try {
       let at = now;
       do {
@@ -158,7 +161,7 @@ function runGroup(sql: Sql, group: string, send: (call: string, body: unknown) =
       const next = sql.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM (SELECT at, MIN(n) FROM _owed GROUP BY grp)")[0]?.at;
       if (next !== null && next !== undefined) alarms.set(sql, OWED_PURPOSE, next);
     }
-  })();
+  })().then(settle, fail);
   return state.done;
 }
 
