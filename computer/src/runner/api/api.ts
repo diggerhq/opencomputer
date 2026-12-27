@@ -382,7 +382,7 @@ export class SessionApi implements Writer {
     for (const w of [...this.queue]) {
       if (only && w.turnId !== only) continue;
       this.queue.splice(this.queue.indexOf(w), 1);
-      this.log.append('turn.cancelled', { reason: only ? 'withdrawn' : 'interrupted', forced: false, input: w.text }, { turnId: w.turnId, actor });
+      this.log.append('turn.cancelled', { reason: only ? 'withdrawn' : 'interrupted', forced: false, input: w.text, text: null }, { turnId: w.turnId, actor });
     }
   }
 

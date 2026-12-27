@@ -9667,6 +9667,16 @@
           "properties": {
             "error": {
               "$ref": "#/$defs/TurnError"
+            },
+            "text": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -9750,6 +9760,16 @@
               "type": "boolean"
             },
             "input": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "text": {
               "anyOf": [
                 {
                   "type": "string"
