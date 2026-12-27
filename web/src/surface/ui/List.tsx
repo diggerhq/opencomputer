@@ -21,6 +21,8 @@ import { Hint } from './Acts'
 import { I } from './icons'
 import { when } from './day-label'
 import { Mk, TitleMk } from './Mark'
+import { markDone } from './thread-acts'
+import { useConfirm } from './use-confirm'
 import { MenuItems, type MenuItem } from './MenuButton'
 import { startThread } from './start-thread'
 
@@ -98,6 +100,7 @@ function Guides({ n, on }: { n: number; on: number }) {
 // room from its words: they fade out beneath it, and stay where they are. A
 // phone offers nothing there; its row is held instead.
 const LINK = 20
+const DONE = 22 // Mark done, left of the link
 const FOLDER = 24 // the chevron of a thing
 const UNDER =
   'group-hover/row:[mask-image:linear-gradient(to_left,transparent_var(--over),black_calc(var(--over)+1rem))] group-has-[button:focus-visible]/row:[mask-image:linear-gradient(to_left,transparent_var(--over),black_calc(var(--over)+1rem))] phone:[mask-image:none]!'
@@ -193,6 +196,38 @@ function RowLink({ id, className }: { id: string; className?: string }) {
   )
 }
 
+// Mark done from the row, beside its link: the thread's own Done (⌘E), so it asks first where the thread
+// page does (threads still running under it, a thread waiting on the person) and Undo brings it back.
+function RowDone({ t, className }: { t: ThreadView; className?: string }) {
+  const surface = useSurface()
+  const [confirm, dialog] = useConfirm()
+  return (
+    <>
+      <Hint label="Mark done">
+        {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events */}
+        <span
+          role="button"
+          tabIndex={-1}
+          aria-label="Mark this thread done"
+          data-row-done
+          className={cn(
+            'text-faint hover:text-foreground hover:bg-foreground/8 pointer-events-none absolute top-1/2 grid size-5 -translate-y-1/2 cursor-pointer place-items-center rounded-sm opacity-0 transition-opacity duration-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 [&_svg]:size-3.5 [@media(hover:none)]:!hidden phone:hidden!',
+            className,
+          )}
+          onClick={(e) => {
+            e.stopPropagation()
+            markDone(surface, t, confirm)
+          }}
+        >
+          {I.check}
+        </span>
+      </Hint>
+      {dialog}
+    </>
+  )
+}
+const canDone = (t: ThreadView) => !t.done && !t.bot
+
 // A right-click on a thread's row: its link, to the clipboard or straight into the open thread's box.
 // The menu is the app's own, at the pointer, as PhoneRowMenu's is at the row held.
 function RowMenu() {
@@ -282,7 +317,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       {/* A closed thing's chevron always shows, so it has its own room; an open one's comes with the pointer, and on a phone always. */}
       <span
         className={cn('min-w-0 flex-1', UNDER, kids && (open ? 'phone:pr-7.5' : 'pr-7.5'))}
-        style={over((surface.canLink ? LINK : 0) + (kids ? FOLDER : 0))}
+        style={over((surface.canLink ? LINK : 0) + (canDone(t) ? DONE : 0) + (kids ? FOLDER : 0))}
       >
         <span
           className={cn(
@@ -300,6 +335,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
           </span>
         )}
       </span>
+      {canDone(t) && <RowDone t={t} className={cn(surface.canLink ? (kids ? 'right-14' : 'right-8') : kids ? 'right-8.5' : 'right-2.5')} />}
       <RowLink id={t.id} className={cn(kids && 'right-8.5')} />
       {kids && (
         <Button
@@ -352,11 +388,12 @@ function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
       <Mk mark={t.mark} className={cn(DOT_CLASS, !t.mark && QUIET)} />
       <span
         className={cn('min-w-0 flex-1 truncate', UNDER, t.unread && 'text-strong font-semibold')}
-        style={over(surface.canLink ? LINK : 0)}
+        style={over((surface.canLink ? LINK : 0) + (canDone(t) ? DONE : 0))}
         onPointerEnter={whole}
       >
         {t.title}
       </span>
+      {canDone(t) && <RowDone t={t} className={surface.canLink ? 'right-8' : 'right-2.5'} />}
       <RowLink id={t.id} />
     </Pressable>
   )

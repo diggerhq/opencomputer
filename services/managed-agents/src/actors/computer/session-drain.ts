@@ -324,10 +324,11 @@ export class ComputerSessionsApi {
       ...(row.sdkSessionId ? { sdkSessionId: row.sdkSessionId } : {}),
     };
     let owner: CalvinPerson;
-    if (row.originType === "slack") {
+    if (row.originType === "slack" && (row.ownerId || !row.ownerUserId)) {
       const person = this.deps.slackPerson(row.ownerId ?? "");
       owner = row.ownerUserId ? { ...person, userId: row.ownerUserId } : person;
     } else {
+      // Work 183: a Slack thread whose member has no Slack user we know is theirs too, not everyone's `slack-`.
       owner = personForMember(row.ownerUserId ?? "", { ...(row.ownerName ? { name: row.ownerName } : {}), ...(row.ownerEmail ? { email: row.ownerEmail } : {}) });
     }
     if (row.originType !== "slack" || !row.channelId || !row.threadTs) {
