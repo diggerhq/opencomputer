@@ -33,6 +33,21 @@ async function answered(name: string, args: unknown, status: number, error: Reco
 const done = { thread: OTHER, outcome: 'Shipped' };
 const refused = (reason: string) => ({ code: 'refused', message: 'Refused: refused.', reason });
 
+describe('tell_thread to the thread above', () => {
+  it.each([
+    ['conversation', 'steer'],
+    ['thread', 'queue'],
+    ['self', 'queue'],
+  ] as const)('from a %s: %s', async (is, ifBusy) => {
+    const sent: unknown[] = [];
+    const call = async (method: string, _path: string, opts?: { body?: unknown }) => (method === 'POST' ? (sent.push(opts?.body), {}) : { threads: [{ id: ME, parent: OTHER }], hasMore: false });
+    const w = { api: { call }, session: () => ({ id: ME }), role: () => null } as unknown as Work;
+    const tool = reachTools(w, { is }).find((t) => t.name === 'tell_thread')!;
+    expect((await invoke(tool, { thread: OTHER, message: 'May I?' }, { id: 'toolu_1' })).isError).toBeFalsy();
+    expect(sent).toEqual([{ input: 'May I?', ifBusy }]);
+  });
+});
+
 describe('a refusal, in words', () => {
   it.each([
     ['set_bot', { bot: true }, 'not_top', /start_thread and under: "top", then call set_bot with its id/],

@@ -217,6 +217,9 @@ describe("the start block of a bot's conversation", () => {
     for (const not of [NOTE, SELF_NOTE, 'What wakes you']) expect(block).not.toContain(not);
     expect([start.is, start.docTurn()]).toEqual(['conversation', undefined]);
     expect(await say('hi', false, false)).toBe('');
+    expect(block).not.toContain('The person here is');
+    const named = talk();
+    expect(await rig({ ...named, conversation: { ...named.conversation, who: 'Ann' } }).say()).toContain('The person here is Ann.');
   });
 
   it('shows before a later message what moved, in full, and nothing else', async () => {

@@ -67,8 +67,8 @@ const START = z.union([
   z.object({ bot: z.literal(true), ...OF_BOT }),
   z.object({
     bot: z.literal(false),
-    /** `bot`: the self's id; `told`: everything said here has reached the self. */
-    conversation: z.object({ key: z.string(), bot: z.string(), told: z.boolean() }),
+    /** `bot`: the self's id; `told`: everything said here has reached the self; `who`: the person's name, where the key is one person's. */
+    conversation: z.object({ key: z.string(), bot: z.string(), told: z.boolean(), who: z.string().nullish() }),
     ...OF_BOT,
     /** The last messages from before the bot had conversations, where they are this one's to go on from. */
     earlier: z.array(z.object({ at: z.string(), who: z.string().nullable(), text: z.string() })).nullish(),
@@ -252,7 +252,8 @@ export class StartBlock {
     (this.told = role), (this.first = false);
     this.page.shown();
     this.shown = { rev: got.doc.rev, open: openKey(got, this.self) };
-    return inBlock(was ? `${NOW[role]} ${REPLACES}` : '', note, this.page.note(role), docText(got.doc), this.open(role, got), before);
+    const who = 'conversation' in got && got.conversation?.who;
+    return inBlock(was ? `${NOW[role]} ${REPLACES}` : '', note, who ? `The person here is ${who}.` : '', this.page.note(role), docText(got.doc), this.open(role, got), before);
   }
 
   /** What is open, and in a self, which it wakes, what wakes it. */

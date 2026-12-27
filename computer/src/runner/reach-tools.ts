@@ -91,7 +91,7 @@ export async function parentOf(w: Work): Promise<string | null> {
 const proposable = (e: unknown, other: boolean) =>
   e instanceof CloudError && (e.code === 'refused' ? e.reason === 'user_set' || e.reason === 'marked' : other && ['not_found', 'forbidden'].includes(e.code));
 
-export function reachTools(w: Work, start?: StartBlock): CalvinTool[] {
+export function reachTools(w: Work, start?: Pick<StartBlock, 'is'>): CalvinTool[] {
   const own = () => w.session().id;
   const thisOr = (thread?: string) => (thread?.trim() ? sessionOf(w, thread) : Promise.resolve(own()));
   const tools = [
