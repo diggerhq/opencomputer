@@ -283,6 +283,7 @@ const play = (sid: string, turnId: string, input: string, held = false) => {
     log: logOf(sid),
     emit: (f) => toSocket(f),
     slow: /wait|slow/i.test(input),
+    compact: /compact/i.test(input),
     file: /chart/i.test(input) ? share(turnId) : undefined,
     held,
     // Steers a turn did not take start the next one, as the runner's harness does.

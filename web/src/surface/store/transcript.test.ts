@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ApiEvent } from '@opencomputer/sdk/computer'
-import { buildTranscript, refusedNow, unsent, type Item } from './transcript'
+import { buildTranscript, isCompacting, refusedNow, unsent, type Item } from './transcript'
 
 // The settled pattern: every message stays in view; the steps and thinking of
 // a turn are one line, last while it runs and above its answer once it ended.
@@ -24,6 +24,24 @@ describe('delivery', () => {
       ['First', undefined],
       ['Second', 'waiting'],
     ])
+  })
+
+  it('a compaction shows as a running step a message waits for, until it is done, stopped or given up', () => {
+    const work = (items: Item[]) => items.flatMap((i) => (i.kind === 'work' ? i.entries : [])).filter((e) => e.kind === 'step').map((e) => [e.title, e.status])
+    const during = [...start(), ev('session.compaction_started', 't1'), steer('Use pnpm'), ev('message.received', 't2', { input: 'Next', delivery: 'queued' }), ev('turn.cancelled', 't2')]
+    const items = buildTranscript(during)
+    expect(work(items)).toEqual([['Compacting the conversation', 'running']])
+    expect(users(items).find((u) => u.text === 'Use pnpm')).toMatchObject({ state: 'waiting', behind: { compacting: true } })
+    expect(isCompacting(during)).toBe(true)
+    for (const [end, step] of [
+      [ev('session.compacted', 't1'), ['Compacted the conversation', 'done']],
+      [ev('turn.cancelled', 't1'), ['Compacting stopped before it finished', 'done']],
+      [ev('tool.started', 't1', { callId: 'c', title: 'Run' }), ['Compact the conversation', 'failed']],
+    ] as const) {
+      const after = [...during, end]
+      expect(work(buildTranscript(after))[0]).toEqual(step)
+      expect(isCompacting(after)).toBe(false)
+    }
   })
 
   it('steers not taken are read when their own turn ends, not another', () => {

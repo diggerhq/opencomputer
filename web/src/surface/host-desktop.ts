@@ -6,7 +6,7 @@ import type {
 } from '@opencomputer/sdk/computer'
 import type { AppUpdate, Host, Location, OrgChoice } from './host'
 import { NOWHERE } from './host'
-import { xhrUpload } from './host-web'
+import { urlLink, xhrUpload } from './host-web'
 
 // The Mac app's host, over the preload bridge of spec 42.3. The page sees a
 // channel and never a socket or a token; API requests go to `/api/…` on the
@@ -103,6 +103,8 @@ export function desktopHost(oc: Bridge): Host {
     connections: oc.host.web
       ? `${oc.host.web}/managed-agents/connections`
       : undefined,
+    // A thread's link is the web app's address of it, as the phone's is: the app's own `oc://` one opens nowhere else.
+    link: oc.host.web ? urlLink('/computer/work', oc.host.web) : undefined,
     // The shell answers `/api` only to its own page, which says so (spec 24.2).
     api: {
       fetch(path, init) {

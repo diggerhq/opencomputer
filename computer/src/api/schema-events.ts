@@ -43,6 +43,11 @@ export const EVENT_DATA = {
   'session.created': Schema.Struct({ title: Schema.String, origin: Origin, settings: Settings }),
   'session.status_changed': Schema.Struct({ from: NullString, to: Schema.String }),
   'session.updated': Schema.Struct({ changes: Schema.Record(Schema.String, Schema.Struct({ from: Json, to: Json })) }),
+  /**
+   * A compaction began inside a turn, which waits for it. It is over at the turn's next `session.compacted`, or, when it
+   * failed or was stopped, at the turn's next block or tool call, or its end.
+   */
+  'session.compaction_started': Schema.Struct({}),
   'session.compacted': Schema.Struct({ beforeTokens: Schema.NullOr(Count), afterTokens: Schema.NullOr(Count), auto: Schema.Boolean }),
   'message.received': Schema.Struct({
     input: Schema.String,
