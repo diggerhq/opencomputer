@@ -8,7 +8,7 @@ import {
   Italic,
   Search,
 } from 'lucide-react'
-import { Loading } from '@/components/loading'
+import { Loading, LoadingPage } from '@/components/loading'
 import { EmptyState } from '@/components/empty-state'
 import { Field, Input } from '@/components/form'
 import {
@@ -183,6 +183,7 @@ export function Content() {
         <PanelContent className="space-y-4">
           <Loading>Loading secrets…</Loading>
           <Loading center className="min-h-16" />
+          <LoadingPage />
         </PanelContent>
       </Panel>
       <Panel>

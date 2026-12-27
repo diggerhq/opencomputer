@@ -28,6 +28,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { NativeSelect } from '@/components/ui/native-select'
 import { ErrorBoundary } from '@/components/error-boundary'
+import { LoadingPage } from '@/components/loading'
 import { AccountMenu } from '@/surface/AccountMenu'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { cn } from '@/lib/utils'
@@ -427,15 +428,7 @@ export default function AppShell() {
           <ErrorBoundary key={`${user?.orgId ?? ''}:${location.pathname}`}>
             <Suspense
               fallback={
-                <div
-                  className="flex flex-col gap-3 py-2"
-                  role="status"
-                  aria-label="Loading"
-                >
-                  <div className="bg-muted h-6 w-48 animate-pulse rounded-md" />
-                  <div className="bg-muted h-4 w-full max-w-xl animate-pulse rounded-md" />
-                  <div className="bg-muted h-4 max-w-lg animate-pulse rounded-md" />
-                </div>
+                <LoadingPage className="py-2" />
               }
             >
               <Outlet />

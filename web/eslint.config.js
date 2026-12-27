@@ -189,6 +189,13 @@ export default tseslint.config(
           message:
             'Use DropdownMenu (src/components/ui/dropdown-menu.tsx), which places, focuses and closes a menu as the others do; one that opens at a point, not a button, puts its trigger there (RowMenu in src/surface/ui/List.tsx).',
         },
+        {
+          // A hand-made placeholder: a muted block that pulses.
+          selector:
+            'Literal[value=/(?=.*\\banimate-pulse\\b)(?=.*\\bbg-muted\\b)/]',
+          message:
+            'Use Skeleton (src/components/ui/skeleton.tsx) for a placeholder whose shape is known, or LoadingPage (src/components/loading.tsx) for a page on its way.',
+        },
       ],
     },
   },
