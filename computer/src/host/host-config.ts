@@ -24,6 +24,8 @@ export interface HostConfig {
   launch: LaunchMode;
   /** SP_IDLE_MS: a runner without deliveries this long is told to exit. */
   idleMs: number;
+  /** SP_OLD_RELEASE_IDLE_MS: how long a kept runner of the release before may be idle (release.ts); 0: it goes at the end of its turn. Unset: release.ts's 10 minutes and jitter. */
+  oldReleaseIdleMs?: number;
   /** SP_POOL_SIZE: spare runners kept parked; 0: off. */
   poolSize: number;
   /** SP_SWEEP_AGE_MS: podman's sweep age; undefined: sweep.ts's default. */
@@ -74,6 +76,9 @@ export function loadHostConfig(env: NodeJS.ProcessEnv, totalBytes: number, platf
   else if (rawLaunch) warnings.push(`SP_LAUNCH=${rawLaunch} is not systemd, podman or detached; using ${defaultLaunch}`);
 
   const sweep = whole('SP_SWEEP_AGE_MS', 0, 1);
+  const rawOldReleaseIdle = given(env.SP_OLD_RELEASE_IDLE_MS);
+  const oldReleaseIdleMs = rawOldReleaseIdle !== undefined && /^\d+$/.test(rawOldReleaseIdle) ? Number(rawOldReleaseIdle) : undefined;
+  if (rawOldReleaseIdle !== undefined && oldReleaseIdleMs === undefined) warnings.push(`SP_OLD_RELEASE_IDLE_MS=${rawOldReleaseIdle} is not a whole number of milliseconds; using the default`);
 
   const memory = runnerMaxCap(env.SP_RUNNER_MEMORY_MAX);
   if (memory.error) warnings.push(`${memory.error}; runners keep MemoryMax at most 16G`);
@@ -84,6 +89,7 @@ export function loadHostConfig(env: NodeJS.ProcessEnv, totalBytes: number, platf
     launch,
     idleMs: whole('SP_IDLE_MS', IDLE_MS, 1),
     poolSize: whole('SP_POOL_SIZE', POOL_SIZE, 0),
+    oldReleaseIdleMs,
     sweepAgeMs: sweep || undefined,
     version: given(env.SP_VERSION),
     image: given(env.SP_IMAGE),

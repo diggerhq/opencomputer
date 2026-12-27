@@ -72,7 +72,11 @@ export const ofAnotherRelease = <R extends { report?: Pick<SessionReport, 'runne
 export const speaksThisRelease = (r: { report?: Pick<SessionReport, 'runnerWire'> }, wire: string | undefined): boolean =>
   !!wire && r.report?.runnerWire === wire;
 
-/** How long a kept runner of another release may be idle before it is asked to exit, and the most added to spread them out. */
+/**
+ * How long a kept runner of another release may be idle before it is asked to exit, and the most added to spread them out.
+ * A host with SP_OLD_RELEASE_IDLE_MS (host-config.ts) uses that instead, without the jitter: 0 on a computer whose people
+ * want the new release at their next message, at the price of a cold start then (work 214, section 5).
+ */
 export const OLD_RELEASE_IDLE_MS = 10 * 60_000;
 export const OLD_RELEASE_JITTER_MS = 10 * 60_000;
 

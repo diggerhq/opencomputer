@@ -514,7 +514,7 @@ sandbox?.sweeping();
 // the runner asked to exit once idle (the interval above); else stopped, its turn ends interrupted, its next delivery cold-starts it on this one.
 for (const r of ofAnotherRelease(runners.values(), VERSION)) {
   if (speaksThisRelease(r, WIRE)) {
-    keptIdleMs.set(r.id, OLD_RELEASE_IDLE_MS + Math.floor(Math.random() * OLD_RELEASE_JITTER_MS));
+    keptIdleMs.set(r.id, config.oldReleaseIdleMs ?? OLD_RELEASE_IDLE_MS + Math.floor(Math.random() * OLD_RELEASE_JITTER_MS));
     log.info(`runner ${r.id} (${r.key}) is of release ${r.report?.runnerVersion}, same frames; keeping it until idle`);
   } else {
     log.info(`runner ${r.id} (${r.key}) is of release ${r.report?.runnerVersion ?? 'unknown'}; stopping it`);
