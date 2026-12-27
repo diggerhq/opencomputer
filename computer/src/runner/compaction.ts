@@ -58,6 +58,11 @@ export class Compaction {
     private now: () => number = Date.now,
   ) {}
 
+  /** One is running: a message waits for it, as stopping it would only start it again (`!!`, the API's `interrupt`). */
+  get running(): boolean {
+    return !!this.active && this.active.before === undefined;
+  }
+
   /** Every harness record, before Session handles it. */
   observe(e: HarnessEvent) {
     if (e.t === 'compaction') {

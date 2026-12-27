@@ -190,8 +190,9 @@ export class Session {
     this.shadow.cancel();
     this.info.userId = userId ?? this.info.userId;
     if (role !== 'participant') this.driver = role === 'driver' ? userId : undefined;
-    const urgent = raw.startsWith('!!');
-    const { tier, rest: typed } = takeTier(urgent ? raw.slice(2).trim() : raw);
+    const bang = raw.startsWith('!!');
+    const urgent = bang && !(this.busy && this.compaction.running); // a compaction is stopped by a stop only: the message steers
+    const { tier, rest: typed } = takeTier(bang ? raw.slice(2).trim() : raw);
     const intro = this.intro();
     if (tier) {
       await intro; // the model switch answers below the intro

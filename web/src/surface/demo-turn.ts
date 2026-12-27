@@ -43,6 +43,8 @@ export function playTurn(o: {
   emit: Emit
   // The step that runs long, so a message sent meanwhile waits on it.
   slow?: boolean
+  // Its conversation is compacted first, so a message sent meanwhile waits for that.
+  compact?: boolean
   // A turn started by steers its predecessor left: their messages are already recorded.
   held?: boolean
   // Sends this file after its steps, as `send_file` does: the event first, the bytes after.
@@ -132,6 +134,12 @@ export function playTurn(o: {
     send(ev('reasoning.completed', { text: '', redacted: true, durationMs: 700 }))
     await stream(NOTE)
     await sleep(80)
+    if (o.compact && !stopped) {
+      send(ev('session.compaction_started'))
+      for (let t = 0; t < 30_000 && !stopped; t += 50) await sleep(50)
+      if (stopped) return
+      send(ev('session.compacted', { beforeTokens: 151_000, afterTokens: null, auto: true }))
+    }
     await step(`${o.turnId}_1`, 'Read `.github/workflows/ci.yml`', 600)
     await step(`${o.turnId}_2`, 'Run `act -j build --dryrun`', o.slow ? 30_000 : 900)
     if (stopped) return

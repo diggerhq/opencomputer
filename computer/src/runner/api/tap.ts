@@ -147,6 +147,8 @@ export class Tap implements SessionTap {
   private costTotal = 0;
   private usedTokens: number | null = null;
   private rateAttempt = 0;
+  /** The turn whose compaction's start is recorded: the harness repeats its status while it runs. */
+  private compacting?: string;
   /** A background subagent that ended while no turn ran: the harness may start one for it. */
   private woke?: string;
   private status: string;
@@ -421,6 +423,7 @@ export class Tap implements SessionTap {
     switch (e.t) {
       case 'request':
         if (e.usage) this.usedTokens = count(e.usage.input + (e.usage.cacheRead ?? 0) + (e.usage.cacheWrite ?? 0));
+        if (e.phase === 'first_token') this.compacting = undefined; // the next request: one that failed is over too
         if (e.phase === 'first_token' && t && t.firstTokenMs === null) t.firstTokenMs = count(this.now() - t.started);
         // Claude Code says nothing when it takes a steer in (/tmp/build084/claude-steer-signal-noreplay.ndjson): its next request carries it.
         if (e.phase === 'start' && t) for (const s of this.steers.splice(0)) this.append('turn.steered', { messageSeq: s.seq }, t.id, s.actor);
@@ -505,6 +508,11 @@ export class Tap implements SessionTap {
         return;
       case 'compaction':
         if (e.phase === 'start') this.log.delta({ type: 'session.compacting', turnId, data: {} });
+        if (e.phase === 'start' && t && this.compacting !== t.id) {
+          this.compacting = t.id;
+          this.append('session.compaction_started', {}, t.id);
+        }
+        if (e.phase === 'end') this.compacting = undefined;
         if (e.phase === 'end') this.append('session.compacted', { beforeTokens: e.before ?? null, afterTokens: null, auto: e.trigger !== 'manual' }, turnId);
         return;
       case 'turn_ended': {

@@ -35,6 +35,7 @@ import { hurriedClient } from './hurried-client'
 import { overlay } from './overlay'
 import { pageWake } from './page-wake'
 import { serverReads } from './server-reads'
+import { isCompacting } from './transcript'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
 import { KEPT, NO_COUNTS, type Counts, type Kept, type Landing, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
 import { homeView, ixOf, listView, openTops, placesView, threadView, underView, type ListView, type ThreadView } from './views'
@@ -894,7 +895,7 @@ export function createSurface(o: SurfaceOptions) {
         if (opt.draftKey === 'new' && !kept.length) set({ startSession: null })
       }
       if (opt?.draftKey) setDraftAttachments(opt.draftKey, kept)
-      const r = client.send(sid, input, { ifBusy: busy ? (opt?.now ? 'interrupt' : 'steer') : undefined, attachments })
+      const r = client.send(sid, input, { ifBusy: busy ? (opt?.now && !isCompacting(get().convos[sid]?.events ?? []) ? 'interrupt' : 'steer') : undefined, attachments })
       meter.sent(sid, r.turnId, { newThread: false, typingMs: opt?.draftKey ? takeDraft(opt.draftKey) : undefined })
       settle(r)
     },
@@ -982,8 +983,11 @@ export function createSurface(o: SurfaceOptions) {
         settle(client.dismiss(sid, r.id))
       }
     },
-    // Also "Send now" for messages waiting on the running turn: it stops, and
-    // the agent starts again from what is waiting (work 134).
+    // "Send now" for messages waiting on the running turn: it stops, and the agent starts again from
+    // what is waiting (work 134). Never a compaction: the next turn would only start it over.
+    sendNow(sid: string) {
+      if (!isCompacting(get().convos[sid]?.events ?? [])) settle(client.interrupt(sid))
+    },
     stop(sid: string) {
       settle(client.interrupt(sid))
     },
