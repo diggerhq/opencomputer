@@ -12,7 +12,7 @@ import { isPerson } from "../audience.js";
 import { parse } from "../parse-json.js";
 import { readSession, topOf, type SessionRec } from "../records.js";
 import type { Tx } from "../tx.js";
-import { isMember, ownsSession, reach, seesSession } from "../who-may.js";
+import { isMember, isOwnSession, ownsSession, reach, seesSession } from "../who-may.js";
 import { anchorOf, targetThread } from "./anchor.js";
 import { byFor, isBy, isSid, isStr, isTid } from "./args.js";
 import { applied, refuse, refuseKeeping, type MutationFn } from "./outcome.js";
@@ -98,7 +98,8 @@ export function docOf(sql: Tx["sql"], top: Pick<SessionRec, "id">): { key: strin
 /**
  * `doc.save { sid | tid, baseRev, text, spans }` (design 026 6.3): the Doc belongs to the top-level
  * thread above `sid`, and is made by its first save. An older client's `tid` names the thread that
- * track became. The owner, or an agent of a thread in it, may save.
+ * track became. The owner, or an agent of a thread in it, may save; of a bot's
+ * Doc, no agent but the bot's own.
  */
 const docSave: MutationFn = (tx, p, args) => {
   const { baseRev, text } = args;
@@ -109,6 +110,8 @@ const docSave: MutationFn = (tx, p, args) => {
   if (!named || !seesSession(tx.sql, p, named)) return refuse("not_found");
   const top = topOf(tx.sql, named);
   if (!(p.kind === "platform" || ownsSession(p, top) || reach(tx.sql, p, named) === "act")) return refuse("not_found");
+  // A bot's Doc is what it is told of itself: an agent under it reports to it, and does not write there (design 028 7).
+  if (p.kind === "agent" && top.bot === 1 && !isOwnSession(p, top.id)) return refuse("refused", "doc_read_only");
   const doc = docOf(tx.sql, top);
   if (baseRev !== doc.rev) return refuse("conflict", "conflict", { rev: doc.rev, text: doc.text });
   const by = byFor(p, args);

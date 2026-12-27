@@ -38,6 +38,8 @@ export interface SessionRow extends Session {
   doneBy: string | null;
   outcome: string | null;
   keep: boolean;
+  /** A bot (design 028): a top-level thread that does not end. */
+  bot: boolean;
   broughtBackAt: string | null;
   earlierAt: string | null;
   /** Since when this top-level thread has had a thread or a result under it. */
@@ -97,6 +99,8 @@ export interface CreateSessionBody {
   origin?: Origin;
   /** Who may use it (spec 36.2); absent: the organization's default. Not for a Slack or role session. */
   access?: AccessInput;
+  /** Start it as a bot (design 028): at the top level, also when an agent starts it. */
+  bot?: boolean;
 }
 /** `access` of a create or patch: `people` as member ids (`usr_…`), WorkOS user ids or emails. */
 export interface AccessInput {
@@ -130,6 +134,7 @@ export type CreateSession = CreateSessionBody & {
 export interface SessionPatch {
   title?: string;
   archived?: boolean;
+  bot?: boolean;
   metadata?: Record<string, string | null>;
   /** `PUT`/`DELETE …/aside`: the ask the session is set aside for, or null. */
   aside?: string | null;
@@ -171,6 +176,8 @@ export interface ListQuery {
   origin?: string[];
   /** Absent: false. `all`: both. */
   archived?: boolean | "all";
+  /** Only bots, or only what is not one. */
+  bot?: boolean;
   /** `metadata[key]=value` filters. */
   metadata?: Record<string, string>;
   q?: string;
@@ -279,8 +286,8 @@ export type SummaryPub = {
   sessionId: string;
   revision: number;
   summary: Summary;
-  /** `cause`: of a turn's end or a question, why that turn ran (design 026 5.7). `turnId`: the turn it is of, from a log that says it. */
-  occurrences: { epoch: number; seq: number; kind: string; by: string | null; at: number; cause?: string | null; turnId?: string | null }[];
+  /** `cause`: of a turn's end or a question, why that turn ran (design 026 5.7). `turnId`: the turn it is of, from a log that says it. `said`: of a completed turn, 1 when it said something, 0 when it ended silent or without a word. */
+  occurrences: { epoch: number; seq: number; kind: string; by: string | null; at: number; cause?: string | null; turnId?: string | null; said?: number | null }[];
 };
 export type MachinePub = {
   machine: string;

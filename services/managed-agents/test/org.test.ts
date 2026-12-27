@@ -441,6 +441,26 @@ describe("Org: session access (spec 36.2)", () => {
     });
   });
 
+  it("creates, lists and changes bots, for a key too; an agent's is at the top level", async () => {
+    await withActor("bots", async (org) => {
+      const key: Principal = { ...member("usr_a", "bots"), kind: "key", via: "api", scopes: ["sessions:read", "sessions:write"], credential: { id: "key_a", expiresAt: null } };
+      const [bot, plain, fromAgent] = ["cs_0000000000000041", "cs_0000000000000042", "cs_0000000000000043"] as const;
+      expect(await org.createSession(key, { id: bot, bot: true })).toMatchObject({ ok: true, session: { bot: true } });
+      expect(await org.createSession(key, { id: plain })).toMatchObject({ ok: true, session: { bot: false } });
+      const agent: Principal = { ...key, subject: plain, kind: "agent", via: "agent", audiences: [], session: plain };
+      expect(await org.createSession(agent, { id: fromAgent, bot: true, input: "Mind the inbox" })).toMatchObject({ ok: true, session: { bot: true, parentSession: null } });
+      expect(await org.createSession(key, { id: "cs_0000000000000044", bot: true, parent: plain })).toMatchObject({ ok: false, code: "refused", reason: "not_top" });
+      const ids = async (q: { bot?: boolean }) => {
+        const r = await org.listSessions(key, q);
+        return r.ok ? r.sessions.map((s) => s.id).sort() : r;
+      };
+      expect([await ids({ bot: true }), await ids({ bot: false })]).toEqual([[bot, fromAgent], [plain]]);
+      expect(await org.patchSession(key, plain, { bot: true })).toMatchObject({ ok: true, session: { bot: true } });
+      expect(await org.patchSession(key, bot, { bot: false })).toMatchObject({ ok: true, session: { bot: false } });
+      expect(await ids({})).toEqual([bot, plain, fromAgent]);
+    });
+  });
+
   it("lets a key read and change its member's sessions with sessions:read alone, and keeps Work for work:read (spec 34.3)", async () => {
     await withActor("access-key", async (org, _fakes, sql) => {
       const a = member("usr_a", "access-key");

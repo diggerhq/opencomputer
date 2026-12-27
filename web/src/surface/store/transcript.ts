@@ -35,7 +35,8 @@ export type Item =
   // (see placed). `since`: when it began, moved on by what it waited for the
   // person; `ms`: how long it worked, once settled. Either is null when that
   // is not known. `whole`: the turn's start is here, so nothing is missing.
-  | { kind: 'work'; key: string; entries: Entry[]; settled: boolean; whole: boolean; since: string | null; ms: number | null; at: string }
+  // `silent`: it ended with nothing to say (design 028 5.4), so what it wrote is among its entries only.
+  | { kind: 'work'; key: string; entries: Entry[]; settled: boolean; whole: boolean; since: string | null; ms: number | null; at: string; silent?: true }
   | { kind: 'ask'; key: string; ask: Ask; at: string }
   // A file the agent sent (design 022 5.1), drawn where it was sent; one from a
   // subagent names its run. Whether its bytes can be read is the store's row.
@@ -72,15 +73,15 @@ type Lone = SubRow & { kind: 'subagent' }
 type Built = Item | Lone
 
 // What is known of a turn while its events are read. Places are indexes into
-// the items: `answer` of its last message, `end` of where it ended.
+// the items: `said` of its messages, the last its answer; `end` of where it ended.
 type Turn = {
   id: string
   entries: Entry[]
   // Its first event is here, and when that was.
   whole: boolean
   from: string
-  answer: number | null
-  end: { at: string; place: number; completed: boolean; ms: number | null } | null
+  said: number[]
+  end: { at: string; place: number; completed: boolean; silent: boolean; ms: number | null } | null
   // How long it waited for the person, and since when it does now.
   waited: number
   asks: Set<string>
@@ -175,8 +176,8 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
     const id = e.turnId ?? ''
     let t = turns.get(id)
     if (!t) {
-      for (const o of turns.values()) o.end ??= { at: e.createdAt, place: items.length, completed: false, ms: null }
-      t = { id, entries: [], whole: begun.has(id), from: e.createdAt, answer: null, end: null, waited: 0, asks: new Set(), asking: null }
+      for (const o of turns.values()) o.end ??= { at: e.createdAt, place: items.length, completed: false, silent: false, ms: null }
+      t = { id, entries: [], whole: begun.has(id), from: e.createdAt, said: [], end: null, waited: 0, asks: new Set(), asking: null }
       turns.set(id, t)
     }
     return t
@@ -188,10 +189,12 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
   const settle = (e: ApiEvent, ms: number | null = null) => {
     const id = e.turnId ?? ''
     if (!ended.has(id)) ended.set(id, e.createdAt)
-    const t = turns.get(id)
+    const silent = (e.data as { silent?: unknown } | null)?.silent === true
+    // One that ended silent has its line, also when nothing else of it is here.
+    const t = silent ? turnOf(e) : turns.get(id)
     if (!t || t.end) return
     resume(t, e.createdAt)
-    t.end = { at: e.createdAt, place: items.length, completed: e.type === 'turn.completed', ms }
+    t.end = { at: e.createdAt, place: items.length, completed: e.type === 'turn.completed', silent, ms }
   }
   for (const e of events) {
     const d = (e.data ?? {}) as Record<string, unknown>
@@ -236,7 +239,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         if (!text) break
         const item: Agent = { kind: 'agent', key: str(d.blockId) ?? e.id, text, at: e.createdAt }
         const turn = turnOf(e)
-        turn.answer = items.length
+        turn.said.push(items.length)
         turn.entries.push({ kind: 'said', key: `said-${item.key}`, text })
         items.push(item)
         break
@@ -409,8 +412,12 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
 // A turn that only talked has no line, nor does one that only thought and
 // keeps those thoughts hidden. One whose start is not here has a line, since
 // what it did may be up there: it must not appear between items already drawn.
+//
+// A turn that ended silent is that line alone, where it ended: what it wrote was
+// to itself, and is read by opening it. The files, asks and subagents of it stay.
 function placed(items: Built[], turns: readonly Turn[], launches: ReadonlySet<string>, last: string): Built[] {
   const before = new Map<number, Item[]>()
+  const unsaid = new Set<number>()
   for (const t of turns) {
     // What waits for the person, if nothing came after it.
     let asked = items.length
@@ -418,17 +425,19 @@ function placed(items: Built[], turns: readonly Turn[], launches: ReadonlySet<st
       for (let it = items[asked - 1]; it?.kind === 'ask' && it.ask.status === 'open'; it = items[asked - 1]) asked--
     const ask = asked < items.length ? items[asked] : undefined
     const settled = !!t.end || !!ask
+    const silent = !!t.end?.silent
+    if (silent) for (const i of t.said) unsaid.add(i)
     const did = t.entries.some((en) => en.kind === 'step' || (en.kind === 'thinking' && en.text))
-    if (settled && t.whole && !did) continue
+    if (settled && t.whole && !did && !silent) continue
     // A launch is its subagent's row, so it is not also a step; what was said
     // last divides nothing.
     let entries = t.entries.filter((en) => !launches.has(en.key))
-    while (entries[entries.length - 1]?.kind === 'said') entries = entries.slice(0, -1)
+    while (!silent && entries[entries.length - 1]?.kind === 'said') entries = entries.slice(0, -1)
     if (t.end) entries = entries.map((en) => (en.kind === 'step' && en.status === 'running' ? { ...en, status: 'done' } : en))
     const from = t.whole ? t.from : null
     const until = t.end?.at ?? ask?.at
     const span = from && until ? Date.parse(until) - Date.parse(from) : (t.end?.ms ?? null)
-    const place = !t.end ? asked : t.end.completed ? (t.answer ?? t.end.place) : t.end.place
+    const place = !t.end ? asked : t.end.completed && !silent ? (t.said[t.said.length - 1] ?? t.end.place) : t.end.place
     before.set(place, [
       ...(before.get(place) ?? []),
       {
@@ -441,6 +450,7 @@ function placed(items: Built[], turns: readonly Turn[], launches: ReadonlySet<st
         ms: settled && span !== null ? Math.max(0, span - t.waited) : null,
         // Where it is drawn: items are put in order by their time.
         at: place < items.length ? items[place].at : (t.end?.at ?? last),
+        ...(silent && { silent }),
       },
     ])
   }
@@ -448,7 +458,7 @@ function placed(items: Built[], turns: readonly Turn[], launches: ReadonlySet<st
   const out: Built[] = []
   for (let i = 0; i <= items.length; i++) {
     out.push(...(before.get(i) ?? []))
-    if (i < items.length) out.push(items[i])
+    if (i < items.length && !unsaid.has(i)) out.push(items[i])
   }
   return out
 }

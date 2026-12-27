@@ -1,4 +1,4 @@
-// The thread mutations of spec 39 and design 026 5.4: rename, place, done, reopen, keep, ready,
+// The thread mutations of spec 39, design 026 5.4 and design 028 7: rename, place, done, reopen, keep, bot, ready,
 // attention, writers, delete. A row the caller may not see or change is `not_found`.
 
 import { byOf, type Principal } from "../../../auth/principal.js";
@@ -7,6 +7,8 @@ import { parse } from "../parse-json.js";
 import { hasLink } from "../links.js";
 import { placeRefusal } from "../placement.js";
 import { childrenOf, descendantsOf, readSession, threadOfTrack, type SessionRec } from "../records.js";
+import { liveSchedules, readRun, readSchedule } from "../schedule-rows.js";
+import { summaryOf, working } from "../summary.js";
 import type { Tx } from "../tx.js";
 import { isMember, isOwnSession, ownsSession, reach, seesSession } from "../who-may.js";
 import { byFor, isSid, isStr, isTid, optStr } from "./args.js";
@@ -77,7 +79,27 @@ const threadPlace: MutationFn = (tx, p, args, edge) => {
   return applied({ op });
 };
 
-// ------------------------------------------------------------------ done, reopen, keep
+// ------------------------------------------------------------------ done, reopen, keep, bot
+
+/** Whether the agent `p` is a bot, and `s` is directly under it and began with it or a schedule of its: its to end (design 028 7). */
+function botStarted(tx: Tx, p: Principal, s: SessionRec): boolean {
+  if (p.kind !== "agent" || !p.session || s.parent_session !== p.session || readSession(tx.sql, p.session)?.bot !== 1) return false;
+  if (s.created_by === `agent:${p.session}`) return true;
+  const run = readRun(tx.sql, s.run_of);
+  return run !== null && readSchedule(tx.sql, run.schedule_id)?.session_id === p.session;
+}
+
+/**
+ * Why a bot may not end a thread of its, looking at it and every open thread under it, as all of them would end: a person
+ * started one, put it there or opened it again; one has a schedule, which would end with it; or one waits on the person or is at work.
+ */
+function notForBot(tx: Tx, s: SessionRec): string | null {
+  const open = [s, ...descendantsOf(tx.sql, s.id)].filter((t) => t.done_at === null);
+  if (open.some((t) => isPerson(t.created_by) || isPerson(t.placed_by) || t.brought_back_at !== null)) return "user_set";
+  if (open.some((t) => liveSchedules(tx.sql, t.id).length > 0)) return "scheduled";
+  if (open.some((t) => t.blocked === 1 || openNeeds(tx.sql, t.id).length > 0)) return "waits_on_them";
+  return open.some((t) => working(summaryOf(t))) ? "working" : null;
+}
 
 /**
  * `thread.done` (design 026 5.4): the thread and every open thread under it are Done, each one
@@ -85,11 +107,17 @@ const threadPlace: MutationFn = (tx, p, args, edge) => {
  * closed. One op, so Undo restores exactly what this Done closed.
  */
 const threadDone: MutationFn = (tx, p, args) => {
-  if (!optStr(args.outcome, 200)) return refuse("invalid_request", "outcome");
+  if (!optStr(args.outcome, 500)) return refuse("invalid_request", "outcome");
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
-  if (!ownerOnly(p, t.s)) return refuse("not_found");
+  const bot = botStarted(tx, p, t.s);
+  if (!ownerOnly(p, t.s) && !bot) return refuse("not_found");
   if (t.s.done_at !== null) return applied();
+  if (bot) {
+    if (!isStr(args.outcome, 500)) return refuse("invalid_request", "outcome");
+    const no = notForBot(tx, t.s);
+    if (no) return refuse("refused", no);
+  }
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
   markDone(ch, t.s, (args.outcome as string | null | undefined) || "done");
@@ -125,6 +153,31 @@ const threadKeep: MutationFn = (tx, p, args) => {
   const ch = new Changes(tx, byFor(p, args));
   ch.set("session", t.s.id, args.keep ? { keep: 1, earlier_at: null } : { keep: 0 });
   const op = ch.op({ name: "thread.keep", args: { sid: t.s.id, keep: args.keep }, sessionId: t.s.id, audience: t.s.audience });
+  return applied({ op });
+};
+
+/**
+ * `thread.bot { sid, bot }` (design 028 7): a top-level thread that does not end, or an ordinary one again;
+ * nothing else of it changes. Its owner, its own agent, or the agent that started it, which does not otherwise
+ * see a top-level thread. What a person set, either way, no agent changes.
+ */
+const threadBot: MutationFn = (tx, p, args) => {
+  if (!isSid(args.sid)) return refuse("invalid_request", "sid");
+  if (typeof args.bot !== "boolean") return refuse("invalid_request", "bot");
+  const s = readSession(tx.sql, args.sid);
+  const starter = p.kind === "agent" && s?.created_by === `agent:${p.session}`;
+  if (!s || s.role === "actor" || !(ownerOnly(p, s) || ownAgent(p, s) || starter)) return refuse("not_found");
+  if ((s.bot === 1) === args.bot) return applied();
+  if (p.kind === "agent" && s.bot_by !== null && isPerson(s.bot_by)) return refuse("refused", "user_set");
+  if (args.bot && s.parent_session !== null) return refuse("refused", "not_top");
+  const by = byFor(p, args);
+  const ch = new Changes(tx, by);
+  ch.set("session", s.id, { bot: args.bot ? 1 : 0, bot_by: by, ...(args.bot && s.done_at === null ? { earlier_at: null } : {}) });
+  // It said it had finished, before it was one that does not.
+  if (args.bot) {
+    for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ? AND kind = 'done' AND state = 'open' AND by = ?", s.id, `agent:${s.id}`)) ch.set("proposal", r.id, { state: "void" });
+  }
+  const op = ch.op({ name: "thread.bot", args: { sid: s.id, bot: args.bot }, sessionId: s.id, audience: s.audience });
   return applied({ op });
 };
 
@@ -289,6 +342,7 @@ export const THREAD_MUTATIONS = {
   "thread.done": threadDone,
   "thread.reopen": threadReopen,
   "thread.keep": threadKeep,
+  "thread.bot": threadBot,
   "thread.ready": threadReady,
   "thread.attention": threadAttention,
   "thread.writers": threadWriters,

@@ -1,7 +1,7 @@
 import { derive } from '@opencomputer/sdk/computer'
 import type { Surface } from '../store/surface-store'
 import { whenInWords } from '../store/schedule-words'
-import { ixOf, schedulesOf, type ThreadView } from '../store/views'
+import { ixOf, nameOf, schedulesOf, type ThreadView } from '../store/views'
 import type { Ask } from './use-confirm'
 
 // What a thread's rows and panes do on the person's click or reply.
@@ -55,7 +55,7 @@ export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
   if (under.length)
     return {
       title: `Mark "${thread.title}" done, with ${under.length} under it?`,
-      description: `${listed(under.map((t) => rows.session.get(t.id)?.title || 'New thread'))} ${under.length === 1 ? 'is' : 'are'} closed with it. ${ends && `${ends} `}Anything still working stops. Undo opens them again.`,
+      description: `${listed(under.map((t) => nameOf(rows.session.get(t.id))))} ${under.length === 1 ? 'is' : 'are'} closed with it. ${ends && `${ends} `}Anything still working stops. Undo opens them again.`,
       confirmLabel: 'Mark all done',
       onConfirm: done,
     }
@@ -75,6 +75,16 @@ export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
     }
   return null
 }
+
+/** Whether the person may make it a bot, or make it one no longer: their own open thread, at the top (design 028 2). */
+export const mayBeBot = (surface: Surface, t: ThreadView): boolean =>
+  !t.done && !t.parent && !t.standIn && t.session.owner.id === surface.get().me
+
+/** The switch, both ways. */
+export const botItem = (surface: Surface, t: ThreadView) => ({
+  label: t.bot ? 'Stop being a bot' : 'Make this a bot',
+  onSelect: () => surface.setBot(t.id, !t.bot),
+})
 
 // Done, asked first where it must be. On a proposed Done this accepts it, as ⌘E does.
 export function markDone(surface: Surface, thread: ThreadView, confirm: (a: Ask) => void) {

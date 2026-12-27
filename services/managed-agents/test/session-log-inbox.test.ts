@@ -304,6 +304,7 @@ describe("accept", () => {
       expect(await t.unread()).toBe(4);
       await t.append(["turn.completed", "tn_b", { text: "<no-reply/>", silent: true }]);
       expect(await t.unread()).toBe(4);
+      expect(await t.log.stub.summary(undefined, member())).toMatchObject({ summary: { lastTurn: { id: "tn_b", silent: true } } });
       await t.run(spoke);
       expect(await t.unread()).toBe(11);
     });

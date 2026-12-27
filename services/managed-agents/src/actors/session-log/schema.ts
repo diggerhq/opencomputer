@@ -114,4 +114,7 @@ export const MIGRATIONS: ((sql: Sql) => void)[] = [
     addColumn(sql, "meta", "agent_day_turns", "INTEGER");
     sql.exec("UPDATE meta SET agent_turns = 0");
   },
+  // Design 028 5.4: whether the turn that completed said something, so Org judges a schedule's run by its own turn's end
+  // and not by whichever turn is the thread's last by then.
+  (sql) => addColumn(sql, "occ_pending", "said", "INTEGER"),
 ];

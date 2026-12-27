@@ -251,9 +251,10 @@ const failures = (entries: Entry[]) =>
 // when its start is not read yet, so there are more.
 function workLabel(item: Extract<Item, { kind: 'work' }>): string {
   const n = item.entries.filter((en) => en.kind === 'step').length
+  const took = item.ms !== null && item.ms >= 1000 ? formatDuration(item.ms) : null
   const steps = n ? `${amount(n)}${item.whole ? '' : '+'} ${n === 1 && item.whole ? 'step' : 'steps'}` : null
-  if (item.ms !== null && item.ms >= 1000)
-    return [`Worked for ${formatDuration(item.ms)}`, steps].filter(Boolean).join(' · ')
+  if (item.silent) return ['Nothing to say', steps, took].filter(Boolean).join(' · ')
+  if (took) return [`Worked for ${took}`, steps].filter(Boolean).join(' · ')
   return steps ? `Ran ${steps}` : 'Worked'
 }
 
@@ -375,9 +376,16 @@ function SettledWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
         {said}
       </CollapsibleTrigger>
       <CollapsibleContent className={cn(FOLD_BODY, HANG.body)}>
-        {item.entries.map((en) => (
-          <EntryView key={en.key} entry={en} />
-        ))}
+        {item.entries.map((en) =>
+          // Of a silent turn this is the one place its words are: whole.
+          item.silent && en.kind === 'said' ? (
+            <div key={en.key} className="text-foreground text-meta mt-2 first:mt-0">
+              <Rich text={en.text} />
+            </div>
+          ) : (
+            <EntryView key={en.key} entry={en} />
+          ),
+        )}
       </CollapsibleContent>
     </Collapsible>
   )

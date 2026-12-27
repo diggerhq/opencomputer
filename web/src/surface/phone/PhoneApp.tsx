@@ -12,6 +12,8 @@ import { TRAY } from '../ui/pane-classes'
 import { Rich } from '../ui/Rich'
 import { Scheduled } from '../ui/Scheduled'
 import { SettingsPickers } from '../ui/SettingsPickers'
+import { StartAs } from '../ui/StartAs'
+import { BOT_PLACEHOLDER } from '../ui/start-thread'
 import { ThreadPane } from '../ui/ThreadPane'
 import { PhoneContext } from './context'
 import { heldKey, useAnswerNeed, useHeld, useReply } from '../held'
@@ -93,15 +95,21 @@ const leave = () => {
 function NewBox({ focus }: { focus: boolean }) {
   const surface = useSurface()
   const settings = useS((s) => s.startSettings)
+  const bot = useS((s) => s.startBot)
   return (
     <Composer
       draftKey="new"
-      placeholder="A question or a fix…"
+      placeholder={bot ? BOT_PLACEHOLDER : 'A question or a fix…'}
       // eslint-disable-next-line jsx-a11y/no-autofocus
       autoFocus={focus}
       // Started from New, the thread takes its place: back is where the person was before.
-      onSend={(text) => void surface.start(text, { open: true, draftKey: 'new', settings, replace: focus })}
-      tools={<SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />}
+      onSend={(text) => void surface.start(text, { open: true, draftKey: 'new', bot, settings, replace: focus })}
+      tools={
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          <StartAs />
+          <SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />
+        </div>
+      }
     />
   )
 }

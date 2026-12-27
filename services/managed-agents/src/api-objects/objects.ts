@@ -96,6 +96,10 @@ export interface Turn {
 
 export interface TurnSummary {
   id: string;
+  /** What caused it, as on `Turn`: whether a thread spoke unasked is read from its last turn's. */
+  cause?: string;
+  /** No person was in it and it ended with nothing to say: `text` is not news to anyone. */
+  silent?: true;
   status: "completed" | "failed" | "cancelled";
   endedAt: string;
   text: string | null;

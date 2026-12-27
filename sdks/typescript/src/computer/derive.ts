@@ -29,6 +29,7 @@ export interface ThreadIn {
   earlierAt?: When | null;
   thingSince?: When | null;
   keep?: boolean;
+  bot?: boolean;
 }
 
 export interface NeedIn {
@@ -190,15 +191,20 @@ export function isTopLevel(ix: Index, id: string): boolean {
   return t !== undefined && parentOf(ix.threads, t) === null;
 }
 
-/** A thing: top-level and `thingSince` is set. Derived, never created. */
-export function isThing(ix: Index, id: string): boolean {
-  const t = ix.threads.get(id);
-  return t !== undefined && isTopLevel(ix, id) && t.thingSince != null;
+/** A bot (design 028): a top-level thread that does not end. The only one of these that somebody says. */
+export function isBot(ix: Index, id: string): boolean {
+  return ix.threads.get(id)?.bot === true && isTopLevel(ix, id);
 }
 
-/** Loose: top-level and not a thing. */
+/** A thing: top-level, not a bot, and `thingSince` is set. Derived, never created. */
+export function isThing(ix: Index, id: string): boolean {
+  const t = ix.threads.get(id);
+  return t !== undefined && isTopLevel(ix, id) && !isBot(ix, id) && t.thingSince != null;
+}
+
+/** Loose: top-level, and neither a bot nor a thing. */
 export function isLoose(ix: Index, id: string): boolean {
-  return isTopLevel(ix, id) && !isThing(ix, id);
+  return isTopLevel(ix, id) && !isBot(ix, id) && !isThing(ix, id);
 }
 
 /** The threads directly under a thread, in list order. */
@@ -251,10 +257,11 @@ export function depthOf(ix: Index, id: string): number {
 /**
  * Why a thread may not be moved under `parent` (null: to top level), or null when it may
  * (design 026 5.5): `cycle` under itself or a thread under it, `too_deep` when the thread or anything
- * under it would sit deeper than `maxDepth` (`THREAD_DEPTH_MAX`).
+ * under it would sit deeper than `maxDepth` (`THREAD_DEPTH_MAX`), `not_top` for a bot (design 028 7).
  */
-export function placeRefusal(ix: Index, id: string, parent: string | null, maxDepth: number): "cycle" | "too_deep" | null {
+export function placeRefusal(ix: Index, id: string, parent: string | null, maxDepth: number): "cycle" | "too_deep" | "not_top" | null {
   if (parent === null) return null;
+  if (ix.threads.get(id)?.bot) return "not_top";
   if (parent === id || ancestorsOf(ix, parent).some((a) => a.id === id)) return "cycle";
   let height = 1;
   for (const d of descendantsOf(ix, id)) {
@@ -407,12 +414,12 @@ export function scheduledOf(ix: Index, member: string): ScheduleIn[] {
 
 /**
  * Whether the shipped ageing rule may age a thread (design 026 5.9), the seven days aside: it is not
- * kept, has no schedule still to run or paused, does not need the person, has no open proposal (its own finish aside when it is a child), is
+ * kept, is not a bot, has no schedule still to run or paused, does not need the person, has no open proposal (its own finish aside when it is a child), is
  * not working, its owner has read its last output, and no open, un-aged thread is under it.
  */
 export function mayAge(ix: Index, id: string): boolean {
   const t = ix.threads.get(id);
-  if (!t || isDone(t) || t.earlierAt != null || t.keep || hasLiveSchedule(ix, id)) return false;
+  if (!t || isDone(t) || t.earlierAt != null || t.keep || t.bot || hasLiveSchedule(ix, id)) return false;
   if (needsYou(ix, id) || waitsOnPerson(ix, id) || isWorking(t)) return false;
   const child = !isTopLevel(ix, id);
   if ((ix.proposals.get(id) ?? NONE).some((p) => !(child && p.type === "done" && p.by === `agent:${id}`))) return false;
@@ -450,6 +457,7 @@ export function lineText(line: UnderLine): string {
 }
 
 export interface ListView<T extends ThreadIn = ThreadIn> {
+  bots: T[];
   things: T[];
   loose: T[];
   earlier: T[];
@@ -457,15 +465,16 @@ export interface ListView<T extends ThreadIn = ThreadIn> {
 }
 
 /**
- * The list (design 026 4.1): the top-level threads in four groups, each in `position` order. A thread
+ * The list (design 026 4.1): the top-level threads in five groups, each in `position` order. A thread
  * is in exactly one. Pass `owner` to list one person's threads.
  */
 export function listOf<T extends ThreadIn>(ix: Index<T>, owner?: string): ListView<T> {
-  const view: ListView<T> = { things: [], loose: [], earlier: [], done: [] };
+  const view: ListView<T> = { bots: [], things: [], loose: [], earlier: [], done: [] };
   for (const t of ix.top) {
     if (owner !== undefined && t.owner.id !== owner) continue;
     if (isDone(t)) view.done.push(t);
     else if (isEarlier(ix, t.id)) view.earlier.push(t);
+    else if (t.bot) view.bots.push(t);
     else if (t.thingSince != null) view.things.push(t);
     else view.loose.push(t);
   }

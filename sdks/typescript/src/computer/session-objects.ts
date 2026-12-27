@@ -51,6 +51,8 @@ export interface TurnSummary {
   id: string;
   /** Absent on a turn from before causes were stored. Also in the data of `turn.started`. */
   cause?: TurnCause;
+  /** No person was in it and it ended with nothing to say: `text` is not news to anyone. */
+  silent?: true;
   status: "completed" | "failed" | "cancelled";
   endedAt: string;
   text: string | null;
@@ -248,6 +250,8 @@ export interface Session {
   parent?: string | null;
   /** The schedule run it was started for; null for any other. Absent from a computer's own answer and on a feed row, where it is `runOf`. */
   run?: RunOf | null;
+  /** A bot: a top-level session that does not end. Absent from a computer's own answer. */
+  bot?: boolean;
 }
 
 export interface RunOf {

@@ -112,6 +112,8 @@ export interface NewSession {
   role?: "actor" | null;
   /** The run of a schedule it is (design 027). */
   runOf?: string | null;
+  /** A bot (design 028). */
+  bot?: boolean;
 }
 
 /** The body of the owed `Live.publish`: the range of feed versions. */
@@ -246,8 +248,8 @@ export class Tx {
     this.sql.exec(
       `INSERT INTO session (id, owner, owner_name, owner_email, origin, slack_thread_key, machine, role, created_at, created_by, title, title_by,
          writers, aside, metadata, blocked, revision, summary, create_hash, last_active_at, version, audience,
-         parent_session, position, placed_by, done_at, run_of)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         parent_session, position, placed_by, done_at, run_of, bot, bot_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       n.id,
       n.owner,
       n.ownerName ?? null,
@@ -274,6 +276,8 @@ export class Tx {
       n.placedBy === undefined ? n.createdBy : n.placedBy,
       n.doneAt ?? null,
       n.runOf ?? null,
+      n.bot ? 1 : 0,
+      n.bot ? n.createdBy : null,
     );
     if (n.parentSession) this.thing(n.parentSession);
     return readSession(this.sql, n.id)!;

@@ -22,6 +22,7 @@ export function Select({
   className,
   onEscapeKeyDown,
   onCloseAutoFocus,
+  'aria-label': ariaLabel,
 }: {
   value: string
   onValueChange: (value: string) => void
@@ -37,6 +38,8 @@ export function Select({
   onEscapeKeyDown?: (e: KeyboardEvent) => void
   // Where the keyboard goes after, when not back to this control.
   onCloseAutoFocus?: (e: Event) => void
+  // What it chooses, where no label stands beside it.
+  'aria-label'?: string
 }) {
   return (
     <SelectPrimitive.Root
@@ -46,6 +49,7 @@ export function Select({
     >
       <SelectPrimitive.Trigger
         id={id}
+        aria-label={ariaLabel}
         data-slot="select-trigger"
         className={cn(
           'border-input focus-visible:focus-ring data-placeholder:text-muted-foreground flex h-8 w-full items-center justify-between gap-2 rounded-md border bg-transparent px-2.5 text-sm transition-colors duration-150 outline-none disabled:cursor-not-allowed disabled:opacity-50',

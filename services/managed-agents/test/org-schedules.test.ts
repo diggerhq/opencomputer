@@ -87,9 +87,9 @@ class World {
     expect(acceptSummary(this.sql, this.now, pub).accepted).toBe(true);
   }
   /** The run's turn ends, as its thread's log says. */
-  end(run: ScheduleRun, kind = "completed", summary: Partial<Summary> = {}): void {
+  end(run: ScheduleRun, kind = "completed", summary: Partial<Summary> = {}, said = 0): void {
     this.seq += 1;
-    this.reports(run.started!.sessionId!, summary, [{ epoch: 1, seq: this.seq, kind: `turn.${kind}`, by: "platform", at: this.now + 1, cause: `run:${run.id}`, turnId: run.started!.turnId }]);
+    this.reports(run.started!.sessionId!, summary, [{ epoch: 1, seq: this.seq, kind: `turn.${kind}`, by: "platform", at: this.now + 1, cause: `run:${run.id}`, turnId: run.started!.turnId, said }]);
   }
   needs(): { what: string; options: string | null; state: string; id: string }[] {
     return this.sql.exec("SELECT id, what, options, state FROM need WHERE session_id = ? AND state = 'open'", T);
@@ -209,6 +209,17 @@ describe("a pull request's event", () => {
       expect(w.runs(s.id)[0]).toMatchObject({ status: "quiet" });
     }));
 
+  it("does not end a bot when its pull request merges, as it does another thread (design 028 5.7)", () =>
+    withPull((w) => {
+      w.ok(A, "thread.bot", { sid: T, bot: true });
+      pull(w, "merged");
+      expect(w.session(T).done_at).toBeNull();
+      pull(w, "open");
+      w.ok(A, "thread.bot", { sid: T, bot: false });
+      pull(w, "merged");
+      expect(w.session(T).done_at).not.toBeNull();
+    }));
+
   it("ends without a run when it can no longer come, or came while the schedule was paused", () =>
     withPull((w) => {
       // Another still open, so that the merge does not make the thread Done.
@@ -244,6 +255,28 @@ describe("quiet, or reported", () => {
       expect(w.needs()).toEqual([]);
     }));
 
+  it("leaves it open when it was made a bot meanwhile", () =>
+    world((w) => {
+      const { s, run, at } = running(w);
+      w.ok(A, "thread.place", { sid: at, parent: null });
+      w.ok(A, "thread.bot", { sid: at, bot: true });
+      w.end(run);
+      expect(w.runs(s.id)[0]).toMatchObject({ status: "quiet" });
+      expect(w.session(at).done_at).toBeNull();
+    }));
+
+  it("is a bot's to end when it raised something, as the thread of its schedule", () =>
+    world((w) => {
+      w.ok(A, "thread.bot", { sid: T, bot: true });
+      const { run, at } = running(w);
+      w.ok(agent(at), "thread.ready", { sid: at, what: "The deploy failed" });
+      w.reports(at, { status: "running" });
+      expect(reason(w.send(agent(T), "thread.done", { sid: at, outcome: "Rolled back" }))).toBe("working");
+      w.end(run);
+      w.ok(agent(T), "thread.done", { sid: at, outcome: "Rolled back" });
+      expect(w.session(at)).toMatchObject({ outcome: "Rolled back" });
+    }));
+
   it("closes it when the log says it is idle, which is after it says the turn ended, and only once", () =>
     world((w) => {
       const { run, at } = running(w);
@@ -274,6 +307,17 @@ describe("quiet, or reported", () => {
     }
   }
 
+  for (const silent of [false, true]) {
+    it(`is ${silent ? "quiet when a turn run ended with nothing to say" : "not quiet when a turn run said something"}`, () =>
+      world((w) => {
+        const { s, run } = running(w, "turn");
+        // Another turn is the thread's last by the time its log is heard: the run is judged by its own.
+        const lastTurn = { id: "tn_0000000000000009", status: "completed", text: "Done.", ...(!silent && { silent: true }) } as Summary["lastTurn"];
+        w.end(run, "completed", { lastTurn }, silent ? 0 : 1);
+        expect(w.runs(s.id)[0]).toMatchObject({ status: silent ? "quiet" : "reported" });
+      }));
+  }
+
   it("does not take what the thread said before for what a turn run says", () =>
     world((w) => {
       w.ok(agent(T), "thread.ready", { sid: T, what: "Done with the first part" });
@@ -289,7 +333,8 @@ describe("quiet, or reported", () => {
       w.end(run);
       w.ok(agent(at), "thread.ready", { sid: at, what: "It failed after all" });
       expect(w.runs(s.id)[0]).toMatchObject({ status: "reported" });
-      expect(w.session(at).done_at).toBeNull();
+      // Opened by the rule, not by a person: a bot whose run it is may still end it.
+      expect(w.session(at)).toMatchObject({ done_at: null, brought_back_at: null });
     }));
 
   it("is never quiet while its harness asks for something, before its turn ends or after", () =>
@@ -729,10 +774,13 @@ describe("who changes a schedule, and what a thread's Done does to it", () => {
     world((w) => {
       const s = w.set();
       w.thread("cs_0000000000000002");
+      w.thread("cs_0000000000000003");
+      w.ok(A, "thread.bot", { sid: "cs_0000000000000003", bot: true });
       const later = START + 400 * 24 * HOUR;
       age(w.sql, later);
       expect(w.session(T).earlier_at).toBeNull();
       expect(w.session("cs_0000000000000002").earlier_at).not.toBeNull();
+      expect(w.session("cs_0000000000000003").earlier_at).toBeNull(); // nor does a bot age
       const frame = feed(w.sql, later, A, {}) as { rows: { kind: string; id: string }[] };
       expect(frame.rows.filter((r) => r.kind === "schedule").map((r) => r.id)).toEqual([s.id]);
     }));

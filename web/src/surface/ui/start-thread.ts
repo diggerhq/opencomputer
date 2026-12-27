@@ -1,15 +1,18 @@
 import { EditorView } from '@codemirror/view'
 import type { Surface } from '../store/surface-store'
 
+/** What the box asks for when it starts a bot. */
+export const BOT_PLACEHOLDER = 'What should it look after?'
+
 // New thread is home with its box focused, also when home is already open (work 192).
-// `now` draws home within the call, for a phone (phone/nav.ts).
-export function startThread(surface: Surface, now?: (change: () => void) => void) {
+// `now` draws home within the call, for a phone (phone/nav.ts). `bot`: the box starts a bot.
+export function startThread(surface: Surface, now?: (change: () => void) => void, bot?: boolean) {
   const focus = () => focusDraft('new')
   if (now) {
-    now(() => surface.openStart())
+    now(() => surface.openStart(bot))
     return focus()
   }
-  surface.openStart()
+  surface.openStart(bot)
   requestAnimationFrame(focus)
 }
 
