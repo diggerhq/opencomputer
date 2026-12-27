@@ -65,7 +65,7 @@ export interface MutationArgs {
   "thread.done": { sid: string; outcome?: string };
   "thread.reopen": { sid: string };
   "thread.keep": { sid: string; keep: boolean };
-  /** Makes a top-level thread a bot, or an ordinary thread again (028 7). `refused`: `not_top`. */
+  /** Makes a top-level thread a bot, or an ordinary thread again (028 7). `refused`: `not_top`, and to an agent `user_set`, where a person last set it. */
   "thread.bot": { sid: string; bot: boolean };
   /** Writes a note; the reply's value has its `noteId` (`MutationValues`). */
   "thread.ready": { sid: string; what: string; resultId?: string };

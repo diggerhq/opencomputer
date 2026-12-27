@@ -38,6 +38,9 @@ const ENDED_SUBAGENT_STATUSES = new Set<SubagentStatus>(["completed", "failed", 
 const AGENT_SPOKE = new Set(["message.completed", "ask.opened", "turn.completed", "turn.failed"]);
 
 /**
+ * Not the same as a turn's `said` (durable-object.ts, `occ_pending`), which is of a whole turn that completed, whoever was in it, and is
+ * what a schedule's run is judged by. This is of one event, and is what makes a thread unread.
+ *
  * Whether the event is news to the session's people. In a turn no person is in, only a question is, and its end, unless it
  * ended silent (design 028 5.4): until then nobody knows whether it has anything to say.
  */

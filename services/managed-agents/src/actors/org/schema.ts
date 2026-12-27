@@ -200,9 +200,11 @@ function addSlackFiles(sql: Sql): void {
   if (!columnsOf(sql, "meta").has("slack_files")) sql.exec("ALTER TABLE meta ADD COLUMN slack_files TEXT");
 }
 
-/** `session.bot`; only when missing, so `completeFolded` may run it too. */
+/** `session.bot`, and `bot_by`, who last set it; each only when missing, so `completeFolded` may run it too. */
 function addBot(sql: Sql): void {
-  if (!columnsOf(sql, "session").has("bot")) sql.exec("ALTER TABLE session ADD COLUMN bot INTEGER NOT NULL DEFAULT 0");
+  const have = columnsOf(sql, "session");
+  if (!have.has("bot")) sql.exec("ALTER TABLE session ADD COLUMN bot INTEGER NOT NULL DEFAULT 0");
+  if (!have.has("bot_by")) sql.exec("ALTER TABLE session ADD COLUMN bot_by TEXT");
 }
 
 /** `session.held` and `lifts`; only when missing, so `completeFolded` may run it too. */
@@ -350,11 +352,6 @@ export function completeFolded(sql: Sql): void {
   scheduleTables(sql);
   held(sql);
   addBot(sql);
-}
-
-/** A bot is at the top level (design 028 7). A build from before bots, run again for a while, places one under a thread like any other. */
-export function unbotPlaced(sql: Sql): void {
-  sql.exec("UPDATE session SET bot = 0 WHERE bot = 1 AND parent_session IS NOT NULL");
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */

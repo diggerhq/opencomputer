@@ -3334,7 +3334,8 @@
           ]
         },
         "bot": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Whether it is a bot: a top-level session that does not end. The API always sends it; absent only from a computer's own answer, which does not know"
         },
         "owner": {
           "$ref": "#/$defs/Person"

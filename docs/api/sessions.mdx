@@ -41,9 +41,9 @@ A bot is a top-level session that does not end. It is never moved to Earlier for
 
 A bot is a session like any other: same id, same events, same access. `bot` on the session says whether it is one. Set it with `sessions.create` or `sessions.update`; `bot: false` makes it an ordinary session again and changes nothing else.
 
-A session under another cannot be a bot, and a bot cannot be put under another session: `409 refused`, `reason: "not_top"`.
+A session under another cannot be a bot, and a bot cannot be put under another session: `409 refused`, `reason: "not_top"`. Where a person last set `bot`, an agent cannot change it: `409 refused`, `reason: "user_set"`.
 
-A bot's agent cannot end what is a person's, and is refused with `409 refused` and a `reason`: `user_set` when a person started, placed or reopened the session or one under it, `scheduled` when one of them has a schedule, `waits_on_them` or `working` when one of them waits or works. An agent that proposes a bot is done, or a move of a bot to Earlier, gets `is_bot`.
+A bot's agent cannot archive a session with `sessions.update`, because ending one takes an outcome: `400 invalid_request`, `field: "archived"`.
 
 `bot` is on every session this API returns, `true` or `false`.
 
