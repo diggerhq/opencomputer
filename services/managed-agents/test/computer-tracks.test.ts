@@ -239,6 +239,42 @@ describe("the Computer actor of tracks and threads", () => {
     expect(await inside(stub, (_i, state) => [...state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'sessions' AND sql IS NOT NULL ORDER BY name")].map((r) => r.name))).toEqual(["sessions_session_id", "sessions_updated"]);
   });
 
+  it("leaves the table as it was and says so when making session_id NOT NULL fails", async () => {
+    const { stub } = await computer("tt-ids-fail");
+    await stub.start(spec("tt-ids-fail", SESSION(1)));
+    const said: string[] = [];
+    const error = console.error;
+    console.error = (line: unknown) => void said.push(String(line));
+    try {
+      await inside(stub, (instance, state) => {
+        const { sql } = state.storage;
+        const tables = () => [...sql.exec<{ name: string; sql: string }>("SELECT name, sql FROM sqlite_master WHERE name IN ('sessions', 'sessions_new') ORDER BY name")];
+        const rows = () => [...sql.exec("SELECT * FROM sessions ORDER BY runner_key")];
+        const ddl = tables()[0]!.sql;
+        const old = ddl.replace(/session_id TEXT NOT NULL/, "session_id TEXT").replace(/^CREATE TABLE "?sessions"?/, "CREATE TABLE sessions_old");
+        sql.exec(`${old}; INSERT INTO sessions_old SELECT * FROM sessions; DROP TABLE sessions; ALTER TABLE sessions_old RENAME TO sessions;`);
+        sql.exec("INSERT INTO sessions (runner_key, session_id, team_id, channel_id, thread_ts, title, created_at, updated_at) VALUES ('T1:C1:1.2', NULL, 'T1', 'C1', '1', 'Old', 1, 2)");
+        // What the rebuild cannot get past, after it has filled the null.
+        sql.exec("CREATE TABLE sessions_new (x)");
+        const before = { tables: tables(), rows: rows() };
+        expect(() => new instance.constructor(state, instance.env)).toThrow(/sessions_new/);
+        expect({ tables: tables(), rows: rows() }).toEqual(before);
+        // And again, the same: nothing is half done.
+        expect(() => new instance.constructor(state, instance.env)).toThrow(/sessions_new/);
+        expect({ tables: tables(), rows: rows() }).toEqual(before);
+        sql.exec("DROP TABLE sessions_new");
+        new instance.constructor(state, instance.env);
+        expect(rows().every((row) => typeof row.session_id === "string")).toBe(true);
+      });
+    } finally {
+      console.error = error;
+    }
+    const reports = said.filter((line) => line.includes("computer.session_ids_required")).map((line) => JSON.parse(line));
+    expect(reports).toHaveLength(2);
+    expect(reports[0]).toMatchObject({ level: "error", rows: 2, nulls: 1, conflicts: 0 });
+    expect(reports[0].error).toMatch(/sessions_new/);
+  });
+
   it("owns a linked member's Slack thread by the Slack user the Slack actor links them to", async () => {
     const { stub } = await computer("tt-owner");
     const member = "usr_01hzy3v8k2m4n6p8q0r2s4t6v8";

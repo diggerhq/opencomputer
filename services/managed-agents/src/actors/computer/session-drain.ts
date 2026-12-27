@@ -276,8 +276,14 @@ export class ComputerSessionsApi {
       sql.exec("DROP TABLE sessions");
       sql.exec("ALTER TABLE sessions_new RENAME TO sessions");
     };
-    if (this.deps.transaction) this.deps.transaction(rebuild);
-    else rebuild();
+    try {
+      if (this.deps.transaction) this.deps.transaction(rebuild);
+      else rebuild();
+    } catch (error) {
+      // Rolled back: the table is as it was, and the object does not start on it. Said, so that it is seen.
+      console.error(JSON.stringify({ level: "error", event: "computer.session_ids_required", ...counts, error: String(error) }));
+      throw error;
+    }
     console.log(JSON.stringify({ level: "info", event: "computer.session_ids_required", ...counts }));
   }
 
