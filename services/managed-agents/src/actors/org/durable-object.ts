@@ -165,7 +165,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const lifts = liftsOf(sql, sessionId);
         // From whom the transaction owed it (a session's creator, a patch's caller), else the platform.
         const as = (body.principal as Principal | undefined) ?? platformPrincipal(this.org);
-        const result = await log.accept(as, { id: body.id as string, kind: body.kind as never, body: body.body, ...(body.trace ? { trace: body.trace as string } : {}), ...(body.cause ? { cause: body.cause as string } : {}) });
+        const result = await log.accept(as, { id: body.id as string, kind: body.kind as never, body: body.body, ...(body.trace ? { trace: body.trace as string } : {}), ...(body.cause ? { cause: body.cause as string } : {}) }, body.starts === true ? { starts: true } : {});
         if (!result.ok && result.code === "agent_turns") {
           // A person came while it answered, or the day it was full for is over: its answer is from before that. Again.
           if (liftsOf(sql, sessionId) !== lifts || isOver(result.until, Date.now())) throw new Error(result.code);
@@ -333,7 +333,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   // ------------------------------------------------------------------ the directory
 
-  async createSession(p: Principal, body: CreateSession): Promise<Reply<{ session: SessionRow; place: null; duplicate: boolean }>> {
+  async createSession(p: Principal, body: CreateSession): Promise<Reply<{ session: SessionRow; place: null; duplicate: boolean; acts: boolean }>> {
     this.seen(p);
     body = { ...body, ...(body.access !== undefined ? { access: await memberIds(body.access) } : {}) };
     const { person: _person, trace: _trace, analyticsUserId, ...hashed } = body;

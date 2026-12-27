@@ -106,10 +106,13 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
     if (create.input === undefined) {
       return out.send(made.duplicate ? 200 : 201, { session, turn: null, delivery: null, duplicate: made.duplicate, seq: session.lastSeq });
     }
-    // Org owed the first turn with the session; accepting it again (the same id and body, so a duplicate) waits for it.
-    const sent = await sendEntry(env, p, session.id, { id: create.turnId ?? firstTurnId(session.id), kind: "turn", body: { input: create.input, ifBusy: "queue", ...(attachments ? { attachments } : {}) } }, trace, out);
+    // Org owed the first turn with the session, and sends it. One who may not act on the thread they started does not wait for it.
+    const firstTurn = create.turnId ?? firstTurnId(session.id);
+    if (made.acts === false) return out.send(202, { accepted: true, id: firstTurn, session });
+    // Accepting it again (the same id and body, so a duplicate) waits for it.
+    const sent = await sendEntry(env, p, session.id, { id: firstTurn, kind: "turn", body: { input: create.input, ifBusy: "queue", ...(attachments ? { attachments } : {}) } }, trace, out);
     if ("response" in sent) return sent.response;
-    if ("waking" in sent) return out.send(202, { accepted: true, id: create.turnId ?? firstTurnId(session.id), session });
+    if ("waking" in sent) return out.send(202, { accepted: true, id: firstTurn, session });
     const result = (asObject(sent.delivered) ?? {}) as { turn?: unknown; delivery?: unknown; seq?: number; duplicate?: boolean };
     const duplicate = made.duplicate && result.duplicate !== false;
     return out.send(duplicate ? 200 : 201, { session, turn: result.turn ?? null, delivery: result.delivery ?? null, duplicate, seq: result.seq ?? session.lastSeq });
