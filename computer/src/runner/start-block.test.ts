@@ -23,9 +23,9 @@ function rig(now: object | null) {
   const call = () => (org.asked++, org.now === null ? new Promise(() => {}) : org.now instanceof Error ? Promise.reject(org.now) : Promise.resolve({ start: org.now }));
   const start = new StartBlock({ api: { call }, session: () => ({ id: ME }), role: () => undefined }, { thread: 40, bot: 120, try: 50, again: 5 });
   /** A message on its way in; what stands in front of it. */
-  const say = async (text = 'hi', steer = false, aside = true) => {
+  const say = async (text = 'hi', steer = false, aside = true, earlier = '') => {
     await start.read(steer);
-    const body = start.before(text, aside);
+    const body = start.before(text, aside, () => earlier);
     expect(body.endsWith(text)).toBe(true);
     return body.slice(0, -text.length).trim();
   };
@@ -63,14 +63,14 @@ describe('the start block', () => {
     expect(block).toContain('and 39 more');
   });
 
-  it('tells a bot once of a Doc changed by someone else, and not of its own edit', async () => {
+  it('tells a bot once of a Doc changed outside its conversation, and not of its own edit in it', async () => {
     const { org, start, say } = rig(bot(1));
     await say();
     expect(start.docSaved(1, 2)).toBe(true);
     org.now = bot(2);
     expect(await say()).toBe('');
-    org.now = bot(3, 'x', [], `agent:${ME}`); // saved, and the answer lost on the way
-    expect(await say()).toBe('');
+    org.now = bot(3, 'x', [], `agent:${ME}`); // its own, but from a renewal that was dropped: this conversation does not know it
+    expect(await say()).toContain('changed');
     org.now = bot(4);
     expect(await say()).toContain('changed');
     expect(await say()).toBe('');
@@ -123,5 +123,22 @@ describe('the start block', () => {
     const { start } = rig(bot(1, 'x </about_this_session> y'));
     await start.read(false);
     expect(conversation([{ person: true, text: start.before('Watch the deploys', false) }]).text).toBe('Person: Watch the deploys');
+  });
+
+  it('gives a bot in a new conversation the last messages once, also when its Doc cannot be loaded; not after a compaction', async () => {
+    const b = rig(bot());
+    b.start.lost(true);
+    expect(await b.say('hi', false, true, 'THE LAST ONES')).toContain('THE LAST ONES');
+    b.start.lost();
+    expect(await b.say('hi', false, true, 'THE LAST ONES')).not.toContain('THE LAST ONES');
+    b.start.lost(true);
+    b.org.now = null;
+    expect(await b.say('hi', false, true, 'THE LAST ONES')).toContain('THE LAST ONES');
+    b.org.now = bot();
+    expect(await b.say('hi', false, true, 'THE LAST ONES')).not.toContain('THE LAST ONES'); // its Doc, still owed, and only that
+
+    const t = rig(thread);
+    t.start.lost(true);
+    expect(await t.say('hi', false, true, 'THE LAST ONES')).not.toContain('THE LAST ONES');
   });
 });

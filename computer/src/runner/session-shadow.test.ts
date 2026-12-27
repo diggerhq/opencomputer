@@ -9,7 +9,7 @@ import { fakeSlack } from '../dev/fake-slack.js';
 import type { HarnessSpec } from './harness/claude/process.js';
 import { configureShadow, DEFAULT_SHADOW } from './harness/claude/shadow.js';
 
-/** A harness the test feeds; `forkTo` tells a fork from the live one. */
+/** A harness the test feeds; `newId` tells a fork from the live one. */
 function fakeQuery(spec: HarnessSpec) {
   const queue: SDKMessage[] = [];
   let wake: (() => void) | undefined;
@@ -73,7 +73,7 @@ async function setup() {
     () => {},
   );
   const live = () => harnesses[0];
-  const fork = () => harnesses.find((h) => h.spec.forkTo);
+  const fork = () => harnesses.find((h) => h.spec.newId);
   const settle = async () => void (await vi.advanceTimersByTimeAsync(DEFAULT_SHADOW.settleMs + 10));
   return { s, live, fork, settle };
 }
@@ -134,7 +134,7 @@ describe('Session with the fork compaction', () => {
     f.feed({ type: 'system', subtype: 'compact_boundary', compact_metadata: { pre_tokens: 5_000, post_tokens: 900 } });
     f.feed({ type: 'result', subtype: 'success' });
     await vi.advanceTimersByTimeAsync(0);
-    expect(s.info.sdkSessionId).toBe(f.spec.forkTo);
+    expect(s.info.sdkSessionId).toBe(f.spec.newId);
     expect(live().closed).toBe(true);
     expect(s.statusLine()).toContain('ctx 900');
     await vi.advanceTimersByTimeAsync(DEFAULT_SHADOW.idleMs + 1000); // no fork of the compacted conversation

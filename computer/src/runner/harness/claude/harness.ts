@@ -38,7 +38,8 @@ import {
   type StartSpec,
 } from '../types.js';
 import { claudeGate } from './gate.js';
-import { harnessHooks } from './hooks.js';
+import type { DocTurn } from '../../doc-turn.js';
+import { harnessHooks, onlyTools } from './hooks.js';
 import { Inbox } from './inbox.js';
 import { type ClaimSpec, claimHarness, type HarnessSpec, prewarmHarness, startHarness } from './process.js';
 import { ShadowCompaction, type ShadowHost } from './shadow.js';
@@ -180,6 +181,11 @@ function processSpec(spec: StartSpec, t: Translator): HarnessSpec {
   };
 }
 
+/** The tools and hooks of a fork that may only write the Doc: refused as a tool is called, whatever the mode, and nothing asked at its end. */
+function limited(tools: CalvinTools, only: DocTurn): Pick<HarnessSpec, 'calvin' | 'hooks'> {
+  return { calvin: calvinServer(tools, only.limit), hooks: { PreToolUse: [onlyTools(only)] } };
+}
+
 /** The fork compaction's view of a session: forks start with the session's options and are adopted as running harnesses. */
 function shadowHost(host: CompactorHost): ShadowHost {
   const forks = new WeakMap<Query, Translator>();
@@ -199,16 +205,17 @@ function shadowHost(host: CompactorHost): ShadowHost {
     get hooks() {
       return host.hooks;
     },
-    harness(inbox, extra) {
+    harness(inbox, extra, only) {
       const t = new Translator();
-      const q = startHarness(inbox, { ...processSpec(host.spec(), t), ...extra });
+      const spec = processSpec(host.spec(), t);
+      const q = startHarness(inbox, { ...spec, ...(only ? limited(host.spec().tools, only) : {}), ...extra });
       forks.set(q, t);
       return q;
     },
-    adopt: (q, inbox, id, ctx) => {
+    adopt: (q, inbox, id, ctx, anew) => {
       const t = forks.get(q) ?? new Translator();
       t.dropHeld();
-      host.adopt(running(q, inbox, t), id, ctx);
+      host.adopt(running(q, inbox, t), id, ctx, anew);
     },
     setStatus: (s) => host.setStatus(s),
   };

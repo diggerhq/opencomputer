@@ -80,6 +80,8 @@ export class Session {
   });
   /** A message went into the current harness; until then a credential change may replace it (prewarm). */
   private used = false;
+  /** The harness conversation the session goes on in was adopted and has no message yet, so there is nothing to resume. */
+  private blank = false;
   private touched = false;
   private timeline = new Timeline(
     () => this.out,
@@ -136,7 +138,7 @@ export class Session {
   ) {
     this.shadow = kind.compactor?.(this) ?? NO_COMPACTOR;
     this.thread = isSurface(client) ? client : new SlackSurface(client, info as ThreadInfo);
-    this.fresh = !info.sdkSessionId;
+    this.fresh = !info.sdkSessionId && !info.began;
     this.sendFile = fileSender({
       cwd: info.cwd,
       slack: this.thread.slack ? (f) => this.below((b) => this.thread.upload(f, b)) : undefined,
@@ -210,7 +212,7 @@ export class Session {
     await start;
     if (!stopping && this.busy) this.rotate();
     const h = this.ensureHarness();
-    const body = this.notes.with(this.hooks.start?.before(input, mentioned === false) ?? input);
+    const body = this.notes.with(this.hooks.start?.before(input, mentioned === false, () => this.hooks.api?.earlier() ?? '') ?? input);
     this.used = true;
     if (this.busy) this.pending = true;
     if (!stopping) this.hooks.api?.sent(text, userId, this.busy && !urgent, from);
@@ -293,8 +295,9 @@ export class Session {
   /** The harness, started if it is not up. */
   ensureHarness(): Harness {
     if (this.run) return this.run.harness;
-    (this.used = false), this.hooks.start?.lost();
-    const run = (this.run = this.kind.start(this.spec()));
+    const spec = this.spec();
+    (this.used = false), this.hooks.start?.lost(!spec.resume);
+    const run = (this.run = this.kind.start(spec));
     // Up once its start-up handshake answers, before any turn when prewarmed.
     Effect.runPromise(run.harness.ready).then(
       () => this.run === run && this.hooks.turns?.harnessStarted(run.harness.startup),
@@ -307,7 +310,7 @@ export class Session {
   /** What a harness for this session starts with, now. */
   spec(): StartSpec {
     const { cwd, sdkSessionId, mode } = this.info;
-    return { cwd, resume: sdkSessionId, mode, model: this.model, effort: effortOf(this.info), speed: speedOf(this.info), gate: this.gate, tools: { cwd: () => cwd, hooks: this.hooks, sendFile: this.sendFile, postCard: this.postCard, remind: this.remind } };
+    return { cwd, resume: this.blank ? undefined : sdkSessionId, mode, model: this.model, effort: effortOf(this.info), speed: speedOf(this.info), gate: this.gate, tools: { cwd: () => cwd, hooks: this.hooks, sendFile: this.sendFile, postCard: this.postCard, remind: this.remind } };
   }
 
   /** What a turn about to end with `last` is asked first (page.ts). */
@@ -315,13 +318,13 @@ export class Session {
 
   /** A claimed spare's harness (work 069, harness/claude/spare.ts): already up, as a prewarmed one is. */
   claimed(run: Running, parkedMs?: number) {
-    (this.run = run), (this.used = false), this.hooks.start?.lost(), this.hooks.turns?.harnessStarted({ parkedMs }), void this.pump(run);
+    (this.run = run), (this.used = false), this.hooks.start?.lost(true), this.hooks.turns?.harnessStarted({ parkedMs }), void this.pump(run);
   }
 
-  /** Continue on a compacted fork (harness/claude/shadow.ts): it replaces the harness as prewarm(true) does, and its id is persisted. */
-  adopt(run: Running, sdkSessionId: string, ctxTokens: number) {
+  /** Continue on a compacted fork, or on a new conversation (`anew`), of harness/claude/shadow.ts: it replaces the harness as prewarm(true) does, and its id is persisted. */
+  adopt(run: Running, sdkSessionId: string, ctxTokens: number, anew = false) {
     const old = this.run;
-    (this.run = run), (this.info.sdkSessionId = sdkSessionId), (this.ctxTokens = ctxTokens), this.hooks.start?.lost();
+    (this.run = run), (this.info.sdkSessionId = sdkSessionId), (this.ctxTokens = ctxTokens), (this.blank = anew), this.hooks.start?.lost(anew);
     old && close(old), this.persist();
     if (this.info.kind === 'channel') void this.updateContextBar();
     void this.pump(run);
@@ -372,7 +375,7 @@ export class Session {
     this.silence.event(e);
     switch (e.t) {
       case 'session':
-        this.info.sdkSessionId = e.ref.id;
+        (this.info.sdkSessionId = e.ref.id), (this.blank = false);
         this.info.model = e.model;
         this.persist();
         if (e.note) void this.say(e.note);

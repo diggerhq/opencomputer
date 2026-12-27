@@ -95,7 +95,7 @@ import { resumable } from './harness/claude/resume.js';
 import { nameSession } from './harness/claude/title.js';
 
 const env = process.env;
-type Bound = NonNullable<RunnerSpec['session']>;
+type Bound = NonNullable<RunnerSpec['session']> & { began?: boolean };
 const spec: RunnerSpec = JSON.parse(env.RUNNER_SPEC ?? '');
 /** The session: from the start, or once a spare is claimed. */
 let ss: Bound | undefined = spec.session;
@@ -337,7 +337,7 @@ function bind(b: Bound, kind?: HarnessKind) {
       model: b.model,
       effort: b.effort,
       speed: b.speed,
-      sdkSessionId: b.sdkSessionId,
+      sdkSessionId: b.sdkSessionId, began: b.began,
     },
     isSlackSpec(b) ? makeClient(botToken) : new NullSurface(),
     () => out({ t: 'report', report: report(), writes }),
@@ -416,7 +416,7 @@ async function claimCold(b: Bound, a?: RunnerApi) {
 
 // A cold start: Codex answers a thread it cannot resume by starting one; Claude Code is asked first (harness/claude/resume.ts).
 if (ss?.harness === 'codex') bind(ss, await codexFor(ss)), await link(ss);
-else if (ss) bind({ ...ss, sdkSessionId: await resumable(ss.sdkSessionId, ss.forkPath) }), await link(ss);
+else if (ss) bind({ ...ss, began: !!ss.sdkSessionId, sdkSessionId: await resumable(ss.sdkSessionId, ss.forkPath) }), await link(ss);
 
 // The gateway acknowledges a message on receipt with 👀 (or the assistant
 // thread status, which Slack clears when we post). Once output starts, the 👀
