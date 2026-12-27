@@ -369,8 +369,6 @@ export interface OrgRpc {
   forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access; surfaces: SessionSurface[] }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings }>;
   /** SessionLog only: a surface a message was first written from (an API key's, `opc`'s), connected to the session (design 022 3.1). */
   addSurface(sessionId: string, surface: SurfaceSpec): Promise<void>;
-  /** SessionLog only: it refused an agent's turn, as no person is in the thread (design 028 5.6). */
-  unattended(sessionId: string): Promise<void>;
   /** The CI queue (work 168) only: the organization's CI settings. */
   ciSettings(): Promise<OrgCiSettings>;
   /** Computer only: whether a member (`usr_…`) is an admin, as Org last saw them (a session secret's owner rule in Slack). */

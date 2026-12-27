@@ -11,7 +11,7 @@ import type { Sql } from "../../durable/sql.js";
 import { alarms } from "../../durable/alarms.js";
 import { scheduleTables } from "./schedule-rows.js";
 import { surfaceTable } from "./surfaces.js";
-import { addHeld } from "./unattended.js";
+import { HELD_DUE } from "./unattended.js";
 import { refusedInput, type ThreadIn } from "./derive.js";
 
 /**
@@ -136,8 +136,10 @@ export const STEPS: ((sql: Sql) => void)[] = [
   scheduleTables,
   // Work 207: `blocked` again by the rule that leaves out an agent's or the platform's refused turn, so a thread red for one clears now.
   reblockRefused,
-  // Design 028 5.6: a thread that takes no more turns until a person is back, and the reports that wait for them (unattended.ts).
+  // The limit on unattended turns, since removed: what a thread it held waits with (unattended.ts).
   held,
+  // The limit is gone: what it held goes on.
+  letHeldGo,
 ];
 
 /**
@@ -200,7 +202,15 @@ function addSlackFiles(sql: Sql): void {
 
 /** `session.held` and `lifts`; only when missing, so `completeFolded` may run it too. */
 function held(sql: Sql): void {
-  addHeld(sql, (table) => columnsOf(sql, table));
+  const have = columnsOf(sql, "session");
+  if (!have.has("held")) sql.exec("ALTER TABLE session ADD COLUMN held TEXT");
+  if (!have.has("lifts")) sql.exec("ALTER TABLE session ADD COLUMN lifts INTEGER NOT NULL DEFAULT 0");
+}
+
+/** The alarm that lets go of what the limit held, and what was still owed to logs about it. */
+function letHeldGo(sql: Sql): void {
+  sql.exec("DELETE FROM _owed WHERE call = 'SessionLog.attended'");
+  alarms.set(sql, HELD_DUE, 0);
 }
 
 function surfaces(sql: Sql): void {

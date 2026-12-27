@@ -4,7 +4,6 @@ import { INBOX_KEEP_MS, INBOX_MAX_WAITING } from "../src/actors/session-log/dura
 import { surfaceIdFor } from "../src/ids/surface-ids.js";
 import { accessOf, agent, MACHINE, MATE_ID, member, openLog, OWNER_ID, platform } from "./session-log-kit.js";
 import type { Actor } from "../src/api-objects/objects.js";
-import { UNATTENDED_DAY_MAX, UNATTENDED_TURNS_MAX, refusing, takenUnattended, type Unattended } from "../src/actors/session-log/unattended.js";
 
 /** Tracks and threads, spec 36.2 and 40.2: the log's access, its inbox, and the drain it owes its machine. */
 
@@ -197,68 +196,25 @@ describe("accept", () => {
         unread: async () => ((await log.stub.summary(undefined, member())) as unknown as { summary: { lastAgentSeq: number } }).summary.lastAgentSeq,
       };
     };
-    const full = { ok: false, code: "agent_turns", until: null };
-    const counts = (t: Awaited<ReturnType<typeof open>>) => t.log.inside((_, state) => state.storage.sql.exec("SELECT agent_turns AS spoke, COALESCE(agent_day_turns, 0) AS today FROM meta").toArray()[0]);
     const spoke: [string, unknown] = ["turn.completed", { text: "News." }];
-    const quiet: [string, unknown] = ["turn.completed", { text: "<no-reply/>", silent: true }];
 
-    it(`are refused once ${UNATTENDED_TURNS_MAX} spoke since a person's word, and Org hears of an agent's`, async () => {
+    it("are taken however many there were with no word from a person", async () => {
       const t = await open();
-      for (let i = 1; i < UNATTENDED_TURNS_MAX; i++) await t.run(spoke);
-      for (let i = 0; i < 5; i++) await t.run(quiet);
-      // Accepted before the count is full: it stays accepted.
-      expect(await t.send(agent("cs_parent"))).toMatchObject({ ok: true });
-      await t.run(["turn.failed", { error: { code: "x", message: "y" } }]);
-      expect(await t.send(platform)).toEqual(full);
-      await t.log.flush();
-      expect(t.log.fakes.unattended).toEqual([]);
-      expect(await t.send(agent("cs_parent"))).toEqual(full);
-      await t.log.flush();
-      expect(t.log.fakes.unattended).toEqual([t.log.sessionId]);
-      // Not a turn: not refused.
-      expect(await t.log.stub.accept(agent("cs_parent"), { id: "ak_1", kind: "answer", body: {} })).toMatchObject({ ok: true });
-      expect(await t.send(member(MATE_ID))).toMatchObject({ ok: true });
-      expect(await t.send(agent("cs_parent"))).toMatchObject({ ok: true });
-    });
-
-    it(`are refused once ${UNATTENDED_DAY_MAX} were taken in a day, whatever became of them, until the day ends or a person attends`, async () => {
-      const t = await open();
-      // Steered into a running turn, or refused on delivery: each counts, though no turn of its own ends.
-      expect(await t.log.stub.accept(platform, { id: "tn_steer", kind: "turn", body: { input: "Noted", ifBusy: "steer" } })).toMatchObject({ ok: true });
-      expect(await t.log.stub.accept(platform, { id: "tn_steer", kind: "turn", body: { input: "Noted", ifBusy: "steer" } })).toMatchObject({ ok: true, duplicate: true });
-      expect(await counts(t)).toEqual({ spoke: 0, today: 1 });
-      expect(await t.log.stub.accept(platform, turn("tn_refused"))).toMatchObject({ ok: true });
-      await t.log.stub.delivered("tn_refused", { ok: false, code: "turn_running", message: "busy" });
-      expect(await counts(t)).toEqual({ spoke: 0, today: 2 });
+      for (let i = 0; i < 40; i++) await t.run(spoke);
       await t.log.inside(async (log) => {
-        for (let i = 2; i < UNATTENDED_DAY_MAX; i++) {
-          await log.accept(platform, turn(`tn_day${i}`));
-          await log.delivered(`tn_day${i}`, { ok: false, code: "turn_running", message: "busy" });
+        for (let i = 0; i < 320; i++) {
+          expect(await log.accept(i % 2 ? platform : agent("cs_parent"), turn(`tn_day${i}`))).toMatchObject({ ok: true });
+          await log.delivered(`tn_day${i}`, { ok: true });
         }
       });
-      const until = (Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000;
-      expect(await t.send(platform)).toEqual({ ...full, until });
-      expect(await t.log.stub.refusing()).toEqual({ until });
-      await t.log.stub.attended();
-      expect(await t.log.stub.refusing()).toBeNull();
+      expect(await t.send(agent("cs_parent"))).toMatchObject({ ok: true });
       expect(await t.send(platform)).toMatchObject({ ok: true });
     });
 
-    it("are counted by day afresh each day, while those that spoke wait for a person", () => {
-      const day = 86_400_000;
-      const quietDay: Unattended = { turns: 1, day: 0, dayTurns: UNATTENDED_DAY_MAX };
-      expect([refusing(quietDay, day - 1), refusing(quietDay, day)]).toEqual([{ until: day }, null]);
-      expect(takenUnattended(quietDay, day)).toEqual({ turns: 1, day: 1, dayTurns: 1 });
-      expect(refusing({ turns: UNATTENDED_TURNS_MAX, day: 0, dayTurns: 30 }, 5 * day)).toEqual({ until: null });
-    });
-
-    it("the harness began itself count for the day alone, and those cut short for neither", async () => {
+    it("are not news when they are cut short", async () => {
       const t = await open();
-      await t.append(["turn.started", "tn_h", { trigger: "subagent" }], ["turn.completed", "tn_h", { text: "It ended." }]);
-      expect(await counts(t)).toEqual({ spoke: 0, today: 1 });
       const read = await t.unread();
       await t.run(["turn.cancelled", {}]);
-      expect(await counts(t)).toEqual({ spoke: 0, today: 1 });
       expect(await t.unread()).toBe(read);
     });
 
@@ -271,28 +227,6 @@ describe("accept", () => {
       expect(await t.unread()).toBe(3);
       await t.append(["ask.closed", "tn_a", { ask: { ...ask, status: "answered" } }, PERSON], ["message.completed", "tn_a", { text: "Thanks." }]);
       expect(await t.unread()).toBe(6);
-      await t.append(["turn.completed", "tn_a", { text: "Done." }]);
-      expect(await counts(t)).toEqual({ spoke: 0, today: 0 });
-      // The answer itself is a person here.
-      await t.run(spoke);
-      expect(await counts(t)).toMatchObject({ spoke: 1 });
-      expect(await t.log.stub.accept(member(MATE_ID), { id: "ak_2", kind: "answer", body: {} })).toMatchObject({ ok: true });
-      expect(await counts(t)).toEqual({ spoke: 0, today: 0 });
-    });
-
-    it("are counted once when a new epoch writes their end again, and not when a person wrote into them", async () => {
-      const t = await open();
-      await t.append(["message.received", "tn_a", { text: "go" }, PARENT], ["turn.started", "tn_a"], ["turn.completed", "tn_a", { text: "News." }]);
-      expect(await counts(t)).toEqual({ spoke: 1, today: 0 });
-      await t.log.stub.append(t.log.identity, 2, [t.log.ev(3, "turn.completed", "tn_a", { text: "News." })]);
-      expect(await counts(t)).toEqual({ spoke: 1, today: 0 });
-      await t.log.stub.append(t.log.identity, 2, [
-        t.log.ev(4, "message.received", "tn_b", { text: "go" }, PARENT),
-        t.log.ev(5, "turn.started", "tn_b", {}),
-        t.log.ev(6, "message.received", "tn_b", { input: "wait", delivery: "steered" }, PERSON),
-        t.log.ev(7, "turn.completed", "tn_b", { text: "Yes." }),
-      ]);
-      expect(await counts(t)).toEqual({ spoke: 1, today: 0 });
     });
 
     it("are news only at their end, and not when it was silent", async () => {
