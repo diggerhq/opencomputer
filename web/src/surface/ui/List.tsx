@@ -24,7 +24,7 @@ import { Mk, TitleMk } from './Mark'
 import { MenuItems, type MenuItem } from './MenuButton'
 import { startThread } from './start-thread'
 
-// S1, design 026 4.1: the list. Things, then Loose, then the Earlier and Done
+// S1, design 026 4.1: the list. Bots, then Things, then Loose, then the Earlier and Done
 // folds, each in `position` order, drawn as one virtual list so a long Earlier
 // costs only what is on screen. A thing opens to show the threads under it.
 
@@ -396,11 +396,12 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
   )
 }
 
-// Its bots' label, with the way to one more. The first is started from home's box (StartAs).
-function BotsLabel() {
+// Its bots' label, with the way to one more. There with no bots too, as that is where a person finds out that
+// there can be one: it then says what a bot is, and its "+" shows without the pointer.
+function BotsLabel({ none }: { none: boolean }) {
   const surface = useSurface()
   const phone = useIsPhone()
-  return (
+  const label = (
     <div className={cn(SEC, 'group/sec relative')}>
       Bots
       <Hint label="New bot">
@@ -408,7 +409,10 @@ function BotsLabel() {
           variant="ghost"
           size="icon-xs"
           tone="faint"
-          className="absolute right-1.5 bottom-0 opacity-0 transition-opacity group-hover/sec:opacity-100 focus-visible:opacity-100 phone:opacity-100 phone:after:absolute phone:after:-inset-x-2.5 phone:after:-top-3 phone:after:bottom-0 [@media(hover:none)]:opacity-100"
+          className={cn(
+            'absolute right-1.5 bottom-0 transition-opacity phone:after:absolute phone:after:-inset-x-2.5 phone:after:-top-3 phone:after:bottom-0',
+            !none && 'opacity-0 group-hover/sec:opacity-100 focus-visible:opacity-100 phone:opacity-100 [@media(hover:none)]:opacity-100',
+          )}
           aria-label="New bot"
           onClick={() => startThread(surface, phone ? atOnce : undefined, true)}
         >
@@ -416,6 +420,13 @@ function BotsLabel() {
         </Button>
       </Hint>
     </div>
+  )
+  if (!none) return label
+  return (
+    <>
+      {label}
+      <p className="text-muted-foreground h-6 truncate px-2.5 text-meta">A bot looks after something for you.</p>
+    </>
   )
 }
 
@@ -452,7 +463,7 @@ function Scheduled({ n }: { n: number }) {
 // The list as rows, in the order they are drawn.
 type Row =
   | { kind: 'sec'; key: string; label: string }
-  | { kind: 'bots'; key: string }
+  | { kind: 'bots'; key: string; none: boolean }
   | { kind: 'loose'; key: string }
   | { kind: 'top'; key: string; t: ThreadView; open: boolean; kids: boolean; apart: boolean; dim?: boolean }
   | { kind: 'kid'; key: string; t: ThreadView; kids: boolean }
@@ -500,7 +511,7 @@ function rowsOf(list: ListView, s: Shown): Row[] {
     rows.push({ kind: 'top', key: `t:${t.id}`, t, open, kids, apart: levels(rows[rows.length - 1]) > 0, dim })
     if (open) under(t.id, 1)
   }
-  if (list.bots.length) rows.push({ kind: 'bots', key: 'sec:bots' })
+  rows.push({ kind: 'bots', key: 'sec:bots', none: !list.bots.length })
   for (const t of list.bots) top(t)
   if (list.things.length) rows.push({ kind: 'sec', key: 'sec:things', label: 'Things' })
   for (const t of list.things) top(t)
@@ -542,9 +553,10 @@ function sizeOf(r: Row): number {
   const phone = matchMedia(PHONE).matches
   switch (r.kind) {
     case 'sec':
-    case 'bots':
     case 'loose':
       return 36
+    case 'bots':
+      return r.none ? 60 : 36
     case 'gap':
       return 10
     case 'top':
@@ -612,7 +624,7 @@ export function List() {
   const synced = useS((s) => s.synced)
   const ref = useRef<HTMLDivElement>(null)
   const rows = rowsOf(list, shown)
-  const threads = rows.some((r) => r.kind !== 'gap' && r.kind !== 'scheduled')
+  const threads = rows.some((r) => r.kind !== 'gap' && r.kind !== 'scheduled' && r.kind !== 'bots')
 
   const folds = rows.flatMap((r) => ('open' in r && r.open ? [r.key] : [])).join(' ')
   const [ease, setEase] = useState({ folds, on: false, drawn: threads })
@@ -663,7 +675,7 @@ export function List() {
       case 'sec':
         return <div className={SEC}>{r.label}</div>
       case 'bots':
-        return <BotsLabel />
+        return <BotsLabel none={r.none} />
       case 'loose':
         return <LooseLabel />
       case 'gap':
@@ -720,7 +732,9 @@ export function List() {
         {synced ? (
           <>
             <PaintMark of="list" />
-            <p className="text-muted-foreground mb-2.5 px-2 text-meta">Threads you start show up here.</p>
+            <p className="text-muted-foreground px-2.5 text-meta">Threads you start show up here.</p>
+            <BotsLabel none />
+            <div className="h-2.5" />
             <Scheduled n={0} />
           </>
         ) : (
