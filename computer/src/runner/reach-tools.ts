@@ -181,7 +181,8 @@ export function reachTools(w: Work): CalvinTool[] {
           await mutate(w, 'thread.done', { sid, outcome }, { key: keyOf(call) }).catch(
             explain({
               not_found: 'only a bot marks a thread Done, and only one directly under it that it or a schedule of its started; for any other, Done is the person\'s',
-              user_set: 'a person put this thread here, so it is theirs to mark Done',
+              user_set: 'a person started, placed or reopened it or a thread under it, so it is theirs to mark Done',
+              scheduled: 'it or a thread under it has a schedule that is still to run, which would end with it; end the schedule first if it has done its job',
               waits_on_them: 'something in it or under it waits on the person',
               working: 'something in it or under it is still at work; you are told when it stops',
             }),
