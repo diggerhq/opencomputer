@@ -621,6 +621,21 @@ describe("the Slack actor: billing notices (Computer owes them)", () => {
     expect(await slackOf(org).billing({ ...warning, reason: "something_new" })).toBe("known");
   });
 
+  it("says in the thread, once, that its messages are held, and nothing where there is no thread or no token", async () => {
+    const org = "org_held_notice";
+    await thread(org, "cs_held1", "600.1");
+    const calls = await recordSlack(org);
+    await slackOf(org).held("cs_held1");
+    expect(await calls()).toEqual([]);
+    await linked(org);
+    await calls();
+    await slackOf(org).held("cs_api");
+    await slackOf(org).held("cs_held1");
+    await slackOf(org).held("cs_held1");
+    const posted = (await calls()).filter(([method]) => method === "chat.postMessage");
+    expect(posted).toEqual([["chat.postMessage", expect.objectContaining({ channel: "C1", thread_ts: "600.1", text: expect.stringContaining("start a new thread") })]]);
+  });
+
   it("a refused turn for credits takes the status and 👀 off, and leaves the paywall to `billing`", async () => {
     const org = "org_refused_credits";
     await linked(org);
