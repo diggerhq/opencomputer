@@ -615,7 +615,7 @@ describe("the hand-up to the self", () => {
       w.says(TALK, "Second", QUIET);
       // The log already holds this range's id with other text (a source row deleted between two tries).
       const next = w.rows().at(-1)!.n;
-      w.held.push({ id: handUpId(BOT, w.self().told, next), kind: "turn", body: { input: "as it was first sent" }, cause: HANDUP_CAUSE, state: "delivered" });
+      w.held.push({ id: handUpId(BOT, w.self().told ?? 0, next), kind: "turn", body: { input: "as it was first sent" }, cause: HANDUP_CAUSE, state: "delivered" });
       await w.drain();
       expect(w.handUps()).toHaveLength(2);
       expect(w.self()).toEqual({ told: next, telling: null });
