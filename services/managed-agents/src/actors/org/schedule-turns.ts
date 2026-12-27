@@ -4,7 +4,7 @@ import type { AcceptResult } from "../session-log/contract.js";
 import { pauseByPlatform, runNotTaken, runTaken } from "./schedule-result.js";
 import { readRun, readSchedule, whenOf, type ScheduleRec } from "./schedule-rows.js";
 import type { Tx } from "./tx.js";
-import { hold } from "./unattended.js";
+import { hold, isOver } from "./unattended.js";
 
 /** Why a run's turn was refused for good, by the log's code. Any other refusal is tried again. */
 const REFUSED: Record<string, { code: string; message: string }> = {
@@ -17,7 +17,7 @@ const REFUSED: Record<string, { code: string; message: string }> = {
 /** The log's answer to a run's turn. Throws where the call is to be tried again. */
 export function runAccepted(tx: Tx, runId: string, result: AcceptResult): void {
   if (result.ok) return runTaken(tx, runId);
-  const refused = REFUSED[result.code];
+  const refused = result.code === "agent_turns" && isOver(result.until, tx.now) ? undefined : REFUSED[result.code];
   if (!refused) throw new Error(result.code);
   const run = readRun(tx.sql, runId);
   runNotTaken(tx, runId, refused);

@@ -51,6 +51,9 @@ const needAnswer: MutationFn = (tx, p, args) => {
   if ("ok" in found) return found;
   const { need, s } = found;
   if (p.kind === "agent" || !writesSession(tx.sql, p, s)) return refuse("not_found");
+  const ofThread = need.id === needOfThread(s.id);
+  // What the platform's own said is over, as when the day ended while they typed: what they wrote is still their message.
+  if (need.state !== "open" && words !== null && (ofThread || scheduleOfNeed(tx.sql, need.id))) return applied({ turnId: say(tx, s, p, words) });
   if (need.state !== "open") return refuse("refused", "not_open", { state: need.state });
   const options = parse<NeedOption[]>(need.options, []);
   const index = typeof option === "number" ? option : null;
@@ -62,7 +65,7 @@ const needAnswer: MutationFn = (tx, p, args) => {
     const done = pressed(tx, p, args, schedule, options[index!]!.label);
     return done.ok && words !== null ? applied({ ...(done.value as object | undefined), turnId: say(tx, s, p, words) }) : done;
   }
-  if (need.id === needOfThread(s.id)) {
+  if (ofThread) {
     if (words === null && ownerLeft(tx.sql, s.id)) return refuse("forbidden", "owner_gone");
     attend(tx, s.id, by);
     // The agent did not raise it: what they wrote is a message like any other of theirs.

@@ -39,7 +39,7 @@ import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { attachmentKey, attachmentPrefix, type AttachmentsEnv } from "../../attachments/store.js";
 import { readSession, type SessionRec } from "./records.js";
-import { attendedOwed, HELD_DUE, hold, liftDue, liftsOf } from "./unattended.js";
+import { attendedOwed, HELD_DUE, hold, isOver, liftDue, liftsOf } from "./unattended.js";
 import { transact, wokenBy, type PublishOwed, type Tx, type WakeOwed } from "./tx.js";
 import { deleteThread } from "./mutations/thread.js";
 import { LINKS_DUE, linksOf, readLinks } from "./links.js";
@@ -167,8 +167,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const as = (body.principal as Principal | undefined) ?? platformPrincipal(this.org);
         const result = await log.accept(as, { id: body.id as string, kind: body.kind as never, body: body.body, ...(body.trace ? { trace: body.trace as string } : {}), ...(body.cause ? { cause: body.cause as string } : {}) });
         if (!result.ok && result.code === "agent_turns") {
-          // A person came while it answered: its answer is from before them. Again.
-          if (liftsOf(sql, sessionId) !== lifts) throw new Error(result.code);
+          // A person came while it answered, or the day it was full for is over: its answer is from before that. Again.
+          if (liftsOf(sql, sessionId) !== lifts || isOver(result.until, Date.now())) throw new Error(result.code);
           if (runId === undefined) {
             const ns = body.ns as number[] | undefined;
             this.settle((tx) => hold(tx, sessionId, { ns, until: result.until ?? null }));
@@ -614,7 +614,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     // Asked again, as a person can have come since it said so, and be known here or there first.
     const lifts = liftsOf(this.sql, sessionId);
     const refusing = await this.out.log(sessionId).refusing();
-    if (refusing && !attendedOwed(this.sql, sessionId) && liftsOf(this.sql, sessionId) === lifts) this.settle((tx) => hold(tx, sessionId, { until: refusing.until }));
+    if (refusing && !isOver(refusing.until, Date.now()) && !attendedOwed(this.sql, sessionId) && liftsOf(this.sql, sessionId) === lifts) this.settle((tx) => hold(tx, sessionId, { until: refusing.until }));
   }
 
   async isAdmin(member: string): Promise<boolean> {

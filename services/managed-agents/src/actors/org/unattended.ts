@@ -40,7 +40,10 @@ export const attendedOwed = (sql: Sql, sessionId: string): boolean => owed.has(s
 /** How often the thread was let go: read before its log is asked, and compared when it has answered. */
 export const liftsOf = (sql: Sql, sessionId: string): number => readSession(sql, sessionId)?.lifts ?? 0;
 
-/** The thread takes no more turns for now. Said once, and again only when what it waits for changed. */
+/** Whether what a log said it waits for is over by Org's clock, which can be ahead of it: held for that, the thread would be let go at once, and refused again. What was refused is tried again instead. */
+export const isOver = (until: number | null | undefined, now: number): boolean => until != null && until <= now;
+
+/** The thread takes no more turns for now. Said once, and again only when what it waits for changed, or when what said it is not open: a version from before this state closes it as any other need. */
 export function hold(tx: Tx, sessionId: string, not: NotTaken = {}): void {
   const s = readSession(tx.sql, sessionId);
   if (!s || s.done_at !== null) return;
@@ -55,7 +58,7 @@ export function hold(tx: Tx, sessionId: string, not: NotTaken = {}): void {
   tx.sql.exec("UPDATE session SET held = ? WHERE id = ?", JSON.stringify(held), s.id);
   if (until !== null) alarms.set(tx.sql, HELD_DUE, until);
   for (const l of liveSchedules(tx.sql, s.id)) if (l.status === "active") pauseByPlatform(tx, l, "unattended");
-  if (was === null || (was.until === null) !== (until === null)) {
+  if (was === null || (was.until === null) !== (until === null) || readNeed(tx.sql, needOfThread(s.id))?.state !== "open") {
     platformNeed(tx, { id: needOfThread(s.id), session: s, what: until === null ? WHAT : WHAT_TODAY, options: [{ label: RESUME }] });
   }
 }
@@ -116,30 +119,35 @@ export function liftDue(tx: Tx): void {
 
 /**
  * The step that adds the state (schema.ts). Threads the platform had paused a schedule of for this, before the thread had
- * the state, are given it, and one need in place of each schedule's; `columnsOf` says whether it ran.
+ * the state, are given it, and one need in place of each schedule's; `columnsOf` says what is there. It changes only what
+ * is not so yet: after a revert to a version without the state, the step added once more puts right what that one left.
  */
 export function addHeld(sql: Sql, columnsOf: (table: string) => Set<string>): void {
   const session = columnsOf("session");
-  if (session.has("held")) return;
-  sql.exec("ALTER TABLE session ADD COLUMN held TEXT");
-  sql.exec("ALTER TABLE session ADD COLUMN lifts INTEGER NOT NULL DEFAULT 0");
+  if (!session.has("held")) sql.exec("ALTER TABLE session ADD COLUMN held TEXT");
+  if (!session.has("lifts")) sql.exec("ALTER TABLE session ADD COLUMN lifts INTEGER NOT NULL DEFAULT 0");
   // A store of before threads had parents gets those columns after this step (`completeFolded`): it has no schedules.
   if (!session.has("done_at") || !columnsOf("schedule").has("status_reason")) return;
   const paused = "SELECT id FROM schedule WHERE session_id = s.id AND status = 'paused' AND status_reason = 'unattended'";
-  const threads = sql.exec<{ id: string }>(`SELECT s.id FROM session s WHERE s.done_at IS NULL AND EXISTS (${paused})`);
+  const threads = sql.exec<{ id: string; held: string | null }>(
+    `SELECT s.id, s.held FROM session s WHERE s.done_at IS NULL AND (s.held IS NOT NULL OR EXISTS (${paused}))
+       AND NOT EXISTS (SELECT 1 FROM need WHERE id = 'nd_' || substr(s.id, 4) AND state = 'open')`,
+  );
   if (threads.length === 0) return;
   const version = sql.exec<{ version: number }>("UPDATE meta SET version = version + 1 WHERE k = 1 RETURNING version")[0]!.version;
-  for (const { id } of threads) {
-    sql.exec("UPDATE session SET held = ? WHERE id = ?", JSON.stringify({ ns: [], runs: [], until: null } satisfies Held), id);
+  for (const { id, held } of threads) {
+    const state = parse<Held>(held, { ns: [], runs: [], until: null });
     const old = `SELECT 'nd_' || substr(id, 5) FROM (${paused.replace("s.id", "?")})`;
     // A need its owner put away stays so: the thread is held all the same, and its need says it once more.
     sql.exec(
       `INSERT INTO need (id, session_id, what, options, recommend, holds, state, at_seq, at_call, turn_id, created_at, version, audience)
        SELECT ?, s.id, ?, ?, NULL, NULL, 'open', COALESCE((SELECT MAX(at_seq) FROM need WHERE id IN (${old})), 0), NULL, NULL,
          COALESCE((SELECT MAX(created_at) FROM need WHERE id IN (${old})), s.created_at), ?, s.audience
-       FROM session s WHERE s.id = ?`,
+       FROM session s WHERE s.id = ?
+       ON CONFLICT(id) DO UPDATE SET what = excluded.what, options = excluded.options, state = 'open', answer = NULL, answered_by = NULL, answered_at = NULL,
+         at_seq = MAX(at_seq, excluded.at_seq), created_at = MAX(created_at, excluded.created_at), version = excluded.version`,
       needOfThread(id),
-      WHAT,
+      state.until === null ? WHAT : WHAT_TODAY,
       JSON.stringify([{ label: RESUME }]),
       id,
       id,
@@ -147,6 +155,6 @@ export function addHeld(sql: Sql, columnsOf: (table: string) => Set<string>): vo
       id,
     );
     sql.exec(`UPDATE need SET state = 'void', version = ? WHERE state = 'open' AND id IN (${old})`, version, id);
-    sql.exec("UPDATE session SET blocked = 1, version = ? WHERE id = ?", version, id);
+    sql.exec("UPDATE session SET held = ?, blocked = 1, version = ? WHERE id = ?", JSON.stringify(state), version, id);
   }
 }

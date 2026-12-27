@@ -527,6 +527,37 @@ describe("runs that fail, or never end", () => {
         expect([w.session(T).held, w.needs()]).toEqual([null, []]);
       }));
 
+    it("sends what a person writes with Resume though the hold ended while they typed; a press alone is told so", () =>
+      world((w) => {
+        w.set();
+        transact(w.sql, w.now, (tx) => hold(tx, T, { until: DAY_END }));
+        const needId = w.needs()[0]!.id;
+        transact(w.sql, DAY_END, liftDue);
+        const before = w.turns().length;
+        expect(reason(w.send(A, "need.answer", { needId, option: 0 }))).toBe("not_open");
+        const { turnId } = w.ok(A, "need.answer", { needId, option: 0, text: "Look at the queue first." }) as { turnId: string };
+        expect(w.turns().slice(before)).toMatchObject([{ id: turnId, body: { input: "Look at the queue first." }, principal: { kind: "member" } }]);
+      }));
+
+    it("says it once more when it is held and what said so is not open, as a version before the state leaves it", () =>
+      world((w) => {
+        const [a] = held(w);
+        const [need] = w.needs();
+        w.sql.exec("UPDATE need SET state = 'answered' WHERE id = ?", need!.id);
+        transact(w.sql, w.now, (tx) => hold(tx, T));
+        expect(w.needs()).toMatchObject([{ id: need!.id }]);
+        w.ok(A, "need.answer", { needId: need!.id, option: 0 });
+        expect([status(w, a), w.session(T).held]).toEqual([["active"], null]);
+      }));
+
+    it("is not held until a time that is over: the run is tried again", () =>
+      world((w) => {
+        const s = w.set({ action: { type: "turn" } });
+        w.tick(NINE);
+        expect(() => refuse(w, w.runs(s.id)[0]!, w.now)).toThrow("agent_turns");
+        expect([w.runs(s.id)[0]!.status, w.session(T).held, w.needs()]).toEqual(["pending", null, []]);
+      }));
+
     it("leaves a schedule's own need, and what it has failed, as they were", () =>
       world((w) => {
         const s = w.set({ action: { type: "turn" } });
@@ -593,6 +624,15 @@ describe("runs that fail, or never end", () => {
         w.ok(A, "need.answer", { needId: w.needs()[0]!.id, option: 0 });
         expect(status(w, a.id, b.id)).toEqual(["active", "active"]);
         expect([w.needs(), w.session(T).held]).toEqual([[], null]);
+
+        // Reverted while held, and landed again: that version closed the thread's need, and paused with one per schedule.
+        const n = ending(w, "cs_c1", 1);
+        transact(w.sql, w.now, (tx) => hold(tx, T, { ns: [n] }));
+        w.sql.exec("UPDATE need SET state = 'answered' WHERE id = ?", need);
+        w.sql.exec("UPDATE need SET state = 'open' WHERE id = ?", `nd_${b.id.slice(4)}`);
+        step();
+        expect(w.needs()).toMatchObject([{ id: need }]);
+        expect(JSON.parse(String(w.session(T).held))).toMatchObject({ ns: [n] });
       }));
   });
 
