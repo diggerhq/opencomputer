@@ -44,7 +44,7 @@ const proposalCreate: MutationFn = (tx, p, args) => {
     a = { parent: became.id };
   }
   const shape =
-    (kind === "done" && (a.outcome === undefined || isStr(a.outcome, 200))) ||
+    (kind === "done" && (a.outcome === undefined || isStr(a.outcome, 500))) ||
     (kind === "move" && (a.parent === null || isSid(a.parent))) ||
     (kind === "edit" && Number.isInteger(a.baseRev) && typeof a.text === "string");
   if (!shape) return refuse("invalid_request", "kind");
