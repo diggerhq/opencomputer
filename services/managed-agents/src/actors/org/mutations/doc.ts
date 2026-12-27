@@ -62,51 +62,48 @@ export function relocate(oldText: string, oldSpans: Span[], text: string): { spa
   return { spans: out, kept };
 }
 
-/** Lines compared pairwise at most, about 2,000 changed lines of each; past it all that lies between the ends they share counts as changed. */
-const COMPARED_MAX = 4_000_000;
+/** Above this many pairs of lines, a save's changed middle is taken as changed whole. */
+const AUTHORED_PAIRS_MAX = 4_000_000;
 
-/** For each line of `after`, the line of `before` it is, or -1: the longest run of lines both have in order. */
-function unchangedLines(before: string[], after: string[]): number[] {
-  const from = after.map(() => -1);
+/**
+ * The spans of `text` after `by` saved it over `old` and said nothing of who wrote what (design 028 6.1): every line
+ * that changed is theirs, and each that did not keeps its author. Lines are matched in order (the longest run of them
+ * in common), so one moved counts as written anew. Past `SPANS_MAX` spans the whole text is theirs.
+ */
+export function authored(oldText: string, oldSpans: Span[], text: string, by: string): Span[] {
+  const before = lines(oldText);
+  const after = lines(text);
+  const was: (string | null)[] = before.map(() => null);
+  for (const s of oldSpans) for (let i = s.from; i < s.to && i < was.length; i++) was[i] = s.by;
+  const is: (string | null)[] = after.map(() => by);
   let head = 0;
-  while (head < before.length && head < after.length && before[head] === after[head]) from[head] = head++;
+  while (head < before.length && head < after.length && before[head] === after[head]) head++;
   let tail = 0;
-  while (tail < before.length - head && tail < after.length - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) {
-    tail++;
-    from[after.length - tail] = before.length - tail;
-  }
+  while (tail < before.length - head && tail < after.length - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  for (let i = 0; i < head; i++) is[i] = was[i]!;
+  for (let i = 1; i <= tail; i++) is[after.length - i] = was[before.length - i]!;
   const n = before.length - head - tail;
   const m = after.length - head - tail;
-  if (n === 0 || m === 0 || n * m > COMPARED_MAX) return from;
-  const width = m + 1;
-  const common = new Uint16Array((n + 1) * width);
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      common[i * width + j] = before[head + i] === after[head + j] ? common[(i + 1) * width + j + 1]! + 1 : Math.max(common[(i + 1) * width + j]!, common[i * width + j + 1]!);
+  if (n > 0 && m > 0 && n * m <= AUTHORED_PAIRS_MAX) {
+    // len[i][j]: the longest run in common of before[head + i…] and after[head + j…].
+    const len = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) len[i]![j] = before[head + i] === after[head + j] ? len[i + 1]![j + 1]! + 1 : Math.max(len[i + 1]![j]!, len[i]![j + 1]!);
+    for (let i = 0, j = 0; i < n && j < m; ) {
+      if (before[head + i] === after[head + j]) is[head + j++] = was[head + i++]!;
+      else if (len[i + 1]![j]! >= len[i]![j + 1]!) i++;
+      else j++;
     }
   }
-  for (let i = 0, j = 0; i < n && j < m; ) {
-    if (before[head + i] === after[head + j]) from[head + j++] = head + i++;
-    else if (common[(i + 1) * width + j]! >= common[i * width + j + 1]!) i++;
-    else j++;
-  }
-  return from;
-}
-
-/** The spans of `text` as `by` left it: the lines they changed or added are theirs, the rest keep their author. Past `SPANS_MAX` the whole text is theirs. */
-export function spansAfter(oldText: string, oldSpans: Span[], text: string, by: string): Span[] {
-  const before = lines(oldText);
-  const authors: (string | null)[] = before.map(() => null);
-  for (const span of oldSpans) authors.fill(span.by, span.from, span.to);
   const out: Span[] = [];
-  unchangedLines(before, lines(text)).forEach((was, i) => {
-    const author = was < 0 ? by : authors[was]!;
-    const last = out.at(-1);
-    if (author === null) return;
-    if (last && last.to === i && last.by === author) last.to = i + 1;
-    else out.push({ from: i, to: i + 1, by: author });
-  });
-  if (out.length > SPANS_MAX) return [{ from: 0, to: lines(text).length, by }];
+  for (let i = 0; i < is.length; i++) {
+    const who = is[i];
+    if (who === null || who === undefined) continue;
+    const last = out[out.length - 1];
+    if (last && last.to === i && last.by === who) last.to = i + 1;
+    else out.push({ from: i, to: i + 1, by: who });
+  }
+  // More than a save may state would refuse the app's next save of this text.
+  if (out.length > SPANS_MAX) return [{ from: 0, to: after.length, by }];
   return out;
 }
 
@@ -177,10 +174,11 @@ const docSave: MutationFn = (tx, p, args) => {
       );
     }
     spans = moved.spans;
+  } else if (args.spans === undefined) {
+    spans = authored(doc.text, parse<Span[]>(doc.spans, []), text, by);
   } else {
-    // One that shows no lines' authors, as the API: worked out from what it changed.
-    if (args.spans !== undefined && !validSpans(args.spans, lines(text).length)) return refuse("invalid_request", "spans");
-    spans = args.spans ?? spansAfter(doc.text, parse<Span[]>(doc.spans, []), text, by);
+    if (!validSpans(args.spans, lines(text).length)) return refuse("invalid_request", "spans");
+    spans = args.spans;
   }
 
   const rev = doc.rev + 1;

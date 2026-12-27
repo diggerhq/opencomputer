@@ -44,6 +44,8 @@ export interface SessionRec {
   /** On a bot's row: the `n` of `bot_event` its own thread holds up to, and the `n` the one outstanding hand-up ends at. */
   told: number | null;
   telling: number | null;
+  /** On a bot's row: the end of its own log when it became a bot (`becomeBot`); null for one that was a bot from its start. Written once. */
+  bot_from_seq: number | null;
   /** When it was last checked in on, and how many times since anything else ran in it (check-in.ts). */
   checked_at: number | null;
   checks: number;
@@ -102,6 +104,12 @@ export function isConversation(sql: Sql, s: SessionRec): boolean {
   const parent = readSession(sql, s.parent_session);
   return parent !== null && parent.bot === 1 && parent.parent_session === null;
 }
+/** A member's name, as the threads they own have it; null when Org has none. */
+export const nameOfMember = (sql: Sql, id: string): string | null =>
+  sql.exec<{ owner_name: string | null }>("SELECT owner_name FROM session WHERE owner = ? AND owner_name IS NOT NULL LIMIT 1", id)[0]?.owner_name ?? null;
+/** `isConversation` in SQL, of the session row aliased `a`. */
+export const IS_CONVERSATION = (a: string): string =>
+  `(${a}.conversation_key IS NOT NULL AND EXISTS (SELECT 1 FROM session b_ WHERE b_.id = ${a}.parent_session AND b_.bot = 1 AND b_.parent_session IS NULL))`;
 /** Every thread under one, nearest first. */
 export function descendantsOf(sql: Sql, id: string): SessionRec[] {
   const out: SessionRec[] = [];

@@ -304,12 +304,11 @@ const TOLD = "Told by the product you are part of, not by a person: no reply is 
 function create(tx: Tx, p: Principal, w: Extract<BotWrite, { op: "create" }>, edge: WriteEdge): Reply<BotWritten> {
   const { sql } = tx;
   if (!isMember(p)) return refusal("forbidden", 403, "A bot is made by a person or their API key.", { reason: "members_only" });
-  const made = createSession(sql, tx.now, p, { ...w.body, bot: true, id: edge.id, ...(edge.person ? { person: edge.person } : {}), ...(edge.trace ? { trace: edge.trace } : {}) }, "", edge.machine, edge.surfaces);
+  const made = createSession(sql, tx.now, p, { ...w.body, id: edge.id, ...(edge.person ? { person: edge.person } : {}), ...(edge.trace ? { trace: edge.trace } : {}) }, "", edge.machine, edge.surfaces);
   if (!made.ok) return made;
   const bot = readSession(sql, made.session.id)!;
-  const refused = w.doc ? saveDoc(tx, p, bot, docOf(sql, bot).rev, w.doc) : null;
+  const refused = mutation(tx, p, "thread.bot", { sid: bot.id, bot: true }) ?? (w.doc ? saveDoc(tx, p, bot, docOf(sql, bot).rev, w.doc) : null);
   if (refused) return refused;
-  becomeBot(tx, bot);
   return { ok: true, op: "bot", bot: botView(sql, readSession(sql, bot.id)!), made: true };
 }
 
@@ -325,7 +324,8 @@ function adopt(tx: Tx, p: Principal, id: string): Reply<BotWritten> {
   const made = s.bot !== 1;
   const refused = (s.done_at === null ? null : mutation(tx, p, "thread.reopen", { sid: id })) ?? (made ? mutation(tx, p, "thread.bot", { sid: id, bot: true }) : null);
   if (refused) return refused;
-  becomeBot(tx, readSession(sql, id)!);
+  // One that was a bot when it was ended has its owner's conversation back.
+  if (!made) becomeBot(tx, readSession(sql, id)!);
   return { ok: true, op: "bot", bot: botView(sql, readSession(sql, id)!), made };
 }
 

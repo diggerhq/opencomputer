@@ -17,6 +17,7 @@ import { promisify } from 'node:util';
 import { tool } from './tool.js';
 import { z } from 'zod';
 import { CloudError } from './cloud.js';
+import type { StartBlock } from './start-block.js';
 import { underOf } from './threads.js';
 import { keyOf, refusal, said, type Work } from './work.js';
 import { NAME_RULE } from './harness/title.js';
@@ -63,14 +64,14 @@ export function checkModel(model?: string, effort?: string): string | undefined 
 
 const noParent = (e: unknown) => e instanceof CloudError && e.code === 'invalid_request' && e.body?.error?.field === 'parent';
 
-export function startThreadTool(cwd: () => string, w: Work) {
+export function startThreadTool(cwd: () => string, w: Work, from?: StartBlock) {
   return tool(
     'start_thread',
     'Start a new thread that works on a task in parallel, as the same person, in its own fresh workspace fork. ' +
       'For anything beyond a one-line task, put what the thread needs (goal, constraints, sources, done criteria, where to report) in a ' +
       'Markdown brief in the knowledge repository work doc that owns the topic, commit and push it to the default branch, and pass its path: ' +
-      'the new thread gets the task and a link to the brief, and claims and reports there. Give it a short `name`, which is what the person sees in their list. It starts under this thread, and you are told when it stops; ' +
-      '`under: "top"` starts it at the top level, `under: <cs_…>` under another top-level thread of the person\'s, for work that belongs there. ' +
+      'the new thread gets the task and a link to the brief, and claims and reports there. Give it a short `name`, which is what the person sees in their list. Its parent is told when it stops; ' +
+      'without `under` that is this thread, or the bot whose conversation this is; `under: "top"` starts it at the top level, `under: <cs_…>` under another top-level thread of the person\'s, for work that belongs there. ' +
       'Give `model` (and `effort`) when the person asks for one, e.g. a Fable thread; without them it runs on the default, as a thread started in the app does. ' +
       'Never use a subagent instead of a thread on the model asked for. ' +
       'Returns the new thread\'s id, which read_thread reads.',
@@ -78,7 +79,7 @@ export function startThreadTool(cwd: () => string, w: Work) {
       task: z.string().min(3).max(150).describe('One line, imperative: what the new thread should do'),
       name: z.string().min(1).max(40).describe(`The thread's name in the person's list. ${NAME_RULE} Leave out what its parent's name already says.`),
       brief: z.string().optional().describe('Workspace-relative path of the brief, with an optional anchor, e.g. docs/work/047-x.md#item-2'),
-      under: z.string().optional().describe('Where it starts: omit for under this thread, "top" for the top level, or a top-level thread (cs_…)'),
+      under: z.string().optional().describe('Where it starts: omit unless it belongs elsewhere, "top" for the top level, or a top-level thread (cs_…)'),
       model: z.string().optional().describe(`The model it runs on: one of ${MODELS.map((m) => `${m.id} (${m.name})`).join(', ')}. Omit for the default.`),
       effort: z.string().optional().describe('Its reasoning effort (low, medium, high, xhigh, max; what the model takes). Omit for the default.'),
     },
@@ -95,7 +96,8 @@ export function startThreadTool(cwd: () => string, w: Work) {
         const own = w.session().id;
         const parent = under?.trim() ? await underOf(w, under) : own;
         // The task opens the input with no label: without a name, a server names the thread from its first line.
-        const input = briefUrl ? `${task.trim()}\nBrief: ${brief!.trim()} (${briefUrl})\nRead the brief first; claim and report there.` : task.trim();
+        const asked = briefUrl ? `${task.trim()}\nBrief: ${brief!.trim()} (${briefUrl})\nRead the brief first; claim and report there.` : task.trim();
+        const input = [from?.startedBy(), asked].filter(Boolean).join('\n');
         const title = name?.trim() || undefined;
         const start = (withParent: boolean) =>
           w.api.call('POST', '/sessions', { body: { input, ...(title ? { title } : {}), ...settings, ...(withParent ? { parent } : {}) }, key: keyOf(call, withParent ? '' : 'unparented') });

@@ -2,7 +2,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import type { Principal } from "../src/auth/principal.js";
 import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
-import { spansAfter } from "../src/actors/org/mutations/doc.js";
+import { authored } from "../src/actors/org/mutations/doc.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 import { routeComputerApi } from "../src/http/api/dispatch.js";
@@ -186,8 +186,7 @@ describe("a conversation", () => {
     expect(statuses).toEqual([...Array(20).fill(202), 429]);
   });
 
-  // The log does not keep `bot` with the access it holds yet (slice A): `fails` comes off with that.
-  it.fails("is where a person writes: the bot's own session refuses their turn", async () => {
+  it("is where a person writes: the bot's own session refuses their turn", async () => {
     const w = world();
     const { id } = await w.made();
     const r = await w.call("POST", `/sessions/${id}/turns`, { input: "Hello" });
@@ -253,8 +252,8 @@ describe("the Doc", () => {
 
   it("keeps the author of each line that was not changed", () => {
     const old = [{ from: 0, to: 1, by: "user:a" }];
-    expect(spansAfter("one\ntwo\nthree", old, "zero\none\ntwo\n3", "user:b")).toEqual([{ from: 0, to: 1, by: "user:b" }, { from: 1, to: 2, by: "user:a" }, { from: 3, to: 4, by: "user:b" }]);
-    expect(spansAfter("one\ntwo", old, "two\none", "user:b")).toHaveLength(1);
+    expect(authored("one\ntwo\nthree", old, "zero\none\ntwo\n3", "user:b")).toEqual([{ from: 0, to: 1, by: "user:b" }, { from: 1, to: 2, by: "user:a" }, { from: 3, to: 4, by: "user:b" }]);
+    expect(authored("one\ntwo", old, "two\none", "user:b")).toHaveLength(1);
   });
 });
 

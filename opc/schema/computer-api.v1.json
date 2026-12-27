@@ -10897,6 +10897,16 @@
           "properties": {
             "error": {
               "$ref": "#/$defs/TurnError"
+            },
+            "text": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -10980,6 +10990,16 @@
               "type": "boolean"
             },
             "input": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "text": {
               "anyOf": [
                 {
                   "type": "string"
@@ -14157,6 +14177,29 @@
             ]
           },
           "description": "Not yet ended; `input` cut short."
+        },
+        "conversation": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "spokeAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "waits": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "key",
+            "spokeAt",
+            "waits"
+          ],
+          "description": "Only on a bot's conversation, as its bot is shown it (design 028 6.3): its key, when it was last active, and whether it wrote to the bot and has no word back since."
         }
       },
       "required": [
@@ -14436,6 +14479,101 @@
           "properties": {
             "bot": {
               "type": "boolean",
+              "const": false,
+              "description": "A bot's conversation (design 028 6.3): what its bot starts from, from the bot's row, naming no other conversation. `told`: nothing of it is left to hand up to the bot. `who`: the member's name for a `user:` key, else null. `earlier`: the last messages of the bot's own log from before it was a bot, oldest first; only while the conversation has said nothing."
+            },
+            "conversation": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "bot": {
+                  "type": "string"
+                },
+                "told": {
+                  "type": "boolean"
+                },
+                "who": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "bot",
+                "told",
+                "who"
+              ]
+            },
+            "summary": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "at": {
+              "type": "string"
+            },
+            "doc": {
+              "type": "object",
+              "properties": {
+                "rev": {
+                  "type": "number"
+                },
+                "by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                },
+                "length": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "rev",
+                "by",
+                "text",
+                "length"
+              ]
+            },
+            "threads": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Work.ThreadLine_number"
+              }
+            },
+            "open": {
+              "type": "number"
+            },
+            "earlier": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Work.Quoted"
+              }
+            }
+          },
+          "required": [
+            "bot",
+            "conversation",
+            "summary",
+            "at",
+            "doc",
+            "threads",
+            "open"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bot": {
+              "type": "boolean",
               "const": true
             },
             "summary": {
@@ -14600,6 +14738,29 @@
             ]
           },
           "description": "Not yet ended; `input` cut short."
+        },
+        "conversation": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "spokeAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "waits": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "key",
+            "spokeAt",
+            "waits"
+          ],
+          "description": "Only on a bot's conversation, as its bot is shown it (design 028 6.3): its key, when it was last active, and whether it wrote to the bot and has no word back since."
         }
       },
       "required": [
@@ -14614,6 +14775,29 @@
         "schedules"
       ],
       "description": "A thread as list_work and the start block say it."
+    },
+    "Work.Quoted": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "who": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "who",
+        "text"
+      ],
+      "description": "A message of a bot's own log from before it was a bot, as a conversation's first block quotes it. `who`: null for the bot itself."
     },
     "Work.ThreadLinks": {
       "type": "object",

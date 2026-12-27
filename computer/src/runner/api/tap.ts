@@ -112,6 +112,8 @@ const clip = (v: unknown): { value: unknown; truncated: boolean } => {
   const s = typeof v === 'string' ? v : JSON.stringify(v ?? null);
   return s.length <= TOOL_JSON_MAX ? { value: v ?? null, truncated: false } : { value: s.slice(0, TOOL_JSON_MAX), truncated: true };
 };
+/** What the agent said in a turn, however it ended. */
+const said = (t: OpenTurn) => t.texts.join('\n\n') || null;
 const count = (n: number | undefined) => Math.max(0, Math.round(n ?? 0));
 
 /**
@@ -331,9 +333,9 @@ export class Tap implements SessionTap {
     const ending = !failure ? 'turn.completed' : cancelled ? 'turn.cancelled' : 'turn.failed';
     this.settle(t.id, ending);
     if (ending === 'turn.completed')
-      this.append('turn.completed', { text: t.texts.join('\n\n') || null, durationMs: count(this.now() - t.started), silent }, t.id);
-    else if (ending === 'turn.cancelled') this.append('turn.cancelled', { reason: reason ?? 'interrupted', forced: false, input: null }, t.id);
-    else this.append('turn.failed', { error: this.failure(failure!, t) }, t.id);
+      this.append('turn.completed', { text: said(t), durationMs: count(this.now() - t.started), silent }, t.id);
+    else if (ending === 'turn.cancelled') this.append('turn.cancelled', { reason: reason ?? 'interrupted', forced: false, input: null, text: said(t) }, t.id);
+    else this.append('turn.failed', { error: this.failure(failure!, t), text: said(t) }, t.id);
     this.closeTurn();
   }
 
@@ -347,7 +349,7 @@ export class Tap implements SessionTap {
     this.began();
     const t = this.cur!;
     this.settle(t.id, 'turn.failed');
-    this.append('turn.failed', { error: { code: 'model_unavailable', message: reason } }, t.id);
+    this.append('turn.failed', { error: { code: 'model_unavailable', message: reason }, text: null }, t.id);
     this.closeTurn();
   }
 
@@ -356,7 +358,7 @@ export class Tap implements SessionTap {
     const t = this.cur;
     if (!t) return false;
     this.settle(t.id, 'turn.cancelled');
-    this.append('turn.cancelled', { reason: this.cancelling ?? 'interrupted', forced: true, input: null }, t.id);
+    this.append('turn.cancelled', { reason: this.cancelling ?? 'interrupted', forced: true, input: null, text: said(t) }, t.id);
     this.closeTurn();
     return true;
   }

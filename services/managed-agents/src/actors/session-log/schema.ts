@@ -116,4 +116,6 @@ export const MIGRATIONS: ((sql: Sql) => void)[] = [
   // Design 028 5.4: whether the turn that completed said something, so Org judges a schedule's run by its own turn's end
   // and not by whichever turn is the thread's last by then.
   (sql) => addColumn(sql, "occ_pending", "said", "INTEGER"),
+  // Design 028 4.1: whether the thread is a bot's self, held with the rest of Org's access row. Null in a row from before it.
+  (sql) => addColumn(sql, "access", "bot", "INTEGER"),
 ];

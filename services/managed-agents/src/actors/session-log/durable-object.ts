@@ -480,7 +480,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     if (this.access?.agents && (reread ? access.revision < this.access.revision : access.revision <= this.access.revision)) return;
     const agents = access.agents ?? [];
     this.sql.exec(
-      "INSERT OR REPLACE INTO access (k, owner, audience, writers, readers, machine, revision, agents) VALUES (1, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO access (k, owner, audience, writers, readers, machine, revision, agents, bot) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
       access.owner,
       access.audience,
       JSON.stringify(access.writers),
@@ -488,13 +488,14 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       access.machine,
       access.revision,
       JSON.stringify(agents),
+      access.bot === true ? 1 : 0,
     );
-    this.access = { owner: access.owner, audience: access.audience, writers: access.writers, agents, readers: access.readers, machine: access.machine, revision: access.revision };
+    this.access = { owner: access.owner, audience: access.audience, writers: access.writers, agents, readers: access.readers, machine: access.machine, revision: access.revision, ...(access.bot === true ? { bot: true } : {}) };
   }
 
   private loadAccess(): Access | null {
     const row = this.sql
-      .exec<{ owner: string; audience: string; writers: string; readers: string; machine: string; revision: number; agents: string | null }>("SELECT * FROM access WHERE k = 1")
+      .exec<{ owner: string; audience: string; writers: string; readers: string; machine: string; revision: number; agents: string | null; bot: number | null }>("SELECT * FROM access WHERE k = 1")
       .toArray()[0];
     if (!row) return null;
     return {
@@ -506,6 +507,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       readers: JSON.parse(row.readers),
       machine: row.machine,
       revision: row.revision,
+      ...(row.bot === 1 ? { bot: true } : {}),
     };
   }
 
@@ -599,8 +601,6 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const sessionId = this.sessionId()!;
     const starts = opts.starts === true && entry.kind === "turn" && this.holdsOnly(entry.id);
     if (!starts && !mayWrite(p, entry.kind, access, sessionId)) return { ok: false, code: isPerson(p) && !knows(p, access, sessionId) ? "not_found" : "forbidden" };
-    // A bot's own thread takes no person's turn, whoever carries it (design 028 4.1): Stop, an answer and settings pass.
-    if (access.bot === true && entry.kind === "turn" && isPerson(p)) return { ok: false, code: "refused", reason: "use_conversation" };
     const body = entry.body ?? null;
     const hash = await hashOf({ kind: entry.kind, body });
     const now = Date.now();
@@ -617,6 +617,9 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         if (existing.state === "waiting") owed.add(this.db, { group: "drain", key: "drain", call: "drain" });
         return { ok: true, duplicate: true };
       }
+      // A bot's own thread takes no person's turn, whoever carries it (design 028 4.1): Stop, an answer and settings pass.
+      // After the lookup above: a turn taken before the thread was a bot, sent again, is still the one it took.
+      if (access.bot === true && entry.kind === "turn" && isPerson(p)) return { ok: false, code: "refused", reason: "use_conversation" };
       const insert = (state: "waiting" | "delivered") =>
         this.sql.exec(
           `INSERT INTO inbox (id, kind, body, hash, "by", actor, trace, at, state, done_at, cause, surface_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

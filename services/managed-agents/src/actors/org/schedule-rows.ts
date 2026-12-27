@@ -7,7 +7,7 @@ import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
 import type { Row } from "./contract.js";
 import { iso, isoOrNull } from "./iso.js";
 import { parse } from "./parse-json.js";
-import type { Raw } from "./records.js";
+import { nameOfMember, type Raw } from "./records.js";
 
 export interface ScheduleRec extends Raw {
   id: string;
@@ -92,8 +92,7 @@ function actorOf(sql: Sql, by: string): Actor {
   if (by.startsWith("agent:")) return { id: by.slice(6), name: null, via: "agent", client: null } as Actor;
   if (!by.startsWith("user:")) return SYSTEM_ACTOR;
   const id = by.slice(5);
-  const name = sql.exec<{ owner_name: string | null }>("SELECT owner_name FROM session WHERE owner = ? AND owner_name IS NOT NULL LIMIT 1", id)[0]?.owner_name ?? null;
-  return { id, name, via: "app", client: null } as Actor;
+  return { id, name: nameOfMember(sql, id), via: "app", client: null } as Actor;
 }
 
 export function runObject(run: RunRec, s: Pick<ScheduleRec, "session_id" | "action">): ScheduleRun {

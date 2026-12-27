@@ -122,7 +122,7 @@ const undo: MutationFn = (tx, p: Principal, args) => {
     if (table === "session" && typeof back.parent_session === "string") {
       // Where it was may be gone, or under it by now, or it was made a bot since: then it goes to the top level.
       const no = placeRefusal(tx.sql, key, back.parent_session);
-      if (!readSession(tx.sql, back.parent_session) || no === "cycle" || no === "not_top") back.parent_session = null;
+      if (!readSession(tx.sql, back.parent_session) || no === "cycle" || no === "not_top" || no === "is_conversation") back.parent_session = null;
     }
     // It was put under another since: that comes back first.
     if (table === "session" && back.bot === 1 && (readSession(tx.sql, key)?.parent_session ?? null) !== null) return refuse("refused", "not_top");

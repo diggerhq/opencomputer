@@ -102,6 +102,8 @@ export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audien
     outcome: s.outcome,
     keep: s.keep === 1,
     bot: s.bot === 1,
+    conversation: s.conversation_key,
+    botFromSeq: s.bot_from_seq,
     checkAt: isoOrNull(nextCheckIn(sql, s)),
     broughtBackAt: isoOrNull(s.brought_back_at),
     earlierAt: isoOrNull(s.earlier_at),

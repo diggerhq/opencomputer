@@ -11,7 +11,8 @@ import { placeRefusal } from "../placement.js";
 import { ownerLeft, readRun, readSchedule, runObject, scheduleObject, whenOf, type ScheduleRec } from "../schedule-rows.js";
 import { nextOf, tooFrequent } from "../schedule-time.js";
 import { runsUnderWay, startRun } from "../schedules.js";
-import type { SessionRec } from "../records.js";
+import { readSession, type SessionRec } from "../records.js";
+import { selfOf } from "../conversations.js";
 import type { Tx } from "../tx.js";
 import { isOwnSession, writesSession } from "../who-may.js";
 import { byFor, isStr } from "./args.js";
@@ -84,9 +85,19 @@ function definition(tx: Tx, sid: string, args: Record<string, unknown>): Values 
 function maySchedule(tx: Tx, p: Principal, s: SessionRec): MutationRefusal | null {
   if (s.role === "actor") return refuse("not_found");
   if (writesSession(tx.sql, p, s)) return null;
-  if (!isOwnSession(p, s.id)) return refuse("not_found");
+  if (!ownOrConversation(tx, p, s)) return refuse("not_found");
   return s.run_of === null ? null : refuse("refused", "in_run");
 }
+
+/** Whether `p` is the thread's own agent, or that of a conversation of it: a conversation's schedules are its bot's (design 028 5.1). */
+function ownOrConversation(tx: Tx, p: Principal, s: SessionRec): boolean {
+  if (isOwnSession(p, s.id)) return true;
+  const own = p.kind === "agent" && p.session ? readSession(tx.sql, p.session) : null;
+  return own !== null && selfOf(tx.sql, own)?.id === s.id;
+}
+
+/** The thread a schedule asked of `s` is on: a conversation's is set on its bot, within the bot's ten. */
+const scheduled = (tx: Tx, s: SessionRec): SessionRec => selfOf(tx.sql, s) ?? s;
 
 type Found = { s: SessionRec; l: ScheduleRec };
 
@@ -95,13 +106,14 @@ function scheduleOf(tx: Tx, p: Principal, args: Record<string, unknown>): Found 
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   const l = typeof args.scheduleId === "string" ? readSchedule(tx.sql, args.scheduleId) : null;
-  return l?.session_id === t.s.id ? { s: t.s, l } : refuse("not_found", "schedule");
+  const s = scheduled(tx, t.s);
+  return l?.session_id === s.id ? { s, l } : refuse("not_found", "schedule");
 }
 
 /** Whether an agent may pause or end it, whoever set it: on its own thread, or as a run of it. */
 function mayStop(tx: Tx, p: Principal, { s, l }: Found): boolean {
   if (p.kind !== "agent" || !p.session) return false;
-  if (p.session === s.id) return true;
+  if (ownOrConversation(tx, p, s)) return true;
   return tx.sql.exec("SELECT 1 FROM session r JOIN schedule_run q ON q.id = r.run_of WHERE r.id = ? AND q.schedule_id = ?", p.session, l.id).length > 0;
 }
 
@@ -118,7 +130,7 @@ export function overLimit(tx: Tx, s: SessionRec): MutationRefusal | null {
 const scheduleSet: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
-  const { s } = t;
+  const s = scheduled(tx, t.s);
   const no = maySchedule(tx, p, s);
   if (no) return no;
   if (s.done_at !== null) return refuse("refused", "done");

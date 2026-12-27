@@ -15,7 +15,7 @@ import { platformPrincipal, type Access, type Principal } from "../../auth/princ
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
 import { type StartSpec } from "../computer/contract.js";
-import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgCiSettings, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
+import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgCiSettings, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type Quoted, type RepositoriesQuery, type Repository, type RepositoryChoice, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
 import { type Reply } from "../../durable/rpc-reply.js";
 import { memberId, mintId } from "../../ids/session-ids.js";
 import { begunOf, begunText, begunTold, begunTurn, ROUTE_DUE, routesDue } from "./actor.js";
@@ -40,6 +40,8 @@ import { sessionCreatedFact, shareFact } from "./session-analytics.js";
 import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { checkIn } from "./check-in.js";
+import { convertBots } from "./conversations.js";
+import { runMutation } from "./mutations/run.js";
 import { attachmentKey, attachmentPrefix, type AttachmentsEnv } from "../../attachments/store.js";
 import { readSession, type SessionRec } from "./records.js";
 import { HELD_DUE, releaseHeld } from "./unattended.js";
@@ -305,6 +307,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         // One an Undo of its Done brought back as held is let go here.
         transact(sql, Date.now(), releaseHeld);
         transact(sql, Date.now(), checkIn);
+        // A bot from before it had conversations, or one `becomeBot` did not reach, is made whole here (design 028 4.5).
+        transact(sql, Date.now(), (tx) => convertBots(tx, (s) => void runMutation(tx, platformPrincipal(this.org), "thread.bot", { sid: s.id, bot: false })));
         alarms.set(sql, "age", Date.now() + AGE_EVERY_MS);
         this.flush();
       },
@@ -505,7 +509,27 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   async start(p: Principal, sessionId: string): Promise<Start | null> {
     this.seen(p);
-    return work.start(this.sql, p, sessionId, Date.now());
+    const start = work.start(this.sql, p, sessionId, Date.now());
+    if (!start || start.bot || !("conversation" in start)) return start;
+    const from = work.earlierFrom(this.sql, sessionId);
+    if (!from) return start;
+    // Design 028 5.3: what the bot said and was told as a thread, before it was one. A read that fails leaves it out.
+    try {
+      const page = await this.out.log(from.bot).events({ before: from.seq + 1, types: ["message.received", "turn.completed"], limit: work.EARLIER_MESSAGES * 2 }, platformPrincipal(this.org));
+      if (!page.ok || !("events" in page)) return start;
+      const earlier: Quoted[] = [];
+      for (const e of page.events) {
+        const data = e.data && typeof e.data === "object" ? (e.data as Record<string, unknown>) : {};
+        const mine = e.type === "turn.completed";
+        const text = mine ? (data.silent === true ? null : data.text) : data.input;
+        if (typeof text !== "string" || !text.trim()) continue;
+        const actor = e.actor && typeof e.actor === "object" ? (e.actor as { name?: unknown }) : null;
+        earlier.push({ at: e.createdAt, who: mine ? null : typeof actor?.name === "string" ? actor.name : null, text });
+      }
+      return earlier.length ? { ...start, earlier: earlier.slice(-work.EARLIER_MESSAGES) } : start;
+    } catch {
+      return start;
+    }
   }
 
   async page(p: Principal, sessionId: string): Promise<Page | null> {

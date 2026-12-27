@@ -443,15 +443,23 @@ describe("Org: session access (spec 36.2)", () => {
     });
   });
 
-  it("creates bots, for a key too; an agent's is at the top level", async () => {
+  it("makes a thread a bot and back, at the top level only", async () => {
     await withActor("bots", async (org) => {
-      const key: Principal = { ...member("usr_a", "bots"), kind: "key", via: "api", scopes: ["sessions:read", "sessions:write"], credential: { id: "key_a", expiresAt: null } };
-      const [bot, plain, fromAgent] = ["cs_0000000000000041", "cs_0000000000000042", "cs_0000000000000043"] as const;
-      expect(await org.createSession(key, { id: bot, bot: true })).toMatchObject({ ok: true, session: { bot: true } });
-      expect(await org.createSession(key, { id: plain })).toMatchObject({ ok: true, session: { bot: false } });
-      const agent: Principal = { ...key, subject: plain, kind: "agent", via: "agent", audiences: [], session: plain };
-      expect(await org.createSession(agent, { id: fromAgent, bot: true, input: "Mind the inbox" })).toMatchObject({ ok: true, session: { bot: true, parentSession: null } });
-      expect(await org.createSession(key, { id: "cs_0000000000000044", bot: true, parent: plain })).toMatchObject({ ok: false, code: "refused", reason: "not_top" });
+      const a = member("usr_a", "bots");
+      const [plain, fromAgent] = ["cs_0000000000000042", "cs_0000000000000043"] as const;
+      const mark = (sid: string, bot: boolean) => org.mutate(a, { name: "thread.bot", args: { sid, bot } } as never);
+      const isBot = async (id: string) => {
+        const r = await org.getSession(a, id);
+        return r.ok && r.session.bot;
+      };
+      expect(await org.createSession(a, { id: plain })).toMatchObject({ ok: true, session: { bot: false } });
+      const agent: Principal = { ...a, subject: plain, kind: "agent", via: "agent", audiences: [], session: plain };
+      expect(await org.createSession(agent, { id: fromAgent, input: "Mind the inbox" })).toMatchObject({ ok: true, session: { bot: false } });
+      expect(await mark(fromAgent, true)).toMatchObject({ ok: false, reason: "not_top" });
+      await mark(plain, true);
+      expect(await isBot(plain)).toBe(true);
+      await mark(plain, false);
+      expect(await isBot(plain)).toBe(false);
     });
   });
 
@@ -475,7 +483,7 @@ describe("Org: session access (spec 36.2)", () => {
 
       expect(await org.start(agentOf(SID), SID)).toEqual({ bot: false, summary: "Minds the inbox" });
       await org.mutate(a, { name: "thread.bot", args: { sid: SID, bot: true }, idem: "b1" });
-      expect(await org.start(agentOf(SID), SID)).toMatchObject({ bot: true, summary: "Minds the inbox", doc: { rev: 1, by: `agent:${SID}`, text: "Kept", length: 4 }, open: 2 });
+      expect(await org.start(agentOf(SID), SID)).toMatchObject({ bot: true, summary: "Minds the inbox", doc: { rev: 1, by: `agent:${SID}`, text: "Kept", length: 4 }, open: 3 });
       expect(started(await org.start(agentOf(SID), SID)).threads.map((t) => [t.id, t.parent])).toEqual(expect.arrayContaining([[SID, null], [open, SID], [below, open]]));
       const long = `${"a".repeat(24_000)}TAIL`;
       await org.mutate(a, { name: "doc.save", args: { sid: SID, baseRev: 1, text: long, spans: [] }, idem: "s2" });

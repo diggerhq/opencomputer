@@ -10,10 +10,9 @@
 // - a row with a key beneath a thread that is not a bot is an ordinary thread (records.ts `isConversation`). Made a bot
 //   again, the thread finds its conversations by their ids.
 //
-// Not here yet: a bot bound to a Slack thread. Moving that binding to a conversation is its own step (4.5, steps 2
-// and 3), so until it is built such a bot is not converted: `isSelf` is false for it, and with that it has no
-// conversations, takes its person's words in its own thread, and is skipped by the hourly pass. `isSelf` is the one
-// place that says so.
+// Not here yet: a bot of a thread in Slack. Moving that binding to a conversation (4.5, steps 2 and 3) waits on the
+// machine without Slack (design 029), so there is no such bot: `thread.bot` refuses one (`slack_thread`), and the
+// hourly pass un-makes any from before (`convertBots`).
 
 import type { Origin } from "../../api-objects/objects.js";
 import { crockfordNow } from "../../ids/slack-ids.js";
@@ -36,9 +35,9 @@ export const isClientKey = (v: unknown): v is string => typeof v === "string" &&
 
 /**
  * A bot's own thread that has conversations: it takes no person's turn, raises no need, and what is addressed to it
- * goes to a conversation. False for a bot bound to a Slack thread, until that binding can move (the note above).
+ * goes to a conversation.
  */
-export const isSelf = (s: Pick<SessionRec, "bot" | "parent_session" | "slack_thread_key">): boolean => s.bot === 1 && s.parent_session === null && s.slack_thread_key === null;
+export const isSelf = (s: Pick<SessionRec, "bot" | "parent_session">): boolean => s.bot === 1 && s.parent_session === null;
 
 /** A bot's conversations, the oldest first; none for a thread that is not a self. */
 export function conversationsOf(sql: Sql, bot: SessionRec): SessionRec[] {
@@ -127,13 +126,23 @@ export function becomeBot(tx: Tx, s: SessionRec): void {
   for (const c of tx.sql.exec<SessionRec>("SELECT * FROM session WHERE conversation_key IS NOT NULL AND id != ?", conversationId(self.id, personKey(self.owner)))) {
     if (c.id === conversationId(self.id, c.conversation_key!)) conversationOf(tx, self, c.conversation_key!);
   }
-  conversationOf(tx, self, personKey(self.owner));
+  const { made } = conversationOf(tx, self, personKey(self.owner));
+  // Where its own log stood: what is above is the talk it had as a thread, which its page shows above the chat (8.3).
+  const end = summaryOf(self).lastSeq;
+  if (made && end > 0 && self.bot_from_seq === null) {
+    tx.sql.exec("UPDATE session SET bot_from_seq = ? WHERE id = ?", end, self.id);
+    tx.stamp("session", self.id);
+  }
   tx.sendAccess(self.id);
 }
 
-/** The bots the hourly pass converts: every open one that has no conversation of its owner. */
-export function convertBots(tx: Tx): void {
-  for (const s of tx.sql.exec<SessionRec>("SELECT * FROM session WHERE bot = 1 AND parent_session IS NULL AND done_at IS NULL AND role IS NULL")) {
-    if (isSelf(s) && !readSession(tx.sql, conversationId(s.id, personKey(s.owner)))) becomeBot(tx, s);
+/**
+ * The hourly pass: every open bot that has no conversation of its owner gets them (`becomeBot`), and a bot of a
+ * thread in Slack, which there is none of (the note above), is a thread again, by `unmake`.
+ */
+export function convertBots(tx: Tx, unmake: (s: SessionRec) => void): void {
+  for (const s of tx.sql.exec<SessionRec>("SELECT * FROM session WHERE bot = 1 AND parent_session IS NULL AND role IS NULL")) {
+    if (s.slack_thread_key !== null) unmake(s);
+    else if (s.done_at === null && !readSession(tx.sql, conversationId(s.id, personKey(s.owner)))) becomeBot(tx, s);
   }
 }
