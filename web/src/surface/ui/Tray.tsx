@@ -14,7 +14,7 @@ import { ago } from './day-label'
 import { I } from './icons'
 import { resultState, threadState, type Tone } from './live-state'
 import { TRAY } from './pane-classes'
-import { once, usePress } from './press'
+import { keepFocus, once, usePress } from './press'
 import { Rich } from './Rich'
 import { headline } from '../store/approval'
 import { ApprovalBrief } from './ApprovalDetail'
@@ -399,7 +399,9 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
   // On a phone a question, or a call to allow, stands alone and whole: it is what the person is here to answer.
   const phone = useIsPhone()
   const press = usePress()
-  const alone = phone && (next?.kind === 'need' || next?.kind === 'approval')
+  const alone = phone ? (next?.kind === 'need' ? next.need.id : next?.kind === 'approval' ? next.ask.id : null) : null
+  // Collapsed there, it is that question only: the next one, or coming back, shows whole again.
+  const [putAway, setPutAway] = useState<string | null>(null)
   const chosen = useS((s) => !!s.summaryFolded[thread.id])
   const [asked, setAsked] = useState(false)
   // The control is another element once pressed; the keyboard stays on it.
@@ -407,6 +409,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
   const pressed = useRef(false)
   const fold = (to: boolean) => (e: React.MouseEvent) => {
     pressed.current = e.detail === 0
+    if (alone) return setPutAway(to ? alone : null)
     setAsked(!to)
     surface.foldSummary(thread.id, to)
   }
@@ -416,7 +419,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
   const waits = summaryWaits(thread.session, events, behind, useHereSince())
   const step = behind !== null && next?.kind === 'replies' ? null : next
   // One from before the last message gives a phone's room to the reply, until asked.
-  const folded = (chosen || (phone && behind !== null && !step && !asked)) && !alone
+  const folded = alone ? putAway === alone : chosen || (phone && behind !== null && !step && !asked)
   useEffect(() => {
     if (pressed.current) control.current?.focus({ preventScroll: true })
     pressed.current = false
@@ -441,7 +444,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
           : null
   const line = asks ?? first ?? (step?.kind === 'proposal' ? step.proposal.what : null)
   // The keyboard leaves room for what is written and what it answers.
-  const frame = cn(TRAY, phone && 'rounded-t-[calc(var(--radius-2xl)-1px)]', step?.kind !== 'need' && 'in-data-[keyboard]:hidden')
+  const frame = cn(TRAY, phone && 'flex min-h-0 flex-col rounded-t-[calc(var(--radius-2xl)-1px)]', step?.kind !== 'need' && 'in-data-[keyboard]:hidden')
   if (folded && line)
     return (
       <section aria-label="Where it stands" className={frame} data-tray="folded">
@@ -450,7 +453,8 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
           type="button"
           aria-expanded={false}
           title="Expand"
-          className="text-muted-foreground hover:text-foreground focus-visible:focus-ring flex w-full items-center gap-2 rounded-t-[inherit] py-2 pr-4 pl-4 text-left leading-6 outline-none pointer-coarse:min-h-11"
+          className="text-muted-foreground hover:text-foreground focus-visible:focus-ring flex w-full flex-none items-center gap-2 rounded-t-[inherit] py-2 pr-4 pl-4 text-left leading-6 outline-none pointer-coarse:min-h-11"
+          onMouseDown={phone ? keepFocus : undefined}
           onClick={fold(false)}
         >
           {asks && <span role="img" aria-label="Needs you" className={cn("size-1.5 flex-none rounded-full", unsent ? DOT.bad : DOT.need)} />}
@@ -464,7 +468,8 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
 
   return (
     <section aria-label="Where it stands" className={frame} data-tray={alone ? 'asks' : 'open'}>
-      <div className={phone ? 'grid gap-3.5 px-3.5 py-3' : 'grid gap-5 px-4 py-4'}>
+      {/* On a phone it scrolls when the keyboard and what is written leave it less than its height. */}
+      <div className={phone ? 'grid min-h-0 gap-3.5 overflow-y-auto overscroll-contain px-3.5 py-3' : 'grid gap-5 px-4 py-4'}>
         {blocks.length > 0 && (
           // Its padding holds what reaches past the words: the focus ring, and on a phone what is pressed of Show all.
           <div className={cn('-m-1 max-h-[45dvh] overflow-y-auto overscroll-contain p-1', phone && '-my-2 py-2')}>
@@ -493,7 +498,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
             )}
           </div>
         )}
-        {step && <Step step={step} thread={thread} onTurn={onTurn} inset={!blocks.length && !alone} />}
+        {step && <Step step={step} thread={thread} onTurn={onTurn} inset={!blocks.length} />}
         {!step && onDone && (
           <div className="flex items-center gap-2.5">
             <Button size="choice" variant="secondary" onClick={() => press(onDone)}>
@@ -503,7 +508,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
           </div>
         )}
       </div>
-      {line && !alone && (
+      {line && (
         <Tip label="Collapse">
           <Button
             ref={control}
@@ -513,6 +518,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
             className="absolute top-3.5 right-2 after:absolute pointer-coarse:after:-inset-2"
             aria-label="Collapse"
             aria-expanded
+            onMouseDown={phone ? keepFocus : undefined}
             onClick={fold(true)}
           >
             {I.chev}
