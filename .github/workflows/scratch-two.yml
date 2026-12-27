@@ -1,0 +1,7 @@
+name: Scratch two
+on: workflow_dispatch
+jobs:
+  none:
+    runs-on: ubuntu-latest
+    steps:
+      - run: "true"
