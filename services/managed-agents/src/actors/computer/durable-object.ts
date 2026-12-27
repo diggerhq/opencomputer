@@ -360,6 +360,8 @@ const MACHINE_RETRY_MS = 30_000;
 export const HOST_DIAL_MS = 15 * 60_000;
 /** Rebuilds in a row before the waiting entries are reported `computer_unavailable`. */
 const HOST_DIAL_REBUILDS = 1;
+/** The states in which no runner of the machine can still run: its VM is gone or going. Not `waking`: the new VM's host may be up. */
+const MACHINE_GONE: ReadonlySet<ComputerState> = new Set(["parking", "parked", "failed", "deleting", "deleted"]);
 /** The settings the Slack actor carries over (spec 43.1); the bot token goes sealed. */
 const SLACK_SETTINGS = ["slackTeamId", "slackTeamName", "slackBotUserId", "slackBotToken", "slackInstallerUserId"];
 
@@ -726,7 +728,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       scheduleRecover: (at) => this.scheduleRecover(at),
       setting: (key) => this.setting(key),
       put: (key, value) => this.put(key, value),
-      remove: (key) => this.remove(key),
+      machineGone: () => MACHINE_GONE.has(this.lifecycle.row()?.state ?? "ready"),
       telemetry: this.apiTelemetry,
       log: (sessionId) => this.actors.log(sessionId),
       live: () => this.actors.live(),
@@ -1197,6 +1199,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
           this.noteUnpaidPark(before);
           // A wake that failed for good (spec 36.3): the waiting entries are reported, not kept.
           if (this.lifecycle.row()?.state === "failed" && this.api.owes()) await this.api.wakeFailed();
+          this.api.lostWithMachine();
         }
         else if (purpose === "idle") await this.idleCheck();
         else if (purpose === "pool") {
@@ -1261,6 +1264,17 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
     this.ctx.storage.sql.exec("DELETE FROM settings WHERE key = 'dialMisses'");
     if (this.api.owes()) await this.api.wakeFailed();
+  }
+
+  /**
+   * A ready machine's host left: the bound on its return runs from now. Left to the next alarm it began up
+   * to 15 minutes late, or from an earlier absence's time, and a turn on a dead machine stays open for as long.
+   */
+  private async hostLeft(): Promise<void> {
+    const row = this.lifecycle.row();
+    if (row?.state !== "ready" || isPoolId(row.organizationId) || selfManagedVms(this.env)) return;
+    this.put("hostAwaitedAt", String(Date.now()));
+    await this.schedule("dial", Date.now() + HOST_DIAL_MS);
   }
 
   /** The wait for the host is over: it dialed (`met`: the rebuilds in a row start again), or the machine is not ready any more. */
@@ -2844,8 +2858,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     // A replaced socket closing after its successor said hello must not touch
     // what the successor now owns.
     if (this.ctx.getWebSockets().some((socket) => socket !== ws && socket.readyState === WebSocket.OPEN)) return;
-    // Work 084: API calls waiting on the host fail now; lost writers are recovered later.
+    // Work 084: API calls waiting on the host fail now; a turn is lost only with its machine, or when the next hello lacks it.
     this.api.onHostClosed();
+    await this.hostLeft();
     this.ci.closed();
     // No host, no working session: stop billing now.
     this.billing.closeAll("host_disconnected", Date.now());
