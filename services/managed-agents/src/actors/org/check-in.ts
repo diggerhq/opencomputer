@@ -51,7 +51,7 @@ export function checkedIn(tx: Tx, s: SessionRec, ended: TurnEnd[]): void {
 
 /** A turn that starts in a bot with nobody asking for anything: why it did, and the rest is the bot's. */
 export const thought = (why: string): string =>
-  `<platform-notice>\n${why} Nobody wrote this: what you make of it, if anything, is yours to decide.\n</platform-notice>`;
+  `<platform-notice>\n${why} Nobody wrote this: what you make of it, if anything, is yours to decide. To say nothing, end with exactly <no-reply/>.\n</platform-notice>`;
 
 function words(quiet: number): string {
   const days = Math.floor(quiet / DAY_MS);

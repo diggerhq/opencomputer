@@ -106,10 +106,11 @@ describe("the summary slot", () => {
     expect(other.fakes.summaries.at(-1)!.occurrences).toMatchObject([{ kind: "message.received", cause: "person" }]);
   });
 
-  it("says at a turn's end what the platform woke it for, which Org's check-ins count by", async () => {
+  it("says at a turn's end what the platform woke it for, which Org's check-ins count by, also once its entry is swept", async () => {
     const log = await openLog();
     await log.stub.accept(platform, { id: T1, kind: "turn", body: { input: "Nothing has woken you" }, cause: "platform:check-in" });
     await log.stub.append(log.identity, 1, running(log));
+    await log.inside((_, state) => void state.storage.sql.exec("DELETE FROM inbox WHERE id = ?", T1));
     await log.stub.append(log.identity, 1, [log.ev(5, "turn.completed", T1, { text: "" })]);
     await log.flush();
     expect(log.fakes.summaries.at(-1)!.occurrences.at(-1)).toMatchObject({ kind: "turn.completed", cause: "platform:check-in" });
