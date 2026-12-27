@@ -130,6 +130,7 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   // One thread by its id, whatever its age: a link to one the app has not loaded.
   { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}`), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}/page`), scope: "work:read" },
+  { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}/start`), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}/links`), scope: "work:read" },
   {
     methods: new Set(["GET"]),
