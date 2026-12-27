@@ -15,10 +15,10 @@ function socket(attachment: Record<string, unknown> | null) {
 }
 
 describe("ComputerCiLink", () => {
-  it("agrees on min(host, ours); an attachment from before 7 reads as 6", () => {
+  it("agrees on min(host, ours); what nothing says is no protocol, not the minimum", () => {
     expect(agreedProtocol(6)).toBe(6);
     expect(agreedProtocol(9)).toBe(8);
-    expect(socketProtocol(socket({ welcomed: true }).ws)).toBe(6);
+    expect(socketProtocol(socket({ welcomed: true }).ws)).toBe(0);
     expect(socketProtocol(socket({ welcomed: true, protocol: 7 }).ws)).toBe(7);
   });
 

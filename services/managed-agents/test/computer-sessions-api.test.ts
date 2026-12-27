@@ -253,14 +253,6 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
         }
       : {}),
   });
-  const slackRow = (key: string, owner = "U1") =>
-    sql.exec(
-      "INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, status, created_at, updated_at) VALUES (?, 'T1', 'C1', '1.2', ?, 'Slack thread', 'idle', ?, ?)",
-      key,
-      owner,
-      clock,
-      clock,
-    );
   return {
     api,
     sql,
@@ -273,7 +265,6 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
     answers,
     state,
     settings,
-    slackRow,
     advance: (ms: number) => (clock += ms),
     now: () => clock,
     pending: () => pendingWork.splice(0),
