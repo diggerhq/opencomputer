@@ -6,6 +6,7 @@ import { parse } from "../parse-json.js";
 import { answerCause } from "../contract.js";
 import { answerNotice, closeNeed, needOfThread, openNeeds, readNeed, settle, type NeedAnswer, type NeedRec } from "../needs.js";
 import { readSession, type SessionRec } from "../records.js";
+import { conversationOf, isSelf, personKey } from "../conversations.js";
 import { RESUME } from "../schedule-need.js";
 import { ownerLeft, scheduleOfNeed, type ScheduleRec } from "../schedule-rows.js";
 import type { Tx } from "../tx.js";
@@ -53,7 +54,7 @@ const needAnswer: MutationFn = (tx, p, args) => {
   if (p.kind === "agent" || !writesSession(tx.sql, p, s)) return refuse("not_found");
   const ofThread = need.id === needOfThread(s.id);
   // What the platform's own said is over, as when the day ended while they typed: what they wrote is still their message.
-  if (need.state !== "open" && words !== null && (ofThread || scheduleOfNeed(tx.sql, need.id))) return applied({ turnId: say(tx, s, p, words) });
+  if (need.state !== "open" && words !== null && (ofThread || scheduleOfNeed(tx.sql, need.id))) return applied({ turnId: say(tx, s, p, words, { need, choice: null }) });
   if (need.state !== "open") return refuse("refused", "not_open", { state: need.state });
   const options = parse<NeedOption[]>(need.options, []);
   const index = typeof option === "number" ? option : null;
@@ -63,13 +64,13 @@ const needAnswer: MutationFn = (tx, p, args) => {
   const schedule = index === null ? null : scheduleOfNeed(tx.sql, need.id);
   if (schedule) {
     const done = pressed(tx, p, args, schedule, options[index!]!.label);
-    return done.ok && words !== null ? applied({ ...(done.value as object | undefined), turnId: say(tx, s, p, words) }) : done;
+    return done.ok && words !== null ? applied({ ...(done.value as object | undefined), turnId: say(tx, s, p, words, { need, choice: options[index!]!.label }) }) : done;
   }
   if (ofThread) {
     if (words === null && ownerLeft(tx.sql, s.id)) return refuse("forbidden", "owner_gone");
     release(tx, s.id, by);
     // The agent did not raise it: what they wrote is a message like any other of theirs.
-    return words === null ? applied() : applied({ turnId: say(tx, s, p, words) });
+    return words === null ? applied() : applied({ turnId: say(tx, s, p, words, { need, choice: null }) });
   }
   closeNeed(tx, need, "answered", by, answer);
   settle(tx, s.id);
@@ -81,9 +82,19 @@ const needAnswer: MutationFn = (tx, p, args) => {
   return applied({ turnId });
 };
 
-/** A person's words to the thread, as their own turn: its id. */
-function say(tx: Tx, s: SessionRec, p: Principal, input: string): string {
+/**
+ * A person's words to the thread, as their own turn: its id. A bot's own thread takes no turn of a person (design 028
+ * 4.1): what was typed on a need there goes to that person's conversation with the bot, which is told what it answers.
+ */
+function say(tx: Tx, s: SessionRec, p: Principal, input: string, about: { need: NeedRec; choice: string | null }): string {
   const id = crockfordId("tn", 12);
+  if (p.kind !== "platform" && isSelf(s)) {
+    const lines = ["An answer to a need on the bot's own thread, given from its card and delivered here, to this person's conversation:", `The question: ${about.need.what}`];
+    if (about.choice !== null) lines.push(`The choice pressed: ${about.choice}`);
+    lines.push(`What they typed: ${input}`);
+    conversationOf(tx, s, personKey(p.subject), { firstInput: lines.join("\n"), turnId: id, as: p });
+    return id;
+  }
   tx.accept(s.id, { id, kind: "turn", body: { input, ifBusy: "queue" } }, p.kind === "platform" ? undefined : p);
   return id;
 }

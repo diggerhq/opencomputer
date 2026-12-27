@@ -26,7 +26,7 @@ import type { Sql } from "../../durable/sql.js";
 import { owed, type Owed } from "../../durable/outbox.js";
 import { FEED_TABLES, type FeedTable } from "./schema.js";
 import { NOTICE_RETRY_MS, WAKE_DEBOUNCE_MS } from "./limits.js";
-import { readSession, type Raw, type SessionRec } from "./records.js";
+import { isConversation, readSession, type Raw, type SessionRec } from "./records.js";
 import { audienceOf } from "./audience.js";
 import { summaryOf } from "./summary.js";
 import { refusalIsTheirs } from "./derive.js";
@@ -445,6 +445,8 @@ function wakeTargets(sql: Sql, n: number): string[] {
   const child = o?.session_id ? readSession(sql, o.session_id) : null;
   const parent = child?.parent_session ? readSession(sql, child.parent_session) : null;
   if (!o || !parent || parent.id === child!.id || parent.done_at !== null || o.by === `agent:${parent.id}`) return [];
+  // A conversation's turns reach its bot by the hand-up (design 028 4.2), not one wake each.
+  if (isConversation(sql, child!)) return [];
   return [parent.id];
 }
 

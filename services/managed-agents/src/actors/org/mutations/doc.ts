@@ -59,6 +59,49 @@ export function relocate(oldText: string, oldSpans: Span[], text: string): { spa
   return { spans: out, kept };
 }
 
+/** Above this many pairs of lines, a save's changed middle is taken as changed whole. */
+const AUTHORED_PAIRS_MAX = 4_000_000;
+
+/**
+ * The spans of `text` after `by` saved it over `old` and said nothing of who wrote what (design 028 6.1): every line
+ * that changed is theirs, and each that did not keeps its author. Lines are matched in order (the longest run of them
+ * in common), so one moved counts as written anew.
+ */
+export function authored(oldText: string, oldSpans: Span[], text: string, by: string): Span[] {
+  const before = lines(oldText);
+  const after = lines(text);
+  const was: (string | null)[] = before.map(() => null);
+  for (const s of oldSpans) for (let i = s.from; i < s.to && i < was.length; i++) was[i] = s.by;
+  const is: (string | null)[] = after.map(() => by);
+  let head = 0;
+  while (head < before.length && head < after.length && before[head] === after[head]) head++;
+  let tail = 0;
+  while (tail < before.length - head && tail < after.length - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  for (let i = 0; i < head; i++) is[i] = was[i]!;
+  for (let i = 1; i <= tail; i++) is[after.length - i] = was[before.length - i]!;
+  const n = before.length - head - tail;
+  const m = after.length - head - tail;
+  if (n > 0 && m > 0 && n * m <= AUTHORED_PAIRS_MAX) {
+    // len[i][j]: the longest run in common of before[head + i…] and after[head + j…].
+    const len = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) len[i]![j] = before[head + i] === after[head + j] ? len[i + 1]![j + 1]! + 1 : Math.max(len[i + 1]![j]!, len[i]![j + 1]!);
+    for (let i = 0, j = 0; i < n && j < m; ) {
+      if (before[head + i] === after[head + j]) is[head + j++] = was[head + i++]!;
+      else if (len[i + 1]![j]! >= len[i]![j + 1]!) i++;
+      else j++;
+    }
+  }
+  const out: Span[] = [];
+  for (let i = 0; i < is.length; i++) {
+    const who = is[i];
+    if (who === null || who === undefined) continue;
+    const last = out[out.length - 1];
+    if (last && last.to === i && last.by === who) last.to = i + 1;
+    else out.push({ from: i, to: i + 1, by: who });
+  }
+  return out;
+}
+
 /** An open proposal of a kind on a target, voiding older open ones of that kind (spec 39, `proposal.create`). */
 export function openProposal(tx: Tx, o: { id: string; kind: string; target: string; by: string; what: string; args: unknown }): void {
   const anchor = anchorOf(tx, o.target)!;
@@ -126,6 +169,8 @@ const docSave: MutationFn = (tx, p, args) => {
       );
     }
     spans = moved.spans;
+  } else if (args.spans === undefined) {
+    spans = authored(doc.text, parse<Span[]>(doc.spans, []), text, by);
   } else {
     if (!validSpans(args.spans, lines(text).length)) return refuse("invalid_request", "spans");
     spans = args.spans;

@@ -73,6 +73,11 @@ export class Changes {
       const s = readSession(tx.sql, key);
       if (s && working(summaryOf(s))) tx.interrupt(key);
     }
+    // Whether its log takes a person's words, and who reaches what is beneath it, follow from whether it is a bot (design 028 4.1, 5.1).
+    if (table === "session" && "bot" in values && (row.bot ?? 0) !== (values.bot ?? 0)) {
+      tx.sendAccess(key);
+      for (const under of tx.sql.exec<{ id: string }>("SELECT id FROM session WHERE parent_session = ?", key)) tx.sendAccess(under.id);
+    }
     if (table === "session" && "writers" in values) {
       tx.sendAccess(key);
       recheckSources(tx, key);

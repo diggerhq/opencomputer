@@ -19,9 +19,11 @@ import { recheckSources } from "./actor.js";
 import { accessRows, audienceOf } from "./audience.js";
 import { sessionRow } from "./feed-rows.js";
 import { AGENT_THREADS_MAX } from "./limits.js";
+import { agentsOf, conversationsOf, isSelf, selfOf } from "./conversations.js";
 import { parse } from "./parse-json.js";
 import { placeRefusal } from "./placement.js";
-import { readSession, threadOfTrack, type SessionRec } from "./records.js";
+import { isConversation, readSession, threadOfTrack, type SessionRec } from "./records.js";
+import { crockfordNow } from "../../ids/slack-ids.js";
 import { emptySummary } from "./summary.js";
 import { titleFrom } from "./title.js";
 import { transact, type NewSession, type Tx } from "./tx.js";
@@ -104,8 +106,17 @@ export function parseAccess(sql: Sql, value: unknown): SessionAccess | Refusal {
   return { mode, people: [...new Set(people)].sort() };
 }
 
-/** Change a session's access: its `writers`, and when the audience changes, its rows under the new one with `gone` to the old (spec 18.7). */
+/**
+ * Change a session's access. A bot's is each of its conversations' (design 028 5.1): asked of the bot or of one of
+ * them, it is set on all of them in this transaction.
+ */
 function setAccess(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
+  const self = selfOf(tx.sql, s) ?? s;
+  for (const each of [self, ...conversationsOf(tx.sql, self)]) setAccessOf(tx, each, wanted);
+}
+
+/** One session's access: its `writers`, and when the audience changes, its rows under the new one with `gone` to the old (spec 18.7). */
+function setAccessOf(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
   const rows = accessRows(s.owner, { mode: wanted.mode, people: wanted.people.filter((m) => m !== s.owner) });
   tx.sql.exec("UPDATE session SET writers = ? WHERE id = ?", JSON.stringify(rows.writers), s.id);
   tx.stamp("session", s.id);
@@ -209,9 +220,8 @@ export function createSession(
       person = { name: starter.owner_name, email: starter.owner_email };
       const from = parse<Origin>(starter.origin, { type: "api", client: null, slack: null });
       origin = { type: from.type, client: from.client, slack: null };
-      // A bot is a top-level thread, whoever starts it.
-      if ((named === undefined && !body.bot) || named === starter.id) parent = starter;
-      else if (named === undefined) parent = null;
+      // What a bot's conversation starts goes beneath the bot (design 028 5.1): a runner names itself when it is told no place.
+      if (named === undefined || named === starter.id) parent = selfOf(sql, starter) ?? starter;
       else if (named !== null) {
         // Under a thread it acts on, or another top-level thread of the same owner.
         const t = readSession(sql, named);
@@ -232,16 +242,18 @@ export function createSession(
       return refusal("taken", 409, "A session with this id exists.");
     }
 
-    if (parent && body.bot) return refusal("refused", 409, "A bot is a top-level session: start it without a parent.", { reason: "not_top" });
-    if (parent && placeRefusal(sql, null, parent.id)) {
-      return refusal("refused", 409, "Threads go at most three deep. Start it under a thread higher up, or at the top level.", { reason: "too_deep" });
-    }
+    const no = parent ? placeRefusal(sql, null, parent.id) : null;
+    if (no === "is_conversation") return refusal("refused", 409, "Nothing is started under a bot's conversation. Start it under the bot.", { reason: "is_conversation" });
+    if (no) return refusal("refused", 409, "Threads go at most three deep. Start it under a thread higher up, or at the top level.", { reason: "too_deep" });
     if (starter) {
       // The open, unfinished threads this agent started, wherever they live. A person's start is never refused by count.
+      // A bot and its conversations are one starter (design 028 5.1).
+      const self = isSelf(starter) ? starter : selfOf(sql, starter);
+      const starters = self ? agentsOf(sql, self) : [by];
       const started = sql.exec<{ c: number }>(
-        `SELECT COUNT(*) AS c FROM session WHERE created_by = ? AND done_at IS NULL
+        `SELECT COUNT(*) AS c FROM session WHERE created_by IN (${starters.map(() => "?").join(", ")}) AND done_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM proposal WHERE target = session.id AND kind = 'done' AND state = 'open' AND by = 'agent:' || session.id)`,
-        by,
+        ...starters,
       )[0]!.c;
       if (started >= AGENT_THREADS_MAX) return refusal("refused", 409, "This agent has too many open threads. Wait for some to finish, or ask the person to mark some Done.", { reason: "too_many_threads" });
     }
@@ -277,7 +289,6 @@ export function createSession(
       createHash: hash,
       audience: rows.audience,
       parentSession: parent?.id ?? null,
-      bot: body.bot,
     };
     startThread(tx, made, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments }, surfaces);
     if (starter?.slack_thread_key) tx.owe({ group: id, call: "Slack.announce", body: { sessionId: id, parent: starter.id, brief: (body.input ?? "").slice(0, 280) } });
@@ -311,7 +322,11 @@ export function getSession(sql: Sql, p: Principal, id: string): Reply<{ session:
 
 const STATUS_OF: Record<string, number> = { not_found: 404, invalid_request: 400, forbidden: 403 };
 
-const WORDS: Record<string, string> = { not_top: "Only a top-level session can be a bot." };
+const WORDS: Record<string, string> = {
+  not_top: "Only a top-level session can be a bot.",
+  slack_thread: "A thread in Slack cannot be a bot yet.",
+  is_conversation: "A bot's conversation ends with its bot, stays where it is, and is not a bot itself.",
+};
 
 /** A mutation run for the session API (spec 37.2): its refusal as the API's. */
 function mutation(tx: Tx, p: Principal, name: string, args: Record<string, unknown>): Refusal | null {
@@ -370,7 +385,12 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
         // Checked as SessionLog will check it, so a write the log would refuse is not owed with the rest.
         const access = accessOf(sql, id);
         if (!access || !mayWrite(p, "settings", access, id)) refused = refusal("forbidden", 403, "Only a person who may write to the session changes its settings.", { reason: "settings_writer_only" });
-        else tx.accept(id, { id: patch.settings.id, kind: "settings", body: patch.settings.body, trace: patch.settings.trace }, p);
+        // A conversation has none of its own: its bot's, set there, reach each of them (design 028 5.1).
+        else if (isConversation(sql, s)) refused = refusal("refused", 409, "A bot's conversation takes its bot's settings: change them on the bot.", { reason: "is_conversation" });
+        else {
+          tx.accept(id, { id: patch.settings.id, kind: "settings", body: patch.settings.body, trace: patch.settings.trace }, p);
+          for (const c of conversationsOf(sql, s)) tx.accept(c.id, { id: `ie_${crockfordNow(`${patch.settings.id}\0${c.id}`, 16)}`, kind: "settings", body: patch.settings.body, trace: patch.settings.trace }, p);
+        }
       }
       if (!refused && patch.aside !== undefined) {
         if (!(isMember(p) && s.owner === p.subject)) refused = refusal("forbidden", 403, "Only the session's owner sets it aside.", { reason: "aside_owner_only" });
