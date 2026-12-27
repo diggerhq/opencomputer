@@ -1,0 +1,192 @@
+---
+title: "Bots"
+description: "Put a bot in your product: send it messages, read what it says from one feed, and keep one memory across every conversation"
+---
+
+**Use one bot only for people you trust to act with its owner's permissions. Conversation keys separate histories. They give no isolation of data, permissions or authority.**
+
+A bot is an agent that does not end. It has a memory, its Doc, and any number of conversations. Each conversation has its own history, and what the bot learns in one it can use in another. It works on your organization's computer.
+
+## Start
+
+Three calls: make a bot, send it a message, read what it says.
+
+```bash
+API=https://app.opencomputer.dev/api/managed-agents/computer
+
+curl $API/bots -H "x-api-key: $KEY" \
+  -d '{"name": "Releases", "doc": "You answer questions about our releases. Be brief."}'
+# 201 {"id": "cs_0123456789abcdef", "name": "Releases", "cursor": "...", ...}
+
+curl $API/bots/cs_0123456789abcdef/conversations/customer-42/messages -H "x-api-key: $KEY" \
+  -d '{"text": "What went out today?"}'
+# 202 {"conversation": "customer-42", "sessionId": "cs_...", "messageId": "tn_...", "cursor": "..."}
+
+curl "$API/bots/cs_0123456789abcdef/events?after=$CURSOR" -H "x-api-key: $KEY"
+# 200 {"events": [{"type": "message.sent", "conversation": "customer-42", "data": {"text": "...", ...}, ...}], "cursor": "...", "hasMore": false}
+```
+
+`customer-42` is your own key for the conversation. The first message to a key makes the conversation. Keep the `cursor` of each read and pass it as `after` in the next.
+
+In TypeScript the same calls are `client.bots` of `@opencomputer/sdk/computer`.
+
+## Conversations
+
+| Key | Whose |
+| --- | --- |
+| `me` | The caller's own: with an API key, that of the person who made the key |
+| 1 to 128 of `A-Z a-z 0-9 . _ -` | Yours. Case is kept. `me`, `.` and `..` are taken |
+| A key with a colon, such as `user:<id>` | The platform's. You can read one, not make one. `me` is returned as `user:<id>` |
+
+| Route | What it does |
+| --- | --- |
+| `POST /bots/{bot}/conversations/{key}/messages` | Sends `{"text"}`, 1 to 100,000 characters. `202` with `conversation`, `sessionId`, `messageId` and `cursor` |
+| `GET /bots/{bot}/conversations` | Lists them, the latest message first |
+| `GET /bots/{bot}/conversations/{key}` | Reads one: its `status`, open `needs` and `lastMessageAt`. `404` when there is none |
+| `PUT /bots/{bot}/conversations/{key}` | Makes one without a message. No body. `201` when made, `200` when it was there |
+
+`202` means the message was accepted, not that it was read. The event with its `messageId` says what became of it: `message.received`, `message.refused` or `message.withdrawn`.
+
+A message sent while the bot works is read at its next step, so one `message.sent` may answer several messages. When 20 messages wait in a conversation, the next is `429 inbox_full`: try again later.
+
+A message also closes every open [need](#needs) of its conversation, and declines an open [ask](/api/asks) there. To answer one need and leave the rest, use its answer route.
+
+## Events
+
+`GET /bots/{bot}/events` reads the bot's feed: every conversation, and the work the bot does beside them.
+
+| Parameter | Values |
+| --- | --- |
+| `after` | A cursor. Returns what came since, oldest first. Without it, from the start |
+| `before` | A cursor. Returns what came before it, newest first; its `cursor` continues backward. Not with `after` |
+| `limit` | 1 to 500, default 100 |
+| `conversation` | A key, or `me` |
+| `types` | Event types with commas between them. `*` at the end matches any ending: `message.*` is the transcript |
+
+An event has `id`, `type`, `createdAt`, `conversation`, `sessionId`, `turnId`, `seq`, `actor` and `data`. `conversation` is `null` for work outside one. `actor` is `user:<id>` on what a person did, otherwise `null`.
+
+| `type` | When | `data` |
+| --- | --- | --- |
+| `message.received` | The bot took a person's message | `messageId`, `text`, `truncated` |
+| `message.withdrawn` | A waiting message was taken back | `messageId` |
+| `message.refused` | An accepted message could not be run | `messageId`, `reason`: `queue_full` when too much was waiting |
+| `message.sent` | A turn ended and the bot had said something | `text`, everything it said in the turn; `truncated`; `unasked` |
+| `turn.silent` | A turn a person was in ended with nothing said | empty |
+| `turn.failed` | A turn failed | `error` (`code`, `message`); `text`, what was said before, or `null`; `truncated`; `unasked` |
+| `turn.cancelled` | Someone stopped a turn | `text` or `null`, `truncated`, `unasked` |
+| `need.opened`, `need.closed` | The bot asked a person for something; that was answered, withdrawn or void | `need`, as it was then |
+| `ask.opened`, `ask.closed` | A session opened or closed an [ask](/api/asks): a permission or a question | `ask`. Answer it with `asks.answer` on the event's `sessionId` |
+
+Every turn a person was in ends as exactly one of `message.sent`, `turn.silent`, `turn.failed` and `turn.cancelled`. Show "typing" until one of them comes.
+
+`unasked: true` means no person was in the turn: the bot speaks first. Use it to decide when to notify.
+
+`text` is whole up to 100,000 characters. A longer one is cut and `truncated` is `true`; the whole is in the session's [events](/api/events).
+
+### Follow the feed
+
+1. Read with `after`, and handle the events.
+2. Save the `cursor`.
+3. Read again from it, whether or not `hasMore` was `true`. When it was `false`, wait a little first.
+
+- If you stop between 1 and 2 you get the same events again. Drop repeats by `id`.
+- Skip a `type` you do not know. New ones may be added.
+- Use one cursor for each reader. The `cursor` in the answer to a message and on a `Bot` is for a reader that has none yet. A running reader that jumps to it misses what lies between.
+- The order never changes, and events are not removed unless their session is deleted. A need may come before the message that caused it.
+- `409 reset` means the cursor is not of this bot's feed. The error has a `cursor`, the feed's end now. Read from there, or leave out `after` to read all of it again.
+
+The feed is polled. For text as it is written, follow the conversation's `sessionId` on [Live](/api/live).
+
+## Needs
+
+A need is something the bot waits on a person for: `what`, up to a few `options`, which one it would `recommend` (its place in `options`), and what it `holds` until then.
+
+`GET /bots/{bot}/needs` returns the open ones, oldest first; `conversation` keeps one conversation's. That is where the need was raised, or the conversation that started the work that raised it.
+
+`POST /bots/{bot}/needs/{need}/answer` answers one:
+
+```json
+{"option": 0, "text": "Yes, but only to the beta group."}
+```
+
+Send `option`, counted from 0, `text`, or both. The answer has the need's `state` and the `turnId` it started, if it started one. A need that is not open is `409 refused` with `reason: "not_open"` and its `state`. When the bot changes what it asks, that is a new need with a new `id`.
+
+## The Doc
+
+The Doc is what the bot keeps: what it is for, what it has learned, what you want from it. The bot writes in it, and so can its owner. The first 24,000 characters are in front of the bot when a session of it starts. It holds up to 200,000.
+
+`GET /bots/{bot}/doc` returns `text`, `rev`, `by` and `at`. `PUT /bots/{bot}/doc` replaces it:
+
+```json
+{"text": "You answer questions about our releases...", "baseRev": 7}
+```
+
+`baseRev` is the `rev` you changed the text from. If the Doc has changed since, the answer is `409 conflict` with the present `rev` and `text`: make your change in that and send it again. The lines you changed are yours, and the bot does not change a person's lines without asking.
+
+## Tell it something
+
+`POST /bots/{bot}/tell` with `{"text"}` gives the bot a fact from your systems, such as a finished deploy, that no person said. It owes no reply, and nothing is on the feed unless the bot decides someone should hear of it. Returns `202` with the `turnId`.
+
+## Make, change and end
+
+| Route | What it does |
+| --- | --- |
+| `POST /bots` | Makes a bot. All optional: `name`, `doc`, `model`, `effort`, `speed`, `mode`, `access`, `metadata`. Or `from` alone: the id of a session that becomes a bot and keeps its history and Doc |
+| `GET /bots` | Lists the bots you can see, the latest active first |
+| `GET /bots/{bot}` | Reads one |
+| `PATCH /bots/{bot}` | Changes any of the fields above but `doc`. A change of settings or access reaches its conversations too |
+| `DELETE /bots/{bot}` | Ends it and its conversations. `204`, also when repeated |
+
+Settings and access mean what they mean for a [session](/api/sessions#create-and-list). A new bot is its owner's alone unless `access` or the organization's default says otherwise.
+
+`from` takes a top-level session that you own. `201` when it becomes a bot, `200` when it was one. It is `409 refused` with a `reason`: `not_top` when the session is under another, `is_conversation` when it is a conversation of a bot, `slack_thread` when it lives in a Slack thread. A session that was ended is opened again.
+
+When nothing has run in a bot for a day, OpenComputer starts a turn in it, and the bot decides what to do with it, if anything. If still nothing else runs, the next comes after 2 days, then 4, then every 7. These turns are billed like any other, and stop when the bot is ended or its owner leaves the organization.
+
+## Under it are sessions
+
+Each conversation is a [session](/api/sessions), and whatever names a conversation gives its `sessionId`. Use the sessions API with it for files, text as it is written, stopping a turn, sending a message that waits or interrupts (`ifBusy`), and asks. That session has `conversation`, its key, and `parent`, the bot.
+
+A bot's `id` is a session id too. Read its usage or set its [schedules](/api/schedules) there. Its events are the bot's own work, not a chat, and a person's message to it is `409 refused` with `reason: "use_conversation"`. Send it to a conversation instead.
+
+A conversation belongs to its bot. Archiving or deleting it, moving it, starting a session under it or making it a bot is `409 refused` with `reason: "is_conversation"`.
+
+## Requests
+
+Reads take the scope `sessions:read`, writes `sessions:write`. Every field of an answer is there, `null` when empty. Times are RFC 3339 in UTC. Ids and cursors are opaque.
+
+Send an `Idempotency-Key` with every write. A repeat within a day gets the first answer, and the same key with another body is `409 idempotency_conflict`. Without a key, a message you send again is a second message.
+
+Lists take `limit`, 1 to 100, default 20, and `cursor`. Pass `nextCursor` back until it is `null`.
+
+| Who | May |
+| --- | --- |
+| Whoever can see the bot | Read it, its conversations, feed, needs and Doc. The feed and needs have only the sessions they can see |
+| Whoever may write to it | Send messages, open conversations, answer needs, tell it something |
+| Its owner | Change it, end it, write in its Doc |
+
+| Error | Cause |
+| --- | --- |
+| `400 invalid_request` | `field` names it: a key that cannot be one, text that is empty or too long, a field the route does not have, `after` with `before` |
+| `400 unsupported_model`, `unsupported_effort`, `unsupported_mode` | A setting the bot cannot have |
+| `400 invalid_cursor` | The `cursor` is not of this list |
+| `403 forbidden` | `reason`: `owner_only`, `writers_only`, `members_only` (only a person or their API key makes a bot), `owner_gone` (its owner left the organization) |
+| `404 not_found` | No such bot, conversation or need, one you cannot see, or a bot that has ended |
+| `409 conflict` | The Doc has changed since `baseRev` |
+| `409 idempotency_conflict` | The `Idempotency-Key` was used with another body |
+| `409 refused` | `reason` says why |
+| `409 reset` | The feed cursor is not of this feed |
+| `429 inbox_full` | 20 messages are waiting. Retry |
+
+## Bounds
+
+| What | Bound |
+| --- | --- |
+| Conversations at work at once | Made for tens. A bot works on one computer, and each working conversation is a process there |
+| A quiet conversation | Its process ends after two hours by default. The next message starts it again, with its history |
+| Messages waiting in a conversation | 20 |
+| Open needs in a conversation | 5 |
+| Open sessions one agent started | 100 |
+| Sessions under one another | 3 deep, the bot being the first |
+
+{/* Sources: services/managed-agents/src/http/api/bot-routes.ts, route-table.ts, reply.ts; services/managed-agents/src/api-objects/bot.ts; services/managed-agents/src/actors/org/bots.ts, bot-feed.ts, conversations.ts, check-in.ts, limits.ts and mutations/{need,doc,thread,table}.ts; services/managed-agents/src/actors/session-log/contract.ts (INBOX_MAX_WAITING); services/managed-agents/src/actors/org/work.ts (START_DOC_MAX); computer/src/host/host-config.ts (idle); sdks/typescript/src/computer/bot-objects.ts */}

@@ -48,7 +48,7 @@ title: "Limits and defaults"
 | Slack input | Content read from one linked thread | first message plus the latest 40 replies, 16,000 characters, 4,000 per message | `src/links.ts` | No |
 | Slack input | Wait for linked threads before the message is delivered without them | 10 s | `services/managed-agents/src/slack-api/threads.ts` | No |
 | Agent tools | Threads started with `start_thread` | 8 per runner | `src/runner/spawn.ts` | No |
-| Agent tools | Open threads started by one session | 10 | `services/managed-agents/src/actors/org/limits.ts` | No |
+| Agent tools | Open threads started by one session | 100 | `services/managed-agents/src/actors/org/limits.ts` | No |
 | Schedules | Schedules on one thread that have not ended | 10 | `services/managed-agents/src/actors/org/limits.ts` | No |
 | Schedules | Schedules of one person that have not ended | 50 | `services/managed-agents/src/actors/org/limits.ts` | No |
 | Schedules | Time between two runs | at least 15 min | `services/managed-agents/src/actors/org/limits.ts` | No |
