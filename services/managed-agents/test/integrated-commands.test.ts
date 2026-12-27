@@ -959,6 +959,33 @@ describe("command duration through the edge, the real host and a fake computer",
     expect((await hostState(sessionId)).lease).toMatchObject({ state: "terminated", generation: 2 });
   });
 
+  it("terminates a computer whose acquisition died: the generation is finished, then retired, instead of refused forever", async () => {
+    await controlSandbox({ lifetimeMs: 3_600_000, probeAlive: true, cancelUnreachable: false, isolation: "cgroup", forgetOperations: false, holdCancels: 0 });
+    const f = await fixture();
+    const sessionId = await f.createSession();
+    expect(terminal((await f.turn(sessionId, run({ command: "echo one", timeoutSeconds: 5 }), "abandoned-1")).events)).toEqual(["turn.completed"]);
+    const { opencodeSessionId } = await hostSessionIds(sessionId);
+    const host = await hostOf(sessionId);
+    // What an acquisition leaves when it throws or its isolate is evicted
+    // between writing `starting` and the platform's reply.
+    await runInDurableObject(host, (_raw, state) => {
+      state.storage.sql.exec(
+        "UPDATE workerd_sandbox_lease SET state = 'starting', sandbox_id = NULL, generation = generation + 1, expires_at = NULL WHERE slot = 1",
+      );
+    });
+    const response = await runInDurableObject(host, (raw) =>
+      (raw as unknown as { fetch(request: Request): Promise<Response> }).fetch(
+        new Request("https://host.invalid/terminate-computer", jsonRequest("POST", { sessionID: opencodeSessionId, reason: "runtime_lost" })),
+      ),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ terminated: true, alreadyTerminated: false, generation: 2 });
+    const log = await sandboxLog(sessionId);
+    expect(log.ensures.map((ensure) => ensure.generation)).toContain(2);
+    expect(log.terminates.map((entry) => entry.generation)).toContain(2);
+    expect((await hostState(sessionId)).lease).toMatchObject({ state: "terminated", generation: 2, sandbox_id: null });
+  });
+
   it("a Stop the supervisor cannot confirm terminates the computer after the budget; the next turn runs on a new one", async () => {
     await controlSandbox({ lifetimeMs: 3_600_000, probeAlive: true, cancelUnreachable: true });
     const f = await fixture();
