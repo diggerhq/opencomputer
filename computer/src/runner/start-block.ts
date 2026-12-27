@@ -81,7 +81,15 @@ type OfBot = Extract<Start, { at: string }>;
 const roleOf = (s: Start): Role => (s.bot ? 'self' : s.conversation ? 'conversation' : 'thread');
 const ofBot = (s: Start | undefined): OfBot | undefined => (s && 'at' in s ? s : undefined);
 
-class OtherShape extends Error {}
+/** An answer this runner cannot read, but for what it says the thread is, where it says that much. */
+class OtherShape extends Error {
+  readonly role?: Role;
+  constructor(answer: unknown) {
+    super('an answer of another shape');
+    const a = answer as { bot?: unknown; conversation?: unknown } | null | undefined;
+    this.role = a?.bot === true ? 'self' : a?.conversation ? 'conversation' : undefined;
+  }
+}
 /** A refusal: a server from before the route, or one that does not know the thread. */
 const refused = (e: unknown): boolean => e instanceof CloudError && e.status < 500 && e.status !== 429;
 
@@ -265,7 +273,7 @@ export class StartBlock {
   private async fetch(ms: number): Promise<Start> {
     const answer = await within(ms, this.work.api.call('GET', `/work/threads/${this.work.session().id}/start`));
     const start = START.safeParse(answer?.start);
-    if (!start.success) throw new OtherShape('an answer of another shape');
+    if (!start.success) throw new OtherShape(answer?.start);
     return start.data;
   }
 
@@ -288,6 +296,8 @@ export class StartBlock {
       }
     } while (patient && left() > 0);
     this.failing = true;
+    // A part of a bot goes by its own note though the rest cannot be read: as an ordinary thread it would speak and act as one.
+    if (why instanceof OtherShape && why.role) (this.role = why.role), this.page.stands(undefined, why.role);
     this.missed = this.role ? this.role !== 'thread' : !refused(why);
     log.warn(`start block not read in ${Date.now() - from} ms`, (why as Error)?.message ?? why);
   }

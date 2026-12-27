@@ -1,5 +1,6 @@
 // What a bot's sessions start from (design 028 5.3) and what a message is preceded by when Org does not answer: a
 // bot that goes on without its Doc, or a person's message held or lost for it, shows nowhere else.
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CloudError } from './cloud.js';
 import { conversation } from './harness/title.js';
@@ -18,10 +19,10 @@ const bot = (rev = 1, text = 'Ship on Fridays.', threads: object[] = [], by = 'u
 });
 
 /** `org.now` is what Org answers: a start, an error, or nothing at all (`null`). */
-function rig(now: object | null) {
+function rig(now: object | null, slackThread?: string) {
   const org = { now, asked: 0 };
   const call = () => (org.asked++, org.now === null ? new Promise(() => {}) : org.now instanceof Error ? Promise.reject(org.now) : Promise.resolve({ start: org.now }));
-  const start = new StartBlock({ api: { call }, session: () => ({ id: ME }), role: () => undefined }, { thread: 40, bot: 120, try: 50, again: 5 });
+  const start = new StartBlock({ api: { call }, session: () => ({ id: ME, slackThread }), role: () => undefined }, { thread: 40, bot: 120, try: 50, again: 5 });
   /** A message on its way in; what stands in front of it. */
   const say = async (text = 'hi', steer = false, aside = true, earlier = '') => {
     await start.read(steer);
@@ -55,6 +56,16 @@ describe('the start block', () => {
     const { asked } = b.org;
     await b.say('hi', true);
     expect(b.org.asked).toBe(asked); // nothing owed: a steer does not wait on Org
+  });
+
+  // Work on bots must not move this. Where a change to it is meant, the hash is changed with it, and a reviewer sees that it was.
+  it('tells an ordinary thread exactly this: at its first message, a later one and one that steers', async () => {
+    const told = async (slack?: string) => {
+      const { say } = rig(thread, slack);
+      const all = [await say('hi', false, false), await say('hi', false, false), await say('hi', true, false)];
+      return createHash('sha256').update(JSON.stringify(all)).digest('hex').slice(0, 16);
+    };
+    expect({ app: await told(), slack: await told('C1:1') }).toEqual({ app: '4ca7155e2ec5c0e7', slack: '2eac2ba3c8903988' });
   });
 
   it('says so when Org sent only the beginning of the Doc, or some of the threads', async () => {
@@ -144,7 +155,9 @@ describe('the start block', () => {
   it('takes an answer of another shape for none, and does not ask again for it', async () => {
     for (const odd of [{ bot: true }, { ...bot(), threads: undefined }, { ...bot(), threads: [null] }, { ...bot(), doc: { rev: 1 } }, { bot: 'yes' }]) {
       const { org, say } = rig(odd);
-      expect(await say()).toContain('If this thread is a bot');
+      const told = await say();
+      if (odd.bot === true) expect(told).toMatch(/You are a bot, and this is your own thread[\s\S]*could not be loaded/);
+      else expect(told).toContain('If this thread is a bot');
       expect(org.asked).toBe(1);
     }
   });
@@ -298,10 +311,16 @@ describe("the start block of a bot's conversation", () => {
     expect([t.start.startedBy(), t.start.speaker(actor(SELF)), t.start.speaker(actor('system', 'system'))]).toEqual(['', undefined, undefined]);
   });
 
-  it('takes a conversation it cannot read for no answer, never for an ordinary thread', async () => {
+  it('goes by its own note where the rest of the answer cannot be read, never as an ordinary thread, and has the rest once it can', async () => {
     const { org, start, say } = rig(talk({ doc: undefined }));
-    expect(await say()).toContain('If this thread is a bot');
-    expect(org.asked).toBe(1);
-    expect(start.is).toBe('thread');
+    const block = await say('hi', false, false);
+    for (const part of [CONVERSATION_NOTE, 'could not be loaded']) expect(block).toContain(part);
+    for (const not of [NOTE, TURNED]) expect(block).not.toContain(not);
+    expect([org.asked, start.is]).toEqual([1, 'conversation']);
+    start.page.event({ t: 'text', text: 'Hi.' } as never);
+    expect(await start.page.reminder()).toBeUndefined(); // the summary is not its to write
+    org.now = talk();
+    expect(await say()).toContain('Ship on Fridays.');
+    expect(await say()).toBe('');
   });
 });
