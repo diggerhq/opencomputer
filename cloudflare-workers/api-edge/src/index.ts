@@ -80,10 +80,12 @@ import {
   computerApiKey,
   computerApiOriginAllowed,
   computerApiPreflight,
+  computerApiRouteScope,
   COMPUTER_LIVE_SUFFIX,
   LIVE_SUBPROTOCOL,
   liveOffer,
   computerWorkspaceRoute,
+  isComputerApiRoute,
   proxyComputerWorkspace,
   withComputerApiCors,
   COMPUTER_API_PREFIX,
@@ -1589,8 +1591,9 @@ async function computerApiCall(
   facts: EdgeRequestFacts,
 ): Promise<Response> {
   const method = req.method.toUpperCase();
-  // Which routes exist and the scope each needs are managed-agents' (its
-  // route table); the edge asserts who calls and forwards the rest as it came.
+  if (!isComputerApiRoute(method, suffix)) {
+    return computerApiError(req, 404, "not_found", "No such route.");
+  }
 
   // `GET /live` (spec 38): a WebSocket asking for `oc.live.v1`, with a token
   // as a second subprotocol or else the cookie from an exact Origin.
@@ -1727,6 +1730,14 @@ async function computerApiCall(
       "principal_mismatch",
       "x-oc-principal does not name the credential's principal.",
     );
+  }
+  const scope = computerApiRouteScope(method, suffix);
+  if (scope && !principal.scopes.includes(scope)) {
+    facts.auth = "scope";
+    return computerApiError(req, 403, "forbidden", `This credential lacks the ${scope} scope.`, {
+      reason: "missing_scope",
+      scope,
+    });
   }
   facts.orgId = caller.orgID;
   if (caller.key?.id) facts.keyId = caller.key.id;
