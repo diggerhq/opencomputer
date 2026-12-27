@@ -14,7 +14,7 @@ import reviewJson from '../../schema/review.v1.json' with { type: 'json' };
 import { mintId } from '../session-ids.js';
 import { type MutationArgs, NEED_OPTIONS_MAX } from './mutation-table.js';
 import { tool, type CalvinTool } from './tool.js';
-import { answer, keyOf, mutate, type Work } from './work.js';
+import { answer, explain, keyOf, mutate, type Work } from './work.js';
 
 /** `{ head, parts }` of a review summary: the SDK's schema (sdks/typescript/src/computer/review.ts), from the copy its `npm run schema` writes here. */
 export const reviewSummary = z.fromJSONSchema(reviewJson as z.core.JSONSchema.JSONSchema) as z.ZodObject;
@@ -100,11 +100,13 @@ export function workTools(w: Work): CalvinTool[] {
       'propose_done',
       'Say this thread\'s work is finished: it shows as finished, not confirmed, and the person marks it Done or tells you more. ' +
         'Finished is when the person can stop holding it, not when your part is: a pull request still to merge, a rollout to check or a question still open is work left, which the thread should keep showing. ' +
-        '`outcome`: what was achieved, in one line. Done is theirs; you never mark it yourself.',
+        '`outcome`: what was achieved, in one line. Done is theirs; you never mark it yourself. A bot does not end, so it does not propose it.',
       { outcome: z.string().min(1).max(500).optional().describe('One line: what was done') },
       ({ outcome }, call) =>
         answer('not proposed', async () => {
-          await mutate(w, 'proposal.create', { proposalId: mintId('prp'), kind: 'done', target: own(), what: outcome?.trim() || 'Finished' }, { key: keyOf(call) });
+          await mutate(w, 'proposal.create', { proposalId: mintId('prp'), kind: 'done', target: own(), what: outcome?.trim() || 'Finished' }, { key: keyOf(call) }).catch(
+            explain({ is_bot: 'this thread is a bot, which does not end; say what you did in your reply' }),
+          );
           return 'Proposed done; the person decides.';
         }),
       always,

@@ -54,6 +54,17 @@ export function refusal(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** For a write's `catch`: a refusal whose reason `why` has words for is said in them, with the things it is about; anything else stays as it was. */
+export const explain =
+  (why: Record<string, string>) =>
+  (e: unknown): never => {
+    const words = e instanceof CloudError ? why[e.reason ?? e.code] : undefined;
+    if (!words) throw e;
+    const { body } = e as CloudError;
+    const items: unknown = body?.error?.items ?? body?.items;
+    throw new Error(`${words}${Array.isArray(items) ? `: ${items.join(', ')}` : ''}. Nothing was changed.`);
+  };
+
 /** Runs a tool's body; a refusal or a failure is a failed result that says why. */
 export async function answer(what: string, run: () => Promise<string>): Promise<ToolResult> {
   try {

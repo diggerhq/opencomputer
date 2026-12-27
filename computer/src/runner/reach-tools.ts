@@ -1,7 +1,8 @@
 // The tools a thread has on the threads around it (design 026 5.5, 5.6, 8.1):
 // see the work (list_work), move or rename itself or a thread under it
 // (place_thread, rename), steer or stop a thread under it and tell its parent
-// (tell_thread, stop_thread). Each is one call to the public API (work.ts,
+// (tell_thread, stop_thread); make a top-level thread a bot, and as a bot end
+// what it started (set_bot, mark_done; design 028 5.5, 9.1). Each is one call to the public API (work.ts,
 // cloud.ts); Org's one reach check decides what a call may touch, and a
 // refusal comes back as the tool's failed result.
 //
@@ -15,7 +16,7 @@ import { CloudError } from './cloud.js';
 import type { WhenInput } from './mutation-table.js';
 import { sessionOf, underOf } from './threads.js';
 import { tool, type CalvinTool } from './tool.js';
-import { answer, keyOf, mutate, type Work } from './work.js';
+import { answer, explain, keyOf, mutate, type Work } from './work.js';
 import { NAME_RULE } from './harness/title.js';
 
 /** Rows per page of list_work. */
@@ -154,6 +155,39 @@ export function reachTools(w: Work): CalvinTool[] {
         await w.api.call('POST', `/sessions/${sid}/interrupt`, { body: {}, key: keyOf(call) });
         return `Stopped ${sid}.`;
       }),
+    ),
+    tool(
+      'set_bot',
+      'Make this thread a bot, or a top-level thread you started, when the person asks for one: a conversation that does not end, which they come back to, and which keeps what it knows in its Doc. ' +
+        '`bot: false` makes it an ordinary thread again; nothing else of it changes. Only a top-level thread can be a bot. Never on your own initiative.',
+      { thread: z.string().optional().describe('The thread: a session id (cs_…) or its link; omit for this thread'), bot: z.boolean() },
+      ({ thread, bot }, call) =>
+        answer('not changed', async () => {
+          const sid = await thisOr(thread);
+          await mutate(w, 'thread.bot', { sid, bot }, { key: keyOf(call) }).catch(
+            explain({ not_top: 'only a top-level thread can be a bot, and this one is under another', not_found: 'you can set this on your own thread and on a top-level thread you started, not on another' }),
+          );
+          return `${sid === own() ? 'This thread' : sid} is ${bot ? 'a bot now: it does not end, and the person finds it under Bots' : 'an ordinary thread now'}.`;
+        }),
+    ),
+    tool(
+      'mark_done',
+      'For a bot only: mark Done a thread directly under you that you or a schedule of yours started, once nothing in it is at work or waits on the person and you have kept what matters from it. ' +
+        'It closes the threads under it too; the person can undo it. `outcome`: what came of it, in one line, which they read on the thread.',
+      { thread: z.string().describe('The thread: a session id (cs_…) or its link'), outcome: z.string().min(1).max(200) },
+      ({ thread, outcome }, call) =>
+        answer('not marked Done', async () => {
+          const sid = await sessionOf(w, thread);
+          await mutate(w, 'thread.done', { sid, outcome }, { key: keyOf(call) }).catch(
+            explain({
+              not_found: 'only a bot marks a thread Done, and only one directly under it that it or a schedule of its started; for any other, Done is the person\'s',
+              user_set: 'a person put this thread here, so it is theirs to mark Done',
+              waits_on_them: 'something in it or under it waits on the person',
+              working: 'something in it or under it is still at work; you are told when it stops',
+            }),
+          );
+          return `Marked ${sid} Done.`;
+        }),
     ),
   ];
   return tools as CalvinTool[];
