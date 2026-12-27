@@ -1,5 +1,5 @@
 DESCRIPTION >
-    Design 029 4.8, step 0c: what a person in Slack waits for, `[since, until)`, from raw timestamps. One row per `moment`, `start` and `split`: `n`, p50, p95, p99 and max in ms, and what is not in them: `missing` (a time that should be there is not), `negative` (the clocks disagree: left out of the percentiles), `failed` and `rate_limited` calls. `start` is what the message found: `cold` (no machine to take it: `dispatch.parked`), `new` (the runner's first turn), `warm`, `unknown` (it never reached a runner that says which message it has). The join: a message's `tn_` id is `dispatch_id` on `ack.done` and `dispatch.*` and `public_turn_id` on the runner's `delivery.received`, `prompt.pushed`, `input.delivered` and `turn.started`; `turn_id` joins the turn's writes, files and cards. A steer has the first three alone and starts no turn, so it is in `send_to_input` (`split = steer`) and in no reply moment. Only Slack threads (`session_key` with a colon), and for messages only people's: agents and schedules send no Slack message. Felt moments: `send_to_status`, `send_to_input`, `send_to_first_text`, `send_to_final`, `start_to_first_text`, `text_lag` (oldest text in a write heard → confirmed), `end_to_final`, `file_shown` (`split`: size), `card_shown`. Hops, in order: `hop_received`, `hop_accepted`, `hop_sent`, `hop_runner`, `hop_pushed`, `hop_started`, `hop_input`, `hop_first_heard`, `hop_filters`, `hop_flush`, `hop_slack`. `call_*` is every Slack call by kind, whose `event_id` is the operation's id. `one_clock` is false where the two times come from two machines, so the difference carries their clocks' error. Never add percentiles: a longer moment has its own row. Read a window that ended some hours ago, or running turns count as missing. Slack's answer stands for what was shown; when a client painted it is not known. Rows from before the stamps shipped count as missing where they lack one. Synthetic traffic is excluded unless `include_synthetic`.
+    Design 029 4.8, step 0c: what a person in Slack waits for, `[since, until)`, from raw timestamps. One row per `moment`, `start` and `split`: `n`, p50, p95, p99 and max in ms, and what is not in them: `missing` (a time that should be there is not), `negative` (the clocks disagree: left out of the percentiles), `failed` and `rate_limited` calls. `start` is what the message found: `cold` (no machine to take it: `dispatch.parked`), `new` (the runner's first turn), `warm`, `unknown` (it never reached a runner that says which message it has), `held` (acknowledged twice: it waited for someone to allow its sender, so its times hold that person's wait and stay out of the other rows). The join: a message's `tn_` id is `dispatch_id` on `ack.done` and `dispatch.*` and `public_turn_id` on the runner's `delivery.received`, `prompt.pushed`, `input.delivered` and `turn.started`; `turn_id` joins the turn's writes, files and cards. A steer has the first three alone and starts no turn, so it is in `send_to_input` (`split = steer`) and in no reply moment. Only Slack threads (`session_key` with a colon), and for messages only people's: agents and schedules send no Slack message, and an agent's post into another thread (`ack.done` with `by = agent`) is nobody's wait. Felt moments: `send_to_status`, `send_to_input`, `send_to_first_text`, `send_to_final`, `start_to_first_text`, `text_lag` (oldest text in a write heard → confirmed), `end_to_final`, `file_shown` (`split`: size), `card_shown`. Hops, in order: `hop_received`, `hop_accepted`, `hop_sent`, `hop_runner`, `hop_pushed`, `hop_started`, `hop_input`, `hop_first_heard`, `hop_filters`, `hop_flush`, `hop_slack`. `call_*` is every Slack call by kind, whose `event_id` is the operation's id. `one_clock` is false where the two times come from two machines, so the difference carries their clocks' error. Never add percentiles: a longer moment has its own row. Read a window that ended some hours ago, or running turns count as missing. Slack's answer stands for what was shown; when a client painted it is not known. Rows from before the stamps shipped count as missing where they lack one. Synthetic traffic is excluded unless `include_synthetic`.
 
 TOKEN "calvin_read" READ
 
@@ -113,7 +113,9 @@ SQL >
         min(pushed_at) AS pushed,
         min(input_at) AS input,
         max(steered) AS steer,
-        max(person) AS by_person
+        max(person) AS by_person,
+        sum(is_ack) > 1 AS held,
+        max(agent_ack) AS by_agent
     FROM (
         SELECT
             event_name,
@@ -131,12 +133,14 @@ SQL >
             if(event_name = 'prompt.pushed', at, NULL) AS pushed_at,
             if(event_name = 'input.delivered', at, NULL) AS input_at,
             event_name = 'prompt.pushed' AND JSONExtractBool(data, 'steer') AS steered,
-            event_name = 'prompt.pushed' AND JSONExtractString(data, 'by') = 'person' AS person
+            event_name = 'prompt.pushed' AND JSONExtractString(data, 'by') = 'person' AS person,
+            acked AS is_ack,
+            acked AND JSONExtractString(data, 'by') = 'agent' AS agent_ack
         FROM sc_events
         WHERE event_name IN ('ack.done', 'delivery.received', 'prompt.pushed', 'input.delivered') OR (event_name = 'dispatch.sent' AND JSONExtractString(data, 'method') = 'turns.send')
     )
     GROUP BY id, if(id = '', toString(at), '')
-    HAVING acked OR (by_person AND id != '')
+    HAVING NOT by_agent AND (acked OR (by_person AND id != ''))
 
 NODE sc_chain
 SQL >
@@ -148,7 +152,7 @@ SQL >
         t.shown AS shown,
         t.heard AS heard,
         t.final_at AS final_at,
-        multiIf(m.id != '' AND m.id IN (SELECT id FROM sc_parked), 'cold', t.turn_id != '', t.start, m.steer, 'warm', 'unknown') AS start,
+        multiIf(m.held, 'held', m.id != '' AND m.id IN (SELECT id FROM sc_parked), 'cold', t.turn_id != '', t.start, m.steer, 'warm', 'unknown') AS start,
         if(m.steer, 'steer', 'turn') AS became
     FROM sc_messages AS m
     LEFT JOIN (SELECT * FROM sc_turns WHERE id != '' ORDER BY started LIMIT 1 BY id) AS t ON t.id = m.id

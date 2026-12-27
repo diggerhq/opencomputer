@@ -107,4 +107,24 @@ describe('the stamps of a Slack message’s chain', () => {
     };
     expect(named(measured.calls)).toEqual(named(bare.calls));
   });
+
+  it('claims no time it does not know: a steer Codex took, a message the harness died holding', async () => {
+    const { createTelemetry } = await import('../telemetry/emitter.js');
+    const { TurnEvents } = await import('./turn-events.js');
+    const batches: Batch[] = [];
+    const telemetry = createTelemetry({ service: 'runner', version: 'test', region: 'local', send: (b) => void batches.push(b) });
+    const turns = new TurnEvents(telemetry, { model: () => undefined, tierOf: () => undefined, provider: () => undefined, steersUnreported: () => true });
+    const push = (id: string, steer: boolean) => (turns.delivered(undefined, id), turns.pushed(steer, 'person', id));
+    push('tn_first', false);
+    turns.event({ t: 'request', phase: 'start' }); // Codex's `turn/started`, its only one
+    push('tn_steer', true); // into that turn: no request says when
+    turns.ended(false);
+    push('tn_lost', false);
+    turns.harnessEnded();
+    push('tn_next', false);
+    turns.event({ t: 'request', phase: 'start' });
+    await telemetry.flush();
+    const delivered = batches.flatMap((b) => b.events ?? []).filter((e) => e.event_name === 'input.delivered');
+    expect(delivered.map((e) => e.data?.public_turn_id)).toEqual(['tn_first', 'tn_next']);
+  });
 });

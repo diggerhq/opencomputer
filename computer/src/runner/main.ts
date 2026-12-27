@@ -161,7 +161,7 @@ setInterval(flushTelemetry, 2000).unref();
 const turns = new TurnEvents(telemetry, {
   model: () => s?.info.model,
   tierOf, apiClients: () => api?.api.log.hub.clients, // Q1: turn.started splits by protocol and clients
-  provider: () => sub.profile(),
+  provider: () => sub.profile(), steersUnreported: () => s?.kind.id === 'codex',
 });
 sampleLoopLag((l) => turns.loopLag(l));
 // Work 097: the session's route through the host's model proxy; the prompt cache TTL (cache-ttl.ts) comes with it.

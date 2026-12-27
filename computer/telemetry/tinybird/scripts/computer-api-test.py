@@ -278,6 +278,13 @@ slack("input.delivered", 62700, dict(public_turn_id="tn_steer"), turn_id="t29-2"
 slack("ack.done", 120900, dict(slack_sent_at=120000, received_at=120300, requested_at=120400, call_ms=500), dispatch_id="tn_lost", duration_ms=900, outcome="failed")
 slack("dispatch.sent", 130000, dict(method="turns.send", wait_ms=5), dispatch_id="tn_agent")
 slack("prompt.pushed", 130400, dict(public_turn_id="tn_agent", steer=False, by="agent"), service="runner")
+slack("ack.done", 130500, dict(slack_sent_at=130000, received_at=130000, requested_at=130400, call_ms=100, by="agent"), dispatch_id="tn_agent", duration_ms=500, outcome="completed")
+# Held for its sender to be allowed, five minutes: acknowledged at once and again when it ran.
+slack("ack.done", 200600, dict(slack_sent_at=200000, received_at=200300, requested_at=200500, call_ms=100, by="person"), dispatch_id="tn_held", duration_ms=600, outcome="completed")
+slack("ack.done", 500600, dict(slack_sent_at=200000, received_at=200300, requested_at=500500, call_ms=100, by="person"), dispatch_id="tn_held", duration_ms=300600, outcome="completed")
+slack("dispatch.sent", 500700, dict(method="turns.send", wait_ms=100), dispatch_id="tn_held")
+slack("prompt.pushed", 501200, dict(public_turn_id="tn_held", steer=False, by="person"), service="runner")
+slack("input.delivered", 501500, dict(public_turn_id="tn_held"), service="runner")
 slack("file.posted", 140900, dict(kind="pdf", bytes=2000000, source="tool", called_at=140000, copied_at=140100, slack_shown_at=140900, store_ready_at=141200), turn_id="t29-2", duration_ms=900, service="runner")
 slack("card.posted", 150300, dict(called_at=150000), turn_id="t29-2", service="runner")
 
@@ -457,8 +464,10 @@ check("029: what a person felt, a cold message and a warm one apart", [(scv(m, "
 check("029: the hops of the cold one", [scv(h, "cold", s, "p50")[0] for h, s in (("hop_received", ""), ("hop_accepted", ""), ("hop_sent", ""), ("hop_runner", ""), ("hop_pushed", ""), ("hop_started", ""), ("hop_input", "turn"), ("hop_first_heard", ""), ("hop_filters", ""), ("hop_flush", ""), ("hop_slack", ""))]
       == [300, 100, 8000, 500, 60, 40, 200, 1000, 100, 500, 200], scr)
 check("029: a steer reaches the model and owes no reply", (scv("send_to_input", "warm", "steer", "n", "p50"), scv("send_to_first_text", "warm", "", "missing")) == ((1, 700), (0,)), scr)
+check("029: a held message's wait for its permission is in no other row, an agent's post in none", (scv("send_to_status", "held", "", "n", "p50"), scv("send_to_input", "held", "turn", "n", "p50"), sum(r["n"] + r["missing"] for r in scr if r["moment"] == "send_to_input"))
+      == ((1, 600), (1, 301500), 5), scr)
 check("029: a message that got nowhere is missing, never a zero", (scv("send_to_status", "unknown", "", "n", "failed"), scv("send_to_first_text", "unknown", "", "n", "p50", "missing")) == ((0, 1), (0, None, 1)), scr)
-check("029: an agent's message is no Slack message", sum(r["n"] + r["missing"] + r["failed"] for r in scr if r["moment"] == "send_to_status") == 4, scr)
+check("029: an agent's message is no Slack message", sum(r["n"] + r["missing"] + r["failed"] for r in scr if r["moment"] == "send_to_status") == 5, scr)
 check("029: text lag, a refusal counted apart", scv("text_lag", "warm", "stream", "n", "p50", "failed", "rate_limited") == (2, 800, 1, 1), scr)
 check("029: a runner's clock ahead of the gateway's is counted, not measured", scv("hop_runner", "warm", "", "n", "negative") == (1, 1), scr)
 check("029: files by size, cards", (scv("file_shown", "all", "1 to 10 MB", "n", "p50"), scv("file_stored", "all", "", "p50"), scv("card_shown", "all", "", "p50")) == ((1, 900), (1200,), (300,)), scr)

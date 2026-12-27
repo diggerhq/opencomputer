@@ -36,6 +36,8 @@ export interface TurnEventsContext {
   provider(): string | undefined;
   /** While this runner writes the session's journal (work 084): the API clients attached now, the host's mirror excluded. */
   apiClients?(): number | undefined;
+  /** The harness takes a steer into its running turn and reports no request that carries it (Codex): when the model got it is unknown. */
+  steersUnreported?(): boolean;
 }
 
 export type Part = 'names' | 'intro' | 'attachments';
@@ -120,7 +122,8 @@ export class TurnEvents {
     this.current = undefined;
     const joins = steer && this.turn ? this.turn : undefined;
     this.t.emit('prompt.pushed', { ...traceFields(trace), ...(joins ? { turn_id: joins.id } : {}), data: { steer: !!joins, by, ...(publicId ? { public_turn_id: publicId } : {}) } });
-    if (publicId) this.undelivered.add(publicId);
+    // An unknown time is left out: the next request this harness reports is the next turn's, long after the model read the steer.
+    if (publicId && !(joins && this.ctx.steersUnreported?.())) this.undelivered.add(publicId);
     if (joins) return void this.steers.push({ trace, publicId });
     this.queue.push({ trace, publicId });
     if (!this.turn) this.begin();
@@ -177,6 +180,7 @@ export class TurnEvents {
   /** The harness process went away; the next one reports its start again. */
   harnessEnded() {
     this.harnessUp = false;
+    this.undelivered.clear(); // what it had not read went with it: a later request carries none of it
   }
 
   /** Session's endTurn: `silent` is the stayed-silent branch, `failure` the result subtype. */

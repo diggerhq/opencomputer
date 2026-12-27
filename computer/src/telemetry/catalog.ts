@@ -31,7 +31,8 @@ export const CATALOG = {
   'queue.failed': gateway('attempt'),
   'command.handled': gateway('command'),
   // Raw times, epoch ms: Slack's own of the message, the event received, the status asked for; `occurred_at`: confirmed. `dispatch_id`: the message's `tn_` id.
-  'ack.done': gateway('indicator', 'call_ms', 'slack_sent_at', 'received_at', 'requested_at'),
+  // `by`: `person`, or `agent` for a post into the thread from another one, which no person waits on.
+  'ack.done': gateway('indicator', 'by', 'call_ms', 'slack_sent_at', 'received_at', 'requested_at'),
   'links.resolved': gateway('count', 'timed_out', 'forwarded'),
   'dispatch.created': gateway('attempt'),
   'dispatch.sent': gateway('attempt'),
@@ -211,7 +212,8 @@ export const CATALOG = {
   // message's chain joins on it from the event to what Slack showed (design 029, 0c; tinybird `slack_chain`).
   'delivery.received': runner('public_turn_id'),
   'prompt.pushed': runner('steer', 'by', 'public_turn_id'),
-  // The first request to the model that carries the message started.
+  // The first request to the model that carries the message started. Absent for a steer into a Codex turn, which reports no such request,
+  // and for a message the harness died holding.
   'input.delivered': runner('public_turn_id'),
   // host_protocol 4: this runner writes the session's journal (work 084); api_clients: non-mirror API subscribers then (Q1).
   // public_turn_id: the API's `tn_` id when the sender named one, which `app.turn` carries (work 184).
