@@ -29,11 +29,11 @@ export interface Surface extends Names {
   /** The Slack client; the runner replaces it when the bot token rotates. */
   client: WebClient;
   readonly target: Target;
-  /** A new live message, streaming only once `after` settles. */
-  segment(after: Promise<unknown>): Segment;
+  /** A new live message, streaming only once `after` settles; never when it says false. */
+  segment(after: Promise<boolean>): Segment;
   history(): History;
-  /** A subagents panel; `stop` stops one subagent. */
-  panel(stop: (taskId: string) => Promise<void>): AgentsPanel;
+  /** A subagents panel; `stop` stops one subagent; `after` as for `segment`. */
+  panel(stop: (taskId: string) => Promise<void>, after?: Promise<boolean>): AgentsPanel;
   say(text: string): Promise<void>;
   /** `text` under Slack user `id`'s name and photo; false (nothing posted) when Slack won't. */
   sayAs(id: string, text: string): Promise<boolean>;
@@ -55,7 +55,7 @@ export interface Surface extends Names {
 export class SlackSurface extends SlackThread implements Surface {
   readonly slack = true;
 
-  segment(after: Promise<unknown>) {
+  segment(after: Promise<boolean>) {
     return new Segment(this.client, this.target, after);
   }
 
@@ -63,8 +63,8 @@ export class SlackSurface extends SlackThread implements Surface {
     return new History(this.client, this.target);
   }
 
-  panel(stop: (taskId: string) => Promise<void>) {
-    return new AgentsPanel(this.client, this.target, stop);
+  panel(stop: (taskId: string) => Promise<void>, after?: Promise<boolean>) {
+    return new AgentsPanel(this.client, this.target, stop, after);
   }
 }
 
@@ -85,14 +85,14 @@ export class NullSurface implements Surface {
   client = nullClient();
   readonly target: Target = { channel: '', recipientUserId: '' };
 
-  segment(after: Promise<unknown>) {
+  segment(after: Promise<boolean>) {
     return new Segment(this.client, this.target, after);
   }
   history() {
     return new History(this.client, this.target);
   }
-  panel(stop: (taskId: string) => Promise<void>) {
-    return new AgentsPanel(this.client, this.target, stop);
+  panel(stop: (taskId: string) => Promise<void>, after?: Promise<boolean>) {
+    return new AgentsPanel(this.client, this.target, stop, after);
   }
   async say() {}
   async sayAs() {

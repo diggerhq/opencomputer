@@ -369,7 +369,7 @@ const parked = ss
   ? undefined
   : claudeSpare({
       gate: (name, input, ask) => s!.gate(name, input, ask),
-      tools: { cwd: () => ss!.forkPath, hooks, sendFile: (...a) => s!.sendFile(...a), postCard: (...a) => s!.postCard(...a) },
+      tools: { cwd: () => ss!.forkPath, hooks, sendFile: (...a) => s!.sendFile(...a), postCard: (...a) => s!.postCard(...a), remind: (last) => s!.remind(last) },
     });
 const spare = parked && new Spare(parked.prewarm, { changed: sendSpare, died: (why) => (log.warn('spare harness:', why), quit()) });
 

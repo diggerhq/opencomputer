@@ -266,6 +266,8 @@ export interface CalvinTools {
   hooks: SessionHooks;
   sendFile: FileSender;
   postCard: CardSender;
+  /** What a turn that is about to end with `last` is asked first (page.ts). */
+  remind(last?: string): Promise<string | undefined>;
 }
 
 /** Everything a harness is started with for one session. */

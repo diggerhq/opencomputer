@@ -47,13 +47,20 @@ export class AgentsPanel {
   private timer?: NodeJS.Timeout;
   private ticker?: NodeJS.Timeout;
   private chain: Promise<unknown> = Promise.resolve();
+  /** Its turn may still end silent (silence.ts): nothing is posted until that is known. */
+  private waiting: boolean;
+  /** Its turn ended silent: never posted. */
+  dropped = false;
 
   constructor(
     private client: WebClient,
     private target: Target,
     private stop: (taskId: string) => Promise<void>,
+    after?: Promise<boolean>,
   ) {
     panels.set(this.id, this);
+    this.waiting = !!after;
+    void after?.then((show) => ((this.waiting = false), show ? this.render(true) : (this.dropped = true)));
   }
 
   get running() {
@@ -135,6 +142,7 @@ export class AgentsPanel {
   }
 
   private render(now = false) {
+    if (this.waiting || this.dropped) return;
     if (now) clearTimeout(this.timer), (this.timer = undefined);
     else if (this.timer) return;
     this.timer = setTimeout(() => {
@@ -230,11 +238,6 @@ export class AgentsPanel {
         .open({ trigger_id: triggerId, view: view(parts.map((p) => ({ type: 'section', text: { type: 'mrkdwn', text: p } }))) })
         .catch((e2: any) => log.warn('result modal:', e2?.data?.error ?? e2?.message));
     }
-  }
-
-  dispose() {
-    this.stopTicker();
-    panels.delete(this.id);
   }
 }
 
