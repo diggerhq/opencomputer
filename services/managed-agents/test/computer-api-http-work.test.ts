@@ -66,7 +66,7 @@ describe("the feed (spec 37.1)", () => {
     const org = { feed: vi.fn(async () => frame) };
     const call = setup(org);
     expect((await call("GET", "/feed?things=1", { identity: key(["sessions:read"]) })).status).toBe(200);
-    expect(org.feed).toHaveBeenLastCalledWith(expect.anything(), { kinds: ["session", "machine"] });
+    expect(org.feed).toHaveBeenLastCalledWith(expect.anything(), { kinds: ["session", "machine", "schedule"] });
     expect((await call("GET", "/feed?kinds=thread", { identity: key(["sessions:read"]) })).status).toBe(403);
     expect((await call("GET", "/feed", { identity: key(["work:read"]) })).status).toBe(403);
   });

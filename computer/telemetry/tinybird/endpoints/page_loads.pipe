@@ -1,5 +1,5 @@
 DESCRIPTION >
-    Work 178: loading the app over `[since, until)`, from the timestamps each load sent (`app.mark`, one per moment, all in the page's own clock), one row per metric and `split` with n, p50, p95, max and mean. From the navigation: `started_ms` (the page's script ran), `shell_ms`, `list_ms` and `thread_ms` (first painted), split `answered` (after its request's answer: `/me`, the feed, the thread's events) or `ahead` (before it, so from what the device held). `wait_ms`: how long each placeholder was up in a load, split by what it stood in for. `sent_ms` (navigation → request) and `request_ms` (request → answer), split by request, a script from the browser's cache apart. `unpainted`: its mean is the share of loads that never painted what they opened (the thread, else the list), split `left` (the person left first) and `over` (the load's 30 s passed). A mark after those 30 s, as of a computer that slept, is left out. Synthetic traffic is excluded unless `include_synthetic`.
+    Work 178: loading the app over `[since, until)`, from the timestamps each load sent (`app.mark`, one per moment, all in the page's own clock), one row per metric and `split` with n, p50, p95, max and mean. From the navigation: `started_ms` (the page's script ran; split `device` when the HTML came from the copy on the device, else `network`), `shell_ms`, `list_ms` and `thread_ms` (first painted), split `answered` (after its request's answer: `/me`, the feed, the thread's events) or `ahead` (before it, so from what the device held). `wait_ms`: how long each placeholder was up in a load, split by what it stood in for. `sent_ms` (navigation → request) and `request_ms` (request → answer), split by request, a script from the browser's cache apart. `unpainted`: its mean is the share of loads that never painted what they opened (the thread, else the list), split `left` (the person left first) and `over` (the load's 30 s passed). A mark after those 30 s, as of a computer that slept, is left out. Synthetic traffic is excluded unless `include_synthetic`.
 
 TOKEN "calvin_read" READ
 
@@ -37,6 +37,7 @@ SQL >
     SELECT
         load_id,
         minIfOrNull(ms, mark = 'started') AS started,
+        if(countIf(mark = 'opened' AND word = 'device') > 0, 'device', 'network') AS opened_from,
         minIfOrNull(ms, mark = 'painted' AND word = 'shell') AS shell,
         minIfOrNull(ms, mark = 'painted' AND word = 'list') AS list,
         minIfOrNull(ms, mark = 'painted' AND word = 'thread') AS thread,
@@ -54,7 +55,7 @@ SQL >
     FROM pl_loads
     ARRAY JOIN
         [
-            ('started_ms', '', started),
+            ('started_ms', opened_from, started),
             ('shell_ms', if(ifNull(shell >= me_answered, 0), 'answered', 'ahead'), shell),
             ('list_ms', if(ifNull(list >= feed_answered, 0), 'answered', 'ahead'), list),
             ('thread_ms', if(ifNull(thread >= events_answered, 0), 'answered', 'ahead'), thread),

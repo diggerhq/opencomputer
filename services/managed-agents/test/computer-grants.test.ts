@@ -41,6 +41,12 @@ describe("computer connection grants (work 080)", () => {
     expect(ids(narrowestGrantedConnections(grants.filter((g) => g.scope === "everyone"), audience))).toEqual(["everyone"]);
   });
 
+  it("reaches, for a scheduled run, what was granted for its schedule's thread: after its own, before its owner's", () => {
+    const run = { sessionKey: "cs_run", scheduleKey: "T1:C1:1.1", ownerId: "U1" };
+    expect(ids(narrowestGrantedConnections(grants, run))).toEqual(["thread"]);
+    expect(ids(narrowestGrantedConnections([...grants, grant("own", "own", "session", "cs_run")], run))).toEqual(["own"]);
+  });
+
   it("never reaches another thread's or another person's grants", () => {
     const others = grants.filter((g) => g.connectionId === "theirs" || g.connectionId === "other-thread");
     expect(narrowestGrantedConnections(others, audience)).toEqual([]);

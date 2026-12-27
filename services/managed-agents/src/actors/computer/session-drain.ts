@@ -140,6 +140,8 @@ const COLUMNS: Array<[string, string]> = [
   ["role", "TEXT"],
   // The session's surfaces (design 022 3.1), as JSON: from `start`, Org's `setSurfaces` and `forHost`; sent on each `api` frame.
   ["surfaces", "TEXT"],
+  // For a scheduled run's thread: the `cs_…` id of the thread its schedule is on (design 027 5.6), from `start`.
+  ["scheduled_by", "TEXT"],
 ];
 
 export interface SessionsApiDeps {
@@ -415,20 +417,20 @@ export class ComputerSessionsApi {
     const now = this.now();
     const role = spec.role ? JSON.stringify(spec.role) : null;
     const metadata = Object.keys(s.metadata ?? {}).length ? JSON.stringify(s.metadata) : null;
-    const set = [s.title, spec.settings.mode, spec.settings.model, spec.settings.effort, spec.settings.speed, metadata, role];
+    const set = [s.title, spec.settings.mode, spec.settings.model, spec.settings.effort, spec.settings.speed, metadata, role, spec.scheduledBy ?? null];
     if (this.row(s.id)) {
-      this.deps.sql.exec("UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ? WHERE session_id = ?", ...set, s.id);
+      this.deps.sql.exec("UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ? WHERE session_id = ?", ...set, s.id);
     } else if (this.rowByKey(key)) {
       // A Slack thread this Computer already ran: the same row, now named by its session.
       this.deps.sql.exec(
-        "UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, session_id = ?, owner_user_id = COALESCE(?, owner_user_id) WHERE runner_key = ?",
+        "UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, session_id = ?, owner_user_id = COALESCE(?, owner_user_id) WHERE runner_key = ?",
         ...set, s.id, member, key,
       );
     } else {
       this.deps.sql.exec(
-        `INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, mode, model, effort, speed, metadata, role,
+        `INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, mode, model, effort, speed, metadata, role, scheduled_by,
            created_at, updated_at, session_id, origin_type, origin_client, owner_user_id, owner_name, owner_email)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         key, slack?.teamId ?? "", slack?.channelId ?? "", slack?.threadTs ?? "", slackUser,
         ...set, now, now, s.id, s.origin.type, s.origin.client, member, s.owner.name || null, s.owner.email,
       );

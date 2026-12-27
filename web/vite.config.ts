@@ -4,6 +4,7 @@ import { defineConfig, type ProxyOptions } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { firstPaint } from './scripts/first-paint'
+import { fromDevice } from './scripts/from-device'
 
 const target = process.env.OC_API_TARGET || 'http://localhost:8080'
 
@@ -99,7 +100,7 @@ const localUser = {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), localUser, firstPaint()],
+  plugins: [react(), tailwindcss(), localUser, firstPaint(), fromDevice()],
   base: '/',
   resolve: {
     alias: {

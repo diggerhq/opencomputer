@@ -12,6 +12,7 @@
 import { z } from 'zod';
 import { mintId } from '../session-ids.js';
 import { CloudError } from './cloud.js';
+import type { WhenInput } from './mutation-table.js';
 import { sessionOf, underOf } from './threads.js';
 import { tool, type CalvinTool } from './tool.js';
 import { answer, keyOf, mutate, type Work } from './work.js';
@@ -19,6 +20,16 @@ import { NAME_RULE } from './harness/title.js';
 
 /** Rows per page of list_work. */
 export const LIST_PAGE = 80;
+
+/** A schedule of a thread that has not ended (design 027), as the overview says it. */
+export interface ListedSchedule {
+  id: string;
+  when: WhenInput;
+  status: string;
+  nextAt: string | null;
+  lastRun: string | null;
+  input: string;
+}
 
 /** A thread as `GET /work/overview` lists it: today's fields, and those 026 7.3 adds (`parent`, `state`, `needs`). */
 export interface Listed {
@@ -31,11 +42,18 @@ export interface Listed {
   needs?: Array<{ id?: string; what?: string }>;
   attention?: string | null;
   results?: unknown[];
+  schedules?: ListedSchedule[];
 }
 
 const parentOfRow = (t: Listed) => t.parent ?? t.parentSession ?? null;
 
-/** One compact line of list_work: id, state, title, parent, open needs, results. */
+/** `sch_… cron "0 9 * * 1-5" Europe/Berlin active, next 2027-01-04T08:00:00.000Z, last run quiet: "Check the …"` */
+function scheduleWords(s: ListedSchedule): string {
+  const when = s.when.type === 'cron' ? `cron ${JSON.stringify(s.when.cron)} ${s.when.timezone}` : s.when.type === 'at' ? 'once' : `on ${s.when.event}`;
+  return `${s.id} ${when} ${s.status}${s.nextAt ? `, next ${s.nextAt}` : ''}${s.lastRun ? `, last run ${s.lastRun}` : ''}: ${JSON.stringify(s.input)}`;
+}
+
+/** One compact line of list_work: id, state, title, parent, open needs, results, schedules. */
 export function listRow(t: Listed, me: string): string {
   const parts = [t.id, `[${t.state ?? t.mark ?? 'idle'}]`, JSON.stringify(t.title ?? 'Untitled')];
   if (t.id === me) parts.push('(this thread)');
@@ -44,6 +62,7 @@ export function listRow(t: Listed, me: string): string {
   const needs = Array.isArray(t.needs) ? t.needs.map((n) => `${n.id ?? ''} ${JSON.stringify(n.what ?? '')}`.trim()) : t.attention ? [JSON.stringify(t.attention)] : [];
   if (needs.length) parts.push(`needs: ${needs.join('; ')}`);
   if (Array.isArray(t.results) && t.results.length) parts.push(`${t.results.length} result${t.results.length === 1 ? '' : 's'}`);
+  if (t.schedules?.length) parts.push(`schedules: ${t.schedules.map(scheduleWords).join('; ')}`);
   return parts.join('  ');
 }
 
@@ -69,7 +88,7 @@ export function reachTools(w: Work): CalvinTool[] {
   const tools = [
     tool(
       'list_work',
-      `The threads you can see, one line each: id, state, title, the thread it is under, open needs (nd_… and what) and results. ${LIST_PAGE} a page. Read it before placing, telling or starting something.`,
+      `The threads you can see, one line each: id, state, title, the thread it is under, open needs (nd_… and what), results and schedules (sch_…). ${LIST_PAGE} a page. Read it before placing, telling or starting something.`,
       { page: z.number().int().min(1).optional().describe('The page, from 1') },
       ({ page = 1 }) =>
         answer('could not list the work', async () => {

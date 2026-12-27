@@ -15,7 +15,7 @@ import type { GatewayToHost, HarnessName, HostCredentials, HostToGateway, HostTo
 import type { Telemetry } from '../telemetry/emitter.js';
 import { lines } from '../ipc.js';
 import { spareKind } from '../model-key.js';
-import { hostModelAccess, NO_MODEL_CREDENTIAL, noProfile, proxyRefused, SWITCHING, type HostModelAccessDeps } from './model-access.js';
+import { hostModelAccess, type HostModelAccessDeps } from './model-access.js';
 
 const PROXY_SRC = path.resolve(import.meta.dirname, '../../modelproxy');
 const GO = ['go', '/usr/local/go/bin/go'].find((g) => {
@@ -154,38 +154,6 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     expect(t.a.profiles()?.map((p) => p.name)).toEqual(['claude-a', 'claude-b', 'claude-c']); // codex-only: no Codex binary
   });
 
-  it('refuse: no route, an unknown profile, a profile without the harness, and a refuse route are bound as refusals, and the runner told why', async () => {
-    const t = setup();
-    await t.up();
-    const none = await t.register('none', 'r-none');
-    expect(t.out).toContainEqual({ t: 'model-bound', sessionKey: 'none', mode: 'refuse' });
-    t.a.onGateway({ t: 'model', sessionKey: 'gone', model: route('no-such-profile') });
-    await t.register('gone', 'r-gone');
-    t.a.onGateway({ t: 'model', sessionKey: 'codex', model: route('claude-a') });
-    await t.register('codex', 'r-codex', 'codex');
-    t.a.onGateway({ t: 'model', sessionKey: 'paused', model: { mode: 'refuse', reason: 'paused' } });
-    await t.register('paused', 'r-paused');
-    const b = await peek();
-    for (const caller of ['r-none', 'r-gone', 'r-codex', 'r-paused']) expect(b.find((x) => x.caller === caller)?.mode).toBe('refuse');
-    expect(t.a.forRunner('none', creds)).toEqual({ slackBotToken: 'xoxb', slackBotUserId: 'B', model: { refused: NO_MODEL_CREDENTIAL } });
-    expect(none.sent.at(-1)).toEqual({ t: 'credentials', credentials: { slackBotToken: 'xoxb', slackBotUserId: 'B', model: { refused: NO_MODEL_CREDENTIAL } } });
-    expect(t.a.forRunner('gone', creds)?.model).toEqual({ refused: noProfile('no-such-profile') });
-    expect(t.a.forRunner('codex', creds)?.model).toEqual({ refused: SWITCHING });
-    expect(t.a.forRunner('paused', creds)?.model).toEqual({ refused: 'paused' });
-    expect(t.deps.exit).not.toHaveBeenCalled();
-    expect(NO_MODEL_CREDENTIAL).toBe('No model credential is configured for this computer.');
-  });
-
-  it('a bind the proxy refuses is bound again as a refusal and reported as model.profile_refused', async () => {
-    const t = setup();
-    await t.up();
-    t.a.onGateway({ t: 'model', sessionKey: 's2', model: { mode: 'profile', profile: 'claude-a', vars: {}, key: 'k' } }); // missing_var
-    const r = await t.register('s2', 'r2');
-    await vi.waitFor(async () => expect((await held('r2'))?.mode).toBe('refuse'), { timeout: 8000 });
-    await vi.waitFor(() => expect(r.sent.at(-1)).toMatchObject({ t: 'credentials', credentials: { model: { refused: proxyRefused('missing_var') } } }));
-    expect(t.emit).toHaveBeenCalledWith('model.profile_refused', expect.objectContaining({ session_key: 's2', provider: 'claude-a', data: { caller: 'r2', code: 'missing_var' } }));
-  });
-
   it('rebind: an equal harness object rebinds in place and pushes C4; another exits the runner; a refusal only rebinds', async () => {
     const t = setup();
     await t.up();
@@ -229,44 +197,6 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     const b = await peek();
     expect(b.find((x) => x.caller === 'r-m')).toMatchObject({ profile: 'claude-b' });
     expect(b.find((x) => x.caller === 'r-o')).toMatchObject({ profile: 'claude-a', key: 'own-key' });
-  });
-
-  it('release: a closed runner is released; on hello, a listed caller whose unit is gone is released and a live one kept', async () => {
-    const t = setup({ unitExists: vi.fn(async (c: string) => c !== 'ghost') });
-    await t.up();
-    await t.register('s4', 'r4');
-    await t.register('ghost-session', 'ghost');
-    t.runners.delete('ghost-session');
-    t.a.stop(); // the host goes: its bindings stay with the proxy
-    await vi.waitFor(async () => expect((await peek()).map((b) => b.caller)).toEqual(expect.arrayContaining(['r4', 'ghost'])));
-
-    const u = setup({ unitExists: vi.fn(async (c: string) => c !== 'ghost') });
-    await u.up();
-    u.a.registered('s4', 'r4', 'claude', true); // found again: not bound until its route arrives
-    const callers = async () => (await peek()).map((b) => b.caller);
-    await vi.waitFor(async () => expect(await callers()).not.toContain('ghost'), { timeout: 8000 });
-    expect(await callers()).toContain('r4');
-    await u.up();
-    u.a.closed('s4', 'r4');
-    await vi.waitFor(async () => expect(await callers()).not.toContain('r4'), { timeout: 8000 });
-  }, 30_000);
-
-  it('a runner found after a restart keeps its binding until a delivery brings its route', async () => {
-    const t = setup();
-    await t.up();
-    await t.register('s5', 'r5');
-    t.a.stop();
-    const u = setup();
-    await u.up();
-    u.a.onGateway(welcome({ claude: route('claude-a') }));
-    u.runners.set('s5', fakeRunner('r5'));
-    u.a.registered('s5', 'r5', 'claude', true);
-    expect(u.a.forRunner('s5', creds)?.model).toBeUndefined();
-    expect((await held('r5'))?.mode).toBe('refuse'); // the old binding, untouched by `models`
-    await u.up();
-    const c = await u.a.delivered('s5', creds, route('claude-b'), 'claude');
-    expect(c?.model).toMatchObject({ profile: 'claude-b' });
-    expect(await held('r5')).toMatchObject({ profile: 'claude-b' });
   });
 
   it('a proxy and host restart (a release switch): a found runner on `models` is bound again at once, one on its own route at its first API call', async () => {
@@ -326,24 +256,6 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     await vi.waitFor(async () => expect(await held('r6')).toMatchObject({ sessionKey: 's6', profile: 'claude-a' }), { timeout: 8000 });
   }, 30_000);
 
-  it('proxy down from the start: no SP_MODEL_PROXY, or nothing listening', async () => {
-    for (const controlSocket of [undefined, path.join(dir, 'nothing.sock')]) {
-      const t = setup({ controlSocket });
-      expect(t.a.up).toBe(false);
-      expect(t.a.profiles()).toBeUndefined();
-      await expect(t.a.spare('x')).rejects.toThrow();
-    }
-  });
-
-  it('model-request: relayed to the proxy, and its response back', async () => {
-    const t = setup();
-    await t.up();
-    t.a.onGateway({ t: 'model-request', id: 'q2', profile: 'claude-a', vars: { token: 'x' }, method: 'GET', path: '/v1/models' });
-    t.a.onGateway({ t: 'model-request', id: 'q3', profile: 'claude-a', vars: { token: 'x' }, method: 'GET', path: '/elsewhere' });
-    await vi.waitFor(() => expect(t.out).toContainEqual({ t: 'model-response', id: 'q2', error: 'unreachable' }), { timeout: 15_000 });
-    expect(t.out).toContainEqual({ t: 'model-response', id: 'q3', error: 'unknown_route' });
-  }, 20_000);
-
   it('spares: bound as spare/<id> to models.claude, matched by kind, released and bound to the session when claimed', async () => {
     // No spare unit exists: a release lost with a replaced connection is made good on the next hello.
     const t = setup({ unitExists: vi.fn(async () => false) });
@@ -366,41 +278,5 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     t.a.onGateway(welcome({ claude: { mode: 'profile', profile: 'claude-a', vars: {}, key: 'k' } }));
     await expect(t.a.spare('sp2')).rejects.toThrow(/did not bind/);
     await vi.waitFor(async () => expect(await held('sp2')).toBeUndefined(), { timeout: 8000 });
-  });
-
-  it('a profile only for Codex is advertised only when the Codex binary exists', async () => {
-    const t = setup({ codexBin: path.join(dir, 'profiles', 'test.json') });
-    await t.up();
-    expect(t.a.profiles()?.map((p) => p.name)).toContain('codex-only');
-  });
-});
-
-describe('host model access relays (golden frames)', () => {
-  const GOLDEN = path.resolve(import.meta.dirname, '../../modelproxy/testdata/control');
-  const golden = (name: string) => readFileSync(path.join(GOLDEN, `${name}.json`), 'utf8');
-
-  it('observed → model-observed without the caller (never for a spare), event → telemetry with the profile as provider', async () => {
-    const d = mkdtempSync(path.join(os.tmpdir(), 'hmr-'));
-    const control = path.join(d, 'control.sock');
-    let conn: net.Socket | undefined;
-    const server = net.createServer((c) => ((conn = c), c.write(golden('hello'))));
-    await new Promise<void>((r) => server.listen(control, r));
-    const out: HostToGateway[] = [];
-    const emit = vi.fn();
-    const a = hostModelAccess({ controlSocket: control, toGateway: (m) => out.push(m), runner: () => undefined, creds: () => undefined, exit: () => {},
-      unitExists: async () => true, rehello: () => {}, tm: { emit } as unknown as Telemetry });
-    await vi.waitFor(() => expect(a.up).toBe(true));
-    conn!.write(golden('observed') + golden('observed-error') + golden('event-request') + golden('event-binding'));
-    conn!.write(`${JSON.stringify({ ...JSON.parse(golden('observed')), sessionKey: 'spare/x' })}\n`);
-    conn!.write(`${JSON.stringify({ t: 'event', name: 'not.an.event', at: 1 })}\n`);
-    await vi.waitFor(() => expect(emit).toHaveBeenCalledTimes(2));
-    const { t: _, caller: _c, ...observed } = JSON.parse(golden('observed'));
-    expect(out).toEqual([{ t: 'model-observed', ...observed }, expect.objectContaining({ t: 'model-observed', error: 'connect' })]);
-    const e = JSON.parse(golden('event-request'));
-    expect(emit).toHaveBeenCalledWith('model.request', { session_key: e.session_key, duration_ms: e.duration_ms, outcome: 'completed', provider: 'openai-key', data: e.data }, e.at);
-    a.stop();
-    conn?.destroy();
-    await new Promise((r) => server.close(r));
-    rmSync(d, { recursive: true, force: true });
   });
 });

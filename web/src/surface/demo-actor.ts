@@ -1,4 +1,5 @@
 import type { HighlightRow, OpRow, ProposalRow, Row, ServerFrame, SessionRow } from '@opencomputer/sdk/computer'
+import type { DemoSchedules } from './demo-schedules'
 
 // The person's actor in the demo host (work 182): what is sent Elsewhere is placed by a word or two of
 // it, and the feed says where, as the server's `route` op does. Nothing here is a rule of the server.
@@ -26,6 +27,8 @@ export function demoActor(o: {
   emit: (f: ServerFrame) => void
   // Plays a turn in a thread, for the words that reach it.
   play: (sid: string, turnId: string, input: string) => void
+  // `?fake=schedules`: what it has, once the host is made.
+  schedules: () => DemoSchedules | null
 }) {
   let version = FIRST
   let at = o.feed.to
@@ -96,6 +99,11 @@ export function demoActor(o: {
   return {
     // The reply to a write it knows; null for another.
     write(method: string, path: string, body: Record<string, unknown>): Record<string, unknown> | null {
+      const scheduled = o.schedules()?.write(path, body, next)
+      if (scheduled) {
+        queueMicrotask(() => push(scheduled.rows, scheduled.gone))
+        return scheduled.reply
+      }
       const pref = /^\/work\/prefs\/(.+)$/.exec(path)
       if (pref && method === 'PUT') {
         const v = next()

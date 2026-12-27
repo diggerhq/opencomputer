@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Plus, Webhook } from 'lucide-react'
+import { Plus, Webhook } from 'lucide-react'
+import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyRow } from '@/components/copy-row'
 import { EmptyState } from '@/components/empty-state'
@@ -298,7 +299,7 @@ export function ManagedAgentWebhooks({
               disabled={!name.trim() || create.isPending}
               onClick={() => create.mutate()}
             >
-              {create.isPending ? <Loader2 className="animate-spin" /> : null}
+              {create.isPending ? <Spinner /> : null}
               Create
             </Button>
           </DialogFooter>

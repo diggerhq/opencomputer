@@ -229,7 +229,7 @@ def page(n, at, marks):
     for i, (mark, on, ms, *cached) in enumerate(marks):
         ev("app.mark", at + i / 100, {"load_id": f"l{n}", "mark": mark, **({"on": on} if on else {}), "at": 1792058400000 + ms, **({"cached": cached[0]} if cached else {})}, org_id="o178", surface="app", **({"conversation_id": "cs_1"} if n < 3 else {}))
 page(1, 79500, [("navigated", "open", 0), ("started", None, 300), ("waiting", "me", 310), ("waited", "me", 500), ("waiting", "chunk", 500), ("waited", "chunk", 600), ("waiting", "chunk", 610), ("waited", "chunk", 650), ("painted", "shell", 700), ("painted", "list", 900), ("painted", "list", 1500), ("painted", "thread", 1000), ("hidden", None, 5000), ("sent", "script", 20), ("answered", "script", 220, 0), ("sent", "me", 310), ("answered", "me", 490, 0), ("sent", "feed", 700), ("answered", "feed", 880, 0), ("sent", "events", 700), ("answered", "events", 980, 0)])
-page(2, 79510, [("navigated", "reload", 0), ("started", None, 50), ("painted", "shell", 100), ("painted", "list", 110), ("painted", "thread", 160), ("sent", "script", 5), ("answered", "script", 8, 1), ("sent", "me", 60), ("answered", "me", 260, 0), ("sent", "feed", 100), ("answered", "feed", 400, 0)])
+page(2, 79510, [("navigated", "reload", 0), ("opened", "device", 1), ("started", None, 50), ("painted", "shell", 100), ("painted", "list", 110), ("painted", "thread", 160), ("sent", "script", 5), ("answered", "script", 8, 1), ("sent", "me", 60), ("answered", "me", 260, 0), ("sent", "feed", 100), ("answered", "feed", 400, 0)])
 page(3, 79520, [("navigated", "open", 0), ("painted", "shell", 400), ("waiting", "list", 400), ("hidden", None, 2000)])
 page(4, 79530, [("navigated", "open", 0), ("painted", "shell", 600), ("painted", "list", 1000000)])
 
@@ -408,7 +408,7 @@ check("178: first paint of each, by whether its answer had come", [plv(m, k, "n"
 check("178: the shell, without an answer to compare too", (plv("shell_ms", "answered", "n", "max"), plv("shell_ms", "ahead", "n", "max")) == ((1, 700), (3, 600)), plr)
 check("178: each placeholder's wait summed per load, one still up left out", (plv("wait_ms", "me", "n", "max"), plv("wait_ms", "chunk", "n", "max"), plv("wait_ms", "list", "n")) == ((1, 190), (1, 140), (None,)), plr)
 check("178: requests, the cached script apart", (plv("request_ms", "script", "n", "max"), plv("request_ms", "script cached", "n", "max"), plv("request_ms", "feed", "n", "max"), plv("sent_ms", "events", "n", "max")) == ((1, 200), (1, 3), (2, 300), (1, 700)), plr)
-check("178: the script's start", plv("started_ms", "", "n", "max") == (2, 300), plr)
+check("178: the script's start, by where the HTML came from", (plv("started_ms", "network", "n", "max"), plv("started_ms", "device", "n", "max")) == ((1, 300), (1, 50)), plr)
 check("178: loads that never painted what they opened, left or over", (plv("unpainted", "left", "n", "mean"), plv("unpainted", "over", "n", "mean")) == ((4, 0.25), (4, 0.25)), plr)
 
 # --- Grafana: every panel and rule runs ------------------------------------------------

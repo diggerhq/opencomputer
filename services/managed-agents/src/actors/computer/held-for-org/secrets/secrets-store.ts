@@ -233,10 +233,13 @@ export class SecretsStore {
   /**
    * Every secret a session gets, narrowest scope winning; rows that do not decrypt are skipped and logged.
    * `ownerId` is a Slack user id; without one (an API session whose owner linked no Slack user) only the
-   * session's and the workspace's secrets.
+   * session's and the workspace's secrets. `scheduleKey`: for a scheduled run's thread, the thread its
+   * schedule is on, whose secrets the run gets too (design 027 5.6); the run's own win.
    */
-  async forSession(sessionKey: string, ownerId: string | undefined): Promise<SessionSecret[]> {
+  async forSession(sessionKey: string, ownerId: string | undefined, scheduleKey?: string): Promise<SessionSecret[]> {
     const now = Date.now();
+    // Of two session layers `narrowest` keeps the later one, so the run's own come after its schedule's thread's.
+    const scopes: Array<[SecretScope, string]> = [...(scheduleKey ? [["session", scheduleKey] as [SecretScope, string]] : []), ...this.scopesFor(sessionKey, ownerId)];
     const expired = [...this.deps.sql.exec<{ owner: string; name: string; variable: number }>(
       "SELECT owner, name, variable FROM secrets WHERE scope = 'session' AND last_used < ?",
       now - SESSION_TTL_MS,
@@ -246,11 +249,11 @@ export class SecretsStore {
       for (const r of expired) this.event({ id: "system", surface: "system" }, "expire", "session", r.owner, r.name, !!r.variable);
     }
     // "Last used" is the last delivery to a session, every layer; written at most once a minute per row.
-    for (const [scope, owner] of this.scopesFor(sessionKey, ownerId)) {
+    for (const [scope, owner] of scopes) {
       this.deps.sql.exec("UPDATE secrets SET last_used = ? WHERE scope = ? AND owner = ? AND last_used < ?", now, scope, owner, now - LAST_USED_EVERY_MS);
     }
     // Read synchronously, then unsealed in parallel (work 068 §3d); the order is kept.
-    const rows = this.scopesFor(sessionKey, ownerId).flatMap(([scope, owner]) =>
+    const rows = scopes.flatMap(([scope, owner]) =>
       [...this.deps.sql.exec<{ name: string; file: number; variable: number; sealed: string }>(
         "SELECT name, file, variable, sealed FROM secrets WHERE scope = ? AND owner = ?",
         scope,

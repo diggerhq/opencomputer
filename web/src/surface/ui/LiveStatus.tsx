@@ -76,7 +76,7 @@ export function LiveStatus({ sid }: { sid: string }) {
       role="status"
       aria-live="polite"
       data-live-status=""
-      className="mx-[max(1rem,calc(50%-22.5rem))] flex h-11 min-w-0 items-center gap-2 px-1"
+      className="mx-[max(1rem,calc(50%-22.5rem))] flex h-11 in-data-[foot]:mx-2 in-data-[foot]:-mt-2 in-data-[foot]:h-10 min-w-0 items-center gap-2 px-1"
     >
       <Mk mark="working" small />
       <span

@@ -99,7 +99,7 @@ describe('the Connect page a Slack Grant button opens (work 080)', () => {
     await render()
     expect(container.textContent).toContain('All my threads')
     act(() => {
-      container.querySelector<HTMLInputElement>('input[value="c2"]')!.click()
+      container.querySelector<HTMLButtonElement>('[role="radio"][value="c2"]')!.click()
     })
     act(() => button('Grant to this thread').click())
     for (let i = 0; i < 10; i++) await flush()

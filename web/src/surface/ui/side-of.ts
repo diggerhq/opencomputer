@@ -1,6 +1,6 @@
-import { derive, type ResultRow } from '@opencomputer/sdk/computer'
+import { derive, type ResultRow, type ScheduleRow } from '@opencomputer/sdk/computer'
 import type { Rows } from '../store/rows'
-import { ixOf, type ThreadView } from '../store/views'
+import { ixOf, schedulesOf, type ThreadView } from '../store/views'
 
 // What the column holds for a page, or null when it has nothing and is not drawn.
 export interface SideOf {
@@ -9,6 +9,7 @@ export interface SideOf {
   made: { result: ResultRow; from: string | null; visible: boolean }[]
   doc: boolean
   under: boolean
+  schedules: readonly ScheduleRow[]
   // The page's own live device, shown when there is nothing else to show.
   device: ResultRow | null
 }
@@ -31,8 +32,9 @@ export function sideOf(rows: Rows, thread: ThreadView, device: ResultRow | null)
   const doc = rows.doc.has(thread.id) || (!thread.parent && (thread.thing || under))
   // The thread's own needs are in its conversation; the column lists them only beside others.
   const others = needs.some((n) => n.threadId !== thread.id)
-  if (!others && !made.length && !doc && !under && !device) return null
-  return { needs: others ? needs : [], made, doc, under, device }
+  const schedules = schedulesOf(rows, thread.id)
+  if (!others && !made.length && !doc && !under && !schedules.length && !device) return null
+  return { needs: others ? needs : [], made, doc, under, schedules, device }
 }
 
 // More files than this fold into one "12 files" row: screenshots along the way must not bury a pull request.

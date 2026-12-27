@@ -16,7 +16,7 @@ function Switch({
       )}
       {...props}
     >
-      <SwitchPrimitive.Thumb className="bg-background pointer-events-none block size-4 rounded-full shadow-xs transition-transform data-checked:translate-x-4 data-unchecked:translate-x-0" />
+      <SwitchPrimitive.Thumb className="bg-background pointer-events-none block size-4 rounded-full shadow-control transition-transform data-checked:translate-x-4 data-unchecked:translate-x-0" />
     </SwitchPrimitive.Root>
   )
 }

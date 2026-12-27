@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
-import { ChevronRight, Loader2, Radar } from 'lucide-react'
+import { ChevronRight, Radar } from 'lucide-react'
+import { Loading } from '@/components/loading'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import {
@@ -93,9 +94,7 @@ export default function ProjectSwarms() {
         }
       />
       {runs.isPending ? (
-        <div className="text-muted-foreground inline-flex items-center gap-2 text-sm">
-          <Loader2 className="size-4 animate-spin" /> Loading runs…
-        </div>
+        <Loading>Loading runs…</Loading>
       ) : runs.data && runs.data.length > 0 ? (
         <div className="overflow-hidden rounded-lg border">
           <table className="w-full text-sm">

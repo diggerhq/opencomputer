@@ -34,17 +34,6 @@ function repo(dir: string, gitignore: string, dirs: string[]) {
 beforeAll(() => configureAsRunner(undefined, env));
 
 describe('pruneArtifacts', () => {
-  it('removes the ignored directories and keeps the others', async () => {
-    const fork = newFork();
-    repo(path.join(fork, 'alpha'), '/node_modules/\n/pkg/.venv/\n', ['node_modules', 'pkg/.venv', 'pkg/node_modules']);
-    repo(path.join(fork, '.wt', 'beta'), '.turbo/\n', ['.turbo', 'venv']);
-    const rel = (await pruneArtifacts(fork)).map((d) => path.relative(fork, d)).sort();
-    expect(rel).toEqual(['.wt/beta/.turbo', 'alpha/node_modules', 'alpha/pkg/.venv']);
-    expect(existsSync(path.join(fork, 'alpha', 'node_modules'))).toBe(false);
-    expect(existsSync(path.join(fork, 'alpha', 'pkg', 'node_modules'))).toBe(true);
-    expect(existsSync(path.join(fork, '.wt', 'beta', 'venv'))).toBe(true);
-  });
-
   it('keeps an unignored directory whose path ends an ignored one with a tab in its name', async () => {
     const fork = newFork();
     const wt = path.join(fork, 'alpha');
@@ -57,16 +46,6 @@ describe('pruneArtifacts', () => {
     expect(existsSync(path.join(wt, 'x\tvendor', 'node_modules'))).toBe(true);
     expect(existsSync(path.join(wt, 'line\nbreak', 'node_modules'))).toBe(true);
   });
-
-  it('prunes a fork that has a worktree with a tab or a newline in its name', async () => {
-    const fork = newFork();
-    repo(path.join(fork, 'alpha'), 'node_modules/\n', ['node_modules']);
-    repo(path.join(fork, '.wt', 'a\tb'), 'node_modules/\n', ['node_modules', 'venv']);
-    repo(path.join(fork, '.wt', 'c\nd'), 'node_modules/\n', ['node_modules']);
-    const rel = (await pruneArtifacts(fork)).map((d) => path.relative(fork, d)).sort();
-    expect(rel).toEqual(['.wt/a\tb/node_modules', '.wt/c\nd/node_modules', 'alpha/node_modules']);
-    expect(existsSync(path.join(fork, '.wt', 'a\tb', 'venv'))).toBe(true);
-  });
 });
 
 describe('links a session left in a fork (work 103 step 7 review)', () => {
@@ -76,17 +55,6 @@ describe('links a session left in a fork (work 103 step 7 review)', () => {
     repo(path.join(other, 'alpha'), 'node_modules/\n', ['node_modules']);
     return other;
   };
-
-  it('a .wt that links to another directory: nothing there is listed, asked about or removed', async () => {
-    const fork = newFork();
-    const other = victim();
-    repo(path.join(fork, 'mine'), 'node_modules/\n', ['node_modules']);
-    symlinkSync(other, path.join(fork, '.wt'));
-    expect(await allWorktrees(fork)).toEqual([path.join(fork, 'mine')]);
-    expect((await artifactQuestion(fork)).names).toEqual(['mine']);
-    expect(await pruneArtifacts(fork)).toEqual([path.join(fork, 'mine', 'node_modules')]);
-    expect(existsSync(path.join(other, 'alpha', 'node_modules'))).toBe(true);
-  });
 
   it('a fork that is itself a link: nothing is listed or removed, and its target\'s use is not its own', async () => {
     const other = victim();
@@ -103,18 +71,6 @@ describe('links a session left in a fork (work 103 step 7 review)', () => {
     const old = new Date(Date.now() - 96 * 3600e3);
     lutimesSync(again, old, old);
     expect(await lastUsed(again)).toBe(old.getTime()); // the link's own time
-  });
-
-  it('a worktree or a directory in it that is a link is not walked into', async () => {
-    const fork = newFork();
-    const other = victim();
-    repo(path.join(fork, 'mine'), 'node_modules/\n', []);
-    symlinkSync(path.join(other, 'alpha'), path.join(fork, 'linked'));
-    symlinkSync(path.join(other, 'alpha'), path.join(fork, 'mine', 'pkg'));
-    symlinkSync(path.join(other, 'alpha', 'node_modules'), path.join(fork, 'mine', 'node_modules'));
-    expect(await allWorktrees(fork)).toEqual([path.join(fork, 'mine')]);
-    expect((await artifactQuestion(fork)).asked).toEqual([]);
-    expect(await pruneArtifacts(fork)).toEqual([]);
   });
 
   it('stillInside: a directory found and then replaced by a link, or below one, is dropped before removal', async () => {

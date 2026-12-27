@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { derive, type NeedRow, type SettingsPatch } from '@opencomputer/sdk/computer'
+import { derive, type NeedRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
+import { Textarea } from '@/components/ui/textarea'
 import { Select } from '@/components/form'
 import { cn } from '@/lib/utils'
 import { computerQueryKey, getComputer } from '@/managed-agents/computer-api'
@@ -11,9 +13,8 @@ import { Receipts } from './Receipts'
 import { useHome, useList, useS, useSurface, useWorkingCount } from '../hooks'
 import { askLine, failureLine, ixOf } from '../store/views'
 import { choices } from './ask-choices'
-import { BackToList } from './BackToList'
 import { Composer } from './Composer'
-import { ago } from './day-label'
+import { ASK, accepts, LIST, meta, since, suggests, usePath } from './home-row'
 import { I } from './icons'
 import { InspectLink } from './InspectLink'
 import { TitleMk } from './Mark'
@@ -28,7 +29,6 @@ import { SettingsPickers } from './SettingsPickers'
 
 const ROW =
   'group/row flex min-h-10 w-full items-center gap-2 px-3.5 py-2 text-left outline-none'
-const LIST = 'divide-border/50 divide-y'
 
 export function Home() {
   const surface = useSurface()
@@ -47,14 +47,11 @@ export function Home() {
     !list.earlierMore &&
     !list.doneMore
   return (
-    <div className={cn(IN, 'bg-background animate-in fade-in-0 absolute inset-0 z-[2] duration-200')}>
-      <div className="absolute top-2 left-2 z-[1]" data-phone-only="">
-        <BackToList />
-      </div>
+    <div className={cn(IN, 'bg-background animate-in fade-in-0 absolute inset-0 z-2 duration-200')}>
       <div
         className={cn(
           MEASURE,
-          'flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto pt-[max(8vh,2rem)] pb-6 max-[700px]:pt-12',
+          'flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto pt-[max(8vh,2rem)] pb-6',
         )}
       >
         {first ? (
@@ -120,7 +117,7 @@ export function Home() {
 const COUNT = ['', 'One thread is', 'Two threads are', 'Three threads are', 'Four threads are', 'Five threads are', 'Six threads are', 'Seven threads are', 'Eight threads are', 'Nine threads are']
 
 // A cleared desk: nothing waits, and what goes on without the person.
-function Clear() {
+export function Clear() {
   const n = useWorkingCount()
   return (
     <p className="text-muted-foreground text-center text-sm">
@@ -129,7 +126,7 @@ function Clear() {
   )
 }
 
-function Section(props: { title: string; count?: number; children: ReactNode }) {
+export function Section(props: { title: string; count?: number; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
       <h2 className="text-muted-foreground px-3.5 text-meta font-medium">
@@ -151,7 +148,7 @@ function Box() {
   const surface = useSurface()
   const scope = useS((s) => s.scope)
   const things = useList().things
-  const [settings, setSettings] = useState<SettingsPatch>({})
+  const settings = useS((s) => s.startSettings)
   const target = things.find((t) => t.id === scope) ?? null
   return (
     <Composer
@@ -185,10 +182,7 @@ function Box() {
             />
           )}
           {!target && (
-            <SettingsPickers
-              value={settings}
-              onChange={(p) => setSettings({ ...settings, ...p })}
-            />
+            <SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />
           )}
         </div>
       }
@@ -197,7 +191,7 @@ function Box() {
 }
 
 // With nothing waiting: work to start with.
-function Examples() {
+export function Examples() {
   const surface = useSurface()
   // The dashboard's computer status says whether GitHub is connected. The desktop shell does not
   // serve that route, and a 404 there is a console error, so this query stays on the web. Until it
@@ -220,28 +214,20 @@ function Examples() {
         {surface.host.hotkey && ` From any other app: ${surface.host.hotkey}.`}
       </p>
       {asks.map((ask) => (
-        <button
+        <Pressable
           key={ask}
           type="button"
-          className="border-border bg-card text-foreground hover:bg-muted focus-visible:ring-ring/50 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors outline-none focus-visible:ring-3"
+          className={ASK}
           onClick={() => {
             trackSuggestionUsed(repoConnected)
             surface.setDraft('new', ask)
           }}
         >
           {ask}
-        </button>
+        </Pressable>
       ))}
     </div>
   )
-}
-
-// Where a row came from: its thing, then the thread in it when that is another.
-function usePath(threadId: string, topId: string): string {
-  return useS((s) => {
-    const title = (id: string) => s.rows.session.get(id)?.title || 'New thread'
-    return threadId === topId ? title(topId) : `${title(topId)} › ${title(threadId)}`
-  })
 }
 
 // One row: the chevron, the mark, the line (a click opens the conversation there), the faint meta,
@@ -258,7 +244,7 @@ function Row(props: {
   return (
     <div className="hover:bg-row-hover">
       <div className={ROW}>
-        <button
+        <Pressable
           type="button"
           onClick={props.onOpen}
           className="focus-visible:focus-ring flex min-w-0 flex-1 items-center gap-2.5 rounded-sm text-left outline-none"
@@ -272,14 +258,14 @@ function Row(props: {
               {props.meta}
             </span>
           </span>
-        </button>
+        </Pressable>
         {props.buttons && (
-          <span className="flex flex-none items-center gap-1 max-[700px]:hidden">
+          <span className="flex flex-none items-center gap-1">
             {props.buttons}
           </span>
         )}
         {props.detail && (
-          <button
+          <Pressable
             type="button"
             aria-label={open ? 'Hide details' : 'Show details'}
             aria-expanded={open}
@@ -294,31 +280,17 @@ function Row(props: {
             >
               {I.chevR}
             </span>
-          </button>
+          </Pressable>
         )}
       </div>
       {open && props.detail && (
         <div className="flex flex-col gap-2 pr-3.5 pb-3 pl-[31px] text-sm">
-          {props.buttons && (
-            <span className="flex flex-wrap items-center gap-1 min-[701px]:hidden">
-              {props.buttons}
-            </span>
-          )}
           {props.detail}
         </div>
       )}
     </div>
   )
 }
-
-// When it was asked or written: "5m ago", then the day.
-const since = (at: string | number | null | undefined) => {
-  const a = ago(at)
-  return !a ? null : a === 'now' ? 'just now' : /^\d+[mhd]$/.test(a) ? `${a} ago` : a
-}
-
-const meta = (...parts: (string | null | undefined)[]) =>
-  parts.filter(Boolean).join(' · ')
 
 function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
   const surface = useSurface()
@@ -350,7 +322,7 @@ function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
               <Button
                 key={c.label}
                 size="xs"
-                variant={c.primary ? 'default' : 'outline'}
+                variant={c.primary ? 'secondary' : 'outline'}
                 onClick={() => surface.answer(r.threadId, ask.id, c.answer)}
               >
                 {c.label}
@@ -393,8 +365,7 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
     <Button
       key={i}
       size="xs"
-      variant="outline"
-      className={cn(need.recommend === i && 'border-foreground/40')}
+      variant={need.recommend === i ? 'secondary' : 'outline'}
       title={o.then ?? undefined}
       onClick={() => surface.answerNeed(need.id, { option: i })}
     >
@@ -431,7 +402,8 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
             </ul>
           )}
           <div className="flex items-end gap-2">
-            <textarea
+            <Textarea
+              bare
               aria-label="Answer"
               rows={1}
               value={reply}
@@ -443,7 +415,7 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
                   send()
                 }
               }}
-              className="bg-background focus-visible:focus-ring min-h-8 flex-1 resize-none rounded-md border px-2.5 py-1.5 text-sm outline-none"
+              className="bg-background focus-visible:focus-ring min-h-8 flex-1 rounded-md border px-2.5 py-1.5 text-sm"
             />
             <Button size="sm" disabled={!reply.trim()} onClick={send}>
               Answer
@@ -456,14 +428,6 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
   )
 }
 
-const ACCEPT: Record<string, string> = { done: 'Mark done', wrap: 'Wrap up', move: 'Move', edit: 'Apply' }
-const SAYS: Record<string, string> = {
-  done: 'This looks finished',
-  wrap: 'Ready to wrap up',
-  move: 'Move this',
-  edit: 'A change to this',
-}
-
 function Suggested({ r }: { r: derive.SuggestedRow }) {
   const surface = useSurface()
   const p = r.proposal
@@ -471,13 +435,13 @@ function Suggested({ r }: { r: derive.SuggestedRow }) {
   return (
     <Row
       mark={null}
-      text={p.what || SAYS[p.type] || 'A suggestion'}
+      text={suggests(p)}
       meta={path}
       onOpen={() => surface.openThread(r.raisedIn, { at: p.atSeq ?? null, call: p.atCall ?? null })}
       buttons={
         <>
-          <Button size="xs" variant="outline" className="border-foreground/40" onClick={() => surface.accept(p.id)}>
-            {ACCEPT[p.type] ?? 'Accept'}
+          <Button size="xs" variant="secondary" onClick={() => surface.accept(p.id)}>
+            {accepts(p)}
           </Button>
           <Button size="xs" variant="ghost" onClick={() => surface.dismissProposal(p.id)}>
             Keep as is

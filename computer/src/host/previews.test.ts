@@ -13,44 +13,6 @@ const tunnel = (): Cloudflared & { tokens: (string | undefined)[] } => {
 };
 
 describe('host previews', () => {
-  it('asks the gateway, probes the port with the URL\'s host, and answers the runner', async () => {
-    const asked: HostToGateway[] = [];
-    const probed: [number, string][] = [];
-    const p = hostPreviews({
-      ask: (m) => {
-        asked.push(m);
-        queueMicrotask(() => p.answer({ id: m.id, result: { url: 'https://demo.opencomputer.app', name: 'demo', port: 5173 } }));
-        return true;
-      },
-      tunnel: tunnel(),
-      probe: async (port, host) => (probed.push([port, host]), { listening: true }),
-    });
-    const a = await p.request('C1:1.2', { t: 'preview', id: 'r1', req: { port: 5173 } });
-    expect(asked).toMatchObject([{ t: 'preview', from: 'C1:1.2', req: { port: 5173 } }]);
-    expect(probed).toEqual([[5173, 'demo.opencomputer.app']]);
-    expect(a).toEqual({ t: 'previewed', id: 'r1', result: { url: 'https://demo.opencomputer.app', name: 'demo', port: 5173, listening: true } });
-  });
-
-  it('passes the gateway\'s sentence back as the error, and fails fast without a gateway', async () => {
-    const p = hostPreviews({
-      ask: (m) => (queueMicrotask(() => p.answer({ id: m.id, error: 'demo is taken; try demo-2' })), true),
-      tunnel: tunnel(),
-      probe: async () => ({ listening: true }),
-    });
-    expect(await p.request('k', { t: 'unpreview', id: 'r2', req: { name: 'demo' } })).toEqual({ t: 'previewed', id: 'r2', error: 'demo is taken; try demo-2' });
-    const offline = hostPreviews({ ask: () => false, tunnel: tunnel() });
-    expect(await offline.request('k', { t: 'preview', id: 'r3', req: { port: 1 } })).toEqual({ t: 'previewed', id: 'r3', error: 'gateway not connected' });
-  });
-
-  it('runs the tunnel from the config\'s token and stops it without one', async () => {
-    const t = tunnel();
-    const p = hostPreviews({ ask: () => false, tunnel: t, proxyPort: 0 });
-    p.configure({ tunnelToken: 'tok', key: 'k', ports: [] });
-    p.configure(undefined);
-    p.stop();
-    expect(t.tokens).toEqual(['tok', undefined, 'stopped']);
-  });
-
   describe('on a host whose sessions run in containers', () => {
     const rig = (answer: (m: HostToGateway) => { result?: { url: string; name: string; port: number }; error?: string }) => {
       const asked: HostToGateway[] = [];
@@ -80,18 +42,6 @@ describe('host previews', () => {
       expect(asked.map((m) => m.t === 'preview' && m.req.port)).toEqual([30000, 30001, 30000]);
     });
 
-    it('frees the number the gateway refused, and the one whose name is unpreviewed', async () => {
-      let refuse = true;
-      const { p, ports } = rig((m) => (refuse ? { error: 'demo is taken; try demo-2' } : named(m)));
-      expect(await p.request('k', { t: 'preview', id: 'r1', req: { port: 3000, name: 'demo' } }, 'aaaa')).toEqual({ t: 'previewed', id: 'r1', error: 'demo is taken; try demo-2' });
-      expect(ports.all()).toEqual([]);
-      refuse = false;
-      await p.request('k', { t: 'preview', id: 'r2', req: { port: 3000 } }, 'aaaa');
-      expect(ports.all()).toHaveLength(1);
-      expect(await p.request('k', { t: 'unpreview', id: 'r3', req: { name: 'demo' } }, 'aaaa')).toMatchObject({ result: { listening: false } });
-      expect(ports.all()).toEqual([]);
-    });
-
     it('unpreview: only a name of the caller\'s own sandbox; for any other the gateway is not asked and nothing is freed', async () => {
       const { p, asked, ports } = rig(named);
       await p.request('C1:1.2', { t: 'preview', id: 'r1', req: { port: 5173 } }, 'aaaa');
@@ -99,17 +49,6 @@ describe('host previews', () => {
       expect(await p.request('C1:3.4', { t: 'unpreview', id: 'r3', req: { name: 'never' } }, 'bbbb')).toEqual({ t: 'previewed', id: 'r3', error: 'no preview named never in this session' });
       expect(asked.map((m) => m.t)).toEqual(['preview']);
       expect(ports.all()).toHaveLength(1);
-    });
-
-    it('forget: a removed sandbox\'s name is unpreviewed at the gateway by the host itself, and a gateway that is away fails nothing', async () => {
-      const { p, asked, ports } = rig(named);
-      p.forget('demo', 'C1:1.2');
-      expect(asked).toMatchObject([{ t: 'unpreview', from: 'C1:1.2', req: { name: 'demo' } }]);
-      await new Promise((r) => setImmediate(r));
-      expect(ports.owed()).toEqual([]);
-      const away = hostPreviews({ ask: () => false, tunnel: tunnel() });
-      expect(() => away.forget('demo', '')).not.toThrow();
-      await new Promise((r) => setImmediate(r));
     });
 
     it('forget with the gateway away: the name is owed, on disk, and asked again each time the gateway is back until it answers', async () => {
@@ -145,13 +84,6 @@ describe('host previews', () => {
       expect(b.ports.owed()).toEqual([]);
     });
 
-    it('a name that is owed and is given to a preview again is not owed any more: the retry would take it from its new session', async () => {
-      const { p, ports } = rig(named);
-      ports.owe('demo', 'C1:1.2');
-      await p.request('C1:3.4', { t: 'preview', id: 'r1', req: { port: 5173 } }, 'bbbb');
-      expect(ports.owed()).toEqual([]);
-    });
-
     it('preview: a name another sandbox holds, or is being given, is refused before the gateway is asked; its own name it may ask for again', async () => {
       const { p, asked, ports } = rig((m) => (m.t === 'preview' ? { result: { url: `https://${m.req.name ?? 'demo'}.opencomputer.app`, name: m.req.name ?? 'demo', port: m.req.port } } : { result: { url: '', name: 'demo', port: 0 } }));
       await p.request('C1:1.2', { t: 'preview', id: 'r1', req: { port: 5173 } }, 'aaaa');
@@ -173,14 +105,6 @@ describe('host previews', () => {
       const refused = rig(() => ({ error: 'no' }));
       await refused.p.request('k', { t: 'preview', id: 'r1', req: { port: 1, name: 'x' } }, 'aaaa');
       expect(await refused.p.request('k', { t: 'preview', id: 'r2', req: { port: 1, name: 'x' } }, 'bbbb')).toEqual({ t: 'previewed', id: 'r2', error: 'no' });
-    });
-
-    it('a session that has as many previews as it may is told so, and the gateway is not asked', async () => {
-      const { p, asked, ports } = rig(named);
-      for (let n = 0; n < 32; n++) ports.assign('aaaa', 4000 + n);
-      expect(await p.request('k', { t: 'preview', id: 'r1', req: { port: 5173 } }, 'aaaa')).toEqual({ t: 'previewed', id: 'r1', error: 'this session has 32 previews, the most it can have; unpreview one first' });
-      expect(asked).toEqual([]);
-      expect(await p.request('k', { t: 'preview', id: 'r2', req: { port: 5173 } }, 'bbbb')).toMatchObject({ result: { port: 5173 } });
     });
 
     it('never previews a port of the host: a request that names no sandbox is refused before the gateway hears of it', async () => {

@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate } from 'react-router-dom'
+import { Loading } from '@/components/loading'
 import { WorkSkeleton } from '@/components/work-skeleton'
 import { AccountMenu } from '@/surface/AccountMenu'
 import {
@@ -9,7 +10,6 @@ import {
   CheckSquare,
   ChevronRight,
   FolderKanban,
-  Loader2,
   Plus,
   RotateCcw,
 } from 'lucide-react'
@@ -18,6 +18,7 @@ import { EmptyState } from '@/components/empty-state'
 import { PageHeader } from '@/components/page-header'
 import { Panel, PanelContent } from '@/components/panel'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { notifyError, notifySuccess } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import {
@@ -256,11 +257,7 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
   if (followArrival) return <Navigate to="/computer/work" replace />
 
   if (projects.isLoading || archivedProjects.isLoading) {
-    return (
-      <div className="flex min-h-64 items-center justify-center">
-        <Loader2 className="text-muted-foreground size-5 animate-spin" />
-      </div>
-    )
+    return <Loading center className="min-h-64" />
   }
 
   if (projects.isError || archivedProjects.isError) {
@@ -311,11 +308,7 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
       computerEnabled &&
       (projects.isFetching || archivedProjects.isFetching)
     ) {
-      return (
-        <div className="flex min-h-64 items-center justify-center">
-          <Loader2 className="text-muted-foreground size-5 animate-spin" />
-        </div>
-      )
+      return <Loading center className="min-h-64" />
     }
     return computerEnabled ? (
       <Navigate to="/computer/work" replace />
@@ -442,7 +435,7 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
                     isSelected ? (
                       <Check className="size-4" />
                     ) : (
-                      <span className="border-muted-foreground/60 size-4 rounded-[4px] border" />
+                      <span className="border-muted-foreground/60 size-4 rounded-sm border" />
                     )
                   ) : (
                     <FolderKanban className="size-4" aria-hidden />
@@ -465,7 +458,6 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
                     variant="ghost"
                     size="icon"
                     aria-label={`Archive ${project.name}`}
-                    className="text-muted-foreground size-8 shrink-0"
                     onClick={(event) => {
                       // The whole card is a link; archiving must not navigate.
                       event.preventDefault()
@@ -489,7 +481,7 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
             </Panel>
           )
           return selecting ? (
-            <button
+            <Pressable
               key={project.id}
               type="button"
               aria-pressed={isSelected}
@@ -498,7 +490,7 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
               className="group focus-visible:ring-ring/50 rounded-lg text-left outline-none focus-visible:ring-3"
             >
               {card}
-            </button>
+            </Pressable>
           ) : (
             <Link
               key={project.id}

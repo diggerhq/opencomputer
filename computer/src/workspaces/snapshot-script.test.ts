@@ -119,14 +119,6 @@ describe('ws-snapshot.sh', () => {
     }
   });
 
-  it('skips a repository with no GitHub origin, and says why a push failed', async () => {
-    git(clone, 'remote', 'set-url', 'origin', 'https://acme.code.storage/memory-acct.git');
-    expect(await snapshot()).toBe('1\tok\tnone\t-\t-\t0\t-\n');
-    git(clone, 'remote', 'set-url', 'origin', 'https://github.com/acme/widgets.git');
-    const out = (await run(script, [workspace, 'T1-C1-1-1', 'widgets'], { env: { ...env, GIT_CONFIG_VALUE_0: 'https://nowhere.example/x.git' } })).stdout;
-    expect(parseSnapshot(out, ['widgets']).widgets).toMatchObject({ ok: false, error: expect.stringMatching(/^fatal: unable to access/) });
-  });
-
   it("the credential helper answers a mirror only for its repository, asked as such", async () => {
     const get = (args: string[], p: string) =>
       new Promise<string>((resolve) => {

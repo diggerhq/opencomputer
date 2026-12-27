@@ -503,6 +503,7 @@ export default defineConfig({
           include: [
             "test/auth.test.ts",
             "test/boundaries.test.ts",
+            "test/cron.test.ts",
             "test/selfhost-setup.test.ts",
             "test/computer-grants.test.ts",
             "test/computer-model-access.test.ts",

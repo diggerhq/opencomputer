@@ -1,8 +1,9 @@
 import type { ReactElement } from 'react'
+import { ButtonGroup } from '@/components/ui/button-group'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
-import { mergeable, pullAt, pullNumber, refusalOf } from '../store/pulls'
+import { pullAt, pullNumber, refusalOf } from '../store/pulls'
 import { MergeButton } from './MergeButton'
 import { ResultIcon } from './ResultIcon'
 import { pullState, resultTitle } from './result-text'
@@ -21,12 +22,10 @@ export function PullLink({ href, plain }: { href: string | undefined; plain: Rea
   if (!r) return plain
   const n = pullNumber(r)
   const state = pullState(r, why !== null)
-  const merge = mergeable(r)
   const chip = (
     <Button
-      variant="secondary"
+      variant="chip"
       size="xs"
-      className={cn('max-w-full min-w-0 font-normal', merge && 'rounded-r-none')}
       onClick={() => surface.openResult(r)}
     >
       <ResultIcon result={r} />
@@ -40,9 +39,9 @@ export function PullLink({ href, plain }: { href: string | undefined; plain: Rea
     </Button>
   )
   return (
-    <span data-pull-link data-href={href} data-title={[resultTitle(r), n && `#${n}`].filter(Boolean).join(' ')} className="inline-flex max-w-full align-middle">
+    <ButtonGroup data-pull-link data-href={href} data-title={[resultTitle(r), n && `#${n}`].filter(Boolean).join(' ')} className="align-middle">
       {why ? <Tip label={`Not merged: ${why}`}>{chip}</Tip> : chip}
-      <MergeButton result={r} className="border-background rounded-l-none border-l" />
-    </span>
+      <MergeButton result={r} />
+    </ButtonGroup>
   )
 }

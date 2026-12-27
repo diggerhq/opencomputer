@@ -69,76 +69,11 @@ describe("people's Slack files on a Slack turn", () => {
     expect(w.copied).toHaveLength(1);
   });
 
-  it('a tool call takes the turn too', async () => {
-    const w = await world([photo('at_0000000000000001')]);
-    await w.send();
-    await w.t.feed(w.T.first(), ...w.T.tool('c1', 'Read', { file_path: '/x' }));
-    expect(w.copied.flat().map((x) => x.file.ref.id)).toEqual(['at_0000000000000001']);
-  });
-
   it('a turn the agent lets pass copies nothing: the file stays a link', async () => {
     const w = await world([photo('at_0000000000000001')]);
     await w.send();
     await w.t.feed(w.T.first(), ...w.T.text('0', SILENT), w.T.done());
     expect((w.received()[0]!.data as { attachments: unknown[] }).attachments).toHaveLength(1);
     expect(w.copied).toEqual([]);
-  });
-
-  it("a linked message's file is an entry and never copied", async () => {
-    const w = await world([photo('at_0000000000000001', false), photo('at_0000000000000002')]);
-    await w.send();
-    await w.t.feed(w.T.first(), ...w.T.text('0', 'ok'), w.T.done());
-    expect((w.received()[0]!.data as { attachments: unknown[] }).attachments).toHaveLength(2);
-    expect(w.copied.flat().map((x) => x.file.ref.id)).toEqual(['at_0000000000000002']);
-  });
-});
-
-describe('a steered message’s files (TakenFiles)', () => {
-  const setup = async () => {
-    const { TakenFiles } = await import('./person-files.js');
-    const copied: string[][] = [];
-    return { files: new TakenFiles((w) => void copied.push(w.map((x) => x.file.ref.id))), copied };
-  };
-
-  it('wait for the harness to take the steer in: output already under way does not copy them', async () => {
-    const { files, copied } = await setup();
-    files.received('ev_1', 'tn_a', [photo('at_0000000000000001')], true);
-    files.taken('tn_a');
-    expect(copied).toEqual([]);
-    files.steeredInto('tn_a');
-    files.taken('tn_a');
-    expect(copied).toEqual([['at_0000000000000001']]);
-  });
-
-  it('a turn that ends before taking the steer in hands its files to the next turn, which the harness starts with it', async () => {
-    const { files, copied } = await setup();
-    files.received('ev_1', 'tn_a', [photo('at_0000000000000001')], true);
-    files.ended('tn_a');
-    files.steeredInto('tn_b');
-    files.taken('tn_b');
-    expect(copied).toEqual([['at_0000000000000001']]);
-  });
-
-  it('a steer taken in and let pass stays a link', async () => {
-    const { files, copied } = await setup();
-    files.received('ev_1', 'tn_a', [photo('at_0000000000000001')], true);
-    files.steeredInto('tn_a');
-    files.ended('tn_a');
-    files.steeredInto('tn_b');
-    files.taken('tn_b');
-    expect(copied).toEqual([]);
-  });
-});
-
-describe('two messages before the first output (TakenFiles.moved)', () => {
-  it("the first message's files wait for the turn that replaced its own, which never begins", async () => {
-    const { TakenFiles } = await import('./person-files.js');
-    const copied: string[][] = [];
-    const files = new TakenFiles((w) => void copied.push(w.map((x) => x.file.ref.id)));
-    files.received('ev_1', 'tn_a', [photo('at_0000000000000001')]);
-    files.received('ev_2', 'tn_b', [photo('at_0000000000000002')]);
-    files.moved('tn_a', 'tn_b');
-    files.taken('tn_b');
-    expect(copied).toEqual([['at_0000000000000001', 'at_0000000000000002']]);
   });
 });

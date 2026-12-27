@@ -5,12 +5,14 @@ import {
   Bot,
   Check,
   ExternalLink,
-  Loader2,
+  Loader2Icon,
   TriangleAlert,
   Unplug,
   X,
 } from 'lucide-react'
 import { ApiError } from '@/api/client'
+import { Loading } from '@/components/loading'
+import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyRow } from '@/components/copy-row'
 import { EmptyState } from '@/components/empty-state'
@@ -148,8 +150,8 @@ export function ManagedProjectLinear({ projectId }: { projectId: string }) {
         />
       ) : null}
       {project.isLoading || connections.isLoading ? (
-        <PanelContent className="text-muted-foreground flex items-center gap-2 text-sm">
-          <Loader2 className="size-4 animate-spin" /> Loading Linear status…
+        <PanelContent>
+          <Loading>Loading Linear status…</Loading>
         </PanelContent>
       ) : project.isError || connections.isError ? (
         <EmptyState
@@ -325,7 +327,7 @@ function LinearRowItem({
       : view.tone === 'success'
         ? Check
         : view.tone === 'waiting'
-          ? Loader2
+          ? Loader2Icon
           : Bot
 
   return (
@@ -337,17 +339,18 @@ function LinearRowItem({
       )}
     >
       <div className="flex items-start gap-3">
-        <Icon
+        <Spinner
+          icon={Icon}
+          active={view.tone === 'waiting'}
+          size={20}
           className={cn(
-            'mt-0.5 size-5 shrink-0',
+            'mt-0.5',
             view.tone === 'error'
               ? 'text-status-error'
               : view.tone === 'success'
                 ? 'text-status-running'
                 : 'text-muted-foreground',
-            view.tone === 'waiting' && 'animate-spin',
           )}
-          aria-hidden
         />
         <div className="min-w-0 flex-1">
           <p className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
@@ -389,9 +392,7 @@ function LinearRowItem({
                 disabled={authorize.isPending}
                 onClick={() => startAuthorization(connection.id)}
               >
-                {authorize.isPending ? (
-                  <Loader2 className="animate-spin" />
-                ) : null}
+                {authorize.isPending ? <Spinner /> : null}
                 {authorize.isPending ? 'Opening Linear…' : view.primary.label}
               </Button>
               <Button
@@ -773,7 +774,7 @@ function LinearSetupDialog({
                     !signingSecret.trim()))
               }
             >
-              {pending ? <Loader2 className="animate-spin" /> : null}
+              {pending ? <Spinner /> : null}
               {SUBMIT_LABELS[step](pending)}
             </Button>
           </DialogFooter>

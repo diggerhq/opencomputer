@@ -45,6 +45,7 @@ import {
   resolveModelRoute as resolveConfiguredModelRoute,
   managedResponsesModel,
 } from "./model-route.js";
+import { cronProblem } from "../cron.js";
 import { OUTCOME_EVENT_TYPES } from "../protocol.js";
 import {
   parseDeploymentRegion,
@@ -65,7 +66,6 @@ import {
   admitDeploymentModels,
   parseModelSelections,
 } from "./deployment-admission.js";
-import { Cron } from "croner";
 import {
   GITHUB_REPOSITORY_PAGE_LIMIT,
   GitHubMintError,
@@ -5962,8 +5962,8 @@ function parseProjectDeployment(
       ) ||
       scheduleKeys.has(`${schedule.agentId}:${schedule.id}`) ||
       typeof schedule.cron !== "string" ||
-      schedule.cron.trim().split(/\s+/).length !== 5 ||
       typeof schedule.timezone !== "string" ||
+      cronProblem(schedule.cron, schedule.timezone) !== null ||
       !Array.isArray(schedule.enabled) ||
       !schedule.enabled.length ||
       !schedule.enabled.every(isProjectEnvironmentName) ||
@@ -5973,17 +5973,6 @@ function parseProjectDeployment(
         schedule.dispatch.payload === undefined) ||
       JSON.stringify(schedule.dispatch).length > 32 * 1024
     ) {
-      return null;
-    }
-    try {
-      new Intl.DateTimeFormat("en-US", {
-        timeZone: schedule.timezone,
-      }).format();
-      new Cron(schedule.cron, {
-        timezone: schedule.timezone,
-        paused: true,
-      });
-    } catch {
       return null;
     }
     scheduleKeys.add(`${schedule.agentId}:${schedule.id}`);

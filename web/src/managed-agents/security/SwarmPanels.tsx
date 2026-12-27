@@ -33,7 +33,7 @@ function Panel({
       style={{ background: PALETTE.bg }}
     >
       <div
-        className="border-b border-white/10 px-4 py-2 font-mono text-[11px] font-bold tracking-wider"
+        className="border-b border-white/10 px-4 py-2 font-mono text-2xs font-bold tracking-wider"
         style={{ color: PALETTE.orange }}
       >
         {title}
@@ -68,7 +68,7 @@ export function StatBar({
     >
       {items.map((it) => (
         <div key={it.label} className="font-mono">
-          <div className="text-[10px] tracking-wider" style={{ color: PALETTE.ink }}>
+          <div className="text-3xs tracking-wider" style={{ color: PALETTE.ink }}>
             {it.label}
           </div>
           <div className="text-xl font-bold" style={{ color: it.color }}>

@@ -111,7 +111,7 @@ import {
 import { appDeviceLive, appTokenPrincipal, handleAppAuth, verifyAppToken } from "./app_auth";
 import { createdKeyForSync, revokeComputerKey, revokeLiveCredential, syncComputerKey } from "./computer_keys";
 import { mintSessionJWT, SESSION_TTL_SEC, verifySessionJWT } from "./jwt";
-import { fetchAsset, withWhoCookie } from "./page_assets";
+import { fetchAsset, withWhoCookie, withWhoOfSession } from "./page_assets";
 import { FIRST_TOUCH_COOKIE, metaMatchFromRequest, readCookie, recordSignupAttribution, withFirstTouchCookie } from "./signup_attribution";
 import {
   ensureSelfhostOrg,
@@ -2159,7 +2159,7 @@ async function verifyStripeSignature(secret: string, header: string, body: strin
 
 // ── entrypoint ───────────────────────────────────────────────────────────
 
-export default {
+const edge = {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     env = envWithD1Retry(env);
     const url = new URL(req.url);
@@ -2649,4 +2649,10 @@ export default {
       );
     }
   },
+} satisfies ExportedHandler<Env>;
+
+export default {
+  ...edge,
+  // Around every answer, so that no way of signing in, out or across can leave the page a stale name.
+  fetch: async (req: Request, env: Env, ctx: ExecutionContext) => withWhoOfSession(await edge.fetch(req, env, ctx)),
 } satisfies ExportedHandler<Env>;

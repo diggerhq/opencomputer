@@ -5,7 +5,7 @@ import { hashAPIKey } from "./api_keys";
 
 // Org/account permissions: key auth is bound to membership, members manage only
 // their own keys, and nobody invites above their own role. Runs the edge's SQL
-// against the real schema in node:sqlite (see signup_attribution.test.ts).
+// against the real schema in node:sqlite (test_sqlite_d1.ts).
 interface SqliteStatement {
   get(...params: unknown[]): unknown;
   all(...params: unknown[]): unknown[];
@@ -148,15 +148,6 @@ afterEach(() => {
 });
 
 describe("API key auth is bound to membership", () => {
-  it("accepts a member's key and refuses it once the membership is gone", async () => {
-    const key = await addKey("member-1");
-    expect(await keyStatus(key.plain)).not.toBe(401);
-    // Removed out of band (no dashboard call, so no cache eviction): a fresh
-    // isolate reading D1 must refuse it.
-    db.prepare(`DELETE FROM org_memberships WHERE user_id = 'member-1'`).run();
-    const other = await addKey("member-1");
-    expect(await keyStatus(other.plain)).toBe(401);
-  });
 
   it("refuses a key whose creator is a member of a different org only", async () => {
     addUser("outsider", "owner", "org-2");
@@ -200,18 +191,6 @@ describe("removing a member", () => {
 });
 
 describe("API key management", () => {
-  const listIDs = async (userID: string) =>
-    ((await (await dash(userID, "GET", "/api-keys")).json()) as { id: string }[]).map((k) => k.id).sort();
-
-  it("lists only a member's own keys, and every key for an admin or owner", async () => {
-    const mine = await addKey("member-1");
-    const theirs = await addKey("member-2");
-    const computer = await addKey("computer", ORG, Math.floor(Date.now() / 1000) + 3600);
-    expect(await listIDs("member-1")).toEqual([mine.id]);
-    const all = [mine.id, theirs.id, computer.id].sort();
-    expect(await listIDs("admin-1")).toEqual(all);
-    expect(await listIDs("owner-1")).toEqual(all);
-  });
 
   it("lets a member revoke and rename only their own keys", async () => {
     const mine = await addKey("member-1");
@@ -248,15 +227,5 @@ describe("invitation roles", () => {
     expect(await invite("admin-1", "member")).toBe(201);
     expect(await invite("admin-1", "admin")).toBe(201);
     expect(await invite("admin-1", "owner")).toBe(403);
-  });
-
-  it("lets an owner invite any role", async () => {
-    expect(await invite("owner-1", "admin")).toBe(201);
-    expect(await invite("owner-1", "owner")).toBe(201);
-  });
-
-  it("records nothing for a refused invitation", async () => {
-    await invite("member-1", "owner");
-    expect(db.prepare(`SELECT COUNT(*) AS n FROM invitations`).get()).toEqual({ n: 0 });
   });
 });

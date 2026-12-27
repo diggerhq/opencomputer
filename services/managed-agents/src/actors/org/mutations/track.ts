@@ -5,18 +5,18 @@
 // writes the thread's `stand`, which only such a client reads. They go with legacy-projection.ts, on the date it names.
 
 import type { Origin } from "../../../api-objects/objects.js";
-import { appSurfaceNow } from "../../../ids/surface-ids.js";
 import { isPerson } from "../audience.js";
 import { parse } from "../parse-json.js";
 import { childrenOf, readSession, threadOfTrack, type SessionRec } from "../records.js";
 import { emptySummary, summaryOf, working } from "../summary.js";
-import { connectNew } from "../surfaces.js";
+import { startThread } from "../start-thread.js";
 import { isOwnSession, ownsSession, seesSession } from "../who-may.js";
 import { byFor, isSid, isStr, isTid, optStr } from "./args.js";
 import { Changes } from "./changes.js";
 import { applied, refuse, type MutationFn } from "./outcome.js";
 import { runMutation } from "./run.js";
 import type { MutationName } from "./table.js";
+import type { NewSession } from "../tx.js";
 
 /** `name` on the thread the track `tid` became, with `more` for its arguments. */
 const onThread =
@@ -72,7 +72,7 @@ const trackCreate: MutationFn = (tx, p, args, { person }) => {
     ...(typeof firstInput === "string" && firstInput !== "" ? ["The person's words:", firstInput] : []),
     p.kind === "agent" ? "You may start threads for the work it asks for." : "Do not start threads until the person asks you to.",
   ];
-  const made = tx.addSession({
+  const thread: NewSession = {
     id: agentSessionId,
     owner,
     ownerName: w?.owner_name ?? (p.kind !== "agent" ? (person?.name ?? null) : null),
@@ -86,12 +86,8 @@ const trackCreate: MutationFn = (tx, p, args, { person }) => {
     writers: [`user:${owner}`],
     summary: emptySummary({}, null),
     ...(w ? { audience: w.audience } : {}),
-  });
-  // Its surfaces are `app` alone, as an agent's thread's are (surfaces.ts `newSurfaces`): its id is given here, so its row too.
-  connectNew(tx, made.id, [appSurfaceNow(made.id)]);
-  tx.start(made.id, { firstInput: lines.join("\n\n") });
-  tx.sendAccess(made.id);
-  tx.owe({ group: `usage:${made.id}`, call: "usage.created", body: { sessionId: made.id, createdAt: tx.now } });
+  };
+  const made = startThread(tx, thread, { firstInput: lines.join("\n\n") });
 
   // Through `Changes`, so Undo makes it a plain thread again with nothing under it.
   const ch = new Changes(tx, by);

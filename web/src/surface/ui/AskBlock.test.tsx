@@ -101,8 +101,8 @@ describe('connection', () => {
     expect(el.textContent).toContain('To read your inbox')
     expect(surface.connectionOptions).toHaveBeenCalledWith('cs_1', 'gmail')
     const radio = (value: string) =>
-      el.querySelector<HTMLInputElement>(`input[value="${value}"]`)!
-    expect(radio('conn_1').checked).toBe(true)
+      el.querySelector<HTMLButtonElement>(`[role="radio"][value="${value}"]`)!
+    expect(radio('conn_1').getAttribute('aria-checked')).toBe('true')
     act(() => radio('conn_2').click())
     act(() => radio('user').click())
     await act(() => Promise.resolve(button('Grant and continue').click()))

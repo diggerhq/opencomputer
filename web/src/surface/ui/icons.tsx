@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowUpRight,
+  ChevronLeft,
   ChevronRight,
   ChevronUp,
   CornerDownRight,
@@ -18,6 +19,7 @@ import {
   FileText,
   GitPullRequest,
   Globe,
+  Image as ImageIcon,
   House,
   ListTree,
   LogOut,
@@ -34,6 +36,8 @@ import {
   SunMoon,
   Undo2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react'
 
 // The surface's icons, at the sizes it shows them.
@@ -84,6 +88,13 @@ export const I = {
   expand: <Maximize2 className={ic} />,
   file: <File className={ic} />,
   download: <Download className={ic} />,
+  image: <ImageIcon className="size-5" />,
+  prev: <ChevronLeft className="size-5" />,
+  next: <ChevronRight className="size-5" />,
+  closeLg: <X className="size-4.5" />,
+  downloadLg: <Download className="size-4.5" />,
+  zoomIn: <ZoomIn className="size-4.5" />,
+  zoomOut: <ZoomOut className="size-4.5" />,
   link: act('M6.7 9.3a2.6 2.6 0 0 0 3.7 0l2.3-2.3a2.6 2.6 0 0 0-3.7-3.7l-.9.9M9.3 6.7a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.9-.9'),
   // Passed on to someone, as mail is forwarded.
   look: act('M10 4.25 13.25 7.5 10 10.75M13.25 7.5H6.5A3.75 3.75 0 0 0 2.75 11.25V12'),

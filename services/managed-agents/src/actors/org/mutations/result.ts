@@ -7,6 +7,8 @@ import { Validator, type Schema } from "@cfworker/json-schema";
 // The review summary's schema: defined in the SDK (sdks/typescript/src/computer/review.ts), copied here by its `npm run schema`.
 import reviewSchema from "../review.v1.json" with { type: "json" };
 import { readSession } from "../records.js";
+import { raised } from "../schedule-result.js";
+import { runOnEvent } from "../schedules.js";
 import type { Tx } from "../tx.js";
 import { isRid, pullFor, pullOf, recordMerge, recordRevert, settleReverts } from "../pulls.js";
 import { isOwnSession } from "../who-may.js";
@@ -60,6 +62,7 @@ const resultAdd: MutationFn = (tx, p, args) => {
     }
     // A thread with a result is a thing (design 026 5.9).
     tx.thing(sid);
+    raised(tx, sid);
   }
   tx.occurFor("result.changed", s, byFor(p, args));
   return applied({ resultId: id });
@@ -104,6 +107,7 @@ const resultMerge: MutationFn = (tx, p, args, edge) => {
     tx.sql.exec("UPDATE result SET state = 'merged', state_at = ? WHERE id = ?", tx.now, r.id);
     tx.stamp("result", r.id);
     tx.occur({ key: `${r.id}:merged`, kind: "result.changed", sessionId: r.session_id, by: "platform", audience: r.audience });
+    runOnEvent(tx, r.session_id, r.id, "pull_request.merged");
     settleReverts(tx, r.ref, by);
   }
   return applied({ number: g.number, base: g.base, method: null });

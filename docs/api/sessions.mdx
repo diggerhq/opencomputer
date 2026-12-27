@@ -25,13 +25,15 @@ HTTP only: `POST /sessions` with a `CreateSessionBody`, and `GET /sessions`.
 {"input":"Run the test suite and fix what fails","title":"Fix tests","mode":"acceptEdits","metadata":{"ticket":"ENG-123"}}
 ```
 
-Every field is optional ([API schema](/reference/api-schema#operations)). `id` is a session id chosen by the client; `input` is the first message. Accepted values for `model`, `effort`, `speed` and `mode` are in the session's `capabilities`.
+Every field is optional ([API schema](/reference/api-schema#operations)). `id` is a session id chosen by the client; `input` is the first message; `parent` is the session to start this one under. Accepted values for `model`, `effort`, `speed` and `mode` are in the session's `capabilities`.
 
 `access` sets who may use the session ([Access](#access)). Without it, the session gets the organization's `apiAccessDefault`.
 
 `GET /sessions` lists only the sessions you may use. That holds for admins too: being an admin shows you no one else's session. A session's own short-lived key lists only that session, and cannot create sessions (`403 forbidden`, `reason: "computer_principal"`).
 
 `archived` is `false` (the default), `true` or `all`; `parent` lists only the sessions a session started. Each listed session carries `parentSession` and `trackId`, where it is placed.
+
+A session started by a [schedule](/api/schedules) has `run`, with the `scheduleId` and the `runId`.
 
 ## Read
 

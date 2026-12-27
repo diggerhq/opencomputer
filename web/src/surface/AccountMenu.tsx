@@ -1,3 +1,4 @@
+import { Pressable } from '@/components/ui/pressable'
 import { SELFHOST } from '@/lib/selfhost'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -56,7 +57,7 @@ export function AccountMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
+        <Pressable
           type="button"
           aria-label="Open account menu"
           className={cn(
@@ -70,7 +71,7 @@ export function AccountMenu({
           {compact ? null : (
             <span className="min-w-0 truncate">{who.split('@')[0]}</span>
           )}
-        </button>
+        </Pressable>
       </DropdownMenuTrigger>
       <DropdownMenuContent side={side} align="start" className="min-w-56">
         <DropdownMenuLabel className="truncate">

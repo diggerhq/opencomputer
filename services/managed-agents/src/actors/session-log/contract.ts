@@ -259,6 +259,8 @@ export interface SessionLogRpc {
   // ---------------------------------------------------------------- Org
   /** Kept only if `access.revision` is newer. */
   setAccess(access: Access): Promise<void>;
+  /** A person attends to what runs here without writing in it (design 027 5.1): the turns nobody asked for are counted from none again. */
+  attended(): Promise<void>;
   destroy(): Promise<void>;
 
   // ---------------------------------------------------------------- readers (the HTTP API, Live)

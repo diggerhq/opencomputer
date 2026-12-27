@@ -1,7 +1,8 @@
+import { Spinner } from '@/components/ui/spinner'
 import { SELFHOST } from '@/lib/selfhost'
 import { useEffect, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { CircleAlert, Loader2 } from 'lucide-react'
+import { CircleAlert } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -51,7 +52,7 @@ function BillingPillImpl({ className }: { className?: string }) {
         'rounded-full border font-sans whitespace-nowrap tabular-nums transition-colors',
         trial
           ? 'bg-primary text-primary-foreground border-primary inline-flex items-center gap-2 py-1 pr-1 pl-3 text-xs font-medium hover:opacity-90'
-          : 'text-muted-foreground hover:text-foreground hover:border-foreground/30 px-3 py-1 text-[11px]',
+          : 'text-muted-foreground hover:text-foreground hover:border-foreground/30 text-2xs px-3 py-1',
         billing?.isHalted && 'border-destructive/40 text-destructive',
         className,
       )}
@@ -90,7 +91,7 @@ function BillingWarningBannerImpl() {
         'flex items-center justify-center gap-2 border-b px-4 py-2.5 text-center text-sm font-medium sm:px-8',
         urgent
           ? 'border-destructive/40 bg-status-error-bg text-destructive'
-          : 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400',
+          : 'border-status-pending/40 bg-status-pending-bg text-status-pending',
       )}
     >
       <CircleAlert className="size-4 shrink-0" />
@@ -188,7 +189,8 @@ export function HaltNoticeBody({
                 return (
                   <Button
                     key={plan}
-                    className="h-auto flex-col items-start gap-0.5 py-2.5"
+                    size="row"
+                    className="flex-col items-start gap-0.5"
                     disabled={actions.pending}
                     onClick={() => actions.subscribe.mutate(plan)}
                   >
@@ -238,9 +240,7 @@ export function HaltNoticeBody({
               disabled={actions.pending}
               onClick={() => actions.portal.mutate()}
             >
-              {actions.portal.isPending ? (
-                <Loader2 className="animate-spin" />
-              ) : null}
+              {actions.portal.isPending ? <Spinner /> : null}
               {BILLING_ACTION_LABELS.card}
             </Button>
           )

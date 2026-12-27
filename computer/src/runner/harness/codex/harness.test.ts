@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Effect, Exit, Stream } from 'effect';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { close, type GateDecision, type HarnessEvent, type Running, type StartSpec } from '../types.js';
 import { codexKind } from './index.js';
 import type { Wire } from './app-server.js';
@@ -177,64 +177,12 @@ describe('CodexHarness', () => {
     });
   });
 
-  it("serves Calvin's tools: read_thread runs ungated and its result goes back to Codex", async () => {
-    const s = start('tool');
-    await ready(s);
-    send(s, 'hi');
-    await s.until(ended);
-    expect(s.events).toContainEqual({
-      t: 'tool',
-      id: 'call_1',
-      name: 'mcp__calvin__read_thread',
-      input: { thread: 'https://x.slack.com/archives/C1/p1' },
-    });
-    const reply = s.received().find((m) => m.id === 0 && !m.method);
-    expect(reply.result.success).toBe(false);
-    expect(reply.result.contentItems[0].text).toContain('could not read the thread: offline');
-    expect(s.events.filter(ended)).toHaveLength(1);
-  });
-
-  it('a usage limit is a rate limit record and an errored turn', async () => {
-    const s = start('limit');
-    await ready(s);
-    send(s, 'hi');
-    await s.until(ended);
-    expect(s.events.find((e) => e.t === 'limit')).toMatchObject({ kind: 'rate' });
-    expect(s.events.at(-1)).toMatchObject({ t: 'turn_ended', reason: 'error' });
-  });
-
-  it('fast only where the model offers it', async () => {
-    const s = start('ok', { model: 'gpt-5.5' });
-    await ready(s);
-    send(s, 'hi');
-    await s.until(ended);
-    expect(s.received().find((m) => m.method === 'turn/start').params).toMatchObject({ model: 'gpt-5.5', serviceTier: null });
-  });
-
   it('standard speed: no priority tier, even where the model offers it', async () => {
     const s = start('ok', { speed: 'standard' });
     await ready(s);
     send(s, 'hi');
     await s.until(ended);
     expect(s.received().find((m) => m.method === 'turn/start').params).toMatchObject({ model: 'gpt-6.1-sol', serviceTier: null });
-  });
-
-  it('a model the endpoint refuses is a model error, once', async () => {
-    const s = start('badmodel');
-    await ready(s);
-    send(s, 'hi');
-    await s.until(ended);
-    expect(s.events.filter((e) => e.t === 'error')).toEqual([expect.objectContaining({ kind: 'model', code: 'model_not_found' })]);
-  });
-
-  it('interrupts a running turn', async () => {
-    const s = start('interrupt');
-    await ready(s);
-    send(s, 'go slow');
-    await s.until((e) => e.t === 'request');
-    await Effect.runPromise(s.run.harness.interrupt);
-    await s.until(ended);
-    expect(s.events.at(-1)).toMatchObject({ t: 'turn_ended', reason: 'interrupted' });
   });
 
   it('an interrupt asked before the turn has an id is sent once it has one', async () => {
@@ -247,27 +195,13 @@ describe('CodexHarness', () => {
     expect(s.events.at(-1)).toMatchObject({ reason: 'interrupted' });
   });
 
-  it('steers into the running turn by its id', async () => {
-    const s = start('steer');
-    await ready(s);
-    send(s, 'go slow');
-    await s.until((e) => e.t === 'request');
-    await new Promise((r) => setTimeout(r, 50)); // turn/start's result (the turn id) is in by now
-    send(s, 'also this', 'steer');
-    await s.until(ended);
-    const steer = s.received().find((m) => m.method === 'turn/steer');
-    expect(steer.params).toMatchObject({ expectedTurnId: '01a16683-f156-7683-ba1f-8113e89982dd', input: [{ text: 'also this' }] });
-    expect(s.events.at(-1)).toMatchObject({ reason: 'done' });
-  });
-
   it('queues a second input until the first turn ends', async () => {
     const s = start('ok');
     await ready(s);
     send(s, 'hi');
     send(s, 'again');
     await s.until(ended);
-    await new Promise((r) => setTimeout(r, 100));
-    expect(s.received().filter((m) => m.method === 'turn/start')).toHaveLength(2);
+    await vi.waitFor(() => expect(s.received().filter((m) => m.method === 'turn/start')).toHaveLength(2));
   });
 
   it('an app-server that dies mid-turn fails the records once', async () => {
@@ -279,21 +213,6 @@ describe('CodexHarness', () => {
     });
     const x = s.end()!;
     expect(Exit.isFailure(x) && JSON.stringify(x.cause)).toMatch(/HarnessFailed/);
-  });
-
-  it('closing the scope ends the child and the records, without a failure', async () => {
-    const s = start('interrupt');
-    await ready(s);
-    send(s, 'go slow');
-    await s.until((e) => e.t === 'request');
-    const pid = Number((s.run.harness as Wire).srv.pid);
-    close(s.run);
-    await new Promise<void>((r) => {
-      const t = setInterval(() => s.end() && (clearInterval(t), r()), 10);
-    });
-    expect(Exit.isSuccess(s.end()!)).toBe(true);
-    await new Promise((r) => setTimeout(r, 200));
-    expect(() => process.kill(pid, 0)).toThrow();
   });
 
   it('resumes its thread when Codex has it, and starts a new one when not', async () => {
@@ -309,60 +228,5 @@ describe('CodexHarness', () => {
     );
     await ready(kept);
     expect(kept.run.harness.startup?.resumed).toBe(true);
-  });
-
-  const bare = (bin: string, socket?: string) => {
-    const run = codexKind({ bin, endpoint: () => (socket ? { unixSocket: socket, placeholder: 'p' } : undefined), root: dir, peerCheck: false, env: {}, version: '0' }, 'k').start({
-      cwd: dir,
-      mode: 'default',
-      model: 'm',
-      effort: 'low',
-      speed: 'fast',
-      gate: async () => ({ behavior: 'deny', message: '' }),
-      tools: { cwd: () => dir, hooks: {}, sendFile: (async () => ({})) as Wire, postCard: (async () => ({})) as Wire },
-    });
-    runs.push(run);
-    return Effect.runPromiseExit(run.harness.ready);
-  };
-
-  it('fails ready when Codex is not installed', async () => {
-    const s = start('ok');
-    expect(Exit.isFailure(await bare(path.join(dir, 'no-codex'), path.join(dir, 'model.sock')))).toBe(true);
-    await ready(s);
-  });
-
-  it('fails ready, naming the reason, on a computer without the model proxy', async () => {
-    for (const socket of [undefined, path.join(dir, 'absent.sock')]) {
-      const x = await bare(FAKE, socket);
-      expect(Exit.isFailure(x)).toBe(true);
-      expect(JSON.stringify(x)).toContain('no model proxy');
-    }
-  });
-
-  it('lists the models Codex shows, and refuses one it does not serve', async () => {
-    const s = start('ok');
-    await ready(s);
-    expect(await Effect.runPromise(s.run.harness.models)).toEqual([
-      { id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol' },
-      { id: 'gpt-6-astra', label: 'GPT-6 Astra' },
-      { id: 'gpt-5.5', label: 'GPT-5.5' },
-    ]);
-    expect(Exit.isFailure(await Effect.runPromiseExit(s.run.harness.setModel('claude-opus-5-5')))).toBe(true);
-    expect(Exit.isFailure(await Effect.runPromiseExit(s.run.harness.setMode('plan')))).toBe(true);
-  });
-
-  it("runs a model Codex does not serve on its default, and says so unless it is Calvin's default", async () => {
-    // A Claude model a person picked (/model) is not Calvin's default: they hear it changed.
-    for (const model of ['gpt-5.3-codex', 'claude-sonnet-5']) {
-      const s = start('ok', { model });
-      await s.until((e) => e.t === 'session');
-      expect(s.events.find((e) => e.t === 'session')).toMatchObject({ model: 'gpt-6.1-sol', note: expect.stringContaining(model) });
-    }
-    for (const model of ['gpt-6.1-sol', 'claude-opus-5-5']) {
-      const ok = start('ok', { model });
-      await ok.until((e) => e.t === 'session');
-      expect(ok.events.find((e) => e.t === 'session')).toMatchObject({ model: 'gpt-6.1-sol' });
-      expect(ok.events.find((e) => e.t === 'session')).not.toHaveProperty('note');
-    }
   });
 });

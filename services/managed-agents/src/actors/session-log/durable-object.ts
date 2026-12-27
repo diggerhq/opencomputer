@@ -38,7 +38,7 @@ import { sqlOf, type Sql } from "../../durable/sql.js";
 import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type Summary } from "./contract.js";
 import { type ComputerRpc } from "../computer/contract.js";
 import { type LiveRpc } from "../live/contract.js";
-import { answersOne, type OrgRpc, type SummaryPub } from "../org/contract.js";
+import { type OrgRpc, type SummaryPub } from "../org/contract.js";
 import type { FoldSummary } from "./summary.js";
 import { decodeCursor, encodeCursor } from "../../api-objects/list-cursor.js";
 import { crockfordId } from "../../ids/crockford.js";
@@ -48,8 +48,9 @@ import { initialFoldState, type AskRecord, type FoldState, type FoldStore, type 
 import { applyEvent } from "./fold.js";
 import { foldEvents, type MemoryFoldStore } from "./memory-fold.js";
 import { summarize } from "./summary.js";
-import { SYSTEM_ACTOR } from "./system-actor.js";
+import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
 import { MIGRATIONS, SCHEMA } from "./schema.js";
+import { ACTOR_CAUSES, causeOf, causeOfTurn, sayRun, sayRuns } from "./turn-cause.js";
 import { publicTurn } from "./turns.js";
 import {
   type AppendResult,
@@ -129,27 +130,9 @@ export const ACCEPT_WAIT_MS = 45_000;
 export const INBOX_TEXT_CHARS = 280;
 /** An append during a running turn writes the summary slot when it was last written longer ago than this. */
 export const SLOT_REFRESH_MS = 30_000;
-/** What a person's actor is woken with (org/actor.ts). */
-const ACTOR_CAUSES = new Set(["platform:asked", "platform:began"]);
 /** The events that count as occurrences when appended (spec 35.2). */
 const OCCURRENCES = new Set(["message.received", "ask.opened", "ask.closed", "turn.completed", "turn.failed", "turn.cancelled"]);
 const SWEEP_PURPOSE = "sweep";
-
-/** Why turn `id` ran: the cause its inbox entry was accepted with; null when no entry asked for it. */
-function causeOfTurn(sql: SqlStorage, id: string): string | null {
-  return sql.exec<{ cause: string | null }>("SELECT cause FROM inbox WHERE id = ?", id).toArray()[0]?.cause ?? null;
-}
-
-/**
- * The cause an entry is stored with (design 026 5.7): the platform says its own; anyone else's is who they are. A
- * person's is `person`, or `answer:<need>` when Org sends their answer to one need (org/mutations/need.ts); the API's
- * routes pass no cause.
- */
-function causeOf(p: Principal, said: string | undefined): string {
-  if (p.kind === "platform") return said ?? "platform:system";
-  if (p.kind === "agent") return `agent:${p.session ?? p.subject}`;
-  return answersOne(said) ? said! : "person";
-}
 
 /** Event `data` whose JSON is longer than this many bytes goes to R2. */
 export const INLINE_DATA_BYTES = 8 * 1024;
@@ -497,6 +480,12 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     this.putAccess(access);
   }
 
+  async attended(): Promise<void> {
+    if (this.meta.agentTurns === 0) return;
+    this.saveMeta({ ...this.meta, agentTurns: 0 });
+    this.meta = { ...this.meta, agentTurns: 0 };
+  }
+
   /** Kept only if its revision is newer than the one held; `reread`, or the same: who reads a thread can change with no change to it. */
   private putAccess(access: Access, reread = false) {
     if (this.access?.agents && (reread ? access.revision < this.access.revision : access.revision <= this.access.revision)) return;
@@ -721,9 +710,12 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       const row = changed.toArray()[0] as { n: number } | undefined;
       if (!row) return;
       // A person's turn taken on clears their earlier "not sent" ones: they sent again, and the agent is working.
+      // Any turn taken on clears the earlier refused turns of agents and the platform (work 207): the agent is working again.
       if (ok)
         this.sql.exec(
-          `DELETE FROM inbox WHERE state = 'refused' AND kind = 'turn' AND n < ? AND "by" LIKE 'user:%' AND "by" = (SELECT "by" FROM inbox WHERE n = ? AND kind = 'turn')`,
+          `DELETE FROM inbox WHERE state = 'refused' AND kind = 'turn' AND n < ? AND EXISTS (SELECT 1 FROM inbox WHERE n = ? AND kind = 'turn')
+             AND ("by" NOT LIKE 'user:%' OR "by" = (SELECT "by" FROM inbox WHERE n = ?))`,
+          row.n,
           row.n,
           row.n,
         );
@@ -782,7 +774,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const org = this.meta.organizationId;
     if (!sessionId || !org) throw new Error("summary: the log does not know its organization");
     const occurrences = this.sql
-      .exec<{ epoch: number; seq: number; kind: string; by: string | null; at: number; cause: string | null }>(`SELECT epoch, seq, kind, "by", at, cause FROM occ_pending ORDER BY epoch, seq`)
+      .exec<SummaryPub["occurrences"][number]>(`SELECT epoch, seq, kind, "by", at, cause, turn_id AS turnId FROM occ_pending ORDER BY epoch, seq`)
       .toArray();
     const pub: SummaryPub = { sessionId, revision: this.meta.revision, summary: this.orgSummary(), occurrences };
     const answer = await this.peers.org(org).acceptSummary(pub);
@@ -997,7 +989,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         if (!OCCURRENCES.has(r.event.type)) continue;
         occurred = true;
         this.sql.exec(
-          `INSERT OR REPLACE INTO occ_pending (epoch, seq, kind, "by", at, cause) VALUES (?, ?, ?, ?, ?, ?)`,
+          `INSERT OR REPLACE INTO occ_pending (epoch, seq, kind, "by", at, cause, turn_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
           epoch,
           r.event.seq,
           r.event.type,
@@ -1005,6 +997,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           Date.parse(r.event.createdAt) || now,
           // From the turn, which took it when it began: the entry may be swept by the time the turn ends.
           r.event.turnId ? (store.turn(r.event.turnId)?.turn.cause ?? causeOfTurn(this.sql, r.event.turnId)) : null,
+          r.event.turnId ?? null,
         );
       }
       // Spec 40.3 step 1. Any other append's lastSeq, lastText and lastActiveAt go with the next revision.
@@ -1021,7 +1014,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       if ((rows.length > 0 || newEpoch) && watchedUntil > now) {
         owed.add(this.db, { group: "live", key: "live:events", call: "live" });
         const inline = rows.every((r) => r.spill === null && r.blob === null);
-        push = inline ? { from: cursor.encode("e", [m.logEpoch, m.ack]), to: cursor.encode("e", [logEpoch, ack]), events: rows.map((r) => r.event) } : null;
+        push = inline ? { from: cursor.encode("e", [m.logEpoch, m.ack]), to: cursor.encode("e", [logEpoch, ack]), events: this.said(rows.map((r) => r.event)) } : null;
         owes = true;
       }
       if (subagentsTouched) this.pruneProgress();
@@ -1289,7 +1282,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const { events, gaps } = await this.inflate(rows, query.raw === true || query.before !== undefined || query.callId !== undefined);
     const page: EventsPage = {
       ok: true,
-      events,
+      events: this.said(events),
       lastSeq: this.meta.ack,
       hasMore,
       syncedAt: this.meta.syncedAt,
@@ -1468,7 +1461,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const entry = entryOfRow(row);
     const body = entry.body && typeof entry.body === "object" ? (entry.body as Record<string, unknown>) : {};
     const ifBusy = body.ifBusy === "steer" || body.ifBusy === "interrupt" ? body.ifBusy : "queue";
-    return {
+    return sayRun({
       id: entry.id,
       sessionId: this.sessionId()!,
       status: "queued",
@@ -1487,7 +1480,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       reason: null,
       forced: null,
       usage: null,
-    };
+    });
   }
 
   private queuedTurns(): Turn[] {
@@ -1515,6 +1508,11 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     if (this.progressById.size === 0) return;
     const running = new Set(this.meta.summary.subagents.map((s) => s.id));
     for (const id of this.progressById.keys()) if (!running.has(id)) this.progressById.delete(id);
+  }
+
+  /** Events as a reader takes them: a schedule's turn says it is one. */
+  private said(events: ApiEvent[]): ApiEvent[] {
+    return sayRuns(events, (id) => this.readTurn(id)?.cause ?? causeOfTurn(this.sql, id));
   }
 
   private openAsks(): Ask[] {

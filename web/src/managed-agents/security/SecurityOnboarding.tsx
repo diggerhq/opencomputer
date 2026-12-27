@@ -4,11 +4,12 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import {
   ChevronDown,
   FolderGit2,
-  Loader2,
   Radar,
   ShieldCheck,
   X,
 } from 'lucide-react'
+import { Loading } from '@/components/loading'
+import { Spinner } from '@/components/ui/spinner'
 import { PageHeader } from '@/components/page-header'
 import {
   Panel,
@@ -17,6 +18,7 @@ import {
   PanelTitle,
 } from '@/components/panel'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Input } from '@/components/ui/input'
 import { Checkbox } from '@/components/ui/checkbox'
 import { cn } from '@/lib/utils'
@@ -500,7 +502,7 @@ export default function SecurityOnboarding() {
               disabled={connect.isPending || connected}
             >
               {connect.isPending ? (
-                <Loader2 className="animate-spin" />
+                <Spinner />
               ) : (
                 <FolderGit2 />
               )}
@@ -654,19 +656,19 @@ function DeployStatus({
         <span className="text-destructive">
           Couldn't prepare your swarm project.
         </span>
-        <button
+        <Pressable
           type="button"
           onClick={onRetry}
           className="text-foreground underline underline-offset-4"
         >
           Retry
-        </button>
+        </Pressable>
       </div>
     )
   }
   return (
     <div className="text-muted-foreground mb-4 inline-flex items-center gap-2 text-xs">
-      <Loader2 className="size-3.5 animate-spin" />
+      <Spinner size={14} />
       Preparing your swarm project in the background (model{' '}
       {DEFAULT_SWARM_MODEL})…
     </div>
@@ -916,7 +918,7 @@ function PayloadBuilder({
           disabled={!ready || launching || deployState === 'failed'}
           onClick={() => onLaunch(payload, credentials)}
         >
-          {launching ? <Loader2 className="animate-spin" /> : <Radar />}
+          {launching ? <Spinner /> : <Radar />}
           Launch swarm
         </Button>
         <Button
@@ -1024,14 +1026,14 @@ function RepoPicker({
               }
             }}
           />
-          <button
+          <Pressable
             type="button"
             onClick={() => setOpen((v) => !v)}
             className="text-muted-foreground hover:text-foreground absolute inset-y-0 right-2 flex items-center"
             aria-label="Toggle repository list"
           >
             <ChevronDown className="size-4" />
-          </button>
+          </Pressable>
         </div>
         {available.length > 0 ? (
           <Button
@@ -1049,27 +1051,27 @@ function RepoPicker({
       </div>
 
       {open && (matches.length > 0 || canAddRaw) ? (
-        <ul className="bg-popover text-popover-foreground absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-md border p-1 shadow-md">
+        <ul className="bg-popover text-popover-foreground absolute z-chrome mt-1 max-h-56 w-full overflow-auto rounded-md border p-1 shadow-overlay">
           {matches.map((repo) => (
             <li key={repo}>
-              <button
+              <Pressable
                 type="button"
                 onClick={() => add(repo)}
                 className="hover:bg-muted flex w-full items-center rounded px-2 py-1.5 text-left font-mono text-xs"
               >
                 {repo}
-              </button>
+              </Pressable>
             </li>
           ))}
           {canAddRaw ? (
             <li>
-              <button
+              <Pressable
                 type="button"
                 onClick={() => add(normalized)}
                 className="hover:bg-muted flex w-full items-center rounded px-2 py-1.5 text-left text-xs"
               >
                 Add <span className="ml-1 font-mono">{normalized}</span>
-              </button>
+              </Pressable>
             </li>
           ) : null}
         </ul>
@@ -1083,14 +1085,14 @@ function RepoPicker({
               className="bg-muted inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono text-xs"
             >
               {repo}
-              <button
+              <Pressable
                 type="button"
                 onClick={() => onChange(selected.filter((r) => r !== repo))}
                 className="text-muted-foreground hover:text-foreground"
                 aria-label={`Remove ${repo}`}
               >
                 <X className="size-3" />
-              </button>
+              </Pressable>
             </span>
           ))}
         </div>
@@ -1153,10 +1155,7 @@ function CvePicker({
 
   if (loading) {
     return (
-      <div className="text-muted-foreground inline-flex items-center gap-2 text-sm">
-        <Loader2 className="size-4 animate-spin" />
-        Loading this week's CVE feed…
-      </div>
+      <Loading>Loading this week's CVE feed…</Loading>
     )
   }
   if (error || feed.length === 0) {
@@ -1165,13 +1164,13 @@ function CvePicker({
         <span className="text-destructive">
           {error ? "Couldn't load the live CVE feed." : 'No CVEs in the feed right now.'}
         </span>
-        <button
+        <Pressable
           type="button"
           onClick={onRetry}
           className="text-foreground underline underline-offset-4"
         >
           Retry
-        </button>
+        </Pressable>
       </div>
     )
   }
@@ -1252,7 +1251,7 @@ function CvePicker({
                 <span className="flex items-center gap-2">
                   <span className="font-mono text-xs">{cve.id}</span>
                   {cve.kev ? (
-                    <span className="text-destructive text-[10px] font-semibold uppercase">
+                    <span className="text-destructive text-3xs font-semibold uppercase">
                       KEV
                     </span>
                   ) : null}

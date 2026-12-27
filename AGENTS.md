@@ -1,103 +1,112 @@
 # OpenComputer
 
-Cloud sandboxes for running AI agents. Persistent VMs with checkpoints,
-hibernation, elasticity, preview URLs, SDKs, and a CLI.
+This file is the **durable starting point for agents** working in this
+repository: what it owns, where each part lives, which contracts cross
+components, and the hard rules. It is a map, not a runbook: commands, env vars
+and rollout details live in each component's own `AGENTS.md` or `README.md` and
+in its CI workflow.
 
-**Naming:** the product is **OpenComputer**, but the Go module is
-`github.com/opensandbox/opensandbox`, binaries are `opensandbox-server` /
-`opensandbox-worker` / `osb-agent`, env vars are `OPENSANDBOX_*`, and API key
-prefixes are `osb_`. This is historical. Use "OpenComputer" in docs and UI,
-`opensandbox` in code.
+## What this repository is
 
-## Purpose
+Two products share it:
 
-This file is the **durable starting point for agents** working in this repo.
-It should stay stable and high-level:
+- **Computer**, the main product: a coding agent people work with in Slack,
+  the web app, the desktop app, the phone app and `opc`. Each organization gets
+  its own machine (hosted, or self-hosted on one VM); each thread runs Claude
+  Code, Codex or OpenCode in a rootless Podman container on it.
+- **Serverless agents**: agent projects built with `@opencomputer/agent`,
+  deployed with the `opencomputer` CLI and run by `services/managed-agents`.
+  Computer's automations are serverless agent projects, so Computer depends on
+  it.
 
-- what this repo owns
-- what it does not own
-- where to look first
-- which boundaries and contracts matter
-- hard rules that should not drift
+The Go sandbox platform (control plane, worker, in-VM agent, `proto/`,
+`internal/`) was deleted on 2026-11-09. Anything that still names it
+(`opensandbox`, `osb_`, sandboxes, checkpoints) is history, not a part to
+extend.
 
-It should **not** become a runbook. Exact commands, env vars, workflows,
-deployment steps, and current rollout details should live in the real source of
-truth they come from.
+Design notes live outside this repository, in the knowledge repository
+(`diggerhq/serverless-agents-ws`); code comments cite them as "work NNN".
+Production deploys live in the private `diggerhq/opencomputer-deploy`: it
+builds commits of `main` and deploys them, so merging to `main` is releasing.
+This repository holds no deploy workflow and no deploy secret.
 
-## Start here
+## Source map
 
-- `README.md` — product overview and human quick start
-- `Makefile` — local dev, build, test, and common run targets
-- `deploy/ec2/README.md` — personal end-to-end dev host on EC2 bare metal
-  (real QEMU VMs, server + worker + UI); use when in-process Makefile tiers
-  aren't enough
-- `internal/config/config.go` — environment variables and runtime config
-- `proto/` — inter-tier contracts
-- `docs/docs.json` — docs navigation
-- `cli/` — the `opencomputer` CLI (TypeScript, published as `@opencomputer/cli`)
-- `opc/` — `opc`, the Rust terminal client for Computer sessions (own
-  `AGENTS.md`; releases are tagged `opc-v*`, never `v*`)
-- `sdks/typescript/` and `sdks/python/` — published SDKs
+| Path | Product | What it is |
+|---|---|---|
+| `computer/` | Computer | Gateway, host agent and runner (TypeScript, own `AGENTS.md`); the session image and VM provisioning under `deploy/`; `modelproxy/`, `telemetry/`; `schema/computer-api.v1.json`, the public Computer API |
+| `services/managed-agents/` | both | The backend Workers and Durable Objects. `src/actors/` and `src/http/` are Computer (org, threads, hosts, Slack); `src/edge/`, `src/platform/`, `src/runtime/`, `src/microvm/`, `src/workerd-runtime/` are serverless agents |
+| `cloudflare-workers/api-edge/` | both | The public edge: auth (WorkOS, API keys, app devices), billing (Autumn), the D1 schema and migrations, the API proxy into managed-agents, and hosting of the web app |
+| `cloudflare-workers/log-tail/` | both | Tail Worker that forwards every Worker's logs to Axiom and Sazabi |
+| `web/` | both | The web app. `src/surface/` is Computer's work surface (also bundled for desktop and mobile); `src/managed-agents/` is the serverless agents dashboard; `src/pages/` holds account pages (billing, API keys, settings, CI) |
+| `desktop/` | Computer | Electron shell around the surface's desktop bundle |
+| `mobile/` | Computer | Capacitor shell (iOS, Android) around the same bundle |
+| `opc/` | Computer | Rust terminal client of the Computer API (own `AGENTS.md`, own `docs/`) |
+| `selfhost/` | Computer | One-VM self-hosting: the gateway under Miniflare (`gateway/`), host install, and `CONTRACT.md` between them |
+| `cli/` | both | The `opencomputer` CLI (`@opencomputer/cli`): agent projects, deploys, sessions, and Computer commands |
+| `agent/` | serverless agents | `@opencomputer/agent`, the authoring API of agent projects |
+| `sdks/typescript/` | both | `@opencomputer/sdk`: `/agents` (management API) and `/computer` (Computer client) |
+| `react/`, `create-start/` | serverless agents | `@opencomputer/react` hooks; `create-start`, a shim for the old initializer |
+| `docs/` | both | The public docs site (Mintlify, `docs.json` is the nav): `slack/`, `self-hosting/`, `agents/`, `api/` |
+| `sdks/python/` | none | Deprecated client of the deleted sandbox platform; no further releases |
+| `.agents/` | | Older in-repo design and work notes; new ones go to the knowledge repository |
 
-Managed-agent product behavior is mostly **not** implemented here:
+Most components have a CI workflow in `.github/workflows/` named after them
+and filtered to their paths; `cli/`, `agent/`, `react/` and `create-start/`
+share `publish-opencomputer-packages.yml`, and `log-tail` has none. The checks
+a component's CI runs are the checks to run before pushing a change to it.
 
-- `sessions-api` — managed-agent control plane and orchestration
-- `oc-bg-agents` — design + incubation for the managed background-agents product
-  (the current design source of truth; supersedes the old `ws-gstack` workspace)
+## Contracts across components
 
-## Local development (dev box + dashboard)
+These have a reader on the other side of a process, a network or a release.
+Change both sides together, or keep the old shape readable:
 
-The dashboard (`web/`) + control plane run against a personal **GCP dev box**
-(`deploy/gcp/deploy-qemu-dev.sh`; config in the gitignored
-`~/.opensandbox-gcp-dev.env`). The dashboard can be run two ways — both, plus
-the quirks that bite, are documented in **`.agents/reference/dev-edge-setup.md`**:
-
-- **Vite local** (fast UI iteration) — `cd web && source ~/.opensandbox-gcp-dev.env && npm run dev`:
-  SPA on `:3000` proxying `/api`,`/auth` to the box (combined-mode WorkOS auth).
-- **Prod-mirror edge** — a CF Worker serving the SPA + the *real* edge auth path,
-  for validating edge behavior (e.g. the WorkOS hosted-logout flow).
-
-**Dev-env quirks — read the runbook before touching CF / D1 / WorkOS:**
-
-- `~/.opensandbox-gcp-dev.env` uses `${VAR:-default}` references — **`source` it**,
-  never `grep|cut` (the literal `${...}` string breaks WorkOS as `invalid_client`).
-- `cloudflare-workers/api-edge/wrangler.toml` points at **prod** — always pass
-  `--config wrangler.igor-dev.toml` for personal-dev `wrangler` commands.
-- D1: for a fresh API edge database, bootstrap from
-  `cloudflare-workers/api-edge/schema-snapshots/current_schema.sql`, then use
-  Wrangler migrations from `cloudflare-workers/api-edge/migrations/`.
-  Existing dev/prod databases must not receive the snapshot.
+- **Computer protocols**: `computer/src/protocol*.ts` (gateway, host, runner)
+  and the backend's copy in `services/managed-agents/src/host-protocol/`. A
+  host's websocket outlives a managed-agents deploy, so the backend must read
+  what an older host sends.
+- **Hand-copied tables**: the org mutation table exists three times
+  (`services/managed-agents/src/actors/org/mutations/table.ts`,
+  `sdks/typescript/src/computer/mutation-table.ts`,
+  `computer/src/runner/mutation-table.ts`); `derive.ts`, `principal.ts`,
+  `access*.ts` and the session fold also have copies. Grep for the file name
+  before changing one.
+- **The Computer API**: `computer/schema/computer-api.v1.json`; `opc/schema/`
+  must equal it (`opc/ci/schema-check.sh`).
+- **api-edge routes into managed-agents**: a new `/v1/computer/*` route is
+  unreachable from the web app and API keys until it is also in
+  `COMPUTER_API_ROUTES` (`cloudflare-workers/api-edge/src/computer_api.ts`).
+- **D1 schema**: api-edge migrations deploy automatically only when they add
+  schema; anything else is applied by hand. Existing databases never receive
+  `schema-snapshots/current_schema.sql`, which is only for a fresh database.
+- **Published packages**: the CLI, `@opencomputer/sdk`, `@opencomputer/agent`,
+  `@opencomputer/react`, `opc` releases (`opc-v*` tags, never `v*`). Users
+  script against them; prefer preserving behaviour over rearranging internals.
+- **Deploy inputs**: `opencomputer-deploy` builds from paths of this
+  repository; moving a component's files can silently stop its deploys.
 
 ## Hard rules
 
-**⚠️ PRODUCTION DATABASE IS EFFECTIVELY READ-ONLY.** This is the most
-load-bearing safety rule in this repo. Any Postgres connection that reaches the
-production DB — i.e. anything other than a developer's `localhost` Postgres,
-including connections via the Azure bastion or using credentials sourced from
-the production environment — is governed by two tiers, both stricter than
-normal collaboration:
+**Production databases are effectively read-only.** This covers anything that
+reaches production data: the D1 databases of api-edge and managed-agents,
+Durable Object storage, and any other store holding customer data.
 
-- **Modifying SQL** (`INSERT`, `UPDATE`, `DELETE` with WHERE, `COPY` into a
-  table, mutating function calls, manual migrations, `cmd/migrate-prices`-style
-  tools pointed at prod): requires **explicit per-statement approval** from
-  the user. Show the exact statement, ask, wait. A general "yes go ahead"
-  earlier in the conversation does NOT carry across to a different statement.
-  Blanket approvals ("just do whatever you need") MUST NOT be accepted for
-  prod writes — confirm each statement individually.
+- **Modifying statements** (`INSERT`, `UPDATE`, `DELETE` with `WHERE`, manual
+  migrations, scripts that write): **explicit per-statement approval** from the
+  person. Show the exact statement, ask, wait. An earlier "go ahead" does not
+  carry over to a different statement, and blanket approvals are not accepted.
+- **Destructive statements** (`DROP`, schema-changing `ALTER`, unbounded
+  `DELETE` or `UPDATE`, anything bulk that one inverse statement cannot undo):
+  **refuse outright.** Ask the person to insist across several turns, with
+  explicit acknowledgement of what will be lost. An emergency is not a reason
+  to shortcut this.
 
-- **Destructive SQL** (`DROP`, `TRUNCATE`, schema-changing `ALTER`, unbounded
-  `DELETE` / `UPDATE`, anything `CASCADE`, anything bulk-mutating that can't be
-  undone with a single inverse statement, any direct write to
-  `schema_migrations`): **REFUSE OUTRIGHT.** First response is always no.
-  Tell the user this is the standing safety rule; require them to insist
-  across multiple turns with explicit acknowledgement of what will be lost
-  before any such command runs. There is no "production emergency"
-  justification for shortcutting this — an emergency is exactly when wrong
-  commands cause the most damage.
+Local and development databases are exempt. Read-only queries against
+production are fine.
 
-`localhost` Postgres on a developer machine is exempt — these tiers apply only
-to production. Read-only queries (`SELECT`, `EXPLAIN`) against prod are fine
-and do not require approval.
+**`cloudflare-workers/api-edge/wrangler.toml` points at production.** Personal
+development `wrangler` commands pass a development config; never deploy from a
+task that did not name and authorize the exact production target.
 
 **NEVER force push.** `git push --force`, `git push -f`, and
 `git push --force-with-lease` are forbidden. No exceptions. Make a new commit
@@ -118,109 +127,22 @@ once the initial push is authorized. Pushing to any branch that existed before
 the session — or that anyone else may have touched — needs explicit
 confirmation every time. When in doubt, confirm.
 
-## Repo scope
+**Published packages are version-gated.** `@opencomputer/sdk` and the other
+npm packages publish only when their `package.json` version changes, so a
+change under `sdks/typescript/` (or another published package) bumps
+`package.json` **and** syncs `package-lock.json` in the same pull request;
+otherwise it never ships. One bump per pull request, relative to the
+last-published version.
 
-This repo owns the **sandbox platform**:
+**User-facing docs describe the product, not the implementation.** Files
+under `docs/` (and `opc/docs/`) are read by customers: no roadmap labels,
+internal names, build artifacts or "for backwards compatibility" rationale.
+Describe observable behaviour in the user's vocabulary. Internal context goes
+in the knowledge repository, commit messages and code comments. A docs page
+not wired into `docs.json` is invisible.
 
-- control plane API
-- worker / VM lifecycle
-- in-VM agent
-- checkpoints, hibernation, preview URLs
-- auth, billing, secrets, autoscaling
-- SDKs, CLI, dashboard, and docs for the platform itself
-
-This repo does **not** own the managed-agent product layer:
-
-- managed cores, channels, and packages
-- agent-specific orchestration flows
-- sessions-api control plane behavior
-
-Those depend on this repo's APIs, SDKs, CLI, and sandbox primitives, but the
-product logic lives elsewhere.
-
-## Durable architecture
-
-OpenComputer is a three-tier system:
-
-```text
-Client -> Control Plane -> Data Plane -> In-VM Agent
-          HTTP / REST       gRPC         gRPC over vsock or virtio-serial
-```
-
-- **Control plane** (`cmd/server`, `internal/api/`, `internal/controlplane/`)
-  owns API, auth, routing, orchestration, billing, and worker coordination.
-- **Data plane** (`cmd/worker`, `internal/worker/`, `internal/qemu/`,
-  `internal/compute/`) owns sandbox lifecycle, snapshots, hibernation, and
-  machine-level execution.
-- **In-VM agent** (`cmd/agent`, `internal/agent/`, `proto/agent/`) owns exec,
-  files, PTY, and process interaction inside the sandbox.
-- **CLI** (`cli/`) is the user-facing shell over platform APIs.
-
-The stable mental model is:
-
-- the server owns global coordination
-- the worker owns VM reality
-- the in-VM agent owns inside-the-sandbox operations
-
-## Source map
-
-Use this as a routing map, not a full index:
-
-- `cmd/server/`, `cmd/worker/`, `cmd/agent/` — entrypoints
-- `internal/api/` — HTTP handlers and API composition
-- `internal/auth/` — auth, API keys, WorkOS, middleware
-- `internal/sandbox/` — sandbox state machine and routing
-- `internal/qemu/` — VM manager and checkpoint/hibernation logic
-- `internal/worker/` — worker-side orchestration and sandbox operations
-- `internal/controlplane/` — control-plane coordination and scaling
-- `internal/db/` — schema and migrations
-- `internal/proxy/` — preview URL and subdomain routing
-- `internal/secretsproxy/` — outbound secret substitution proxy
-- `sdks/` — published SDKs
-- `web/` — dashboard (frontend engineering principles:
-  `.agents/reference/web-frontend.md`)
-- `docs/` — docs site
-- `deploy/` — deployment assets
-- `archive/` — old code; ignore unless you are explicitly archaeology-mode
-
-## External contracts
-
-Be careful when changing these. They have consumers outside the immediate code
-you are editing:
-
-- `proto/` — contracts between tiers
-- public HTTP API routes in `internal/api/`
-- `sdks/` — published TypeScript and Python SDKs
-- `cli/` — CLI behavior users script against
-- `docs/` — user-facing product and API documentation
-
-If a change crosses one of these boundaries, treat it as a contract change, not
-just a refactor.
-
-## Architecture boundaries
-
-- **HTTP handlers own HTTP concerns.** Request parsing, auth, and response
-  formatting belong in `internal/api/`. Do not bury domain logic there.
-- **Sandbox state transitions go through the sandbox state machine.** Do not
-  mutate sandbox state ad hoc from handlers.
-- **Proto files are real contracts.** If they change, regenerate code and
-  think through both sides of the boundary.
-- **SDKs and CLI are public surfaces.** Prefer preserving behavior over
-  rearranging internals for neatness.
-- **SDK publish is version-gated.** The `publish-ts-sdk` workflow only fires on a
-  version change, so any change under `sdks/typescript/` MUST bump `package.json`
-  **and** sync `package-lock.json` in the **same PR** — otherwise the change
-  silently never ships. One bump per PR, relative to the last-published version.
-- **Docs navigation is explicit.** Adding a page without wiring it into
-  `docs/docs.json` leaves it effectively invisible.
-- **User-facing docs describe the product, not the implementation.**
-  Files under `docs/` are read by customers. Do not leak internal
-  context: roadmap labels ("v1", "follow-up"), schema names
-  (`sandbox_scale_events`, `cgroup memory.current`), build artifacts
-  (`worker`, `usage_collector`), or "for backwards compatibility"
-  rationale. Describe observable behavior in the user's vocabulary.
-  Internal context belongs in `.agents/design/*`, `.agents/work/*`,
-  commit messages, and code comments.
+**No behaviour change in a refactor.** Move code in one pull request and
+change behaviour in another, so each can be reviewed on its own.
 
 ## Tests
 
@@ -243,36 +165,12 @@ own; it gets one only if the code it fixes is one of those two kinds.
 A pull request that adds a test file says why that code needs one. Deleting
 a test outside those two kinds needs no reason.
 
-## CLI boundary
-
-The `opencomputer` CLI lives in `cli/`. Managed-agent commands delegate to
-`sessions-api`; do not assume all CLI behavior is implemented in this repo just
-because the command lives here.
-
-## Change strategy
-
-When making changes, prefer the narrowest layer that can correctly own the work:
-
-- docs/content issue -> `docs/`
-- CLI UX issue -> `cli/`
-- SDK issue -> `sdks/`
-- API shape/auth issue -> `internal/api/` or `internal/auth/`
-- sandbox lifecycle issue -> `internal/sandbox/`, `internal/worker/`,
-  `internal/qemu/`
-- managed-agent orchestration issue -> probably not this repo
-
 ## Maintenance rule for this file
 
-Update `AGENTS.md` when the repo's **shape, ownership boundaries, hard rules,
-or source-of-truth map** changes.
+Update `AGENTS.md` when the repository's **shape, ownership boundaries, hard
+rules, or cross-component contracts** change: a component added, moved or
+deleted, a new copy of a contract, a new rule.
 
-Do **not** update it for:
-
-- current feature status
-- exact commands or flags
-- env var inventories
-- workflow filenames
-- deployment playbooks
-- temporary rollout details
-
-Those belong in the concrete files they come from.
+Do **not** update it for feature status, exact commands or flags, env var
+inventories, or rollout details. Those belong in the component's own
+`AGENTS.md` or `README.md`, or in the knowledge repository.

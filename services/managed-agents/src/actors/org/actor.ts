@@ -10,7 +10,6 @@
 
 import { fromJson, type Json } from "./actor-json.js";
 import { accessRows, audienceOf, sharedWith } from "./audience.js";
-import { appSurfaceNow } from "../../ids/surface-ids.js";
 import { crockfordId } from "../../ids/crockford.js";
 import { isMemberId, mintId } from "../../ids/session-ids.js";
 import type { Principal } from "../../auth/principal.js";
@@ -23,8 +22,8 @@ import { placeRefusal } from "./placement.js";
 import { chainOf, descendantsOf, readSession, type SessionRec } from "./records.js";
 import type { Summary } from "../session-log/contract.js";
 import { emptySummary, summaryOf, working } from "./summary.js";
-import { connectNew } from "./surfaces.js";
-import type { Tx } from "./tx.js";
+import { startThread } from "./start-thread.js";
+import type { NewSession, Tx } from "./tx.js";
 
 /** The alarm at which a route nobody answered goes to a new thread. */
 export const ROUTE_DUE = "routeDue";
@@ -96,7 +95,7 @@ function ensureActor(tx: Tx, owner: string, person: Person): SessionRec {
   const held = actorOf(tx.sql, owner);
   const there = held ? readSession(tx.sql, held) : null;
   if (there) return there;
-  const s = tx.addSession({
+  const actor: NewSession = {
     id: mintId("cs"),
     owner,
     ownerName: person.name,
@@ -108,11 +107,9 @@ function ensureActor(tx: Tx, owner: string, person: Person): SessionRec {
     summary: emptySummary(MODEL, null),
     audience: `actor:${owner}`,
     role: "actor",
-  });
+  };
+  const s = startThread(tx, actor, { harness: "claude" }); // the one harness that can take its shell and files away
   tx.sql.exec("INSERT OR REPLACE INTO actor (owner, session_id) VALUES (?, ?)", owner, s.id);
-  connectNew(tx, s.id, [appSurfaceNow(s.id)]);
-  tx.start(s.id, { harness: "claude" }); // the one harness that can take its shell and files away
-  tx.sendAccess(s.id);
   return s;
 }
 
@@ -386,7 +383,7 @@ function newThread(tx: Tx, r: Route, under: SessionRec | null, turnId: string): 
     ? { audience: under.audience ?? audienceOf(r.owner, origin), writers: fromJson(under.writers as Json<"members" | string[]>) }
     : newRows(tx.sql, r);
   const title = line(r.args.text, 60);
-  const s = tx.addSession({
+  const thread: NewSession = {
     id: mintId("cs"),
     owner: r.owner,
     ownerName: r.person.name,
@@ -400,13 +397,8 @@ function newThread(tx: Tx, r: Route, under: SessionRec | null, turnId: string): 
     parentSession: under?.id ?? null,
     // Not the person's own choice of place, so an agent may still move it.
     placedBy: null,
-  });
-  connectNew(tx, s.id, [appSurfaceNow(s.id)]);
-  tx.start(s.id, { firstInput: r.args.text, turnId, as: r.as });
-  tx.sendAccess(s.id);
-  if (under) tx.sendAccess(under.id);
-  tx.owe({ group: `usage:${s.id}`, call: "usage.created", body: { sessionId: s.id, createdAt: tx.now } });
-  return s;
+  };
+  return startThread(tx, thread, { firstInput: r.args.text, turnId, as: r.as });
 }
 
 /**

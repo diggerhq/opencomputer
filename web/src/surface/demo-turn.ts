@@ -28,6 +28,8 @@ export type DemoTurn = {
   // Steers sent, by the seq of their `message.received`, not yet taken.
   steers: number[]
   steer(id: string, input: string): void
+  // Takes back a steer not yet read: false once it was.
+  withdraw(id: string): boolean
   stop(): void
 }
 
@@ -102,6 +104,13 @@ export function playTurn(o: {
     steer(id, input) {
       send({ type: 'message.received', turnId: o.turnId, actor: { id: o.me, name: null, via: null, client: null }, data: { input, ifBusy: 'steer', delivery: 'steered', messageId: id } } as never)
       held.push({ id, input, seq: o.log.seq })
+    },
+    withdraw(id) {
+      const i = held.findIndex((h) => h.id === id)
+      if (i < 0) return false
+      const [h] = held.splice(i, 1)
+      send(ev('message.withdrawn', { messageSeq: h.seq, messageId: id }))
+      return true
     },
     stop() {
       if (stopped) return

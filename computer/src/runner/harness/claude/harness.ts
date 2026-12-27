@@ -12,6 +12,7 @@
 //   the assertions below keep true; Codex's `ultra` reaches Claude Code as `max`.
 
 import type { EffortLevel as SdkEffort, PermissionMode as SdkMode, Query, SDKUserMessage, SpareProcess } from '@anthropic-ai/claude-agent-sdk';
+import { randomUUID } from 'node:crypto';
 import { Effect, Scope, Stream } from 'effect';
 import { log } from '../../../log.js';
 import { userContent } from '../../attachments.js';
@@ -72,6 +73,8 @@ class ClaudeHarness implements Harness {
   readonly ready: Effect.Effect<void, HarnessFailed>;
   readonly interrupt: Effect.Effect<void>;
   readonly models: Effect.Effect<ModelInfo[], Error>;
+  /** Each steer's uuid in Claude Code's queue, by its message id: what `withdraw` names. */
+  private steerUuids = new Map<string, string>();
 
   constructor(
     private q: Query,
@@ -92,15 +95,35 @@ class ClaudeHarness implements Harness {
     );
   }
 
-  send(input: Input, how: Admission): Effect.Effect<void> {
-    return Effect.sync(() =>
+  send(input: Input, how: Admission, id?: string): Effect.Effect<void> {
+    return Effect.sync(() => {
+      const uuid = how === 'steer' && id ? randomUUID() : undefined;
+      if (uuid) this.steerUuids.set(id!, uuid);
+      if (this.steerUuids.size > 256) this.steerUuids.delete(this.steerUuids.keys().next().value!); // read long ago
       this.inbox.push({
         type: 'user',
         message: { role: 'user', content: userContent(input.text, input.attachments) },
         parent_tool_use_id: null,
         // A steer lands at the next tool boundary, like Claude Code's queue.
         ...(how === 'steer' ? { priority: 'next' as const } : {}),
-      } as SDKUserMessage),
+        ...(uuid ? { uuid } : {}),
+      } as SDKUserMessage);
+    });
+  }
+
+  // Claude Code drops a queued message by uuid (`cancel_async_message`), answering false once it
+  // has been read. The SDK has the method but does not type it (0.3.356).
+  withdraw(id: string): Effect.Effect<boolean> {
+    const uuid = this.steerUuids.get(id);
+    if (!uuid) return Effect.succeed(false);
+    this.steerUuids.delete(id);
+    const q = this.q as Query & { cancelAsyncMessage?(uuid: string): Promise<boolean> };
+    if (typeof q.cancelAsyncMessage !== 'function') return Effect.succeed(false);
+    return Effect.promise(() =>
+      q.cancelAsyncMessage!(uuid).then(
+        (gone) => gone === true,
+        (e) => (log.warn('withdraw steer', e), false),
+      ),
     );
   }
 

@@ -149,7 +149,7 @@ export class Tap implements SessionTap {
   private settingsNow: Record<string, string | null>;
   /** Why the running turn is being stopped, where the api asked. */
   cancelling?: 'interrupted' | 'withdrawn';
-  private steers: { actor: Actor; seq: number }[] = []; // delivered to the running turn, not yet taken: `turn.steered` waits for the next request
+  private steers: { actor: Actor; seq: number; messageId?: string }[] = []; // delivered to the running turn, not yet taken: `turn.steered` waits for the next request
   /** People's Slack files waiting for the agent to take their turn (design 022 5.3). */
   private personFiles = new TakenFiles((files) => this.h.copyPersonFiles?.(files));
 
@@ -261,7 +261,7 @@ export class Tap implements SessionTap {
       if (from?.recorded) return;
       const named = from?.turnId ? { messageId: from.turnId } : {};
       const seq = this.received({ input: text, ifBusy: 'steer', delivery: 'steered', interruptedTurnIds: [], declinedAskIds: [], ...named, ...messageOrigin(from) }, this.cur.id, actor, from);
-      this.steers.push({ actor, seq });
+      this.steers.push({ actor, seq, messageId: from?.turnId });
       return;
     }
     const id = from?.turnId ?? mintId('tn');
@@ -274,6 +274,19 @@ export class Tap implements SessionTap {
     }
     if (this.next && this.next !== id) this.personFiles.moved(this.next, id); // the one it replaces never begins
     this.next = id;
+  }
+
+  /** A steer sent as `messageId` that the agent has not taken in yet. */
+  unread(messageId: string): boolean {
+    return !!this.cur && this.steers.some((s) => s.messageId === messageId);
+  }
+
+  /** The harness gave back the unread steer `messageId` (turns.cancel): it leaves the turn, as if never sent. */
+  withdrawn(messageId: string, actor: Actor): number {
+    const i = this.steers.findIndex((s) => s.messageId === messageId);
+    if (i < 0 || !this.cur) return 0;
+    const [s] = this.steers.splice(i, 1);
+    return this.append('message.withdrawn', { messageSeq: s.seq, messageId }, this.cur.id, actor);
   }
 
   replied(text: string, slackUser: string | undefined, declined: string[], from?: SentFrom): number {

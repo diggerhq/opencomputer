@@ -7,6 +7,8 @@ import { trackLeft } from "../legacy-projection.js";
 import type { SessionRec } from "../records.js";
 import { forgetLinks } from "../links.js";
 import { forgetThing } from "../page.js";
+import { endRun } from "../schedule-result.js";
+import type { RunRec } from "../schedule-rows.js";
 import type { Tx } from "../tx.js";
 
 /**
@@ -21,6 +23,17 @@ export function removeSession(tx: Tx, s: SessionRec): void {
     forgetThing(tx, r.id);
   }
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ?", s.id)) tx.remove("proposal", r.id);
+  // A run under way whose thread goes is over; the runs there were keep their rows, and say no thread.
+  for (const r of tx.sql.exec<RunRec>("SELECT * FROM schedule_run WHERE run_session = ? AND status IN ('pending', 'running')", s.id)) {
+    endRun(tx, r, "failed", { code: "deleted", message: "Its thread was deleted." });
+    owed.drop(tx.sql, { key: `run:${r.id}` });
+  }
+  tx.sql.exec("UPDATE schedule_run SET run_session = NULL WHERE run_session = ?", s.id);
+  for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM schedule WHERE session_id = ?", s.id)) {
+    for (const kept of tx.sql.exec<{ id: string }>("UPDATE session SET run_of = NULL WHERE run_of IN (SELECT id FROM schedule_run WHERE schedule_id = ?) RETURNING id", r.id)) tx.stamp("session", kept.id);
+    tx.sql.exec("DELETE FROM schedule_run WHERE schedule_id = ?", r.id);
+    tx.remove("schedule", r.id);
+  }
   leaveRoutes(tx, s.id);
   forgetLinks(tx, s.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM op WHERE session_id = ?", s.id)) tx.remove("op", r.id);

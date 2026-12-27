@@ -3,11 +3,12 @@ import { Select as SelectPrimitive } from 'radix-ui'
 import { Check, ChevronDown } from 'lucide-react'
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { markFloatingLayerPointerDismiss } from '@/components/ui/floating-layer'
 import { cn } from '@/lib/utils'
 
 // Re-exported so screens import all form primitives from one place.
-export { Input, Label }
+export { Input, Label, Textarea }
 
 // On-brand select (Radix): styled trigger + popup, matching the dropdown-menu
 // surface — no OS-default control. Options-based for simple call sites.
@@ -64,7 +65,7 @@ export function Select({
           onPointerDownOutside={markFloatingLayerPointerDismiss}
           onEscapeKeyDown={onEscapeKeyDown}
           onCloseAutoFocus={onCloseAutoFocus}
-          className="bg-popover text-popover-foreground ring-foreground/10 shadow-overlay data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 z-50 max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) origin-(--radix-select-content-transform-origin) overflow-hidden rounded-lg p-1 ring-1 duration-150"
+          className="bg-popover text-popover-foreground ring-foreground/10 shadow-overlay data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 z-overlay max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) origin-(--radix-select-content-transform-origin) overflow-hidden rounded-lg p-1 ring-1 duration-150"
         >
           <SelectPrimitive.Viewport>
             {options.map((o, i) =>
@@ -97,20 +98,6 @@ export function Select({
         </SelectPrimitive.Content>
       </SelectPrimitive.Portal>
     </SelectPrimitive.Root>
-  )
-}
-
-// Multiline input, styled to match Input (same border / focus tokens).
-export function Textarea({ className, ...props }: ComponentProps<'textarea'>) {
-  return (
-    <textarea
-      data-slot="textarea"
-      className={cn(
-        'border-input placeholder:text-muted-foreground focus-visible:border-ring/60 disabled:bg-input/50 aria-invalid:border-destructive flex min-h-20 w-full resize-none rounded-md border bg-transparent px-2.5 py-1.5 text-base transition-colors outline-none disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm',
-        className,
-      )}
-      {...props}
-    />
   )
 }
 

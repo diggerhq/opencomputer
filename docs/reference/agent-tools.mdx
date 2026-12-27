@@ -152,6 +152,8 @@ For a thread's session:
 | `propose_done` | `what` (one line, up to 500 characters), `target` (`thread` or `track`) | Proposes that the thread or its track is done. The person accepts or dismisses. |
 | `add_result` | `kind` (`pr`, `changes`, `preview`, `file`, `document`), `ref`, `title` | Records what the thread produced. The same kind and ref again updates the title. |
 | `review_summary` | `result` and the summary | Writes the summary a person reads first when reviewing a pull request the thread made. |
+| `schedule` | `when`, `input` (up to 10,000 characters), `action` (`thread` or `here`), `endsAt` (optional) | Sets a [schedule](/api/schedules) on this thread: once, repeatedly, or when a pull request of the thread is merged or closed. Not available in a run of a schedule. |
+| `schedule_edit` | `schedule`, and any of `when`, `input`, `action`, `endsAt`, `status` (`active`, `paused`, `ended`) | Changes, pauses, resumes or ends a schedule of this thread. In a run, only pauses or ends the one that started it. |
 | `tell_track` | `message` (up to 100,000 characters) | Sends a message to the agent of the track this thread is in. It is queued there as a turn. |
 
 For a track's own session:

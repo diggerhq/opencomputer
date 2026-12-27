@@ -9,8 +9,8 @@
 
 import { Schema } from 'effect';
 import { Delta, Event, EVENT_TYPES } from './schema-events.js';
-import { CLIENT_NOTIFICATIONS, CreateSessionBody, METHODS, NOTIFICATIONS, OrganizationSettings, UpdateSessionBody } from './schema-methods.js';
-import { Actor, ApiError, Ask, Capabilities, DeclineAnswer, Person, Result, Secret, Session, SessionSurface, Turn, TurnSummary } from './schema-objects.js';
+import { CLIENT_NOTIFICATIONS, CreateScheduleBody, CreateSessionBody, HTTP_METHODS, METHODS, NOTIFICATIONS, OrganizationSettings, UpdateScheduleBody, UpdateSessionBody } from './schema-methods.js';
+import { Actor, ApiError, Ask, Capabilities, DeclineAnswer, Person, Result, Schedule, ScheduleRun, Secret, Session, SessionSurface, Turn, TurnSummary } from './schema-objects.js';
 
 export * from './schema-events.js';
 export * from './schema-methods.js';
@@ -20,13 +20,14 @@ export const API_SCHEMA_ID = 'https://opencomputer.dev/schemas/computer-api.v1.j
 
 /** The whole contract as one JSON Schema (draft 2020-12) document, deterministic. */
 export function apiJsonSchema(): Record<string, unknown> {
-  const methods = Object.fromEntries(Object.entries(METHODS).map(([name, m]) => [name, Schema.Struct({ params: m.params, result: m.result })]));
+  const all = { ...METHODS, ...HTTP_METHODS };
+  const methods = Object.fromEntries(Object.entries(all).map(([name, m]) => [name, Schema.Struct({ params: m.params, result: m.result })]));
   const root = Schema.Struct({
-    objects: Schema.Struct({ Session, SessionSurface, Turn, TurnSummary, Ask, DeclineAnswer, Actor, Person, Capabilities, Secret, Result, Error: ApiError, Event, Delta }),
+    objects: Schema.Struct({ Session, SessionSurface, Turn, TurnSummary, Ask, DeclineAnswer, Actor, Person, Capabilities, Secret, Schedule, ScheduleRun, Result, Error: ApiError, Event, Delta }),
     methods: Schema.Struct(methods),
     notifications: Schema.Struct(NOTIFICATIONS),
     clientNotifications: Schema.Struct(CLIENT_NOTIFICATIONS),
-    http: Schema.Struct({ createSession: CreateSessionBody, updateSession: UpdateSessionBody, settings: OrganizationSettings }),
+    http: Schema.Struct({ createSession: CreateSessionBody, updateSession: UpdateSessionBody, createSchedule: CreateScheduleBody, updateSchedule: UpdateScheduleBody, settings: OrganizationSettings }),
   });
   const doc = Schema.toJsonSchemaDocument(root) as unknown as { schema: Record<string, unknown>; definitions: Record<string, unknown> };
   return {
@@ -35,7 +36,7 @@ export function apiJsonSchema(): Record<string, unknown> {
     title: 'OpenComputer Computer API v1',
     description: 'Objects, events, WebSocket methods and notifications of the Computer API. Generated from calvin src/api/schema.ts; do not edit.',
     'x-eventTypes': EVENT_TYPES,
-    'x-methods': Object.fromEntries(Object.entries(METHODS).map(([name, m]) => [name, m.http])),
+    'x-methods': Object.fromEntries(Object.entries(all).map(([name, m]) => [name, m.http])),
     ...doc.schema,
     $defs: doc.definitions,
   };

@@ -1,3 +1,4 @@
+import { Pressable } from '@/components/ui/pressable'
 import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { useSurface } from '../hooks'
@@ -22,7 +23,7 @@ export function AppUpdatePill({ className }: { className?: string }) {
   const restart = update.by === 'restart'
   const behind = update.behind ?? 0
   return (
-    <button
+    <Pressable
       type="button"
       title={`Version ${update.version}`}
       className={cn(
@@ -38,6 +39,6 @@ export function AppUpdatePill({ className }: { className?: string }) {
       {going
         ? 'Restarting…'
         : `${restart ? 'Restart to update' : 'Download update'}${behind > 1 ? ` · ${behind} behind` : ''}`}
-    </button>
+    </Pressable>
   )
 }

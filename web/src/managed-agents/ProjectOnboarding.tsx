@@ -1,3 +1,4 @@
+import { Pressable } from '@/components/ui/pressable'
 import { useState, type ReactNode } from 'react'
 import { Bot, Terminal } from 'lucide-react'
 import { CopyRow } from '@/components/copy-row'
@@ -46,7 +47,7 @@ function OnboardingStep({
 }) {
   return (
     <li className="relative grid grid-cols-[2.5rem_minmax(0,1fr)] gap-5 pb-12 last:pb-0">
-      <div className="bg-background z-10 flex size-10 items-center justify-center rounded-full border text-sm font-semibold shadow-sm">
+      <div className="bg-background z-10 flex size-10 items-center justify-center rounded-full border text-sm font-semibold shadow-raised">
         {number}
       </div>
       <section className="max-w-3xl pt-1" aria-labelledby={`step-${number}`}>
@@ -143,7 +144,7 @@ export default function ProjectOnboarding() {
         {PATHS.map(({ id, title, description, icon: Icon }) => {
           const selected = path === id
           return (
-            <button
+            <Pressable
               key={id}
               type="button"
               role="tab"
@@ -168,7 +169,7 @@ export default function ProjectOnboarding() {
                   {description}
                 </span>
               </span>
-            </button>
+            </Pressable>
           )
         })}
       </div>

@@ -37,7 +37,7 @@ export function ToPicker({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" onKeyDown={keep} className="text-muted-foreground h-7 px-2 text-xs font-normal">
+        <Button variant="ghost" size="xs" onKeyDown={keep}>
           {label}
         </Button>
       </PopoverTrigger>

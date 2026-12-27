@@ -3,7 +3,9 @@
  * connections people granted to the organization's computer, never anyone's
  * personal connections. A grant is for one thread (the session the key was
  * minted for), for the person who owns that thread, or for everyone; the
- * narrowest that has a match wins, as for secrets.
+ * narrowest that has a match wins, as for secrets. A scheduled run's thread
+ * also reaches what was granted for the thread its schedule is on (design 027
+ * 5.6), after its own and before its owner's.
  */
 
 import type { ComputerServiceAttachment, Connection } from "../protocol.js";
@@ -18,6 +20,8 @@ import type { ComputerDurableObject } from "../actors/computer/durable-object.js
  */
 export interface ComputerGrantAudience {
   sessionKey: string;
+  /** For a scheduled run's thread: the runner key of the thread its schedule is on, live or not. */
+  scheduleKey?: string;
   ownerId: string;
   ownerIds?: string[];
 }
@@ -35,6 +39,7 @@ export function narrowestGrantedConnections(
 ): Connection[] {
   const tiers: Array<(a: ComputerServiceAttachment) => boolean> = [
     (a) => !!audience && a.scope === "session" && a.subject === audience.sessionKey,
+    (a) => !!audience?.scheduleKey && a.scope === "session" && a.subject === audience.scheduleKey,
     (a) => !!audience && a.scope === "user" && (a.subject === audience.ownerId || !!audience.ownerIds?.includes(a.subject)),
     (a) => a.scope === "everyone",
   ];

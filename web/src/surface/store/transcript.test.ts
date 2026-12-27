@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ApiEvent } from '@opencomputer/sdk/computer'
-import { buildTranscript, type Item } from './transcript'
+import { buildTranscript, unsent, type Item } from './transcript'
 
 // The settled pattern: every message stays in view; the steps and thinking of
 // a turn are one line, last while it runs and above its answer once it ended.
@@ -45,6 +45,20 @@ describe('delivery', () => {
     // Above the line of the turn still running.
     expect(withdrawn.slice(-3, -1).map((i) => (i.kind === 'line' ? i.text : i.kind))).toEqual(['user', 'Stopped'])
   })
+
+  it('a message taken back unread goes, with no line: a steer by message.withdrawn, a queued one by its withdrawn turn', () => {
+    const s = steer('Use pnpm')
+    const items = buildTranscript([...start(), s, steer('Keep this'), ev('message.withdrawn', 't1', { messageSeq: s.seq, messageId: 'tn_2' })])
+    expect(users(items).map((u) => [u.text, u.state])).toEqual([
+      ['Fix it', undefined],
+      ['Keep this', 'waiting'],
+    ])
+    const queued = ev('message.received', 't2', { input: 'Next', delivery: 'queued' })
+    const gone = buildTranscript([...start(), queued, ev('turn.cancelled', 't2', { reason: 'withdrawn', forced: false, input: 'Next' })])
+    expect(users(gone).map((u) => u.text)).toEqual(['Fix it'])
+    expect(gone.some((i) => i.kind === 'line' && i.text === 'Stopped')).toBe(false)
+  })
+
 })
 
 // A conversation is read from its end (work 139), so the events may start
@@ -104,5 +118,17 @@ describe('a log read from its end', () => {
         expect(tail, `events ${cut} to ${end}`).toEqual(tail.length ? whole.slice(-tail.length) : [])
       }
     }
+  })
+})
+
+describe('refused turns of agents and the platform (work 207)', () => {
+  const entry = (id: string, by: string, error: string) => ({ id, kind: 'turn', by, at: '2026-01-01T00:00:01Z', text: 'x', error, message: null })
+  it('says each was not taken on, with the fix when it is credits, and nothing of one still waiting', () => {
+    const waiting = { ...entry('tn_c', 'agent:cs_x', ''), error: null }
+    const out = unsent([], [], [entry('tn_a', 'agent:cs_x', 'insufficient_credits'), entry('tn_b', 'platform', 'unavailable'), waiting], 'cs_t')
+    expect(out).toEqual([
+      expect.objectContaining({ kind: 'line', key: 'tn_a:refused', tone: 'error', fix: 'credits' }),
+      expect.objectContaining({ kind: 'line', key: 'tn_b:refused', tone: 'error', fix: undefined, text: 'A message from OpenComputer was not taken on · the service is not reachable right now' }),
+    ])
   })
 })

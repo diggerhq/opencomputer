@@ -116,7 +116,7 @@ export async function withActor<T>(name: string, fn: (org: OrgDurableObject, fak
     const rec = (call: string) => async (...args: unknown[]) => void fakes.calls.push([call, ...args]);
     const out: OrgOut = {
       computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), setSurfaces: rec("Computer.setSurfaces"), changed: rec("Computer.changed"), accessCarry: async () => fakes.accessCarry ?? { accessDefault: null, apiAccessDefault: null } }),
-      log: (id) => ({ setAccess: rec("SessionLog.setAccess"), destroy: rec("SessionLog.destroy"), events: async (query) => (fakes.events ? fakes.events(id, query) : ({ ok: false, code: "not_found" } as never)), accept: async (p, entry) => (fakes.calls.push(["SessionLog.accept", entry, p]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
+      log: (id) => ({ setAccess: rec("SessionLog.setAccess"), attended: rec("SessionLog.attended"), destroy: rec("SessionLog.destroy"), events: async (query) => (fakes.events ? fakes.events(id, query) : ({ ok: false, code: "not_found" } as never)), accept: async (p, entry) => (fakes.calls.push(["SessionLog.accept", entry, p]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
       slack: () => ({ announce: async (child) => (fakes.calls.push(["Slack.announce", child]), { threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify") }),
       live: () => ({ publish: async (stream, frame) => (fakes.calls.push(["Live.publish", stream, frame]), { head: "" }) }),
       created: rec("usage.created"),
@@ -552,7 +552,7 @@ describe("Org.mutate", () => {
 
       // A retry, from a new sign-in too, is the first reply; nothing is applied again.
       const again = { ...a, credential: { id: "ses_other", expiresAt: null } };
-      expect(await org.mutate(again, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "Tab A" }, idem: "ib_a" })).toEqual(renamed);
+      expect(await org.mutate(again, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "Tab A" }, idem: "ib_a" })).toEqual({ ...renamed, replayed: true });
       expect(sql.exec("SELECT version FROM meta")).toEqual([{ version: 4 }]);
 
       // A refusal is the reply and leaves nothing behind: the next mutation applies.
@@ -567,7 +567,7 @@ describe("Org.mutate", () => {
       const key = { ...a, kind: "key" as const, credential: { id: "key_1", expiresAt: null } };
       const once = await org.mutate(key, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "By key" }, idem: "k1" });
       expect(once).toMatchObject({ protocol: 1 });
-      expect(await org.mutate(key, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "By key" }, idem: "k1" })).toEqual(once);
+      expect(await org.mutate(key, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "By key" }, idem: "k1" })).toEqual({ ...once, replayed: true });
       expect(sql.exec("SELECT version FROM meta")).toEqual([{ version: 6 }]);
       expect(await org.mutate(key, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "Other" }, idem: "k1" })).toEqual({ error: { code: "idempotency_conflict" } });
     });
@@ -794,7 +794,7 @@ describe("Org: a merge made with the button (work 118)", () => {
       expect(lines(sql)).toMatchObject([{ name: "result.merge", by: "user:usr_a" }]);
       const reply = await org.mutate(a, { ...start, merge: facts });
       expect(reply).toMatchObject({ protocol: 1, value: { op: lines(sql)[0]!.id, method: "squash", base: "main", branchDeleted: true } });
-      expect(await org.mutate(a, { ...start, merge: facts })).toEqual(reply);
+      expect(await org.mutate(a, { ...start, merge: facts })).toEqual({ ...reply, replayed: true });
       expect(await org.mergeStart(a, id, start)).toMatchObject({ ok: true, replay: reply });
       const row = (await org.result(a, id))!;
       expect(row).toMatchObject({ state: "merged", pull: { merge: { by: "user:usr_a", method: "squash", base: "main", branchDeleted: true, sha: "b".repeat(40) } } });
@@ -907,7 +907,7 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
       expect(wakeRows()).toEqual([]);
       await org.acceptSummary(pub(thread, 2, { status: "idle", lastSeq: 2, lastText: "Opened it." }, occ(2, "turn.completed", `agent:${agentSession}`)));
       const [first] = wakeRows();
-      expect(first).toMatchObject({ sessionId: agentSession, fromN: expect.any(Number), tries: 0 });
+      expect(first).toMatchObject({ sessionId: agentSession, ns: [expect.any(Number)], tries: 0 });
       expect(first!.id).toMatch(/^tn_[0-9a-z]{12}$/);
       expect(first!.at).toBeGreaterThan(Date.now() + 15_000);
       // A message is not a turn's end, and the parent's own act wakes nobody.
@@ -915,7 +915,7 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
       await org.acceptSummary(pub(thread, 4, { status: "idle", lastSeq: 4 }, occ(4, "ask.opened", "platform:reply")));
       const [merged, ...more] = wakeRows();
       expect(more).toEqual([]);
-      expect(merged).toMatchObject({ id: first!.id, fromN: first!.fromN, toN: first!.fromN + 2, at: first!.at });
+      expect(merged).toMatchObject({ id: first!.id, ns: [first!.ns[0], first!.ns[0] + 2], at: first!.at });
       // The parent's own turns wake nobody: it is at the top level.
       await org.acceptSummary(pub(agentSession, 1, { status: "idle", lastSeq: 1 }, occ(1, "turn.completed", `report:${thread}`)));
       expect(wakeRows()).toHaveLength(1);
@@ -945,7 +945,7 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
 
       // What comes after it is a new wake; a Done parent is not woken.
       await org.acceptSummary(pub(thread, 5, { status: "idle", lastSeq: 5 }, occ(5, "turn.failed", null)));
-      expect(wakeRows()).toMatchObject([{ fromN: first!.fromN + 4, toN: first!.fromN + 4 }]);
+      expect(wakeRows()).toMatchObject([{ ns: [first!.ns[0] + 4] }]);
       sql.exec("DELETE FROM _owed WHERE call = 'SessionLog.wake'");
       await org.mutate(a, { name: "thread.done", args: { sid: agentSession } });
       await org.mutate(a, { name: "thread.reopen", args: { sid: thread } });

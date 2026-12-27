@@ -14,6 +14,7 @@ import { createEvents } from "./events.js";
 import { createFeed } from "./feed.js";
 import { makeId } from "./ids.js";
 import { createQueue } from "./queue.js";
+import { createSchedules } from "./schedules.js";
 import { emitter, signal, type Emitter } from "./signal.js";
 import { Refused, type Channel, type Client, type ClientOptions, type Stream } from "./client-interface.js";
 import type { Row } from "./feed-rows.js";
@@ -236,6 +237,13 @@ export function createClient(o: ClientOptions): Client {
       });
       if (reply.status >= 300) throw refusal(reply);
     },
+    async withdraw(sessionId, turnId) {
+      const reply = await ctx.request(`/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/cancel`, {
+        method: "POST",
+        headers: { "Idempotency-Key": `withdraw-${turnId}` },
+      });
+      if (reply.status >= 300) throw refusal(reply);
+    },
     async connectionOptions(sessionId, service) {
       const reply = await ctx.request(`/sessions/${encodeURIComponent(sessionId)}/connections/${encodeURIComponent(service)}`);
       if (reply.status >= 300) throw refusal(reply);
@@ -258,6 +266,7 @@ export function createClient(o: ClientOptions): Client {
       if (reply.status >= 300) throw refusal(reply);
       return reply.body as UploadReply;
     },
+    schedules: createSchedules(ctx),
     pending: () => queue.pending,
     failures: {
       subscribe(cb) {

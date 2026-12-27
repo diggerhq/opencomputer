@@ -251,6 +251,21 @@ describe("inbox", () => {
     const states = () => log.inside((_, state) => state.storage.sql.exec<{ id: string; state: string }>("SELECT id, state FROM inbox ORDER BY n").toArray());
     expect(await states()).toEqual([{ id: "tn_m", state: "refused" }, { id: "tn_c", state: "delivered" }]);
   });
+
+  it("drops the refused turns of agents and the platform when any later turn is taken on (work 207)", async () => {
+    const log = await openLog({ access: accessOf({ writers: ["agent:cs_parent", `user:${MATE_ID}`] }) });
+    await log.stub.accept(agent("cs_parent"), turn("tn_a"));
+    await log.stub.accept(platform, turn("tn_p"));
+    await log.stub.accept(member(MATE_ID), turn("tn_m"));
+    await log.stub.delivered("tn_a", { ok: false, code: "unavailable", message: "The agent could not be started." });
+    await log.stub.delivered("tn_p", { ok: false, code: "unavailable", message: "The agent could not be started." });
+    await log.stub.delivered("tn_m", { ok: false, code: "unavailable", message: "The agent could not be started." });
+    await log.stub.accept(agent("cs_parent"), turn("tn_b"));
+    await log.stub.delivered("tn_b", { ok: true });
+    const states = () => log.inside((_, state) => state.storage.sql.exec<{ id: string; state: string }>("SELECT id, state FROM inbox ORDER BY n").toArray());
+    // The person's own refused message stays until they send again.
+    expect(await states()).toEqual([{ id: "tn_m", state: "refused" }, { id: "tn_b", state: "delivered" }]);
+  });
 });
 
 describe("the owed drain", () => {

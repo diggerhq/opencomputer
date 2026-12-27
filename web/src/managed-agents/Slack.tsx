@@ -11,12 +11,14 @@ import {
   Check,
   CircleAlert,
   ExternalLink,
-  Loader2,
+  Loader2Icon,
   MessageSquare,
   TriangleAlert,
   X,
 } from 'lucide-react'
 import { ApiError } from '@/api/client'
+import { Loading } from '@/components/loading'
+import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState } from '@/components/empty-state'
 import { Field, Input } from '@/components/form'
@@ -187,8 +189,8 @@ export function ManagedProjectSlack({
         />
       ) : null}
       {loading ? (
-        <PanelContent className="text-muted-foreground flex items-center gap-2 text-sm">
-          <Loader2 className="size-4 animate-spin" /> Loading Slack status…
+        <PanelContent>
+          <Loading>Loading Slack status…</Loading>
         </PanelContent>
       ) : failed ? (
         <EmptyState
@@ -422,10 +424,7 @@ function SlackAutomaticSetup({
     )
     return (
       <div className="flex items-start gap-3 border-t px-5 py-4">
-        <Loader2
-          className="text-muted-foreground mt-0.5 size-5 animate-spin"
-          aria-hidden
-        />
+        <Spinner size={20} className="text-muted-foreground mt-0.5" />
         <div>
           <p className="text-sm font-medium">{verification.title}</p>
           <p className="text-muted-foreground text-sm">
@@ -491,7 +490,7 @@ function SlackAutomaticSetup({
       : view.tone === 'success'
         ? Check
         : busy
-          ? Loader2
+          ? Loader2Icon
           : Bot
 
   return (
@@ -503,17 +502,18 @@ function SlackAutomaticSetup({
       )}
     >
       <div className="flex items-start gap-3">
-        <Icon
+        <Spinner
+          icon={Icon}
+          active={busy}
+          size={20}
           className={cn(
-            'mt-0.5 size-5 shrink-0',
+            'mt-0.5',
             view.tone === 'error'
               ? 'text-status-error'
               : view.tone === 'success'
                 ? 'text-status-running'
                 : 'text-muted-foreground',
-            busy && 'animate-spin',
           )}
-          aria-hidden
         />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium">
@@ -544,9 +544,7 @@ function SlackAutomaticSetup({
               disabled={authorize.isPending}
               onClick={() => startAuthorization(resumable.id)}
             >
-              {authorize.isPending ? (
-                <Loader2 className="animate-spin" />
-              ) : null}
+              {authorize.isPending ? <Spinner /> : null}
               {authorize.isPending ? 'Opening Slack…' : view.primary!.label}
             </Button>
           ) : null}
@@ -839,7 +837,7 @@ function SlackSetupDialog({
             >
               {start.isPending ? (
                 <>
-                  <Loader2 className="animate-spin" /> Creating…
+                  <Spinner /> Creating…
                 </>
               ) : rejected ? (
                 'Try another token'

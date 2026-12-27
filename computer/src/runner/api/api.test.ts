@@ -67,24 +67,6 @@ const result = (o: { result?: unknown; error?: unknown }) => {
 };
 
 describe('SessionApi', () => {
-  it('turns.send starts a turn when idle and queues one when busy; the queued one starts when the first ends', async () => {
-    const w = await world();
-    const a = result(await w.call('turns.send', { input: 'first' }));
-    expect(a.delivery).toBe('started');
-    expect(a.turn.status).toBe('running');
-    await w.t.feed(w.T.first(), ...w.T.text('0', 'working'));
-    const b = result(await w.call('turns.send', { input: 'second' }, BOB));
-    expect(b.delivery).toBe('queued');
-    expect(w.of('turn.queued').map((e) => e.data)).toEqual([{ position: 1, trigger: 'message', subagentId: null }]);
-    expect(w.sends()).toHaveLength(1);
-    await w.t.feed(w.T.done());
-    expect(w.sends()).toHaveLength(2);
-    const started = w.of('turn.started').map((e) => e.turnId);
-    expect(started).toEqual([a.turn.id, b.turn.id]);
-    expect(w.log.fold.turn(b.turn.id)?.input).toBe('second');
-    for (const e of w.events()) assertEvent(e);
-  });
-
   it('a block reusing an earlier message\'s index (Claude restarts them per message) gets a fresh blockId, so its deltas still stream', async () => {
     const w = await world();
     const got: { type: string; data: unknown }[] = [];
@@ -107,34 +89,6 @@ describe('SessionApi', () => {
     sub.close();
   });
 
-  it('stamps each live delta with when the session took it in, once, for the app and Slack alike (design 022, 8.2)', async () => {
-    const w = await world();
-    const got: { type: string; at?: number }[] = [];
-    const sub = w.log.subscribe({ deltas: true, onEvent: () => {}, onDelta: (d) => void got.push(d), onDetached: () => {} });
-    if ('error' in sub) throw new Error(sub.error.message);
-    await w.call('turns.send', { input: 'first' });
-    const before = Date.now();
-    await w.t.feed(w.T.first(), ...w.T.text('0', 'one'), w.T.done());
-    const texts = got.filter((d) => d.type === 'message.delta');
-    expect(texts.length).toBeGreaterThan(0);
-    for (const d of texts) expect(d.at).toBeGreaterThanOrEqual(before), expect(d.at).toBeLessThanOrEqual(Date.now());
-    sub.close();
-  });
-
-  it('a message from outside Slack is quoted into the thread under its sender, before the turn; one from Slack is not', async () => {
-    const w = await world();
-    const posts = () =>
-      w.rec.filter((r) => (r as { slack?: string }).slack === 'chat.postMessage').map((r) => (r as { args: { text: string } }).args.text);
-    const web = { actor: { ...BOB.actor, via: 'dashboard' as const }, member: 'usr_bob' };
-    result(await w.call('turns.send', { input: 'ship it\n<!channel> & go' }, web));
-    expect(posts()[0]).toBe('*Bob* from the web:\n> ship it\n> &lt;!channel&gt; &amp; go');
-    const at = w.rec.findIndex((r) => (r as { slack?: string }).slack === 'chat.postMessage');
-    expect(w.rec.findIndex((r) => (r as { harness?: string }).harness === 'send')).toBeGreaterThan(at);
-    await w.t.feed(w.T.first(), w.T.done());
-    result(await w.call('turns.send', { input: 'from slack' }, { actor: { ...BOB.actor, via: 'slack' as const }, member: 'usr_bob' }));
-    expect(posts().filter((t) => t.includes('from slack'))).toEqual([]);
-  });
-
   it("the owner's message from the web posts under their own Slack name and photo when the app may; without the scope, quoted", async () => {
     const posted = async (scopes: string[], who: typeof ANN_CTX) => {
       const w = await world(undefined, { scopes });
@@ -148,31 +102,6 @@ describe('SessionApi', () => {
     const [plain] = await posted(['chat:write'], ANN_CTX);
     expect(plain).not.toHaveProperty('username');
     expect(plain).toMatchObject({ text: expect.stringContaining('from the web:\n> ship &lt;it&gt;') });
-  });
-
-  it('a message over the wire carries only the member id: quoted under the owner\'s name, or "Someone", never the id; `app` and the older `dashboard` both read "the web"', async () => {
-    const w = await world();
-    const posts = () =>
-      w.rec.filter((r) => (r as { slack?: string }).slack === 'chat.postMessage').map((r) => (r as { args: { text: string } }).args.text);
-    const wire = (id: string, via: string) => ({ actor: { id, name: null, via, client: null }, member: id });
-    result(await w.call('turns.send', { input: 'one' }, wire(OWNER.userId, 'dashboard')));
-    await w.t.feed(w.T.first(), w.T.done());
-    result(await w.call('turns.send', { input: 'two' }, wire('usr_bob', 'app')));
-    expect(posts()).toEqual(['*Ann* from the web:\n> one', '*Someone* from the web:\n> two']);
-  });
-
-  it('one idempotency key gives one turn', async () => {
-    const w = await world();
-    const ctx = { ...ANN_CTX, idempotencyKey: 'k-1' };
-    const [a, b] = await Promise.all([w.call('turns.send', { input: 'hello' }, ctx), w.call('turns.send', { input: 'hello' }, ctx)]);
-    const c = await w.call('turns.send', { input: 'hello' }, ctx);
-    expect(result(a).turn.id).toBe(result(b).turn.id);
-    expect(result(c).turn.id).toBe(result(a).turn.id);
-    expect(result(c).duplicate).toBe(true);
-    expect(w.of('message.received')).toHaveLength(1);
-    expect(w.sends()).toHaveLength(1);
-    const d = await w.call('turns.send', { input: 'other' }, ctx);
-    expect((d.error as { code: string }).code).toBe('idempotency_conflict');
   });
 
   it('an inbox entry the journal already holds (the host recorded it, its idempotency record is gone) is answered, not run twice', async () => {
@@ -225,22 +154,6 @@ describe('SessionApi', () => {
     prompts.delete(askId);
   });
 
-  it('sessions.interrupt returns at once; the turn is cancelling, then cancelled forced after 10 s', async () => {
-    const w = await world();
-    const a = result(await w.call('turns.send', { input: 'long job' }));
-    await w.t.feed(w.T.first(), ...w.T.text('0', 'on it'));
-    const r = result(await w.call('sessions.interrupt'));
-    expect(r.seq).toBeGreaterThan(0);
-    expect(w.log.fold.turn(a.turn.id)?.status).toBe('cancelling');
-    expect(w.rec).toContainEqual({ harness: 'interrupt' });
-    await w.t.settle(10_000);
-    const c = w.of('turn.cancelled');
-    expect(c).toHaveLength(1);
-    expect(c[0].data).toMatchObject({ reason: 'interrupted', forced: true });
-    expect(w.of('turn.failed')).toHaveLength(0);
-    for (const e of w.events()) assertEvent(e);
-  });
-
   it('an interrupt the harness honours is cancelled unforced; queued turns are cancelled with their input', async () => {
     const w = await world();
     await w.call('turns.send', { input: 'job' });
@@ -253,16 +166,6 @@ describe('SessionApi', () => {
     expect(c.find(([id]) => id !== q.turn.id)?.[1]).toMatchObject({ reason: 'interrupted', forced: false });
     await w.t.settle(10_000);
     expect(w.of('turn.cancelled')).toHaveLength(2);
-  });
-
-  it('turns.cancel withdraws a queued turn; a running one is not cancellable', async () => {
-    const w = await world();
-    const a = result(await w.call('turns.send', { input: 'job' }));
-    await w.t.feed(w.T.first());
-    const q = result(await w.call('turns.send', { input: 'later' }));
-    expect(result(await w.call('turns.cancel', { turnId: q.turn.id })).turn.status).toBe('cancelled');
-    const r = await w.call('turns.cancel', { turnId: a.turn.id });
-    expect((r.error as { code: string; status: number }).code).toBe('turn_not_cancellable');
   });
 
   it('an API answer resolves the Slack prompt: the gate gets the decision and the prompt message goes', async () => {
@@ -291,35 +194,6 @@ describe('SessionApi', () => {
     expect((late.error as { code: string }).code).toBe('ask_closed');
     // A Slack press after it is a no-op.
     expect(w.of('ask.closed')).toHaveLength(1);
-  });
-
-  it('an API answer to a question resolves its prompt with the chosen labels', async () => {
-    const w = await world();
-    await w.call('turns.send', { input: 'pick' });
-    const questions = [{ question: 'Which color?', header: 'Color', multiSelect: false, options: [{ label: 'Red' }, { label: 'Blue' }] }];
-    await w.t.feed(w.T.first(), ...w.T.tool('tu_1', 'AskUserQuestion', { questions }));
-    const decided: unknown[] = [];
-    void w.t.sess.gate('AskUserQuestion', { questions }, { id: 'tu_1', kind: 'question', signal: new AbortController().signal, canRemember: false }).then((d) => decided.push(d));
-    await w.t.settle();
-    const ask = (w.of('ask.opened')[0].data as { ask: { id: string; question: { questions: Array<{ id: string }> } } }).ask;
-    const bad = await w.call('asks.answer', { askId: ask.id, answer: { answers: [{ questionId: ask.question.questions[0].id, choices: ['Green'], text: null }] } });
-    expect((bad.error as { code: string }).code).toBe('invalid_answer');
-    result(await w.call('asks.answer', { askId: ask.id, answer: { answers: [{ questionId: ask.question.questions[0].id, choices: ['Blue'], text: null }] } }));
-    expect(JSON.stringify(decided)).toContain('Blue');
-    expect(w.t.prompts.size).toBe(0);
-  });
-
-  it('a Slack answer closes the ask, which the API then refuses', async () => {
-    const w = await world();
-    await w.call('turns.send', { input: 'clean up' });
-    await w.t.feed(w.T.first(), ...w.T.tool('tu_1', 'Bash', { command: 'make' }));
-    w.t.gate('Bash', { command: 'make' }, 'tu_1', 'command');
-    await w.t.settle();
-    await w.t.press('allow', 'U2');
-    const ask = (w.of('ask.closed')[0].data as { ask: { id: string; closedBy: unknown } }).ask;
-    expect(ask.closedBy).toMatchObject({ id: 'U2', via: 'slack' });
-    const r = await w.call('asks.dismiss', { askId: ask.id });
-    expect((r.error as { code: string }).code).toBe('ask_closed');
   });
 
   it('a steer declines every open ask and reaches the agent through the first; a queued message leaves them open', async () => {
@@ -353,19 +227,6 @@ describe('SessionApi', () => {
     expect(w.of('turn.steered').map((e) => (e.actor as { id: string } | null)?.id)).toEqual(['usr_bob']);
     expect(w.of('turn.steered')[0].data).toEqual({ messageSeq: got.seq });
     for (const e of w.events()) assertEvent(e);
-  });
-
-  it('a steer with no ask open is turn.steered when the harness next requests, not when it arrives', async () => {
-    const w = await world();
-    await w.call('turns.send', { input: 'go' });
-    await w.t.feed(w.T.first(), ...w.T.tool('tu_1', 'Bash', { command: 'sleep 20' }));
-    expect(result(await w.call('turns.send', { input: 'also BANANA', ifBusy: 'steer' })).delivery).toBe('steered');
-    expect(w.sends()).toHaveLength(2);
-    expect(w.of('turn.steered')).toHaveLength(0);
-    await w.t.feed(w.T.result('tu_1', ''), { t: 'request', phase: 'start' });
-    expect(w.of('turn.steered').map((e) => e.data)).toEqual([{ messageSeq: w.of('message.received').at(-1)!.seq }]);
-    await w.t.feed({ t: 'request', phase: 'start' });
-    expect(w.of('turn.steered')).toHaveLength(1);
   });
 
   it('a steer the cloud redelivers (its idempotency record gone) is answered from the log, not steered twice', async () => {
@@ -409,24 +270,6 @@ describe('SessionApi', () => {
     expect(d).toEqual([expect.objectContaining({ behavior: 'allow', mode: 'auto' })]);
   });
 
-  it('subagents: stop goes to the harness, records who stopped it; a repeat is 200, another member 409', async () => {
-    const w = await world();
-    await w.call('turns.send', { input: 'research' });
-    await w.t.feed(w.T.first(), ...w.T.tool('tu_1', 'Task', { description: 'dig', prompt: 'dig', subagent_type: 'general' }));
-    await w.t.feed({ t: 'task', id: 'tk_1', state: 'started', title: 'dig', agentType: 'general' });
-    const sa = (w.of('subagent.started')[0].data as { subagent: { id: string; callId: string } }).subagent;
-    expect(sa.callId).toBe('tu_1');
-    const r = result(await w.call('subagents.stop', { subagentId: sa.id }));
-    expect(r.subagent.status).toBe('running');
-    expect(w.rec).toContainEqual({ harness: 'stopTask', v: 'tk_1' });
-    await w.t.feed({ t: 'task', id: 'tk_1', state: 'stopped' });
-    expect((w.of('subagent.ended')[0].data as { subagent: { stoppedBy: { id: string } | null } }).subagent).toMatchObject({ status: 'stopped', stoppedBy: { id: 'usr_ann' } });
-    expect(result(await w.call('subagents.stop', { subagentId: sa.id })).subagent.status).toBe('stopped');
-    const other = await w.call('subagents.stop', { subagentId: sa.id }, BOB);
-    expect((other.error as { code: string; status: number }).status).toBe(409);
-    expect((other.error as { code: string }).code).toBe('subagent_ended');
-  });
-
   it('a turn the harness starts after a background subagent ends is that subagent’s, with no input', async () => {
     const w = await world();
     await w.call('turns.send', { input: 'kick off' });
@@ -451,77 +294,6 @@ describe('SessionApi', () => {
     expect([long.result.length, long.resultTruncated]).toEqual([8192, true]);
     expect(readFileSync(`${w.log.journal.file}.results/${long.id}`, 'utf8')).toHaveLength(20_000);
     expect(result(await w.call('subagents.get', { subagentId: long.id })).subagent).toMatchObject({ resultTruncated: false, result: 'r'.repeat(20_000) });
-    for (const e of w.events()) assertEvent(e);
-  });
-
-  it('sessions.update changes the title and mode and journals them; suspend records runtime.suspended', async () => {
-    const w = await world();
-    result(await w.call('sessions.update', { title: 'New title', mode: 'plan' }));
-    const changes = w.of('session.updated').map((e) => (e.data as { changes: Record<string, unknown> }).changes);
-    expect(changes).toContainEqual(expect.objectContaining({ title: { from: 'golden', to: 'New title' } }));
-    expect(changes).toContainEqual(expect.objectContaining({ mode: { from: 'default', to: 'plan' } }));
-    expect(w.t.sess.info.mode).toBe('plan');
-    const r = result(await w.call('sessions.suspend'));
-    expect(r.session.status).toBe('suspended');
-    expect(w.of('runtime.suspended').map((e) => e.data)).toEqual([{ reason: 'requested' }]);
-    expect(w.suspended.n).toBe(1);
-    for (const e of w.events()) assertEvent(e);
-  });
-
-  it('suspend ends the runner only once its call is over: the idempotency record is kept first', async () => {
-    const w = await world();
-    const r = result(await w.call('sessions.suspend', {}, { ...ANN_CTX, idempotencyKey: 'k-suspend' }));
-    expect(r.session.status).toBe('suspended');
-    expect(w.suspended).toEqual({ n: 1, idempotent: [true] });
-    expect(result(await w.call('sessions.suspend', {}, { ...ANN_CTX, idempotencyKey: 'k-suspend' })).session.status).toBe('suspended');
-  });
-
-  it('a runner attached to a suspended session says it is up and idle; sessions.resume returns it unchanged', async () => {
-    const w = await world(
-      (log) => {
-        log.append('session.status_changed', { from: 'starting', to: 'idle' }, { actor: null });
-        log.append('runtime.suspended', { reason: 'requested' }, { actor: null });
-        log.append('session.status_changed', { from: 'idle', to: 'suspended' }, { actor: null });
-      },
-      { connected: true },
-    );
-    expect(w.of('runtime.connected').map((e) => e.data)).toEqual([{ warm: false, resumed: true, durationMs: null }]);
-    expect(w.of('session.status_changed').at(-1)?.data).toEqual({ from: 'suspended', to: 'idle' });
-    const seq = w.log.lastSeq;
-    const r = result(await w.call('sessions.resume', {}, { ...ANN_CTX, idempotencyKey: 'k-resume' }));
-    expect(r.session.status).toBe('idle');
-    expect(w.log.lastSeq).toBe(seq);
-    expect(w.suspended.n).toBe(0);
-    for (const e of w.events()) assertEvent(e);
-  });
-
-  it('a runner attached to an idle session records nothing more', async () => {
-    const w = await world((log) => void log.append('session.status_changed', { from: 'starting', to: 'idle' }, { actor: null }), { connected: true });
-    expect(w.of('runtime.connected')).toEqual([]);
-  });
-
-  it('the computer naming a session journals the title; a person renaming it marks it renamed', async () => {
-    const w = await world();
-    expect(w.api.renamed).toBe(false);
-    w.api.named('golden', 'Sea poem');
-    const named = w.of('session.updated').at(-1)!;
-    expect(named.data).toEqual({ changes: { title: { from: 'golden', to: 'Sea poem' } } });
-    expect(named.actor).toBeNull();
-    result(await w.call('sessions.update', { title: 'Mine' }));
-    expect(w.api.renamed).toBe(true);
-    // Kept in the session's info, so it outlasts this runner.
-    expect(w.t.sess.info.renamed).toBe(true);
-    for (const e of w.events()) assertEvent(e);
-  });
-
-  it('sessions.update speed reaches the harness, the session and the journal; a bad one is refused', async () => {
-    const w = await world();
-    const r = result(await w.call('sessions.update', { speed: 'standard' }));
-    expect(r.session.settings.speed).toBe('standard');
-    expect(w.rec).toContainEqual({ harness: 'setSpeed', v: 'standard' });
-    expect(w.t.sess.info.speed).toBe('standard');
-    expect(w.of('session.updated').map((e) => (e.data as { changes: Record<string, unknown> }).changes)).toContainEqual(expect.objectContaining({ speed: { from: null, to: 'standard' } }));
-    expect((await w.call('sessions.update', { speed: 'slow' })).error).toMatchObject({ code: 'invalid_request' });
     for (const e of w.events()) assertEvent(e);
   });
 

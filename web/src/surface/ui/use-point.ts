@@ -31,4 +31,4 @@ export const barWidth = (canLink: boolean, coarse: boolean) => (coarse ? 182 : 1
 
 // The surface they float on: paper lifted off paper by its shadow and a hair of ink, no drawn box.
 export const FLOAT =
-  'bg-popover text-popover-foreground rounded-[9px] shadow-[0_0_0_0.5px_rgb(20_19_17/0.14),0_1px_2px_rgb(20_19_17/0.05),0_8px_24px_-6px_rgb(20_19_17/0.16)] dark:shadow-[0_0_0_0.5px_rgb(255_255_255/0.16),0_8px_24px_-6px_rgb(0_0_0/0.6)]'
+  'bg-popover text-popover-foreground rounded-lg shadow-float'

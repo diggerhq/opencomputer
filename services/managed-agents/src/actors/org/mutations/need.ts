@@ -6,11 +6,14 @@ import { parse } from "../parse-json.js";
 import { answerCause } from "../contract.js";
 import { answerNotice, closeNeed, openNeeds, readNeed, settle, type NeedAnswer, type NeedRec } from "../needs.js";
 import { readSession, type SessionRec } from "../records.js";
+import { RESUME } from "../schedule-need.js";
+import { scheduleOfNeed, type ScheduleRec } from "../schedule-rows.js";
 import type { Tx } from "../tx.js";
 import { isOwnSession, seesSession, writesSession } from "../who-may.js";
 import type { Principal } from "../../../auth/principal.js";
 import { optStr } from "./args.js";
-import { applied, refuse, type MutationFn, type MutationRefusal } from "./outcome.js";
+import { applied, refuse, type MutationFn, type MutationOutcome, type MutationRefusal } from "./outcome.js";
+import { scheduleChange, scheduleEnd } from "./schedule.js";
 import type { MutationName, NeedOption } from "./table.js";
 
 /** The need `needId` names and its thread, if `p` may see the thread. */
@@ -53,6 +56,8 @@ const needAnswer: MutationFn = (tx, p, args) => {
   if (index !== null && (index < 0 || index >= options.length)) return refuse("invalid_request", "option");
   const answer: NeedAnswer = { ...(index !== null ? { option: index } : {}), ...(words !== null ? { text: words } : {}), via: index !== null ? "choice" : "reply" };
   const by = byOf(p);
+  const schedule = index === null ? null : scheduleOfNeed(tx.sql, need.id);
+  if (schedule) return pressed(tx, p, args, schedule, options[index!]!.label);
   closeNeed(tx, need, "answered", by, answer);
   settle(tx, s.id);
   const choice = index !== null ? options[index]! : null;
@@ -62,6 +67,12 @@ const needAnswer: MutationFn = (tx, p, args) => {
   tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: answerNotice({ need, choice: choice?.label ?? null }, openNeeds(tx.sql, s.id)), ifBusy: "steer" }, cause: "platform:reply" });
   return applied({ turnId });
 };
+
+/** A choice on the platform's own need about a schedule does what it says, and sends no turn: the need closes with it (`scheduleChanged`). */
+function pressed(tx: Tx, p: Principal, args: Record<string, unknown>, l: ScheduleRec, label: string): MutationOutcome {
+  const at = { ...args, sid: l.session_id, scheduleId: l.id };
+  return label === RESUME ? scheduleChange(tx, p, { ...at, status: "active" }, {}) : scheduleEnd(tx, p, at, {});
+}
 
 /** `need.withdraw { needId, why? }`: the thread's own agent's, for a question that no longer matters. */
 const needWithdraw: MutationFn = (tx, p, args) => {

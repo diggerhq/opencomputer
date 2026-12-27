@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useLocation, useParams } from 'react-router-dom'
-import { FolderKanban, Loader2 } from 'lucide-react'
+import { FolderKanban } from 'lucide-react'
+import { Loading } from '@/components/loading'
 import { EmptyState } from '@/components/empty-state'
 import { Panel } from '@/components/panel'
 import { Button } from '@/components/ui/button'
@@ -21,11 +22,7 @@ export default function ProjectDetail() {
   })
 
   if (project.isLoading) {
-    return (
-      <div className="flex min-h-64 items-center justify-center">
-        <Loader2 className="text-muted-foreground size-5 animate-spin" />
-      </div>
-    )
+    return <Loading center className="min-h-64" />
   }
   if (!project.data || project.isError) {
     return (

@@ -164,7 +164,7 @@ export function HighlightBar({ sid }: { sid: string }) {
       role="toolbar"
       aria-label="Act on the selected text"
       data-highlight-bar
-      className={`${FLOAT} animate-in fade-in-0 zoom-in-97 ease-snappy fixed z-50 flex items-stretch overflow-hidden duration-150 ${below ? 'origin-top' : 'origin-bottom'}`}
+      className={`${FLOAT} animate-in fade-in-0 zoom-in-97 ease-snappy fixed z-overlay flex items-stretch overflow-hidden duration-150 ${below ? 'origin-top' : 'origin-bottom'}`}
       style={style}
       // Keep the selection while pressing a button.
       onMouseDown={(e) => e.preventDefault()}

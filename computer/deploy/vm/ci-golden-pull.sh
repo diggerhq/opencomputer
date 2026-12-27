@@ -43,7 +43,7 @@
 #      A golden built by hand (any other name) is never removed. Then every
 #      golden/.base/*.qcow2 that no golden links (link count 1).
 #
-# Test hooks (src/ci/vm-ci-golden-pull.test.ts): OC_CI_PULL_MARKER, OC_CI_PULL_ENV,
+# Overrides, to run it against stand-ins: OC_CI_PULL_MARKER, OC_CI_PULL_ENV,
 # OC_CI_PULL_PIN, OC_CI_PULL_REGISTRY (http(s)://host[:port] instead of
 # https://ghcr.io), OC_CI_PULL_BUILD (instead of ci-golden/build.sh),
 # OC_CI_PULL_STATUS (a command printing oc-ci's status JSON), OC_CI_PULL_LOCK.

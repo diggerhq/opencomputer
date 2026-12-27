@@ -12,6 +12,7 @@ import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 import { ChevronRight } from 'lucide-react'
 import { PaintMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import {
   Collapsible,
   CollapsibleContent,
@@ -32,9 +33,12 @@ import {
   type Item,
   type Step,
   type SubRow,
+  takesBack,
 } from '../store/transcript'
 import { lookOf, seqOf, threadRef } from '../store/passage'
 import { routeView, sentFrom } from '../store/routes'
+import { whenInWords } from '../store/schedule-words'
+import { useIsPhone } from '../phone/context'
 import { MessageActs } from './Acts'
 import { AskBlock } from './AskBlock'
 import { MessageAttachments, SessionScope } from './Attachments'
@@ -104,17 +108,17 @@ function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
         {item.open && (
           <>
             {' · '}
-            <button className={LINK} onClick={() => surface.openThread(item.open!)}>
+            <Pressable className={LINK} onClick={() => surface.openThread(item.open!)}>
               Open
-            </button>
+            </Pressable>
           </>
         )}
         {item.undo && (
           <>
             {' · '}
-            <button className={LINK} onClick={() => surface.undo(item.undo!)}>
+            <Pressable className={LINK} onClick={() => surface.undo(item.undo!)}>
               Undo
-            </button>
+            </Pressable>
           </>
         )}
         {item.undone && (
@@ -139,12 +143,12 @@ function Fixes({ fix }: { fix: Fix }) {
   return (
     <span className="-my-0.5 flex flex-none gap-1">
       {billing && (
-        <Button size="xs" variant="secondary" className="text-meta h-6" onClick={() => surface.openExternal(billing)}>
+        <Button size="xs" variant="secondary" onClick={() => surface.openExternal(billing)}>
           Add credits
         </Button>
       )}
       {connections && (
-        <Button size="xs" variant="ghost" className="text-meta h-6" onClick={() => surface.openExternal(connections)}>
+        <Button size="xs" variant="ghost" onClick={() => surface.openExternal(connections)}>
           {fix === 'credits' ? 'Use your own key' : 'Check connected keys'}
         </Button>
       )}
@@ -287,7 +291,7 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
   const nowEntry = entries[entries.length - 1]
   // Only the latest few stay in view, so a long turn holds its height.
   const [all, setAll] = useState(false)
-  const hidden = all ? 0 : Math.max(0, entries.length - LIVE_TAIL)
+  const before = Math.max(0, entries.length - LIVE_TAIL)
   const spoken =
     nowEntry?.kind === 'step'
       ? nowEntry.title
@@ -298,7 +302,7 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
           : 'Starting'
   return (
     <div className="max-w-180" data-live="running">
-      <div data-nocopy="" className={cn('text-muted-foreground text-meta flex items-center gap-1.5', HANG.fold)}>
+      <div data-nocopy="" className={cn('relative z-2 text-muted-foreground text-meta flex items-center gap-1.5', HANG.fold)}>
         <span className={SLOT}>
           <Mk mark="working" small />
         </span>
@@ -310,20 +314,23 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
       </div>
       {entries.length > 0 && (
         <div className={cn(STEPS, HANG.steps)}>
-          {hidden > 0 && (
-            <button
+          {before > 0 && (
+            <Pressable
               type="button"
-              className={cn(FOLD, 'self-start')}
-              onClick={() => setAll(true)}
+              aria-expanded={all}
+              // Open, it stays in view down a long turn, so it can be closed from anywhere in it.
+              // The steps going past it are covered in the pane's padding above too.
+              className={cn(FOLD, 'self-start', all && "bg-background before:bg-background sticky top-0 z-1 self-stretch py-1 before:absolute before:inset-x-0 before:bottom-full before:h-6 before:content-['']")}
+              onClick={() => setAll(!all)}
             >
               <span className={SLOT}>
-                <ChevronRight className="size-3.5" />
+                <ChevronRight className={cn('size-3.5 transition-transform', all && 'rotate-90')} />
               </span>
-              {amount(hidden)}
+              {all ? 'Hide' : ''} {amount(before)}
               {item.whole ? '' : '+'} earlier
-            </button>
+            </Pressable>
           )}
-          {entries.slice(hidden).map((en) => (
+          {entries.slice(all ? 0 : before).map((en) => (
             <EntryView key={en.key} entry={en} />
           ))}
         </div>
@@ -609,7 +616,7 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
           {[item.author, item.via].filter(Boolean).join(' · ')}
         </div>
       )}
-      <SentFrom turn={item.key} text={item.text} />
+      {item.run ? <Scheduled run={item.run} /> : <SentFrom turn={item.key} text={item.text} />}
       <div data-msg-text className={cn(pending && 'opacity-60')}>
         {item.text && <div data-find><Rich text={item.text} size="reading" /></div>}
         {item.attachments && (
@@ -635,9 +642,30 @@ function SentFrom({ turn, text }: { turn: string; text: string }) {
   const title = useS((s) => (from ? s.rows.session.get(from)?.title : null))
   if (!from || text.includes(`/t/${from}`)) return null
   return (
-    <button type="button" className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openThread(from)}>
+    <Pressable type="button" className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openThread(from)}>
       From <span className="underline underline-offset-2">{title || 'another thread'}</span>
-    </button>
+    </Pressable>
+  )
+}
+
+// What a run began with (design 027): the schedule's instruction, under when it runs. The schedule opens
+// in the thread it is on; one that has ended is only named.
+function Scheduled({ run }: { run: string }) {
+  const surface = useSurface()
+  const phone = useIsPhone()
+  const sid = useContext(SessionContext)
+  const s = useS((st) => {
+    const of = sid ? st.rows.session.get(sid)?.runOf : null
+    if (of) return st.rows.schedule.get(of.scheduleId)
+    // A turn in the schedule's own thread: the one whose last run it is, or the only one there.
+    const here = [...st.rows.schedule.values()].filter((x) => x.sessionId === sid)
+    return here.find((x) => x.lastRun?.id === run) ?? (here.length === 1 ? here[0] : undefined)
+  })
+  if (!s) return <div className="text-muted-foreground text-meta mb-0.5">Schedule</div>
+  return (
+    <Pressable className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openSchedule(s, phone)}>
+      Schedule · {whenInWords(s.when)}
+    </Pressable>
   )
 }
 
@@ -658,7 +686,6 @@ function NotSent({ item }: { item: Extract<Item, { kind: 'user' }> }) {
             <Button
               size="xs"
               variant="secondary"
-              className="text-meta h-6"
               onClick={() => {
                 surface.send(sid, item.text)
                 surface.dismissUnsent(sid, item.key)
@@ -670,7 +697,6 @@ function NotSent({ item }: { item: Extract<Item, { kind: 'user' }> }) {
           <Button
             size="xs"
             variant="ghost"
-            className="text-meta h-6"
             onClick={() => surface.dismissUnsent(sid, item.key)}
           >
             Dismiss
@@ -720,7 +746,8 @@ function dock(
 }
 
 // Above the composer, in the order sent: each message the agent will read,
-// with what it waits on and a way to send it now.
+// with what it waits on, a way to send it now, and to take it back to edit
+// or remove before the agent reads it.
 function Dock({ sid, items }: { sid: string; items: UserItem[] }) {
   const surface = useSurface()
   const now = useNow(items.some((i) => i.behind))
@@ -738,6 +765,11 @@ function Dock({ sid, items }: { sid: string; items: UserItem[] }) {
           now={now}
           action={item === last && item.state !== 'sending'}
           onSendNow={() => surface.stop(sid)}
+          onWithdraw={
+            takesBack(item)
+              ? (edit) => surface.withdraw(sid, item, { edit })
+              : undefined
+          }
         />
       ))}
     </div>
@@ -749,12 +781,20 @@ function Waiting({
   now,
   action,
   onSendNow,
+  onWithdraw,
 }: {
   item: UserItem
   now: number
   action: boolean
   onSendNow: () => void
+  onWithdraw?: (edit: boolean) => Promise<void>
 }) {
+  const [taking, setTaking] = useState(false)
+  const takeBack = (edit: boolean) => {
+    if (!onWithdraw || taking) return
+    setTaking(true)
+    void onWithdraw(edit).finally(() => setTaking(false))
+  }
   const slow = useLate(item.state === 'sending', SLOW_SEND_MS)
   const box = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -791,7 +831,7 @@ function Waiting({
           {[item.author, item.via].filter(Boolean).join(' · ')}
         </div>
       )}
-      <SentFrom turn={item.key} text={item.text} />
+      {item.run ? <Scheduled run={item.run} /> : <SentFrom turn={item.key} text={item.text} />}
       <div className="text-foreground/80 line-clamp-3">
         <Rich text={item.text} size="reading" />
       </div>
@@ -810,12 +850,38 @@ function Waiting({
             </>
           )}
         </span>
+        {onWithdraw && (
+          <>
+            <Tip label="Back to the box to change it (↑ in an empty box)">
+              <Button
+                size="xs"
+                variant="ghost"
+                className="flex-none"
+                disabled={taking}
+                onClick={() => takeBack(true)}
+              >
+                Edit
+              </Button>
+            </Tip>
+            <Tip label="Take it back before the agent reads it">
+              <Button
+                size="xs"
+                variant="ghost"
+                className="flex-none"
+                disabled={taking}
+                onClick={() => takeBack(false)}
+              >
+                Remove
+              </Button>
+            </Tip>
+          </>
+        )}
         {action && (
           <Tip label="Stop the current step so the agent reads this now (⌘↵ or Ctrl+↵ when sending)">
             <Button
               size="xs"
               variant={long ? 'secondary' : 'ghost'}
-              className="text-meta h-6 flex-none"
+              className="flex-none"
               onClick={onSendNow}
             >
               Send now
@@ -1085,6 +1151,9 @@ function Transcript(props: {
         take.current = true
       }
     }
+    // The view growing back gives the room back (a phone's keyboard going down, a waiting message
+    // read): the page left the end for a reader who has not moved since, so it follows again.
+    if (!over && still.current.over && take.current && !pinned.current) pin(true)
     // Steps folding to one line can bring the end back into view.
     if (!over && pinned.current) still.current.over = false
     return fresh
@@ -1336,8 +1405,10 @@ function Transcript(props: {
         {!atEnd && (
           <Button
             size="sm"
-            variant="outline"
-            className="bg-popover shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full"
+            variant="float"
+            shape="pill"
+            // Not over the few lines a phone's keyboard leaves: it is back once the keyboard is down.
+            className="absolute bottom-3 left-1/2 z-2 -translate-x-1/2 in-data-[keyboard]:hidden"
             onClick={() => {
               const el = ref.current
               if (!el) return

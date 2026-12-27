@@ -20,6 +20,8 @@ export type Item =
       text: string
       author: string | null
       via?: string
+      // A schedule's instruction (design 027), which its run began with: no person's message.
+      run?: string
       at: string
       state?: Delivery
       reason?: string
@@ -118,6 +120,10 @@ const PAGE_TOOL = /(?:^|_|\.|\/)page_(?:edit|read)$/
 const withoutSlackHeader = (text: string | null): string | null =>
   text && text.replace(/^\[Slack: from [^\n]*\]\n?/gm, '').trim()
 
+// Only a message the agent will read later can be taken back: one still
+// sending, or waiting on the computer to start, has no turn to leave yet.
+export const takesBack = (i: Item): i is Extract<Item, { kind: 'user' }> => i.kind === 'user' && (i.state === 'waiting' || i.state === 'next')
+
 // One rule for what a turn shows (work 133, 187): every message the agent
 // writes stays in view, in order, from its first streamed token; what it does
 // between its messages (steps, thinking) is one line for the whole turn, last
@@ -192,8 +198,10 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
     switch (e.type) {
       case 'message.received': {
         // Input the platform writes is not drawn as a message (R15).
-        if (e.actor?.via === 'platform' || e.actor?.id === 'platform') break
-        const said = withoutSlackHeader(str(d.input)) ?? ''
+        // A schedule's run is: the person wrote its words.
+        const run = str(d.runId) ?? undefined
+        if (!run && (e.actor?.via === 'platform' || e.actor?.id === 'platform')) break
+        const said = run ? (str(d.input) ?? '') : (withoutSlackHeader(str(d.input)) ?? '')
         const text = answered?.get(said) ?? said
         // The event's own array is kept: an unchanged item compares equal by field.
         const attachments = Array.isArray(d.attachments) && d.attachments.length ? (d.attachments as ItemAttachment[]) : undefined
@@ -208,9 +216,10 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
             kind: 'user',
             key: messageKey(e),
             text,
-            author: name && name !== e.actor?.id && e.actor?.id !== me ? name : null,
+            author: !run && name && name !== e.actor?.id && e.actor?.id !== me ? name : null,
             via: e.actor?.via && VIA[e.actor.via],
             at: e.createdAt,
+            ...(run && { run }),
             ...(attachments && { attachments }),
           }
           const delivery = str(d.delivery)
@@ -333,14 +342,29 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         read((u) => !u.queued && u.turnId === e.turnId, e.createdAt)
         break
       }
-      case 'turn.cancelled':
+      case 'turn.cancelled': {
         settle(e)
+        // Taken back before it started: its message goes, with no line for it.
+        if (d.reason === 'withdrawn') {
+          const i = unread.findIndex((u) => u.queued && u.turnId === e.turnId)
+          if (i >= 0) {
+            unread.splice(i, 1)
+            break
+          }
+        }
         // A queued message whose turn is withdrawn before it starts comes
         // first; steers the stopped turn did not take start the next one.
         read((u) => u.queued && u.turnId === e.turnId, e.createdAt)
         items.push({ kind: 'line', key: e.id, text: 'Stopped', tone: 'muted', at: e.createdAt })
         read((u) => u.turnId === e.turnId, e.createdAt)
         break
+      }
+      // A steer taken back unread: it goes.
+      case 'message.withdrawn': {
+        const i = unread.findIndex((u) => u.seq === d.messageSeq)
+        if (i >= 0) unread.splice(i, 1)
+        break
+      }
       case 'turn.completed':
         settle(e, typeof d.durationMs === 'number' ? d.durationMs : null)
         read((u) => !u.queued && u.turnId === e.turnId, e.createdAt)
@@ -501,9 +525,14 @@ export function unsent(
   }
   for (const i of inbox) {
     if (i.kind !== 'turn' || mine.has(i.id) || !i.text) continue
-    if (i.by.startsWith('agent:') || i.by === 'platform') continue
     const reason = i.error ? sayFailure({ code: i.error, reason: i.message ?? '' }) : undefined
     const fix: Fix | undefined = i.error && OUT_OF_CREDITS.has(i.error) ? 'credits' : undefined
+    if (i.by.startsWith('agent:') || i.by === 'platform') {
+      // An agent's or the platform's turn refused is not sent again, so it says so here. Only one refused
+      // for credits also makes the thread need the person (derive.ts `refusalIsTheirs`, work 207).
+      if (i.error) out.push({ kind: 'line', key: `${i.id}:refused`, text: `A message from ${i.by === 'platform' ? 'OpenComputer' : 'an agent'} was not taken on · ${reason}`, tone: 'error', at: i.at, fix })
+      continue
+    }
     // Already drawn as received (a Slack message is, before admission): say
     // under it that the agent never took it on, or nothing would (work 164).
     if (seen.has(i.id)) {

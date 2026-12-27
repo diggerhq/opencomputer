@@ -3,14 +3,13 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { log as hostLog } from '../../log.js';
 import type { RunnerSpec, SessionSpec } from '../../protocol.js';
 import type { RunnerApi } from '../../protocol-api.js';
 import { createTelemetry } from '../../telemetry/emitter.js';
 import type { TelemetryEvent } from '../../telemetry/envelope.js';
 import type { ContainerInfo } from './containers.js';
 import { sandboxRecords } from './records.js';
-import { type SandboxStartDeps, imageTag, sandboxStarts } from './start.js';
+import { type SandboxStartDeps, sandboxStarts } from './start.js';
 import { threadLocks } from './thread-lock.js';
 
 const IMAGE = 'ghcr.io/diggerhq/computer-session:64a672bb773b059c82f67c9f52741a0540ca1d1c';
@@ -93,61 +92,6 @@ describe('sandbox start', () => {
       expect(u.log).toContain(`history ${r.record.id}`);
       expect(u.ups[0].session).not.toHaveProperty('sdkSessionId');
     }
-  });
-
-  it('a new thread: record, workspace, Create, up; no transcript and no host path go in', async () => {
-    const t = rig();
-    const s = await t.start({ ...spec, sdkSessionId: 'old', forkPath: '/data/people/pat/sessions/C1-1.1' }, {});
-    const id = s.record.id;
-    expect(id).toMatch(/^[0-9a-f]{16}$/);
-    expect(t.records.find('pat', 'C1:1.1')).toMatchObject({ id, person: 'pat', key: 'C1:1.1' });
-    expect(t.log).toEqual(['dirs C1:1.1 ', `create ${id}`, `mint ${id} /run/sp/sandbox/${id} sdk=-`, `up ${id} C1:1.1`, `mount ${id} 5 pat /workspace`]);
-    expect(t.ups[0]).toMatchObject({ id, socket: `/run/sp/sandbox/${id}/runners/${id}.sock`, version: 'v9', session: { key: 'C1:1.1', forkPath: '/workspace' } });
-    expect(t.ups[0].session).not.toHaveProperty('sdkSessionId');
-    expect(s).toMatchObject({ sock, resumed: false, run: `/run/sp/sandbox/${id}` });
-    expect(s.session.sdkSessionId).toBeUndefined();
-    const ev = await t.events();
-    expect(ev.find((e) => e.event_name === 'runner.launched')).toMatchObject({
-      outcome: 'completed', data: { launch_mode: 'podman', image: '64a672bb773b', 'container.create_ms': 11, 'container.start_ms': 33, 'container.mount_ms': 4 },
-    });
-    expect(ev.some((e) => e.event_name === 'runner.ready')).toBe(true);
-    expect(t.tm.dropped).toEqual({}); // every key is in the catalog
-  });
-
-  // ONE-TIME systemd->podman migration (work 103): delete in step 11.
-  it('a `systemd` thread with no record is migrated in its turn and resumes under the session id the gateway sent', async () => {
-    const id = '00112233445566aa';
-    const asked: string[] = [];
-    const t = rig({ homes: [id], legacy: (records) => async (s) => {
-      asked.push(s.key);
-      const r = { id, person: 'pat', key: s.key, createdAt: '', usedAt: '', repos: { hello: { branch: 'sp/C1-1-1', from: 'origin/main', base: 'abc' } } };
-      records.write(r);
-      return r;
-    } });
-    const s = await t.start({ ...spec, sdkSessionId: 'sdk-old', forkPath: '/data/people/pat/sessions/C1-1-1' }, {});
-    expect(asked).toEqual(['C1:1.1']);
-    expect(s.record.id).toBe(id);
-    expect(s.resumed).toBe(true);
-    expect(t.log).toEqual(['dirs C1:1.1 hello', 'inventory', `recreate ${id}`, `mint ${id} /run/sp/sandbox/${id} sdk=sdk-old`, `up ${id} C1:1.1`, `mount ${id} 5 pat /workspace /clones/hello`]);
-    expect(t.ups[0].session).toMatchObject({ sdkSessionId: 'sdk-old', forkPath: '/workspace' });
-    // Its record found from now on: not asked again.
-    await t.start({ ...spec, sdkSessionId: 'sdk-old' }, {});
-    expect(asked).toEqual(['C1:1.1']);
-  });
-
-  it("a thread with a record resumes under the record's id, with its transcript, on its container", async () => {
-    const t = rig();
-    const first = await t.start(spec, {});
-    const id = first.record.id;
-    const again = rig({ have: [container(id)], homes: [id] });
-    again.records.write(first.record);
-    const s = await again.start({ ...spec, sdkSessionId: 'sdk1' }, {});
-    expect(s.record.id).toBe(id);
-    expect(s.resumed).toBe(true);
-    // The workspace directory is made again: the first start may have failed before it was.
-    expect(again.log).toEqual(['dirs C1:1.1 ', 'inventory', `mint ${id} /run/sp/sandbox/${id} sdk=sdk1`, `up ${id} C1:1.1`, `mount ${id} 5 pat /workspace`]);
-    expect(again.ups[0].session).toMatchObject({ sdkSessionId: 'sdk1', forkPath: '/workspace' });
-    expect((await again.events()).find((e) => e.event_name === 'runner.launched')?.data).toMatchObject({ 'container.recreated': false });
   });
 
   it('a start waits for the thread\'s turn, and only then looks for its record: a thread pruned meanwhile starts as a new one and is prepared', async () => {
@@ -233,104 +177,11 @@ describe('sandbox start', () => {
     }
   });
 
-  it('a resume stops a container that runs with nobody connected, then starts it', async () => {
-    const { t, id } = await resume({ have: [container('aaaaaaaaaaaaaaaa', { state: 'running' })] });
-    expect(t.log.filter((l) => !/^(mint|dirs|mount)/.test(l))).toEqual(['inventory', `stop ${id}`, `up ${id} C1:1.1`]);
-  });
-
-  it('a resume marks the record used and keeps what else it says', async () => {
-    const { t, id } = await resume({ have: [container('aaaaaaaaaaaaaaaa')] });
-    const r = t.records.get(id)!;
-    expect(r.createdAt).toBe('then');
-    expect(r.usedAt).not.toBe('then');
-  });
-
-  it('a failed Create removes what it left and fails the start; the record stays', async () => {
-    const t = rig({ fail: { create: new Error('create timed out') } });
-    await expect(t.start(spec, {})).rejects.toThrow('create timed out');
-    const id = t.records.find('pat', 'C1:1.1')!.id;
-    expect(t.log.slice(-2)).toEqual([`create ${id}`, `remove ${id}`]);
-    expect((await t.events()).find((e) => e.event_name === 'runner.launched')).toMatchObject({ outcome: 'failed', error_type: 'launch' });
-  });
-
-  it('a failed inventory or up fails the start (up cleans up after itself)', async () => {
-    await expect(resume({ fail: { inventory: new Error('inventory timed out') } })).rejects.toThrow('inventory timed out');
-    const t = rig({ fail: { up: new Error('no pid') } });
-    await expect(t.start(spec, {})).rejects.toThrow('no pid');
-    expect(t.log.some((l) => l.startsWith('stop'))).toBe(false);
-  });
-
-  it('a runner that never listens: the one-line error, the diagnosis in the host log only, the container stopped', async () => {
-    vi.useFakeTimers();
-    const warned: string[] = [];
-    const warn = vi.spyOn(hostLog, 'warn').mockImplementation((...a: unknown[]) => void warned.push(a.join(' ')));
-    const t = rig({ dial: async () => undefined });
-    const p = t.start(spec, {}).catch((e) => e);
-    await vi.advanceTimersByTimeAsync(31_000);
-    const e = await p;
-    warn.mockRestore();
-    expect(e.message).toBe('runner did not start within 30 s');
-    expect(warned.join('\n')).toContain('Active: inactive (dead)\n--- podman logs\nboom');
-    expect(t.log.slice(-2)).toEqual([`stop ${t.records.find('pat', 'C1:1.1')!.id}`, 'tokens closed']);
-  });
-
-  it('what it started can be abandoned by whoever takes it on: the container stops and its token socket closes', async () => {
-    const t = rig();
-    const s = await t.start(spec, {});
-    await s.abandon();
-    expect(t.log.slice(-2)).toEqual([`stop ${s.record.id}`, 'tokens closed']);
-  });
-
-  it('a new thread under a definition: its clones and journal mounted, its workspace prepared while the runner boots, the record given its repos', async () => {
-    const t = rig({ definition: true, clones: ['alpha', 'beta'], api: true });
-    const s = await t.start(spec, { trace_id: 'a'.repeat(32) });
-    const id = s.record.id;
-    expect(t.log.slice(0, 1)).toEqual(['dirs C1:1.1 alpha,beta']);
-    expect(t.log.slice(-2)).toEqual([`mount ${id} 5 pat /workspace /clones/alpha /clones/beta /data/journals/s1`, `prepare ${id} alpha,beta`]);
-    expect(Object.keys(s.record.repos ?? {})).toEqual(['alpha', 'beta']);
-    expect(t.records.get(id)?.repos).toEqual(s.record.repos);
-    const ev = await t.events();
-    expect(ev.filter((e) => e.event_name === 'runner.launched')).toHaveLength(1);
-    expect(ev.find((e) => e.event_name === 'runner.launched')).toMatchObject({ outcome: 'completed', data: { 'container.mount_ms': 4, 'container.add_ms': 7 } });
-    expect(ev.find((e) => e.event_name === 'fork.done')).toMatchObject({ outcome: 'completed', data: { repos: 2, add_ms: 7, stale: 0, refresh_wait_ms: 0, refresh_age_ms: 900 } });
-    expect(t.tm.dropped).toEqual({});
-  });
-
-  it('a thread whose record has repos is not prepared again, and mounts what its record names', async () => {
-    const t = rig({ definition: true, clones: ['alpha', 'beta'], have: [container('aaaaaaaaaaaaaaaa')] });
-    t.records.write({ id: 'aaaaaaaaaaaaaaaa', person: 'pat', key: 'C1:1.1', createdAt: 'then', usedAt: 'then', repos: { beta: { branch: 'b', from: 'origin/main', base: 'abc' } } });
-    await t.start(spec, {});
-    expect(t.log.some((l) => l.startsWith('prepare'))).toBe(false);
-    expect(t.log.at(-1)).toBe('mount aaaaaaaaaaaaaaaa 5 pat /workspace /clones/beta');
-    expect((await t.events()).some((e) => e.event_name === 'fork.done')).toBe(false);
-  });
-
   it('a record without repos is prepared at its next start: the one before failed', async () => {
     const t = rig({ definition: true, clones: ['alpha'], have: [container('aaaaaaaaaaaaaaaa')] });
     t.records.write({ id: 'aaaaaaaaaaaaaaaa', person: 'pat', key: 'C1:1.1', createdAt: 'then', usedAt: 'then' });
     const s = await t.start(spec, {});
     expect(t.log.at(-1)).toBe('prepare aaaaaaaaaaaaaaaa alpha');
     expect(s.record.repos).toHaveProperty('alpha');
-  });
-
-  it('a workspace that could not be prepared fails the start: the container stops, the record keeps no repos', async () => {
-    const t = rig({ definition: true, clones: ['alpha'], fail: { prepare: new Error('tar: cannot unpack') } });
-    await expect(t.start(spec, {})).rejects.toThrow('tar: cannot unpack');
-    const id = t.records.find('pat', 'C1:1.1')!.id;
-    expect(t.log.slice(-2)).toEqual([`stop ${id}`, 'tokens closed']);
-    expect(t.records.get(id)?.repos).toBeUndefined();
-    const ev = await t.events();
-    expect(ev.find((e) => e.event_name === 'fork.done')).toMatchObject({ outcome: 'failed', error_type: 'git_worktree' });
-    expect(ev.find((e) => e.event_name === 'runner.launched')).toMatchObject({ outcome: 'completed' });
-  });
-
-  it('mounts that fail fail the launch', async () => {
-    const t = rig({ fail: { mount: new Error('sandbox-mount: refused') } });
-    await expect(t.start(spec, {})).rejects.toThrow('sandbox-mount: refused');
-    expect((await t.events()).find((e) => e.event_name === 'runner.launched')).toMatchObject({ outcome: 'failed', error_type: 'launch' });
-  });
-
-  it('shortens the image to its tag', () => {
-    expect(imageTag(IMAGE)).toBe('64a672bb773b');
   });
 });

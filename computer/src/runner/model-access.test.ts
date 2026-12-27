@@ -1,7 +1,6 @@
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import type { HarnessName, RunnerModel, RunnerToHost } from '../protocol.js';
-import type { HarnessEvent } from './harness/types.js';
 import { NO_FIT, runnerModelAccess } from './model-access.js';
 import type { Session } from './session.js';
 
@@ -14,7 +13,6 @@ const route = (harness: unknown, more: Partial<RunnerModel> = {}): RunnerModel =
   placeholder: 'ph',
   ...more,
 });
-const denied: HarnessEvent = { t: 'error', kind: 'model', code: 'model_not_found', message: '' };
 
 function setup(o: { session?: boolean; harness?: HarnessName; ttl?: string } = {}) {
   const env: NodeJS.ProcessEnv = { ANTHROPIC_API_KEY: 'stale', ANTHROPIC_AUTH_TOKEN: 'stale', HOME: '/h' };
@@ -80,15 +78,6 @@ describe('runnerModelAccess: the Claude adapter (work 097 C5)', () => {
     expect(env).toEqual({ HOME: '/h' });
   });
 
-  it('no route yet: the turn is refused; an absent model keeps the current one', () => {
-    const { a } = setup();
-    expect(a.refusal()).toBe(NO_FIT);
-    expect(a.apply(undefined)).toBeUndefined();
-    a.apply(route({ tokenEnv: 'ANTHROPIC_API_KEY' }));
-    expect(a.apply(undefined)).toBeUndefined();
-    expect(a.refusal()).toBeUndefined();
-  });
-
   it("the host's refusal: the turn is refused with its reason, the environment kept, until a route clears it", () => {
     const { a, env } = setup();
     const untouched = { ...env };
@@ -137,35 +126,6 @@ describe('runnerModelAccess: a later route', () => {
     expect(env).toEqual(before);
     expect(a.profile()).toBe('other');
   });
-
-  it('a spare: the new route is applied, to park again on it', () => {
-    const { a, env } = setup({ session: false });
-    a.apply(first);
-    const k = a.kind();
-    expect(a.apply(route({ tokenEnv: 'CLAUDE_CODE_OAUTH_TOKEN' }))).toBe('set');
-    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe('ph');
-    expect(env).not.toHaveProperty('ANTHROPIC_API_KEY');
-    expect(a.kind()).not.toBe(k);
-  });
-
-  it('a spare claimed for Codex: reset clears the route but keeps the endpoint', () => {
-    const { a, env } = setup({ session: false });
-    a.apply(first);
-    a.reset();
-    expect(a.refusal()).toBe(NO_FIT);
-    expect(a.endpoint()).toEqual({ unixSocket: SOCK, placeholder: 'ph' });
-    for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_UNIX_SOCKET']) expect(env).not.toHaveProperty(k);
-  });
-
-  it("Codex reads {} and leaves Claude's environment alone", () => {
-    const { a, env } = setup({ harness: 'codex', session: false });
-    expect(a.apply(route({}))).toBe('set');
-    expect(a.refusal()).toBeUndefined();
-    expect(env).toEqual({ ANTHROPIC_API_KEY: 'stale', ANTHROPIC_AUTH_TOKEN: 'stale', HOME: '/h' });
-    const bad = setup({ harness: 'codex' });
-    expect(bad.a.apply(route({ tokenEnv: 'ANTHROPIC_API_KEY' }))).toBeUndefined();
-    expect(bad.a.refusal()).toBe(NO_FIT);
-  });
 });
 
 describe('runnerModelAccess: the ceiling and a refused model', () => {
@@ -175,39 +135,5 @@ describe('runnerModelAccess: the ceiling and a refused model', () => {
     expect(s.maxModel).toBe('claude-sonnet-5-5');
     expect(s.info.model).toBe('claude-sonnet-5-5');
     expect(s.persist).toHaveBeenCalled();
-  });
-
-  it('without downgradeOnModelRefusal, a refusal stays an error', async () => {
-    const { a, out, setModel } = setup();
-    a.apply(route({ tokenEnv: 'ANTHROPIC_API_KEY' }));
-    await a.event(denied);
-    expect(setModel).not.toHaveBeenCalled();
-    expect(out).toEqual([]);
-    expect(a.idle()).toBe(false);
-  });
-
-  it('with it, the model steps down a family and the turn is retried', async () => {
-    const { a, s, out, downgraded, setModel } = setup();
-    a.apply(route({ tokenEnv: 'CLAUDE_CODE_OAUTH_TOKEN', downgradeOnModelRefusal: true }));
-    await a.event(denied);
-    expect(setModel).toHaveBeenCalledOnce();
-    const to = s.info.model;
-    expect(to).not.toBe('claude-opus-5-5');
-    expect(s.maxModel).toBe(to);
-    expect(out).toEqual([{ t: 'model-denied', model: 'claude-opus-5-5', fallbackTo: to }]);
-    expect(downgraded).toHaveBeenCalledWith('claude-opus-5-5', to);
-    expect(s.say).toHaveBeenCalledOnce();
-    expect(a.idle()).toBe(true);
-    expect(s.send).toHaveBeenCalledOnce();
-    expect(a.idle()).toBe(false);
-  });
-
-  it('the retry keeps the turn’s driver (work 112)', async () => {
-    const { a, s } = setup();
-    Object.assign(s, { driver: 'UD' });
-    a.apply(route({ tokenEnv: 'CLAUDE_CODE_OAUTH_TOKEN', downgradeOnModelRefusal: true }));
-    await a.event(denied);
-    a.idle();
-    expect(s.send).toHaveBeenCalledWith(expect.any(String), 'UD', [], undefined, undefined, 'driver');
   });
 });

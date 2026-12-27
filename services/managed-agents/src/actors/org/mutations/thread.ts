@@ -6,12 +6,12 @@ import { isPerson } from "../audience.js";
 import { parse } from "../parse-json.js";
 import { hasLink } from "../links.js";
 import { placeRefusal } from "../placement.js";
-import { chainOf, childrenOf, descendantsOf, readSession, threadOfTrack, type SessionRec } from "../records.js";
+import { childrenOf, descendantsOf, readSession, threadOfTrack, type SessionRec } from "../records.js";
 import type { Tx } from "../tx.js";
 import { isMember, isOwnSession, ownsSession, reach, seesSession } from "../who-may.js";
 import { byFor, isSid, isStr, isTid, optStr } from "./args.js";
 import { Changes } from "./changes.js";
-import { finishOf, markDone } from "./done.js";
+import { finishOf, markDone, reopenChain } from "./done.js";
 import { removeSession } from "./remove-session.js";
 import { applied, refuse, type MutationFn, type MutationRefusal } from "./outcome.js";
 import { NEED_OPTIONS_MAX, NEEDS_OPEN_MAX, type MutationName, type NeedOption } from "./table.js";
@@ -106,15 +106,6 @@ const threadDone: MutationFn = (tx, p, args) => {
   const op = ch.op({ name: "thread.done", args: { sid: t.s.id, outcome: args.outcome ?? null }, sessionId: t.s.id, audience: t.s.audience });
   return applied({ op });
 };
-
-/** The fields of a thread that is open again. */
-const OPEN = { done_at: null, outcome: null, done_by: null, earlier_at: null } as const;
-
-/** Reopen a thread and every Done thread above it (design 026 5.4), in `ch`. */
-export function reopenChain(ch: Changes, s: SessionRec): void {
-  ch.set("session", s.id, { ...OPEN, brought_back_at: ch.tx.now });
-  for (const up of chainOf(ch.tx.sql, s).slice(1)) if (up.done_at !== null) ch.set("session", up.id, { ...OPEN, brought_back_at: ch.tx.now });
-}
 
 const threadReopen: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);

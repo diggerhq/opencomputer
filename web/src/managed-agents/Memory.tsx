@@ -6,8 +6,9 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { BookOpen, Download, Loader2, Plus } from 'lucide-react'
+import { BookOpen, Download, Plus } from 'lucide-react'
 import { ApiError } from '@/api/client'
+import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState } from '@/components/empty-state'
 import { Field, Select, Textarea } from '@/components/form'
@@ -624,11 +625,7 @@ function MemoryResourceDocuments({
             disabled={exportResource.isPending}
             onClick={() => exportResource.mutate()}
           >
-            {exportResource.isPending ? (
-              <Loader2 className="animate-spin" />
-            ) : (
-              <Download />
-            )}
+            {exportResource.isPending ? <Spinner /> : <Download />}
             Export
           </Button>
           <Button size="sm" onClick={() => setCreating(true)}>
@@ -673,9 +670,7 @@ function MemoryResourceDocuments({
             disabled={documents.isFetchingNextPage}
             onClick={() => void documents.fetchNextPage()}
           >
-            {documents.isFetchingNextPage ? (
-              <Loader2 className="animate-spin" />
-            ) : null}
+            {documents.isFetchingNextPage ? <Spinner /> : null}
             Load more
           </Button>
         </PanelFooter>
@@ -748,7 +743,7 @@ function MemoryResourceDocuments({
           >
             <Textarea
               id="memory-create-text"
-              className="min-h-40 font-mono text-xs"
+              className="field-sizing-fixed min-h-40 font-mono text-xs"
               value={draft.text}
               onChange={(event) =>
                 setDraft({ ...draft, text: event.target.value })
@@ -777,7 +772,7 @@ function MemoryResourceDocuments({
               }
               onClick={() => create.mutate()}
             >
-              {create.isPending ? <Loader2 className="animate-spin" /> : null}
+              {create.isPending ? <Spinner /> : null}
               Create
             </Button>
           </DialogFooter>
@@ -820,7 +815,7 @@ function MemoryResourceDocuments({
                 <Textarea
                   aria-label="Current text"
                   readOnly
-                  className="mt-2 min-h-32 font-mono text-xs"
+                  className="mt-2 field-sizing-fixed min-h-32 font-mono text-xs"
                   value={editor.conflict.document.text}
                 />
                 <div className="mt-2 flex gap-2">
@@ -877,7 +872,7 @@ function MemoryResourceDocuments({
               >
                 <Textarea
                   id="memory-edit-text"
-                  className="min-h-64 font-mono text-xs"
+                  className="field-sizing-fixed min-h-64 font-mono text-xs"
                   value={editor.text}
                   onChange={(event) =>
                     setEditor({ ...editor, text: event.target.value })
@@ -898,7 +893,7 @@ function MemoryResourceDocuments({
               disabled={!editor || Boolean(editor.conflict) || save.isPending}
               onClick={() => editor && save.mutate(editor)}
             >
-              {save.isPending ? <Loader2 className="animate-spin" /> : null}
+              {save.isPending ? <Spinner /> : null}
               Save
             </Button>
           </DialogFooter>

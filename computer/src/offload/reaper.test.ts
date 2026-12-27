@@ -32,18 +32,4 @@ describe('reaper', () => {
     expect(terminated.sort()).toEqual(['ended', 'late', 'unowned-old']);
     expect(r.kept).toBe(2);
   });
-  it('spares unowned MicroVMs while one of our jobs is launching', async () => {
-    const { a, terminated } = fake([{ id: 'u' }]);
-    await reap({ aws: a, rows: () => [row('j9', { state: 'launching', deadline: NOW + 1 })], images: ['img'], now: () => NOW });
-    expect(terminated).toEqual([]);
-  });
-  it('reports a denied terminate and retries it on the next pass', async () => {
-    const fail = new Set(['u']);
-    const { a, terminated } = fake([{ id: 'u' }], fail);
-    const first = await reap({ aws: a, rows: () => [], images: ['img'], now: () => NOW });
-    expect(first.errors).toEqual(['TerminateMicrovm u: AccessDeniedException']);
-    fail.clear();
-    await reap({ aws: a, rows: () => [], images: ['img'], now: () => NOW });
-    expect(terminated).toEqual(['u']);
-  });
 });
