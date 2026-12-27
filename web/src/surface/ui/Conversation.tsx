@@ -398,6 +398,35 @@ function SettledWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
   )
 }
 
+// ---- what another thread's agent sent this one ----
+
+// One line: whose it is, and how it begins. Opened, the whole of it and the way to that thread.
+function Passed({ item }: { item: Extract<Item, { kind: 'passed' }> }) {
+  const surface = useSurface()
+  const thread = useS((s) => (item.from ? s.rows.session.get(item.from) : undefined))
+  return (
+    <Collapsible className="max-w-180" data-passed>
+      <CollapsibleTrigger data-fold className={cn(FOLD, HANG.fold)}>
+        <span className={SLOT}>
+          <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+        </span>
+        <span className="min-w-0 truncate text-left">
+          <span className="font-medium">{thread?.title || 'Another thread'}</span>
+          <span className="group-data-[state=open]:hidden"> · {firstLine(item.text)}</span>
+        </span>
+      </CollapsibleTrigger>
+      <CollapsibleContent className={cn(FOLD_BODY, HANG.body, 'text-muted-foreground text-meta')}>
+        <Rich text={item.text} />
+        {thread && (
+          <Pressable className={cn(LINK, 'mt-1 self-start')} onClick={() => surface.openThread(thread.id)}>
+            Open thread
+          </Pressable>
+        )}
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
 // ---- subagents: one group of rows, one line each (work 148) ----
 
 const count = (n: number) =>
@@ -522,6 +551,7 @@ const ESTIMATE: Partial<Record<RowKind, number>> = {
   agent: 24,
   work: 20,
   line: 20,
+  passed: 20,
   file: 144,
   sent: 74,
 }
@@ -925,6 +955,8 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
       return <SentElsewhere op={item.op} />
     case 'subagents':
       return <SubagentGroup subs={item.subs} />
+    case 'passed':
+      return <Passed item={item} />
     case 'line':
       return <Line item={item} />
   }
