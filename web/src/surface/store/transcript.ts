@@ -609,7 +609,7 @@ function pageLine(args: OpRow['args']): string | null {
 }
 
 // One line per structural change an agent made, with its Undo (A18, R15):
-// "Moved under X · Undo", "Renamed from X · Undo".
+// "Moved under X · Undo", "Renamed from X · Undo", "Made a bot · Undo".
 export function opLines(
   ops: Iterable<OpRow>,
   where: { sessionId: string },
@@ -666,6 +666,7 @@ export function opLines(
     let text: string | null = null
     if (op.name === 'thread.place' && 'parent' in a) text = a.parent ? `Moved under **${names.thread(a.parent)}**` : 'Moved out to the top'
     else if (op.name === 'thread.rename' && before?.title) text = `Renamed from **${before.title}**`
+    else if (op.name === 'thread.bot') text = (op.args as MutationArgs['thread.bot']).bot ? 'Made a bot' : 'Made an ordinary thread again'
     else if (op.name === 'page.set') text = pageLine(op.args)
     if (!text) continue
     out.push({

@@ -184,8 +184,9 @@ Every thread gets the same work tools. On itself (`src/runner/work-tools.ts`):
 `withdraw_need`, `mark_ready`, `propose_done`, `add_result` and
 `review_summary`. On the threads around it (`src/runner/reach-tools.ts`):
 `list_work`, `place_thread` and `rename` (itself or a thread under it),
-`tell_thread` (steers a thread under it, or queues to its parent) and
-`stop_thread`. `doc_read` and `doc_edit` (`src/runner/doc-tools.ts`) read and
+`tell_thread` (steers a thread under it, or queues to its parent),
+`stop_thread`, `set_bot` (makes itself, or a top-level thread it started, a
+bot) and `mark_done` (a bot ends a thread it started). `doc_read` and `doc_edit` (`src/runner/doc-tools.ts`) read and
 edit the Doc of its top-level thread. Each is one call to the backend, which
 decides what it may touch; every call made from inside a tool call carries
 that call's anchor (`src/runner/anchor.ts`).
