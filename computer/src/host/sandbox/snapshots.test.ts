@@ -43,9 +43,9 @@ function setup(answer: (call: number, script: string) => Promise<string>, histor
 
 describe('thread snapshots (work 183)', () => {
   it('reads the script by position', () => {
-    expect(parseSnapshot('1\tok\tabc\tdef\tsp/k\t2\n2\tok\tnone\t-\t-\t0\n', ['alpha', 'beta', 'gamma'])).toEqual({
-      alpha: { ok: true, snapshot: 'abc', head: 'def', branch: 'sp/k', leftOut: 2 },
-      beta: { ok: true, snapshot: 'none', head: '-', branch: null, leftOut: 0 },
+    expect(parseSnapshot('1\tok\tabc\tdef\tsp/k\t2\tbbb\n2\tok\tnone\t-\t-\t0\t-\n', ['alpha', 'beta', 'gamma'])).toEqual({
+      alpha: { ok: true, snapshot: 'abc', head: 'def', branch: 'sp/k', leftOut: 2, base: 'bbb' },
+      beta: { ok: true, snapshot: 'none', head: '-', branch: null, leftOut: 0, base: null },
       gamma: { ok: false, error: 'no result' },
     });
     expect(parseSnapshot('1\tfailed\tfatal: no\n', ['alpha'])).toEqual({ alpha: { ok: false, error: 'fatal: no' } });
@@ -54,7 +54,7 @@ describe('thread snapshots (work 183)', () => {
   it('runs one at a time per thread, and once more for turns that ended meanwhile', async () => {
     let release!: () => void;
     const first = new Promise<void>((r) => (release = r));
-    const { s, calls } = setup(async (n) => (n === 1 && (await first), '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabc\tdef\tsp/k\t0\n'));
+    const { s, calls } = setup(async (n) => (n === 1 && (await first), '1\tok\tabc\tdef\tsp/k\t0\tbbb\n2\tok\tabc\tdef\tsp/k\t0\tbbb\n'));
     const done = s.turnEnded('r1');
     await s.turnEnded('r1');
     await s.turnEnded('r1');
@@ -66,7 +66,7 @@ describe('thread snapshots (work 183)', () => {
 
   it('restores a thread from its last snapshot: fetched in a helper, laid back in its container', async () => {
     const { s, calls } = setup(async (_n, script) =>
-      script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tnone\t-\t-\t0\n'
+      script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\tbbb\n2\tok\tnone\t-\t-\t0\t-\n'
       : script === 'ws-restore-fetch.sh' ? 'alpha\tok\n'
       : 'alpha\tok\tsp/k\tdef\n');
     await s.turnEnded('r1');
@@ -74,12 +74,22 @@ describe('thread snapshots (work 183)', () => {
     expect(await s.restore('r2', fresh, ['alpha', 'beta', 'gamma'])).toEqual(new Map([['alpha', 'restored on sp/k at def']]));
     expect(calls.slice(1)).toEqual([
       { script: 'ws-restore-fetch.sh', args: ['/workspace', 'T1-C1-1-1', 'alpha=abc'], binds: [{ src: '/data/people/p/sessions/T1-C1-1-1', dst: '/workspace' }] },
-      { script: 'ws-restore.sh', args: ['/workspace', 'T1-C1-1-1', 'alpha=abc:def:sp/k'], in: 'r2' },
+      { script: 'ws-restore.sh', args: ['/workspace', 'T1-C1-1-1', 'alpha=abc:bbb:sp/k'], in: 'r2' },
     ]);
   });
 
+  it('fetches nothing for a repository GitHub has as it was, and restores none GitHub has no commit for', async () => {
+    const { s, calls } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tbbb\tbbb\tsp/k\t0\tbbb\n2\tok\tabc\tdef\tsp/k\t0\t-\n' : 'alpha\tok\tsp/k\tbbb\n'));
+    await s.turnEnded('r1');
+    const out = await s.restore('r2', { ...record, id: 'r2' }, ['alpha', 'beta']);
+    expect(out).toEqual(new Map([['beta', 'not restored: GitHub has no commit to lay its changes on'], ['alpha', 'restored on sp/k at bbb']]));
+    expect(calls.slice(1).map((c) => [c.script, c.args])).toEqual([['ws-restore.sh', ['/workspace', 'T1-C1-1-1', 'alpha=bbb:bbb:sp/k']]]);
+    expect(await s.verify(record, 0)).toBe('beta has no commit on GitHub to lay its changes on');
+    expect(calls.length).toBe(2); // nothing to read back
+  });
+
   it('verifies a thread by reading its snapshot back, after taking one when the last is older than its last use', async () => {
-    const { s, calls } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : 'alpha\tok\nbeta\tok\n'));
+    const { s, calls } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\tbbb\n2\tok\tabd\tdef\tsp/k\t0\tbbb\n' : 'alpha\tok\nbeta\tok\n'));
     expect(await s.verify(record, Date.now())).toBeUndefined();
     expect(calls.map((c) => c.script)).toEqual(['ws-snapshot.sh', 'ws-restore-fetch.sh']);
     expect(calls[1]).toMatchObject({ args: ['/tmp/verify', 'T1-C1-1-1', 'alpha=abc', 'beta=abd'], binds: [] });
@@ -88,16 +98,16 @@ describe('thread snapshots (work 183)', () => {
   });
 
   it('does not verify a failed snapshot, a repository with none, or one the mirror does not give back', async () => {
-    const { s } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tnone\t-\t-\t0\n2\tfailed\tfatal: no\n' : ''));
+    const { s } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tnone\t-\t-\t0\t-\n2\tfailed\tfatal: no\n' : ''));
     expect(await s.verify(record, 0)).toBe("alpha has no GitHub origin to mirror, beta's snapshot failed: fatal: no");
-    const t = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : 'alpha\tok\nbeta\tfailed\tthe mirror has nothing\n'));
+    const t = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\tbbb\n2\tok\tabd\tdef\tsp/k\t0\tbbb\n' : 'alpha\tok\nbeta\tfailed\tthe mirror has nothing\n'));
     expect(await t.s.verify(record, 0)).toBe("beta's snapshot not read back: the mirror has nothing");
   });
 
   it('saves one object per turn: numbered, indexed, and given the last saved manifest; a failed one never fails the history', async () => {
     const urls = async (_p: string, _t: string, o?: string) => ({ putUrl: `https://t3/${o ?? 'claude.tar.gz'}`, getUrl: 'https://t3/get' });
     let turnRow = `turn\tok\t99\t${Buffer.from('5 aa .claude/x.jsonl\n').toString('base64')}\n`;
-    const { s, calls } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tnone\t-\t-\t0\n' : `history\tok\t1234\n${turnRow}`), urls,
+    const { s, calls } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\tbbb\n2\tok\tnone\t-\t-\t0\t-\n' : `history\tok\t1234\n${turnRow}`), urls,
       () => ({ packages: ['ripgrep'], lock: 'L' }));
     await s.turnEnded('r1');
     const [full, turnUrl, index, ...old] = String(calls[1]!.stdin).split('\n');
@@ -120,7 +130,7 @@ describe('thread snapshots (work 183)', () => {
   it('numbers turns from the bucket, so a thread that moves to another computer never writes a turn twice', async () => {
     const urls = async (_p: string, _t: string, o?: string) => ({ putUrl: `https://t3/${o ?? 'claude.tar.gz'}`, getUrl: `https://t3/${o ?? 'claude.tar.gz'}` });
     const m = Buffer.from('5 aa .claude/x.jsonl\n').toString('base64');
-    const answer = async (_n: number, script: string) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tnone\t-\t-\t0\n' : `history\tok\t1234\nturn\tok\t99\t${m}\n`);
+    const answer = async (_n: number, script: string) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\tbbb\n2\tok\tnone\t-\t-\t0\t-\n' : `history\tok\t1234\nturn\tok\t99\t${m}\n`);
     // another computer saved turns 1 to 7: this one, with no state of its own, goes on at 8 from its manifest
     const { s, calls, bucket } = setup(answer, urls, undefined, fakeBucket({ turn: 7, manifest: Buffer.from('3 bb .claude/x.jsonl\n').toString('base64') }));
     await s.turnEnded('r1');
@@ -149,9 +159,9 @@ describe('thread snapshots (work 183)', () => {
 
   it('does not verify a thread whose history was not saved', async () => {
     const urls = async () => ({ putUrl: 'https://t3/put', getUrl: 'https://t3/get' });
-    const { s } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : script === 'ws-history.sh' ? 'history\tfailed\tupload: HTTP 500\n' : 'alpha\tok\nbeta\tok\n'), urls);
+    const { s } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\tbbb\n2\tok\tabd\tdef\tsp/k\t0\tbbb\n' : script === 'ws-history.sh' ? 'history\tfailed\tupload: HTTP 500\n' : 'alpha\tok\nbeta\tok\n'), urls);
     expect(await s.verify(record, Date.now())).toBe('its history is not saved: upload: HTTP 500');
-    const t = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : script === 'ws-history.sh' ? 'history\tnone\n' : 'alpha\tok\nbeta\tok\n'), urls);
+    const t = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\tbbb\n2\tok\tabd\tdef\tsp/k\t0\tbbb\n' : script === 'ws-history.sh' ? 'history\tnone\n' : 'alpha\tok\nbeta\tok\n'), urls);
     expect(await t.s.verify(record, Date.now())).toBeUndefined(); // no transcript yet: nothing to lose
   });
 });

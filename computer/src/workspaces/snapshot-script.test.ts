@@ -49,13 +49,24 @@ beforeAll(async () => {
   git(clone, 'add', '-A');
   git(clone, 'commit', '--quiet', '-m', 'first');
   git(clone, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+  git(clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD'); // what GitHub has
   git(clone, 'worktree', 'add', '--quiet', '-b', 'sp/k1', wt);
 });
 afterAll(() => void server.close());
 
 describe('ws-snapshot.sh', () => {
-  it('pushes the worktree as one commit on HEAD: changes, deletions and new files, never ignored ones or big ones', async () => {
-    git(wt, 'commit', '--quiet', '--allow-empty', '-m', 'unpushed');
+  it('pushes nothing when GitHub has HEAD and the worktree is clean, and touches no branch', async () => {
+    const head = git(wt, 'rev-parse', 'HEAD');
+    expect(await snapshot()).toBe(`1\tok\t${head}\t${head}\tsp/k1\t0\t${head}\n`);
+    expect(inMirror('for-each-ref', '--format=%(refname)')).toBe('');
+    expect(asked).toEqual([]);
+  });
+
+  it('pushes only what GitHub does not have: changes, deletions, new files and commits since the base, never ignored or big files', async () => {
+    const baseSha = git(wt, 'rev-parse', 'HEAD');
+    writeFileSync(path.join(wt, 'c.txt'), 'committed\n');
+    git(wt, 'add', 'c.txt');
+    git(wt, 'commit', '--quiet', '-m', 'unpushed');
     const head = git(wt, 'rev-parse', 'HEAD');
     writeFileSync(path.join(wt, 'a.txt'), 'a\nchanged\n');
     unlinkSync(path.join(wt, 'gone.txt'));
@@ -70,18 +81,21 @@ describe('ws-snapshot.sh', () => {
     const status = git(wt, 'status', '--porcelain');
 
     const [repo] = Object.values(parseSnapshot(await snapshot(), ['widgets']));
-    expect(repo).toMatchObject({ ok: true, head, branch: 'sp/k1', leftOut: 1 });
+    expect(repo).toMatchObject({ ok: true, head, branch: 'sp/k1', leftOut: 1, base: baseSha });
+    expect(asked).toEqual([expect.objectContaining({ kind: 'thread-mirror', repos: ['acme/widgets'] })]);
     const snap = (repo as { snapshot: string }).snapshot;
     expect(snap).not.toBe(head);
     expect(inMirror('rev-parse', 'refs/threads/T1-C1-1-1')).toBe(snap);
-    expect(inMirror('rev-parse', `${snap}^`)).toBe(head);
+    // Two commits of their own, none of the repository's history: what was deleted, then what changed or was added.
+    expect(inMirror('rev-list', snap).split('\n')).toHaveLength(2);
+    expect(inMirror('ls-tree', '-r', '--name-only', `${snap}^`)).toBe('gone.txt');
+    expect(inMirror('show', '-s', '--format=%B', snap)).toContain(`Base: ${baseSha}\nHead: ${head}`);
+    expect(() => inMirror('cat-file', '-e', baseSha)).toThrow();
     // With SNAP_TURN, the same commit is kept at the turn's own ref too.
     await run(script, ['--turn=7', workspace, 'T1-C1-1-1', 'widgets'], { env });
-    // A second run may fall in the next second, so its commit id may differ: the files are the same.
-    const turn = inMirror('rev-parse', 'refs/thread-turns/T1-C1-1-1/000007');
-    expect(inMirror('rev-parse', 'refs/threads/T1-C1-1-1')).toBe(turn);
-    expect(inMirror('rev-parse', `${turn}^{tree}`)).toBe(inMirror('rev-parse', `${snap}^{tree}`));
-    expect(inMirror('ls-tree', '-r', '--name-only', snap).split('\n')).toEqual(['.gitignore', 'a.txt', 'link', 'new file.txt', 'sub/s.txt']);
+    expect(inMirror('rev-parse', 'refs/thread-turns/T1-C1-1-1/000007')).toBe(snap);
+    expect(inMirror('rev-parse', 'refs/threads/T1-C1-1-1')).toBe(snap);
+    expect(inMirror('ls-tree', '-r', '--name-only', snap).split('\n')).toEqual(['a.txt', 'c.txt', 'link', 'new file.txt', 'sub/s.txt']);
     expect(inMirror('show', `${snap}:a.txt`)).toBe('a\nchanged');
     // The worktree, its index and its branch are as they were.
     expect(git(wt, 'status', '--porcelain')).toBe(status);
@@ -130,9 +144,13 @@ describe('ws-restore-fetch.sh and ws-restore.sh', () => {
     rmSync(path.join(wt, '.gitattributes'), { force: true });
     writeFileSync(path.join(wt, 'a.txt'), 'a\nagain\n');
     const head = git(wt, 'rev-parse', 'HEAD');
-    const status = git(wt, 'status', '--porcelain');
     const [repo] = Object.values(parseSnapshot(await snapshot(), ['widgets']));
-    const snap = (repo as { snapshot: string }).snapshot;
+    const { snapshot: snap, base: baseSha } = repo as { snapshot: string; base: string };
+    // The commit never pushed comes back as changes on the base.
+    git(wt, 'reset', '--quiet', '--soft', baseSha);
+    git(wt, 'reset', '--quiet');
+    const status = git(wt, 'status', '--porcelain');
+    git(wt, 'reset', '--quiet', head);
     // The prune: the worktree, its branch and its commits that were never pushed go.
     git(clone, 'worktree', 'remove', '--force', wt);
     git(clone, 'branch', '-D', 'sp/k1');
@@ -144,9 +162,11 @@ describe('ws-restore-fetch.sh and ws-restore.sh', () => {
 
     const fetched = (await run(fetchScript, [workspace, 'T1-C1-1-1', `widgets=${snap}`], { env: renv })).stdout;
     expect(fetched).toBe('widgets\tok\n');
-    const restored = (await run(restoreScript, [workspace, 'T1-C1-1-1', `widgets=${snap}:${head}:sp/k1`], { env: base })).stdout;
-    expect(restored).toBe(`widgets\tok\tsp/k1\t${head}\n`);
-    expect(git(wt, 'rev-parse', 'HEAD')).toBe(head);
+    const restored = (await run(restoreScript, [workspace, 'T1-C1-1-1', `widgets=${snap}:${baseSha}:sp/k1`], { env: base })).stdout;
+    expect(restored).toBe(`widgets\tok\tsp/k1\t${baseSha}\n`);
+    expect(git(wt, 'rev-parse', 'HEAD')).toBe(baseSha);
+    expect(readFileSync(path.join(wt, 'c.txt'), 'utf8')).toBe('committed\n');
+    expect(existsSync(path.join(wt, 'gone.txt'))).toBe(false);
     expect(git(wt, 'status', '--porcelain')).toBe(status.split('\n').filter((l) => !/\.env|node_modules|big\.bin|\.gitattributes/.test(l)).join('\n'));
     expect(readFileSync(path.join(wt, 'a.txt'), 'utf8')).toBe('a\nagain\n');
     expect(existsSync(path.join(wt, '.env'))).toBe(false);
