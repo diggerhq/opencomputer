@@ -21,6 +21,7 @@ The session creates the URL with the `preview` tool and posts it in the thread. 
 | Property | Value |
 | --- | --- |
 | Name | Generated unless you ask for one. A port keeps its existing name. |
+| Limit | On the hosted service, an organization holds at most 1,000 preview names at once. Asking for another past that fails until you remove one. Re-pointing a name it already holds does not count. |
 | Access | Anyone who has the URL can open it; there is no login. A chosen name can be guessed. |
 | Traffic | Plain HTTP on that one port, including streamed responses and WebSocket upgrades. The server must not use TLS. |
 | Lifetime | While the server runs; `503` otherwise. The server stops with the session's runner, at [idle exit](/slack/threads#idle-exit). |
@@ -36,4 +37,4 @@ Next.js, Vite and webpack-dev-server dev servers refuse requests under a host na
 | Vite | `server.allowedHosts` |
 | webpack-dev-server | `allowedHosts` |
 
-{/* Sources: computer/src/runner/preview.ts; computer/src/host/previews.ts; computer/src/host/preview-probe.ts; computer/src/host/preview-proxy.ts; computer/src/protocol.ts (PreviewRequest, PreviewToolResult); computer/src/host/main.ts (SP_IDLE_MS); computer/definitions/computer/AGENTS.md ("the session parks and its jobs die with it") */}
+{/* Sources: computer/src/runner/preview.ts; computer/src/host/previews.ts; computer/src/host/preview-probe.ts; computer/src/host/preview-proxy.ts; services/managed-agents/src/actors/computer/previews.ts (PREVIEW_NAME_LIMIT); computer/src/protocol.ts (PreviewRequest, PreviewToolResult); computer/src/host/main.ts (SP_IDLE_MS); computer/definitions/computer/AGENTS.md ("the session parks and its jobs die with it") */}
