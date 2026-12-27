@@ -601,6 +601,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.connections = new ComputerConnections({
       slack: (method, body) => this.slack(method, body),
       session: (key) => this.runnerSession(key),
+      threadNames: (subject) => this.threadNames(subject),
       // Strict: a grant needs a known driver, so a session Org has no record of is its owner's alone.
       instructs: (key, userId) => this.instructs(key, userId, true),
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
@@ -1807,16 +1808,27 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       ? [...this.ctx.storage.sql.exec<{ key: string }>("SELECT runner_key AS key FROM sessions WHERE session_id = ?", sessionKey)][0]?.key
       : sessionKey;
     const key = this.liveSessionKey(runner);
-    const scheduleKey = runner && this.scheduleKey(runner);
-    const schedule = scheduleKey ? { scheduleKey } : {};
+    const schedule = runner ? this.scheduleOf(runner) : undefined;
+    // Each thread by both its names: a grant may be stored under either (design 029 4.2).
+    const sessionId = runner && this.sessionIdOf(runner);
+    const names = { ...(sessionId ? { sessionId } : {}), ...(schedule ? { scheduleKey: schedule.key, scheduleId: schedule.id } : {}) };
     if (key) {
       const ownerId = this.runnerSession(key)!.ownerId;
       const member = this.access.agents.linkOfSlack(ownerId);
-      return { sessionKey: key, ...schedule, ownerId, ...(member ? { ownerIds: [member] } : {}) };
+      return { sessionKey: key, ...names, ownerId, ...(member ? { ownerIds: [member] } : {}) };
     }
     // An app thread (work 080): its owner is a dashboard member, and their Slack user once `!link`ed.
     const row = runner ? this.apiGrantOwner(runner) : undefined;
-    return row ? { sessionKey: row.key, ...schedule, ownerId: row.ownerIds[0]!, ownerIds: row.ownerIds } : null;
+    return row ? { sessionKey: row.key, ...names, ownerId: row.ownerIds[0]!, ownerIds: row.ownerIds } : null;
+  }
+
+  async grantSubjects(subject: string): Promise<string[]> {
+    return this.threadNames(subject);
+  }
+
+  private threadNames(subject: string): string[] {
+    const row = this.api.row(subject) ?? this.api.rowByKey(subject);
+    return row ? [...new Set([row.key, row.sessionId])] : [subject];
   }
 
   /** A live session started off Slack, and its owner's identities that user-scope grants name. */
@@ -3549,12 +3561,17 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return row.ownerId ?? linkedSlackUser(this.access, row.ownerUserId ?? undefined, this.userOf);
   }
 
-  /** For a scheduled run's thread: the runner key of the thread its schedule is on, whether or not that one is live. */
+  /** The runner key of `scheduleOf`. */
   private scheduleKey(key: string): string | undefined {
-    return [...this.ctx.storage.sql.exec<{ key: string }>(
-      "SELECT t.runner_key AS key FROM sessions r JOIN sessions t ON t.session_id = r.scheduled_by WHERE r.runner_key = ?",
+    return this.scheduleOf(key)?.key;
+  }
+
+  /** For a scheduled run's thread: the runner key and id of the thread its schedule is on, whether or not that one is live. */
+  private scheduleOf(key: string): { key: string; id: string } | undefined {
+    return [...this.ctx.storage.sql.exec<{ key: string; id: string }>(
+      "SELECT t.runner_key AS key, t.session_id AS id FROM sessions r JOIN sessions t ON t.session_id = r.scheduled_by WHERE r.runner_key = ?",
       key,
-    )][0]?.key;
+    )][0];
   }
 
   /** Secrets changed: send each affected running session its new set. */

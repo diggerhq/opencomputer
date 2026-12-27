@@ -6,6 +6,9 @@
  * narrowest that has a match wins, as for secrets. A scheduled run's thread
  * also reaches what was granted for the thread its schedule is on (design 027
  * 5.6), after its own and before its owner's.
+ *
+ * A thread's grant names it by its runner key, or by its `cs_` id (design 029
+ * 4.2: read both before any writer says the id). Both are the same thread.
  */
 
 import type { ComputerServiceAttachment, Connection } from "../protocol.js";
@@ -20,8 +23,12 @@ import type { ComputerDurableObject } from "../actors/computer/durable-object.js
  */
 export interface ComputerGrantAudience {
   sessionKey: string;
+  /** The same session's `cs_` id. */
+  sessionId?: string;
   /** For a scheduled run's thread: the runner key of the thread its schedule is on, live or not. */
   scheduleKey?: string;
+  /** The same schedule's thread, by its `cs_` id. */
+  scheduleId?: string;
   ownerId: string;
   ownerIds?: string[];
 }
@@ -31,22 +38,43 @@ interface Env {
   COMPUTERS?: unknown;
 }
 
+/**
+ * One thread's grants, whichever way each names it. A label it has under both names is one grant when they agree;
+ * when they name different connections neither is used, and no wider grant takes its place: which one the person
+ * meant is not known.
+ */
+function agreed(grants: ComputerServiceAttachment[]): ComputerServiceAttachment[] {
+  const byLabel = new Map<string, ComputerServiceAttachment | null>();
+  for (const grant of grants) {
+    const label = `${grant.service}\n${grant.label}`;
+    const have = byLabel.get(label);
+    if (have === undefined) byLabel.set(label, grant);
+    else if (have && have.connectionId !== grant.connectionId) {
+      byLabel.set(label, null);
+      console.warn(JSON.stringify({ level: "warn", event: "computer.grant_conflict", service: grant.service }));
+    }
+  }
+  return [...byLabel.values()].filter((grant): grant is ComputerServiceAttachment => grant !== null);
+}
+
 /** The granted connections for a service, from the narrowest audience that has any (optionally only one label). */
 export function narrowestGrantedConnections(
   attachments: ComputerServiceAttachment[],
   audience: ComputerGrantAudience | null,
   label?: string,
 ): Connection[] {
+  const thread = (key?: string, id?: string) => (a: ComputerServiceAttachment) =>
+    a.scope === "session" && a.subject !== "" && (a.subject === key || a.subject === id);
   const tiers: Array<(a: ComputerServiceAttachment) => boolean> = [
-    (a) => !!audience && a.scope === "session" && a.subject === audience.sessionKey,
-    (a) => !!audience?.scheduleKey && a.scope === "session" && a.subject === audience.scheduleKey,
+    thread(audience?.sessionKey, audience?.sessionId),
+    thread(audience?.scheduleKey, audience?.scheduleId),
     (a) => !!audience && a.scope === "user" && (a.subject === audience.ownerId || !!audience.ownerIds?.includes(a.subject)),
     (a) => a.scope === "everyone",
   ];
   const candidates = label ? attachments.filter((a) => a.label === label) : attachments;
   for (const inTier of tiers) {
     const matched = candidates.filter(inTier);
-    if (matched.length > 0) return matched.map((a) => a.connection);
+    if (matched.length > 0) return (matched[0]!.scope === "session" ? agreed(matched) : matched).map((a) => a.connection);
   }
   return [];
 }
