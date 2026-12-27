@@ -113,7 +113,8 @@ export const CATALOG = {
   'model.denied': host('reason', 'route', 'suppressed'),
   'model.proxy_started': host('version', 'bindings'),
   // A caller's credential bound, released or refused (`code`); `key` names the credential, never its value.
-  'model.binding': host('action', 'caller', 'mode', 'key', 'code'),
+  // `spare`: the caller is a spare runner, which has no session, so the event carries no `session_key`.
+  'model.binding': host('action', 'caller', 'mode', 'key', 'code', 'spare'),
   // Work 097: the proxy refused a session's bind (`code`); the host bound the caller as refuse instead. `provider` is the profile.
   'model.profile_refused': host('caller', 'code'),
   // Upstream pool gauges every minute, counters since the previous one.
