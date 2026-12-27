@@ -6,6 +6,7 @@ import {
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { PaintMark, WaitMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Pressable } from '@/components/ui/pressable'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
@@ -19,6 +20,7 @@ import { Hint } from './Acts'
 import { I } from './icons'
 import { when } from './day-label'
 import { Mk, TitleMk } from './Mark'
+import { MenuItems, type MenuItem } from './MenuButton'
 
 // S1, design 026 4.1: the list. Things, then Loose, then the Earlier and Done
 // folds, each in `position` order, drawn as one virtual list so a long Earlier
@@ -190,71 +192,54 @@ function RowLink({ id, className }: { id: string; className?: string }) {
 }
 
 // A right-click on a thread's row: its link, to the clipboard or straight into the open thread's box.
+// The menu is the app's own, at the pointer, as PhoneRowMenu's is at the row held.
 function RowMenu() {
   const surface = useSurface()
   const open = useS((s) => s.loc.thread)
   const [at, setAt] = useState<{ id: string; x: number; y: number } | null>(null)
+  const [shown, setShown] = useState(false)
   useEffect(() => {
     const menu = (e: MouseEvent) => {
       const row = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-slot=surface-list] [data-nav^="thread:"]') : null
       if (!row || !surface.canLink) return
       e.preventDefault()
       setAt({ id: row.dataset.nav!.slice(7), x: e.clientX, y: e.clientY })
+      setShown(true)
     }
-    const away = (e: Event) => {
-      if (e.target instanceof Element && e.target.closest('[data-row-menu]')) return
-      setAt(null)
-    }
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && setAt(null)
     document.addEventListener('contextmenu', menu)
-    document.addEventListener('mousedown', away)
-    document.addEventListener('scroll', away, true)
-    document.addEventListener('keydown', key)
-    return () => {
-      document.removeEventListener('contextmenu', menu)
-      document.removeEventListener('mousedown', away)
-      document.removeEventListener('scroll', away, true)
-      document.removeEventListener('keydown', key)
-    }
+    return () => document.removeEventListener('contextmenu', menu)
   }, [surface])
-  if (!at) return null
-  const ITEM = 'hover:bg-accent focus-visible:bg-accent flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none [&_svg]:size-3.5'
-  const put = () => {
+  const put = (id: string) => {
     const key = `t:${open}`
     const st = surface.store.getState()
     const was = st.drafts[key] ?? ''
-    const url = surface.linkOf({ thread: at.id })
-    const name = st.rows.session.get(at.id)?.title || 'New thread'
+    const url = surface.linkOf({ thread: id })
+    const name = st.rows.session.get(id)?.title || 'New thread'
     surface.setDraft(key, `${was}${was && !/\s$/.test(was) ? ' ' : ''}${linked(name, url)} `)
-    setAt(null)
     setTimeout(() => document.querySelector<HTMLElement>(`[data-draft="${key}"]`)?.focus(), 30)
   }
+  const items = (): MenuItem[] => {
+    if (!at) return []
+    const list: MenuItem[] = [{ label: 'Copy link', onSelect: () => surface.copyLink({ thread: at.id }) }]
+    if (open && open !== at.id) list.push({ label: 'Link it in the box', onSelect: () => put(at.id) })
+    return list
+  }
   return (
-    <div
-      data-row-menu
-      role="menu"
-      className="bg-popover text-popover-foreground border-foreground/12 animate-in fade-in-0 fixed z-overlay min-w-44 rounded-lg border p-1 shadow-overlay duration-100"
-      style={{ top: Math.min(at.y, innerHeight - 90), left: Math.min(at.x, innerWidth - 200) }}
-    >
-      <Pressable
-        type="button"
-        role="menuitem"
-        className={ITEM}
-        onClick={() => {
-          surface.copyLink({ thread: at.id })
-          setAt(null)
-        }}
+    <DropdownMenu open={shown && !!at} onOpenChange={setShown}>
+      <DropdownMenuTrigger asChild>
+        <span aria-hidden className="pointer-events-none fixed size-0" style={at ? { top: at.y, left: at.x } : undefined} />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        sideOffset={0}
+        collisionPadding={8}
+        className="w-44"
+        // The caret goes where the item put it, or stays where it was; never to the pointer's mark.
+        onCloseAutoFocus={(e) => e.preventDefault()}
       >
-        <span className="text-muted-foreground">{I.link}</span>
-        Copy link
-      </Pressable>
-      {open && open !== at.id && (
-        <Pressable type="button" role="menuitem" className={ITEM} onClick={put}>
-          <span className="text-muted-foreground">{I.link}</span>
-          Link it in the box
-        </Pressable>
-      )}
-    </div>
+        <MenuItems items={items()} />
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
