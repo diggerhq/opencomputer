@@ -52,6 +52,7 @@ import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
 import { MIGRATIONS, SCHEMA } from "./schema.js";
 import { bool, obj } from "./event-data.js";
 import { causeOf, causeOfTurn, sayRun, sayRuns } from "./turn-cause.js";
+import { occurrenceWords, withinWords, wordsRow, type OccurrenceWords } from "./occurrence-words.js";
 import { publicTurn } from "./turns.js";
 import {
   type AppendResult,
@@ -130,7 +131,9 @@ export const INBOX_TEXT_CHARS = 280;
 /** An append during a running turn writes the summary slot when it was last written longer ago than this. */
 export const SLOT_REFRESH_MS = 30_000;
 /** The events that count as occurrences when appended (spec 35.2). */
-const OCCURRENCES = new Set(["message.received", "ask.opened", "ask.closed", "turn.completed", "turn.failed", "turn.cancelled"]);
+const OCCURRENCES = new Set(["message.received", "message.withdrawn", "ask.opened", "ask.closed", "turn.completed", "turn.failed", "turn.cancelled"]);
+/** One summary carries at most this many characters of its occurrences' words; what is left goes with the next (design 028 6.2). */
+export const SUMMARY_WORDS_CHARS = 2_000_000;
 const SWEEP_PURPOSE = "sweep";
 
 /** Event `data` whose JSON is longer than this many bytes goes to R2. */
@@ -766,14 +769,19 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const sessionId = this.sessionId();
     const org = this.meta.organizationId;
     if (!sessionId || !org) throw new Error("summary: the log does not know its organization");
-    const occurrences = this.sql
-      .exec<SummaryPub["occurrences"][number]>(`SELECT epoch, seq, kind, "by", at, cause, turn_id AS turnId, said FROM occ_pending ORDER BY epoch, seq`)
+    const waiting = this.sql
+      .exec<SummaryPub["occurrences"][number]>(
+        `SELECT epoch, seq, kind, "by", at, cause, turn_id AS turnId, said, text, truncated, message_id AS messageId, person_in AS personIn, ask FROM occ_pending ORDER BY epoch, seq`,
+      )
       .toArray();
+    const occurrences = withinWords(waiting, SUMMARY_WORDS_CHARS);
     const pub: SummaryPub = { sessionId, revision: this.meta.revision, summary: this.orgSummary(), occurrences };
     const answer = await this.peers.org(org).acceptSummary(pub);
     if (answer.revision < pub.revision) throw new Error(`summary: Org holds revision ${answer.revision}, sent ${pub.revision}`);
     this.db.transaction(() => {
       for (const o of occurrences) this.sql.exec("DELETE FROM occ_pending WHERE epoch = ? AND seq = ?", o.epoch, o.seq);
+      // The rest did not fit: Org takes occurrences only with a revision it has not seen, so they go with the next.
+      if (occurrences.length < waiting.length) this.bump(this.meta, Date.now());
     });
   }
 
@@ -958,7 +966,12 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       }
       const store = new SqlFoldStore(this.sql);
       const sessionId = m.sessionId!;
-      for (const { event } of rows) applyEvent(state, store, sessionId, event);
+      // An occurrence's words (design 028 6.2), read as each event is folded: who is in a turn is as its end found it.
+      const words = new Map<number, OccurrenceWords>();
+      for (const { event } of rows) {
+        applyEvent(state, store, sessionId, event);
+        if (OCCURRENCES.has(event.type)) words.set(event.seq, occurrenceWords(state, store, event));
+      }
       store.flush();
       touched ||= store.touchedSummary;
       const subagentsTouched = rebuilt !== null || store.touchedSubagents;
@@ -982,7 +995,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         if (!OCCURRENCES.has(r.event.type)) continue;
         occurred = true;
         this.sql.exec(
-          `INSERT OR REPLACE INTO occ_pending (epoch, seq, kind, "by", at, cause, turn_id, said) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT OR REPLACE INTO occ_pending (epoch, seq, kind, "by", at, cause, turn_id, said, text, truncated, message_id, person_in, ask) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           epoch,
           r.event.seq,
           r.event.type,
@@ -992,6 +1005,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           r.event.turnId ? (store.turn(r.event.turnId)?.turn.cause ?? causeOfTurn(this.sql, r.event.turnId)) : null,
           r.event.turnId ?? null,
           r.event.type === "turn.completed" ? Number(!bool(obj(r.event.data).silent) && !!obj(r.event.data).text) : null,
+          ...wordsRow(words.get(r.event.seq)!),
         );
       }
       // Spec 40.3 step 1. Any other append's lastSeq, lastText and lastActiveAt go with the next revision.

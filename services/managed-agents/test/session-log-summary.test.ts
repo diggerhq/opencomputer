@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { Actor } from "../src/api-objects/objects.js";
-import { SLOT_REFRESH_MS } from "../src/actors/session-log/durable-object.js";
+import { SLOT_REFRESH_MS, SUMMARY_WORDS_CHARS } from "../src/actors/session-log/durable-object.js";
+import { FEED_TEXT_CHARS } from "../src/actors/org/contract.js";
 import { member, openLog, OWNER_ID, platform } from "./session-log-kit.js";
 
 /** Tracks and threads, spec 35.2 and 40.3: the summary slot the log owes Org, and the occurrences that go with it. */
@@ -133,7 +134,7 @@ describe("the summary slot", () => {
     // One send, of the latest revision, with every occurrence since Org last answered.
     expect(log.fakes.summaries.length).toBe(1);
     expect(log.fakes.summaries[0]).toMatchObject({ revision: 2, summary: { lastSeq: 5, status: "running", activeTurnId: null } });
-    expect(log.fakes.summaries[0]!.occurrences).toEqual([
+    expect(log.fakes.summaries[0]!.occurrences).toMatchObject([
       { epoch: 1, seq: 3, kind: "message.received", by: `user:${OWNER_ID}`, at: expect.any(Number), cause: null, turnId: expect.any(String), said: null },
       { epoch: 1, seq: 5, kind: "turn.completed", by: null, at: expect.any(Number), cause: null, turnId: expect.any(String), said: 1 },
     ]);
@@ -186,5 +187,116 @@ describe("the summary slot", () => {
     expect(log.fakes.summaries.map((s) => s.revision)).toEqual([1, 2]);
     expect(log.fakes.summaries.at(-1)!.summary.inbox).toEqual([]);
     expect(await owes(log)).toBe(0);
+  });
+
+  // Design 028 6.2: the words Org's feed of a bot is written from. They are a contract with Org's half, and what a
+  // person said to a bot rests on them (guarantee 4), hence the tests.
+  describe("the words of an occurrence", () => {
+    const AGENT: Actor = { id: "cs_0000000000000abc", name: null, via: "agent", client: null };
+    const T2 = "tn_5n9r3y8d2w0c";
+    const sent = async (log: Log) => {
+      await log.flush();
+      return log.fakes.summaries.flatMap((s) => s.occurrences);
+    };
+
+    it("carries a message's input and id, and at a turn's end what it said and that a person was in it", async () => {
+      const log = await openLog();
+      await log.stub.append(log.identity, 1, [
+        ...running(log),
+        log.ev(5, "message.received", T1, { ...received("and this"), delivery: "steered", messageId: "tn_steer" }, OWNER),
+        log.ev(6, "turn.completed", T1, { text: "Done.\n\nBoth." }),
+      ]);
+      expect(await sent(log)).toMatchObject([
+        { seq: 3, kind: "message.received", text: "first", truncated: 0, messageId: T1, personIn: null },
+        { seq: 5, kind: "message.received", text: "and this", messageId: "tn_steer" },
+        { seq: 6, kind: "turn.completed", text: "Done.\n\nBoth.", truncated: 0, personIn: 1, messageId: null },
+      ]);
+    });
+
+    it("says no person was in a turn an agent caused, and one was once a person wrote into it", async () => {
+      const log = await openLog();
+      await log.stub.append(log.identity, 1, [
+        log.ev(1, "message.received", T1, received("a report"), AGENT),
+        log.ev(2, "turn.started", T1, started),
+        log.ev(3, "turn.failed", T1, { error: { code: "agent_failed", message: "x" }, text: "Half." }),
+        log.ev(4, "message.received", T2, received("another"), AGENT),
+        log.ev(5, "turn.started", T2, started),
+        log.ev(6, "message.received", T2, { ...received("wait"), delivery: "steered", messageId: "tn_wait" }, OWNER),
+        log.ev(7, "turn.cancelled", T2, { reason: "interrupted", forced: false, input: null }),
+      ]);
+      expect((await sent(log)).filter((o) => o.kind.startsWith("turn."))).toMatchObject([
+        { seq: 3, kind: "turn.failed", text: "Half.", personIn: 0 },
+        { seq: 7, kind: "turn.cancelled", text: null, truncated: null, personIn: 1 },
+      ]);
+    });
+
+    it("judges who was in a turn at its end, though the same append moves their unread message to the next turn", async () => {
+      const log = await openLog();
+      const T3 = "tn_6p0s4z9e3x1d";
+      await log.stub.append(log.identity, 1, [
+        log.ev(1, "message.received", T1, received("a report"), AGENT),
+        log.ev(2, "turn.started", T1, started),
+        log.ev(3, "message.received", T1, { ...received("unread"), delivery: "steered", messageId: "tn_unread" }, OWNER),
+        log.ev(4, "turn.completed", T1, { text: "Noted." }),
+        log.ev(5, "turn.started", T3, started),
+        log.ev(6, "turn.completed", T3, { text: "Now read." }),
+      ]);
+      expect((await sent(log)).filter((o) => o.kind === "turn.completed")).toMatchObject([
+        { seq: 4, personIn: 1 },
+        { seq: 6, personIn: 1 },
+      ]);
+    });
+
+    it("tells Org of a message taken back, by its id", async () => {
+      const log = await openLog();
+      await log.stub.append(log.identity, 1, [
+        ...running(log),
+        log.ev(5, "message.received", T1, { ...received("oops"), delivery: "steered", messageId: "tn_oops" }, OWNER),
+        log.ev(6, "message.withdrawn", T1, { messageSeq: 5, messageId: "tn_oops" }, OWNER),
+      ]);
+      expect((await sent(log)).at(-1)).toMatchObject({ seq: 6, kind: "message.withdrawn", messageId: "tn_oops", text: null });
+    });
+
+    it("carries an ask as the log folds it", async () => {
+      const log = await openLog();
+      const ask = { id: "ak_1", kind: "question", status: "open", question: { text: "Which?" } };
+      await log.stub.append(log.identity, 1, [...running(log), log.ev(5, "ask.opened", T1, { ask })]);
+      const o = (await sent(log)).at(-1)!;
+      expect(o).toMatchObject({ seq: 5, kind: "ask.opened", truncated: 0 });
+      expect(JSON.parse(o.ask!)).toMatchObject({ id: "ak_1", sessionId: log.sessionId, turnId: T1, status: "open", question: { text: "Which?" } });
+    });
+
+    it("cuts text longer than the feed carries and says so", async () => {
+      const log = await openLog();
+      await log.stub.append(log.identity, 1, [...running(log), log.ev(5, "turn.completed", T1, { text: "x".repeat(FEED_TEXT_CHARS + 1) })]);
+      const o = (await sent(log)).at(-1)!;
+      expect(o.text).toHaveLength(FEED_TEXT_CHARS);
+      expect(o.truncated).toBe(1);
+    });
+
+    it("sends more words than one summary carries in several, in order, each under a revision of its own", async () => {
+      const log = await openLog();
+      const long = "y".repeat(FEED_TEXT_CHARS);
+      const turns = Math.ceil(SUMMARY_WORDS_CHARS / FEED_TEXT_CHARS) + 2;
+      const events = running(log);
+      let seq = 4;
+      events.push(log.ev(++seq, "turn.completed", T1, { text: long }));
+      for (let i = 1; i < turns; i++) {
+        const id = `tn_many${String(i).padStart(6, "0")}`;
+        events.push(log.ev(++seq, "message.received", id, received("next"), OWNER), log.ev(++seq, "turn.started", id, started), log.ev(++seq, "turn.completed", id, { text: long }));
+      }
+      await log.stub.append(log.identity, 1, events);
+      await log.flush();
+      expect(log.fakes.summaries.length).toBeGreaterThan(1);
+      const revisions = log.fakes.summaries.map((s) => s.revision);
+      expect(new Set(revisions).size).toBe(revisions.length);
+      for (const s of log.fakes.summaries) expect(s.occurrences.reduce((n, o) => n + (o.text?.length ?? 0), 0)).toBeLessThanOrEqual(SUMMARY_WORDS_CHARS);
+      const seqs = log.fakes.summaries.flatMap((s) => s.occurrences.map((o) => o.seq));
+      expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
+      expect(seqs.filter((n, i) => seqs.indexOf(n) !== i)).toEqual([]);
+      expect(log.fakes.summaries.flatMap((s) => s.occurrences).filter((o) => o.kind === "turn.completed")).toHaveLength(turns);
+      expect(await pending(log)).toEqual([]);
+      expect(await owes(log)).toBe(0);
+    });
   });
 });

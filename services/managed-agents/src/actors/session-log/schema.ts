@@ -116,4 +116,14 @@ export const MIGRATIONS: ((sql: Sql) => void)[] = [
   // Design 028 5.4: whether the turn that completed said something, so Org judges a schedule's run by its own turn's end
   // and not by whichever turn is the thread's last by then.
   (sql) => addColumn(sql, "occ_pending", "said", "INTEGER"),
+  // Design 028 6.2: an occurrence's words wait with it until Org holds them. `text`: a received message's input, a
+  // turn's end's text, cut to FEED_TEXT_CHARS (`truncated`). `message_id`: of a received or withdrawn message.
+  // `person_in`: of a turn's end, whether a person was in the turn. `ask`: of an ask's opening or close, the ask, as JSON.
+  (sql) => {
+    addColumn(sql, "occ_pending", "text", "TEXT");
+    addColumn(sql, "occ_pending", "truncated", "INTEGER");
+    addColumn(sql, "occ_pending", "message_id", "TEXT");
+    addColumn(sql, "occ_pending", "person_in", "INTEGER");
+    addColumn(sql, "occ_pending", "ask", "TEXT");
+  },
 ];

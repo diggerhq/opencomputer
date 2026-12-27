@@ -318,9 +318,36 @@ export type SummaryPub = {
   sessionId: string;
   revision: number;
   summary: Summary;
-  /** `cause`: of a turn's end or a question, why that turn ran (design 026 5.7). `turnId`: the turn it is of, from a log that says it. `said`: of a completed turn, 1 when it said something, 0 when it ended silent or without a word. */
-  occurrences: { epoch: number; seq: number; kind: string; by: string | null; at: number; cause?: string | null; turnId?: string | null; said?: number | null }[];
+  occurrences: SummaryOccurrence[];
 };
+/**
+ * One event of a log's journal that Org is told of. `cause`: of a turn's end or a question, why that turn ran (design 026 5.7).
+ * `turnId`: the turn it is of, from a log that says it. `said`: of a completed turn, 1 when it said something, 0 when it ended
+ * silent or without a word.
+ *
+ * Its words (design 028 6.2), absent from a log that predates them. `text`: a received message's input, or what a turn
+ * said by its end; cut to FEED_TEXT_CHARS, and `truncated` is then 1. `messageId`: of a message received or withdrawn,
+ * the id its sender was answered with. `personIn`: of a turn's end, 1 when a person was in the turn, 0 when none.
+ * `ask`: of `ask.opened` and `ask.closed`, the Ask as the log folds it, as JSON; without its content when that was too long to
+ * carry, and `truncated` is then 1.
+ */
+export type SummaryOccurrence = {
+  epoch: number;
+  seq: number;
+  kind: string;
+  by: string | null;
+  at: number;
+  cause?: string | null;
+  turnId?: string | null;
+  said?: number | null;
+  text?: string | null;
+  truncated?: number | null;
+  messageId?: string | null;
+  personIn?: number | null;
+  ask?: string | null;
+};
+/** Text on the feed is whole to this many characters (design 028 7.3); the whole is in the session's journal. */
+export const FEED_TEXT_CHARS = 100_000;
 export type MachinePub = {
   machine: string;
   revision: number;
