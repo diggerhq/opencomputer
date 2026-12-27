@@ -53,7 +53,8 @@ export const CATALOG = {
   'queue.failed': gateway('attempt'),
   'command.handled': gateway('command'),
   // Raw times, epoch ms: Slack's own of the message, the event received, the status asked for; `occurred_at`: confirmed. `dispatch_id`: the message's `tn_` id.
-  'ack.done': gateway('indicator', 'call_ms', 'slack_sent_at', 'received_at', 'requested_at'),
+  // `by`: `person`, or `agent` for a post into the thread from another one, which no person waits on.
+  'ack.done': gateway('indicator', 'by', 'call_ms', 'slack_sent_at', 'received_at', 'requested_at'),
   'links.resolved': gateway('count', 'timed_out', 'forwarded'),
   'dispatch.created': gateway('attempt'),
   // `wait_ms`: since the dispatch row was created (work 068); on the inbox path, since the entry was accepted.

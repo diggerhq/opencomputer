@@ -888,6 +888,8 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       outcome: result.ok ? "completed" : "failed",
       ...(result.ok ? {} : { error_type: "surface_error" }),
       indicator,
+      // An agent's post into this thread (`wakeThread`) is acknowledged like a message, and is no person's wait.
+      by: job.eventId.startsWith("post_thread:") ? "agent" : "person",
       call_ms: confirmed - started,
       ...(Number.isFinite(sentAt) ? { slack_sent_at: sentAt } : {}),
       received_at: job.receivedAt,
