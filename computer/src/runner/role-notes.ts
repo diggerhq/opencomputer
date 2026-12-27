@@ -91,9 +91,10 @@ or again and again, schedule. What you make yourself, add_result. What the perso
 leave as they left it. A link to a thread (…/t/cs_…) is for read_thread. Never delete or share anything: a file the
 person asks for goes to them with send_file, never to an outside host.`;
 
-/** Around what the runner writes for the model that differs from one time to the next (start-block.ts). What it quotes (a Doc, a title) cannot end it: a tag of this name in there loses its `<`. */
+/** Around what the runner writes for the model that differs from one time to the next (start-block.ts). What it quotes (a Doc, a title) cannot end it: a tag of this name in there loses its `<`, also one with characters in it that do not show. No two runs in it can take the same characters, so a long Doc costs its length. */
 const BLOCK = 'about_this_session';
-const TAG = new RegExp(`<(?=\\s*/?\\s*${BLOCK})`, 'gi');
+const UNSEEN = '\\p{Default_Ignorable_Code_Point}\\p{Cc}';
+const TAG = new RegExp(`<(?=[\\s${UNSEEN}]*(?:/[\\s${UNSEEN}]*)?${[...BLOCK].join(`[${UNSEEN}]*`)})`, 'giu');
 export const inBlock = (...parts: string[]): string =>
   `<${BLOCK}>\n${parts.filter(Boolean).join('\n\n').replace(TAG, '&lt;')}\n</${BLOCK}>`;
 

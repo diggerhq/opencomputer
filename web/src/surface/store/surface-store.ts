@@ -313,11 +313,12 @@ export function createSurface(o: SurfaceOptions) {
       : get().arrive
         ? { arrive: null }
         : {}
-  // What home's box starts is chosen for one visit: away from home it is a thread again.
   const isHome = (loc: Location) => !loc.thread && !loc.scheduled && !loc.track
-  // Home, its box focused. `bot`: what it starts is a bot.
+  // That home's box starts a bot is chosen for what is written in it: with nothing there it is a thread again.
+  const stillBot = () => get().startBot && !!get().drafts.new?.trim()
+  // Home, its box focused. `bot`: it is chosen to start one.
   function openStart(bot = false) {
-    set({ startBot: bot, ...(bot && { scope: null }) })
+    set(bot ? { startBot: true, scope: null } : { startBot: stillBot() })
     go({ ...NOWHERE, start: true })
   }
   function go(loc: Location, opt?: { replace?: boolean; started?: boolean; to?: Landing }) {
@@ -332,7 +333,7 @@ export function createSurface(o: SurfaceOptions) {
     if (s.device && s.device.page !== loc.thread) change.device = null
     if (s.doc && s.doc !== loc.thread) change.doc = null
     if (s.schedule && s.schedule.page !== loc.thread) change.schedule = null
-    if (!isHome(loc)) change.startBot = false
+    if (!isHome(loc)) change.startBot = stillBot()
     opens.at(loc.thread, { started: opt?.started })
     set(change)
     host.location.set(loc, opt)
@@ -344,7 +345,7 @@ export function createSurface(o: SurfaceOptions) {
       // Only a pane over the place: the person has not gone anywhere.
       if (loc.pane !== get().loc.pane && samePlace(loc, get().loc)) return set({ loc })
       opens.at(loc.thread)
-      set({ loc, ...arriving(loc), ...(!isHome(loc) && { startBot: false }) })
+      set({ loc, ...arriving(loc), ...(!isHome(loc) && { startBot: stillBot() }) })
       after()
     }),
   )
@@ -748,13 +749,9 @@ export function createSurface(o: SurfaceOptions) {
       set({ earlierOpen: !get().earlierOpen })
       if (get().earlierNext === undefined) void actions.loadEarlier()
     },
-    // Home's box sends to this thing, or starts a new thread (null).
-    setScope(scope: string | null) {
-      set({ scope, startBot: false })
-    },
-    // It starts a bot.
-    setStartBot() {
-      set({ startBot: true, scope: null })
+    // Home's box sends to this thing, or starts something new (null): a thread, or a bot.
+    setScope(scope: string | null, bot = false) {
+      set({ scope, startBot: bot })
     },
     setStartSettings(patch: SettingsPatch) {
       set({ startSettings: { ...get().startSettings, ...patch } })

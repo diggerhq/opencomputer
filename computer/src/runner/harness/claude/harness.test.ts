@@ -4,10 +4,11 @@ import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
+import { Effect, Stream } from 'effect';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DocTurn } from '../../doc-turn.js';
 import type { Work } from '../../work.js';
-import type { CompactorHost } from '../types.js';
+import type { CompactorHost, Running } from '../types.js';
 
 type Fake = { options: Options; end(m: object): void };
 const started: Fake[] = [];
@@ -18,7 +19,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk', async (orig) => ({
     let end!: (m: object) => void;
     const first = new Promise<object>((r) => (end = r));
     started.push({ options, end });
-    return { next: async () => ({ done: false, value: await first }), interrupt: async () => {}, close() {}, initializationResult: async () => ({}) };
+    return { next: async () => ({ done: false, value: await first }), interrupt: async () => {}, close() {}, initializationResult: async () => ({}), [Symbol.asyncIterator]() { return this; } };
   },
 }));
 vi.mock('../../skills.js', () => ({ ensureSkills: () => [] }));
@@ -40,10 +41,11 @@ it('forks into a turn that may write the Doc and nothing else, then starts a con
     isBusy: false,
     hooks,
     spec: () => ({ cwd, resume: 'live-1', mode: 'bypassPermissions', model: 'm', effort: 'high', speed: 'fast', gate: async () => ({}), tools: { cwd: () => cwd, hooks, remind: async () => undefined } }),
-    adopt: (...a: unknown[]) => void adopted.push(a.slice(1)),
+    adopt: (run: Running, ...a: unknown[]) => void ((host as { run?: Running }).run = run, adopted.push(a)),
     setStatus() {},
   } as unknown as CompactorHost;
-  claude.compactor!(host).turnEnded(130_000, true);
+  const compactor = claude.compactor!(host);
+  compactor.turnEnded(130_000, true);
   await vi.advanceTimersByTimeAsync(DEFAULT_SHADOW.settleMs + 10);
 
   const fork = started[0]!;
@@ -62,4 +64,11 @@ it('forks into a turn that may write the Doc and nothing else, then starts a con
   expect([next.resume, next.forkSession, next.hooks!.PreToolUse]).toEqual([undefined, undefined, undefined]);
   expect(adopted).toEqual([[next.sessionId, 0, true]]);
   expect(next.sessionId).not.toBe(fork.options.sessionId);
+
+  // What the new conversation began with, as Claude Code counts it, is what it is next renewed against when idle.
+  started[1]!.end({ type: 'stream_event', event: { type: 'message_start', message: { usage: { input_tokens: 1_000, cache_read_input_tokens: 40_000, cache_creation_input_tokens: 4_000 } } } });
+  await Effect.runPromise(host.run!.harness.events.pipe(Stream.take(1), Stream.runDrain));
+  const idle = async (ctx: number) => (compactor.turnEnded(ctx, false), await vi.advanceTimersByTimeAsync(DEFAULT_SHADOW.idleMs + 10), started.length);
+  expect(await idle(74_000)).toBe(2);
+  expect(await idle(76_000)).toBe(3);
 });

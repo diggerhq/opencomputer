@@ -408,7 +408,7 @@ function BotsLabel() {
           variant="ghost"
           size="icon-xs"
           tone="faint"
-          className="absolute right-1.5 bottom-0 opacity-0 transition-opacity group-hover/sec:opacity-100 focus-visible:opacity-100 phone:opacity-100 phone:after:absolute phone:after:-inset-2.5 [@media(hover:none)]:opacity-100"
+          className="absolute right-1.5 bottom-0 opacity-0 transition-opacity group-hover/sec:opacity-100 focus-visible:opacity-100 phone:opacity-100 phone:after:absolute phone:after:-inset-x-2.5 phone:after:-top-3 phone:after:bottom-0 [@media(hover:none)]:opacity-100"
           aria-label="New bot"
           onClick={() => startThread(surface, phone ? atOnce : undefined, true)}
         >
