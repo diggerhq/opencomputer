@@ -84,6 +84,44 @@ describe('host previews', () => {
       expect(b.ports.owed()).toEqual([]);
     });
 
+    it('a removed sandbox with no record: its name is asked for with no session, and one given to another sandbox meanwhile is never asked for again', async () => {
+      const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'sp-previews-')), 'previews.json');
+      const asked: HostToGateway[] = [];
+      let there = true;
+      const make = () => {
+        const ports = previewPorts(file);
+        const p = hostPreviews({
+          ask: (m) => there && (asked.push(m), queueMicrotask(() => p.answer({ id: m.id, result: { url: 'https://demo.opencomputer.app', name: 'demo', port: 30000 } })), true),
+          tunnel: tunnel(), probe: async () => ({ listening: true }), sandbox: { ports, run: (id) => `/run/x/sandbox/${id}` },
+        });
+        return { p, ports };
+      };
+      const a = make();
+      await a.p.request('C1:1.2', { t: 'preview', id: 'r1', req: { port: 5173, name: 'demo' } }, 'aaaa');
+      // As host.ts `removed` does it: the name first, then the numbers. The gateway is away.
+      there = false;
+      a.p.forget('demo', '');
+      a.ports.releaseAll('aaaa');
+      await new Promise((r) => setImmediate(r));
+      const b = make();
+      expect(b.ports.owed()).toEqual([{ name: 'demo', from: '', virtual: 30000 }]);
+      there = true;
+      b.p.connected();
+      expect(asked.at(-1)).toEqual({ t: 'unpreview', id: expect.any(String), from: '', req: { name: 'demo' } });
+      await new Promise((r) => setImmediate(r));
+      expect(b.ports.owed()).toEqual([]);
+      // Owed again, then another sandbox's before the gateway is asked: it is that one's to give up.
+      there = false;
+      b.p.forget('demo', '');
+      await new Promise((r) => setImmediate(r));
+      there = true;
+      await b.p.request('C1:3.4', { t: 'preview', id: 'r2', req: { port: 80, name: 'demo' } }, 'bbbb');
+      const before = asked.length;
+      b.p.connected();
+      expect(asked).toHaveLength(before);
+      expect(b.ports.byName('demo')).toMatchObject({ id: 'bbbb', virtual: 30001 });
+    });
+
     it('preview: a name another sandbox holds, or is being given, is refused before the gateway is asked; its own name it may ask for again', async () => {
       const { p, asked, ports } = rig((m) => (m.t === 'preview' ? { result: { url: `https://${m.req.name ?? 'demo'}.opencomputer.app`, name: m.req.name ?? 'demo', port: m.req.port } } : { result: { url: '', name: 'demo', port: 0 } }));
       await p.request('C1:1.2', { t: 'preview', id: 'r1', req: { port: 5173 } }, 'aaaa');
