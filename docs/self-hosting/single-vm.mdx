@@ -214,6 +214,8 @@ This upgrades the gateway, then the host:
 
 If the gateway doesn't answer within three minutes, the installer stops with an error and the host keeps running its old release. Fix the gateway, then run the installer again.
 
+The installer upgrades the gateway only to the image it pins. If you set `GATEWAY_IMAGE` in `.env`, move it to the new release's image before you upgrade, or empty it: a host newer than its gateway can't connect. If a drop-in points the unit at a stack in another directory, set the new image there and restart the gateway first; the installer checks it and doesn't restart it.
+
 ## Troubleshooting
 
 | Symptom | Check |

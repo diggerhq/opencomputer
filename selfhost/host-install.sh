@@ -603,7 +603,7 @@ gateway_container() {
 # that runs keeps its release. A stack not set up yet (no SETUP_TOKEN in .env,
 # no unit enabled) is left for the operator.
 start_gateway() {
-  local stack="$GATEWAY_HOME/selfhost" units="$GATEWAY_HOME/.config/systemd/user" group container image="" want deadline
+  local stack="$GATEWAY_HOME/selfhost" units="$GATEWAY_HOME/.config/systemd/user" group container image="" want deadline dir
   group="$(id -gn "$GATEWAY_USER")"
   install -d -m 0700 -o "$GATEWAY_USER" -g "$group" "$GATEWAY_HOME/.config" "$GATEWAY_HOME/.config/systemd" "$units"
   install -m 0644 -o "$GATEWAY_USER" -g "$group" "$HERE/systemd/$GATEWAY_UNIT" "$units/$GATEWAY_UNIT"
@@ -612,10 +612,27 @@ start_gateway() {
     log "no SETUP_TOKEN in $stack/.env: gateway installed, not started"
     return 0
   fi
+  want="$(as_gateway podman image inspect --format '{{.Id}}' "$GATEWAY_RUN")"
+  # A drop-in can point the unit at a stack elsewhere. This script does not
+  # write that stack's compose.yaml, so restarting it upgrades nothing: go on
+  # only when its gateway already runs this checkout's image.
+  dir="$(as_gateway systemctl --user show -p WorkingDirectory --value "$GATEWAY_UNIT")"
+  dir="${dir#[-!]}"
+  if [[ -n $dir && ! $dir -ef $stack ]]; then
+    container="$(gateway_container)"
+    [[ -z $container ]] || image="$(as_gateway podman inspect --format '{{.Image}}' "$container" 2>/dev/null || true)"
+    if [[ -n $container && $image == "$want" ]] && as_gateway podman healthcheck run "$container" >/dev/null 2>&1; then
+      echo "$container (the stack in $dir) answers on $GATEWAY_RUN; not restarted"
+      return 0
+    fi
+    die "$GATEWAY_UNIT runs the stack in $dir, not $stack, and this script does not upgrade a stack elsewhere. Its gateway $( [[ -n $container ]] && echo "$container does not run and answer on" || echo "is not running; it must run" ) $GATEWAY_RUN (pulled, in $GATEWAY_USER's storage). The host was not changed. Set that image in $dir, restart the unit as $GATEWAY_USER, then run this again"
+  fi
+  # The gateway is never checked against the host's release, only against the image named for it.
+  [[ $GATEWAY_RUN == "$GATEWAY_PIN" ]] \
+    || warn "GATEWAY_IMAGE in $stack/.env keeps the gateway on $GATEWAY_RUN, not this checkout's $GATEWAY_PIN. A host newer than its gateway is refused: if the host does not connect, move GATEWAY_IMAGE forward (or empty it) and run this again"
   log "starting the gateway on $GATEWAY_RUN"
   as_gateway systemctl --user enable -q "$GATEWAY_UNIT"
   as_gateway systemctl --user restart "$GATEWAY_UNIT"
-  want="$(as_gateway podman image inspect --format '{{.Id}}' "$GATEWAY_RUN")"
   deadline=$((SECONDS + 180))   # its database migrations run before it answers
   while ((SECONDS < deadline)); do
     container="$(gateway_container)"
@@ -629,7 +646,7 @@ start_gateway() {
     fi
     sleep 2
   done
-  die "the gateway did not come up on $GATEWAY_RUN within 3 minutes ($( [[ -z $image || $image == "$want" ]] && echo "it does not answer" || echo "its container runs another image" )). The host was not changed. As $GATEWAY_USER: systemctl --user status $GATEWAY_UNIT, podman logs opencomputer_gateway_1; then run this again"
+  die "the gateway did not come up on $GATEWAY_RUN within 3 minutes ($( [[ -z $image || $image == "$want" ]] && echo "it does not answer" || echo "its container runs another image" )). The host was not changed. As $GATEWAY_USER: systemctl --user status $GATEWAY_UNIT, podman logs ${container:-opencomputer_gateway_1}; then run this again"
 }
 
 # provision.sh "agent user", minus the data disk, the relay user and Docker.
