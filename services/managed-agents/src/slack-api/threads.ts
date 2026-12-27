@@ -275,6 +275,41 @@ export class ThreadAccess {
     return { ts: posted.ts, url: `https://${host}/archives/${ref.channel}/p${posted.ts.replace(".", "")}?thread_ts=${root}&cid=${ref.channel}` };
   }
 
+  /**
+   * A new message at the top level of a channel (no thread), for the person a
+   * session runs for: a public channel of this workspace the app is in, not
+   * shared with another organization, that the person can see (D6, steps 2
+   * and 3). Ends with who it was posted for and a link back. Throws the
+   * refusal or Slack's error.
+   */
+  async postInChannel(channel: string, audience: ThreadAudience, input: { text: string; sessionUrl: string | null }): Promise<PostedReply> {
+    const body = stripAttribution(input.text).trim();
+    if (!body) throw new Error("the text is empty");
+    if (body.length > MAX_POST_CHARS) throw new Error(`the text is longer than ${MAX_POST_CHARS} characters`);
+    try {
+      const c = await this.channel(channel, "that channel was not found, or it is not a public channel");
+      if (!c.isPublic) throw new Refused("it is not a public channel; only public channels can be posted in");
+      if (!c.isMember) throw new Refused("the app is not in that channel; someone can invite it there");
+      if (c.extShared) throw new Refused("that channel is shared with another organization");
+      const person = await this.user(audience.owner).catch(() => undefined);
+      if (!person || person.unknown) throw new Refused("could not confirm who asked can see that channel");
+      if (person.guest && !(await this.members(channel, audience.deadline)).has(audience.owner)) throw new Refused("a guest who asked is not in that channel");
+    } catch (error) {
+      throw new Error(`not posted: ${reasonFor(error)}`);
+    }
+    const back = input.sessionUrl ? ` from <${input.sessionUrl}|this thread>` : "";
+    const posted = await this.slack("chat.postMessage", {
+      channel,
+      text: `${neutralizeBroadcasts(body)}\n_Posted for <@${audience.owner}>${back}._`,
+      unfurl_links: false,
+      unfurl_media: false,
+      link_names: false,
+    });
+    if (!posted.ok || !posted.ts) throw new Error(`Slack post failed: ${posted.error ?? "unknown_error"}`);
+    const { host } = await this.workspace();
+    return { ts: posted.ts, url: `https://${host}/archives/${channel}/p${posted.ts.replace(".", "")}` };
+  }
+
   /** A person's display name from the cached lookup, or their id when Slack does not say (work 112: held context). */
   async name(id: string): Promise<string> {
     try {

@@ -105,6 +105,7 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
   // A person started typing a new thread's first message: their clones are fetched meanwhile (work 184).
   if (is("POST", 1) && p[0] === "prepare") return { op: "prepare" };
   if (is("POST", 4) && p[0] === "slack" && p[1] === "threads" && p[3] === "messages") return { op: "slack.post", sub: p[2] };
+  if (is("POST", 4) && p[0] === "slack" && p[1] === "channels" && p[3] === "messages") return { op: "slack.post_channel", sub: p[2] };
   // The Work API (spec 37): tracks and threads, and the knowledge repository setting, all Org's.
   if (p[0] === "work") {
     const tracked = workRoute(method, p.slice(1));
@@ -200,7 +201,7 @@ export const ACTOR_OPS = new Set([
   "events.list", "usage.get", "turns.list", "turns.get", "asks.list", "asks.get", "subagents.list", "subagents.get",
   "feed", "occurrences", "mutate",
   "work.threads", "work.thread", "work.overview", "work.page", "work.start", "work.links", "work.doc", "work.doc.revisions", "work.review", "work.search", "work.repository.get", "work.repository.put", "work.repositories",
-  "live", "work.tell", "work.device.start", "work.device.stop", "work.device.stop_all", "work.device.halt", "work.diff", "work.merge", "work.revert", "work.file", "slack.post", "settings.get", "settings.patch", "ci.get",
+  "live", "work.tell", "work.device.start", "work.device.stop", "work.device.stop_all", "work.device.halt", "work.diff", "work.merge", "work.revert", "work.file", "slack.post", "slack.post_channel", "settings.get", "settings.patch", "ci.get",
   "attachments.list", "attachments.get", "attachments.delete", "attachments.put", "attachments.complete", "attachments.fail", "attachments.url",
   "schedules.create", "schedules.list", "schedules.listAll", "schedules.get", "schedules.update", "schedules.end", "schedules.runs.create", "schedules.runs.list", "schedules.runs.get",
 ]);

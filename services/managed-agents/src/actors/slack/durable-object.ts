@@ -1004,6 +1004,32 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   }
 
   /**
+   * `post_thread` to a channel: a new top-level message there, for the person the posting session runs for,
+   * under ThreadAccess's channel check. Nothing is woken: no session lives in a message that has just been posted.
+   */
+  async postChannel(p: Principal, channelId: string, text: string): Promise<Reply<{ ts: string }>> {
+    await this.ready();
+    this.org();
+    if (!p.session || !/^C[A-Z0-9]+$/.test(channelId)) return { ok: false, code: "not_found", status: 404 };
+    const readable = await orgOf(this.env, this.org()).getSession(p, p.session);
+    if (!readable.ok) return { ok: false, code: "not_found", status: 404 };
+    const session = readable.session;
+    const owner = isRecord(session) && isRecord(session.owner) && typeof session.owner.id === "string" ? this.slackIdOf(session.owner.id) : undefined;
+    if (!owner || !/^[UW][A-Z0-9]+$/.test(owner)) return { ok: false, code: "forbidden", status: 403, message: "The person this session runs for has no linked Slack account." };
+    const teamId = settings.get(this.sql, "slackTeamId");
+    const own = threads.keyOf(this.sql, p.session);
+    const where = own ? parseSessionKey(own) : null;
+    const sessionUrl = teamId && where ? slackThreadUrl(teamId, where.channelId, where.threadTs) : `${this.publicOrigin()}/work/t/${p.session}`;
+    try {
+      const posted = await this.threadAccess().postInChannel(channelId, { owner, destination: channelId, deadline: Date.now() + LINK_TIMEOUT_MS }, { text, sessionUrl });
+      return { ok: true, ts: posted.ts };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return message.startsWith("not posted:") ? { ok: false, code: "forbidden", status: 403, message } : { ok: false, code: "unavailable", status: 503, message };
+    }
+  }
+
+  /**
    * A post into another session's thread reaches that session as its owner's message (Slack's copy is
    * the app's, which accept drops): queued like a typed one, so it goes through the inbox as any Slack
    * turn. The first line says where it came from, and keeps the text from reading as a `!` command or a
