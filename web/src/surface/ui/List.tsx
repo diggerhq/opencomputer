@@ -253,7 +253,8 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
   const rest = useRest(t.id)
   const drag = useDrag(t.id)
   const drop = useDrop(t.id, (sid) => surface.place(sid, t.id))
-  const line = t.thing ? t.under || t.line : t.line
+  // A loose thread is one line, so a thing (its status under its title) stands out without a word.
+  const line = t.thing ? t.under || t.line : ''
   return (
     <div
       className={cn(ROW, line ? 'py-1.5' : 'h-8', 'phone:h-auto phone:min-h-11')}
@@ -557,7 +558,7 @@ function sizeOf(r: Row): number {
     case 'gap':
       return 10
     case 'top':
-      return ((r.t.thing && r.t.under) || r.t.line ? 49 : phone ? 44 : 32) + (r.apart ? APART[phone ? 'phone' : 'wide'] : 0)
+      return (r.t.thing && (r.t.under || r.t.line) ? 49 : phone ? 44 : 32) + (r.apart ? APART[phone ? 'phone' : 'wide'] : 0)
     case 'fold':
     case 'scheduled':
       return phone ? 44 : 32
@@ -593,11 +594,18 @@ function Slot({
       className={cn(
         'absolute top-0 left-0 w-full',
         easing && 'transition-transform duration-[120ms] ease-out motion-reduce:transition-none',
-        arrives && 'animate-in fade-in-0 fill-mode-backwards delay-[40ms] duration-[80ms] motion-reduce:animate-none',
       )}
       style={{ transform: `translateY(${start}px)` }}
     >
-      {children}
+      {/* The entrance is on an inner box: its keyframes set a transform, which on the slot
+          would replace the slot's own place and draw the row at the top of the list. */}
+      {arrives ? (
+        <div className="animate-in fade-in-0 slide-in-from-top-1 fill-mode-backwards delay-[40ms] duration-[140ms] ease-out motion-reduce:animate-none">
+          {children}
+        </div>
+      ) : (
+        children
+      )}
     </div>
   )
 }
