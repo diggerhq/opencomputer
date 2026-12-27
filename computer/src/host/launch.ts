@@ -13,7 +13,6 @@
 
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { promisify } from 'node:util';
@@ -57,7 +56,8 @@ export function launchCommand(rs: RunnerSpec, how: LaunchMode | string, env: Nod
     const as = runnerUser(env);
     Object.assign(vars, as?.env);
     const [cmd, ...pre] = [...(as?.sudo ?? []), ...systemdRun.trim().split(/\s+/)];
-    const unit = `sp-runner-${rs.id ?? createHash('sha1').update(rs.session!.key).digest('hex').slice(0, 12)}`;
+    if (!rs.id) throw new Error('systemd launch: a runner without an id');
+    const unit = `sp-runner-${rs.id}`;
     const args = [...pre, `--unit=${unit}`, '--collect', '--quiet', `--working-directory=${workingDirectory(rs, { ...env, ...as?.env })}`,
       ...Object.entries(vars).map(([k, v]) => `--setenv=${k}=${v}`), '--', ...node];
     return { cmd, args, env: env as Record<string, string>, detached: false };

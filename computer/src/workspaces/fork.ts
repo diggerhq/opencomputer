@@ -22,7 +22,7 @@ import { repoIndex } from './repo-index.js';
 import { appendFile, mkdir, touch, writeFile } from './as-runner.js';
 import {
   cloneRepo, copyRootFiles, defaultBranch, errText, fetchErrorType, fetchLane, fetchSucceeded, fetchTimeout, forkDir, forkFetchFresh, forkFetchTimeout,
-  freshness, isClone, observe, observed, prepareInBackground, safeKey, scriptsFor, serial, workspaceDir, workspacePrepared,
+  freshness, isClone, observe, observed, personRoot, prepareInBackground, scriptsFor, serial, storageNames, workspaceDir, workspacePrepared,
 } from './clones.js';
 import { FORK_FILE } from './idle.js';
 import { refsForStart } from './refresh.js';
@@ -57,7 +57,7 @@ export async function forkSession(person: Person, sessionKey: string): Promise<s
   const repos = def.repos.filter((r) => isClone(path.join(ws, r.name)));
   await mkdir(fork, { recursive: true });
   await copyRootFiles(def, fork);
-  const branch = `sp/${safeKey(sessionKey)}`;
+  const branch = `sp/${storageNames({ key: sessionKey }).dir}`;
   // A repository that cannot be forked (a partial clone whose remote is unreachable) is left out, not fatal to the session.
   const forked = await Promise.all(
     repos.map((r) =>
@@ -153,10 +153,12 @@ export async function checkoutRepos(forkPath: string, wanted: string[]): Promise
   const info = forkInfo(forkPath);
   if (!info) throw new Error(`not a session fork: ${forkPath}`);
   const person = { dir: info.owner };
-  if (forkDir(person, info.key) !== path.resolve(forkPath)) throw new Error(`fork ${forkPath} is not where its record says`);
+  // The fork is named by its directory, not by the key its record holds (storageNames); the owner must still be the one it is under.
+  const dir = path.basename(path.resolve(forkPath));
+  if (path.join(personRoot(person), 'sessions', dir) !== path.resolve(forkPath)) throw new Error(`fork ${forkPath} is not where its record says`);
   const def = loadDefinition();
   const ws = workspaceDir(person);
-  const branch = `sp/${safeKey(info.key)}`;
+  const branch = `sp/${dir}`;
   const results = await Promise.all(
     [...new Set(wanted.map((w) => w.trim()).filter(Boolean))].map(async (want): Promise<CheckoutResult> => {
       const repo = findRepo(def.repos, want);

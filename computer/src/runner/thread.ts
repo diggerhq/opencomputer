@@ -26,8 +26,8 @@ const within = async <T>(call: () => Promise<T>): Promise<T | undefined> =>
 
 /** What the thread reads about its conversation; the session's info object, read live. */
 export interface ThreadInfo {
-  kind: 'thread' | 'channel';
   channel: string;
+  /** Absent at the top level of a code channel. */
   threadTs?: string;
   userId: string;
   teamId?: string;
@@ -58,7 +58,7 @@ export class SlackThread implements Names {
   get target(): Target {
     return {
       channel: this.info.channel,
-      threadTs: this.info.kind === 'thread' ? this.info.threadTs : undefined,
+      threadTs: this.info.threadTs,
       recipientUserId: this.info.userId,
       recipientTeamId: this.info.teamId,
     };
@@ -143,7 +143,7 @@ export class SlackThread implements Names {
 
   /** The session's name in Slack's agent sessions list; a thread's only (a code channel's name is its channel's). */
   async rename(title: string) {
-    if (this.info.kind !== 'thread') return;
+    if (!this.info.threadTs) return;
     await this.client.agents.sessions
       .rename({ channel_id: this.info.channel, ...this.thread, title: title.slice(0, 200) })
       .catch((e) => this.warn('agents.sessions.rename', e));
@@ -175,10 +175,10 @@ export class SlackThread implements Names {
    * the thread's page), where the commands are, and the Access button that
    * opens the session's access modal in the gateway (work 112).
    */
-  async intro(threadId: string, sessionKey: string) {
+  async intro(threadId: string, buttonAddress: string) {
     await this.post(`Thread ${threadId}`, [
       { type: 'context', elements: [{ type: 'mrkdwn', text: `:thread: Thread \`${threadId}\`  ·  \`!help\` for commands` }] },
-      accessButtonBlock(sessionKey) as KnownBlock,
+      accessButtonBlock(buttonAddress) as KnownBlock,
     ]).catch((e) => this.warn('intro', e));
   }
 
