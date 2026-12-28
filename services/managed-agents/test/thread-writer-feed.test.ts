@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { read, reader, type Reported } from "../../../computer/contracts/slack/journal-records.js";
 import type { Call } from "../../../computer/contracts/slack/thread-fold.js";
-import { begun, Feed, READ_AGAIN_MS, UNHELD_AFTER_MS, type FedDelta, type FedEvent, type At, type FeedOptions, type Kept } from "../src/actors/thread-writer/feed.js";
+import { begun, Feed, READ_AGAIN_MS, UNHELD_AFTER_MS, type FedDelta, type FedEvent, type At, type FeedOptions, type Kept, type Shortened } from "../src/actors/thread-writer/feed.js";
 import { fresh, Show, type ShowInput } from "../src/actors/thread-writer/show.js";
 import type { Outcome } from "../src/durable/dispatch.js";
 
@@ -39,7 +39,11 @@ class Slack {
   private n = 0;
   private files = 0;
 
+  /** Calls that do not reach Slack: the object that made them is gone before they leave it. */
+  lose: ((call: Call) => boolean) | undefined;
+
   send = (call: Call): Promise<Outcome> => {
+    if (this.lose?.(call)) return new Promise(() => {});
     this.calls.push(call);
     const outcome = this.land(call);
     return new Promise((resolve) => setTimeout(() => resolve(outcome), ANSWER_MS));
@@ -119,6 +123,7 @@ class World {
   kept: string;
   feed!: Feed;
   restarts: string[] = [];
+  shortened: Shortened[] = [];
   keeps = 0;
   /** Set until the synchronous stretch that sent text has ended: a write in it would hold the text back. */
   private sentText = false;
@@ -166,7 +171,10 @@ class World {
       },
       fresh: this.fresh,
       card,
-      restarted: (why) => void this.restarts.push(why),
+      restarted: (why, shortened) => {
+        this.restarts.push(why);
+        this.shortened.push(...shortened);
+      },
       woke,
     });
     this.feed = new Feed(JSON.parse(this.kept) as Kept, this.options());
@@ -347,6 +355,7 @@ describe("the feed: Slack ends holding what the log holds", () => {
     // The log never takes the batch; the platform ends the turn in the log.
     await tick(4 * UNHELD_AFTER_MS);
     expect(world.restarts).toEqual(["unheld"]);
+    expect(world.shortened, "and it is said that a message a person saw gets shorter").toEqual([{ message: "t1.1", from: 50, to: 31 }]);
     world.hold(world.number([died], 2));
     expect(await world.settle()).toEqual(await fromLog(world.log));
     expect(world.slack.shown.join(" ")).not.toMatch(/w11|t1\b/);
@@ -506,6 +515,32 @@ describe("the feed: Slack ends holding what the log holds", () => {
     expect(world.slack.messages[0]!.open).toBe(false);
     expect(world.slack.shown[0]).toContain(w(1, 13));
     expect(world.slack.shown[1]).toBe(w(21, 25));
+  });
+
+  it("the object is evicted after the fresh fold is stored and before the old stream is stopped: it is stopped once, by the one that wakes", async () => {
+    const world = await begun2();
+    await world.append([...tool(1)]);
+    await world.stream("b2", words(11, 12));
+    world.feed.deltas(1, [{ type: "message.delta", turnId: "t1", data: { blockId: "b2", text: "w13 " }, offset: 8, afterSeq: 4 }]);
+    await tick(600);
+    world.turn(3);
+    world.slack.lose = (c) => c.to === "message" && c.intent.op === "stop" && c.intent.ts === "1.1";
+    world.hold(world.number([said("b3", 21, 25), done]));
+    const owed = () => (JSON.parse(world.kept) as Kept).owed ?? [];
+    for (let i = 0; i < 2_000 && !owed().length; i++) await tick(1);
+    world.slack.lose = undefined;
+    expect(owed(), "stored with the fresh fold").toEqual([{ message: "t1.1", ts: "1.1" }]);
+    expect((JSON.parse(world.kept) as Kept).epoch).toBe(2);
+    expect(world.slack.messages[0]!.open, "the stop has not been sent").toBe(true);
+    world.wake();
+    await world.settle();
+    const stops = world.slack.calls.filter((c) => c.to === "message" && c.intent.op === "stop" && c.intent.ts === "1.1");
+    expect(stops).toHaveLength(1);
+    expect(stops[0]).toMatchObject({ intent: { chunks: [] } });
+    expect(world.slack.messages[0]!.open).toBe(false);
+    expect(world.slack.shown[0]).toContain(w(1, 12));
+    expect(world.slack.shown[1]).toBe(w(21, 25));
+    expect(owed(), "and is owed no more").toEqual([]);
   });
 
   it("the object wakes after the log took events nobody was there to hear of: it reads the log once", async () => {

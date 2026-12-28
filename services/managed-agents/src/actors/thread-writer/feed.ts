@@ -31,7 +31,7 @@
 
 import { read, reader, type Reader, type Reported } from "../../../../../computer/contracts/slack/journal-records.js";
 import type { Block } from "../../../../../computer/contracts/slack/message-writer.js";
-import type { Call } from "../../../../../computer/contracts/slack/thread-fold.js";
+import { seen, type Call } from "../../../../../computer/contracts/slack/thread-fold.js";
 import type { Outcome } from "../../durable/dispatch.js";
 import { Show, type Saved } from "./show.js";
 
@@ -60,6 +60,21 @@ export interface Kept {
   cursor: number;
   saved: Saved;
   reader: Reader;
+  /** Streams of a fold that was given up, still to be stopped: see `leave`. */
+  owed?: Owed[];
+}
+
+/** A stream to stop: the message's name in the fold that made it, and Slack's ts. */
+export interface Owed {
+  message: string;
+  ts: string;
+}
+
+/** A message that is written again with less text than was sent of it: characters before and after. */
+export interface Shortened {
+  message: string;
+  from: number;
+  to: number;
 }
 
 export interface FeedOptions {
@@ -86,8 +101,11 @@ export interface FeedOptions {
    * where nothing can have been missed and a read would hold back the first batch said early.
    */
   woke?: boolean;
-  /** The feed ended a Show and began again from the log, and why. */
-  restarted?(why: "resent" | "epoch" | "unheld" | "reset"): void;
+  /**
+   * The feed ended a Show and began again from the log, and why. `shortened`: the messages a person may see get
+   * shorter by it, text the log did not come to hold. The one case where shown text is taken back (design 029).
+   */
+  restarted?(why: "resent" | "epoch" | "unheld" | "reset", shortened: Shortened[]): void;
   now?: () => number;
 }
 
@@ -143,6 +161,9 @@ export class Feed {
   private life = 0;
   /** Shows that were given up (`leave`): each still ends the streams it has open, and hears how. */
   private readonly left = new Set<number>();
+  /** Streams a Show that was given up has yet to stop: kept with the fold, so an object that wakes stops them. */
+  private owed: Owed[];
+  private dead = false;
   private readonly now: () => number;
 
   constructor(
@@ -156,6 +177,9 @@ export class Feed {
     this.want = { epoch: kept.epoch, seq: kept.cursor };
     // Begun from what an earlier object kept: text of an open block may be in Slack that this state lacks.
     this.show = this.begin(clone(kept.saved), true);
+    // The Show that owed these is gone with the object that had it.
+    this.owed = kept.owed ?? [];
+    for (const owed of this.owed) this.stop(owed);
     if (o.woke) void this.catchUp();
   }
 
@@ -212,6 +236,7 @@ export class Feed {
 
   /** Nothing of this feed acts after this. */
   end(): void {
+    this.dead = true;
     this.life += 1;
     this.left.clear();
     this.show.end();
@@ -303,7 +328,13 @@ export class Feed {
   private out(call: Call, life: number): Promise<Outcome> {
     if (text(call)) this.sentText = true;
     return this.o.send(call).then((outcome) => {
-      if (this.left.has(life)) return outcome;
+      if (this.left.has(life)) {
+        const i = call.to === "message" ? call.intent : undefined;
+        if (i?.op === "stop" && outcome.type !== "unknown") this.paid(i.ts);
+        // A stream it began while it was given up: its stop follows, and is owed until then.
+        if (i?.op === "start" && outcome.type === "done" && outcome.id !== undefined) this.owe({ message: (call as { message: string }).message, ts: outcome.id });
+        return outcome;
+      }
       // A Show that ended hears nothing more.
       if (life !== this.life) return new Promise<Outcome>(() => {});
       // What a call made is worth keeping: the fold that knows it.
@@ -329,7 +360,7 @@ export class Feed {
     this.sentText = false;
     if (sent || !this.dirty || this.applied > this.held || this.queue.length || this.reading) return;
     for (const _ in this.blocks) return; // live text the log does not hold yet
-    const kept: Kept = { epoch: this.epoch, cursor: this.applied, saved: this.show.saved(), reader: this.r };
+    const kept: Kept = { epoch: this.epoch, cursor: this.applied, saved: this.show.saved(), reader: this.r, ...(this.owed.length ? { owed: this.owed } : {}) };
     this.kept = JSON.stringify(kept);
     this.dirty = false;
     this.o.keep(JSON.parse(this.kept) as Kept);
@@ -435,8 +466,11 @@ export class Feed {
 
   /** Drop what was folded since the last keep, and fold the log from there. */
   private restart(why: "resent" | "epoch" | "unheld" | "reset"): Promise<void> {
-    this.o.restarted?.(why);
-    this.stand(JSON.parse(this.kept) as Kept);
+    const kept = JSON.parse(this.kept) as Kept;
+    const to = new Map(seen(kept.saved.fold).map((m) => [m.message, m.text]));
+    const shortened = seen(this.show.saved().fold).flatMap((m) => ((to.get(m.message) ?? 0) < m.text ? [{ message: m.message, from: m.text, to: to.get(m.message) ?? 0 }] : []));
+    this.o.restarted?.(why, shortened);
+    this.stand(kept);
     return this.catchUp();
   }
 
@@ -448,9 +482,9 @@ export class Feed {
   private reset(at: At): void {
     const was = JSON.parse(this.kept) as Kept;
     if (was.cursor <= at.seq && was.epoch <= at.epoch) return void this.restart("reset");
-    this.o.restarted?.("reset");
+    this.o.restarted?.("reset", []);
     this.leave();
-    const kept = begun(this.o.fresh(at), at);
+    const kept: Kept = { ...begun(this.o.fresh(at), at), ...(this.owed.length ? { owed: this.owed } : {}) };
     this.kept = JSON.stringify(kept);
     this.stand(kept);
     this.dirty = true;
@@ -464,10 +498,36 @@ export class Feed {
    */
   private leave(): void {
     this.left.add(this.life);
+    // Owed from here, so the write that stores the fold after this one stores them too.
+    for (const m of seen(this.show.saved().fold)) if (m.stream) this.owe(m);
     const queue = this.queue;
     this.queue = [];
     this.show.give({ type: "left" });
     for (const q of queue) q.drop();
+  }
+
+  private owe({ message, ts }: Owed): void {
+    if (!this.owed.some((o) => o.ts === ts)) this.owed = [...this.owed, { message, ts }];
+    this.dirty = true;
+  }
+
+  /** The stop landed, or Slack refused it for good: nothing is owed. Said with the next store, not by one of its own. */
+  private paid(ts: string): void {
+    this.owed = this.owed.filter((o) => o.ts !== ts);
+    this.dirty = true;
+  }
+
+  /** Stop a stream no Show has: a fold that was given up left it, and the object that had the fold is gone. */
+  private stop(owed: Owed, wait = READ_AGAIN_MS): void {
+    const alive = () => !this.dead && this.owed.some((o) => o.ts === owed.ts);
+    void this.o
+      .send({ n: 0, to: "message", message: owed.message, intent: { op: "stop", ts: owed.ts, chunks: [] } })
+      .then((outcome) => outcome.type, () => "unknown" as const)
+      .then((type) => {
+        if (!alive()) return;
+        if (type !== "unknown") return this.paid(owed.ts);
+        setTimeout(() => alive() && this.stop(owed, Math.min(wait * 2, READ_AGAIN_MOST_MS)), wait);
+      });
   }
 
   /** Begin a Show from `kept`; the one before it sends and hears nothing more, unless it was given up (`leave`). */
