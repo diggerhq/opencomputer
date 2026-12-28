@@ -15,6 +15,10 @@ import { named, type SlackPlace } from "./slack-thread.js";
 type Without<T> = T extends unknown ? Omit<T, "at"> : never;
 export type ShowInput = Without<FoldInput>;
 
+/** How many due wakes one input may be followed by at once; past it the timer takes the next, so a fold that
+ * is always due cannot hold the object. */
+const DUE_STEPS = 8;
+
 /** Plain data. */
 export interface Saved {
   fold: Fold;
@@ -61,8 +65,17 @@ export class Show {
   }
 
   give(input: ShowInput): void {
-    const { calls, wake } = step(this.fold, { ...input, at: this.now() } as FoldInput);
-    for (const call of calls) this.send(call);
+    // A wake that is due already is taken here and not by a timer: a timer of 0 ms waits behind whatever the object
+    // does next (a store, another object's call), and a reply's start is asked for by such a wake.
+    let wake: number | undefined;
+    let next: ShowInput | undefined = input;
+    for (let steps = 0; next; steps++) {
+      const at = this.now();
+      const stepped = step(this.fold, { ...next, at } as FoldInput);
+      for (const call of stepped.calls) this.send(call);
+      wake = stepped.wake;
+      next = wake !== undefined && wake <= at && steps < DUE_STEPS ? { type: "wake" } : undefined;
+    }
     clearTimeout(this.timer);
     this.timer = wake === undefined ? undefined : setTimeout(() => this.give({ type: "wake" }), Math.max(0, wake - this.now()));
     const idle = !this.fold.busy && this.fold.closer.length === 0 && this.out.size === 0;

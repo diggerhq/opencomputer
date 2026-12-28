@@ -290,9 +290,7 @@ describe("the feed: before the log has answered", () => {
   it("the status and the reply's start leave on the event; a file is not shown before the log holds what caused it", async () => {
     const world = new World();
     const first = world.early([asked]);
-    expect(world.slack.calls.map((c) => c.to), "the status in the event itself").toEqual(["session"]);
-    await tick(1);
-    expect(world.slack.calls.map((c) => (c.to === "message" ? c.intent.op : c.to)), "the start at the fold's next step, before Slack or the log answers").toEqual(["session", "start"]);
+    expect(world.slack.calls.map((c) => (c.to === "message" ? c.intent.op : c.to)), "both in the event itself: no timer, no answer of Slack's or the log's between").toEqual(["session", "start"]);
     await tick(500);
     world.hold(first);
     await tick(500);
