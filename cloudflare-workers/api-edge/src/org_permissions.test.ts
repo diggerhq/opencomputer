@@ -105,7 +105,7 @@ async function addKey(createdBy: string | null, orgID = ORG, expiresAt: number |
   const n = ++keySeq;
   const plain = `osb_perm_test_${n}_${Math.random().toString(36).slice(2)}`;
   const id = `key-${n}`;
-  // The computer's keys are minted for one session (keyPrincipal refuses one without).
+  // A stored computer key, as rows left from before session keys were signed.
   db.prepare(
     `INSERT INTO api_keys (id, org_id, created_by, key_hash, key_prefix, name, scopes, created_at, expires_at, session_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(id, orgID, createdBy, await hashAPIKey(plain), plain.slice(0, 8), `key ${n}`, "sandbox:*", n, expiresAt, createdBy === "computer" ? "cs_0000000000000001" : null);
@@ -155,9 +155,9 @@ describe("API key auth is bound to membership", () => {
     expect(await keyStatus(key.plain)).toBe(401);
   });
 
-  it("keeps org-owned keys working: the computer's and legacy keys with no creator", async () => {
-    expect(await keyStatus((await addKey("computer")).plain)).not.toBe(401);
+  it("keeps a legacy key with no creator working, and refuses a stored computer key", async () => {
     expect(await keyStatus((await addKey(null)).plain)).not.toBe(401);
+    expect(await keyStatus((await addKey("computer")).plain)).toBe(401);
   });
 });
 

@@ -85,7 +85,7 @@ export const CATALOG = {
   // The person's clones fetched while they typed (work 184; workspaces/refresh.ts). `result` ran|fresh|joined|empty|failed.
   // `slowest_ms`: the slowest repository's fetch; `queued_ms`: waited for other people's; `missing`: clones not made yet.
   'workspace.refreshed': host('result', 'repos', 'fresh', 'fetched', 'failed', 'slowest_ms', 'queued_ms', 'missing'),
-  'runner.launched': host('launch_mode', 'attempt', 'image', 'container.create_ms', 'container.start_ms', 'container.recreated', 'container.mount_ms', 'container.add_ms'),
+  'runner.launched': host('launch_mode', 'attempt', 'image', 'container.create_ms', 'container.start_ms', 'container.recreated', 'container.mount_ms', 'container.add_ms', 'step'),
   // One script in a helper container (work 103): `script` is a workspace script's file name, or `files` for a `/files` script on a stopped thread.
   'sandbox.helper': host('script'),
   // What one sweep of a `podman` host removed, by kind (work 103); emitted only when it removed something.
@@ -207,8 +207,9 @@ export const CATALOG = {
   'cli.render': host('client_version', 'os', 'arch', 'lag_ms', 'draw_ms'),
   'cli.connection': host('client_version', 'os', 'arch', 'up_ms', 'frames', 'bytes', 'close_code', 'reconnect'),
   'cli.overflow': host('client_version', 'os', 'arch', 'dropped'),
-  // Emitted by every process's emitter; listed once, any service may send it.
-  'telemetry.dropped': host('reason', 'count'),
+  // Emitted by every process's emitter; listed once, any service may send it. A refused record (`invalid`) also says
+  // which: `event` (its name, `turn` for a turn row) and `field` (the one that refused it, e.g. `data.script`), never a value.
+  'telemetry.dropped': host('reason', 'count', 'event', 'field'),
   // ---------------------------------------------------------------- runner
   // Facts only (runner/turn-events.ts); every interval is SQL in telemetry/tinybird `turns`.
   // `public_turn_id` on these three: the message's own `tn_` id, a steer's too. It is the gateway's `dispatch_id`, so a Slack
@@ -222,6 +223,9 @@ export const CATALOG = {
   // public_turn_id: the API's `tn_` id when the sender named one, which `app.turn` carries (work 184).
   'turn.started': runner('turn_seq', 'host_protocol', 'api', 'api_clients', 'public_turn_id'),
   'names.resolved': runner('count', 'timed_out'),
+  // The runner asked Org what the turn starts from. Raw times, epoch ms: asked, answered (or given up: `result` read|missed), and
+  // `waited_at`, when the turn began to wait on the answer; later than `answered_at` when it never waited. None when nothing was asked.
+  'start.read': runner('asked_at', 'answered_at', 'waited_at', 'result'),
   'attachments.fetched': runner('count', 'bytes'),
   'intro.posted': runner(),
   // `claimed`: a spare's harness (work 069), up before the session was known; `parked_ms`: how long it waited.

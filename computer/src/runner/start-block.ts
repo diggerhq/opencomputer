@@ -127,6 +127,13 @@ const NAME_IT = 'You have no name yet, and the person finds you by it. Give your
 const MOVED = 'Changed since you were last shown it:';
 const LOADED = 'What could not be loaded before:';
 
+/** One asking of Org, as raw times (epoch ms): when it was asked and when that ended, read or given up (`missed`). Telemetry's `start.read`. */
+export interface StartRead {
+  asked_at: number;
+  answered_at: number;
+  result: 'read' | 'missed';
+}
+
 export class StartBlock {
   /** Org's answer for the message on its way in, used once; undefined when there is none. */
   private got?: Start;
@@ -148,7 +155,7 @@ export class StartBlock {
   private anew = false;
   /** Nor is there anything of the thread's own to tell it: what Org keeps from before it is owed. */
   private first = false;
-  private reading?: Promise<void>;
+  private reading?: Promise<StartRead>;
   /** The bot's threads, as last read: the self, and each conversation's key by its id. */
   private self?: string;
   private conversations = new Map<string, string>();
@@ -215,9 +222,9 @@ export class StartBlock {
     return `[Started by ${from}, ${this.attended() ? 'in a turn a person was in' : 'in a turn no person was in'}. What follows is the bot's account of the task.]`;
   }
 
-  /** Asks Org, for a message on its way in. Never fails. One for a running turn (`steer`) asks only when the block is owed. */
-  read(steer: boolean): Promise<void> {
-    if (this.actor || (steer && this.told)) return Promise.resolve();
+  /** Asks Org, for a message on its way in. Never fails. One for a running turn (`steer`) asks only when the block is owed; nothing asked answers nothing. */
+  read(steer: boolean): Promise<StartRead | undefined> {
+    if (this.actor || (steer && this.told)) return Promise.resolve(undefined);
     return (this.reading ??= this.ask().finally(() => (this.reading = undefined)));
   }
 
@@ -307,7 +314,7 @@ export class StartBlock {
     return start.data;
   }
 
-  private async ask(): Promise<void> {
+  private async ask(): Promise<StartRead> {
     this.got = undefined;
     const from = Date.now();
     const patient = this.role ? this.role !== 'thread' : !this.failing;
@@ -318,7 +325,7 @@ export class StartBlock {
         this.got = await this.fetch(Math.min(this.ms.try, left()));
         this.knows(this.got);
         this.missed = this.failing = false;
-        return;
+        return { asked_at: from, answered_at: Date.now(), result: 'read' };
       } catch (e) {
         why = e;
         if (lasting(e)) break;
@@ -330,6 +337,7 @@ export class StartBlock {
     if (why instanceof OtherShape && why.role && !this.told) (this.role = why.role), this.page.stands(undefined, why.role);
     this.missed = this.role ? this.role !== 'thread' : !refused(why);
     log.warn(`start block not read in ${Date.now() - from} ms`, (why as Error)?.message ?? why);
+    return { asked_at: from, answered_at: Date.now(), result: 'missed' };
   }
 
   private knows(s: Start): void {

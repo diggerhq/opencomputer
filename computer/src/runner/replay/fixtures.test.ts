@@ -254,6 +254,18 @@ const scenarios: Record<string, Scenario> = {
       await pass(3000);
     },
   },
+  // A message from the web: its turn starts beside the call that shows it in the thread, and what the turn posts goes below it.
+  'web-echo': {
+    script: (method, args) => (method === 'chat.postMessage' && /from the API/.test(String(args.text)) ? { ms: 500 } : undefined),
+    async run({ T, stream, pass, web }) {
+      web('why is the build red?'), await pass(100);
+      await stream(80, start, T.first(), ...T.text('0', ...words(6)), ...T.tool('tu_1', 'Bash', { command: 'npm test' }));
+      await pass(1500);
+      web('and the lint?'), await pass(300);
+      await stream(80, T.result('tu_1', '12 passed'), start, T.first(), ...T.text('0', ...words(8, 'more')), T.done());
+      await pass(3000);
+    },
+  },
   'notice-command': {
     async run({ pass, command }) {
       command('!mode plan'), await pass(1000);
