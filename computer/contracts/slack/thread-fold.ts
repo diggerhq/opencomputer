@@ -167,11 +167,13 @@ export type FoldInput = { at: number } & (
   | { type: 'woken'; hold?: true }
   /**
    * The log this state was folded from no longer holds it (another writer replaced events it took), and another fold
-   * begins in its place. Every message this one has open in Slack is closed as it stands: a stream is stopped, and
-   * nothing is written, so no message gets shorter and none is left streaming. After this the fold asks for nothing
-   * but those stops, and hears only the outcomes of its messages' calls.
+   * begins in its place. Every message this one has open is closed with the text the log still holds: `text` says
+   * how many characters of each message that is (see `words`; a message not named, none; not said at all, all the
+   * fold has). What was not sent beyond it is dropped and what was sent stays, so no message gets shorter and none
+   * is left streaming. After this the fold asks for nothing but those closes, and hears only the outcomes of its
+   * messages' calls; one the driver never sent is answered `failed` with `NOT_SENT`.
    */
-  | { type: 'left' }
+  | { type: 'left'; text?: Record<string, number> }
 );
 
 export interface FoldOut {
@@ -292,6 +294,11 @@ export interface Fold {
   /** Streaming is refused for this workspace and token: messages open in edit mode. */
   streaming: boolean;
   flushMs: number;
+  /**
+   * Begun from state kept before text that may have gone out since (`woken` with `hold`), and no block has ended
+   * and no tool begun since: a message this state does not know it made may be in Slack, showing more than this has.
+   */
+  held?: true;
   /** Given up (`left`): it only ends the streams it has open. */
   left?: true;
   /** It began where another fold of this session was given up: the keys of what it makes end with this. */
@@ -346,9 +353,10 @@ export interface Fold {
   compacting?: { id: string; started: number; paused: boolean; before?: number };
 }
 
-export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: number; foldAt?: number; from?: string }): Fold {
+export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: number; foldAt?: number; from?: { epoch: number; seq: number } }): Fold {
   return {
-    ...(o.from === undefined ? {} : { from: o.from }),
+    // Both: a log can be taken twice from one seq, each time in a later epoch.
+    ...(o.from === undefined ? {} : { from: `${o.from.epoch}.${o.from.seq}` }),
     session: o.session,
     streaming: o.streaming ?? true,
     flushMs: o.flushMs ?? 600,
@@ -888,6 +896,8 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' | 'unkno
   const op = m.w.call?.op;
   const open = m.w.settled === undefined;
   if (i.type === 'done' && (op === 'start' || op === 'post')) m.made = (m.made ?? 0) + 1;
+  // Made after the state was kept, by the object before this one: it may show text this fold has not been given yet.
+  if (f.held && i.type === 'done' && i.earlier && (op === 'start' || op === 'post') && !m.w.closed) feed(c, m, { type: 'doubt' });
   if (i.type === 'unknown') feed(c, m, { type: 'unknown' });
   else feed(c, m, i.type === 'done' ? { type: 'done', ...(i.ts === undefined ? {} : { ts: i.ts }), ...(i.earlier ? { earlier: true } : {}) } : { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }), ...(i.message === undefined ? {} : { message: i.message }) });
   // The message ended on a write that failed (a stop or a delete carries nothing): its text is not shown.
@@ -913,6 +923,7 @@ export function again(f: Fold, call: Call, hold: boolean): boolean {
  */
 function woken(c: Ctx, hold: boolean) {
   const f = c.f;
+  if (hold) f.held = true;
   for (const m of Object.values(f.msgs)) {
     const op = m.w.call?.op;
     const held = hold && !m.w.closed;
@@ -925,7 +936,7 @@ function woken(c: Ctx, hold: boolean) {
   }
 }
 
-/** The fold is given up (`left`): each message is closed as it stands, by its writer alone. */
+/** The fold is given up (`left`): each message is closed with the text the log holds, by its writer alone. */
 function left(c: Ctx, i: FoldInput) {
   const f = c.f;
   const leave = (m: Msg, input: In) => {
@@ -935,7 +946,8 @@ function left(c: Ctx, i: FoldInput) {
   if (!f.left) {
     f.left = true;
     f.timers = [];
-    for (const m of Object.values(f.msgs)) leave(m, { type: 'leave' });
+    const text = i.type === 'left' ? i.text : undefined;
+    for (const m of Object.values(f.msgs)) leave(m, { type: 'leave', ...(text ? { text: text[m.name] ?? 0 } : {}) });
     return;
   }
   if (i.type !== 'done' && i.type !== 'failed' && i.type !== 'unknown') return;
@@ -947,20 +959,26 @@ function left(c: Ctx, i: FoldInput) {
   else leave(m, i.type === 'failed' ? { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }) } : { type: 'unknown' });
 }
 
+/** The characters of text the fold has for each message: what a fold of the log up to here would show. */
+export function words(f: Fold): Record<string, number> {
+  return Object.fromEntries(Object.values(f.msgs).map((m) => [m.name, m.w.items.reduce((n, i) => n + (i.kind === 'text' ? i.text.length : 0), 0)]));
+}
+
 /**
  * Each message Slack has: `text`, the characters of text the fold has for it (sent, or sent at the next write),
- * and `stream`, a native stream that may still run. For a driver that gives a fold up or begins again below it.
+ * `stream`, a native stream that may still run, and `open`, not closed yet. For a driver that gives a fold up or begins again below it.
  */
-export function seen(f: Fold): { message: string; ts: string; stream: boolean; text: number }[] {
-  const all: { message: string; ts: string; stream: boolean; text: number }[] = [];
+export function seen(f: Fold): { message: string; ts: string; stream: boolean; open: boolean; text: number }[] {
+  const all: { message: string; ts: string; stream: boolean; open: boolean; text: number }[] = [];
   for (const { name, w } of Object.values(f.msgs)) {
-    if (w.ts) all.push({ message: name, ts: w.ts, stream: w.mode === 'native' && !w.settled, text: w.items.reduce((n, x) => n + (x.kind === 'text' ? x.text.length : 0), 0) });
+    if (w.ts) all.push({ message: name, ts: w.ts, stream: w.mode === 'native' && !w.settled, open: w.settled === undefined, text: w.items.reduce((n, x) => n + (x.kind === 'text' ? x.text.length : 0), 0) });
   }
   return all;
 }
 
 /** What the fold has of each held message is now what the log has: see `woken`. */
 function sure(c: Ctx) {
+  delete c.f.held;
   for (const m of Object.values(c.f.msgs)) if (m.w.doubt) feed(c, m, { type: 'sure' });
 }
 

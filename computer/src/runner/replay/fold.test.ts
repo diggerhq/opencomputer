@@ -5,10 +5,8 @@
 //
 // No Session, no Slack client, no timers: the fold is driven here by a loop
 // that holds the clock, as a writer on the platform would hold it. Beside the
-// journal it is given the two records the journal lacks for these fixtures
-// (replay.test.ts, FACTS): where a model call began to answer, where
-// reasoning began; and the Slack name of who pressed a button, which the
-// interaction brings (design 029, S5).
+// journal and the live records it is given one thing: the Slack name of who
+// pressed a button, which the interaction brings (design 029, S5).
 //
 // FOLDED names the fixtures that are equal today. `notice-command` is not
 // among them and will not be: a command's answer is not the machine's to
@@ -19,7 +17,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { barCall } from '../../../contracts/slack/context-bar.js';
 import { fileCalls } from '../../../contracts/slack/file-calls.js';
-import { began, read, reader } from '../../../contracts/slack/journal-records.js';
+import { read, reader } from '../../../contracts/slack/journal-records.js';
 import { messageCall, noteCall, statusCall } from '../../../contracts/slack/slack-call.js';
 import { again, type Call as FoldCall, type Fold, fold, type FoldInput, type Heard, step } from '../../../contracts/slack/thread-fold.js';
 import type { Block } from '../../../contracts/slack/message-writer.js';
@@ -127,9 +125,6 @@ function run(fx: Fixture, lost: string[] = [], fail?: (method: string, args: Rec
     if (e.in === 'source') {
       const s = e.what;
       if ('act' in s && s.act === 'press') pressed = s.user;
-      if (!('t' in s)) continue;
-      if (s.t === 'request' && s.phase === 'first_token') give(e.at, { type: 'record', record: s as Heard }, false);
-      if (s.t === 'block' && s.phase === 'start' && s.kind === 'thinking') began(r, s.id), give(e.at, { type: 'record', record: s as Heard }, false);
       continue;
     }
     const x = e.in === 'event' ? e.event : e.delta;
@@ -345,15 +340,79 @@ describe('a message begun again from kept state never gets shorter', () => {
     expect(written.map((c) => c.to === 'message' && c.intent.op)).toEqual(['stop', 'update']);
     expect(text(written[1]!)).toContain(SEEN + LATER + REST);
   });
-  describe('given up (`left`): closed as it stands', () => {
+  describe('given up (`left`): closed with the text the log holds', () => {
     const ops = (calls: FoldCall[]) => calls.map((c) => c.to === 'message' && c.intent.op);
+    /** The text a call adds to its stream. */
+    const said = (c: FoldCall) => (c.to === 'message' && 'chunks' in c.intent ? c.intent.chunks.map((k) => (k.type === 'markdown_text' ? k.text : '')).join('').trim() : '');
 
-    it('a stream is stopped with nothing added, and nothing else is ever asked for', () => {
+    it('text the log holds that was not sent goes with the stop, once', () => {
+      const d = begun(true);
+      d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
+      d.heard({ t: 'live', kind: 'text', id: 'b1', delta: LATER + REST });
+      const from = d.calls.length;
+      d.give({ type: 'left', text: { 'tn_1.1': SEEN.length + LATER.length } });
+      const after = d.calls.slice(from);
+      expect(after).toMatchObject([{ to: 'message', message: 'tn_1.1', intent: { op: 'stop', ts: '5.0' } }]);
+      expect(said(after[0]!)).toBe(LATER.trim());
+      d.give({ type: 'done', call: after[0]!.n });
+      d.pass(60_000);
+      expect(d.calls.length).toBe(from + 1);
+    });
+
+    it('a stop with text whose outcome is not known: the stream is stopped again with nothing, then the message written whole', () => {
+      const d = begun(true);
+      d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
+      d.heard({ t: 'live', kind: 'text', id: 'b1', delta: LATER + REST });
+      const from = d.calls.length;
+      d.give({ type: 'left', text: { 'tn_1.1': SEEN.length + LATER.length } });
+      d.give({ type: 'unknown', call: d.calls.at(-1)!.n });
+      d.give({ type: 'done', call: d.calls.at(-1)!.n });
+      const after = d.calls.slice(from);
+      expect(ops(after)).toEqual(['stop', 'stop', 'update']);
+      expect(after[1]).toMatchObject({ intent: { chunks: [] } });
+      expect(text(after[2]!)).toContain(SEEN + LATER.trim());
+      expect(text(after[2]!)).not.toContain(REST);
+      d.give({ type: 'done', call: after[2]!.n });
+      d.pass(60_000);
+      expect(d.calls.length).toBe(from + 3);
+    });
+
+    it('an append that was never sent: what it carried goes with the stop as far as the log holds it', () => {
+      const d = begun(true);
+      d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
+      d.heard({ t: 'live', kind: 'text', id: 'b1', delta: LATER });
+      d.pass(2_000);
+      const append = d.calls.at(-1)!;
+      expect(ops([append])).toEqual(['append']);
+      d.heard({ t: 'live', kind: 'text', id: 'b1', delta: REST });
+      const from = d.calls.length;
+      d.give({ type: 'left', text: { 'tn_1.1': SEEN.length + LATER.length } });
+      d.give({ type: 'failed', call: append.n, code: 'not_sent' });
+      expect(d.calls.slice(from)).toMatchObject([{ intent: { op: 'stop', ts: '5.0' } }]);
+      expect(said(d.calls.at(-1)!)).toBe(LATER.trim());
+    });
+
+    it('an edited message is written once with the text the log holds', () => {
+      const d = begun(false);
+      d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
+      d.heard({ t: 'live', kind: 'text', id: 'b1', delta: LATER + REST });
+      const from = d.calls.length;
+      d.give({ type: 'left', text: { 'tn_1.1': SEEN.length + LATER.length } });
+      const after = d.calls.slice(from);
+      expect(ops(after)).toEqual(['update']);
+      expect(text(after[0]!)).toContain(SEEN + LATER.trim());
+      expect(text(after[0]!)).not.toContain(REST);
+      d.give({ type: 'done', call: after[0]!.n });
+      d.pass(60_000);
+      expect(d.calls.length).toBe(from + 1);
+    });
+
+    it('a stream is stopped with nothing added when the log holds no more, and nothing else is ever asked for', () => {
       const d = begun(true);
       d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
       d.heard({ t: 'live', kind: 'text', id: 'b1', delta: LATER });
       const from = d.calls.length;
-      d.give({ type: 'left' });
+      d.give({ type: 'left', text: {} });
       const after = d.calls.slice(from);
       expect(after).toMatchObject([{ to: 'message', message: 'tn_1.1', intent: { op: 'stop', ts: '5.0', chunks: [] } }]);
       expect(after[0]).not.toHaveProperty('status');
@@ -396,12 +455,12 @@ describe('a message begun again from kept state never gets shorter', () => {
       expect(ops(d.calls.slice(from))).toEqual(['stop']);
     });
 
-    it('an edited message is left as it is', () => {
+    it('an edited message is left as it is when the log holds no more', () => {
       const d = begun(false);
       d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
       d.heard({ t: 'live', kind: 'text', id: 'b1', delta: LATER });
       const from = d.calls.length;
-      d.give({ type: 'left' });
+      d.give({ type: 'left', text: {} });
       d.pass(60_000);
       expect(d.calls.slice(from)).toEqual([]);
     });
@@ -417,7 +476,7 @@ describe('a message begun again from kept state never gets shorter', () => {
     });
 
     it('a fold that begins after it makes its own messages', () => {
-      const d = driver(fold({ session: { cwd: '/w', mode: 'default' }, from: '2.7' }));
+      const d = driver(fold({ session: { cwd: '/w', mode: 'default' }, from: { epoch: 2, seq: 7 } }));
       d.give({ type: 'message', turn: 'tn_1', person: 'U1', addressed: true });
       d.heard({ t: 'request', phase: 'start' });
       d.heard({ t: 'block', phase: 'start', id: 'b1', kind: 'text' });
