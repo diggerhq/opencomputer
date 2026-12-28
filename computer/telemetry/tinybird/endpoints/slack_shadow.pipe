@@ -37,7 +37,7 @@ SQL >
 
 NODE ss_turns
 DESCRIPTION >
-    Runner turns by thread and public turn id. Only the turns measure needs the writer start, so the other measures do not repeat the thirty-day scan.
+    Runner turns by session and public turn id. The runner's rows carry the session's key and the writer's the Slack thread's, so the two sides meet on the public turn id alone, which is the message's own `tn_` id and no other session's. Only the turns measure needs the writer start, so the other measures do not repeat the thirty-day scan.
 SQL >
     SELECT
         turn_id,
@@ -54,7 +54,6 @@ NODE ss_raw
 SQL >
     SELECT
         'runner' AS side,
-        t.session_key AS session_key,
         t.id AS turn,
         JSONExtractString(e.data, 'method') AS method,
         ifNull(JSONExtract(e.data, 'requested_at', 'Nullable(Int64)'), e.at) AS requested,
@@ -66,7 +65,6 @@ SQL >
     UNION ALL
     SELECT
         'shadow',
-        session_key,
         JSONExtractString(data, 'public_turn_id'),
         JSONExtractString(data, 'method'),
         ifNull(JSONExtract(data, 'requested_at', 'Nullable(Int64)'), at),
@@ -80,21 +78,20 @@ DESCRIPTION >
     One row per turn with a call on either side, kept to the window by where it started: the runner's start, or the writer's first call where no runner names the turn.
 SQL >
     %
-    SELECT session_key, turn, r, s, start, anchor
+    SELECT turn, r, s, start, anchor
     FROM (
         SELECT
-            c.session_key AS session_key,
             c.turn AS turn,
             c.r AS r,
             c.s AS s,
             if(t.id = '', c.first_shadow, t.started) AS anchor,
             multiIf(t.id = '', 'unknown', t.id IN (SELECT dispatch_id FROM ss_events WHERE event_name = 'dispatch.parked' AND JSONExtractString(data, 'method') = 'turns.send' AND dispatch_id != ''), 'cold', t.first, 'new', 'warm') AS start
         FROM (
-            SELECT session_key, turn, countIf(side = 'runner') AS r, countIf(side = 'shadow') AS s, minIf(requested, side = 'shadow') AS first_shadow
+            SELECT turn, countIf(side = 'runner') AS r, countIf(side = 'shadow') AS s, minIf(requested, side = 'shadow') AS first_shadow
             FROM ss_raw
-            GROUP BY session_key, turn
+            GROUP BY turn
         ) AS c
-        LEFT JOIN (SELECT * FROM ss_turns ORDER BY started LIMIT 1 BY session_key, id) AS t ON t.session_key = c.session_key AND t.id = c.turn
+        LEFT JOIN (SELECT * FROM ss_turns ORDER BY started LIMIT 1 BY id) AS t ON t.id = c.turn
     )
     WHERE
         anchor >= toUnixTimestamp64Milli(toDateTime64({{ DateTime(since, required=True) }}, 3))
@@ -106,7 +103,6 @@ DESCRIPTION >
 SQL >
     SELECT
         c.side AS side,
-        c.session_key AS session_key,
         c.turn AS turn,
         c.method AS method,
         c.requested AS requested,
@@ -114,14 +110,13 @@ SQL >
         c.offset AS offset,
         s.start AS start,
         s.r > 0 AND s.s > 0 AS both,
-        row_number() OVER (PARTITION BY c.session_key, c.turn, c.side, c.method ORDER BY c.requested, c.item, c.offset) AS k
+        row_number() OVER (PARTITION BY c.turn, c.side, c.method ORDER BY c.requested, c.item, c.offset) AS k
     FROM ss_raw AS c
-    INNER JOIN ss_scope AS s ON s.session_key = c.session_key AND s.turn = c.turn
+    INNER JOIN ss_scope AS s ON s.turn = c.turn
 
 NODE ss_pairs
 SQL >
     SELECT
-        session_key,
         turn,
         method,
         k,
@@ -134,14 +129,13 @@ SQL >
         countIf(side = 'runner' AND item != '') > 0 AS r_text
     FROM ss_k
     WHERE both
-    GROUP BY session_key, turn, method, k
+    GROUP BY turn, method, k
 
 NODE ss_text_lag
 DESCRIPTION >
     A runner call with text, and the writer's first call that reached the same place in the same block.
 SQL >
     SELECT
-        r.session_key AS session_key,
         r.turn AS turn,
         r.item AS item,
         r.offset AS offset,
@@ -150,8 +144,8 @@ SQL >
         countIf(s.side = 'shadow' AND s.offset >= r.offset) > 0 AS reached,
         minIf(s.requested, s.side = 'shadow' AND s.offset >= r.offset) AS s_at
     FROM (SELECT * FROM ss_k WHERE side = 'runner' AND item != '' AND both) AS r
-    LEFT JOIN (SELECT * FROM ss_k WHERE side = 'shadow' AND item != '') AS s ON s.session_key = r.session_key AND s.turn = r.turn AND s.item = r.item
-    GROUP BY r.session_key, r.turn, r.item, r.offset, r.requested
+    LEFT JOIN (SELECT * FROM ss_k WHERE side = 'shadow' AND item != '') AS s ON s.turn = r.turn AND s.item = r.item
+    GROUP BY r.turn, r.item, r.offset, r.requested
 
 NODE ss_turnless
 DESCRIPTION >
@@ -188,14 +182,14 @@ SQL >
             arrayMap((x, i) -> i > 1 AND writer[i - 1] > x, writer, arrayEnumerate(writer)) AS lates
         FROM ss_pairs
         WHERE in_r AND in_s
-        GROUP BY session_key, turn
+        GROUP BY turn
     )
     ARRAY JOIN lates AS late
     UNION ALL
     SELECT 'text', any(start), '', countIf(side = 'runner') > 0 AS has_r, countIf(side = 'shadow') > 0 AS has_s, has_r AND has_s AND maxIf(offset, side = 'runner') != maxIf(offset, side = 'shadow'), NULL
     FROM ss_k
     WHERE both AND item != ''
-    GROUP BY session_key, turn, item
+    GROUP BY turn, item
     UNION ALL
     SELECT 'ready_lag', start, 'text', true, reached, false, if(reached, toNullable(s_at - r_at), NULL)
     FROM ss_text_lag

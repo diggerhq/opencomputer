@@ -156,5 +156,10 @@ late = [started("boundary", 59000), runner("boundary", 59100, "chat.startStream"
 same("writer in the next window joins the original turn", turns(late, until="2026-10-14 12:01:00"), {"warm": (1, 0, 0)})
 same("no duplicate in the next window", turns(late, since="2026-10-14 12:01:00"), {})
 same("no writer fact, the start given: every turn is missing", turns(silent[:4], writer_since="2026-10-14 12:00:00"), {"warm": (1, 1, 0), "new": (1, 1, 0)})
+# What main writes: the runner's rows under the session's key, the writer's under the Slack thread's. They meet on the turn's public id.
+apart = [e | {"surface": "slack", "session_key": "cs_1"} for e in (started("tn_apart", 1000), runner("tn_apart", 1100, "chat.startStream", "b1", 10))] + [shadow("tn_apart", 1130, "chat.startStream", "b1", 10) | {"surface": "slack"}]
+same("runner rows by session, writer rows by thread: one turn, both sides", turns(apart), {"warm": (1, 0, 0)})
+same("and its call is compared", sorted((r["measure"], r["split"], r["n"], r["p50"]) for r in measures(apart) if r["measure"] == "ready_lag"),
+     [("ready_lag", "text", 1, 30)])
 print(f"{failed} FAILED" if failed else "all passed")
 sys.exit(1 if failed else 0)
