@@ -298,6 +298,61 @@ SQL >
     FROM (SELECT dispatch_id, dispatched_at AS at, session_kind, via FROM turn_origins LIMIT 1 BY event_id)
     GROUP BY dispatch_id
 
+NODE start_events
+DESCRIPTION >
+    The host's start events by session (`runner.launched`, `runner.claimed`, `runner.ready`, `fork.done`), each at the time its span began.
+
+SQL >
+    %
+    SELECT session_key, event_name, occurred_at, outcome, duration_ms,
+        -- `runner.claimed` and `runner.ready` are emitted when their span ends, after the turn they served may have
+        -- started (11-21: a claim landed after its turn's start, and the next turn read as prewarmed): placed at their start.
+        if(event_name IN ('runner.claimed', 'runner.ready'), occurred_at - toIntervalMillisecond(ifNull(duration_ms, 0)), occurred_at) AS at
+    FROM turn_starts
+    {% if defined(trace_id) or defined(turn) %}
+    -- Read for one turn: only the sessions of the turns `runner_events` kept (`session_key` is the sorting key).
+    WHERE session_key IN (SELECT session_key FROM runner_events WHERE session_key != '')
+    {% end %}
+    LIMIT 1 BY event_id
+
+NODE start_facts
+DESCRIPTION >
+    How each turn's runner came up, matched by session where the trace says nothing (API turns: the runner mints its own trace). Checked against the runner's own `path` on 10-12 … 11-26: 6,644 of 6,650 agree (work 216).
+
+SQL >
+    SELECT
+        t.turn_id AS turn_id,
+        -- The turn's window: since the session's previous turn started (a start in it is this turn's), else 30 minutes.
+        countIf(s.event_name = 'runner.claimed' AND s.at > lo AND s.at <= t.started_at) AS claimed,
+        countIf(s.event_name IN ('runner.launched', 'runner.ready', 'fork.done') AND s.at > lo AND s.at <= t.started_at) AS launched,
+        -- An unmatched LEFT JOIN row has a blank name and the epoch: never evidence.
+        countIf(s.event_name != '' AND s.at <= lo) AS earlier,
+        minIf(toNullable(s.occurred_at), s.event_name = 'runner.ready' AND s.outcome != 'timed_out' AND s.at > lo AND s.at <= t.started_at) AS runner_ready_at,
+        anyIf(s.duration_ms, s.event_name = 'fork.done' AND s.at > lo AND s.at <= t.started_at) AS fork_ms,
+        anyIf(s.duration_ms, s.event_name = 'runner.ready' AND s.outcome != 'timed_out' AND s.at > lo AND s.at <= t.started_at) AS launch_ms,
+        -- The runner's meaning (host/start-runner.ts): a claimed spare is `prewarmed`; a launch resumes a conversation the
+        -- session had on this host, else is `new` (a session on another host starts anew: 11-17); no start is `warm`, but
+        -- only with evidence the runner was up (an earlier turn, or an earlier start), as lost host telemetry looks the same.
+        multiIf(
+            claimed > 0, 'prewarmed',
+            launched > 0, if(t.prev_here IS NULL, 'new', 'resume'),
+            t.prev_start IS NOT NULL OR earlier > 0, 'warm',
+            ''
+        ) AS path
+    FROM
+        (
+            SELECT
+                turn_id,
+                session_key,
+                started_at,
+                lagInFrame(toNullable(started_at)) OVER (PARTITION BY session_key ORDER BY started_at) AS prev_start,
+                lagInFrame(toNullable(started_at)) OVER (PARTITION BY session_key, host_id ORDER BY started_at) AS prev_here,
+                ifNull(prev_start, started_at - INTERVAL 30 MINUTE) AS lo
+            FROM turn_facts
+        ) AS t
+    LEFT JOIN start_events AS s ON s.session_key = t.session_key
+    GROUP BY t.turn_id, t.started_at, t.prev_start, t.prev_here, lo
+
 NODE derived
 SQL >
     SELECT
@@ -315,7 +370,9 @@ SQL >
         if(tr.gateway_version != '', tr.gateway_version, coalesce(dp.gateway_version, '')) AS gateway_version,
         tr.host_version AS host_version,
         tf.runner_version AS runner_version,
-        tf.path AS path,
+        -- The runner's own `path` (Slack turns until 11-26), else matched by session (`path_source` says which).
+        if(tf.path != '', tf.path, sf.path) AS path,
+        multiIf(tf.path != '', 'runner', sf.path != '', 'session', '') AS path_source,
         tf.harness AS harness,
         tf.provider AS provider,
         tf.model AS model,
@@ -404,8 +461,16 @@ SQL >
         dateDiff('millisecond', sent_at, first_content_at) AS first_content_ms,
         dateDiff('millisecond', sent_at, tf.ended_at) AS ended_ms,
         dateDiff('millisecond', sent_at, tf.closed_at) AS closed_ms,
-        tr.fork_ms AS fork_ms,
-        tr.launch_ms AS launch_ms,
+        -- Start times from the trace, else matched by session (`start_source`); durations and an absolute time, as an
+        -- API turn's `sent_at` is its own start and an offset from it would be negative.
+        coalesce(tr.fork_ms, sf.fork_ms) AS fork_ms,
+        coalesce(tr.launch_ms, sf.launch_ms) AS launch_ms,
+        coalesce(tr.runner_ready_at, sf.runner_ready_at) AS runner_ready_at,
+        multiIf(
+            tr.runner_ready_at IS NOT NULL OR tr.fork_ms IS NOT NULL OR tr.launch_ms IS NOT NULL, 'trace',
+            sf.runner_ready_at IS NOT NULL OR sf.fork_ms IS NOT NULL OR sf.launch_ms IS NOT NULL, 'session',
+            ''
+        ) AS start_source,
         if(tf.harness_at > tf.started_at, dateDiff('millisecond', tf.started_at, tf.harness_at), NULL) AS harness_init_ms,
         tr.intro_ms AS intro_ms,
         if(tr.names_n > 0, tr.names_sum, NULL) AS names_ms,
@@ -485,6 +550,7 @@ SQL >
     LEFT JOIN prompt_facts AS pf ON pf.public_turn_id = tf.public_turn_id
     LEFT JOIN origin_facts AS og ON og.dispatch_id = tf.public_turn_id
     LEFT JOIN turn_activity AS ta ON ta.turn_id = tf.turn_id
+    LEFT JOIN start_facts AS sf ON sf.turn_id = tf.turn_id
 
 NODE turns_all
 DESCRIPTION >
@@ -568,7 +634,10 @@ SQL >
         shown_source,
         shown_ms,
         started_by,
-        self_opened
+        self_opened,
+        path_source,
+        start_source,
+        runner_ready_at
     FROM derived
     UNION ALL
     SELECT
@@ -648,7 +717,10 @@ SQL >
         '' AS shown_source,
         CAST(NULL, 'Nullable(Int64)') AS shown_ms,
         '' AS started_by,
-        false AS self_opened
+        false AS self_opened,
+        if(path != '', 'runner', '') AS path_source,
+        '' AS start_source,
+        CAST(NULL, 'Nullable(DateTime64(3))') AS runner_ready_at
     FROM calvin_turns
     -- No anti-join: a turn is either derived or legacy, never both. Runners from
     -- calvin#49 on write no row, and older ones report no `turn.started`.

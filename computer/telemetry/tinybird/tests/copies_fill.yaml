@@ -1,5 +1,8 @@
+
 - name: copies_full
-  description: every fixture event a view selects is in its copy, per copy and hour (the views fill on insert, so this proves the check reads the same filters as the views)
+  description: every fixture event a view selects is in its copy, per copy and hour
+    (the views fill on insert, so this proves the check reads the same filters as
+    the views)
   parameters: since=2029-01-01%2000:00:00&until=2031-01-01%2000:00:00
   expected_result: |
     {"copy":"turn_dispatches","hour":"2030-01-01 10:00:00","source":1,"copied":1,"missing":0}
@@ -8,5 +11,7 @@
     {"copy":"turn_runner_events","hour":"2030-01-03 10:00:00","source":2,"copied":2,"missing":0}
     {"copy":"turn_runner_events","hour":"2030-01-05 10:00:00","source":2,"copied":2,"missing":0}
     {"copy":"turn_runner_events","hour":"2030-01-06 10:00:00","source":6,"copied":6,"missing":0}
+    {"copy":"turn_starts","hour":"2030-01-01 10:00:00","source":1,"copied":1,"missing":0}
+    {"copy":"turn_starts","hour":"2030-01-05 10:00:00","source":1,"copied":1,"missing":0}
     {"copy":"turn_trace_events","hour":"2030-01-01 10:00:00","source":5,"copied":5,"missing":0}
     {"copy":"turn_trace_events","hour":"2030-01-05 10:00:00","source":1,"copied":1,"missing":0}
