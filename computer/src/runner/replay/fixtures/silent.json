@@ -186,6 +186,18 @@
    }
   },
   {
+   "at": 1080,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
    "at": 1160,
    "in": "source",
    "what": {

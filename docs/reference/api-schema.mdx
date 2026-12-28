@@ -149,6 +149,8 @@ Pushed only on a Live `deltas:` stream; see [Live](/api/live#deltas). Each has `
 | --- | --- |
 | `message.delta` | `blockId`, `parentCallId`, `text` |
 | `reasoning.delta` | `blockId`, `parentCallId`, `text` |
+| `reasoning.started` | `blockId`, `parentCallId` |
+| `model.responding` | `contextTokens` |
 | `tool.preparing` | `subagentId`, `callId`, `toolName`, `path`, `description`, `lines` |
 | `tool.delta` | `callId`, `text` |
 | `session.compacting` | none |

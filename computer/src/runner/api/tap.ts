@@ -456,6 +456,7 @@ export class Tap implements SessionTap {
       case 'request':
         if (e.usage) this.usedTokens = count(e.usage.input + (e.usage.cacheRead ?? 0) + (e.usage.cacheWrite ?? 0));
         if (e.phase === 'first_token') this.compacting = undefined; // the next request: one that failed is over too
+        if (e.phase === 'first_token' && t) this.log.delta({ type: 'model.responding', turnId, data: { contextTokens: e.usage ? this.usedTokens : null } });
         if (e.phase === 'first_token' && t && t.firstTokenMs === null) t.firstTokenMs = count(this.now() - t.started);
         // Claude Code says nothing when it takes a steer in (/tmp/build084/claude-steer-signal-noreplay.ndjson): its next request carries it.
         if (e.phase === 'start' && t) for (const s of this.steers.splice(0)) this.append('turn.steered', { messageSeq: s.seq }, t.id, s.actor);
@@ -467,7 +468,11 @@ export class Tap implements SessionTap {
         if (e.phase === 'start') {
           this.blockIds.delete(`${e.kind}:${e.id}`);
           if (e.kind === 'text') this.unmarking.delete(e.id);
-          if (e.kind === 'thinking') this.blocks.set(this.blockIdOf(e.kind, e.id), this.now());
+          if (e.kind === 'thinking') {
+            const blockId = this.blockIdOf(e.kind, e.id);
+            this.blocks.set(blockId, this.now());
+            this.log.delta({ type: 'reasoning.started', turnId, data: { blockId, parentCallId: null } });
+          }
         } else {
           if (e.kind === 'text') this.rest(e.id, turnId);
           this.lastBlock[e.kind] = this.blockIdOf(e.kind, e.id);

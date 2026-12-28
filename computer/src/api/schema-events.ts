@@ -156,7 +156,14 @@ export const Event = Schema.Union([...known, Unknown]).annotate({ identifier: 'E
 
 /** `data` of every delta type. */
 export const DELTA_DATA = {
+  /**
+   * A model call began to answer; `contextTokens` is what it read, null when the harness says it only at the end. A call
+   * still being written (`tool.preparing`) then was broken off with the model call before, and never ran.
+   */
+  'model.responding': Schema.Struct({ contextTokens: Schema.NullOr(Count) }),
   'message.delta': Schema.Struct(Block),
+  /** A reasoning block opened, before its first word; one whose text is withheld has no other delta. */
+  'reasoning.started': Schema.Struct({ blockId: Schema.String, parentCallId: NullString }),
   'reasoning.delta': Schema.Struct(Block),
   /**
    * The model is writing a tool call's input (from the call's first streamed byte to `tool.started`), at most 4 a second:

@@ -13201,6 +13201,60 @@
         }
       ]
     },
+    "Delta.model.responding": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "model.responding"
+          ]
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
+              "description": "`tn_` + 12 lowercase Crockford base32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "contextTokens": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "contextTokens"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "type",
+        "sessionId",
+        "turnId",
+        "data"
+      ],
+      "additionalProperties": true
+    },
     "Delta.message.delta": {
       "type": "object",
       "properties": {
@@ -13249,6 +13303,62 @@
             "blockId",
             "parentCallId",
             "text"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "type",
+        "sessionId",
+        "turnId",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "Delta.reasoning.started": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "reasoning.started"
+          ]
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
+              "description": "`tn_` + 12 lowercase Crockford base32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "blockId": {
+              "type": "string"
+            },
+            "parentCallId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "blockId",
+            "parentCallId"
           ],
           "additionalProperties": true
         }
@@ -13578,7 +13688,13 @@
     "Delta": {
       "anyOf": [
         {
+          "$ref": "#/$defs/Delta.model.responding"
+        },
+        {
           "$ref": "#/$defs/Delta.message.delta"
+        },
+        {
+          "$ref": "#/$defs/Delta.reasoning.started"
         },
         {
           "$ref": "#/$defs/Delta.reasoning.delta"

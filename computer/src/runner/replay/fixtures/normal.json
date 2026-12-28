@@ -216,6 +216,18 @@
    }
   },
   {
+   "at": 1080,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
    "at": 1160,
    "in": "source",
    "what": {
@@ -223,6 +235,19 @@
     "phase": "start",
     "id": "0",
     "kind": "thinking"
+   }
+  },
+  {
+   "at": 1160,
+   "in": "delta",
+   "delta": {
+    "type": "reasoning.started",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null
+    },
+    "sessionId": "cs#1"
    }
   },
   {
@@ -829,6 +854,18 @@
      "input": 1500,
      "cacheRead": 200
     }
+   }
+  },
+  {
+   "at": 8240,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1700
+    },
+    "sessionId": "cs#1"
    }
   },
   {
