@@ -27,7 +27,7 @@
 // segment.ts.
 
 import type { AnyChunk, KnownBlock } from '@slack/types';
-import { atBreak, renderMarkdown, taskChunk } from './message-render.js';
+import { atBreak, renderMarkdown, taskChunk, taskKey } from './message-render.js';
 
 export type TaskStatus = 'pending' | 'in_progress' | 'complete' | 'error';
 export interface Task {
@@ -142,32 +142,37 @@ export function writer(o: { streaming: boolean; flushMs: number; gated: boolean 
   return { mode: o.streaming ? 'native' : 'edit', flushMs: o.flushMs, gate: o.gated ? 'held' : 'open', size: 0, items: [], pending: [], sent: {}, real: {}, ended: false, started: false, flushing: false, closed: false };
 }
 
+// Text can only arm a wake. The runner calls this same transition directly
+// to avoid allocating an Input and an Out for every model delta.
+export function appendText(s: Writer, delta: string, at: number) {
+  if (!delta || s.closed) return;
+  const last = s.items.at(-1);
+  if (last?.kind === 'text') last.text += delta;
+  else s.items.push({ kind: 'text', text: delta });
+  const lp = s.pending.at(-1);
+  if (lp?.type === 'markdown_text') lp.text += delta;
+  else s.pending.push({ type: 'markdown_text', text: delta });
+  s.size += delta.length;
+  return schedule(s, at);
+}
+
 export function step(s: Writer, i: Input): Out {
   const out: Out = {};
   switch (i.type) {
-    case 'text': {
-      if (!i.delta || s.closed) break;
-      const last = s.items.at(-1);
-      if (last?.kind === 'text') last.text += i.delta;
-      else s.items.push({ kind: 'text', text: i.delta });
-      const lp = s.pending.at(-1);
-      if (lp?.type === 'markdown_text') lp.text += i.delta;
-      else s.pending.push({ type: 'markdown_text', text: i.delta });
-      s.size += i.delta.length;
-      schedule(s, i.at, out);
+    case 'text':
+      out.wake = appendText(s, i.delta, i.at);
       break;
-    }
     case 'task': {
       if (s.closed) break;
       const t = i.task;
-      if (!i.tick) s.real[t.id] = true;
+      if (!i.tick) s.real[taskKey(t.id)] = true;
       const item = find(s, t.id);
       // A card is updated many times (rolling runs, timers); count its current size once.
       s.size += taskSize(t) - (item ? taskSize(item.task) : 0);
       if (item) item.task = { ...t };
       else s.items.push({ kind: 'task', task: { ...t } });
       if (!s.pending.some((c) => c.type === 'task' && c.id === t.id)) s.pending.push({ type: 'task', id: t.id });
-      schedule(s, i.at, out);
+      out.wake = schedule(s, i.at);
       // The opening card goes out at once and so does the first real thing after it, not a flush interval later.
       if (t.opening && t.status === 'in_progress') s.started = false;
       break;
@@ -234,13 +239,13 @@ function emit(s: Writer, out: Out, intent: Intent, carried: Omit<NonNullable<Wri
   out.intent = intent;
 }
 
-function schedule(s: Writer, at: number, out: Out) {
+function schedule(s: Writer, at: number) {
   if (s.due !== undefined || s.closed || s.flushing) return;
   const elapsed = s.lastFlush === undefined ? 0 : at - s.lastFlush;
   const delay = !s.started ? 0 : Math.max(0, (s.mode === 'native' ? s.flushMs : EDIT_FLUSH_MS) - elapsed);
   s.started = true;
   s.due = at + delay;
-  out.wake = delay;
+  return delay;
 }
 
 /** Begin what waits, in order: the timed flush, then the close. */
@@ -277,7 +282,7 @@ function settle(s: Writer, stopped: boolean, out: Out) {
 function flushed(s: Writer, ctx: Ctx, ok: boolean, at: number, out: Out) {
   if (ctx === 'timed') {
     s.flushing = false;
-    if (s.pending.length) schedule(s, at, out);
+    if (s.pending.length) out.wake = schedule(s, at);
     return advance(s, at, out);
   }
   if (!ok) return settle(s, false, out);
@@ -293,7 +298,7 @@ function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' }>, out: 
   s.call = undefined;
   const ok = i.type === 'done';
   const back = () => {
-    for (const id of c.real ?? []) s.real[id] = true;
+    for (const id of c.real ?? []) s.real[taskKey(id)] = true;
     s.pending = [...(c.queued ?? []), ...s.pending];
   };
   switch (c.op) {
@@ -342,10 +347,10 @@ function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' }>, out: 
 
 /** The pending chunks, built now from each card's latest state. */
 function take(s: Writer) {
-  if (s.ended) s.pending = s.pending.filter((c) => c.type !== 'task' || s.real[c.id]);
+  if (s.ended) s.pending = s.pending.filter((c) => c.type !== 'task' || s.real[taskKey(c.id)]);
   const queued = s.pending;
   s.pending = [];
-  const real = queued.flatMap((c) => (c.type === 'task' && s.real[c.id] ? (delete s.real[c.id], [c.id]) : []));
+  const real = queued.flatMap((c) => (c.type === 'task' && s.real[taskKey(c.id)] ? (delete s.real[taskKey(c.id)], [c.id]) : []));
   return { queued, real, chunks: queued.flatMap((c): AnyChunk[] => (c.type === 'task' ? chunkOf(s, c.id) : [c])) };
 }
 
