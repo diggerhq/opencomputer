@@ -12,6 +12,7 @@
 // is clamped to 0 and reported as `clamped`, so the caller counts it under
 // `telemetry.dropped{reason: clock}` while the record still goes through.
 
+import { CATALOG, type EventName } from './catalog.js';
 import {
   CAPABILITIES,
   COUNTER_COLUMNS,
@@ -117,17 +118,20 @@ function ms(key: string, v: unknown, clamp: { hit: boolean }): number | string {
   return r > MAX_UINT32 ? `${key}: out of range` : r;
 }
 
-const NAME = /^[a-z][a-z0-9_.]{0,63}$/;
-
 /**
  * What a refused record was and which field refused it, as names safe to report on `telemetry.dropped`
- * (`event`, `field`): never a value. `turn` for a turn row; `unknown` where the name itself would not pass.
+ * (`event`, `field`): never a value, and only names we define. A runner shares its sandbox with whatever the
+ * agent runs, so its names are free text: an event outside the catalog is `unknown`, a field outside the envelope,
+ * the turn row or that event's catalog keys is `unknown` (`data.unknown` inside `data`). `turn` for a turn row.
  */
 export function refusal(input: unknown, why: string): { event: string; field: string } {
   const name = isPlain(input) ? input.event_name : undefined;
-  const event = typeof name === 'string' ? (NAME.test(name) ? name : 'unknown') : isPlain(input) && 'turn_id' in input ? 'turn' : 'unknown';
-  const field = why.split(':')[0];
-  return { event, field: NAME.test(field) ? field : 'unknown' };
+  const turn = name === undefined && isPlain(input) && 'turn_id' in input;
+  const event = turn ? 'turn' : typeof name === 'string' && Object.hasOwn(CATALOG, name) ? name : 'unknown';
+  const f = why.split(':')[0];
+  const keys: readonly string[] = event !== 'turn' && event !== 'unknown' ? CATALOG[event as EventName].data : [];
+  const field = f.startsWith('data.') ? (keys.includes(f.slice(5)) ? f : 'data.unknown') : (turn ? TURN_KEYS : EVENT_KEYS).has(f) ? f : 'unknown';
+  return { event, field };
 }
 
 /** Check one event; the returned value is a fresh copy safe to forward. */

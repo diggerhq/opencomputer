@@ -46,6 +46,9 @@ describe('refusal', () => {
     expect(refusal({ event_name: 'runner.launched' }, 'data.image: contains /')).toEqual({ event: 'runner.launched', field: 'data.image' });
     expect(refusal({ turn_id: 'tn_1' }, 'outcome: not one of')).toEqual({ event: 'turn', field: 'outcome' });
     expect(refusal({ event_name: 'Has Spaces/x' }, 'not a record')).toEqual({ event: 'unknown', field: 'unknown' });
-    expect(refusal('nope', 'x')).toEqual({ event: 'unknown', field: 'x' });
+    expect(refusal('nope', 'x')).toEqual({ event: 'unknown', field: 'unknown' });
+    expect(refusal({ event_name: 'made.up' }, 'data.image: contains /')).toEqual({ event: 'unknown', field: 'data.unknown' });
+    expect(refusal({ event_name: 'runner.launched' }, 'data.made_up: contains /')).toEqual({ event: 'runner.launched', field: 'data.unknown' });
+    expect(refusal({ event_name: 'runner.launched' }, 'made_up: unknown field')).toEqual({ event: 'runner.launched', field: 'unknown' });
   });
 });

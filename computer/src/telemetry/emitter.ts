@@ -90,9 +90,12 @@ export type Refused = { event: string; field: string };
 /** Drops not yet reported, one `telemetry.dropped` per reason, event and field. */
 export class Drops {
   private readonly m = new Map<string, { reason: DropReason; count: number } & Partial<Refused>>();
+  /** At most this many kinds are told apart between flushes; past that a refusal counts on its reason's row alone, so one bad batch cannot crowd out the events it would be reported with, and counts stay exact. */
+  static readonly KINDS = 16;
   add(reason: DropReason, n: number, what?: Refused) {
     if (n <= 0) return;
-    const k = what ? `${reason} ${what.event} ${what.field}` : reason;
+    let k = what ? `${reason} ${what.event} ${what.field}` : reason;
+    if (what && !this.m.has(k) && this.m.size >= Drops.KINDS) (k = reason), (what = undefined);
     const e = this.m.get(k);
     if (e) e.count += n;
     else this.m.set(k, { reason, count: n, ...what });
