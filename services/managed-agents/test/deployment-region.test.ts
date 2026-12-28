@@ -91,6 +91,10 @@ describe("session objects beside the hosts (design 029, S4)", () => {
           readFileSync(path, "utf8").split("\n").forEach((line, index) => {
             // A call, not the declaration of a binding's shape (`getByName(name: string)`).
             if (/\bgetByName\((?!\w+: )/.test(line) && /COMPUTERS|LIVE\b|computers|namespace\.getByName/.test(line) && !/timedStub\(/.test(line)) bare.push(`${path.slice(service.length)}:${index + 1}`);
+            // The binding under another name (`const objects = env.COMPUTERS;`) would hide such a call from the line above:
+            // a binding is read only to hand it to besideHosts, or to ask whether the deployment has it.
+            const read = line.replace(/besideHosts\((this\.)?env\.(COMPUTERS|LIVE)\b/g, "").replace(/!env\.(COMPUTERS|LIVE)\b/g, "").replace(/\benv\.(COMPUTERS|LIVE)(?=\s*(\?[^.]|&&|\)|$))/g, "");
+            if (/\benv\.(COMPUTERS|LIVE)\b/.test(read)) bare.push(`${path.slice(service.length)}:${index + 1} (the binding, read)`);
           });
         }
       }
