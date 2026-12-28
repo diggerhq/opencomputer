@@ -129,7 +129,7 @@ describe("moving a Computer under the rule's name", () => {
       state.storage.sql.exec("INSERT OR REPLACE INTO _move (key, value) VALUES ('arrivingFrom', ?)", slow);
       instance.move.arrivingFrom = slow;
     });
-    await computer(slow).moveFreeze(`machine:${slow}`).catch(() => undefined);
+    await computer(slow).moveFreeze(`machine:${slow}`, 1).catch(() => undefined);
     const waiting = computerOf(env as never, slow).operatorStatus(slow);
     await arrive(slow);
     expect(await waiting).toBeNull();
@@ -143,7 +143,7 @@ describe("moving a Computer under the rule's name", () => {
       state.storage.sql.exec("INSERT OR REPLACE INTO _move (key, value) VALUES ('arrivingFrom', ?)", org);
       instance.move.arrivingFrom = org;
     });
-    await computer(org).moveFreeze(`machine:${org}`).catch(() => undefined);
+    await computer(org).moveFreeze(`machine:${org}`, 1).catch(() => undefined);
     await computer(`machine:${org}`).moveBack().catch(() => undefined);
 
     expect(await computer(org).moveStatus()).toMatchObject({ movedTo: null });
@@ -183,7 +183,28 @@ describe("moving a Computer under the rule's name", () => {
     // It still answers `moved`, the new object is untouched, and the freeze can no longer be taken back.
     expect(await failure(() => computer(org).operatorStatus(org))).toContain(`computer_moved:machine:${org}`);
     expect(await dump(`machine:${org}`)).toEqual(moved);
-    expect(await failure(() => computer(org).moveThaw())).toContain("move: emptied");
+    expect(await failure(() => computer(org).moveThaw(1))).toContain("move: emptied");
+  });
+
+  it("what a person deletes after the move is not kept in the old object: its rows go at once, not after the week", async () => {
+    const org = "org_move_forget";
+    await seed(org, "idle");
+    await inside(org, (_instance, state) => state.storage.sql.exec("INSERT INTO wire_keys (key_id, hash, member, scopes, kind) VALUES ('key_1', 'h', 'm', '[]', 'api')"));
+    const before = await dump(org);
+    await arrive(org);
+    const emptied = async () => Object.values(await dump(org)).every((rows) => rows === "[]");
+    // A call that deletes nothing, and the object's own housekeeping, leave the old rows: they are the spare copy for the week.
+    expect(await computer(`machine:${org}`).operatorStatus(org)).toBeNull();
+    await inside(`machine:${org}`, (instance) => instance.remove("dialMisses", "hostAwaitedAt"));
+    expect(await dump(org)).toEqual(before);
+    // A person revokes a key: the row that still held it in the old object goes with everything else there.
+    await computer(`machine:${org}`).keysRevoke(org, "key_1");
+    for (let tries = 0; tries < 50 && !(await emptied()); tries++) await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await emptied()).toBe(true);
+    expect((await computer(org).moveStatus()).emptiedAt).toBeGreaterThan(0);
+    // The new object stops watching, and what it holds is whole but for the key.
+    expect(await inside(`machine:${org}`, (_instance, state) => [...state.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'trigger'")].length)).toBe(0);
+    expect(JSON.parse((await dump(`machine:${org}`)).sessions!)).toHaveLength(1);
   });
 
   it("reading a move's status makes no object under the new name", async () => {
@@ -202,10 +223,20 @@ describe("moving a Computer under the rule's name", () => {
   it("a freeze taken back puts the old object in use again", async () => {
     const org = "org_move_thaw";
     await seed(org, "idle");
-    await computer(org).moveFreeze(`machine:${org}`).catch(() => undefined);
+    await computer(org).moveFreeze(`machine:${org}`, 1).catch(() => undefined);
     expect((await computer(org).moveStatus()).movedTo).toBe(`machine:${org}`);
-    await computer(org).moveThaw().catch(() => undefined);
+    await computer(org).moveThaw(1).catch(() => undefined);
     expect((await computer(org).moveStatus()).movedTo).toBeNull();
     expect(await computer(org).operatorStatus(org)).toBeNull();
+
+    // The freeze of an attempt taken back, landing after the thaw (or sent again), is refused: the two objects
+    // cannot end up pointing at each other. The thaw that overtakes its own freeze counts as well.
+    expect(await failure(() => computer(org).moveFreeze(`machine:${org}`, 1))).toContain("move: taken back");
+    await computer(org).moveThaw(5);
+    expect(await failure(() => computer(org).moveFreeze(`machine:${org}`, 5))).toContain("move: taken back");
+    expect((await computer(org).moveStatus()).movedTo).toBeNull();
+    // Asked for again, the move is a later attempt and goes through.
+    await arrive(org);
+    expect((await computer(org).moveStatus()).movedTo).toBe(`machine:${org}`);
   });
 });

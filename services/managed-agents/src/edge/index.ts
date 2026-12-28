@@ -52,6 +52,7 @@ import {
   SUPPORTED_REGIONS,
   regionHeaders,
   regionPlacement,
+  objectIds,
 } from "../deployment-region.js";
 import { EGRESS_MAX_ENTRIES, parseDeploymentEgress } from "../deployment-egress.js";
 import {
@@ -917,8 +918,8 @@ async function operatorComputerMove(
   if (!env.COMPUTERS) return problem(503, "not_configured", "Computers are not configured");
   const to = movedName(admin.accountId);
   if (request.method === "GET" && url.searchParams.get("id") === "1") {
-    const namespace = env.COMPUTERS as unknown as DurableObjectNamespace;
-    return json({ old: namespace.idFromName(admin.accountId).toString(), new: namespace.idFromName(to).toString() });
+    const [old, made] = objectIds([admin.accountId, to], env.COMPUTERS);
+    return json({ old, new: made });
   }
   const status = () => moveStatusOf(env, admin.accountId);
   // A read makes nothing: the new name is "absent" until a move was asked for.
@@ -930,7 +931,7 @@ async function operatorComputerMove(
   // Either end aborts its instance once its state is stored, which fails the call that asked: asked again on a fresh stub, it answers what happened.
   for (let tries = 1; ; tries++) {
     try {
-      if (empty) await computerOf(env, admin.accountId, true).moveEmpty();
+      if (empty) await computerOf(env, to, true).moveForgetOld();
       else if (back) await computerOf(env, to, true).moveBack();
       else await computerOf(env, to, true).moveArrive(admin.accountId, url.searchParams.get("force") === "1");
       return json(await status());

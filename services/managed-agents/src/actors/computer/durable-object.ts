@@ -135,7 +135,7 @@ import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, un
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
 import { POOL_OBJECT, isPoolId } from "../../ids/computer-names.js";
 import { besideHosts } from "../../deployment-region.js";
-import { ARRIVING, behindTheDoor, MOVED, moveArrive, moveBack, moveEmpty, moveFreeze, movePage, moveState, moveTables, moveThaw, type Arrival, type MovePage, type MoveSource, type MoveState, type MoveStatus, type MoveTable } from "./move.js";
+import { ARRIVING, behindTheDoor, MOVED, moveArrive, moveBack, moveEmpty, moveForgetOld, moveForgot, moveFreeze, movePage, moveState, moveTables, moveThaw, type Arrival, type MovePage, type MoveSource, type MoveState, type MoveStatus, type MoveTable } from "./move.js";
 import { ComputerPool, type PoolClaim, type PoolProbeResult, type PoolSlot, type PoolSlotStatus, SLOT_PROBE_TIMEOUT_MS, poolSize } from "../computer-pool/pool.js";
 import { ComputerPreviews } from "./previews.js";
 import { workspaceFile } from "./workspace-file.js";
@@ -763,7 +763,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * This object freezes for good and `to` takes its place. Refused while a turn runs or the machine
    * is between states, unless forced (the proof on our own organization moves mid-turn on purpose).
    */
-  async moveFreeze(to: string, force = false): Promise<"frozen" | "already"> {
+  async moveFreeze(to: string, attempt: number, force = false): Promise<"frozen" | "already"> {
     const state = this.move!;
     if (!state.movedTo && !state.arrivingFrom) {
       if (!ComputerDurableObject.movable(this.ctx.id.name ?? "", to)) throw new Error("move: not this object's other name");
@@ -772,7 +772,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       const running = [...this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE status IN ('starting', 'busy') OR subagents > 0")][0]?.n ?? 0;
       if (running && !force) throw new Error(`move: busy (${running} running)`);
     }
-    return moveFreeze(this.ctx, state, to);
+    return moveFreeze(this.ctx, state, to, attempt);
   }
 
   /**
@@ -793,17 +793,35 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return movePage(this.ctx.storage.sql, this.move!, table, after, maxBytes);
   }
 
-  /** A freeze taken back while the new object has not gone live. */
-  async moveThaw(): Promise<void> {
-    if (this.move!.movedTo) await moveThaw(this.ctx, this.move!);
+  /** A freeze taken back while the new object has not gone live; one of that attempt still on its way is refused when it lands. */
+  async moveThaw(attempt: number): Promise<void> {
+    await moveThaw(this.ctx, this.move!, attempt);
   }
 
   /** This frozen object's rows deleted, a week after its freeze and with the new object live (move.ts `moveEmpty`). */
-  async moveEmpty(): Promise<number> {
+  async moveEmpty(atOnce = false): Promise<number> {
     return moveEmpty(this.ctx, this.move!, async () => {
       const next = await this.exactly(this.move!.movedTo!).moveStatus();
       return !!next.arrival && !next.movedTo && !next.arrivingFrom;
-    });
+    }, atOnce);
+  }
+
+  /**
+   * On the new object: the old one's rows are deleted, a week after the freeze, or at once when a person
+   * deleted something here since (a secret, a key, a link, a person): what they deleted is not kept there.
+   */
+  async moveForgetOld(atOnce = false): Promise<number> {
+    return moveForgetOld(this.ctx, this.move!, (old) => this.exactly(old).moveEmpty(atOnce));
+  }
+
+  /** After every call on an object whose old one still holds its rows (the door's wrapper, move.ts). */
+  moveForgotCheck(): void {
+    const state = this.move!;
+    const old = state.holdsOld;
+    if (!old || !moveForgot(this.ctx.storage.sql)) return;
+    state.holdsOld = null;
+    // Not emptied (the old object unreachable): looked at again after the next call.
+    this.ctx.waitUntil(this.moveForgetOld(true).catch(() => void (state.holdsOld = old)));
   }
 
   /**
@@ -821,7 +839,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (!state.arrivingFrom && state.movedTo !== from && (this.setting("accountId") || this.lifecycle.row())) throw new Error("move: this object is in use");
     const source = (): MoveSource => {
       const stub = this.exactly(from);
-      return { moveFreeze: (to) => stub.moveFreeze(to, force), moveTables: () => stub.moveTables(), movePage: (table, after, max) => stub.movePage(table, after, max) };
+      return { moveFreeze: (to, attempt) => stub.moveFreeze(to, attempt, force), moveTables: () => stub.moveTables(), movePage: (table, after, max) => stub.movePage(table, after, max) };
     };
     const arrival = await moveArrive(this.ctx, state, from, self, source, async () => {
       // The alarm looks at once: it re-arms from the copied `alarms` and starts the wait for the host's dial.
@@ -841,11 +859,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** A move taken back before this object went live: the old one is in use again and this one points at it. */
   async moveBack(): Promise<void> {
     const from = this.move!.arrivingFrom;
-    await moveBack(this.ctx, this.move!, async () => {
+    await moveBack(this.ctx, this.move!, async (attempt) => {
       // The thaw aborts the old instance, which fails the call that asked: asked again, it has nothing to do.
       for (let tries = 1; ; tries++) {
         try {
-          return await this.exactly(from!).moveThaw();
+          return await this.exactly(from!).moveThaw(attempt);
         } catch (error) {
           if (tries >= 3) throw error;
         }
@@ -3968,5 +3986,6 @@ const MOVE_REFUSED_IN: ReadonlySet<string> = new Set(["provisioning", "resizing"
 behindTheDoor(
   ComputerDurableObject.prototype,
   (self) => (self as unknown as { move?: MoveState }).move,
-  ["moveAsked", "moveEmpty", "moveFreeze", "moveTables", "movePage", "moveThaw", "moveArrive", "moveBack", "moveStatus", "exactly", "alarm", "fetch", "webSocketMessage", "webSocketClose", "webSocketError", "setting"],
+  ["moveAsked", "moveEmpty", "moveForgetOld", "moveForgotCheck", "moveFreeze", "moveTables", "movePage", "moveThaw", "moveArrive", "moveBack", "moveStatus", "exactly", "alarm", "fetch", "webSocketMessage", "webSocketClose", "webSocketError", "setting"],
+  (self) => self.moveForgotCheck(),
 );

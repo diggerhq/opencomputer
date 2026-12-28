@@ -128,6 +128,11 @@ export function besideHosts<S>(namespace: ByName<S>, name: string, env: HostRegi
   return namespace === env.COMPUTERS && !exactly ? following(at, name) : at(name);
 }
 
+/** The ids objects of these names have, or would have: asks no object, so makes none. */
+export function objectIds(names: string[], namespace: unknown): string[] {
+  return names.map((name) => (namespace as { idFromName(name: string): { toString(): string } }).idFromName(name).toString());
+}
+
 /** `getByName` options placing a new object beside the hosts. */
 export function hostPlacement(
   env: HostRegionEnv,

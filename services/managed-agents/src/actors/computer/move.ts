@@ -19,11 +19,13 @@ export interface MoveState {
   arrivingFrom: string | null;
   /** In memory only: this arriving object is being taken back, so a copy still running in it must not go live. */
   back?: boolean;
+  /** On the new, live object: the old name, while that object still holds the rows as they were (`moveForgetOld`). */
+  holdsOld?: string | null;
 }
 
 /** The copy's read side, as the new object calls it on the old. */
 export interface MoveSource {
-  moveFreeze(to: string): Promise<"frozen" | "already">;
+  moveFreeze(to: string, attempt: number): Promise<"frozen" | "already">;
   moveTables(): Promise<MoveTable[]>;
   movePage(table: string, after: number, maxBytes: number): Promise<MovePage>;
 }
@@ -67,7 +69,7 @@ const write = (sql: SqlStorage, key: string, value: string) =>
 /** Read at construction, before anything else touches storage. */
 export function moveState(sql: SqlStorage): MoveState {
   sql.exec("CREATE TABLE IF NOT EXISTS _move (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-  return { movedTo: read(sql, "movedTo"), arrivingFrom: read(sql, "arrivingFrom") };
+  return { movedTo: read(sql, "movedTo"), arrivingFrom: read(sql, "arrivingFrom"), holdsOld: read(sql, "oldEmptied") ? null : read(sql, "arrivedFrom") };
 }
 
 /** The door: throws for an object that is frozen or still arriving. */
@@ -81,7 +83,7 @@ export function door(state: MoveState): void {
  * method added later is behind it without anyone remembering. Private helpers are wrapped too,
  * which costs a comparison and keeps a continuation that survived from doing anything.
  */
-export function behindTheDoor<T extends object>(prototype: T, state: (self: T) => MoveState | undefined, open: readonly string[]): void {
+export function behindTheDoor<T extends object>(prototype: T, state: (self: T) => MoveState | undefined, open: readonly string[], forgot: (self: T) => void): void {
   for (const name of Object.getOwnPropertyNames(prototype)) {
     if (name === "constructor" || open.includes(name)) continue;
     const described = Object.getOwnPropertyDescriptor(prototype, name);
@@ -92,7 +94,12 @@ export function behindTheDoor<T extends object>(prototype: T, state: (self: T) =
       value: function (this: T, ...args: unknown[]) {
         const now = state(this);
         if (now) door(now);
-        return method.apply(this, args);
+        if (!now?.holdsOld) return method.apply(this, args);
+        // The old object still holds the rows as they were: something a person deleted here is deleted there at once.
+        const result = method.apply(this, args);
+        if (result instanceof Promise) void result.then(() => forgot(this), () => forgot(this));
+        else forgot(this);
+        return result;
       },
     });
   }
@@ -135,12 +142,15 @@ export function movePage(sql: SqlStorage, state: MoveState, table: string, after
  * scratch rig: the freeze itself was lost). The abort fails this very call, so the caller asks again
  * on a fresh stub and reads "already".
  */
-export async function moveFreeze(ctx: DurableObjectState, state: MoveState, to: string): Promise<"frozen" | "already"> {
+export async function moveFreeze(ctx: DurableObjectState, state: MoveState, to: string, attempt: number): Promise<"frozen" | "already"> {
   if (state.movedTo) {
     if (state.movedTo !== to) throw new Error(`${MOVED}${state.movedTo}`);
     return "already";
   }
   if (state.arrivingFrom) throw new Error(ARRIVING);
+  // A freeze that was on its way when its move was taken back lands after the thaw: refused, or the two
+  // objects would point at each other.
+  if (attempt <= Number(read(ctx.storage.sql, "thawedThrough") ?? 0)) throw new Error("move: taken back");
   write(ctx.storage.sql, "movedTo", to);
   write(ctx.storage.sql, "frozenAt", String(Date.now()));
   state.movedTo = to;
@@ -156,13 +166,13 @@ export async function moveFreeze(ctx: DurableObjectState, state: MoveState, to: 
  * asks it). What stays is `_move`: the object goes on answering `moved` until the deploy that stops asking
  * the old name, after which it is destroyed. Asked again, it answers the time it was emptied.
  */
-export async function moveEmpty(ctx: DurableObjectState, state: MoveState, live: () => Promise<boolean>, now = Date.now()): Promise<number> {
+export async function moveEmpty(ctx: DurableObjectState, state: MoveState, live: () => Promise<boolean>, atOnce = false, now = Date.now()): Promise<number> {
   const sql = ctx.storage.sql;
   if (!state.movedTo) throw new Error("move: not frozen");
   const emptied = read(sql, "emptiedAt");
   if (emptied) return Number(emptied);
   const frozenAt = Number(read(sql, "frozenAt") ?? now);
-  if (now - frozenAt < EMPTY_AFTER_MS) throw new Error(`move: frozen ${Math.floor((now - frozenAt) / 3_600_000)} h ago, emptied after ${EMPTY_AFTER_MS / 3_600_000} h`);
+  if (!atOnce && now - frozenAt < EMPTY_AFTER_MS) throw new Error(`move: frozen ${Math.floor((now - frozenAt) / 3_600_000)} h ago, emptied after ${EMPTY_AFTER_MS / 3_600_000} h`);
   if (!(await live())) throw new Error("move: the new object is not live");
   // Stored first: from here the object cannot be thawed, whether or not every table is yet empty.
   write(sql, "emptiedAt", String(now));
@@ -171,10 +181,58 @@ export async function moveEmpty(ctx: DurableObjectState, state: MoveState, live:
   return now;
 }
 
+// What a person deletes: a secret, a key, a link, a person, a setting. `WHEN` leaves out what the object
+// drops by itself (a session's secrets after their time, the host-dial marks). An expired link dropped at
+// the next mint counts as a person's: the old copy then goes early, which loses nothing but the spare.
+const FORGET: Record<string, string> = {
+  secrets: "OLD.scope != 'session'",
+  settings: "OLD.key NOT IN ('dialMisses', 'hostAwaitedAt')",
+  connection_links: "1",
+  org_model_fallbacks: "1",
+  wire_keys: "1",
+  people: "1",
+  dashboard_members: "1",
+};
+
+/** At go-live: from here a deletion in one of `FORGET`'s tables leaves a mark, which the door's wrapper acts on. */
+function forgetWatch(sql: SqlStorage): void {
+  const tables = new Set(moveTables(sql).map((table) => table.name));
+  for (const [table, when] of Object.entries(FORGET)) {
+    if (tables.has(table)) sql.exec(`CREATE TRIGGER IF NOT EXISTS _move_forget_${table} AFTER DELETE ON ${quoted(table)} WHEN ${when} BEGIN INSERT OR REPLACE INTO _move (key, value) VALUES ('forget', '1'); END`);
+  }
+}
+
+/** Whether something a person deleted since go-live is still in the old object. */
+export const moveForgot = (sql: SqlStorage): boolean => read(sql, "forget") !== null;
+
+/**
+ * On the new object: the old one's rows are deleted (`empty` asks it; `moveEmpty` there), and this one stops
+ * watching for deletions. Asked again, it answers when.
+ */
+export async function moveForgetOld(ctx: DurableObjectState, state: MoveState, empty: (old: string) => Promise<number>): Promise<number> {
+  const sql = ctx.storage.sql;
+  const done = read(sql, "oldEmptied");
+  if (done) return Number(done);
+  const old = read(sql, "arrivedFrom");
+  if (!old) throw new Error("move: nothing arrived here");
+  const at = await empty(old);
+  ctx.storage.transactionSync(() => {
+    for (const trigger of [...sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'trigger' AND substr(name, 1, 13) = '_move_forget_'")]) sql.exec(`DROP TRIGGER ${quoted(trigger.name)}`);
+    sql.exec("DELETE FROM _move WHERE key = 'forget'");
+    write(sql, "oldEmptied", String(at));
+  });
+  state.holdsOld = null;
+  return at;
+}
+
 /** A freeze taken back, before the new object went live: the old object is in use again. */
-export async function moveThaw(ctx: DurableObjectState, state: MoveState): Promise<void> {
-  if (read(ctx.storage.sql, "emptiedAt")) throw new Error("move: emptied, no way back");
-  ctx.storage.sql.exec("DELETE FROM _move WHERE key IN ('movedTo', 'frozenAt')");
+export async function moveThaw(ctx: DurableObjectState, state: MoveState, attempt: number): Promise<void> {
+  const sql = ctx.storage.sql;
+  if (read(sql, "emptiedAt")) throw new Error("move: emptied, no way back");
+  // Stored whether or not this object is frozen yet: the freeze of this attempt, if still on its way, is refused.
+  if (attempt > Number(read(sql, "thawedThrough") ?? 0)) write(sql, "thawedThrough", String(attempt));
+  if (!state.movedTo) return;
+  sql.exec("DELETE FROM _move WHERE key IN ('movedTo', 'frozenAt')");
   state.movedTo = null;
   await ctx.storage.sync();
   ctx.abort("computer thawed");
@@ -185,13 +243,13 @@ export async function moveThaw(ctx: DurableObjectState, state: MoveState): Promi
  * their way back, so this object does not become empty and usable: it points at the old one, which
  * is thawed first.
  */
-export async function moveBack(ctx: DurableObjectState, state: MoveState, thaw: () => Promise<void>): Promise<void> {
+export async function moveBack(ctx: DurableObjectState, state: MoveState, thaw: (attempt: number) => Promise<void>): Promise<void> {
   const from = state.arrivingFrom;
   if (!from) throw new Error("move: not arriving");
   // Before the old object is thawed: a copy running in this same instance stops at its next step instead of
   // going live beside an old object that is in use again. The caller aborts the instance when this returns.
   state.back = true;
-  await thaw();
+  await thaw(Number(read(ctx.storage.sql, "attempt") ?? 0));
   const sql = ctx.storage.sql;
   ctx.storage.transactionSync(() => {
     sql.exec("DELETE FROM _move WHERE key = 'arrivingFrom' OR key LIKE 'cursor:%' OR key LIKE 'done:%'");
@@ -227,17 +285,18 @@ export async function moveArrive(
   }
   if (!state.arrivingFrom) {
     // Marked, and stored, before the old object freezes: nothing may land on an empty new object.
+    // Each asking is an attempt with a number above the last: the old object refuses the freeze of one taken back.
+    write(sql, "attempt", String(Math.max(Date.now(), Number(read(sql, "attempt") ?? 0) + 1)));
     write(sql, "arrivingFrom", from);
     state.arrivingFrom = from;
     await ctx.storage.sync();
   } else if (state.arrivingFrom !== from) throw new Error(ARRIVING);
 
+  const attempt = Number(read(sql, "attempt") ?? 0);
   for (let tries = 1; ; tries++) {
-    // A freeze already on its way when a take-back thaws the old object can land after the thaw: the two
-    // then point at each other, and asking for the move again (or taking it back again) settles it.
     if (state.back) throw new Error("move: taken back");
     try {
-      await source().moveFreeze(self);
+      await source().moveFreeze(self, attempt);
       break;
     } catch (error) {
       // The old object's abort fails the call that asked for it: asked again, it answers "already".
@@ -290,6 +349,7 @@ export async function moveArrive(
     sql.exec("DELETE FROM _move WHERE key = 'arrivingFrom' OR key LIKE 'cursor:%' OR key LIKE 'done:%'");
     write(sql, "arrivedFrom", from);
     write(sql, "arrivedAt", String(Date.now()));
+    forgetWatch(sql);
   });
   state.arrivingFrom = null;
   await arm();
