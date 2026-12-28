@@ -231,6 +231,30 @@ describe("Live: the feed", () => {
 });
 
 describe("Live: a session", () => {
+  it("retries a failed initial watch once and reconnects only the failed reader", async () => {
+    const org = "org_watch_retry";
+    const live = liveOf(org);
+    const computer = bindings.COMPUTERS.getByName(org);
+    const first = await connect(org);
+    const second = await connect(org);
+    const stream = "deltas:cs_retry";
+    await computer.failWatches(1);
+    first.send({ t: "sub", stream });
+    await first.next("subd");
+    await expect.poll(() => computer.calls()).toHaveLength(2);
+    await computer.failWatches(2);
+    second.send({ t: "sub", stream });
+    await second.next("subd");
+    expect(await second.end()).toMatchObject({ code: 4008 });
+    expect(await computer.calls()).toHaveLength(4);
+    const push = { epoch: 1, deltas: [{ type: "text", turnId: "tn_1", data: { blockId: "b1", text: "x" }, offset: 0 }] };
+    expect(await live.publish(stream, push)).toMatchObject({ watched: true });
+    expect(await first.next("delta")).toMatchObject({ data: { text: "x" } });
+    first.send({ t: "unsub", stream });
+    await first.sync();
+    expect(await live.publish(stream, push)).toMatchObject({ watched: false });
+  });
+
   it("answers a deltas publish with whether a socket reads the stream", async () => {
     const org = "org_watched";
     const live = liveOf(org);

@@ -625,6 +625,8 @@ describe("the Computer actor of tracks and threads", () => {
     expect(bad).toBeNull();
     const lease = Date.now() + 60_000;
     await stub.watch(SESSION(1), lease);
+    // Older renewals arriving late cannot shorten the newer lease or erase it on redial.
+    await stub.watch(SESSION(1), lease - 1_000);
     await stub.watch(SESSION(1), Date.now() - 1);
     await stub.watch(SESSION(2), lease);
     await stub.block(SESSION(1), "blk_1");
@@ -682,6 +684,15 @@ describe("the Computer actor of tracks and threads", () => {
     delta(SESSION(1), "f");
     await settled();
     expect(texts()).toEqual(["1:a", "1:b", "1:c", "1:f"]);
+    // The browser briefly leaves and returns while its previous host lease still runs.
+    // Its new watch has not arrived yet. Main would have published that first text.
+    watched = false;
+    delta(SESSION(1), "left");
+    await settled();
+    watched = true;
+    delta(SESSION(1), "back");
+    await settled();
+    expect(texts().slice(-2)).toEqual(["1:left", "1:back"]);
     // A "nobody reads" that left Live before the browser's watch and arrives after it is not believed.
     watched = false;
     hold = true;
@@ -691,11 +702,15 @@ describe("the Computer actor of tracks and threads", () => {
     watched = true;
     await stub.watch(SESSION(1), Date.now() + 60_000);
     // Answered from inside the object that waits on it.
-    await inside(stub, () => answers[0]!());
+    // A stale reply must still be harmless after the lease expires.
+    await inside(stub, (instance) => {
+      instance.api.now = () => Date.now() + 120_000;
+      answers[0]!();
+    });
     await sleep(20);
     delta(SESSION(1), "h");
     await settled();
-    expect(texts()).toEqual(["1:a", "1:b", "1:c", "1:f", "1:g", "1:h"]);
+    expect(texts()).toEqual(["1:a", "1:b", "1:c", "1:f", "1:left", "1:back", "1:g", "1:h"]);
   });
 
   // The thread's writer reads live text as a browser does, and the host sends it only under a watch: the Computer
