@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { decode, deliveryRefusal, encode, type BridgeRow, type BridgeRows } from "../src/actors/computer/host-bridge.js";
+import { asSlackHasIt, decode, deliveryRefusal, encode, type BridgeRow, type BridgeRows } from "../src/actors/computer/host-bridge.js";
 import type { CalvinGatewayToHost, CalvinHostToGateway } from "../src/host-protocol/frames.js";
 import { PLAIN_ID, SLACK_ID, SLACK_KEY, specs, surfaces, toGateway, toHost } from "./fixtures/host-protocol-9.js";
 
 /** The socket's edge for a host at 9: a mistake here runs a session as another, or gives one person's rights to another. */
 
-const slackRow: BridgeRow = { key: SLACK_KEY, sessionId: SLACK_ID, teamId: "T01ACME", channelId: "C0GENERAL1", threadTs: "1791000000.000100", ownerId: "U03ANA", ownerUserId: "usr_ana", surfaces: JSON.stringify(surfaces), storageDir: specs.slack.nine.storage.dir, codexName: specs.slack.nine.storage.codexName };
-const plainRow: BridgeRow = { key: PLAIN_ID, sessionId: PLAIN_ID, teamId: "", channelId: "", threadTs: "", ownerId: "", ownerUserId: "usr_cy", surfaces: "", storageDir: specs.plain.nine.storage.dir, codexName: specs.plain.nine.storage.codexName };
+const slackRow: BridgeRow = { key: SLACK_KEY, sessionId: SLACK_ID, teamId: "T01ACME", channelId: "C0GENERAL1", threadTs: "1791000000.000100", ownerId: "U03ANA", ownerUserId: "usr_ana", surfaces: JSON.stringify(surfaces), storageDir: specs.slack.nine.storage.dir, codexName: specs.slack.nine.storage.codexName, runnerFeatures: null };
+const plainRow: BridgeRow = { key: PLAIN_ID, sessionId: PLAIN_ID, teamId: "", channelId: "", threadTs: "", ownerId: "", ownerUserId: "usr_cy", surfaces: "", storageDir: specs.plain.nine.storage.dir, codexName: specs.plain.nine.storage.codexName, runnerFeatures: null };
 const rowsOf = (...all: BridgeRow[]): BridgeRows => ({ byId: (id) => all.find((row) => row.sessionId === id), byKey: (key) => all.find((row) => row.key === key) });
 const rows = rowsOf(slackRow, plainRow);
 const none = rowsOf();
@@ -23,6 +23,33 @@ const encoded = (frame: CalvinGatewayToHost, among = rows) => {
 describe("a frame to a host at 9", () => {
   it.each(Object.values(toHost).flat().map((pair) => [pair.eight.t, pair] as const))("says %s as the protocol does", (_t, { eight, nine }) => {
     expect(wire(encoded(eight))).toEqual(nine);
+  });
+
+  it("is typed to a runner that takes it: by its own report when there is one, else by its host's", () => {
+    const named = { people: { U03ANA: "Ana" }, where: "#general" };
+    const frame = { ...slackApi, params: { sessionId: SLACK_ID, input: "look", slack: { userId: "U03ANA", ts: "1.2", files: [], mentioned: true, context: [], linked: [], named } } } as CalvinGatewayToHost;
+    const as = (runnerFeatures: string | null, host?: string[], sent = frame) => {
+      const said = encode(sent, rowsOf({ ...slackRow, runnerFeatures }), host);
+      return "refused" in said ? said.refused : ((said.frame as any).input as { as: string } | undefined);
+    };
+    const typed = { authority: "owner", as: "typed", input: { kind: "message", original: "look", text: "[Slack: from Ana (<@U03ANA>) in #general, mentions you]\nlook", sender: { id: "U03ANA", name: "Ana", addressed: true } } };
+    expect(as('["typed-input"]')).toEqual(typed);
+    expect(as(null, ["typed-input"])).toEqual(typed);
+    // One kept from before its host was updated does not take what its host's next runner would.
+    for (const old of [as("[]", ["typed-input"]), as(null, []), as(null)]) {
+      expect(old).toMatchObject({ as: "slack-turn" });
+      expect(old).not.toHaveProperty("turn.named");
+    }
+    // What a caller of the API writes in params is never its Slack message, typed or not.
+    const { actor, ...rest } = frame as Extract<CalvinGatewayToHost, { t: "api" }>;
+    expect(as('["typed-input"]', [], { ...rest, actor: { ...actor, via: "api" } } as CalvinGatewayToHost)).toBeUndefined();
+  });
+
+  it("carries no names to a host below 9, whose runner would refuse the message", () => {
+    const old = { userId: "U03ANA", ts: "1.2", files: [], mentioned: true, context: [], linked: [] };
+    const params = { sessionId: SLACK_ID, input: "look" };
+    expect(asSlackHasIt({ ...slackApi, params: { ...params, slack: { ...old, named: { people: {}, where: "a DM" } } } } as CalvinGatewayToHost)).toEqual({ ...slackApi, params: { ...params, slack: old } });
+    expect(asSlackHasIt(toHost.start[0]!.eight)).toBe(toHost.start[0]!.eight);
   });
 
   it("is refused, not sent without its session, when no row has the key or id", () => {

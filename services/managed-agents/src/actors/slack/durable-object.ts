@@ -77,14 +77,23 @@ import {
 } from "../../slack-api/web-api.js";
 import type { CalvinSlackFile } from "../../host-protocol/slack-file.js";
 import { findThreadLinks, forwardedLinked, LINK_TIMEOUT_MS, type Linked, MAX_POST_CHARS, neutralizeBroadcasts, ThreadAccess } from "../../slack-api/threads.js";
+import { describeChannel, peopleIn } from "../../slack-api/model-text.js";
+import type { SlackTurnInput } from "../../slack-api/turn-input.js";
 import { entryIdFor, sessionIdFor, turnIdFor } from "../../ids/slack-ids.js";
 import { isMemberId, memberId } from "../../ids/session-ids.js";
 import { surfaceIdFor } from "../../ids/surface-ids.js";
-import { links, settings, threads } from "./tables.js";
+import { channels, links, settings, threads } from "./tables.js";
 import { owePost, oweProcess, postGroup, processGroup } from "./outbox.js";
 import { STEPS } from "./schema.js";
 import { tellBilling } from "./billing-notices.js";
 import { announce } from "./announcements.js";
+
+/** What was asked, or undefined once `NAMES_MS` have passed. */
+function inTime<T>(asked: Promise<T>): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), NAMES_MS)));
+  return Promise.race([asked, late]).finally(() => clearTimeout(timer));
+}
 
 export interface SlackEnv extends ActorEnv, TelemetryEnv {
   BLUE_CHANNEL_ENCRYPTION_KEY?: string;
@@ -96,6 +105,10 @@ export interface SlackEnv extends ActorEnv, TelemetryEnv {
 const DEDUP_TTL_MS = 24 * 60 * 60_000;
 
 const INSTALL_NONCE_TTL_MS = 10 * 60_000;
+/** What a message waits for names at most; the ones not had by then stay ids. */
+const NAMES_MS = 800;
+/** How old a conversation's kept name may be before a message has it asked again, behind it. */
+const CHANNEL_NAME_MS = 60 * 60_000;
 const JOIN_REQUEST_INTERVAL_MS = 24 * 3600_000;
 
 const MEMBER_SCOPES: Principal["scopes"] = ["sessions:read", "sessions:write", "asks:answer", "work:read", "work:write"];
@@ -412,12 +425,14 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
 
     // The turn.
     const above = !known && job.channelType !== "im" && job.threadTs !== job.messageTs;
-    const linked = await this.linkedThreads(job, above);
+    const [linked, where, people] = await Promise.all([this.linkedThreads(job, above), this.conversation(job), this.names(peopleIn(job.text, job.userId, []))]);
     // A held message allowed to run is delivered as itself, not as context.
     this.sql.exec("DELETE FROM session_context WHERE key = ? AND ts = ?", key, job.messageTs);
     const { context, upTo } = this.heldContext(key);
     const id = await turnIdFor(key, job.messageTs);
-    const body = {
+    // Others may be mentioned in what was held or linked.
+    const others = peopleIn(job.text, job.userId, [...context, ...linked]).filter((person) => !Object.hasOwn(people, person));
+    const body: { input: string; slack: SlackTurnInput } = {
       input: job.text,
       slack: {
         userId: job.userId,
@@ -428,6 +443,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
         ...(job.mentionedInline && job.channelType !== "im" && !job.channelId.startsWith("D") ? { mentionedInline: true } : {}),
         context,
         linked,
+        named: { people: { ...people, ...(await this.names(others)) }, where },
       },
     };
     const result = await logOf(this.env, sid).accept(p, { id, kind: "turn", body, surfaceId: await surfaceIdFor(sid, "slack", key) });
@@ -972,6 +988,40 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     ]).then((r) => r.flat());
     const linked = await Promise.race([reading, timedOut]).finally(() => clearTimeout(timer));
     return [...forwarded, ...linked];
+  }
+
+  /** The people of these ids by name; one Slack does not name in time is left out. Never throws. */
+  private async names(ids: string[]): Promise<Record<string, string>> {
+    const found: Record<string, string> = {};
+    if (!ids.length) return found;
+    const asked = Promise.all(
+      ids.map(async (id) => {
+        const name = await this.threadAccess().name(id);
+        // The id is what it says when it could not find out.
+        if (name !== id) found[id] = name;
+      }),
+    );
+    await inTime(asked);
+    return { ...found };
+  }
+
+  /** The message's conversation as the model reads it: `a DM`, `#eng`, or `channel C…` while Slack has not said. Never throws. */
+  private async conversation({ channelId: id, channelType }: MessageJob): Promise<string> {
+    if (channelType === "im" || id.startsWith("D")) return "a DM";
+    const kept = channels.labelOf(this.sql, id);
+    if (kept && Date.now() - kept.at < CHANNEL_NAME_MS) return kept.label;
+    const asked = this.slack("conversations.info", { channel: id }).then(
+      (r) => {
+        if (!r.ok || !r.channel) return undefined;
+        const label = describeChannel(id, r.channel as Parameters<typeof describeChannel>[1]);
+        channels.put(this.sql, id, label);
+        return label;
+      },
+      () => undefined,
+    );
+    if (!kept) return (await inTime(asked)) ?? describeChannel(id);
+    this.ctx.waitUntil(asked);
+    return kept.label;
   }
 
   // ------------------------------------------------------------------ the rest of SlackRpc (slices 2 and 3)

@@ -132,7 +132,7 @@ describe("the Slack actor: accept, the queue, turns", () => {
     expect(entry).toEqual({
       id: await turnIdFor(key, "200.1"),
       kind: "turn",
-      body: { input: "fix the build", slack: { userId: "U1", ts: "200.1", files: [], mentioned: true, context: [], linked: [] } },
+      body: { input: "fix the build", slack: { userId: "U1", ts: "200.1", files: [], mentioned: true, context: [], linked: [], named: { people: { U1: "Person U1" }, where: "#general" } } },
       // The thread's surface (design 022 3.1).
       surfaceId: await surfaceIdFor(sid, "slack", key),
     });
@@ -160,6 +160,32 @@ describe("the Slack actor: accept, the queue, turns", () => {
       expect(body.mentioned).toBe(true);
       expect(body).not.toHaveProperty("mentionedInline");
     }
+  });
+
+  it("keeps with a turn what Slack calls the people in it and its conversation, and does not hold it when Slack does not say", async () => {
+    const org = "org_names";
+    await linked(org);
+    const turnOf = async (key: string) => ((await callsOf(logOf(await sessionIdFor(key)))).at(-1)!.args[1] as { body: { slack: { context: unknown[]; named: unknown } } }).body.slack;
+    await slackOf(org).accept(message({ text: "ask <@U0OTHER01> and <@UBOT>", ts: "220.1" }));
+    await settled(org);
+    expect((await turnOf("T1:C1:220.1")).named).toEqual({ people: { U1: "Person U1", U0OTHER01: "Person U0OTHER01" }, where: "#general" });
+    expect(await inSlack(org, (exec) => exec("SELECT id, label FROM channel"))).toEqual([{ id: "C1", label: "#general" }]);
+
+    // Someone only a held message mentions is named too.
+    await inSlack(org, (exec) => exec("INSERT INTO session_context (key, user_id, ts, text, files, at) VALUES ('T1:C1:220.1', 'U2', '220.2', 'see @U0THIRD01', NULL, ?)", Date.now()));
+    await slackOf(org).accept(message({ text: "go on", ts: "220.3", thread: "220.1" }));
+    await settled(org);
+    const second = await turnOf("T1:C1:220.1");
+    expect(second.context).toHaveLength(1);
+    expect(second.named).toEqual({ people: { U1: "Person U1", U0THIRD01: "Person U0THIRD01" }, where: "#general" });
+
+    // A DM is known by its id; a conversation Slack would not describe goes by its id, and is asked again next time.
+    await slackOf(org).accept(message({ text: "hi", ts: "221.1", channel: "D9" }));
+    await slackOf(org).accept(message({ text: "hi", ts: "222.1", channel: "CRATE1" }));
+    await settled(org);
+    expect((await turnOf("T1:D9:221.1")).named).toMatchObject({ where: "a DM" });
+    expect((await turnOf("T1:CRATE1:222.1")).named).toMatchObject({ where: "channel CRATE1" });
+    expect(await inSlack(org, (exec) => exec("SELECT id FROM channel"))).toEqual([{ id: "C1" }]);
   });
 
   it("goes on in a thread Computer ran before tracks and threads, unmentioned, and no other", async () => {

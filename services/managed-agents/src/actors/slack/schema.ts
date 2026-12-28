@@ -42,4 +42,6 @@ export const STEPS: ((sql: Sql) => void)[] = [
     `.split(";"))
       if (statement.trim()) sql.exec(statement);
   },
+  // What the model is told a conversation is called (`#eng`), as Slack last said it.
+  (sql) => sql.exec("CREATE TABLE IF NOT EXISTS channel (id TEXT PRIMARY KEY, label TEXT NOT NULL, at INTEGER NOT NULL)"),
 ];

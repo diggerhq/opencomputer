@@ -65,7 +65,7 @@ import { threadHistoryUrls, type ThreadHistoryEnv } from "../../edge/thread-hist
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
 import type { AccessCarry, CiAnswer, CiAsk, CiReadiness, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
 import { actorRefusal, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, standing, welcomed, HOST_AGAIN } from "./ci-link.js";
-import { type BridgeRows, decode, deliveryRefusal, encode } from "./host-bridge.js";
+import { asSlackHasIt, type BridgeRows, decode, deliveryRefusal, encode } from "./host-bridge.js";
 import type { OrgCiSettings } from "../org/contract.js";
 import type { SessionSurface } from "../../api-objects/objects.js";
 import type { BillingNotice, SlackRpc } from "../slack/contract.js";
@@ -2973,6 +2973,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     };
     // Replaced or gone while this was read: what it reported is no longer what runs, and its successor's hello says what is.
     if (ws.readyState !== WebSocket.OPEN) return;
+    this.api.runnersAre(event.sessions ?? []);
     this.sendOn(ws, welcome);
     // The API sees the host only once it has its welcome (and the wire key in it).
     this.markWelcomed(ws);
@@ -3097,10 +3098,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** The one place a session's frame is written to a socket, in the format it was welcomed with. False: not sayable in it, so not sent. */
   private sendOn(ws: WebSocket, command: CalvinGatewayToHost): boolean {
     if (socketProtocol(ws) < SESSION_PROTOCOL) {
-      ws.send(JSON.stringify(command));
+      ws.send(JSON.stringify(asSlackHasIt(command)));
       return true;
     }
-    const encoded = encode(command, this.bridgeRows);
+    const encoded = encode(command, this.bridgeRows, (ws.deserializeAttachment() as HostAttachment | null)?.features);
     if ("refused" in encoded) {
       console.error(JSON.stringify({ level: "error", event: "computer.frame_refused", t: command.t, reason: encoded.refused }));
       return false;
