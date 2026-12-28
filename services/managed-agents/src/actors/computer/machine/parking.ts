@@ -63,7 +63,8 @@ export function parkingDecision(input: ParkingInput): { park: boolean; recheckAt
 // Unpaid computers (work 086). A paid organization's
 // computer stays on, even halted; once billing has refused it for 7 days its
 // VM goes: the computer parks, which deletes the VM and NIC and keeps both
-// disks, so it wakes as it was on the first message after payment. The
+// disks for a day (lifecycle.ts PARKED_DISKS_KEEP_MS), so paid within that it
+// wakes as it was on the first message after payment. The
 // installer is warned on day 6, and the VM never goes sooner than a day after
 // the warning (a computer first seen past day 7 is warned, then parked a day
 // later). Free computers park when idle anyway; nothing changes for them.
@@ -107,5 +108,5 @@ export function daysUnpaid(haltedAt: number, now: number): number {
 
 /** The installer's day-6 DM. */
 export function unpaidWarning(origin: string): string {
-  return `:warning: Your organization's computer has been paused for 6 days because billing stopped it. Tomorrow its VM shuts down; its disk is kept, so it comes back as it was once billing is sorted at ${origin}/billing.`;
+  return `:warning: Your organization's computer has been paused for 6 days because billing stopped it. Tomorrow its VM shuts down, and a day later its disk is deleted: sort billing at ${origin}/billing to keep it.`;
 }
