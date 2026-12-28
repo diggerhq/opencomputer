@@ -61,6 +61,7 @@ import { forkData } from '../telemetry.js';
 import { awaitRunner, dialSocket } from '../runner-sockets.js';
 import type { Containers, Inventory } from './containers.js';
 import { WORKSPACE } from './mounts.js';
+import { PodmanError } from './podman.js';
 import { containerName } from './podman-args.js';
 import type { Records, SandboxRecord } from './records.js';
 import type { ThreadLocks } from './thread-lock.js';
@@ -169,9 +170,12 @@ export function sandboxStarts(d: SandboxStartDeps) {
     let names: string[] = [];
     const prepares = d.workspaces() && !record.repos;
     let launch: { at: number; ms: number } | undefined;
-    const launched = (failed = false) => {
+    // The step `up` is in, so a failed launch says where it stopped (`data.step`) and how (`error_code`).
+    let step: LaunchStep = 'dirs';
+    const launched = (failed?: unknown) => {
       if (!launch) return;
-      tm.emit('runner.launched', { ...f, duration_ms: launch.ms, outcome: failed ? 'failed' : 'completed', ...(failed && { error_type: 'launch' as const }), data }, launch.at);
+      const fail = failed !== undefined && { error_type: 'launch' as const, error_code: launchCode(failed) };
+      tm.emit('runner.launched', { ...f, duration_ms: launch.ms, outcome: fail ? 'failed' : 'completed', ...fail, data: fail ? { ...data, step } : data }, launch.at);
       launch = undefined;
     };
     const sock = await coldStart({
@@ -180,9 +184,11 @@ export function sandboxStarts(d: SandboxStartDeps) {
         try {
           names = d.workspace.repos(record);
           await d.workspace.dirs(record, names);
+          step = 'inventory';
           const inventory = found && !found.unclaimed && (await c.inventory());
           // The transcript is in the home: resumed only into one that was there before this start, or that got it back.
           if (sdkSessionId && inventory && inventory.volumes.some((v) => v.id === id)) session = { ...fresh, sdkSessionId };
+          step = 'container';
           if (inventory) {
             const r = await ready(id, inventory);
             data['container.recreated'] = r.recreated;
@@ -199,12 +205,15 @@ export function sandboxStarts(d: SandboxStartDeps) {
               throw e;
             });
             // A new home: the conversation's transcripts back from the bucket when they were saved (a pruned thread).
+            step = 'history';
             const history = await d.pullHistory?.(record);
             if (history) data['history.pull'] = history.startsWith('restored') ? 'restored' : history.startsWith('not') ? 'failed' : history;
             if (sdkSessionId && history?.startsWith('restored')) session = { ...fresh, sdkSessionId };
           }
+          step = 'mint';
           api = await d.mint(session, id, run);
           rs = { ...rs, session: { ...session, forkPath: WORKSPACE }, api: api && { ...api, token: '' } };
+          step = 'up';
           const binds = d.workspace.binds(record, names, api && path.dirname(api.journal));
           const up = await c.up(id, rs, record, (pid) => d.workspace.mount(id, pid, record.person, binds));
           tokens = up.tokens;
@@ -215,7 +224,7 @@ export function sandboxStarts(d: SandboxStartDeps) {
           if (!prepares) launched();
         } catch (e) {
           launch = { at: Date.now(), ms: Date.now() - began };
-          launched(true);
+          launched(e);
           throw e;
         }
       },
@@ -247,4 +256,14 @@ export function sandboxStarts(d: SandboxStartDeps) {
   }
 
   return { start };
+}
+
+/** The steps of a launch, in order: the thread's directories, the inventory, the container, its history, the token, the container up. */
+type LaunchStep = 'dirs' | 'inventory' | 'container' | 'history' | 'mint' | 'up';
+
+/** How a launch failed, as a closed code: podman's timeout or exit code, a system error's code, or `error`. */
+export function launchCode(e: unknown): string {
+  if (e instanceof PodmanError) return e.timedOut ? 'timed_out' : e.code === undefined ? 'podman' : `exit_${e.code}`;
+  const sys = (e as { code?: unknown } | null)?.code;
+  return typeof sys === 'string' && /^E[A-Z]{1,30}$/.test(sys) ? sys.toLowerCase() : 'error';
 }

@@ -117,6 +117,19 @@ function ms(key: string, v: unknown, clamp: { hit: boolean }): number | string {
   return r > MAX_UINT32 ? `${key}: out of range` : r;
 }
 
+const NAME = /^[a-z][a-z0-9_.]{0,63}$/;
+
+/**
+ * What a refused record was and which field refused it, as names safe to report on `telemetry.dropped`
+ * (`event`, `field`): never a value. `turn` for a turn row; `unknown` where the name itself would not pass.
+ */
+export function refusal(input: unknown, why: string): { event: string; field: string } {
+  const name = isPlain(input) ? input.event_name : undefined;
+  const event = typeof name === 'string' ? (NAME.test(name) ? name : 'unknown') : isPlain(input) && 'turn_id' in input ? 'turn' : 'unknown';
+  const field = why.split(':')[0];
+  return { event, field: NAME.test(field) ? field : 'unknown' };
+}
+
 /** Check one event; the returned value is a fresh copy safe to forward. */
 export function checkEvent(input: unknown): Checked<TelemetryEvent> {
   if (!isPlain(input)) return { ok: false, why: 'not an object' };

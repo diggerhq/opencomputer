@@ -7,7 +7,8 @@
 // Invariants: no public function throws or rejects, whatever `send`, `now`
 // or `mono` do; telemetry never fails the work it measures. Every record that
 // does not leave is counted by reason and reported as `telemetry.dropped` on
-// the next flush. Without `send` the emitter validates and discards, so tests
+// the next flush; a refused one also names its event and the field that
+// refused it, so a silent loss points at its emitter. Without `send` the emitter validates and discards, so tests
 // exercise the boundary with telemetry off.
 
 import type { DataOf, EventName, ServiceName } from './catalog.js';
@@ -23,7 +24,7 @@ import {
   tbTime,
   uuidv7,
 } from './envelope.js';
-import { checkEvent, checkTurn } from './validate.js';
+import { checkEvent, checkTurn, refusal } from './validate.js';
 
 export interface Batch {
   events: TelemetryEvent[];
@@ -83,6 +84,27 @@ export interface Telemetry {
   readonly dropped: Readonly<Partial<Record<DropReason, number>>>;
 }
 
+/** A refused record's event and field (`refusal`). */
+export type Refused = { event: string; field: string };
+
+/** Drops not yet reported, one `telemetry.dropped` per reason, event and field. */
+export class Drops {
+  private readonly m = new Map<string, { reason: DropReason; count: number } & Partial<Refused>>();
+  add(reason: DropReason, n: number, what?: Refused) {
+    if (n <= 0) return;
+    const k = what ? `${reason} ${what.event} ${what.field}` : reason;
+    const e = this.m.get(k);
+    if (e) e.count += n;
+    else this.m.set(k, { reason, count: n, ...what });
+  }
+  /** Everything pending, as `telemetry.dropped` data; empties it. */
+  take() {
+    const out = [...this.m.values()];
+    this.m.clear();
+    return out;
+  }
+}
+
 const safe = <T>(f: () => T, fallback: T): T => {
   try {
     return f();
@@ -98,13 +120,13 @@ export function createTelemetry(o: TelemetryOptions): Telemetry {
   let events: TelemetryEvent[] = [];
   let turns: TurnRow[] = [];
   const dropped: Partial<Record<DropReason, number>> = {};
-  const pending: Partial<Record<DropReason, number>> = {};
+  const pending = new Drops();
   let open = 0;
   let opened: (() => void)[] = [];
 
-  const drop = (reason: DropReason, n = 1) => {
+  const drop = (reason: DropReason, n = 1, what?: Refused) => {
     dropped[reason] = (dropped[reason] ?? 0) + n;
-    pending[reason] = (pending[reason] ?? 0) + n;
+    pending.add(reason, n, what);
   };
   const room = () => {
     while (events.length + turns.length >= max) {
@@ -130,7 +152,7 @@ export function createTelemetry(o: TelemetryOptions): Telemetry {
 
   const push = (input: unknown) => {
     const c = checkEvent(input);
-    if (!c.ok) return drop('invalid');
+    if (!c.ok) return drop('invalid', 1, refusal(input, c.why));
     if (c.clamped) drop('clock');
     room();
     events.push(c.value);
@@ -156,8 +178,9 @@ export function createTelemetry(o: TelemetryOptions): Telemetry {
     },
     turn(row) {
       safe(() => {
-        const c = checkTurn({ region: o.region, ...row, schema_version: SCHEMA_VERSION });
-        if (!c.ok) return drop('invalid');
+        const input = { region: o.region, ...row, schema_version: SCHEMA_VERSION };
+        const c = checkTurn(input);
+        if (!c.ok) return drop('invalid', 1, refusal(input, c.why));
         if (c.clamped) drop('clock');
         room();
         turns.push(c.value);
@@ -172,10 +195,7 @@ export function createTelemetry(o: TelemetryOptions): Telemetry {
           });
           opened = [];
         }
-        for (const [reason, count] of Object.entries(pending) as [DropReason, number][]) {
-          delete pending[reason];
-          push(build('telemetry.dropped', { data: { reason, count } }, now()));
-        }
+        for (const data of pending.take()) push(build('telemetry.dropped', { data }, now()));
         if (!events.length && !turns.length) return;
         const batch = { events, turns };
         events = [];
