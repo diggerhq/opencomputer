@@ -19,8 +19,8 @@
 // Errors that can heal on their own (rate limits, Slack's own failures,
 // refused arguments) neither count nor latch.
 
-/** Refusals of the channel or thread: they hold until someone changes it in Slack. */
-const CHANNEL_GONE = new Set(['channel_not_found', 'is_archived', 'not_in_channel', 'thread_not_found']);
+/** Refusals of the channel: they hold until someone changes it in Slack. Not thread_not_found: Slack also gives it for one missing thread a link names, and the latch closes the whole channel. */
+const CHANNEL_GONE = new Set(['channel_not_found', 'is_archived', 'not_in_channel']);
 /** Refusals of the token: they hold for every call until a new token arrives. */
 const TOKEN_GONE = new Set(['account_inactive', 'token_revoked', 'invalid_auth']);
 /** Refusals in a row, with no success between, before the latch. */

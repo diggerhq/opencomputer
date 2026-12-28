@@ -15,7 +15,12 @@ function slack(refuse: () => string | undefined) {
     return { ok: true, ts: '1.1' };
   };
   const client = {
-    chat: { startStream: call('chat.startStream'), appendStream: call('chat.appendStream'), stopStream: call('chat.stopStream'), postMessage: call('chat.postMessage') },
+    chat: {
+      startStream: call('chat.startStream'),
+      appendStream: call('chat.appendStream'),
+      stopStream: call('chat.stopStream'),
+      postMessage: call('chat.postMessage'),
+    },
     agents: { sessions: { setStatus: call('agents.sessions.setStatus') } },
     users: { info: call('users.info') },
     conversations: { info: call('conversations.info') },
@@ -44,8 +49,8 @@ describe('a thread Slack says is gone', () => {
     await expect(r.client.chat.postMessage({ channel: 'C1', text: 'x' })).rejects.toMatchObject({ data: { error: 'is_archived' } });
   });
 
-  it('errors that can heal never latch: rate limits, Slack failures, refused arguments', async () => {
-    for (const code of ['ratelimited', 'internal_error', 'fatal_error', 'invalid_arguments', 'missing_scope', 'msg_too_long']) {
+  it('errors that can heal never latch: rate limits, Slack failures, refused arguments, a missing thread', async () => {
+    for (const code of ['ratelimited', 'internal_error', 'fatal_error', 'invalid_arguments', 'missing_scope', 'msg_too_long', 'thread_not_found']) {
       const { sent, client } = slack(() => code);
       const r = reaching(client, 'C1', () => {});
       for (let i = 0; i < GONE_AFTER + 2; i++) await r.client.chat.postMessage({ channel: 'C1', text: 'x' }).catch(() => {});
