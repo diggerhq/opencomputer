@@ -205,7 +205,7 @@ export class Session {
     const stopping = urgent && this.busy;
     if (stopping) this.hooks.api?.sent(text, userId, false, from, mentioned);
     if (stopping) await (this.hooks.turns?.interrupting('interrupted'), this.stopTurn());
-    await start;
+    await (this.hooks.turns?.awaited(start) ?? start); // the same wait, reported (`start.read`)
     if (!stopping && this.busy) this.rotate();
     const h = this.ensureHarness();
     const body = this.notes.with(this.hooks.start?.before(input(), mentioned === false, () => this.hooks.api?.earlier() ?? '') ?? input());
