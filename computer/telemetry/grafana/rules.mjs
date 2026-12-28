@@ -7,7 +7,8 @@
 // percentile and ratio rules return no row below their minimum sample count
 // (no data, state OK: a gap that alerts nobody, not a healthy-looking 0); absence rules treat no data as firing and also notify by
 // email (label `email: "true"`), since the SRE bot they go to runs on the product. Rules only the SRE bot can act on
-// carry `route: "bot"`: never emailed (provision.mjs).
+// carry `route: "bot"`: never emailed (provision.mjs). Rules on trial carry `route: "shadow"`: evaluated, kept in Grafana's state
+// history, sent to nobody, until their first day has been compared with what happened.
 
 import { computerApiRules } from './computer-api.mjs';
 import { deliveryRules, outsideRules } from './delivery.mjs';
@@ -19,7 +20,7 @@ const DASH = '/d/calvin-speed';
 const TRACES = '/d/calvin-traces';
 
 const H = (h) => h * 3600;
-export function rule({ uid, title, sql, op = 'gt', value, window = H(1), forDur = '0s', noData = 'OK', onError = 'Error', email = false, botOnly = false, summary, panel = DASH }) {
+export function rule({ uid, title, sql, op = 'gt', value, window = H(1), forDur = '0s', noData = 'OK', onError = 'Error', email = false, botOnly = false, shadow = false, summary, panel = DASH }) {
   return {
     uid,
     title,
@@ -46,7 +47,7 @@ export function rule({ uid, title, sql, op = 'gt', value, window = H(1), forDur 
       description: `Value {{ $values.B.Value }}. Slowest traces: ${TRACES}; runbook: work 054, "Operator runbook"`,
       __dashboardUid__: panel.replace('/d/', ''),
     },
-    labels: { team: 'calvin', ...(email ? { email: 'true' } : {}), ...(botOnly ? { route: 'bot' } : {}) },
+    labels: { team: 'calvin', ...(email ? { email: 'true' } : {}), ...(botOnly ? { route: 'bot' } : {}), ...(shadow ? { route: 'shadow' } : {}) },
   };
 }
 
@@ -102,6 +103,29 @@ WHERE parked > toDateTime64(0, 3) AND sent < parked AND parked < now() - INTERVA
     onError: 'KeepLast',
     email: true,
     summary: 'A message is waiting for a host that is not connected (dispatch.parked without a later dispatch.sent within 60 s).',
+  }),
+  // A person waiting on an app or opc message (work 216, review of 2026-12-28): from receipt (`dispatch.sent` minus its
+  // `wait_ms`) to the host's answer (`dispatch.replied`), or to now while there is none. Both rows are the gateway's, so
+  // late host telemetry cannot fire it. The runner answers when it takes the turn, also when it queues it behind the
+  // session's own running turn, so that wait does not count. Not covered: Slack (its `dispatch.sent` has no `via` yet),
+  // a message that never reaches a host (calvin-no-host, 60 s), a turn taken and never answered.
+  // Replay 2026-12-21 to 12-28: 142 person messages, p99 40 s; over 20 s only in the 12-27 22:49-23:29 overload.
+  rule({
+    uid: 'calvin-person-wait',
+    title: 'A person waited over 20 s for the runner to take their message (app, opc)',
+    sql: `SELECT s.org_id AS org_id, count() AS value FROM
+  (SELECT dispatch_id, any(org_id) AS org_id, min(occurred_at - toIntervalMillisecond(JSONExtractInt(data, 'wait_ms'))) AS rcv
+    FROM ${EVENTS(['dispatch.sent'], recent(40))}
+    WHERE JSONExtractString(data, 'method') = 'turns.send' AND JSONExtractString(data, 'via') IN ('app', 'opc') GROUP BY dispatch_id) AS s
+  LEFT JOIN (SELECT dispatch_id, min(occurred_at) AS rep FROM ${EVENTS(['dispatch.replied'], recent(40))} GROUP BY dispatch_id) AS r
+  ON r.dispatch_id = s.dispatch_id
+WHERE s.rcv > now() - INTERVAL 30 MINUTE AND dateDiff('millisecond', s.rcv, if(r.rep > s.rcv, r.rep, now())) > 20000
+GROUP BY org_id`,
+    value: 0,
+    window: 2400,
+    shadow: true,
+    summary:
+      'An app or opc message waited over 20 s in the last 30 min before the runner took it, per organization. Slack is not covered: quiet here says nothing about Slack.',
   }),
   rule({
     uid: 'calvin-k8-rate-limited',
@@ -281,7 +305,7 @@ HAVING count() = 2 AND min(n) >= 30`,
 export function renderRules(thresholds, api = []) {
   const group = (name, interval, rules) => ({ orgId: 1, name, folder: 'Calvin', interval, rules });
   const fixed = fixedRules();
-  const fast = new Set(['calvin-no-host', 'calvin-k8-rate-limited', 'calvin-gateway-down', 'calvin-pipeline-silent', 'calvin-k7-lost']);
+  const fast = new Set(['calvin-person-wait', 'calvin-no-host', 'calvin-k8-rate-limited', 'calvin-gateway-down', 'calvin-pipeline-silent', 'calvin-k7-lost']);
   // Slow trends that must read the `turns` pipe, which derives every turn ever on each read (~9 vCPU-s per evaluation,
   // 2026-12-28): hourly, not every 5 minutes. K5's 'for: 1h' still means two evaluations in a row.
   const slow = new Set(['calvin-k5-all', 'calvin-coverage-blank-fields', 'calvin-deploy-regression-runner', 'calvin-deploy-regression-gateway']);

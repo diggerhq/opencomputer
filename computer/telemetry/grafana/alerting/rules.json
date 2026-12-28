@@ -1330,6 +1330,69 @@
           }
         },
         {
+          "uid": "calvin-person-wait",
+          "title": "A person waited over 20 s for the runner to take their message (app, opc)",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 2400,
+                "to": 0
+              },
+              "datasourceUid": "calvin-tinybird",
+              "model": {
+                "refId": "A",
+                "editorType": "sql",
+                "format": 1,
+                "queryType": "table",
+                "rawSql": "SELECT s.org_id AS org_id, count() AS value FROM\n  (SELECT dispatch_id, any(org_id) AS org_id, min(occurred_at - toIntervalMillisecond(JSONExtractInt(data, 'wait_ms'))) AS rcv\n    FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 40 MINUTE AND event_name IN ('dispatch.sent') AND NOT synthetic LIMIT 1 BY event_id)\n    WHERE JSONExtractString(data, 'method') = 'turns.send' AND JSONExtractString(data, 'via') IN ('app', 'opc') GROUP BY dispatch_id) AS s\n  LEFT JOIN (SELECT dispatch_id, min(occurred_at) AS rep FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 40 MINUTE AND event_name IN ('dispatch.replied') AND NOT synthetic LIMIT 1 BY event_id) GROUP BY dispatch_id) AS r\n  ON r.dispatch_id = s.dispatch_id\nWHERE s.rcv > now() - INTERVAL 30 MINUTE AND dateDiff('millisecond', s.rcv, if(r.rep > s.rcv, r.rep, now())) > 20000\nGROUP BY org_id"
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last"
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "0s",
+          "annotations": {
+            "summary": "An app or opc message waited over 20 s in the last 30 min before the runner took it, per organization. Slack is not covered: quiet here says nothing about Slack.",
+            "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
+            "__dashboardUid__": "calvin-speed"
+          },
+          "labels": {
+            "team": "calvin",
+            "route": "shadow"
+          }
+        },
+        {
           "uid": "calvin-k8-rate-limited",
           "title": "K8 frontend rate limiting",
           "condition": "C",
