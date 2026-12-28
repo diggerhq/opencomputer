@@ -43,8 +43,8 @@ SQL >
     WHERE
         event_name IN ('ack.done', 'dispatch.parked', 'dispatch.sent', 'delivery.received', 'prompt.pushed', 'input.delivered', 'turn.started', 'turn.ended', 'turn.closed', 'surface.call', 'file.posted', 'card.posted')
         AND (
-            -- The gateway's rows say it themselves.
-            (service_name = 'gateway' AND surface = 'slack')
+            -- The gateway's rows say it themselves; one from before 0b that does not (a send had no `surface`) belongs by its message.
+            (service_name = 'gateway' AND (surface = 'slack' OR dispatch_id IN (SELECT tn FROM sc_slack WHERE tn != '')))
             -- The others belong to a message, a turn or a session the gateway named (`sc_slack`). The last is what lets in a write outside any turn.
             OR (service_name != 'gateway' AND (
                 JSONExtractString(data, 'public_turn_id') IN (SELECT tn FROM sc_slack WHERE tn != '')

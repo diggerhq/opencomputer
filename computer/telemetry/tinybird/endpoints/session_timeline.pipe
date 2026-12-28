@@ -5,7 +5,7 @@ TOKEN "calvin_read" READ
 
 NODE session_keys
 DESCRIPTION >
-    The key asked for, and the keys of rows that name one of its messages from the other side. Two reads of the whole table (it is sorted by key, and the link is not a key): a second or so, for a question a person asks by hand.
+    The key asked for, and the keys of rows that name one of its messages from the other side. Never the empty key: a thread's first acknowledgement may have none (its session did not exist yet), and every row without a session shares it. Two reads of the whole table (it is sorted by key, and the link is not a key): a second or so, for a question a person asks by hand.
 
 SQL >
     %
@@ -15,6 +15,7 @@ SQL >
     FROM calvin_events
     WHERE
         service_name = 'gateway'
+        AND session_key != ''
         AND dispatch_id != ''
         AND dispatch_id IN (
             SELECT JSONExtractString(data, 'public_turn_id')
@@ -26,6 +27,7 @@ SQL >
     FROM calvin_events
     WHERE
         service_name = 'runner'
+        AND session_key != ''
         AND JSONExtractString(data, 'public_turn_id') IN (
             SELECT dispatch_id
             FROM calvin_events
