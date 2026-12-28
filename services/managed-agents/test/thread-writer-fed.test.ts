@@ -429,6 +429,7 @@ describe("the feed in the thread writer", () => {
   describe("the first status and a stream's start leave on the event, before the log holds it", () => {
     const methods = (world: World) => world.sent.map((c) => c.method);
     const stops = (world: World) => world.sent.filter((c) => c.method === "chat.stopStream").map((c) => c.args);
+    const statuses = (world: World) => world.sent.flatMap((c) => (c.method === "agents.sessions.setStatus" ? [c.args.status] : c.args.session_status ? [c.args.session_status] : []));
     /** A turn's first batch is said to the writer, and the log never comes to hold it. */
     const unheld = (world: World) => world.fed.events({ session: "ses_a", epoch: 1, events: [{ ...asked, seq: 1, id: "ev_1" }] });
 
@@ -453,6 +454,37 @@ describe("the feed in the thread writer", () => {
       await world.alarm();
       expect(stops(world)).toEqual([{ channel: "C1", ts: "1.1" }]);
       expect(methods(world).filter((m) => m === "chat.startStream"), "and starts nothing").toHaveLength(1);
+      expect(statuses(world), "and the status its turn left is taken back, once").toEqual(["processing", "active"]);
+    });
+
+    it("an object that wakes and finds no such stream says no status", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      await world.append([asked, said("b1", 1, 5), done]);
+      await tick(2_000);
+      const before = statuses(world).length;
+
+      world.wake();
+      await world.alarm();
+      await tick(1_000);
+      expect(statuses(world).length).toBe(before);
+    });
+
+    it("evicted with such a stream open, and the log holds another turn that still runs: the stream is stopped and that turn's status stands", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      unheld(world);
+      await tick(1_000);
+      // One the agent may stay silent on: it opens no message of its own, so the stream stays a stray.
+      world.lose([{ ...ev("message.received", { input: "[Slack: from Ann (<@U1>) in #eng, does not mention you]\nhello" }), turnId: "t2" }]);
+
+      world.wake();
+      await world.alarm();
+      await tick(1_000);
+      expect(stops(world).map((a) => a.ts)).toContain("1.1");
+      expect(statuses(world).at(-1)).toBe("processing");
     });
 
     it("evicted with such a stream open, and the log holds its turn after all: the fold has the message, and it is not stopped as unknown", async () => {

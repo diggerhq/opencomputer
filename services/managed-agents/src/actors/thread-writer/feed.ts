@@ -126,7 +126,7 @@ export interface FeedOptions {
    * in Slack; `keys`: those they are making, under the names their calls go by. A stream in Slack that is none of
    * them was begun on an event the log did not come to hold, by the object before this one: the caller's to stop.
    */
-  reached?(known: { keys: string[]; ts: string[] }): void;
+  reached?(known: { keys: string[]; ts: string[]; busy: boolean }): void;
   now?: () => number;
 }
 
@@ -539,6 +539,7 @@ export class Feed {
     this.o.reached?.({
       keys: all.flatMap((saved) => saved.calls.flatMap((c) => (c.to === "message" && (c.intent.op === "start" || c.intent.op === "post") ? [c.key ?? c.message] : []))),
       ts: all.flatMap((saved) => seen(saved.fold).map((m) => m.ts)),
+      busy: this.show.saved().fold.busy,
     });
   }
 
