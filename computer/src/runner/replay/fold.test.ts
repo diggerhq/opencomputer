@@ -377,6 +377,25 @@ describe('a message begun again from kept state never gets shorter', () => {
       expect(d.calls.length).toBe(from + 3);
     });
 
+    it('begun again from kept state while its stop with text was out: stopped with nothing, then written whole, once', () => {
+      const d = begun(true);
+      d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
+      d.heard({ t: 'live', kind: 'text', id: 'b1', delta: LATER + REST });
+      const from = d.calls.length;
+      d.give({ type: 'left', text: { 'tn_1.1': SEEN.length + LATER.length } });
+      d.give({ type: 'woken' });
+      d.give({ type: 'done', call: d.calls.at(-1)!.n });
+      const after = d.calls.slice(from);
+      expect(ops(after)).toEqual(['stop', 'stop', 'update']);
+      expect(after[1]).toMatchObject({ intent: { chunks: [] } });
+      expect(text(after[2]!)).toContain(SEEN + LATER.trim());
+      expect(text(after[2]!)).not.toContain(REST);
+      d.give({ type: 'done', call: after[2]!.n });
+      d.give({ type: 'woken' });
+      d.pass(60_000);
+      expect(d.calls.length, 'a fold that has closed everything asks for nothing when it wakes').toBe(from + 3);
+    });
+
     it('an append that was never sent: what it carried goes with the stop as far as the log holds it', () => {
       const d = begun(true);
       d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
@@ -390,6 +409,19 @@ describe('a message begun again from kept state never gets shorter', () => {
       d.give({ type: 'failed', call: append.n, code: 'not_sent' });
       expect(d.calls.slice(from)).toMatchObject([{ intent: { op: 'stop', ts: '5.0' } }]);
       expect(said(d.calls.at(-1)!)).toBe(LATER.trim());
+    });
+
+    it('an append that was never sent, with more than the log holds: the stop carries only what it holds', () => {
+      const d = begun(true);
+      d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
+      d.heard({ t: 'live', kind: 'text', id: 'b1', delta: LATER });
+      d.pass(2_000);
+      const append = d.calls.at(-1)!;
+      const from = d.calls.length;
+      d.give({ type: 'left', text: { 'tn_1.1': SEEN.length + 3 } });
+      d.give({ type: 'failed', call: append.n, code: 'not_sent' });
+      expect(d.calls.slice(from)).toMatchObject([{ intent: { op: 'stop', ts: '5.0' } }]);
+      expect(said(d.calls.at(-1)!)).toBe(LATER.slice(0, 3));
     });
 
     it('an edited message is written once with the text the log holds', () => {

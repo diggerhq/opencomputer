@@ -61,14 +61,11 @@ export interface Kept {
   cursor: number;
   saved: Saved;
   reader: Reader;
-  /** Streams of a fold that was given up, still to be stopped: see `leave`. */
-  owed?: Owed[];
-}
-
-/** A stream to stop: the message's name in the fold that made it, and Slack's ts. */
-export interface Owed {
-  message: string;
-  ts: string;
+  /**
+   * Folds that were given up and have not closed all their messages yet (`leave`), each as its Show stood: the
+   * closing text and the calls that were out. An object that wakes closes them from here.
+   */
+  owed?: Saved[];
 }
 
 /** A message that is written again with less text than was sent of it: characters before and after. */
@@ -108,9 +105,14 @@ export interface FeedOptions {
    */
   restarted?(why: "resent" | "epoch" | "unheld" | "reset", shortened: Shortened[]): void;
   /**
-   * An object that woke found the log turned (a later epoch, or a place it no longer has) with these messages open
-   * in what was kept: each may get shorter, by text the object before it showed and the log did not come to hold.
-   * Whether it did is not kept (that would be a write for each flush), so counted, this is an upper bound.
+   * The log turned under messages that were open in what was kept. Counted, an upper bound of the messages that
+   * show, for a moment or for good, what the log does not hold:
+   * - `epoch`: an object that woke found the log in a later epoch, still holding what was kept. Each may get
+   *   shorter, by text the object before it showed and the log did not come to hold. Whether it did is not kept
+   *   (that would be a write for each flush).
+   * - `reset`: the log replaced events below what was kept, and the fold was given up. Each is closed with the text
+   *   that was kept, and some of that may be of the replaced events: at most one flush of a stream, or what an
+   *   edit-mode message took since its last write.
    */
   turned?(why: "epoch" | "reset", open: string[]): void;
   now?: () => number;
@@ -156,6 +158,8 @@ export class Feed {
   /** Blocks that ended: a delta of theirs that comes late is dropped. */
   private ended = new Set<string>();
   private kept: string;
+  /** The calls that are out in what is kept, by number. */
+  private keptOut = new Set<number>();
   private dirty = false;
   private sentText = false;
   private depth = 0;
@@ -168,11 +172,10 @@ export class Feed {
   private life = 0;
   /** Of an object that woke, until the log first answers: the messages open in what was kept. */
   private open: string[] = [];
-  /** Shows that were given up (`leave`): each still ends the streams it has open, and hears how. */
+  /** Shows that were given up (`leave`): each still closes the messages it has open, and hears how. */
   private readonly left = new Set<number>();
-  /** Streams a Show that was given up has yet to stop: kept with the fold, so an object that wakes stops them. */
-  private owed: Owed[];
-  private dead = false;
+  /** Those Shows, by life. One with a call out is owed: kept with the fold, so an object that wakes closes what it did not. */
+  private readonly gone = new Map<number, Show>();
   private readonly now: () => number;
 
   constructor(
@@ -180,15 +183,14 @@ export class Feed {
     private readonly o: FeedOptions,
   ) {
     this.now = o.now ?? Date.now;
-    this.kept = JSON.stringify(kept);
+    this.kept = this.keeping(kept);
     ({ epoch: this.epoch, reader: this.r } = clone(kept));
     this.applied = this.held = this.floor = kept.cursor;
     this.want = { epoch: kept.epoch, seq: kept.cursor };
     // Begun from what an earlier object kept: text of an open block may be in Slack that this state lacks.
+    // What a Show that was given up still owed, first: its Show is gone with the object that had it.
+    for (const owed of clone(kept).owed ?? []) this.close(owed);
     this.show = this.begin(clone(kept.saved), true);
-    // The Show that owed these is gone with the object that had it.
-    this.owed = kept.owed ?? [];
-    for (const owed of this.owed) this.stop(owed);
     if (!o.woke) return;
     this.open = seen(kept.saved.fold).flatMap((m) => (m.open ? [m.message] : []));
     void this.catchUp();
@@ -250,9 +252,9 @@ export class Feed {
 
   /** Nothing of this feed acts after this. */
   end(): void {
-    this.dead = true;
     this.life += 1;
     this.left.clear();
+    this.gone.clear();
     this.show.end();
     clearTimeout(this.late);
     clearTimeout(this.again);
@@ -342,17 +344,14 @@ export class Feed {
   private out(call: Call, life: number): Promise<Outcome> {
     if (text(call)) this.sentText = true;
     return this.o.send(call).then((outcome) => {
-      if (this.left.has(life)) {
-        const i = call.to === "message" ? call.intent : undefined;
-        if (i?.op === "stop" && outcome.type !== "unknown") this.paid(i.ts);
-        // A stream it began while it was given up: its stop follows, and is owed until then.
-        if (i?.op === "start" && outcome.type === "done" && outcome.id !== undefined) this.owe({ message: (call as { message: string }).message, ts: outcome.id });
-        return outcome;
-      }
+      // A Show that was given up hears how its closes ended. What it owes changed: said with the next store.
+      if (this.left.has(life)) return (this.dirty = true), outcome;
       // A Show that ended hears nothing more.
       if (life !== this.life) return new Promise<Outcome>(() => {});
-      // What a call made is worth keeping: the fold that knows it.
-      if (outcome.type === "done" && outcome.id !== undefined) this.dirty = true;
+      // What a call made is worth keeping: the fold that knows it. So is the answer of a call that what is kept says
+      // is out (a turn's last stop): an object that wakes would take it as lost, and stop and write the message again.
+      // The store is the next one that may happen, never in an event that sends text (`settle`).
+      if ((outcome.type === "done" && outcome.id !== undefined) || this.keptOut.has(call.n)) this.dirty = true;
       return outcome;
     });
   }
@@ -374,10 +373,15 @@ export class Feed {
     this.sentText = false;
     if (sent || !this.dirty || this.applied > this.held || this.queue.length || this.reading) return;
     for (const _ in this.blocks) return; // live text the log does not hold yet
-    const kept: Kept = { epoch: this.epoch, cursor: this.applied, saved: this.show.saved(), reader: this.r, ...(this.owed.length ? { owed: this.owed } : {}) };
-    this.kept = JSON.stringify(kept);
+    const kept: Kept = { epoch: this.epoch, cursor: this.applied, saved: this.show.saved(), reader: this.r, ...this.owes() };
+    this.kept = this.keeping(kept);
     this.dirty = false;
     this.o.keep(JSON.parse(this.kept) as Kept);
+  }
+
+  private keeping(kept: Kept): string {
+    this.keptOut = new Set(kept.saved.calls.map((c) => c.n));
+    return JSON.stringify(kept);
   }
 
   // ---- the log ----
@@ -392,12 +396,9 @@ export class Feed {
         if (life !== this.life) return;
         const open = this.open;
         this.open = [];
-        if ("reset" in page) {
-          // Left, a message stands as it is; begun again from what was kept, it is written whole from the log.
-          const was = JSON.parse(this.kept) as Kept;
-          if (open.length && was.cursor <= page.reset.seq && was.epoch <= page.reset.epoch) this.o.turned?.("reset", open);
-          return this.reset(page.reset);
-        }
+        // A reset answers a place below the one asked for, and this object's first read asks for the one kept:
+        // the fold is given up, and its messages stand as they are.
+        if ("reset" in page) return this.reset(page.reset);
         if (open.length && page.epoch > this.epoch) this.o.turned?.("epoch", open);
         this.event(() => {
           // The log answered for this place: it is a place in the log's epoch too.
@@ -505,52 +506,55 @@ export class Feed {
     const was = JSON.parse(this.kept) as Kept;
     if (was.cursor <= at.seq && was.epoch <= at.epoch) return void this.restart("reset");
     this.o.restarted?.("reset", []);
+    // Its open messages are closed with the text that was kept, and some of that may be of events the log replaced.
+    // One whose first write was out when it was kept is open as well.
+    const begins = was.saved.calls.flatMap((c) => (c.to === "message" && (c.intent.op === "start" || c.intent.op === "post") ? [c.message] : []));
+    const open = [...new Set([...seen(was.saved.fold).flatMap((m) => (m.open ? [m.message] : [])), ...begins])];
+    if (open.length) this.o.turned?.("reset", open);
     this.leave();
-    const kept: Kept = { ...begun(this.o.fresh(at), at), ...(this.owed.length ? { owed: this.owed } : {}) };
-    this.kept = JSON.stringify(kept);
+    const kept: Kept = { ...begun(this.o.fresh(at), at), ...this.owes() };
+    this.kept = this.keeping(kept);
     this.stand(kept);
     this.dirty = true;
     void this.catchUp();
   }
 
   /**
-   * Give the Show up: it closes every message it has open with the text that was kept, before another Show sends anything. Its
-   * calls that are out are still heard, since a stream can be stopped only after them; those that waited for the
-   * log were never sent.
+   * Give the Show up: it closes every message it has open with the text that was kept, before another Show sends
+   * anything. Its calls that are out are still heard, since a stream can be stopped only after them; those that
+   * waited for the log were never sent. Until it has closed them all it is owed (`owes`).
    */
   private leave(): void {
     this.left.add(this.life);
-    // Owed from here, so the write that stores the fold after this one stores them too.
-    for (const m of seen(this.show.saved().fold)) if (m.stream) this.owe(m);
+    this.gone.set(this.life, this.show);
     const queue = this.queue;
     this.queue = [];
     // What was kept is the most the log may still hold: text folded since is of events it replaced, or never took.
     this.show.give({ type: "left", text: words((JSON.parse(this.kept) as Kept).saved.fold) });
     for (const q of queue) q.drop();
-  }
-
-  private owe({ message, ts }: Owed): void {
-    if (!this.owed.some((o) => o.ts === ts)) this.owed = [...this.owed, { message, ts }];
     this.dirty = true;
   }
 
-  /** The stop landed, or Slack refused it for good: nothing is owed. Said with the next store, not by one of its own. */
-  private paid(ts: string): void {
-    this.owed = this.owed.filter((o) => o.ts !== ts);
-    this.dirty = true;
+  /**
+   * The Shows that were given up and still have a call out, as they stand: stored with the fold in the write that
+   * would happen anyway, and gone from it in a later one. A given-up fold asks for the next close in the answer of
+   * the one before, so one with no call out has closed everything.
+   */
+  private owes(): { owed?: Saved[] } {
+    const owed: Saved[] = [];
+    for (const [life, show] of this.gone) {
+      const saved = show.saved();
+      if (saved.calls.length) owed.push(saved);
+      else this.gone.delete(life);
+    }
+    return owed.length ? { owed } : {};
   }
 
-  /** Stop a stream no Show has: a fold that was given up left it, and the object that had the fold is gone. */
-  private stop(owed: Owed, wait = READ_AGAIN_MS): void {
-    const alive = () => !this.dead && this.owed.some((o) => o.ts === owed.ts);
-    void this.o
-      .send({ n: 0, to: "message", message: owed.message, intent: { op: "stop", ts: owed.ts, chunks: [] } })
-      .then((outcome) => outcome.type, () => "unknown" as const)
-      .then((type) => {
-        if (!alive()) return;
-        if (type !== "unknown") return this.paid(owed.ts);
-        setTimeout(() => alive() && this.stop(owed, Math.min(wait * 2, READ_AGAIN_MOST_MS)), wait);
-      });
+  /** Close what a fold that was given up did not: the object that had its Show is gone. Its calls wait for nothing. */
+  private close(owed: Saved): void {
+    const life = ++this.life;
+    this.left.add(life);
+    this.gone.set(life, new Show(owed, { send: (call) => this.send(call, life), now: this.now }));
   }
 
   /** Begin a Show from `kept`; the one before it sends and hears nothing more, unless it was given up (`leave`). */
