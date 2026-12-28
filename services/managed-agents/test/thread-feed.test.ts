@@ -16,7 +16,7 @@ const spec = { channel: "C1", threadTs: thread.ts, teamId: "T1", key: "T1:C1:170
 
 const W = "w".repeat(64);
 
-function world(o: { row?: string | null; own?: typeof own | null; fail?: boolean | string[]; writer?: string | null; bound?: string | null | Error | (string | null | Error | Promise<string | null>)[] } = {}) {
+function world(o: { gate?: Promise<void>; row?: string | null; own?: typeof own | null; fail?: boolean | string[]; writer?: string | null; bound?: string | null | Error | (string | null | Error | Promise<string | null>)[] } = {}) {
   const said: { writer: string; what: string; input: unknown }[] = [];
   const waited: Promise<unknown>[] = [];
   const kept: [string, string][] = [];
@@ -29,6 +29,7 @@ function world(o: { row?: string | null; own?: typeof own | null; fail?: boolean
   let made = 0;
   let fail = o.fail ?? false;
   const say = (writer: string, what: string) => async (input: unknown) => {
+    if (what === "open" && o.gate) await o.gate;
     if (fail === true || (Array.isArray(fail) && fail.includes(what))) throw new Error("the writer is not reached");
     said.push({ writer, what, input });
   };
@@ -295,6 +296,26 @@ describe("the Computer's thread feed", () => {
     expect(w.said.map((s) => [s.what, (s.input as ThreadOpen).seq, (s.input as ThreadOpen).about.title])).toEqual([
       ["open", 4, "A thread"],
       ["open", 9, "Second"],
+    ]);
+  });
+
+  it("a turn dispatched while the outbox's `open` is out: the claim's late answer does not say the earlier turn's again", async () => {
+    let answer!: (id: string) => void;
+    let release!: () => void;
+    const w = world({ bound: [new Promise<string | null>((resolve) => (answer = resolve)), W], gate: new Promise<void>((resolve) => (release = resolve)) });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+    // The outbox asks, its claim answers and the row names the writer; its `open` is on its way.
+    const again = w.feed.again("cs_1", null, w.owed[0]!.open);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(w.kept).toEqual([["cs_1", W]]);
+    w.feed.open("cs_1", { ...spec, title: "Second" } as CalvinSessionSpec, [slack], { epoch: 2, lastSeq: 9 }, W);
+    release();
+    await again;
+    answer(W);
+    await w.settle();
+    expect(w.said.map((s) => [s.what, (s.input as ThreadOpen).seq, (s.input as ThreadOpen).about.title])).toEqual([
+      ["open", 4, "A thread"],
+      ["open", 4, "Second"],
     ]);
   });
 

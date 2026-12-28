@@ -162,7 +162,10 @@ export class ThreadFeed {
             return;
           }
           this.deps.keep(sessionId, id);
-          const said = [...mine.opens.values()];
+          // Only what is still owed, as `again` says it: while the outbox's `open` was out the row named the writer, and
+          // a later turn's `open` went to it. This turn's, said now, would be the last it hears.
+          const said = [...mine.opens.values()].filter((input) => same(this.deps.owed(sessionId, input.surface.id), input));
+          if (!said.length) return;
           this.tell(sessionId, id, mine.surfaces, said);
           this.caught(sessionId, id, mine);
           // What the session made while the claim was out: the writer reads it from the log now.
