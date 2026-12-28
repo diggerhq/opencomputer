@@ -72,6 +72,18 @@ export const CATALOG = {
   // A thread writer went while it might have made a message it had not recorded, and the next one looked: found (one
   // message, taken over) | absent (sent now) | unreadable (sent now, perhaps twice).
   'thread.recovered': gateway('found'),
+  // The feed dropped what it folded since its last keep and began again from the log (feed.ts): resent | epoch |
+  // unheld | reset. `shortened`: how many messages a person saw get shorter by it.
+  'thread.restarted': gateway('why', 'shortened'),
+  // One per message whose shown text is taken back, the one allowed case (design 029, "Unconfirmed text").
+  // `known` false: an object that woke found the log turned with the message open, and cannot tell whether text had
+  // gone out past what was kept. Counted with those, this is an upper bound.
+  'thread.shortened': gateway('why', 'known', 'from_chars', 'to_chars'),
+  // A Slack call of the fold failed for good. Until the machine appends S3's `delivery.failed`, this is its only trace.
+  'thread.lost': gateway('key', 'what', 'code'),
+  // A Slack call the fold asked for under a generation that does not hold the thread: not sent. What the runner's
+  // own call is compared with (pipe `slack_shadow`). The text is named by where it lies, never carried.
+  'shadow.call': gateway('method', 'requested_at', 'generation', 'text_chars', 'first_item', 'first_offset', 'last_item', 'last_offset'),
   'host.connected': gateway('host_version'),
   'host.disconnected': gateway('host_version', 'close_code'),
   'interaction.received': gateway('kind'),

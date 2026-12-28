@@ -1,0 +1,240 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Reported } from "../../../computer/contracts/slack/journal-records.js";
+import type { ThreadOpen } from "../src/actors/thread-writer/contract.js";
+import { Fed } from "../src/actors/thread-writer/fed.js";
+import type { At, FedEvent, Kept } from "../src/actors/thread-writer/feed.js";
+import type { Sends } from "../src/actors/thread-writer/show.js";
+import { STEPS, bind, read } from "../src/actors/thread-writer/store.js";
+import type { Call, Outcome } from "../src/durable/dispatch.js";
+import { migrate } from "../src/durable/migrations.js";
+import type { Sql } from "../src/durable/sql.js";
+import { sqlite } from "./fixtures/sqlite.js";
+
+/**
+ * The feed in the thread writer's object (design 029, S4): one fold of the session the row shows, whose calls go to
+ * Slack when the platform holds the thread and are only said (`shadow.call`) when it does not.
+ */
+
+const START = Date.parse("2026-12-28T12:00:00Z");
+const thread = { team: "T1", channel: "C1", ts: "1700000000.000100" };
+const about = { facts: { cwd: "/w", key: "C1-1.0", mode: "default" }, title: "A thread", starter: "U1" };
+const open = (over: Partial<ThreadOpen> = {}): ThreadOpen => ({ org: "org_1", session: "ses_a", surface: { id: "sf_1", thread }, epoch: 1, about, ...over });
+
+const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+const words = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `w${from + i} `);
+const ev = (type: string, data: unknown): Reported => ({ type, turnId: "t1", data });
+const asked = ev("message.received", { input: "[Slack: from Ann (<@U1>) in #eng, mentions you]\nhello" });
+const said = (block: string, from: number, to: number) => ev("message.completed", { blockId: block, text: words(from, to).join("") });
+const done = ev("turn.completed", {});
+
+class World {
+  sql: Sql = sqlite();
+  log: FedEvent[] = [];
+  epoch = 1;
+  /** What reached Slack: the platform's dispatch. */
+  sent: Call[] = [];
+  emitted: { event: string; fields: Record<string, unknown> }[] = [];
+  placed = 0;
+  fed!: Fed;
+  private n = 0;
+  private ids = 0;
+
+  constructor() {
+    migrate(this.sql, STEPS);
+    this.wake();
+  }
+
+  /** The object evicted and begun again: all it has is its row. */
+  wake() {
+    const answer = (call: Call, id?: string): Promise<Outcome> => {
+      this.sent.push(call);
+      return new Promise((resolve) => setTimeout(() => resolve({ type: "done", ...(id ? { id } : {}) }), 40));
+    };
+    const dispatch: Sends = {
+      create: (_key, call) => answer(call, `1.${++this.ids}`),
+      repeat: (call) => answer(call),
+      once: (call) => answer(call),
+      aside: (call) => answer(call),
+      apart: async () => ({ type: "done", id: "F1" }),
+    };
+    this.fed = new Fed({
+      sql: this.sql,
+      emit: (event, fields) => void this.emitted.push({ event, fields: (fields ?? {}) as Record<string, unknown> }),
+      log: async (_session, after: At) => {
+        const end = this.log.at(-1)?.seq ?? 0;
+        if (after.epoch < this.epoch) return { reset: { epoch: this.epoch, seq: Math.min(after.seq, end) } };
+        const events = this.log.filter((e) => e.seq > after.seq);
+        return { epoch: this.epoch, events, more: false };
+      },
+      place: () => (this.placed++, { dispatch, slack: { upload: () => async () => ({ did: "done" }) } }),
+      stored: async () => null,
+      lost: async () => ({ type: "done" }),
+      card: () => ({ text: "card", blocks: [] }),
+    });
+  }
+
+  open(input = open()) {
+    this.sql.transaction(() => {
+      const was = read(this.sql);
+      bind(this.sql, input);
+      this.fed.opened(input.session, was?.session !== input.session);
+    });
+  }
+
+  /** The platform takes the thread, as S7 will: the generation rises and the fold of the holder before is dropped. */
+  take() {
+    this.sql.exec("UPDATE thread SET holder = 'platform', generation = generation + 1, fold = NULL WHERE k = 1");
+  }
+
+  async append(events: Reported[], session = "ses_a") {
+    const batch = events.map((e) => ({ ...e, seq: ++this.n, id: `ev_${this.n}` }));
+    this.fed.events({ session, epoch: this.epoch, events: batch });
+    await tick(5);
+    this.log.push(...batch);
+    this.fed.committed({ session, epoch: this.epoch, seq: this.n });
+    await tick(5);
+  }
+
+  async stream(block: string, text: string[], session = "ses_a") {
+    let offset = 0;
+    for (const word of text) {
+      this.fed.deltas({ session, epoch: this.epoch, deltas: [{ type: "message.delta", turnId: "t1", data: { blockId: block, text: word }, offset, afterSeq: this.n }] });
+      offset += word.length;
+      await tick(60);
+    }
+  }
+
+  async turn(from: number, to: number) {
+    await this.append([asked]);
+    await this.stream("b1", words(from, to));
+    await this.append([said("b1", from, to), done]);
+    await tick(5_000);
+  }
+
+  get shadow() {
+    return this.emitted.filter((e) => e.event === "shadow.call").map((e) => e.fields);
+  }
+
+  /** The model text Slack was sent. */
+  get text(): string {
+    return JSON.stringify(this.sent).match(/\bw\d+\b/g)?.join(" ") ?? "";
+  }
+}
+
+beforeEach(() => void vi.useFakeTimers({ now: START, toFake: ["Date", "setTimeout", "clearTimeout"] }));
+afterEach(() => void vi.useRealTimers());
+
+describe("the feed in the thread writer", () => {
+  it("while the runner writes the thread, sends nothing and says each call it would have made, without its text", async () => {
+    const world = new World();
+    world.open();
+    await world.turn(1, 10);
+
+    expect(world.sent).toEqual([]);
+    expect(world.placed, "Slack is not even asked for").toBe(0);
+    const methods = world.shadow.map((c) => c.method);
+    expect(methods).toContain("chat.startStream");
+    expect(methods).toContain("chat.stopStream");
+    for (const call of world.shadow) expect(call).toMatchObject({ generation: 0, requested_at: expect.any(Number) });
+    expect(JSON.stringify(world.emitted), "no text leaves the object").not.toMatch(/w\d/);
+
+    // All of the block is covered, by where it lies: the calls' characters add up to it, and the last one ends at its end.
+    const carried = world.shadow.filter((c) => c.text_chars);
+    expect(carried.reduce((n, c) => n + (c.text_chars as number), 0)).toBe(words(1, 10).join("").trimEnd().length);
+    expect(carried.at(-1)).toMatchObject({ last_item: "b1" });
+    expect(carried[0]).toMatchObject({ first_item: "b1", first_offset: 0 });
+
+    // The fold is kept as it is when it sends: what a platform that held the thread would store.
+    expect(read(world.sql)).toMatchObject({ cursor: 3, holder: "runner", generation: 0 });
+    expect((read(world.sql)!.fold as Kept).cursor).toBe(3);
+  });
+
+  it("when the platform holds the thread, the same calls go to Slack and nothing is said of them", async () => {
+    const shadowed = new World();
+    shadowed.open();
+    await shadowed.turn(1, 10);
+
+    const world = new World();
+    world.open();
+    world.take();
+    await world.turn(1, 10);
+
+    expect(world.shadow).toEqual([]);
+    expect(world.text).toBe(words(1, 10).join("").trim());
+    expect(world.sent.map((c) => c.method), "one fold, one sender: the calls are the ones shadow said").toEqual(shadowed.shadow.map((c) => c.method));
+    expect(read(world.sql)).toMatchObject({ cursor: 3, holder: "platform", generation: 1 });
+  });
+
+  it("a thread that changes hands: the next turn is the new holder's, and nothing of the turn before is sent again", async () => {
+    const world = new World();
+    world.open();
+    await world.turn(1, 10);
+    const said = world.shadow.length;
+    world.take();
+    world.open();
+    await world.turn(11, 15);
+
+    expect(world.shadow.length, "shadow said nothing after it").toBe(said);
+    expect(world.text).toBe(words(11, 15).join("").trim());
+    expect(JSON.stringify(world.sent), "no id of shadow's reaches Slack").not.toContain("shadow.");
+  });
+
+  it("a thread taken in the middle of a message: what the old holder's fold still asks for is not sent", async () => {
+    const world = new World();
+    world.open();
+    await world.append([asked]);
+    await world.stream("b1", words(1, 5));
+    const said = world.shadow.length;
+    world.take();
+    await world.append([said_("b1", 1, 5), done]);
+    await tick(5_000);
+    expect(world.shadow.length).toBe(said);
+    expect(JSON.stringify(world.sent)).not.toContain("shadow.");
+  });
+
+  it("drops what is said of a session the thread does not show", async () => {
+    const world = new World();
+    world.open();
+    await world.append([asked], "ses_b");
+    await world.stream("b1", words(1, 5), "ses_b");
+    await tick(5_000);
+    expect(world.emitted).toEqual([]);
+    expect(read(world.sql)).toMatchObject({ session: "ses_a", cursor: 0, fold: null });
+  });
+
+  it("another session takes the thread: the one before sends nothing more, and the new one is folded from its start", async () => {
+    const world = new World();
+    world.open();
+    world.take();
+    await world.append([asked]);
+    await world.stream("b1", words(1, 5));
+    world.open(open({ session: "ses_b", surface: { id: "sf_2", thread } }));
+    const before = world.sent.length;
+    await world.stream("b1", words(6, 9));
+    await tick(5_000);
+    expect(world.sent.length, "the old session's text is dropped").toBe(before);
+    expect(read(world.sql)).toMatchObject({ session: "ses_b", fold: null });
+  });
+
+  it("an object that wakes with a message open and finds the log in a later epoch says the message may have got shorter", async () => {
+    const world = new World();
+    world.open();
+    world.take();
+    await world.append([asked]);
+    await world.stream("b1", words(1, 5));
+    await world.append([said("b1", 1, 5), ev("tool.started", { callId: "c1", toolName: "t1", input: {} })]);
+    await world.stream("b2", words(6, 9));
+    await tick(2_000);
+    expect((read(world.sql)!.fold as Kept | null)?.cursor, "kept with the message open").toBe(3);
+
+    world.epoch = 2;
+    world.wake();
+    world.fed.committed({ session: "ses_a", epoch: 2, seq: 3 });
+    await tick(5_000);
+    const shortened = world.emitted.filter((e) => e.event === "thread.shortened");
+    expect(shortened).toEqual([{ event: "thread.shortened", fields: { why: "epoch", known: false } }]);
+  });
+});
+
+const said_ = said;

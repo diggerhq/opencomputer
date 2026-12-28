@@ -11,7 +11,7 @@ import type { Call as FoldCall, Lost } from "../../../../../computer/contracts/s
 import type { Call, Outcome } from "../../durable/dispatch.js";
 import type { Sql } from "../../durable/sql.js";
 import type { Emitter } from "../../telemetry/log-emitter.js";
-import type { ThreadFed, ThreadState } from "./contract.js";
+import type { ThreadFed, ThreadHolder, ThreadState } from "./contract.js";
 import { begun, Feed, type At, type FedDelta, type FedEvent, type FeedOptions, type Kept, type Shortened } from "./feed.js";
 import { fresh, sender, type Sends } from "./show.js";
 import type { SlackPlace } from "./slack-thread.js";
@@ -41,7 +41,7 @@ function chars(call: Call): number {
 }
 
 export class Fed {
-  private now: { session: string; feed: Feed } | undefined;
+  private now: { session: string; generation: number; holder: ThreadHolder; feed: Feed } | undefined;
   /** Where the text of the last shadow call that carried some ended. */
   private covered: { item: string; offset: number } | undefined;
   private made = 0;
@@ -53,7 +53,6 @@ export class Fed {
    * otherwise the Feed, if this object has none, is one that woke.
    */
   opened(session: string, began: boolean): void {
-    if (this.now?.session === session) return;
     this.feed(session, !began);
   }
 
@@ -69,75 +68,78 @@ export class Fed {
     this.feed(input.session)?.committed(input.epoch, input.seq);
   }
 
-  /** The Feed of `session`, if the thread shows it: made from the row when this object has none. */
+  /**
+   * The Feed of `session`, if the thread shows it: made from the row when this object has none, or when the thread
+   * changed hands since the one it has was made. A fold does not cross that: what it names in Slack is its holder's
+   * (shadow's ids name nothing there), so the new holder begins a fresh fold where the kept one stood, and replays
+   * nothing (design 029, S7). Whoever moves the holder clears the row's fold in the same statement, so that an object
+   * that wakes after it does not take the old holder's fold for its own.
+   */
   private feed(session: string, woke = true): Feed | undefined {
-    if (this.now?.session === session) return this.now.feed;
     const row = read(this.o.sql);
     if (!row || row.session !== session) return undefined;
-    // The thread shows another session by now: the one before sends nothing more.
+    const mine = this.now?.session === session;
+    if (mine && this.now!.generation === row.generation && this.now!.holder === row.holder) return this.now!.feed;
+    // The thread shows another session by now, or another holder writes it: the one before sends nothing more.
     this.now?.feed.end();
     this.covered = undefined;
-    const kept = (row.fold as Kept | null) ?? begun(this.fresh(), { epoch: row.epoch, seq: row.cursor });
+    const kept = (mine ? null : (row.fold as Kept | null)) ?? begun(this.fresh(), { epoch: row.epoch, seq: row.cursor });
     let made: Feed | undefined;
-    const send = this.sender(session, () => made?.at);
     made = new Feed(kept, {
-      send,
+      send: this.sender(row, () => made?.at),
       log: (after) => this.o.log(session, after),
       keep: (k) => advance(this.o.sql, session, { epoch: k.epoch, cursor: k.cursor }, k),
       fresh: (at) => this.fresh(at),
       ...(this.o.card ? { card: this.o.card } : {}),
-      woke,
+      woke: woke && !mine,
       restarted: (why, shortened) => this.restarted(why, shortened),
+      // An object that woke cannot know what the one before it showed: said as "may", an upper bound (design 029).
+      turned: (why, open) => {
+        for (const _ of open) this.o.emit("thread.shortened", { why, known: false });
+      },
       ...(this.o.now ? { now: this.o.now } : {}),
     });
-    this.now = { session, feed: made };
+    this.now = { session, generation: row.generation, holder: row.holder, feed: made };
     return made;
   }
 
   private fresh(at?: At) {
     const a = about(this.o.sql);
     if (!a) throw new Error("the thread shows no session");
-    return fresh({ session: a.facts, ...(at ? { from: `${at.epoch}.${at.seq}` } : {}) });
+    return fresh({ session: a.facts, ...(at ? { from: at } : {}) });
   }
 
   private restarted(why: string, shortened: Shortened[]): void {
     this.o.emit("thread.restarted", { why, shortened: shortened.length });
     // Text a person saw is taken back: the one case (design 029, "Unconfirmed text"). Said, so that how often is known.
-    for (const s of shortened) this.o.emit("thread.shortened", { why, from_chars: s.from, to_chars: s.to });
+    for (const s of shortened) this.o.emit("thread.shortened", { why, known: true, from_chars: s.from, to_chars: s.to });
   }
 
   /**
-   * The fold's calls, sent under whatever generation the row names when each is made: the thread's dispatch when the
-   * platform holds it, `shadow` when it does not. A handoff between two calls moves the next one over.
+   * Where a Feed's calls go: the thread's dispatch when the platform held the thread as the Feed was made, `shadow`
+   * when it did not. A call made after the thread changed hands is not sent.
    */
-  private sender(session: string, at: () => { item: string; offset: number } | undefined): (call: FoldCall) => Promise<Outcome> {
-    let under: { generation: number; holder: string; send: (call: FoldCall) => Promise<Outcome> } | undefined;
+  private sender(state: ThreadState, at: () => { item: string; offset: number } | undefined): (call: FoldCall) => Promise<Outcome> {
+    const held = state.holder === "platform";
+    const place = held ? this.o.place(state) : undefined;
+    const send = sender({
+      dispatch: place?.dispatch ?? this.shadow(state.generation, at),
+      // Shadow's `apart` does not run the work, so nothing is uploaded.
+      slack: place?.slack ?? { upload: () => async () => ({ did: "done" }) },
+      thread: state.thread,
+      session: () => {
+        const a = about(this.o.sql);
+        return { id: state.session, title: a?.title ?? "", starter: a?.starter ?? "" };
+      },
+      generation: state.generation,
+      stored: (attachment) => this.o.stored(state, attachment),
+      // What shadow did not send did not fail: the log is told nothing.
+      lost: (key, lost) => (held ? this.o.lost(state, key, lost) : Promise.resolve({ type: "done" })),
+    });
     return (call) => {
-      const state = read(this.o.sql);
-      if (!state || state.session !== session) return Promise.resolve({ type: "stale" });
-      if (under?.generation !== state.generation || under.holder !== state.holder) {
-        const held = state.holder === "platform";
-        const place = held ? this.o.place(state) : undefined;
-        under = {
-          generation: state.generation,
-          holder: state.holder,
-          send: sender({
-            dispatch: place?.dispatch ?? this.shadow(state.generation, at),
-            // Shadow's `apart` does not run the work, so nothing is uploaded.
-            slack: place?.slack ?? { upload: () => async () => ({ did: "done" }) },
-            thread: state.thread,
-            session: () => {
-              const a = about(this.o.sql);
-              return { id: session, title: a?.title ?? "", starter: a?.starter ?? "" };
-            },
-            generation: state.generation,
-            stored: (attachment) => this.o.stored(state, attachment),
-            // What shadow did not send did not fail: the log is told nothing.
-            lost: (key, lost) => (held ? this.o.lost(state, key, lost) : Promise.resolve({ type: "done" })),
-          }),
-        };
-      }
-      return under.send(call);
+      const now = read(this.o.sql);
+      if (!now || now.session !== state.session || now.generation !== state.generation || now.holder !== state.holder) return Promise.resolve({ type: "stale" });
+      return send(call);
     };
   }
 

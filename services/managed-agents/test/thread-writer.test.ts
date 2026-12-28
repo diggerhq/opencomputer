@@ -9,7 +9,8 @@ import type { Sql } from "../src/durable/sql.js";
 import { sqlite } from "./fixtures/sqlite.js";
 
 const thread = { team: "T1", channel: "C1", ts: "1700000000.000100" };
-const open = (over: Partial<ThreadOpen> = {}): ThreadOpen => ({ org: "org_1", session: "ses_a", surface: { id: "sf_1", thread }, epoch: 1, ...over });
+const about = { facts: { agent: "coder", model: "m" }, title: "A thread", starter: "U1" } as unknown as ThreadOpen["about"];
+const open = (over: Partial<ThreadOpen> = {}): ThreadOpen => ({ org: "org_1", session: "ses_a", surface: { id: "sf_1", thread }, epoch: 1, about, ...over });
 
 function store(): Sql {
   const sql = sqlite();
@@ -28,7 +29,7 @@ describe("the thread writer's row (design 029, S4)", () => {
   it("keeps cursor and fold when the same session opens again, at the same epoch or a later one", () => {
     const sql = store();
     bind(sql, open());
-    sql.transaction(() => advance(sql, 12, { text: "so far" }));
+    sql.transaction(() => advance(sql, "ses_a", { epoch: 1, cursor: 12 }, { text: "so far" }));
     bind(sql, open());
     bind(sql, open({ epoch: 3 }));
     expect(read(sql)).toMatchObject({ session: "ses_a", epoch: 3, cursor: 12, fold: { text: "so far" } });
@@ -44,7 +45,7 @@ describe("the thread writer's row (design 029, S4)", () => {
   it("starts from nothing for another session, under the same generation", () => {
     const sql = store();
     bind(sql, open());
-    sql.transaction(() => advance(sql, 12, { text: "so far" }));
+    sql.transaction(() => advance(sql, "ses_a", { epoch: 1, cursor: 12 }, { text: "so far" }));
     bind(sql, open({ session: "ses_b", surface: { id: "sf_2", thread }, epoch: 1 }));
     expect(read(sql)).toMatchObject({ session: "ses_b", epoch: 1, cursor: 0, fold: null, generation: 0 });
   });
@@ -74,7 +75,7 @@ describe("the thread writer's row (design 029, S4)", () => {
     const key = intentKey(messageName("tn_1", 1), 1);
     expect(() =>
       sql.transaction(() => {
-        advance(sql, 5, { text: "hello" });
+        advance(sql, "ses_a", { epoch: 1, cursor: 5 }, { text: "hello" });
         owed.add(sql, { group: THREAD_GROUP, key, call: "intent", body: intent });
         throw new Error("the object was evicted");
       }),
@@ -83,7 +84,7 @@ describe("the thread writer's row (design 029, S4)", () => {
     expect(owed.has(sql, key)).toBe(false);
 
     sql.transaction(() => {
-      advance(sql, 5, { text: "hello" });
+      advance(sql, "ses_a", { epoch: 1, cursor: 5 }, { text: "hello" });
       owed.add(sql, { group: THREAD_GROUP, key, call: "intent", body: intent });
       // The same call made again by a re-fold replaces the row.
       owed.add(sql, { group: THREAD_GROUP, key, call: "intent", body: intent });
