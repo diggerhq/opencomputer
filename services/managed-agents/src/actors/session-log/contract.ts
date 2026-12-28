@@ -213,7 +213,8 @@ export type AcceptResult =
 export type EntryError = { code: string; message: string; status?: number; [field: string]: unknown };
 export type DeliveredOutcome = { ok: true; result?: unknown } | ({ ok: false } & EntryError);
 /** One inbox entry's outcome, whichever drain delivered it (spec 40.2 steps 4 to 6). */
-export type EntryOutcome = { state: "waiting" } | { state: "delivered"; result: unknown } | { state: "refused"; error: EntryError };
+/** `n`: a refused entry's admission, which no other has: the same id taken anew after a dismiss is refused under another. */
+export type EntryOutcome = { state: "waiting" } | { state: "delivered"; result: unknown } | { state: "refused"; error: EntryError; n?: number };
 /** What SessionLog publishes to Live on `events:<cs_…>` (spec 40.4). */
 export type EventPush = { from: string; to: string; events: ApiEvent[] };
 /** The events read's answers (spec 37.1): a page with the cursor after its last event, or `reset`. */
@@ -297,3 +298,6 @@ export interface Summary extends LogSummary {
    */
   inbox: { id: string; kind: string; by: string; at: string; text: string | null; error: string | null; message?: string | null }[];
 }
+
+/** Why a bot's own thread runs a hand-up (design 028 4.2). Only the platform can say it (`causeOf`). */
+export const HANDUP_CAUSE = "platform:handup";

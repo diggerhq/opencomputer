@@ -57,12 +57,12 @@ export function occurrenceWords(state: FoldState, store: FoldStore, event: ApiEv
 /** The columns of `occ_pending` after `said`, in order. */
 export const wordsRow = (w: OccurrenceWords): [string | null, number | null, string | null, number | null, string | null, string | null] => [w.text, w.truncated, w.messageId, w.personIn, w.ask, w.error];
 
-/** The first of what waits whose words together are within `chars`: one at least, so a long one still goes. */
-export function withinWords<T extends { chars: number }>(waiting: T[], chars: number): T[] {
+/** The first of what waits whose words together are within `bytes`: one at least, so a long one still goes. */
+export function withinWords<T extends { bytes: number }>(waiting: T[], bytes: number): T[] {
   let total = 0;
   for (let i = 0; i < waiting.length; i++) {
-    total += waiting[i]!.chars;
-    if (total > chars && i > 0) return waiting.slice(0, i);
+    total += waiting[i]!.bytes;
+    if (total > bytes && i > 0) return waiting.slice(0, i);
   }
   return waiting;
 }

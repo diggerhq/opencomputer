@@ -38,8 +38,7 @@ import { sessionCreatedFact, shareFact } from "./session-analytics.js";
 import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { checkIn } from "./check-in.js";
-import { crockfordId } from "../../ids/crockford.js";
-import { HANDUP_CALL, HANDUP_CAUSE, beginHandUp, handUpAhead, owedAgain, retryHandUp, settleHandUp } from "./hand-up.js";
+import { HANDUP_CALL, HANDUP_CAUSE, beginHandUp, dismissOf, handUpAhead, owedAgain, retryHandUp, settleHandUp } from "./hand-up.js";
 import { attachmentKey, attachmentPrefix, type AttachmentsEnv } from "../../attachments/store.js";
 import { readSession, type SessionRec } from "./records.js";
 import { HELD_DUE, releaseHeld } from "./unattended.js";
@@ -254,16 +253,18 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       // The log is not there or does not take it: nothing a retry changes, and nothing behind this call waits on
       // it. The range stays as it is, for the hourly pass to ask again.
       if (result.code !== "idempotency_conflict") return;
-      // The log holds an entry of this id with other text: this range's, from before a source of it was deleted or
-      // the text's wording changed (the id is 60 bits of the range's hash, so not another turn's). It was sent.
+      // The log holds an entry of this id that is not a hand-up (this range's own, with other text, it answers with
+      // its outcome): the id can never be taken, so the range is passed over rather than owed for ever.
       return this.settle((tx) => settleHandUp(tx, bot, range));
     }
     const outcome = result.outcome;
     if (outcome.state === "waiting") return;
     if (outcome.state === "refused" && outcome.error.code === "queue_full") {
       // The runner's queue was full, which passes: the refused entry is put away, so the same id is taken anew.
-      await log.accept(platform, { id: crockfordId("ds", 12), kind: "dismiss", body: { entryId: range.id } });
-      return this.settle((tx) => retryHandUp(tx, bot));
+      // The dismiss is of this refusal, by the admission the log names: a call that overlaps this one sends the same
+      // dismiss, not a second, and it removes no later taking of the range.
+      await log.accept(platform, dismissOf(range.id, outcome.n));
+      return this.settle((tx) => retryHandUp(tx, bot, range));
     }
     // Delivered. Or refused for good: the self's thread shows that turn as not run, and the feed keeps the words.
     this.settle((tx) => settleHandUp(tx, bot, range));

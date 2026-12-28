@@ -30,10 +30,10 @@ import { feedRows, type BotEventRec, type BotNeed } from "./bot-feed.js";
 import { iso } from "./iso.js";
 import { parse } from "./parse-json.js";
 import { readSession, type SessionRec } from "./records.js";
+import { HANDUP_CAUSE } from "../session-log/contract.js";
 import type { Tx } from "./tx.js";
 
-/** Why the self's turn runs (design 026 5.7). */
-export const HANDUP_CAUSE = "platform:handup";
+export { HANDUP_CAUSE };
 /** How long a conversation is quiet before what was said in it is handed up. */
 export const HANDUP_QUIET_MS = 3 * 60 * 1_000;
 /** The text one hand-up carries, in characters as sent: more goes in the next, and one event larger than this is cut to it. */
@@ -51,6 +51,18 @@ const slot = (bot: string): string => `handup:${bot}`;
 
 /** The id of a range's entry: a turn's, so the runner runs the entry under it and one delivered twice runs once. */
 export const handUpId = (bot: string, told: number, telling: number): string => crockfordId("tn", 12, createHash("sha256").update(JSON.stringify(["handup", bot, told, telling])).digest());
+
+/**
+ * The dismiss that puts a refused hand-up's entry away. Of the admission the log refused it under (`EntryOutcome.n`):
+ * its id follows from the entry and that, so two calls that read the same refusal send one dismiss, and the same
+ * range taken anew and refused again sends another; and its body names the admission, so it removes that one and
+ * no later taking of the same id. A log that names no admission (an older one) gets a dismiss of an id of its own,
+ * by the entry's id alone.
+ */
+export function dismissOf(id: string, admission: number | undefined): { id: string; kind: "dismiss"; body: { entryId: string; admission?: number } } {
+  if (admission === undefined) return { id: crockfordId("ds", 12), kind: "dismiss", body: { entryId: id } };
+  return { id: crockfordId("ds", 12, createHash("sha256").update(JSON.stringify(["handup-dismiss", id, admission])).digest()), kind: "dismiss", body: { entryId: id, admission } };
+}
 
 /** A bot a hand-up can be sent to: a self that is not Done. */
 function tellable(sql: Sql, id: string): SessionRec | null {
@@ -141,6 +153,8 @@ export interface HandUp {
   text: string | null;
 }
 
+type Owed = { now?: boolean; retry?: boolean } | undefined;
+
 /** Step 2. `now`: the quiet is not waited for. Null: nothing to send, and what waits is owed for its time. */
 export function beginHandUp(tx: Tx, botId: string, now: boolean): HandUp | null {
   const bot = tellable(tx.sql, botId);
@@ -152,8 +166,10 @@ export function beginHandUp(tx: Tx, botId: string, now: boolean): HandUp | null 
       const due = handUpDue(tx.sql, bot.id, from);
       if (due === null) return null;
       if (due > tx.now) {
-        // Not quiet yet: again when the earliest waiting conversation will be. Replaces the call being sent.
-        owed.add(tx.sql, { group: slot(bot.id), key: slot(bot.id), call: HANDUP_CALL, body: { sessionId: bot.id }, at: due });
+        // Not quiet yet: again when the earliest waiting conversation will be. Replaces the call being sent, but
+        // not one owed at once (the rest of a range the budget cut): a try ahead of another turn finds that one here.
+        if ((owed.body(tx.sql, slot(bot.id)) as Owed)?.now !== true)
+          owed.add(tx.sql, { group: slot(bot.id), key: slot(bot.id), call: HANDUP_CALL, body: { sessionId: bot.id }, at: due });
         return null;
       }
     }
@@ -178,8 +194,13 @@ export function settleHandUp(tx: Tx, botId: string, range: Pick<HandUp, "told" |
   if (due !== null) owed.add(tx.sql, { group: slot(botId), key: slot(botId), call: HANDUP_CALL, body: { sessionId: botId, ...(cut ? { now: true } : {}) }, at: Math.max(due, tx.now) });
 }
 
-/** The runner's queue was full: the same range again after HANDUP_RETRY_MS. `retry` keeps the self's summaries from bringing it sooner. */
-export function retryHandUp(tx: Tx, botId: string): void {
+/**
+ * The runner's queue was full: the same range again after HANDUP_RETRY_MS. `retry` keeps the self's summaries from
+ * bringing it sooner. Only while that range is the one outstanding, as `settleHandUp`: the dismiss was awaited, and
+ * a call that overlapped may have sent the range and owed what follows it, which this must leave as it is.
+ */
+export function retryHandUp(tx: Tx, botId: string, range: Pick<HandUp, "told" | "telling">): void {
+  if (tx.sql.exec("SELECT 1 FROM session WHERE id = ? AND telling = ? AND COALESCE(told, 0) = ?", botId, range.telling, range.told).length === 0) return;
   owed.add(tx.sql, { group: slot(botId), key: slot(botId), call: HANDUP_CALL, body: { sessionId: botId, retry: true }, at: tx.now + HANDUP_RETRY_MS });
 }
 
@@ -191,7 +212,7 @@ export function selfHeard(tx: Tx, s: SessionRec, inbox: readonly { id: string; e
   if (s.bot !== 1 || s.parent_session !== null || s.telling === null) return;
   const id = handUpId(s.id, s.told ?? 0, s.telling);
   if (inbox.some((entry) => entry.id === id && entry.error === null)) return;
-  if ((owed.body(tx.sql, slot(s.id)) as { retry?: boolean } | undefined)?.retry === true) return;
+  if ((owed.body(tx.sql, slot(s.id)) as Owed)?.retry === true) return;
   owed.add(tx.sql, { group: slot(s.id), key: slot(s.id), call: HANDUP_CALL, body: { sessionId: s.id }, at: tx.now });
 }
 
