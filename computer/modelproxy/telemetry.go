@@ -68,6 +68,7 @@ type reqState struct {
 	resp       responsesFacts // a responses route: what its stream said (responses.go)
 	status     int
 	stream     bool
+	watched    bool // the event stream was read for its facts (responses.go): not compressed
 
 	// offsets from start in ns (+1 so 0 means unset); set from transport goroutines
 	getConn, gotConn, wroteHeaders, firstByte, firstOut atomic.Int64
@@ -230,6 +231,9 @@ func (p *Proxy) requestEvent(st *reqState, r *http.Request, now time.Time, abort
 	}
 	if wh, fo := st.wroteHeaders.Load(), st.resp.firstOutput.Load(); wh != 0 && fo >= wh {
 		data["first_output_ms"] = ms(time.Duration(fo - wh))
+	}
+	if st.stream && st.status == 200 {
+		data["stream_watched"] = st.watched // false: compressed, so "no stream_error" proves nothing
 	}
 	if c := st.resp.streamError(); c != "" {
 		data["stream_error"] = c

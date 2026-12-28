@@ -115,7 +115,9 @@ export const CATALOG = {
   // the envelope's `provider` dimension is the event's profile. A Responses request adds `first_output_ms` (headers
   // written → its first output item) and the `service_tier` it was served on. Over a WebSocket each response is one
   // (`transport` websocket, `prewarm` for its warm-up) and the connection one more (`responses` it carried, `closed`).
-  'model.request': host('status', 'route', 'stream', 'overhead_us', 'ttfb_ms', 'first_output_ms', 'service_tier', 'key', 'swapped',
+  // A 200 event stream says whether it was read (`stream_watched`: false when compressed) and the class of an error
+  // event in it (`stream_error`: rate_limited, overloaded, other), which makes the request failed.
+  'model.request': host('status', 'route', 'stream', 'overhead_us', 'ttfb_ms', 'first_output_ms', 'service_tier', 'stream_error', 'stream_watched', 'key', 'swapped',
     'conn_wait_ms', 'conn_reused', 'transport', 'prewarm', 'responses', 'closed'),
   'model.held': host('held_ms', 'released'),
   'model.denied': host('reason', 'route', 'suppressed'),
