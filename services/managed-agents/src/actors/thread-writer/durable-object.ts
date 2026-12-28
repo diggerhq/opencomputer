@@ -95,10 +95,11 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
       }
       this.org = input.org;
       // The fold is there before the turn's first event; one that begins now has missed nothing.
-      this.fed.opened(input.session, was === null, input.seq);
+      const live = this.fed.opened(input.session, was === null, input.seq);
       // What is said from here on may be lost: the log is read again while the turn runs (the outbox's alarm, shared).
       alarms.set(this.sql, REREAD_PURPOSE, Date.now() + REREAD_MS);
-      if (read(this.sql)?.holder !== "platform") return false;
+      // An owed `open` of a turn the fold has passed and left: no message of it is still to open, so none is got ahead.
+      if (!live || read(this.sql)?.holder !== "platform") return false;
       this.to(input.org, input.surface.thread).dispatch.ahead();
       return true;
     });
@@ -182,7 +183,8 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
       owed: () => this.sendOwed(),
       [REREAD_PURPOSE]: async () => {
         // Deleted while the log was read: `erase` cleared every alarm, and none is set again.
-        if ((await this.fed.reread()) && !retired(this.sql)) alarms.set(this.sql, REREAD_PURPOSE, Date.now() + REREAD_MS);
+        const wait = await this.fed.reread();
+        if (wait && !retired(this.sql)) alarms.set(this.sql, REREAD_PURPOSE, Date.now() + wait);
       },
     });
     if (retired(this.sql)) return;

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Reported } from "../../../computer/contracts/slack/journal-records.js";
-import { NOT_BEGUN_MS, REREAD_MOST_MS, REREAD_MS, type ThreadOpen } from "../src/actors/thread-writer/contract.js";
+import { NOT_BEGUN_MS, REREAD_MOST_MS, REREAD_MS, REREAD_SLOWEST_MS, type ThreadOpen } from "../src/actors/thread-writer/contract.js";
 import { Fed } from "../src/actors/thread-writer/fed.js";
 import type { At, FedEvent, Kept } from "../src/actors/thread-writer/feed.js";
 import type { Sends } from "../src/actors/thread-writer/show.js";
@@ -39,6 +39,8 @@ class World {
   levels = 0;
   /** How often the log was read. */
   reads = 0;
+  /** How often a call that failed for good was handed over to be recorded in the log. */
+  lost = 0;
   fed!: Fed;
   private n = 0;
   private ids = 0;
@@ -74,7 +76,7 @@ class World {
       },
       place: () => (this.placed++, { dispatch, slack: { upload: () => async () => ({ did: "done" }) } }),
       stored: async () => null,
-      lost: async () => ({ type: "done" }),
+      lost: async () => (this.lost++, { type: "done" }),
       card: () => ({ text: "card", blocks: [] }),
     });
   }
@@ -100,6 +102,11 @@ class World {
 
   /** The alarm `open` armed, as the object runs it: true when it is set again. */
   async alarm(): Promise<boolean> {
+    return (await this.wait()) > 0;
+  }
+
+  /** The same: how long from now it is set again, 0 when it is not. */
+  async wait(): Promise<number> {
     const again = this.fed.reread();
     await tick(5_000);
     return again;
@@ -283,7 +290,7 @@ describe("the feed in the thread writer", () => {
       const again = world.fed.reread();
       world.erase();
       await tick(5_000);
-      expect(await again).toBe(false);
+      expect(await again).toBe(0);
       expect([world.sent.length, world.emitted.length]).toEqual([before, said0]);
       expect(world.sql.exec("SELECT * FROM thread")).toEqual([]);
     });
@@ -383,6 +390,58 @@ describe("the feed in the thread writer", () => {
     expect(carried.at(-1)).toMatchObject({ last_item: "b1", last_offset: words(1, 5).join("").length });
   });
 
+  it("a shadow call names its own turn: the close of one turn's message, made after the next began, counts against the first", async () => {
+    const world = new World();
+    world.open();
+    await world.append([asked]);
+    await world.stream("b1", words(1, 3));
+    // One batch: the first turn's end and the second's start are folded before the first's close is called.
+    await world.append([said("b1", 1, 3), done, { ...asked, turnId: "t2" }, { ...said("b2", 4, 6), turnId: "t2" }, { ...done, turnId: "t2" }]);
+    await tick(5_000);
+    const stops = world.shadow.filter((c) => c.method === "chat.stopStream").map((c) => c.public_turn_id);
+    expect(stops).toEqual(["t1", "t2"]);
+    expect(world.shadow.every((c) => c.public_turn_id === "t1" || c.public_turn_id === "t2")).toBe(true);
+  });
+
+  it("a `delivery.failed` in the log does not come back through the writer: no call, no loss said, nothing recorded for it", async () => {
+    const world = new World();
+    world.open();
+    world.take();
+    await world.append([asked]);
+    await world.stream("b1", words(1, 3));
+    const failed = (kind: string, id: string | null) => ev("delivery.failed", { surfaceId: "sf_1", item: { kind, id }, code: "channel_not_found" });
+    // In the turn, as the machine appends it for a call of this writer that was lost.
+    await tick(5_000);
+    let before = world.sent.length;
+    await world.append([failed("message", "t1")]);
+    await tick(5_000);
+    expect(world.sent.length, "in a turn").toBe(before);
+    await world.append([said("b1", 1, 3), done]);
+    await tick(5_000);
+    // And after it, read from the log by the alarm as by the feed.
+    before = world.sent.length;
+    await world.append([failed("card", "c1"), failed("notice", null)]);
+    world.lose([failed("file", "at_1")]);
+    await tick(REREAD_MS);
+    await world.alarm();
+    expect(world.sent.length, "after a turn").toBe(before);
+    expect(world.lost).toBe(0);
+    expect(world.emitted.filter((e) => e.event === "thread.lost" || e.event === "thread.shortened")).toEqual([]);
+  });
+
+  it("an owed `open` that comes after its turn says no message of it is still to open", async () => {
+    const world = new World();
+    world.open();
+    world.take();
+    await world.append([asked, said("b1", 1, 3), done]);
+    await tick(5_000);
+    const late = (seq: number) => world.sql.transaction(() => world.fed.opened("ses_a", false, seq));
+    expect(late(0), "the fold has passed the turn and left it").toBe(false);
+    expect(late(3), "the turn it announces is still to come").toBe(true);
+    await world.append([asked]);
+    expect(late(0), "a turn runs: what it opens may be got ahead").toBe(true);
+  });
+
   describe("the alarm `open` armed (catch-up)", () => {
     it("a last append followed by silence: the log is read, the thread shows the end of the turn, and the alarm is not set again", async () => {
       const world = new World();
@@ -452,6 +511,29 @@ describe("the feed in the thread writer", () => {
       expect(await stuck.alarm()).toBe(true);
       await tick(60_000);
       expect(await stuck.alarm()).toBe(false);
+    });
+
+    it("is set further off each time the log stays silent, up to five minutes, and near again once it is heard", async () => {
+      const world = new World();
+      world.open();
+      await world.append([asked]);
+      // `wait()` itself lets 5 s pass: the silence it measures is the time since the append.
+      await tick(REREAD_MS);
+      const waits: number[] = [];
+      for (let n = 0; n < 8; n++) {
+        const wait = await world.wait();
+        waits.push(wait);
+        await tick(wait - 5_000);
+      }
+      expect(waits.slice(0, 5).every((w, i) => i === 0 || w === 2 * waits[i - 1]!), `each twice the one before: ${waits}`).toBe(true);
+      expect(waits[0]! >= REREAD_MS && waits[0]! < REREAD_MS + 100, `the first: ${waits[0]}`).toBe(true);
+      expect(waits.at(-1)).toBe(REREAD_SLOWEST_MS);
+      // A day of a turn the log never ends: hundreds of reads, not thousands.
+      expect(Math.ceil(REREAD_MOST_MS / REREAD_SLOWEST_MS)).toBeLessThan(300);
+      const reads = world.reads;
+      await world.append([ev("tool.started", { callId: "c1", toolName: "t1", input: {} })]);
+      expect(await world.wait(), "heard: not read, and looked at again soon").toBe(REREAD_MS);
+      expect(world.reads).toBe(reads);
     });
 
     it("an `open` that finds the fold behind: reading the turn before does not end the wait for the one announced", async () => {

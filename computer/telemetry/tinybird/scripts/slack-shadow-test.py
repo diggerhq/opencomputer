@@ -68,10 +68,12 @@ events = [
     started("tn_runner", 20000),
     runner("tn_runner", 20100, "chat.postMessage", "b3", 5),
     shadow("tn_writer", 30000, "chat.postMessage", "b4", 5),
-    # Left out: a turn from before the window, a command's answer, a thread no writer folds.
+    # Left out: a turn from before the window, a command's answer (the runner's; the writer's call that names no turn
+    # is extra, and one made outside the window is not), a thread no writer folds.
     ev("turn.started", 0, turn="r_tn_before", data={"public_turn_id": "tn_before", "turn_seq": 2}) | {"occurred_at": "2026-10-14 11:59:00.000"},
     runner("tn_before", 100, "chat.postMessage"), shadow("tn_before", 100, "chat.postMessage"),
     runner("", 40000, "chat.postMessage"), shadow("", 40000, "chat.postMessage"),
+    shadow("", 40000, "chat.update") | {"occurred_at": "2026-10-14 11:59:30.000"},
     started("tn_other", 1000, key="T1:C2:3.4"), runner("tn_other", 1100, "chat.postMessage", key="T1:C2:3.4"),
 ]
 with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as f:
@@ -84,7 +86,7 @@ failed = 0
 def check(name, key, **want):
     global failed
     got = by.get(key)
-    ok = got is not None and all(got[k] == v for k, v in want.items())
+    ok = got is None if want == {"n": None} else got is not None and all(got[k] == v for k, v in want.items())
     failed += not ok
     print("PASS" if ok else "FAIL", name, "" if ok else f"{key}: {got}")
 
@@ -95,6 +97,8 @@ check("a turn no runner names is extra, start unknown", ("turns", "unknown", "")
 check("a refused runner call is not a call", ("calls", "cold", "chat.appendStream"), n=1, missing=0, extra=0)
 check("one appendStream fewer", ("calls", "warm", "chat.appendStream"), n=2, missing=1, extra=0)
 check("one chat.update more", ("calls", "warm", "chat.update"), n=0, missing=0, extra=1)
+check("a writer call that names no turn is extra, not dropped", ("calls", "unknown", "chat.postMessage"), n=0, missing=0, extra=1)
+check("but not one made outside the window", ("calls", "unknown", "chat.update"), n=None)
 check("the same order", ("order", "cold", ""), n=4, differ=0)
 check("the stream stopped before text the runner sent first", ("order", "warm", ""), n=3, differ=1)
 check("text to the same place (the first offsets of a block may differ)", ("text", "cold", ""), n=1, missing=0, extra=0, differ=0)
@@ -105,8 +109,8 @@ check("a call without text against the k-th of its method", ("ready_lag", "cold"
 check("status lag", ("ready_lag", "cold", "status"), n=1, p50=40)
 check("a stop that came early is a negative lag", ("ready_lag", "warm", "stream"), n=1, p50=-350)
 # A turn one side never made is counted once, in `turns`; a call outside a turn, a turn from before the window and a
-# thread no writer folds are in no row: every chat.postMessage here is one of those.
-quiet = not [r for r in rows if r["split"] == "chat.postMessage"] and not [k for k in by if k[1] not in ("cold", "warm", "unknown")]
+# thread no writer folds are in no row: every chat.postMessage here is one of those, but the writer's that names no turn.
+quiet = [r["start"] for r in rows if r["split"] == "chat.postMessage"] == ["unknown"] and not [k for k in by if k[1] not in ("cold", "warm", "unknown")]
 failed += not quiet
 print("PASS" if quiet else "FAIL", "nothing else is counted", "" if quiet else rows)
 print(f"{failed} FAILED" if failed else "all passed")

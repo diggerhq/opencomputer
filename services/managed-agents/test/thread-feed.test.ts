@@ -16,11 +16,14 @@ const spec = { channel: "C1", threadTs: thread.ts, teamId: "T1", key: "T1:C1:170
 
 const W = "w".repeat(64);
 
-function world(o: { row?: string | null; own?: typeof own | null; fail?: boolean | string[]; writer?: string | null; bound?: string | null | Error } = {}) {
+function world(o: { row?: string | null; own?: typeof own | null; fail?: boolean | string[]; writer?: string | null; bound?: string | null | Error | (string | null | Error)[] } = {}) {
   const said: { writer: string; what: string; input: unknown }[] = [];
   const waited: Promise<unknown>[] = [];
   const kept: [string, string][] = [];
-  const owed: { session: string; writer: string; open: ThreadOpen }[] = [];
+  const owed: { session: string; writer: string | null; open: ThreadOpen }[] = [];
+  // The outbox's slot per surface: the last one owed, until it is settled.
+  const slots = new Map<string, ThreadOpen>();
+  const answers = Array.isArray(o.bound) ? [...o.bound] : undefined;
   const asked: [SlackThread, string][] = [];
   let reads = 0;
   let made = 0;
@@ -36,18 +39,24 @@ function world(o: { row?: string | null; own?: typeof own | null; fail?: boolean
     row: () => (reads++, o.row === undefined ? undefined : { surfaces: o.row, own: o.own === null ? undefined : (o.own ?? own), writer: o.writer === undefined ? W : o.writer }),
     bound: async (thread, session) => {
       asked.push([thread, session]);
-      if (o.bound instanceof Error) throw o.bound;
-      return o.bound ?? null;
+      const answer = answers ? answers.shift() : (o.bound as string | null | Error | undefined);
+      if (answer instanceof Error) throw answer;
+      return answer ?? null;
     },
     keep: (session, writer) => void kept.push([session, writer]),
-    owe: (session, writer, open) => void owed.push({ session, writer, open }),
+    owe: (session, writer, open) => {
+      owed.push({ session, writer, open });
+      slots.set(`${session}:${open.surface.id}`, open);
+    },
+    settled: (session, surface) => void slots.delete(`${session}:${surface}`),
+    owed: (session, surface) => slots.get(`${session}:${surface}`),
     waitUntil: (promise) => void waited.push(promise),
   });
   // What is waited for may hand over more to wait for (the answer of the Slack object, then the `open`).
   const settle = async () => {
     for (let n = 0; n < waited.length; n++) await waited[n];
   };
-  return { feed, said, settle, reads: () => reads, made: () => made, kept, owed, asked, mend: () => void (fail = false) };
+  return { feed, said, settle, reads: () => reads, made: () => made, kept, owed, slots, asked, mend: () => void (fail = false) };
 }
 
 const event = { id: "ev_1", seq: 5, createdAt: "2026-12-28T00:00:00Z", sessionId: "cs_1", turnId: "tn_1", type: "message.completed", actor: null, data: { blockId: "b1", text: "hello" } };
@@ -143,9 +152,9 @@ describe("the Computer's thread feed", () => {
     await w.settle();
     expect(w.owed.map((o) => [o.session, o.writer, o.open.seq, o.open.surface.id])).toEqual([["cs_1", W, 4, "sf_1"]]);
     // Said again from the outbox: it throws while the writer is not reached, and is the same `open` when it is.
-    await expect(w.feed.again(W, w.owed[0]!.open)).rejects.toThrow();
+    await expect(w.feed.again("cs_1", W, w.owed[0]!.open)).rejects.toThrow();
     w.mend();
-    await w.feed.again(W, w.owed[0]!.open);
+    await w.feed.again("cs_1", W, w.owed[0]!.open);
     expect(w.said).toEqual([{ writer: W, what: "open", input: w.owed[0]!.open }]);
   });
 
@@ -177,8 +186,63 @@ describe("the Computer's thread feed", () => {
     expect(w.said.map((s) => s.what)).toEqual(["open"]);
   });
 
-  it("a thread another session holds, or a Slack object that does not answer, leaves the runner holding it: nothing is fed", async () => {
-    for (const bound of [null, new Error("no such method")]) {
+  it("a claim that fails is owed with its `open` and asked again: the turn is fed from its start", async () => {
+    const w = world({ bound: [new Error("the Slack object is not reached"), new Error("nor now"), W] });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+    w.feed.committed("cs_1", 2, 5);
+    await w.settle();
+    expect(w.said).toEqual([]);
+    expect(w.owed.map((o) => [o.session, o.writer, o.open.seq, o.open.surface.id])).toEqual([["cs_1", null, 4, "sf_1"]]);
+    // The outbox: it throws while the claim does not answer, and is tried again.
+    await expect(w.feed.again("cs_1", null, w.owed[0]!.open)).rejects.toThrow("nor now");
+    await w.feed.again("cs_1", null, w.owed[0]!.open);
+    expect(w.kept).toEqual([["cs_1", W]]);
+    expect(w.said.map((s) => [s.writer, s.what, (s.input as { seq?: number }).seq])).toEqual([[W, "open", 4]]);
+  });
+
+  it("the first `open` starts at the first turn nobody was shown: a later turn's names the owed one's place", async () => {
+    // The session's first turn in the thread: its claim fails. The second turn's claim answers.
+    const w = world({ bound: [new Error("not reached"), W] });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+    await w.settle();
+    w.feed.open("cs_1", { ...spec, title: "Second" } as CalvinSessionSpec, [slack], { epoch: 2, lastSeq: 9 }, null);
+    await w.settle();
+    expect(w.said.map((s) => [s.what, (s.input as ThreadOpen).seq, (s.input as ThreadOpen).about.title])).toEqual([["open", 4, "Second"]]);
+    expect(w.slots.size, "the first turn's is owed no more: the writer began at its place").toBe(0);
+    // The same for an `open` the writer did not take, and for one of another epoch nothing is carried.
+    const f = world({ fail: ["open"] });
+    f.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, W);
+    await f.settle();
+    f.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 9 }, W);
+    await f.settle();
+    expect(f.owed.map((o) => o.open.seq)).toEqual([4, 4]);
+    f.mend();
+    f.feed.open("cs_1", spec, [slack], { epoch: 3, lastSeq: 2 }, W);
+    await f.settle();
+    expect(f.said.map((s) => [(s.input as ThreadOpen).epoch, (s.input as ThreadOpen).seq])).toEqual([[3, 2]]);
+  });
+
+  it("two dispatches while a claim is out share it: one `open` from the first's place, then the last `committed`", async () => {
+    const w = world({ bound: W });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+    w.feed.committed("cs_1", 2, 6);
+    w.feed.open("cs_1", { ...spec, title: "Second" } as CalvinSessionSpec, [slack], { epoch: 2, lastSeq: 6 }, null);
+    w.feed.committed("cs_1", 2, 8);
+    await w.settle();
+    expect(w.asked.length, "one claim is out per session").toBe(1);
+    expect(w.said.map((s) => [s.what, (s.input as { seq?: number }).seq])).toEqual([
+      ["open", 4],
+      ["committed", 8],
+    ]);
+    expect((w.said[0]!.input as ThreadOpen).about.title).toBe("Second");
+    // The claim is out no more: what follows is fed as it comes.
+    w.feed.committed("cs_1", 2, 9);
+    await w.settle();
+    expect(w.said.at(-1)).toMatchObject({ what: "committed", input: { seq: 9 } });
+  });
+
+  it("a thread another session holds leaves the runner holding it: nothing is fed, and nothing is owed", async () => {
+    for (const bound of [null]) {
       const w = world({ bound });
       w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
       w.feed.events("cs_1", 2, [event]);
@@ -186,6 +250,7 @@ describe("the Computer's thread feed", () => {
       await w.settle();
       expect(w.said).toEqual([]);
       expect(w.kept).toEqual([]);
+      expect(w.owed).toEqual([]);
       expect(w.made()).toBe(0);
     }
     // The same for an object that woke: a row with no writer names none.

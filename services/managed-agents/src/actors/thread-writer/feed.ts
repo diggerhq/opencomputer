@@ -264,6 +264,11 @@ export class Feed {
     return this.stands;
   }
 
+  /** When the log's own word (`committed`) was last heard by this object; -Infinity for one that woke and has heard none. */
+  get heardAt(): number {
+    return this.heard;
+  }
+
   /** The turn the fold is in or was last in, as the log names it (the public `tn_` id); undefined before the first. */
   get turn(): string | undefined {
     return this.show.saved().fold.turn.id || undefined;

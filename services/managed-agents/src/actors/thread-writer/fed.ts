@@ -12,7 +12,7 @@ import type { Call, Outcome } from "../../durable/dispatch.js";
 import type { Sql } from "../../durable/sql.js";
 import { sessionKey } from "../../host-protocol/session-key.js";
 import type { Emitter } from "../../telemetry/log-emitter.js";
-import { NOT_BEGUN_MS, REREAD_MOST_MS, REREAD_MS, type ThreadFed, type ThreadHolder, type ThreadState } from "./contract.js";
+import { NOT_BEGUN_MS, REREAD_MOST_MS, REREAD_MS, REREAD_SLOWEST_MS, type ThreadFed, type ThreadHolder, type ThreadState } from "./contract.js";
 import { begun, Feed, type At, type FedDelta, type FedEvent, type FeedOptions, type Kept, type Shortened } from "./feed.js";
 import { fresh, sender, type Sends } from "./show.js";
 import type { SlackPlace } from "./slack-thread.js";
@@ -41,11 +41,19 @@ function chars(call: Call): number {
   return typeof text === "string" ? text.length : 0;
 }
 
+/** The turn a call's message is named by (`messageName`: a reply's `<turn>.<nth>`); none for a card, a panel, an ask, and what is no message. */
+function turnOf(call: FoldCall): string | undefined {
+  if (call.to !== "message" || /^(card|agents|ask)\./.test(call.message)) return undefined;
+  return /^(.+)\.\d+$/.exec(call.message)?.[1];
+}
+
 export class Fed {
   private now: { session: string; generation: number; holder: ThreadHolder; feed: Feed } | undefined;
   /** Where the text of the last shadow call that carried some ended. */
   private covered: { item: string; offset: number } | undefined;
   private made = 0;
+  /** The turn of the call that is being handed to the dispatch, when the call names one. */
+  private calling: string | undefined;
 
   constructor(private readonly o: FedOptions) {}
 
@@ -58,38 +66,47 @@ export class Fed {
 
   /**
    * The thread was bound to `session` (the object's `open`). `began`: by this call, so nothing can have been missed;
-   * otherwise the Feed, if this object has none, is one that woke.
+   * otherwise the Feed, if this object has none, is one that woke. False when the turn it announces is one the fold
+   * has passed and left (an owed `open` that came late): nothing of it is still to be shown.
    */
-  opened(session: string, began: boolean, seq = 0): void {
+  opened(session: string, began: boolean, seq = 0): boolean {
     const feed = this.feed(session, !began);
+    if (!feed) return true;
+    const { seq: stands, busy } = feed.stands;
     // The announced turn is past both: where the fold stands, and what the log held when `open` was said. A fold
     // that is behind then passes its own place by reading the turn before, and would stop there.
-    if (feed) mark(this.o.sql, (this.o.now ?? Date.now)(), Math.max(feed.stands.seq, seq));
+    mark(this.o.sql, (this.o.now ?? Date.now)(), Math.max(stands, seq));
+    return busy || stands <= seq;
   }
 
   /**
-   * The alarm that `open` armed: the log is read from where the fold stands. True while it is to be read again: a
-   * turn runs, or the turn `open` announced is not in the log yet and `open` was not long ago. A turn that ended is
-   * not waited on: the next one's `open` arms the alarm again. Nor is one whose `open` is a day old: a turn the log
-   * never ends would be read for ever.
+   * The alarm that `open` armed: the log is read from where the fold stands. It answers how long from now it is to be
+   * read again, 0 for not at all. Again while a turn runs, or while the turn `open` announced is not in the log yet
+   * and `open` was not long ago. A turn that ended is not waited on: the next one's `open` arms the alarm again. Nor
+   * is one whose `open` is a day old: a turn the log never ends would be read for ever. The wait is as long as the
+   * log has been silent (since its last `committed`, or the `open`), no less than `REREAD_MS` and no more than
+   * `REREAD_SLOWEST_MS`: each read that finds silence is followed by one twice as far off, and the first word
+   * heard brings it back. Nothing is kept for it.
    */
-  async reread(): Promise<boolean> {
+  async reread(): Promise<number> {
     const row = read(this.o.sql);
     const awake = this.now?.feed;
     const feed = row && this.feed(row.session);
-    if (!feed) return false;
+    if (!feed) return 0;
     const before = feed.stands.seq;
     const { seq, busy } = await feed.reread(REREAD_MS);
     // Deleted while the log was read: nothing is said or armed for it.
-    if (retired(this.o.sql)) return false;
+    if (retired(this.o.sql)) return 0;
     // What the thread was not told and the log held: how often the feed's calls are lost. An upper bound: events said
     // while the read was out count too. `woke`: the alarm woke this object, which reads from the stored cursor whether
     // or not a call was lost, so its count says nothing about loss.
     if (seq > before) this.o.emit("thread.caught_up", { events: seq - before, woke: feed !== awake });
     const opened = marked(this.o.sql);
-    if (!opened) return false;
-    const age = (this.o.now ?? Date.now)() - opened.at;
-    return busy ? age < REREAD_MOST_MS : seq <= opened.seq && age < NOT_BEGUN_MS;
+    if (!opened) return 0;
+    const now = (this.o.now ?? Date.now)();
+    const age = now - opened.at;
+    if (!(busy ? age < REREAD_MOST_MS : seq <= opened.seq && age < NOT_BEGUN_MS)) return 0;
+    return Math.min(REREAD_SLOWEST_MS, Math.max(REREAD_MS, now - Math.max(feed.heardAt, opened.at)));
   }
 
   events(input: ThreadFed & { events: FedEvent[] }): void {
@@ -184,7 +201,12 @@ export class Fed {
       // A writer whose session is deleted has no row (store.ts `erase`): every call a Feed still makes ends here.
       const now = read(this.o.sql);
       if (!now || now.session !== state.session || now.generation !== state.generation || now.holder !== state.holder) return Promise.resolve({ type: "stale" });
-      return send(call);
+      this.calling = turnOf(call);
+      try {
+        return send(call);
+      } finally {
+        this.calling = undefined;
+      }
     };
   }
 
@@ -195,7 +217,8 @@ export class Fed {
     const say = (call: Call): void => {
       const n = chars(call);
       const last = n > 0 ? feed()?.at : undefined;
-      const turn = feed()?.turn;
+      // The call's own turn: a stop of one turn's message made after the next began counts against the first.
+      const turn = this.calling ?? feed()?.turn;
       // As the runner marks its own calls (`text-source.ts`): from where the text heard before this call ended to
       // where it ends now. Positions heard, an upper bound of what the call shows, not a count of its characters.
       const first = last ? (this.covered && this.covered.item === last.item && this.covered.offset <= last.offset ? this.covered : { item: last.item, offset: 0 }) : undefined;

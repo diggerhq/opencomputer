@@ -14,6 +14,11 @@
 //   claim is asked beside the turn's start, never in front of it: until it answers nothing is fed. What the turn made
 //   meanwhile is in the log past the place `open` names (the log's end at dispatch), and `open` is followed by the
 //   last `committed` heard while the claim was out, so the writer reads it at once instead of at its alarm.
+// - A turn is never fed to nobody. A claim that did not answer is owed like an `open` that failed, and asked again
+//   within the turn; one claim is out per session, and a dispatch during it joins it. The place an `open` names is the
+//   first the thread was not shown from: while an `open` of an earlier turn is still owed, a later one names that
+//   turn's place, so the writer's first `open`, which is where its fold begins, never starts past a turn nobody saw.
+//   A claim that answers null is not owed: the session holds no thread, and no writer shows it.
 // - Calls to one writer leave in the order they were said: one stub per id is kept, and calls on a stub arrive
 //   in order. A stub whose call failed is dropped, and the next call makes another.
 // - Only the session's own thread is told: the one its runner writes to (`kind: "thread"`, its channel and ts). A
@@ -46,8 +51,12 @@ export interface ThreadFeedDeps {
   bound(thread: SlackThread, sessionId: string): Promise<string | null>;
   /** The answered id, into the session's row. */
   keep(sessionId: string, writer: string): void;
-  /** An `open` that failed: said again until the writer has it. */
-  owe(sessionId: string, writer: string, open: ThreadOpen): void;
+  /** An `open` that was not said: the claim did not answer (`writer` null), or the writer did not take it. Said again until it is; one per surface, the last. */
+  owe(sessionId: string, writer: string | null, open: ThreadOpen): void;
+  /** An `open` reached the writer from the place the owed one names: that one is owed no more. */
+  settled(sessionId: string, surfaceId: string): void;
+  /** The `open` still owed for a surface of the session, if one is. */
+  owed(sessionId: string, surfaceId: string): ThreadOpen | undefined;
   waitUntil(promise: Promise<unknown>): void;
 }
 
@@ -85,8 +94,11 @@ function facts(spec: CalvinSessionSpec): SessionFacts {
 export class ThreadFeed {
   /** The writer each session's own thread has, and the surfaces that are that thread, as its last dispatch or its row said; null: none is fed. */
   private readonly shown = new Map<string, { writer: string; surfaces: Shown[] } | null>();
-  /** While a session's claim is out: the last place its log said it holds (null: none yet). In memory alone. */
-  private readonly claiming = new Map<string, { epoch: number; seq: number } | null>();
+  /**
+   * While a session's claim is out: the `open` each of its surfaces is owed (the last dispatch's, from the first one's
+   * place), and the last place its log said it holds. In memory alone.
+   */
+  private readonly claiming = new Map<string, { opens: Map<string, ThreadOpen>; surfaces: Shown[]; held?: { epoch: number; seq: number } }>();
   /** One stub per writer id. */
   private readonly writers = new Map<string, Writer>();
 
@@ -103,36 +115,82 @@ export class ThreadFeed {
     const about = { facts: facts(spec), title: spec.title, starter: spec.owner.slackUserId ?? "" };
     const org = this.deps.organizationId();
     const machine = this.deps.machine();
-    const tell = (id: string) => {
-      this.shown.set(sessionId, { writer: id, surfaces: shown });
-      for (const surface of shown) {
-        const input: ThreadOpen = { org, machine, session: sessionId, surface, epoch: at.epoch, about, seq: at.lastSeq };
-        this.say(sessionId, id, "open", (w) => w.open(input), () => this.deps.owe(sessionId, id, input));
-      }
-    };
-    if (writer) return tell(writer);
-    // Until the claim answers nothing is fed (design 029, S6). A claim that fails or answers null is asked again at
-    // the next dispatch.
+    const opens = shown.map((surface): ThreadOpen => this.from(sessionId, { org, machine, session: sessionId, surface, epoch: at.epoch, about, seq: at.lastSeq }));
+    if (writer) return this.tell(sessionId, writer, shown, opens);
+    // Until the claim answers nothing is fed (design 029, S6).
     this.shown.set(sessionId, null);
-    if (!this.claiming.has(sessionId)) this.claiming.set(sessionId, null);
+    const out = this.claiming.get(sessionId);
+    if (out) {
+      // A claim is out, asked at a dispatch before this one: one `open` follows it, this turn's from that turn's place.
+      for (const input of opens) out.opens.set(input.surface.id, later(out.opens.get(input.surface.id), input));
+      out.surfaces = shown;
+      return;
+    }
+    const mine: { opens: Map<string, ThreadOpen>; surfaces: Shown[]; held?: { epoch: number; seq: number } } = { opens: new Map(opens.map((input) => [input.surface.id, input])), surfaces: shown };
+    this.claiming.set(sessionId, mine);
     const asked = this.deps
       .bound(shown[0]!.thread, sessionId)
-      .then((id) => {
-        if (!id) return;
-        this.deps.keep(sessionId, id);
-        tell(id);
-        // What the turn made while the claim was out: the writer reads it from the log now.
-        const held = this.claiming.get(sessionId);
-        if (held && (held.epoch !== at.epoch || held.seq > at.lastSeq)) this.committed(sessionId, held.epoch, held.seq);
-      })
-      .catch((error: unknown) => warn(sessionId, "bound", error))
-      .finally(() => this.claiming.delete(sessionId));
+      .then(
+        (id) => {
+          this.claiming.delete(sessionId);
+          // The session holds no thread: no writer shows it, and nothing is owed.
+          if (!id) return;
+          this.deps.keep(sessionId, id);
+          const said = [...mine.opens.values()];
+          this.tell(sessionId, id, mine.surfaces, said);
+          // What the session made while the claim was out: the writer reads it from the log now.
+          const { held } = mine;
+          if (held && said.some((input) => held.epoch !== input.epoch || held.seq > (input.seq ?? 0))) this.committed(sessionId, held.epoch, held.seq);
+        },
+        (error: unknown) => {
+          this.claiming.delete(sessionId);
+          warn(sessionId, "bound", error);
+          // No object or Slack answered: asked again within the turn (the outbox), with the `open` it was for.
+          for (const input of mine.opens.values()) this.deps.owe(sessionId, null, this.from(sessionId, input));
+        },
+      )
+      .catch((error: unknown) => warn(sessionId, "claimed", error));
     this.deps.waitUntil(asked);
   }
 
-  /** An owed `open`, said again (the Computer's outbox). It throws when the writer does not have it. */
-  async again(writer: string, open: ThreadOpen): Promise<void> {
-    await this.deps.writer(writer).open(open);
+  private tell(sessionId: string, id: string, surfaces: Shown[], opens: ThreadOpen[]): void {
+    this.shown.set(sessionId, { writer: id, surfaces });
+    for (const input of opens) {
+      this.say(
+        sessionId,
+        id,
+        "open",
+        async (w) => {
+          await w.open(input);
+          // It began at the owed one's place or before it: that one would only be a late `open` of an earlier turn.
+          const before = this.deps.owed(sessionId, input.surface.id);
+          if (before && before.epoch === input.epoch && (before.seq ?? 0) >= (input.seq ?? 0)) this.deps.settled(sessionId, input.surface.id);
+        },
+        () => this.deps.owe(sessionId, id, this.from(sessionId, input)),
+      );
+    }
+  }
+
+  /** `input` from the first place the thread was not shown from: that of an `open` still owed for an earlier turn of its epoch. */
+  private from(sessionId: string, input: ThreadOpen): ThreadOpen {
+    return later(this.deps.owed(sessionId, input.surface.id), input);
+  }
+
+  /**
+   * An owed `open`, said again (the Computer's outbox). `writer` null: the claim did not answer, and is asked first. It
+   * throws when the claim does not answer or the writer does not have the `open`, and is then tried again.
+   */
+  async again(sessionId: string, writer: string | null, open: ThreadOpen): Promise<void> {
+    let id = writer;
+    if (!id) {
+      id = await this.deps.bound(open.surface.thread, sessionId);
+      // The session holds no thread: no writer shows it.
+      if (!id) return;
+      this.deps.keep(sessionId, id);
+      // The row names the writer now: the session's next frame reads it there.
+      if (!this.shown.get(sessionId)) this.shown.delete(sessionId);
+    }
+    await this.deps.writer(id).open(open);
   }
 
   events(sessionId: string, epoch: number, events: CalvinJournalEvent[]): void {
@@ -144,7 +202,8 @@ export class ThreadFeed {
 
   /** The log answered: it holds the session's events of `epoch` up to `seq`. */
   committed(sessionId: string, epoch: number, seq: number): void {
-    if (this.claiming.has(sessionId)) this.claiming.set(sessionId, { epoch, seq });
+    const out = this.claiming.get(sessionId);
+    if (out) out.held = { epoch, seq };
     const told = this.threads(sessionId);
     if (told) this.say(sessionId, told.writer, "committed", (w) => w.committed({ session: sessionId, epoch, seq }));
   }
@@ -182,6 +241,11 @@ export class ThreadFeed {
     });
     this.deps.waitUntil(said);
   }
+}
+
+/** `next`, from where `first` began when that is an `open` of the same epoch and an earlier place. */
+function later(first: ThreadOpen | undefined, next: ThreadOpen): ThreadOpen {
+  return first && first.epoch === next.epoch && (first.seq ?? 0) < (next.seq ?? 0) ? { ...next, seq: first.seq ?? 0 } : next;
 }
 
 function warn(sessionId: string, what: string, error: unknown): void {

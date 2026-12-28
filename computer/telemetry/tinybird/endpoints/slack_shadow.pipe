@@ -1,5 +1,5 @@
 DESCRIPTION >
-    Design 029 S4, "What shadow compares": the Slack calls the platform's thread writer would have made (`shadow.call`) beside the calls the runner made (`surface.call`), for turns that started in `[since, until)`. One row per `measure`, `start` and `split`; no text is in either fact, only where it lies. `turns`: `n` turns with a call on either side, `missing` the writer made none, `extra` the runner made none. The other measures read turns with calls on both sides. `calls` (`split`: the method): `n` runner calls, `missing` the writer made fewer in the turn, `extra` it made more. `order`: `n` calls on both sides (the k-th of a method in a turn is one call), `differ` those the writer asked for before a call the runner asked for after. `text`: `n` blocks of model text (`last_item`) either side wrote, `missing` and `extra` as above, `differ` both wrote it and the last offset each reached is not the same. `ready_lag`, in ms and signed (the writer is ahead of the runner where the runner held text back): the writer's `requested_at` minus the runner's; `split = text` for a runner call with text, against the writer's first call that reached the same place in the same block (`missing`: none did), else the call's kind against the writer's k-th of that method. Two machines, two clocks: the lag carries their error. `start` is the turn's: `cold` (`dispatch.parked`), `new` (the runner's first), `warm`, `unknown` (no `turn.started` names it: every writer-only turn). The join: the thread is `session_key` on both, the turn is `public_turn_id` on `shadow.call` and on the runner's `turn.started`, whose `turn_id` its calls carry. Left out: calls outside a turn (a command's answer is not the session's), runner calls Slack refused (the retry counts), threads with no `shadow.call` in the window (not fed, or every `open` was lost: `thread.caught_up` and the Computer's owed calls say which). Placement is not a column: an object does not know its colo, and every writer is made beside the hosts. A mismatch is a row here, read per release like `slack_chain`; nothing pages. Synthetic traffic is excluded unless `include_synthetic`.
+    Design 029 S4, "What shadow compares": the Slack calls the platform's thread writer would have made (`shadow.call`) beside the calls the runner made (`surface.call`), for turns that started in `[since, until)`. One row per `measure`, `start` and `split`; no text is in either fact, only where it lies. `turns`: `n` turns with a call on either side, `missing` the writer made none, `extra` the runner made none. The other measures read turns with calls on both sides. `calls` (`split`: the method): `n` runner calls, `missing` the writer made fewer in the turn, `extra` it made more; a writer call that names no turn is `extra` under `start = unknown`, kept to the window by its own time (the writer is fed nothing outside a turn, so such a call is a fault and is counted, not dropped). `order`: `n` calls on both sides (the k-th of a method in a turn is one call), `differ` those the writer asked for before a call the runner asked for after. `text`: `n` blocks of model text (`last_item`) either side wrote, `missing` and `extra` as above, `differ` both wrote it and the last offset each reached is not the same. `ready_lag`, in ms and signed (the writer is ahead of the runner where the runner held text back): the writer's `requested_at` minus the runner's; `split = text` for a runner call with text, against the writer's first call that reached the same place in the same block (`missing`: none did), else the call's kind against the writer's k-th of that method. Two machines, two clocks: the lag carries their error. `start` is the turn's: `cold` (`dispatch.parked`), `new` (the runner's first), `warm`, `unknown` (no `turn.started` names it: every writer-only turn). The join: the thread is `session_key` on both, the turn is `public_turn_id` on `shadow.call` and on the runner's `turn.started`, whose `turn_id` its calls carry. Left out: runner calls outside a turn (a command's answer is not the session's), runner calls Slack refused (the retry counts), threads with no `shadow.call` in the window (not fed, or every `open` was lost: `thread.caught_up` and the Computer's owed calls say which). Placement is not a column: an object does not know its colo, and every writer is made beside the hosts. A mismatch is a row here, read per release like `slack_chain`; nothing pages. Synthetic traffic is excluded unless `include_synthetic`.
 
 TOKEN "calvin_read" READ
 
@@ -137,6 +137,19 @@ SQL >
     LEFT JOIN (SELECT * FROM ss_k WHERE side = 'shadow' AND item != '') AS s ON s.session_key = r.session_key AND s.turn = r.turn AND s.item = r.item
     GROUP BY r.session_key, r.turn, r.item, r.offset, r.requested
 
+NODE ss_turnless
+DESCRIPTION >
+    The writer's calls that name no turn. None is expected: each is extra.
+SQL >
+    %
+    SELECT JSONExtractString(data, 'method') AS method
+    FROM ss_events
+    WHERE
+        event_name = 'shadow.call'
+        AND JSONExtractString(data, 'public_turn_id') = ''
+        AND at >= toUnixTimestamp64Milli(toDateTime64({{ DateTime(since, required=True) }}, 3))
+        AND at < toUnixTimestamp64Milli(toDateTime64({{ DateTime(until, required=True) }}, 3))
+
 NODE ss_rows
 DESCRIPTION >
     Every thing counted, one row each: which side has it (`in_r`, `in_s`), whether the two differ, and the lag where it is one.
@@ -146,6 +159,9 @@ SQL >
     UNION ALL
     SELECT 'calls', start, method, in_r, in_s, false, NULL
     FROM ss_pairs
+    UNION ALL
+    SELECT 'calls', 'unknown', method, false, true, false, NULL
+    FROM ss_turnless
     UNION ALL
     SELECT 'order', start, '', true, true, late, NULL
     FROM (

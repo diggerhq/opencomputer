@@ -53,8 +53,15 @@ export interface ThreadAbout {
 export const THREAD_GROUP = "thread";
 /** The alarm purpose the log is read again on, beside the outbox's (durable/alarms.ts): one alarm for the object. */
 export const REREAD_PURPOSE = "reread";
-/** While a turn runs, the log is asked this often what it holds that the thread was not told. */
+/**
+ * While a turn runs, the log is asked what it holds that the thread was not told: this long after the log's own word
+ * was last heard (or the turn's `open`), then after twice as long, and so on up to `REREAD_SLOWEST_MS`. The feed's
+ * calls are the fast path and this is the net: a turn that is heard from is read after 10 s of silence, and one the
+ * log never ends costs about 300 reads in its day, not 8640.
+ */
 export const REREAD_MS = 10_000;
+/** The longest the log is left unread while a turn runs. */
+export const REREAD_SLOWEST_MS = 5 * 60_000;
 /** A turn that `open` announced and the log never came to hold is waited for this long. */
 export const NOT_BEGUN_MS = 15 * 60_000;
 /** A turn the log never ends is read again for this long after its `open`. */

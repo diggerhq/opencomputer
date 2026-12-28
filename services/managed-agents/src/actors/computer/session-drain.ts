@@ -92,6 +92,7 @@ const RETRY_COMPUTER_MS = 5_000;
 
 /** The owed call that says a failed `open` to a thread's writer again (thread-feed.ts). */
 const THREAD_OPEN = "thread.open";
+const openKey = (sessionId: string, surfaceId: string) => `thread-open:${sessionId}:${surfaceId}`;
 
 export interface ApiRow {
   key: string;
@@ -305,7 +306,9 @@ export class ComputerSessionsApi {
     keep: (sessionId, writer) => void this.deps.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ? AND thread_writer IS NULL", writer, sessionId),
     // In a group of its own, so it holds up no drain; one slot per surface, so a later turn's replaces it. Not tried at
     // once: the call just failed.
-    owe: (sessionId, writer, open: ThreadOpen) => owed.add(this.deps.store, { group: `thread-open:${sessionId}`, key: `thread-open:${sessionId}:${open.surface.id}`, call: THREAD_OPEN, body: { writer, open }, at: this.now() + 1_000 }),
+    owe: (sessionId, writer, open: ThreadOpen) => owed.add(this.deps.store, { group: `thread-open:${sessionId}`, key: openKey(sessionId, open.surface.id), call: THREAD_OPEN, body: { writer, open }, at: this.now() + 1_000 }),
+    settled: (sessionId, surfaceId) => owed.drop(this.deps.store, { key: openKey(sessionId, surfaceId) }),
+    owed: (sessionId, surfaceId) => (owed.body(this.deps.store, openKey(sessionId, surfaceId)) as { open: ThreadOpen } | undefined)?.open,
     waitUntil: (promise) => this.deps.waitUntil(promise),
   });
   private readonly chains = new Map<string, Promise<void>>();
@@ -712,8 +715,8 @@ export class ComputerSessionsApi {
 
   private readonly sendOwed = async (call: string, body: unknown): Promise<void> => {
     if (call === THREAD_OPEN) {
-      const { writer, open } = body as { writer: string; open: ThreadOpen };
-      return this.threads.again(writer, open);
+      const { writer, open } = body as { writer: string | null; open: ThreadOpen };
+      return this.threads.again(open.session, writer, open);
     }
     if (call !== "drain") return this.deps.sendOwed(call, body);
     const { sessionId, start, token } = body as OwedDrain;
