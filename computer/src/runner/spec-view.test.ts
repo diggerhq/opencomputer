@@ -94,7 +94,7 @@ describe.each(RECORDED)('$name', ({ spec, address, dir, codex, slackThread }) =>
   it('keeps the names of its files and variables', () => {
     expect(attachmentsDir(specView(spec).storage.dir, '/h')).toBe(`/h/attachments/${dir}`);
     expect(codexHome('/c', specView(spec).storage.codex)).toBe(`/c/${codex}`);
-    expect(sessionVars(spec)).toMatchObject({ SP_SESSION_KEY: 'cs_0123456789abcdef', SP_SESSION_ID: 'cs_0123456789abcdef' });
+    expect(sessionVars(spec)).toMatchObject({ SP_SESSION_KEY: common.sessionId, SP_SESSION_ID: common.sessionId });
     expect(workSession(spec).slackThread).toBe(slackThread);
   });
 });
