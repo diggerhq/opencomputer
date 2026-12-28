@@ -60,7 +60,9 @@ export async function verifySessionKey(secret: string, key: string): Promise<Ses
   if (!claims) return null;
   const { sub, org_id: orgID, iat, exp } = claims;
   // jose refuses a passed `exp` but not a missing one: a key that names no end is not one of ours.
+  // Nor is one that lasts longer than the hour we give it.
   if (!isSessionId(sub) || typeof orgID !== "string" || !orgID || !Number.isInteger(iat) || !Number.isInteger(exp)) return null;
+  if (exp! - iat! > SESSION_KEY_TTL_SEC) return null;
   return {
     orgID,
     sessionKey: sub,
