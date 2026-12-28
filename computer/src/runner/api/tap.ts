@@ -24,6 +24,7 @@ import type { ApiAttachment } from '../../protocol.js';
 import { mintId } from '../../session-ids.js';
 import { toolTitle } from '../format.js';
 import type { HarnessEvent } from '../harness/types.js';
+import { addresses, type Mentioned } from '../names.js';
 import { Unmarking, unmarked } from '../silence.js';
 import { Anchors } from '../anchor.js';
 import { earlier } from '../earlier.js';
@@ -75,10 +76,10 @@ export interface TapHost {
 /** SessionHooks.api: what Session calls. */
 export interface SessionTap {
   event(e: HarnessEvent): void;
-  /** `addressed`: the message speaks to the agent (names.ts `addresses`); every message from an app or the API does. */
-  sent(text: string, slackUser: string | undefined, steer: boolean, from?: SentFrom, addressed?: boolean): void;
+  /** `mentioned`: how the Slack message names the agent. Absent outside Slack. */
+  sent(text: string, slackUser: string | undefined, steer: boolean, from?: SentFrom, mentioned?: Mentioned): void;
   /** A message sent while prompts are open (prompts.ts replyToPrompts), declining the asks named: its `message.received` seq. */
-  replied(text: string, slackUser: string | undefined, declined: string[], from?: SentFrom, addressed?: boolean): number;
+  replied(text: string, slackUser: string | undefined, declined: string[], from?: SentFrom, mentioned?: Mentioned): number;
   began(): void;
   /** `silent`: as silence.ts judged it. */
   ended(failure?: string, silent?: boolean): void;
@@ -134,7 +135,7 @@ export const messageOrigin = (from?: Pick<SentFrom, 'attachments' | 'surfaceId' 
 });
 
 /** `message.received.addressed`, written only of a message that does not speak to the agent. */
-const aside = (addressed: boolean) => (addressed ? {} : { addressed });
+const aside = (mentioned?: Mentioned) => (addresses(mentioned) ? {} : { addressed: false, ...(mentioned === 'inline' ? { inlineMention: true } : {}) });
 
 export class Tap implements SessionTap {
   readonly asks: Asks;
@@ -282,13 +283,13 @@ export class Tap implements SessionTap {
 
   // ---------------------------------------------------------------- Session's calls
 
-  sent(text: string, slackUser: string | undefined, steer: boolean, from?: SentFrom, addressed = true) {
+  sent(text: string, slackUser: string | undefined, steer: boolean, from?: SentFrom, mentioned?: Mentioned) {
     const actor = from?.actor ?? this.h.actorOf(slackUser);
     this.asks.closeReadySecrets(actor);
     if (steer && this.cur) {
       if (from?.recorded) return;
       const named = from?.turnId ? { messageId: from.turnId } : {};
-      const seq = this.received({ input: text, ifBusy: 'steer', delivery: 'steered', interruptedTurnIds: [], declinedAskIds: [], ...named, ...messageOrigin(from), ...aside(addressed) }, this.cur.id, actor, from);
+      const seq = this.received({ input: text, ifBusy: 'steer', delivery: 'steered', interruptedTurnIds: [], declinedAskIds: [], ...named, ...messageOrigin(from), ...aside(mentioned) }, this.cur.id, actor, from);
       this.steers.push({ actor, seq, messageId: from?.turnId });
       return;
     }
@@ -298,7 +299,7 @@ export class Tap implements SessionTap {
     if (this.cur) this.cancelling ??= 'interrupted';
     if (!from?.recorded) {
       const ifBusy = from?.ifBusy ?? (interrupted.length ? 'interrupt' : 'steer');
-      this.received({ input: text, ifBusy, delivery: 'started', interruptedTurnIds: interrupted, declinedAskIds: [], ...messageOrigin(from), ...aside(addressed) }, id, actor, from);
+      this.received({ input: text, ifBusy, delivery: 'started', interruptedTurnIds: interrupted, declinedAskIds: [], ...messageOrigin(from), ...aside(mentioned) }, id, actor, from);
     }
     if (this.next && this.next !== id) this.personFiles.moved(this.next, id); // the one it replaces never begins
     this.next = id;
@@ -317,10 +318,10 @@ export class Tap implements SessionTap {
     return this.append('message.withdrawn', { messageSeq: s.seq, messageId }, this.cur.id, actor);
   }
 
-  replied(text: string, slackUser: string | undefined, declined: string[], from?: SentFrom, addressed = true): number {
+  replied(text: string, slackUser: string | undefined, declined: string[], from?: SentFrom, mentioned?: Mentioned): number {
     const actor = from?.actor ?? this.h.actorOf(slackUser);
     const named = from?.turnId ? { messageId: from.turnId } : {};
-    const data = { input: text, ifBusy: from?.ifBusy ?? 'steer', delivery: 'steered' as const, interruptedTurnIds: [], declinedAskIds: declined, ...named, ...messageOrigin(from), ...aside(addressed) };
+    const data = { input: text, ifBusy: from?.ifBusy ?? 'steer', delivery: 'steered' as const, interruptedTurnIds: [], declinedAskIds: declined, ...named, ...messageOrigin(from), ...aside(mentioned) };
     const seq = this.received(data, this.turnId(), actor, from);
     this.steers.push({ actor, seq });
     return seq;

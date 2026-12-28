@@ -15,7 +15,8 @@ import type { GateKind, HarnessEvent } from '../harness/types.js';
 
 /** What a scenario did to the session that is not a harness record: a person's message, command or press, a gated call, a file or a card the agent sent, the harness process ending. */
 export type Act =
-  | { act: 'send'; text: string; user: string; mentioned: boolean }
+  | { act: 'platform'; text: string }
+  | { act: 'send'; text: string; user: string; mentioned: boolean | 'inline' }
   | { act: 'gate'; name: string; input: Record<string, unknown>; id: string; kind: GateKind }
   | { act: 'press'; value: string; user: string }
   | { act: 'file'; args: { path: string; comment?: string; title?: string }; callId: string }

@@ -80,8 +80,12 @@ export async function world(o: WorldOptions = {}) {
         await spin();
       }
     },
+    platform(text: string) {
+      tl.source({ act: 'platform', text });
+      pending.push(sess.send(text, undefined, [], undefined, { actor: { id: 'system', name: 'OpenComputer', via: 'api', client: null }, sender: 'OpenComputer' }));
+    },
     /** A person's message; settled by `done()`. */
-    send(text: string, user = 'U1', mentioned = true) {
+    send(text: string, user = 'U1', mentioned: boolean | 'inline' = true) {
       tl.source({ act: 'send', text, user, mentioned });
       pending.push(sess.send(text, user, [], mentioned));
     },

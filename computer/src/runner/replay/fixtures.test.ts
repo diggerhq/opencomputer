@@ -62,6 +62,17 @@ const scenarios: Record<string, Scenario> = {
       await pass(3000);
     },
   },
+  'inline-steer': {
+    async run({ T, stream, pass, send, platform }) {
+      const { SILENT } = await import('../system-prompt.js');
+      platform('check the build'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', 'Checking.'), ...T.tool('tu_1', 'Bash', { command: 'make' }));
+      await pass(1000);
+      send("I'll ask the agent later", 'U2', 'inline'), await pass(2000);
+      await stream(80, T.result('tu_1', 'ok'), start, T.first(), ...T.text('0', SILENT), T.done());
+      await pass(3000);
+    },
+  },
   interrupted: {
     async run({ T, stream, pass, send }) {
       send('rebuild everything'), await pass(1000);

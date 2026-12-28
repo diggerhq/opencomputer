@@ -10,7 +10,7 @@
 // LinkButton. A card holding a secret's value is not posted.
 //
 // Recorded first, posted after (design 022 5.2): the session's log gets
-// `card.posted` (api/cards.ts) once per call, and the app draws the card from
+// `card.posted` (api/cards.ts) once per call, and a reader can draw the card from
 // that record; then, when connected, it goes to Slack.
 
 import { cardToBlockKit, cardToFallbackText, type SlackCardElement } from '@chat-adapter/slack/blocks';
@@ -56,6 +56,8 @@ export interface CardDeps {
   /** Slack's post, below the message before it; undefined: no Slack thread. */
   slack: () => ((text: string, blocks: KnownBlock[]) => Promise<void>) | undefined;
   log?: () => CardLog | undefined;
+  /** The same whole-string filter as text. Refuse a changed card rather than breaking references or links. */
+  display?: (text: string) => string;
   /** Names a secret the card holds. */
   leaks?: (data: Buffer) => string | undefined;
   /** Hears of a card a surface took, and when it was asked for (epoch ms). */
@@ -69,19 +71,26 @@ export function cardSender(d: CardDeps) {
     const calledAt = Date.now();
     const fail = (text: string) => ({ ok: false, text });
     const cards = d.log?.();
-    if (callId && cards?.find(callId)) return { ok: true, text: 'Posted the card; this call posted it already.' };
+    if (callId && cards?.find(callId)) return { ok: true, text: 'This call already recorded the card. Slack delivery is unconfirmed.' };
     if (sent >= MAX_CARDS) return fail(`this session already posted ${MAX_CARDS} cards; ask the person before posting more`);
-    const json = JSON.stringify(spec);
+    const withheld = (s: string) => d.display && d.display(s) !== s;
+    const unsafe = 'the card contains withheld text; not posted';
     let msg: { blocks: KnownBlock[]; text: string };
     try {
-      const bytes = Buffer.byteLength(json);
+      const bytes = Buffer.byteLength(JSON.stringify(spec));
       if (bytes > MAX_SPEC_BYTES) throw new CardSpecError([`the spec is ${bytes} bytes of JSON; a card holds at most ${MAX_SPEC_BYTES}`]);
+      // Read raw keys and values before rendering. JSON escaping can hide a match.
+      JSON.stringify(spec, (key, value) => {
+        if (withheld(key) || (typeof value === 'string' && withheld(value))) throw new CardSpecError([unsafe]);
+        return value;
+      });
       msg = toSlack(spec);
+      if (withheld(msg.text)) return fail(unsafe);
     } catch (e) {
       if (e instanceof CardSpecError) return fail(`invalid card spec:\n- ${e.issues.join('\n- ')}`);
       return fail(`could not build the card: ${(e as Error)?.message ?? e}`);
     }
-    const leaked = d.leaks?.(Buffer.from(json + JSON.stringify(msg.blocks)));
+    const leaked = d.leaks?.(Buffer.from(JSON.stringify([spec, msg])));
     if (leaked) return fail(`the card contains the value of the secret $${leaked}; not posted`);
     sent++;
     const recorded = cards?.record({ catalog: CATALOG, spec, fallback: msg.text, callId });
@@ -92,10 +101,10 @@ export function cardSender(d: CardDeps) {
       d.posted?.(calledAt);
       return { ok: true, text: 'Posted the card to the thread.' };
     } catch (e) {
-      sent--;
+      if (!recorded) sent--;
       const err = e as { data?: { error?: string; response_metadata?: { messages?: string[] } }; message?: string };
       const why = err.data?.response_metadata?.messages?.join('; ');
-      return fail(`Slack refused the card: ${err.data?.error ?? err.message ?? e}${why ? ` (${why})` : ''}`);
+      return fail(`${recorded ? 'The session recorded the card. ' : ''}Slack refused the card: ${err.data?.error ?? err.message ?? e}${why ? ` (${why})` : ''}`);
     }
   };
 }

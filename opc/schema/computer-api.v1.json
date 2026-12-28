@@ -10299,6 +10299,9 @@
             },
             "addressed": {
               "type": "boolean"
+            },
+            "inlineMention": {
+              "type": "boolean"
             }
           },
           "required": [

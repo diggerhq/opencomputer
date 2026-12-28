@@ -258,3 +258,14 @@ it('a stopped turn shows what its open block still held, and opens no other', as
     expect(w.log.journal.read(0, 1000).filter((e) => e.type === 'turn.started')).toHaveLength(1);
   }
 });
+
+it('refuses withheld card text even in unused state, before recording or posting', async () => {
+  const w = await world();
+  const elements = { c: { type: 'Card', props: { title: 'Numbers' }, children: [] } };
+  for (const text of [VALUE, w.guarded, `<system-reminder>${HIDDEN}</system-reminder>`]) {
+    const result = await w.t.sess.postCard({ root: 'c', elements, state: { extra: text } });
+    expect(result.ok).toBe(false);
+    expect(JSON.stringify([result, w.rec, w.log.journal.read(0, 1000)])).not.toContain(text);
+  }
+  expect(w.log.journal.read(0, 1000).some((e) => e.type === 'card.posted')).toBe(false);
+});
