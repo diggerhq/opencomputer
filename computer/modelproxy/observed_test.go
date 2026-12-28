@@ -203,3 +203,21 @@ func TestRateLimitFacts(t *testing.T) {
 		}
 	}
 }
+
+// A limit header that does not read as a name is recorded as `other`.
+func TestLimitName(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                       "",
+		" five_hour ":            "five_hour",
+		"Seven_Day_Opus":         "seven_day_opus",
+		"rejected":               "rejected",
+		"five hour":              "other",
+		"x-y":                    "other",
+		"limit: you@example.com": "other",
+		strings.Repeat("a", 33):  "other",
+	} {
+		if got := limitName(in); got != want {
+			t.Errorf("limitName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

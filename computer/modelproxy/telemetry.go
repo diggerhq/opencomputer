@@ -282,13 +282,33 @@ func limitFactsOf(status int, h http.Header) limitFacts {
 		ok:          true,
 		retryAfterS: -1,
 		shouldRetry: strings.ToLower(strings.TrimSpace(h.Get("X-Should-Retry"))),
-		status:      truncate(strings.ToLower(strings.TrimSpace(h.Get("Anthropic-Ratelimit-Unified-Status"))), 32),
-		claim:       truncate(strings.ToLower(strings.TrimSpace(h.Get("Anthropic-Ratelimit-Unified-Representative-Claim"))), 32),
+		status:      limitName(h.Get("Anthropic-Ratelimit-Unified-Status")),
+		claim:       limitName(h.Get("Anthropic-Ratelimit-Unified-Representative-Claim")),
 	}
 	if n, err := strconv.Atoi(strings.TrimSpace(h.Get("Retry-After"))); err == nil && n >= 0 {
 		f.retryAfterS = n
 	}
 	return f
+}
+
+// limitName keeps a header's value only when it reads as a name: lower-case
+// letters, digits and `_`, at most 32 of them (after trimming and
+// lower-casing). Anything else is `other`, so no upstream free text is
+// recorded; absent is "".
+func limitName(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if v == "" {
+		return ""
+	}
+	if len(v) > 32 {
+		return "other"
+	}
+	for _, c := range v {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') {
+			return "other"
+		}
+	}
+	return v
 }
 
 func (f limitFacts) add(data map[string]any) {
