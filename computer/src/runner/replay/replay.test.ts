@@ -33,9 +33,9 @@ type Source = HarnessEvent | Act;
  * FACTS='' the replay reads the journal alone; with one left out, the fixture
  * that needs it fails. Measured on these fixtures; a fact is here because a
  * fixture is not equal without it.
- * Not in the list because the journal has them, though only inside the text
- * written for the model: who sent a message (their Slack id) and whether it
- * addressed the agent, read here from the `[Slack: from …]` line of `input`.
+ * Not in the list because the journal has it, though only inside the text
+ * written for the model: who sent a message (their Slack id), read here from
+ * the `[Slack: from …]` line of `input`.
  */
 const FACTS: Record<string, (s: Source) => boolean> = {
   /** Reasoning began: its card shows before the first word of it. The journal's first sign is the first `reasoning.delta`. */
@@ -44,8 +44,6 @@ const FACTS: Record<string, (s: Source) => boolean> = {
   'turn.detail': (s) => 't' in s && s.t === 'turn_ended',
   /** The harness's id of a subagent, which the Stop and result buttons carry; the journal has its own id for it. */
   'task.id': (s) => 't' in s && s.t === 'task',
-  /** A card the agent posted: no journal event at all. */
-  'card.posted': (s) => 'act' in s && s.act === 'card',
   /** The agent asked to send a file: `attachment.shared` is written once the file is read, later by the read. */
   'file.asked': (s) => 'act' in s && s.act === 'file',
   /** Who pressed a button, as Slack knows them: `ask.closed` names the product's user, the card says the Slack name. */
@@ -120,7 +118,6 @@ async function replay(fx: Fixture): Promise<Call[]> {
 
   const fromSource = (s: Source) => {
     if ('act' in s) {
-      if (has('card.posted', s) && s.act === 'card') w.card(s.spec);
       if (has('file.asked', s) && s.act === 'file') w.file(s.args, s.callId);
       if (has('command.given', s) && s.act === 'command') w.command(s.raw, s.user);
       if (has('harness.died', s) && s.act === 'crash') w.crash(s.message);
@@ -143,9 +140,9 @@ async function replay(fx: Fixture): Promise<Call[]> {
     };
     switch (type) {
       case 'message.received': {
-        const m = /^\[Slack: from [^\n]*?\(<@(\w+)>\)[^\n]*?, (mentions you|does not mention you)[^\n]*\]\n([\s\S]*)$/.exec(d.input);
+        const m = /^\[Slack: from [^\n]*?\(<@(\w+)>\)[^\n]*\]\n([\s\S]*)$/.exec(d.input);
         if (!m) throw new Error(`no sender in ${d.input}`);
-        return w.send(m[3], m[1], m[2] === 'mentions you');
+        return w.send(m[2], m[1], d.addressed ?? true);
       }
       case 'reasoning.delta':
         return live('thinking');
@@ -211,6 +208,8 @@ async function replay(fx: Fixture): Promise<Call[]> {
         // biome-ignore lint/suspicious/noExplicitAny: as above
         return w.press(`0.${q.options.findIndex((o: any) => o.label === a.answer.answers[0].choices[0])}`, user);
       }
+      case 'card.posted':
+        return w.card(d.card.spec, d.card.callId);
       case 'attachment.shared':
         return admitted.has('file.asked') ? undefined : w.file({ path: d.attachment.name, comment: d.caption ?? undefined, title: d.title ?? undefined }, d.callId);
     }

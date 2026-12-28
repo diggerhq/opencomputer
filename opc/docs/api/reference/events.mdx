@@ -58,7 +58,7 @@ Deltas reach clients subscribed to a session's `deltas:` stream on [Live](https:
 
 | Type | When | `data` |
 | --- | --- | --- |
-| `message.received` | A message was accepted. Recorded before anything runs. | `input`, `ifBusy`, `delivery`, `interruptedTurnIds`: the turns this message interrupted, empty unless it was sent with `interrupt`; `declinedAskIds`: the asks it [declined](/api/model#messages-while-an-ask-is-open), empty unless it was steered while an ask was open; `attachments`: its [files](#files-and-cards), empty when none; `surfaceId`: the surface it was typed on, `null` when no surface sent it |
+| `message.received` | A message was accepted. Recorded before anything runs. | `input`, `ifBusy`, `delivery`, `interruptedTurnIds`: the turns this message interrupted, empty unless it was sent with `interrupt`; `declinedAskIds`: the asks it [declined](/api/model#messages-while-an-ask-is-open), empty unless it was steered while an ask was open; `attachments`: its [files](#files-and-cards), empty when none; `surfaceId`: the surface it was typed on, `null` when no surface sent it; `addressed`: `false` when it was said in a Slack conversation but not to the agent, absent otherwise |
 | `turn.queued` | A new turn waits behind others | `position`: 1 for next |
 | `turn.steered` | The agent took a steered message into the running turn, which is the event's `turnId`. Recorded when the agent reads it, not when it is accepted. | `messageSeq`: the `seq` of the message's `message.received` |
 | `message.withdrawn` | A steered message was taken back before the agent read it ([cancel](/api/http/turns#cancel-a-queued-turn) naming its `messageId`). It leaves the turn as if never sent. | `messageSeq`: the `seq` of the message's `message.received`, `messageId` |
@@ -110,7 +110,7 @@ A turn writes several blocks: text, then tool calls, then more text. `blockId` t
 | Type | When | `data` |
 | --- | --- | --- |
 | `attachment.shared` | The agent sent a file | `attachment`: the file, `caption`: Markdown, `title`, `alt`: a description of an image, `callId`: the tool call that sent it, `subagentId` |
-| `card.posted` | The agent posted a card | `card`: `id` (`cd_…`), `catalog`: the version of the components it was written against, `spec`: the card, `fallback`: the card as text, `callId`, `subagentId` |
+| `card.posted` | The agent posted a card | `card`: `id` (`cd_…`), `catalog`: the version of the components it was written against, `spec`: the card, at most 16 kB, `fallback`: the card as text, `callId`, `subagentId` |
 
 A file, on `attachment.shared` or in a message's `attachments`, is metadata only:
 

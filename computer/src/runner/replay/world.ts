@@ -14,11 +14,13 @@ import type { Script } from './record.js';
 export const T0 = Date.parse('2026-10-26T00:00:00Z');
 const OWNER = { slackUserId: 'U1', userId: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' };
 
-const realTimeout = setTimeout;
-/** Lets what does not run on fake time run: Effect's scheduler (immediates), and with `disk` the file system. */
-export async function spin(disk = false) {
-  if (disk) await new Promise((r) => realTimeout(r, 20));
-  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+/** A step of fake time, ms. */
+const STEP = 20;
+/** A file request this process has not had its answer to. */
+const onDisk = () => process.getActiveResourcesInfo().some((r) => r.startsWith('FSReq') || r === 'CloseReq');
+/** Lets what does not run on fake time run to its end, however long it really takes: Effect's scheduler (immediates) and the file system. */
+export async function spin() {
+  for (let quiet = 0; quiet < 10; quiet = onDisk() ? 0 : quiet + 1) await new Promise((r) => setImmediate(r));
 }
 
 export interface WorldOptions {
@@ -48,13 +50,11 @@ export async function world(o: WorldOptions = {}) {
   const pending: Promise<unknown>[] = [];
   const close = async () => (sub.close(), sess.end(), await log.release(), tmp.cleanup());
 
-  /** A file is being read until then: the disk answers in real time, so fake time waits for it. */
-  let reading = 0;
   /** Time passes: fake time in steps, with what runs off it in between. */
   const pass = async (ms: number) => {
-    for (let left = ms; left > 0; left -= 20) {
-      await vi.advanceTimersByTimeAsync(Math.min(20, left));
-      await spin(Date.now() < reading);
+    for (let left = ms; left > 0; left -= STEP) {
+      await vi.advanceTimersByTimeAsync(Math.min(STEP, left));
+      await spin();
     }
   };
   /** One harness record, as the model's stream delivers it. */
@@ -96,12 +96,12 @@ export async function world(o: WorldOptions = {}) {
     },
     file(args: { path: string; comment?: string; title?: string }, callId: string) {
       tl.source({ act: 'file', args, callId });
-      reading = Date.now() + 300;
-      pending.push(sess.sendFile(args, T.CWD, 'tool', callId));
+      // The disk is read at the end of a step, never while time moves: its answer then has one time, whatever it really took.
+      pending.push(new Promise((r) => setTimeout(r, STEP)).then(() => sess.sendFile(args, T.CWD, 'tool', callId)));
     },
-    card(spec: unknown) {
-      tl.source({ act: 'card', spec });
-      pending.push(sess.postCard(spec as never));
+    card(spec: unknown, callId: string) {
+      tl.source({ act: 'card', spec, callId });
+      pending.push(sess.postCard(spec as never, callId));
     },
     /** A `!command`, which the edge sends apart from messages. */
     command(raw: string, user = 'U1') {

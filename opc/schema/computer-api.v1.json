@@ -10296,6 +10296,9 @@
                   "type": "null"
                 }
               ]
+            },
+            "addressed": {
+              "type": "boolean"
             }
           },
           "required": [

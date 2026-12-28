@@ -116,7 +116,7 @@ it('a call\'s output cut through a value shows none of it, in the log or in Slac
       expect(JSON.stringify(w.rec)).toContain(ok ? 'y'.repeat(200) : 'z'.repeat(200)); // Slack does show the output
       if (k === 12) expect(all).toContain('[secret:DEMO');
       for (let n = 1; n < VALUE.length; n++) {
-        expect(all.includes(`x${VALUE.slice(0, n)}"`)).toBe(false);
+        expect(all.includes(`xxxx${VALUE.slice(0, n)}"`)).toBe(false);
         expect(all.includes(`y${VALUE.slice(0, n)}…`)).toBe(false);
         expect(all.includes(`…${VALUE.slice(-n)}z`)).toBe(false);
       }

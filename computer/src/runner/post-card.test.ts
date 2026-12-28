@@ -16,7 +16,7 @@ const spec = {
 describe('cardSender', () => {
   it('refuses a card holding a secret', async () => {
     const post = vi.fn(async () => {});
-    const r = await cardSender(post, (b) => (b.toString().includes('prod') ? 'DEPLOY_ENV' : undefined))(spec);
+    const r = await cardSender({ slack: () => post, leaks: (b) => (b.toString().includes('prod') ? 'DEPLOY_ENV' : undefined) })(spec);
     expect(r).toMatchObject({ ok: false, text: expect.stringContaining('$DEPLOY_ENV') });
     expect(post).not.toHaveBeenCalled();
   });

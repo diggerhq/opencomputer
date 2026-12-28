@@ -135,7 +135,7 @@ const scenarios: Record<string, Scenario> = {
       send('give me the numbers'), await pass(1000);
       await stream(80, start, T.first(), ...T.text('0', 'The numbers:'), ...T.tool('tu_c', 'mcp__calvin__post_card', {}));
       const spec = { root: 'c', elements: { c: { type: 'Card', props: { title: 'Numbers' }, children: [] } } };
-      card(spec);
+      card(spec, 'tu_c');
       await pass(2000);
       await stream(80, T.result('tu_c', 'Posted'), start, T.first(), ...T.text('0', 'That is all.'), T.done());
       await pass(3000);
