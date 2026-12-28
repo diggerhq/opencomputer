@@ -45,7 +45,7 @@ export function saidOf(input: ApiInput9 | undefined): SaidInput | undefined {
 /** A press on a prompt's button: who pressed it and what it says. */
 export function pressOf(input: ApiInput9 | undefined): { userId: string; value: string; name?: string } | undefined {
   if (input?.as === 'slack-press') return input.press;
-  return input?.as === 'typed' && input.input.kind === 'answer' ? { userId: input.input.sender.id, value: input.input.value, name: input.input.sender.name } : undefined;
+  return input?.as === 'typed' && input.input.kind === 'answer' ? { userId: input.input.sender.id, value: input.input.value, name: input.input.sender.name || input.input.sender.id } : undefined;
 }
 
 export const hasFiles = (said: SaidInput) => !!(said.as === 'slack-turn' ? said.turn.files : said.input.kind === 'message' ? said.input.files : undefined)?.length;
@@ -118,8 +118,8 @@ export class PersonInput {
   async handle(text: string, input: SaidInput, sentFrom: SentFrom): Promise<void> {
     const s = this.deps.take(sentFrom.turnId);
     const { authority } = input;
-    if (input.as === 'typed') s.thread.called(input.input.sender.id, input.input.sender.name);
     const { command, userId, ts, ...m } = read(text, input, sentFrom);
+    s.thread.called(userId, input.as === 'typed' ? input.input.sender.name || userId : undefined);
     if (command) {
       if (authority !== 'owner' && commandAction(command) === 'settings') await s.say(`<@${userId}> only the session's owner can use \`!${commandWord(command)}\`.`);
       else await s.command(command, userId);

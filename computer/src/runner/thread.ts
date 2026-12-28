@@ -48,7 +48,7 @@ export class SlackThread implements Names {
   private warned = new Set<string>();
   private static names = new Map<string, { name?: string; image?: string; at: number }>();
   /** Names the platform sent with what people said; apart from `names`, whose entries have a photo as well. */
-  private static told = new Map<string, string>();
+  private readonly told = new Map<string, string>();
   /** Whether the app may post under another name and photo (`chat:write.customize`), asked once per process. */
   private static customize?: Promise<boolean>;
   private channelName?: string;
@@ -201,17 +201,18 @@ export class SlackThread implements Names {
 
   /** A person's display name, or the id when Slack can't say. */
   async userName(id: string) {
-    return (await this.nameOf(id)) ?? id;
+    return this.told.get(id) ?? (await this.nameOf(id)) ?? id;
   }
 
-  /** What the platform calls a person: Slack is not asked for them from here on. */
+  /** Use the platform name or id on typed replies. Clear it when the next input is legacy. */
   called(id: string, name: string | undefined) {
-    if (name) SlackThread.told.set(id, name);
+    if (name) this.told.set(id, name);
+    else this.told.delete(id);
   }
 
   /** A person's display name (falling back to real name), cached for the process; misses for ten minutes. */
   async nameOf(id: string): Promise<string | undefined> {
-    return SlackThread.told.get(id) ?? (await this.profileOf(id))?.name;
+    return (await this.profileOf(id))?.name;
   }
 
   /** A person's display name and photo, cached as `nameOf` says. */

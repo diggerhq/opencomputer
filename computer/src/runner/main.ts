@@ -383,9 +383,6 @@ async function claim(b: Bound, a?: RunnerApi) {
   session.claimed(run, c?.parkedMs);
   await link(b, a);
   out({ t: 'report', report: report(), writes });
-  // The first message is labelled with these; looked up now, they are cached by then.
-  if (session.info.userId) void session.thread.nameOf(session.info.userId);
-  void session.thread.where();
 }
 
 /** `claim` for a Codex session or a person's actor: the parked Claude Code goes, its own harness starts now. */
@@ -399,8 +396,6 @@ async function claimCold(b: Bound, a?: RunnerApi) {
   session.prewarm();
   await link(b, a);
   out({ t: 'report', report: report(), writes });
-  if (session.info.userId) void session.thread.nameOf(session.info.userId);
-  void session.thread.where();
 }
 
 // A cold start: Codex answers a thread it cannot resume by starting one; Claude Code is asked first (harness/claude/resume.ts).

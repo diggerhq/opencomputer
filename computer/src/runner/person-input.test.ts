@@ -51,7 +51,7 @@ async function world(o: { refusal?: string } = {}) {
   };
   return {
     T, t, people, fetched, api,
-    sessionId: tmp.sessionId,
+    call, sessionId: tmp.sessionId,
     typed: (input: Exclude<TypedInput9, { kind: 'answer' }>) => call('turns.send', { input: input.original, turnId: `tn_00000000000${++n}` }, input.sender.id, { as: 'typed', input }),
     message: (original: string, over: Partial<Extract<TypedInput9, { kind: 'message' }>> = {}) => {
       const sender = { ...ANN, addressed: true, ...over.sender };
@@ -155,6 +155,34 @@ describe('a typed command and a typed answer', () => {
     expect(w.model()).toEqual([]);
   });
 
+  it('uses the id for an unnamed sender even after a named command', async () => {
+    const w = await world();
+    for (const sender of [BOB, { id: 'U2' }, { id: 'U1' }] as Sender9[]) {
+      await w.typed({ kind: 'command', name: 'status', original: '!status', args: '', sender });
+      expect(await w.t.sess.thread.userName(sender.id)).toBe(sender.name ?? sender.id);
+    }
+    expect(w.methods().filter((m) => m.endsWith('.info'))).toEqual([]);
+  });
+
+  it('redelivery from legacy to typed on protocol 9 runs a command and a press once each', async () => {
+    const w = await world();
+    const command = vi.spyOn(w.t.sess, 'command').mockResolvedValue(undefined as never);
+    const params = { input: '!status', turnId: 'tn_000000000001', idempotencyKey: 'command-1' };
+    await w.call('turns.send', params, 'U1', { as: 'slack-turn', turn: { userId: 'U1', ts: '1.2' } });
+    const again = await w.call('turns.send', params, 'U1', { as: 'typed', input: { kind: 'command', original: '!status', name: 'status', args: '', sender: ANN } });
+    expect(again).toMatchObject({ result: { duplicate: true } });
+    expect(command).toHaveBeenCalledTimes(1);
+    const askId = 'ak_0000000000aa';
+    const onAction = vi.fn(async () => {});
+    w.t.prompts.set(askId, { session: w.t.sess as never, asked: 'U2', onAction, onText: async () => {}, cancel: async () => {} });
+    const button = { askId, idempotencyKey: 'press-1' };
+    await w.call('asks.answer', button, 'U2', { as: 'slack-press', press: { userId: 'U2', value: 'allow' } });
+    const retry = await w.call('asks.answer', button, 'U2', { as: 'typed', input: { kind: 'answer', askId, value: 'allow', sender: BOB } });
+    expect(retry.error).toBeUndefined();
+    expect(onAction).toHaveBeenCalledTimes(1);
+    w.t.prompts.delete(askId);
+  });
+
   it('an answer is a press, by whom the prompt waits on', async () => {
     const w = await world();
     const clicks: unknown[] = [];
@@ -162,13 +190,23 @@ describe('a typed command and a typed answer', () => {
     w.t.prompts.set(askId, { session: w.t.sess as never, asked: 'U2', onAction: async (v, u) => void clicks.push([v, u, await w.t.sess.thread.userName(u)]), onText: async () => {}, cancel: async () => {} });
     expect(await w.answer(askId, 'allow', { id: 'U3' })).toMatchObject({ error: { code: 'not-asked' } });
     await w.answer(askId, 'allow', BOB);
-    expect(clicks).toEqual([['allow', 'U2', 'Bob']]);
+    await w.answer(askId, 'deny', { id: 'U2' });
+    expect(clicks).toEqual([['allow', 'U2', 'Bob'], ['deny', 'U2', 'U2']]);
     expect(w.methods()).not.toContain('users.info');
     w.t.prompts.delete(askId);
   });
 });
 
 describe('the message as Slack has it, until host protocol 10', () => {
+  it('a lone +smart also switches without a turn on the legacy path', async () => {
+    const w = await world();
+    await w.t.sess.ensureHarness();
+    await w.old('+smart');
+    expect(w.did()).toContain('setModel');
+    expect(w.model()).toEqual([]);
+    expect(w.received()).toEqual([]);
+  });
+
   it('keeps its reactions: off at the first output, on for a steer, off after a command', async () => {
     const w = await world();
     const eyes = () => w.slack().filter((r) => r.slack!.startsWith('reactions')).map((r) => [r.slack, r.args!.timestamp]);
