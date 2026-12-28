@@ -24,6 +24,28 @@ for (const t of api) if (!(t.threshold <= t.budget)) problems.push(`computer_api
 
 const target = (sql, table) => ({ refId: 'A', datasource: DS, editorType: 'sql', format: table ? 1 : 0, queryType: table ? 'table' : 'timeseries', rawSql: sql });
 
+const color = (options, fixedColor) => ({ matcher: { id: 'byRegexp', options }, properties: [{ id: 'color', value: { fixedColor, mode: 'fixed' } }] });
+const MS_SERIES = [
+  color('p\\d+', 'blue'),
+  color('.* warm', 'green'),
+  color('.* new', 'blue'),
+  color('.* resume', 'orange'),
+  { matcher: { id: 'byRegexp', options: 'p50.*' }, properties: [{ id: 'custom.lineStyle', value: { dash: [6, 4], fill: 'dash' } }] },
+  // The sample count beside a percentile: its own axis, linear, a plain number.
+  {
+    matcher: { id: 'byName', options: 'n' },
+    properties: [
+      { id: 'unit', value: 'none' },
+      { id: 'decimals', value: 0 },
+      { id: 'custom.axisPlacement', value: 'right' },
+      { id: 'custom.axisLabel', value: 'n' },
+      { id: 'custom.scaleDistribution', value: { type: 'linear' } },
+      { id: 'custom.lineWidth', value: 1 },
+      { id: 'color', value: { fixedColor: 'text', mode: 'fixed' } },
+    ],
+  },
+];
+
 function panel(p, i, x, y) {
   const w = p.width ?? 12;
   const table = p.type === 'table' || p.type === 'marcusolsson-gantt-panel';
@@ -40,6 +62,13 @@ function panel(p, i, x, y) {
     matcher: { id: 'byName', options: field },
     properties: [{ id: 'links', value: [{ title: 'Open trace', url }] }],
   }));
+  // Latency over time: a log axis, so a slow outlier does not flatten the rest, and one colour per path, the same on every
+  // panel. Chosen in Grafana on 2026-10-15 and carried here on 2026-12-28 (work 216).
+  if (!table && p.unit === 'ms') {
+    defaults.custom.scaleDistribution = { type: 'log', log: 10 };
+    out.interval = '1h'; // at least an hour a point: a percentile of a few turns is noise
+    overrides.push(...MS_SERIES);
+  }
   if (p.bar) overrides.push({ matcher: { id: 'byName', options: p.bar }, properties: [{ id: 'custom.cellOptions', value: { type: 'gauge', mode: 'basic' } }] });
   out.fieldConfig = { defaults, overrides };
   if (p.options) out.options = p.options;
