@@ -1,18 +1,42 @@
 DESCRIPTION >
-    Design 029 S4, "What shadow compares": the Slack calls the platform's thread writer would have made (`shadow.call`) beside the calls the runner made (`surface.call`), for turns that started in `[since, until)`. One row per `measure`, `start` and `split`; no text is in either fact, only where it lies. `turns`: `n` turns with a call on either side, `missing` the writer made none, `extra` the runner made none. A runner-only turn is missing from the first writer fact or the explicit `writer_since`. With neither, `writer_start_unknown` counts runner-only turns in `n` without a missing or extra verdict. Re-read recent windows after calls arrive. The pipe allows six hours beyond the window for calls of turns in it. The other measures read turns with calls on both sides. `calls` (`split`: the method): `n` runner calls, `missing` the writer made fewer in the turn, `extra` it made more; a writer call that names no turn is `extra` under `start = unknown`, kept to the window by its own time (the writer is fed nothing outside a turn, so such a call is a fault and is counted, not dropped). `order`: `n` calls on both sides (the k-th of a method in a turn is one call), `differ` those the writer asked for before a call the runner asked for after. `text`: `n` blocks of model text (`last_item`) either side wrote, `missing` and `extra` as above, `differ` both wrote it and the last offset each reached is not the same. `ready_lag`, in ms and signed (the writer is ahead of the runner where the runner held text back): the writer's `requested_at` minus the runner's; `split = text` for a runner call with text, against the writer's first call that reached the same place in the same block (`missing`: none did), else the call's kind against the writer's k-th of that method. Two machines, two clocks: the lag carries their error. `start` is the turn's: `cold` (`dispatch.parked`), `new` (the runner's first), `warm`, `unknown` (no `turn.started` names it: every writer-only turn). The join: the thread is `session_key` on both, the turn is `public_turn_id` on `shadow.call` and on the runner's `turn.started`, whose `turn_id` its calls carry. Left out: runner calls outside a turn (a command's answer is not the session's), runner calls Slack refused (the retry counts) and runner-only turns before a known writer start. An explicit surface takes precedence over the legacy Slack thread key. Placement is not a column: an object does not know its colo, and every writer is made beside the hosts. A mismatch is a row here, read per release like `slack_chain`; nothing pages. Synthetic traffic is excluded unless `include_synthetic`.
+    Design 029 S4, "What shadow compares": the Slack calls the platform's thread writer would have made (`shadow.call`) beside the calls the runner made (`surface.call`), for turns that started in `[since, until)`. One row per `measure`, `start` and `split`; no text is in either fact, only where it lies. `turns`: `n` turns with a call on either side, `missing` the writer made none, `extra` the runner made none. A runner-only turn is missing from the first writer fact or the explicit `writer_since`. With neither, `writer_start_unknown` counts runner-only turns in `n` without a missing or extra verdict. Re-read recent windows after calls arrive. The pipe allows six hours beyond the window for calls of turns in it. The other measures read turns with calls on both sides. `calls` (`split`: the method): `n` runner calls, `missing` the writer made fewer in the turn, `extra` it made more; a writer call that names no turn is `extra` under `start = unknown`, kept to the window by its own time (the writer is fed nothing outside a turn, so such a call is a fault and is counted, not dropped). `order`: `n` calls on both sides (the k-th of a method in a turn is one call), `differ` those the writer asked for before a call the runner asked for after. `text`: `n` blocks of model text (`last_item`) either side wrote, `missing` and `extra` as above, `differ` both wrote it and the last offset each reached is not the same. `ready_lag`, in ms and signed (the writer is ahead of the runner where the runner held text back): the writer's `requested_at` minus the runner's; `split = text` for a runner call with text, against the writer's first call that reached the same place in the same block (`missing`: none did), else the call's kind against the writer's k-th of that method. Two machines, two clocks: the lag carries their error. `start` is the turn's: `cold` (`dispatch.parked`), `new` (the runner's first), `warm`, `unknown` (no `turn.started` names it: every writer-only turn). Runner rows use a session id or a legacy thread key. Writer rows use the session id where known and otherwise the thread key. The turn is `public_turn_id` on `shadow.call` and on the runner's `turn.started`, whose `turn_id` its calls carry. Left out: runner calls outside a turn (a command's answer is not the session's), runner calls Slack refused (the retry counts) and runner-only turns before a known writer start. An explicit surface takes precedence over the legacy Slack thread key. Placement is not a column: an object does not know its colo, and every writer is made beside the hosts. A mismatch is a row here, read per release like `slack_chain`; nothing pages. Synthetic traffic is excluded unless `include_synthetic`.
 
 TOKEN "calvin_read" READ
 
-NODE ss_events
+NODE ss_slack
 DESCRIPTION >
-    Six hours either side of the window: a turn's start before its calls, and the calls of a turn that started at the window's end.
+    Gateway and writer name Slack messages by public turn id even when the runner knows only a session id.
 SQL >
     %
-    SELECT event_name, session_key, toUnixTimestamp64Milli(occurred_at) AS at, turn_id, dispatch_id, data
+    SELECT DISTINCT if(event_name = 'shadow.call', JSONExtractString(data, 'public_turn_id'), dispatch_id) AS tn
+    FROM calvin_events
+    WHERE service_name = 'gateway'
+        AND event_name IN ('ack.done', 'dispatch.parked', 'dispatch.sent', 'shadow.call')
+        AND (surface = 'slack' OR (surface = '' AND (event_name = 'shadow.call' OR match(session_key, '^T[A-Z0-9]+:[CDG][A-Z0-9]+:[0-9]+[.][0-9]+$'))))
+        AND tn != ''
+        AND occurred_at >= {{ DateTime(since, required=True) }} - INTERVAL 6 HOUR
+        AND occurred_at < {{ DateTime(until, required=True) }} + INTERVAL 6 HOUR
+        {% if defined(org_id) %} AND org_id = {{ String(org_id) }} {% end %}
+        {% if not defined(include_synthetic) %} AND synthetic = false {% end %}
+
+NODE ss_events
+DESCRIPTION >
+    A session alone never admits a turn. Calls without a surface are candidates only: ss_raw joins them to an admitted start by session and runner turn id. Six hours either side of the window: a turn's start before its calls, and the calls of a turn that started at the window's end.
+SQL >
+    %
+    SELECT event_name, session_key, gateway_session_id, toUnixTimestamp64Milli(occurred_at) AS at, turn_id, dispatch_id, data
     FROM calvin_events
     WHERE
         event_name IN ('surface.call', 'shadow.call', 'turn.started', 'dispatch.parked')
-        AND (surface = 'slack' OR (surface = '' AND match(session_key, '^T[A-Z0-9]+:[CDG][A-Z0-9]+:[0-9]+[.][0-9]+$')))
+        AND (surface = 'slack' OR (surface = '' AND (
+            event_name = 'shadow.call'
+            OR match(session_key, '^T[A-Z0-9]+:[CDG][A-Z0-9]+:[0-9]+[.][0-9]+$')
+            OR (startsWith(session_key, 'cs_') AND (
+                event_name = 'surface.call'
+                OR (event_name IN ('turn.started', 'dispatch.parked')
+                    AND if(event_name = 'turn.started', JSONExtractString(data, 'public_turn_id'), dispatch_id) IN (SELECT tn FROM ss_slack))
+            ))
+        )))
         AND occurred_at >= {{ DateTime(since, required=True) }} - INTERVAL 6 HOUR
         AND occurred_at < {{ DateTime(until, required=True) }} + INTERVAL 6 HOUR
         {% if defined(org_id) %} AND org_id = {{ String(org_id) }} {% end %}
@@ -37,7 +61,7 @@ SQL >
 
 NODE ss_turns
 DESCRIPTION >
-    Runner turns by thread and public turn id. Only the turns measure needs the writer start, so the other measures do not repeat the thirty-day scan.
+    Runner turns by session and public turn id. Only the turns measure needs the writer start, so the other measures do not repeat the thirty-day scan.
 SQL >
     SELECT
         turn_id,
@@ -49,6 +73,28 @@ SQL >
     WHERE event_name = 'turn.started' AND turn_id != ''
     GROUP BY turn_id, session_key
     HAVING id != ''
+
+NODE ss_shadow
+DESCRIPTION >
+    Use the session named by the writer unless the runner uses the same legacy thread key. Only a legacy writer without a session id can bridge formats by public turn id alone, and only for a single candidate session.
+SQL >
+    SELECT
+        data, at, public_id,
+        multiIf(
+            startsWith(session_key, 'cs_'), session_key,
+            has(runners, session_key), session_key,
+            gateway_session_id != '', gateway_session_id,
+            length(runners) = 1 AND startsWith(runners[1], 'cs_'), runners[1],
+            session_key
+        ) AS runner_key
+    FROM (
+        SELECT event_name, session_key, gateway_session_id, data, at,
+            JSONExtractString(data, 'public_turn_id') AS public_id,
+            groupUniqArrayIf(session_key, event_name = 'turn.started' AND turn_id != '') OVER (PARTITION BY public_id) AS runners
+        FROM ss_events
+        WHERE event_name IN ('shadow.call', 'turn.started') AND public_id != ''
+    )
+    WHERE event_name = 'shadow.call'
 
 NODE ss_raw
 SQL >
@@ -66,31 +112,32 @@ SQL >
     UNION ALL
     SELECT
         'shadow',
-        session_key,
-        JSONExtractString(data, 'public_turn_id'),
+        runner_key,
+        public_id,
         JSONExtractString(data, 'method'),
         ifNull(JSONExtract(data, 'requested_at', 'Nullable(Int64)'), at),
         JSONExtractString(data, 'last_item'),
         JSONExtractInt(data, 'last_offset')
-    FROM ss_events
-    WHERE event_name = 'shadow.call' AND JSONExtractString(data, 'public_turn_id') != ''
+    FROM ss_shadow
 
 NODE ss_scope
 DESCRIPTION >
     One row per turn with a call on either side, kept to the window by where it started: the runner's start, or the writer's first call where no runner names the turn.
 SQL >
     %
-    SELECT session_key, turn, r, s, start, anchor
+    SELECT session_key, turn, r, s, start, anchor, calls
     FROM (
         SELECT
             c.session_key AS session_key,
             c.turn AS turn,
+            c.calls AS calls,
             c.r AS r,
             c.s AS s,
             if(t.id = '', c.first_shadow, t.started) AS anchor,
             multiIf(t.id = '', 'unknown', t.id IN (SELECT dispatch_id FROM ss_events WHERE event_name = 'dispatch.parked' AND JSONExtractString(data, 'method') = 'turns.send' AND dispatch_id != ''), 'cold', t.first, 'new', 'warm') AS start
         FROM (
-            SELECT session_key, turn, countIf(side = 'runner') AS r, countIf(side = 'shadow') AS s, minIf(requested, side = 'shadow') AS first_shadow
+            SELECT session_key, turn, countIf(side = 'runner') AS r, countIf(side = 'shadow') AS s, minIf(requested, side = 'shadow') AS first_shadow,
+                groupArray((side, method, requested, item, offset)) AS calls
             FROM ss_raw
             GROUP BY session_key, turn
         ) AS c
@@ -102,21 +149,14 @@ SQL >
 
 NODE ss_k
 DESCRIPTION >
-    Each call with its place among its side's calls of that method in the turn.
+    Number each side's calls within the turn. Keep the calls with their scope to avoid rereading every event to join them back.
 SQL >
     SELECT
-        c.side AS side,
-        c.session_key AS session_key,
-        c.turn AS turn,
-        c.method AS method,
-        c.requested AS requested,
-        c.item AS item,
-        c.offset AS offset,
-        s.start AS start,
-        s.r > 0 AND s.s > 0 AS both,
-        row_number() OVER (PARTITION BY c.session_key, c.turn, c.side, c.method ORDER BY c.requested, c.item, c.offset) AS k
-    FROM ss_raw AS c
-    INNER JOIN ss_scope AS s ON s.session_key = c.session_key AND s.turn = c.turn
+        session_key, turn, start, r > 0 AND s > 0 AS both,
+        call.1 AS side, call.2 AS method, call.3 AS requested, call.4 AS item, call.5 AS offset,
+        row_number() OVER (PARTITION BY session_key, turn, side, method ORDER BY requested, item, offset) AS k
+    FROM ss_scope
+    ARRAY JOIN calls AS call
 
 NODE ss_pairs
 SQL >

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ActorEnv } from "../src/actors/addresses.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
+import { calvinEvent } from "../src/telemetry/log-emitter.js";
 import { claimThreadWriter } from "../src/actors/thread-writer/contract.js";
 import type { ThreadWriterDurableObject } from "../src/actors/thread-writer/durable-object.js";
 import { oweLost, type LostRecord } from "../src/actors/thread-writer/lost.js";
@@ -1427,6 +1428,14 @@ describe("a session's thread writer (design 029, S6)", () => {
     expect(one).toMatch(/^[0-9a-f]{64}$/);
     expect(two).toBe(one);
     expect(await claim("org_claim", key, "cs_a")).toBe(one);
+  });
+
+  it("says its claim under the session's id, in a field the telemetry row keeps", async () => {
+    const key = await thread("org_claim_said", "1.1", "cs_a");
+    const said: Record<string, unknown>[] = [];
+    await claimThreadWriter(writers, slackOf("org_claim_said") as never, key, "cs_a", (name, fields) => void (name === "thread.writer_claimed" && said.push(calvinEvent(name, fields ?? {}, "info") as never)));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatchObject({ gateway_session_id: "cs_a", data: { kept: "claimed" } });
   });
 
   it("is not given to a session that does not hold the thread, which then has no writer to open or erase", async () => {
