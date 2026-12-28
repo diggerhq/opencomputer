@@ -60,11 +60,12 @@ export function oweLost(sql: Sql, to: { org: string; session: string; surface: s
  */
 export async function sendLost(sql: Sql, lost: LostRecord, record: (lost: LostRecord) => Promise<string | undefined>, emit: Emitter): Promise<void> {
   const age = Date.now() - lost.since;
-  const code = age >= LOST_FOR_MS ? "late" : await record(lost);
+  const expired = age >= LOST_FOR_MS;
+  const code = expired ? undefined : await record(lost);
   const key = keyOf(lost.params.sessionId, lost.params.data.surfaceId, lost.idempotencyKey);
-  if (code !== undefined && code !== "late" && !(code === GONE && goneFor(sql, key) >= GONE_FOR_MS)) throw new Error(code);
+  if (code !== undefined && (code !== GONE || goneFor(sql, key) < GONE_FOR_MS)) throw new Error(code);
   sql.exec("DELETE FROM lost_gone WHERE key = ?", key);
-  if (code !== undefined) emit("thread.lost_dropped", { reason: code === GONE ? "gone" : "late", kind: lost.params.data.item.kind, age_ms: age }, "warn");
+  if (expired || code === GONE) emit("thread.lost_dropped", { reason: expired ? "late" : "gone", kind: lost.params.data.item.kind, age_ms: age }, "warn");
 }
 
 /** How long ago this record was first answered `GONE`; the first time, now. */
