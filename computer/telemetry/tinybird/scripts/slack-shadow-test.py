@@ -86,11 +86,15 @@ by = {(r["measure"], r["start"], r["split"]): r for r in rows}
 failed = 0
 
 
-def turns(events, **params):
+def measures(events, **params):
     """`turns` rows by start, as (n, missing, extra), over `events` alone."""
     with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as g:
         g.write("\n".join(json.dumps(e) for e in events))
-    return {r["start"]: (r["n"], r["missing"], r["extra"]) for r in endpoint(load(g.name), "slack_shadow", WINDOW | params) if r["measure"] == "turns"}
+    return endpoint(load(g.name), "slack_shadow", WINDOW | params)
+
+
+def turns(events, **params):
+    return {r["start"]: (r["n"], r["missing"], r["extra"]) for r in measures(events, **params) if r["measure"] == "turns"}
 
 
 def same(name, got, want):
@@ -137,9 +141,20 @@ same("a turn from before the writer's start is not missing", later, {"cold": (1,
 silent = [started("tn_a", 1000), runner("tn_a", 1100, "chat.postMessage"), started("tn_b", 20000, seq=1), runner("tn_b", 20100, "chat.postMessage"),
           ev("thread.writer_claimed", 10000, service="gateway", data={"kept": "claimed"})]
 same("a claim with no call after it: the turns after it are missing", turns(silent), {"new": (1, 1, 0)})
-# No fact of a writer at all: the pipe cannot tell a writer that was never fed from one that is not there, and says
-# nothing unless it is told when the writer went live.
-same("no writer fact and no start given: nothing is counted", turns(silent[:4]), {})
+# Keep the traffic visible even when there is no start to judge it against.
+unknown = measures(silent[:4])
+same("unknown start is traffic but no verdict", sorted((r["measure"], r["n"], r["missing"], r["extra"]) for r in unknown),
+     [("writer_start_unknown", 1, 0, 0)] * 2)
+begin = {"writer_since": WINDOW["since"]}
+same("a colon does not make an API session a Slack thread", turns([e | {"session_key": "api:foo"} for e in silent[:2]], **begin), {})
+same("explicit surface wins over a thread-shaped key", turns([e | {"surface": "api"} for e in silent[:2]], **begin), {})
+same("explicit Slack rows need no legacy key", turns([e | {"surface": "slack", "session_key": "cs_1"} for e in silent[:2]], **begin),
+     {"warm": (1, 1, 0)})
+same("another session's matching runner id supplies no call", turns([silent[0], silent[1] | {"session_key": "T1:C2:3.4"}], **begin), {})
+same("a call from another surface in the same thread is not a Slack call", turns([silent[0], silent[1] | {"surface": "api"}], **begin), {})
+late = [started("boundary", 59000), runner("boundary", 59100, "chat.startStream"), shadow("boundary", 61000, "chat.startStream")]
+same("writer in the next window joins the original turn", turns(late, until="2026-10-14 12:01:00"), {"warm": (1, 0, 0)})
+same("no duplicate in the next window", turns(late, since="2026-10-14 12:01:00"), {})
 same("no writer fact, the start given: every turn is missing", turns(silent[:4], writer_since="2026-10-14 12:00:00"), {"warm": (1, 1, 0), "new": (1, 1, 0)})
 print(f"{failed} FAILED" if failed else "all passed")
 sys.exit(1 if failed else 0)
