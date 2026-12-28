@@ -63,7 +63,7 @@ unless asked for.
 
 ## Tokens
 
-None are committed. The two append tokens and `calvin_read` are declared in
+None are committed. The three append tokens and `calvin_read` are declared in
 the datafiles and created by `tb deploy`; copy them from the workspace UI.
 
 Give each consumer its own token with the narrowest scope, and store it in
@@ -73,6 +73,7 @@ that consumer's secret store, never in this repository:
 |---|---|---|
 | `calvin_append_gateway` | append `calvin_events`, `calvin_turns` | the gateway, as its secret `TINYBIRD_APPEND_TOKEN` |
 | `calvin_append_collector` | append `calvin_events`, `calvin_turns` | the collector Worker, as its secret `TINYBIRD_APPEND_TOKEN` |
+| `calvin_append_edge` | append `calvin_events` only | api-edge (`edge.request`, `billing.*`), as its secret `TINYBIRD_APPEND_TOKEN` in Infisical `/api-edge` |
 | `calvin_read` | read both datasources and the endpoints | whoever queries the endpoints, as `TINYBIRD_READ_TOKEN` |
 | `<Grafana token>` | `WORKSPACE:READ_ALL` (create by hand) | Grafana's ClickHouse data source, as its password |
 | `<deploy token>` | workspace admin | CI, as the secret `TINYBIRD_TOKEN` |
