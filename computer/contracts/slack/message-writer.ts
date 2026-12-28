@@ -96,7 +96,8 @@ export type Input = { at: number } & (
   | { type: 'unknown' }
   /**
    * What the stream shows may be more than this writer has (it was begun again from a state kept before text that
-   * went out): nothing more is sent to the message, so that it never gets shorter, until `sure`.
+   * went out): nothing more is sent to the message, so that it never gets shorter, until `sure`. The driver sends a
+   * start or a post that was out again, and no other call of this message.
    */
   | { type: 'doubt' }
   /** What this writer has is now at least what the message shows: the stream is ended and the message written whole. */
@@ -218,18 +219,23 @@ export function step(s: Writer, i: Input): Out {
       s.blocks = i.blocks;
       s.due = undefined;
       // The message ends here whatever it shows: written whole, then closed.
-      if (s.doubt) sure(s, out);
+      if (s.doubt) sure(s, i.at, out);
       else advance(s, i.at, out);
       break;
-    case 'doubt':
-      if (!s.ts || s.mode !== 'native' || s.settled !== undefined) landed(s, { type: 'unknown', at: i.at }, out);
+    case 'doubt': {
+      const op = s.call?.op;
+      // A start or a post that was out is sent again, and its answer says whether it had made the message before.
+      const making = op === 'start' || op === 'post';
+      // Nothing of it is shown, or nothing was added since it closed: as when a call's outcome is not known.
+      if (s.closed || s.settled !== undefined || (!s.ts && !making)) landed(s, { type: 'unknown', at: i.at }, out);
       else {
-        s.call = undefined;
+        if (!making) s.call = undefined;
         s.doubt = true;
       }
       break;
+    }
     case 'sure':
-      if (s.doubt) sure(s, out);
+      if (s.doubt) sure(s, i.at, out);
       break;
     case 'discard':
       if (s.ts && !s.call) emit(s, out, { op: 'delete', ts: s.ts }, { ctx: 'final' });
@@ -346,8 +352,12 @@ function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' | 'unknow
       if (i.type === 'done') {
         s.ts = i.ts;
         s.ended = false;
+        // Made before this state was kept, and held: it may show more than this has, so it is left as it is.
+        if (i.earlier && s.doubt) return;
+        s.doubt = undefined;
         return i.earlier ? rewrite(s, out) : flushed(s, c.ctx, true, i.at, out);
       }
+      s.doubt = undefined;
       // Refused: this message is edited from here; what was taken shows in the render.
       s.mode = 'edit';
       if (i.type === 'failed' && i.code && STREAMING_UNAVAILABLE.has(i.code)) out.streaming = false;
@@ -371,8 +381,10 @@ function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' | 'unknow
     case 'update':
       if (c.op === 'post' && i.type === 'done') {
         s.ts = i.ts;
+        if (i.earlier && s.doubt) return; // as a start: left as it is
+        s.doubt = undefined;
         if (i.earlier && render(s, c.ctx, c.ctx === 'final' ? s.blocks : undefined, out)) return;
-      }
+      } else if (c.op === 'post') s.doubt = undefined;
       if (c.ctx === 'restop') return settle(s, true, out);
       return c.ctx === 'final' ? settle(s, false, out) : flushed(s, c.ctx, ok, i.at, out);
     case 'stop':
@@ -401,13 +413,19 @@ function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' | 'unknow
 }
 
 /**
+ * What this has of a held message is what the log has: it is written whole. While the call that makes it is still
+ * out, that call's answer does it (`earlier`).
+ */
+function sure(s: Writer, at: number, out: Out) {
+  s.doubt = undefined;
+  if (s.call) return;
+  if (s.mode === 'native') rewrite(s, out);
+  else whole(s, at, out);
+}
+/**
  * What the stream shows is in doubt, and text cannot be appended twice: end it, then write the message whole.
  * It is edited from here, as after a refused start.
  */
-function sure(s: Writer, out: Out) {
-  s.doubt = undefined;
-  rewrite(s, out);
-}
 function rewrite(s: Writer, out: Out) {
   s.mode = 'edit';
   s.sent = {};

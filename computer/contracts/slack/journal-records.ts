@@ -162,7 +162,7 @@ export function read(r: Reader, x: Reported, o: { card?: (spec: unknown) => { te
       return a.external ? [] : records({ t: 'file', shared: { attachment: { id: a.id, name: a.name, bytes: a.bytes ?? 0 }, caption: d.caption, title: d.title, alt: d.alt } });
     }
     case 'card.posted':
-      return o.card ? records({ t: 'card', ...o.card(d.card.spec) }) : [];
+      return o.card ? records({ t: 'card', id: d.card.id, ...o.card(d.card.spec) }) : [];
     case 'usage.recorded':
       r.costUsd = d.costUsd === null ? undefined : Number(d.costUsd);
       return d.usedTokens === null ? [] : records({ t: 'request', phase: 'end', usage: { input: d.usedTokens } });
