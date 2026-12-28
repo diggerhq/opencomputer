@@ -33,6 +33,18 @@ export class TurnCloser {
     return this.last;
   }
 
+  /** A message for the thread, in its turn among the closes: after those queued before it have landed, and before any queued later begins. */
+  next(write: () => Promise<unknown>) {
+    const held = this.pending > 0; // a close is still to land: `idle` waits for this too
+    if (held) this.pending++;
+    this.last = this.last
+      .then(write)
+      .catch((e) => log.error('turn close', e))
+      .then(() => {
+        if (held && --this.pending === 0 && !this.h.busy()) this.h.idle();
+      });
+  }
+
   /** A silent turn: what made it out (a card) goes away; no footer. */
   discard(seg?: Segment) {
     this.run(async () => {

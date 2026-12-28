@@ -17,6 +17,8 @@ export const LEASE_RENEW_MS = 20_000;
 export const MAX_WATCHED_SESSIONS = 32;
 export const MAX_ATTACHMENT_BYTES = 2_048;
 export const MAX_FRAME_BYTES = 64_000;
+/** What Live may hold unsent for one socket before it is sent no more deltas. The network ahead of it takes several MB first. */
+export const DELTA_BACKLOG_BYTES = 1024 * 1024;
 export const REVALIDATE_MS = 5 * 60_000;
 /** Feed kinds a principal without `work:read` may subscribe to (section 18.4). */
 export const CORE_KINDS = ["session", "machine", "schedule"];

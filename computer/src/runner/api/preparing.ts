@@ -57,7 +57,7 @@ export class PreparingCalls {
 
   /** A tool block started. */
   start(callId: string, toolName: string) {
-    const p: Open = { subagentId: null, callId, toolName, path: null, description: null, lines: null, head: '', win: '', sentAt: 0, dirty: false };
+    const p: Open = { subagentId: null, callId, toolName: this.shown(toolName), path: null, description: null, lines: null, head: '', win: '', sentAt: 0, dirty: false };
     this.open.set(callId, p);
     this.send(p);
   }

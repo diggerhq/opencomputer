@@ -83,7 +83,7 @@ Branch on `retryable`:
 
 ## Turn failures
 
-A turn that fails has an error in its `turn.failed` event's `error`, in the turn's `error` and in the session's `lastTurn.error`: `{ code, message }` and at most one more field. The session stays usable after any of them.
+A turn that fails has an error in its `turn.failed` event's `error`, in the turn's `error` and in the session's `lastTurn.error`: `{ code, message }`, and `detail` when the agent gave a word of its own for it: `credits` or `error_max_turns`, or for `runtime_failed` the last word of its process, such as `exit 137`. Show `detail` to people, but branch on `code`: the words can change. Some codes have one more field. The session stays usable after any of them.
 
 | `code` | Means | Field |
 | --- | --- | --- |

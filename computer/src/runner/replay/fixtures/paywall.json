@@ -260,7 +260,8 @@
     "data": {
      "error": {
       "code": "agent_failed",
-      "message": "the turn ended: credits"
+      "message": "the turn ended: credits",
+      "detail": "credits"
      },
      "text": null
     }

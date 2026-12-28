@@ -62,6 +62,17 @@ const scenarios: Record<string, Scenario> = {
       await pass(3000);
     },
   },
+  'inline-steer': {
+    async run({ T, stream, pass, send, platform }) {
+      const { SILENT } = await import('../system-prompt.js');
+      platform('check the build'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', 'Checking.'), ...T.tool('tu_1', 'Bash', { command: 'make' }));
+      await pass(1000);
+      send("I'll ask the agent later", 'U2', 'inline'), await pass(2000);
+      await stream(80, T.result('tu_1', 'ok'), start, T.first(), ...T.text('0', SILENT), T.done());
+      await pass(3000);
+    },
+  },
   interrupted: {
     async run({ T, stream, pass, send }) {
       send('rebuild everything'), await pass(1000);
@@ -135,7 +146,7 @@ const scenarios: Record<string, Scenario> = {
       send('give me the numbers'), await pass(1000);
       await stream(80, start, T.first(), ...T.text('0', 'The numbers:'), ...T.tool('tu_c', 'mcp__calvin__post_card', {}));
       const spec = { root: 'c', elements: { c: { type: 'Card', props: { title: 'Numbers' }, children: [] } } };
-      card(spec);
+      card(spec, 'tu_c');
       await pass(2000);
       await stream(80, T.result('tu_c', 'Posted'), start, T.first(), ...T.text('0', 'That is all.'), T.done());
       await pass(3000);
@@ -166,6 +177,19 @@ const scenarios: Record<string, Scenario> = {
       send('why is the build red?'), await pass(1000);
       await stream(80, start, T.first(), ...T.text('0', ...words(30)), ...T.tool('tu_1', 'Bash', { command: 'npm test' }), T.result('tu_1', 'ok'));
       await stream(80, start, T.first(), ...T.text('0', ...words(10, 'more')), T.done());
+      await pass(3000);
+    },
+  },
+  // An edited message that waits is written once, and again only when it changed; a refused edit is made again at the next flush.
+  'edit-idle': {
+    script: (m, _a, nth) => (m === 'chat.startStream' ? { error: 'missing_scope' } : m === 'chat.update' && nth === 1 ? { error: 'ratelimited' } : undefined),
+    async run({ T, stream, pass, send }) {
+      send('why is the build red?'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', ...words(12)));
+      await pass(10000);
+      await stream(80, ...T.text('1', ...words(6, 'more')));
+      await pass(10000);
+      await stream(80, ...T.text('2', ...words(6, 'last')), T.done());
       await pass(3000);
     },
   },
