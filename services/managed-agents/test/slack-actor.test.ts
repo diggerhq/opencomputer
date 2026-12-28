@@ -139,6 +139,29 @@ describe("the Slack actor: accept, the queue, turns", () => {
     expect(await inSlack(org, (exec) => exec("SELECT key, session_id FROM thread"))).toEqual([{ key, session_id: sid }]);
   });
 
+  it("tells the session a mention mid-message from one that opens the message", async () => {
+    const org = "org_inline";
+    await linked(org);
+    const e = message({ text: "", ts: "210.1" });
+    e.body.event.text = "ask <@UBOT> about the build";
+    await slackOf(org).accept(e);
+    const dm = message({ text: "", ts: "211.1", channel: "D1", mention: false });
+    dm.body.event.text = "ask <@UBOT> about the build";
+    dm.body.event.channel_type = "im";
+    await slackOf(org).accept(dm);
+    // A message envelope can omit channel_type. A direct conversation still has a D id.
+    const { channel_type: _, ...event } = dm.body.event;
+    await slackOf(org).accept({ ...dm, id: "Ev212", body: { ...dm.body, event_id: "Ev212", event: { ...event, ts: "212.1" } } });
+    await settled(org);
+    const slackBody = async (key: string) => ((await callsOf(logOf(await sessionIdFor(key))))[0]!.args[1] as { body: { slack: Record<string, unknown> } }).body.slack;
+    expect(await slackBody("T1:C1:210.1")).toMatchObject({ mentioned: true, mentionedInline: true });
+    for (const key of ["T1:D1:211.1", "T1:D1:212.1"]) {
+      const body = await slackBody(key);
+      expect(body.mentioned).toBe(true);
+      expect(body).not.toHaveProperty("mentionedInline");
+    }
+  });
+
   it("goes on in a thread Computer ran before tracks and threads, unmentioned, and no other", async () => {
     const org = "org_old_thread";
     await linked(org);
@@ -240,6 +263,17 @@ describe("the Slack actor: the working status", () => {
     seen.push(...(await calls()));
     expect(statuses(seen)).toEqual(["processing"]);
     expect(await inSlack(org, (exec) => exec("SELECT thread_key, ts FROM acks"))).toEqual([{ thread_key: "T1:C1:1100.1", ts: "1100.1" }]);
+  });
+
+  it("acknowledges an inline mention even when Slack needs the eyes fallback", async () => {
+    const org = "org_ack_inline";
+    await linked(org);
+    const calls = await recordSlack(org, (m, b) => m === "agents.sessions.setStatus" ? { ok: false, error: "missing_scope" } : people(m, b));
+    await slackOf(org).accept(message({ text: "ask <@UBOT> later", mention: false, ts: "1101.1" }));
+    await settled(org);
+    const seen = await calls();
+    expect(statuses(seen)).toEqual(["processing"]);
+    expect(seen).toContainEqual(["reactions.add", { channel: "C1", timestamp: "1101.1", name: "eyes" }]);
   });
 
   it("is not started again when the message's `process` is retried", async () => {
