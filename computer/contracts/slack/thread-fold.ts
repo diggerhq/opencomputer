@@ -121,13 +121,13 @@ export type Status = 'processing' | 'active';
  * bytes there, and its outcome carries Slack's id of the file; `share` shows
  * that file (`slack`) in the thread (file-calls.ts has both). `to: 'channel'`:
  * a code channel's context bar (context-bar.ts). `to: 'thread'`: a note, as
- * plain text in the thread.
+ * plain text in the thread; it has a `key` too.
  */
 export type Call = { n: number; person?: string } & Body;
 type Body =
   | { to: 'message'; message: string; key?: string; intent: Intent; status?: Status }
   | { to: 'session'; status: Status }
-  | { to: 'thread'; text: string }
+  | { to: 'thread'; key: string; text: string }
   | { to: 'channel'; bar: ContextBarItem[] }
   | { to: 'file'; op: 'upload'; file: Shared }
   | { to: 'file'; op: 'share'; file: Shared; slack: string };
@@ -423,7 +423,7 @@ function wake(c: Ctx) {
       const m = f.msgs[t.ref];
       if (m) feed(c, m, { type: 'wake' });
     } else if (t.kind === 'think') showThinking(c, t.ref);
-    else if (t.kind === 'held') heldSteer(c);
+    else if (t.kind === 'held') heldSteer(c, t.ref);
     else if (t.kind === 'panel') panelSend(c, t.ref);
     else if (t.kind === 'panel-tick') panelTick(c, t.ref, t.due);
     else {
@@ -503,13 +503,13 @@ function join(c: Ctx) {
 }
 
 /** A message still waits behind a running step: the thread says what it waits on (the runner's held-steer.ts). */
-function heldSteer(c: Ctx) {
+function heldSteer(c: Ctx, key: string) {
   const f = c.f;
   for (const [id, t0] of f.started) {
     const t = f.tasks[taskKey(id)];
     if (t?.status !== 'in_progress' || t.waiting || isThinking(t)) continue;
     f.steerNoted = true;
-    return call(c, { to: 'thread', text: stillIn(t.title, c.at - t0) });
+    return call(c, { to: 'thread', key, text: stillIn(t.title, c.at - t0) });
   }
 }
 
@@ -571,7 +571,9 @@ function received(c: Ctx, i: Extract<FoldInput, { type: 'message' }>) {
     f.turn.pending = true;
     f.unread = person || f.unread || false;
     if (person && !i.aside) join(c);
-    if (person && !f.steerNoted && !f.timers.some((t) => t.kind === 'held')) arm(f, c.at + HELD_STEER_MS, 'held', '');
+    // Counted whether or not one is due: what is named after it has the same name when the log is read again.
+    const note = `note.${++f.jobs}`;
+    if (person && !f.steerNoted && !f.timers.some((t) => t.kind === 'held')) arm(f, c.at + HELD_STEER_MS, 'held', note);
     return;
   }
   beginTurn(c, person);
@@ -763,7 +765,7 @@ function begin(c: Ctx, j: Job) {
   const f = c.f;
   const m = j.msg === undefined ? undefined : f.msgs[j.msg];
   j.phase = 'closing';
-  if (j.kind === 'say') return call(c, { to: 'thread', text: j.text ?? '' }, { job: j.id });
+  if (j.kind === 'say') return call(c, { to: 'thread', key: `note.${j.id}`, text: j.text ?? '' }, { job: j.id });
   if (j.kind === 'discard') {
     // A silent turn: what made it out (a card) goes away; no footer.
     if (!m || isEmpty(m.w)) return m && drop(f, m.name), status(c, j, false);

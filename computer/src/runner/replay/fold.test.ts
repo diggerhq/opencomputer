@@ -20,7 +20,7 @@ import { describe, expect, it } from 'vitest';
 import { barCall } from '../../../contracts/slack/context-bar.js';
 import { fileCalls } from '../../../contracts/slack/file-calls.js';
 import { began, read, reader } from '../../../contracts/slack/journal-records.js';
-import { messageCall, statusCall } from '../../../contracts/slack/slack-call.js';
+import { messageCall, noteCall, statusCall } from '../../../contracts/slack/slack-call.js';
 import { type Call as FoldCall, fold, type FoldInput, type Heard, step } from '../../../contracts/slack/thread-fold.js';
 import type { Block } from '../../../contracts/slack/message-writer.js';
 import { toSlack } from '../post-card.js';
@@ -78,7 +78,7 @@ function run(fx: Fixture): Call[] {
     const out = step(f, { ...input, at } as FoldInput);
     for (const c of out.calls) {
       const person = c.person ?? 'U1';
-      const { method, args } = c.to === 'thread' ? { method: 'chat.postMessage', args: { channel: place(fx).channel, ...('threadTs' in place(fx) ? { thread_ts: (place(fx) as { threadTs: string }).threadTs } : {}), text: c.text } } : c.to === 'channel' ? barCall(place(fx).channel, c.bar) : c.to === 'file' ? fileCalls(c.file, place(fx), c.op === 'share' ? c.slack : '')[c.op === 'upload' ? 0 : 1] : c.to === 'session' ? statusCall({ ...place(fx), title: 'golden', userId: person }, c.status) : messageCall({ ...place(fx), recipientUserId: person, recipientTeamId: 'T1' }, c.intent, c.status);
+      const { method, args } = c.to === 'thread' ? noteCall(place(fx), c.text) : c.to === 'channel' ? barCall(place(fx).channel, c.bar) : c.to === 'file' ? fileCalls(c.file, place(fx), c.op === 'share' ? c.slack : '')[c.op === 'upload' ? 0 : 1] : c.to === 'session' ? statusCall({ ...place(fx), title: 'golden', userId: person }, c.status) : messageCall({ ...place(fx), recipientUserId: person, recipientTeamId: 'T1' }, c.intent, c.status);
       made.push({ at, method, args });
       const k = (nth.get(method) ?? 0) + 1;
       nth.set(method, k);

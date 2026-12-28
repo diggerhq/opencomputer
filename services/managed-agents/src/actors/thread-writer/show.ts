@@ -7,7 +7,7 @@
 import { fold as begin, step, type Call, type Fold, type FoldInput } from "../../../../../computer/contracts/slack/thread-fold.js";
 import { barCall } from "../../../../../computer/contracts/slack/context-bar.js";
 import { fileCalls } from "../../../../../computer/contracts/slack/file-calls.js";
-import { messageCall, statusCall, type SlackCall } from "../../../../../computer/contracts/slack/slack-call.js";
+import { messageCall, noteCall, statusCall, type SlackCall } from "../../../../../computer/contracts/slack/slack-call.js";
 import type { Dispatch, Outcome } from "../../durable/dispatch.js";
 import type { SlackThread } from "./contract.js";
 import { named, type SlackPlace } from "./slack-thread.js";
@@ -124,6 +124,7 @@ export function sender({ dispatch, slack, thread, session, generation, stored }:
       const mine = ++bars;
       return dispatch.aside(barCall(thread.channel, call.bar), generation, () => bars === mine);
     }
+    if (call.to === "thread") return dispatch.create(keyed(call.key), named(noteCall(place, call.text), keyed(call.key)), generation);
     const person = call.person ?? starter;
     if (call.status) said += 1;
     if (call.to === "session") {
