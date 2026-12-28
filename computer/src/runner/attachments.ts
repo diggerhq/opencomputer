@@ -92,7 +92,8 @@ export interface FetchOptions {
 }
 
 /** Where a file lands in `dir`: `<id>-<basename>`, the same for every message that names it. */
-const fileOf = (dir: string, f: { id: string; name?: string }) => path.join(dir, `${f.id.replace(/[^\w.-]/g, '_')}-${safeName(f.name, f.id)}`);
+/** Where a file lands in the session's directory. */
+export const fileOf = (dir: string, f: { id: string; name?: string }) => path.join(dir, `${f.id.replace(/[^\w.-]/g, '_')}-${safeName(f.name, f.id)}`);
 
 /** Resolves with `p`'s value, or with undefined when `p` is still running after `ms`. */
 function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {

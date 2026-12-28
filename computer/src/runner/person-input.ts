@@ -76,13 +76,14 @@ function read(text: string, said: SaidInput, from: SentFrom): Received {
   if (said.as === 'slack-turn') {
     const m = withPasses(said.turn, said.passes);
     const linked = slackLinked(m);
+    const slackFiles = [...(m.files ?? []), ...linkedFiles(linked)];
     return {
       userId: m.userId,
       ...(isCommand(text) && { command: text }),
       original: withLinked(text, linked),
       mentioned: mentionedAs(m.mentioned, m.mentionedInline),
-      slackFiles: [...(m.files ?? []), ...linkedFiles(linked)],
-      heldFiles: heldFiles(m),
+      slackFiles,
+      heldFiles: heldFiles(m, slackFiles),
       unread: [],
       from: withPersonFiles(m, from),
       ts: m.ts,
