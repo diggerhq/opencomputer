@@ -10,6 +10,7 @@ import path from 'node:path';
 import type { WebClient } from '@slack/web-api';
 import type { KnownBlock } from '@slack/types';
 import { log } from '../log.js';
+import { statusCall } from '../../contracts/slack/slack-call.js';
 import type { Target } from './segment.js';
 import type { FileUpload } from './send-file.js';
 import { fileCalls } from './file-calls.js';
@@ -132,14 +133,9 @@ export class SlackThread implements Names {
 
   /** The agent session status Slack shows (`is thinking…`, the stop button). */
   async setStatus(status: SessionStatus) {
+    const { args } = statusCall({ channel: this.info.channel, threadTs: this.target.threadTs, title: this.info.title, userId: this.info.userId }, status);
     await this.client.agents.sessions
-      .setStatus({
-        channel_id: this.info.channel,
-        status,
-        ...this.thread,
-        title: this.info.title.slice(0, 200),
-        initiator_user_id: this.info.userId,
-      })
+      .setStatus(args as unknown as Parameters<WebClient['agents']['sessions']['setStatus']>[0])
       .catch((e) => this.warn('agents.sessions.setStatus', e));
   }
 

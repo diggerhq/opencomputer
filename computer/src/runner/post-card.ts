@@ -9,6 +9,7 @@
 // Cards are static: there is no Button (clicks are not routed back yet), only
 // LinkButton. A card holding a secret's value is not posted.
 
+import * as tools from '../../contracts/slack/tool-titles.js';
 import { cardToBlockKit, cardToFallbackText, type SlackCardElement } from '@chat-adapter/slack/blocks';
 import { type CardLimits, CardSpecError, schema, standardComponentDefinitions, toCard } from '@json-render/chat';
 import { defineCatalog, type Spec } from '@json-render/core';
@@ -16,7 +17,7 @@ import type { KnownBlock } from '@slack/web-api';
 import { z } from 'zod';
 import { tool } from './tool.js';
 
-export const POST_CARD_TOOL = 'mcp__calvin__post_card';
+export const POST_CARD_TOOL = tools.POST_CARD_TOOL;
 /** Bounds cards per runner, as send_file bounds files. */
 const MAX_CARDS = 50;
 

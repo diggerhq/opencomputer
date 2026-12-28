@@ -17,14 +17,9 @@ import { SILENT } from './system-prompt.js';
 import type { Role } from './start-block.js';
 import type { Work } from './work.js';
 
-/** The tools that keep the summary, as a harness names them: no step of the work, and not shown as one. */
-export const PAGE_TOOLS = ['mcp__calvin__page_edit', 'mcp__calvin__page_read'] as const;
-/** Calls that are no step of the work: what a turn says of it as it ends. They put no summary behind, and the words before them are still the reply (silence.ts). */
-export const NOT_WORK = new Set<string>([
-  ...PAGE_TOOLS,
-  'ToolSearch',
-  ...['add_result', 'mark_ready', 'need_you', 'propose_done', 'review_summary', 'withdraw_need'].map((t) => `mcp__calvin__${t}`),
-]);
+import { NOT_WORK, PAGE_TOOLS } from '../../contracts/slack/tool-titles.js';
+
+export { NOT_WORK, PAGE_TOOLS };
 const LOAD_MS = 3000;
 
 export class Page {

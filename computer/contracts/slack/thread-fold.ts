@@ -1,0 +1,775 @@
+// What a Slack thread should show of a session, as a function: the calls to
+// make next, decided from what the session reported (its journal events and
+// live deltas), the clock, and how the calls already made ended. It makes no
+// call, reads no clock and keeps no timer; its state is plain data (it
+// survives JSON.stringify), so whoever holds the thread can stop anywhere and
+// go on from the state (design 029, S4: renderer B).
+//
+//   step(fold, input) → { calls, wake? }
+//
+// It is the runner's renderer taken apart from the runner: session.ts (what a
+// record means for the thread), timeline.ts (steps and their runs),
+// thinking.ts and turn-close.ts, over the same message writer
+// (message-writer.ts) and the same card texts (step-cards.ts, tool-titles.ts).
+// Each part is proven against the recorded fixtures before the next is added
+// (src/runner/replay/fold.test.ts says which are equal today).
+//
+// Folded so far: reply text, step cards, thinking cards, the close and its
+// footer, a message that rotates, the session's status. Not yet: the history
+// fold, asks, background agents, files, cards, notes, a compaction's card, a
+// turn no person is in (it is shown as it comes here, never withheld).
+//
+// Invariants:
+// - every id it mints is numbered in the order of its inputs, and a message is
+//   named by its turn and its place in it (`messageName`), so two folds of one
+//   log name the same things the same;
+// - time is an input: `at` on every input, in ms on one steady scale;
+// - one call per message is out at a time (the writer's rule), and a turn's
+//   close waits for the close before it, so the thread reads in turn order;
+// - a call's outcome is an input like any other: nothing here waits.
+
+import { taskKey } from './message-render.js';
+import { type Block, endsWithText, type Input as WriterInput, type Intent, isEmpty, isFull, openTasks, step as write, type Task, type Writer, writer } from './message-writer.js';
+import { type Held, held, show, SILENT, unmarked } from './silent.js';
+import { fmtDuration, isThinking, OPENING, rollup, tail } from './step-cards.js';
+import { bashDetails, editStats, fmtStatus, HIDDEN_TOOLS, NOT_WORK, POST_CARD_TOOL, SEND_FILE_TOOL, summarizeOutput, todoDetails, toolTitle } from './tool-titles.js';
+
+/** A thinking block shows its card after this long. */
+export const THINKING_CARD_MS = 1500;
+/** …or this soon, when it would be the first thing a turn addressed to the agent shows. */
+export const FIRST_THINKING_CARD_MS = 300;
+/** A running step's timer is brought up this often. */
+const TICK_MS = 3000;
+const FILE_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Bash']);
+/** Calls the words before are still the reply after. */
+const NO_STEP = new Set<string>([...NOT_WORK, SEND_FILE_TOOL, POST_CARD_TOOL]);
+
+/** A message's name: its turn and its place among the turn's messages, both read from the log. */
+export const messageName = (turn: string, nth: number) => `${turn}.${nth}`;
+
+/**
+ * What the harness said, as the runner's session reads it (a subset of
+ * src/runner/harness/types.ts HarnessEvent, in its shape, so a runner can pass
+ * its records as they are). The journal's events are read into these
+ * (journal-records.ts).
+ */
+export type Heard =
+  | { t: 'request'; phase: 'start' | 'first_token' | 'end'; usage?: { input: number; cacheRead?: number; cacheWrite?: number } }
+  | { t: 'block'; phase: 'start' | 'end'; id: string; kind: 'text' | 'thinking' | 'tool'; name?: string }
+  | { t: 'live'; kind: 'text' | 'thinking'; id: string; delta: string }
+  | { t: 'message' }
+  | { t: 'text'; delta: string }
+  | { t: 'thinking'; delta: string }
+  | { t: 'tool'; id: string; name: string; input: unknown; parent?: string }
+  | { t: 'tool_result'; id: string; ok: boolean; output: string }
+  | { t: 'turn_ended'; reason: 'done' | 'interrupted' | 'error'; detail?: string; costTotalUsd?: number };
+
+/** What the session is, where a card or the footer says it. */
+export interface SessionFacts {
+  /** The working directory: paths in a card are shown from it. */
+  cwd: string;
+  model?: string;
+  effort?: string;
+  speed?: string;
+  mode: string;
+}
+
+export type Status = 'processing' | 'active';
+/**
+ * A call to make. `n` comes back with its outcome. `to: 'message'`: one of a
+ * message's calls, as the writer decided it, with the session's status a stop
+ * carries; `to: 'session'`: the session's status alone. `person`: whose
+ * message the session is answering (a message's is who it was opened for).
+ */
+export type Call = { n: number; person?: string } & ({ to: 'message'; message: string; intent: Intent; status?: Status } | { to: 'session'; status: Status });
+
+export type FoldInput = { at: number } & (
+  /** A person's message went to the model. `person`: who sent it, as Slack knows them; `addressed`: to the agent, not one it may stay silent on. */
+  | { type: 'message'; turn: string; person?: string; addressed: boolean }
+  | { type: 'record'; turn?: string; record: Heard }
+  /** The time `wake` named has come. */
+  | { type: 'wake' }
+  /** Call `call` succeeded; `ts`: the message it made. */
+  | { type: 'done'; call: number; ts?: string }
+  | { type: 'failed'; call: number; code?: string; message?: string }
+);
+
+export interface FoldOut {
+  calls: Call[];
+  /** Give a `wake` at this time (the clock of `at`), unless an input comes first; each step says it anew. */
+  wake?: number;
+}
+
+interface Msg {
+  name: string;
+  person?: string;
+  w: Writer;
+  /** The close it is posted after (a job of `closer`). */
+  after?: number;
+  /** What its stop says of the session: as it is when the stop is made (`turn`), or this. */
+  status?: Status | 'turn';
+  decided?: { status?: Status };
+}
+
+interface Run {
+  id: string;
+  steps: string[];
+  closed: boolean;
+  /** Opened with a `Started` card: waiting for its first step, not left empty. */
+  opening?: boolean;
+  /** Closed while a step still ran, in this message: its card is written once more, when the turn ends. */
+  seg?: string;
+}
+
+interface Thinking {
+  started: number;
+  id: string;
+  notes: string;
+  /** Its card is not shown yet. */
+  waiting: boolean;
+}
+
+/** The close of a turn's message: `finish` with the footer, `discard` for a turn that stayed silent. */
+interface Job {
+  id: number;
+  kind: 'finish' | 'discard';
+  msg?: string;
+  footer?: string;
+  phase: 'queued' | 'closing' | 'deleting' | 'active' | 'processing';
+}
+
+interface Timer {
+  due: number;
+  kind: 'write' | 'think' | 'tick';
+  ref: string;
+}
+
+const NEW_TURN = { passed: false, said: false, since: false, worked: false };
+
+export interface Fold {
+  session: SessionFacts;
+  /** Streaming is refused for this workspace and token: messages open in edit mode. */
+  streaming: boolean;
+  flushMs: number;
+  /** Calls and ids minted so far. */
+  n: number;
+  minted: number;
+  /** Who hears of a call's outcome. */
+  out: Record<string, { message?: string; job?: number }>;
+  timers: Timer[];
+  msgs: Record<string, Msg>;
+  /** The live message. */
+  seg?: string;
+  /** Who sent the last message. */
+  person?: string;
+  busy: boolean;
+  turn: { id: string; msgs: number; start: number; addressed: boolean; spoke: boolean; touched: boolean; pending: boolean; streamed: boolean } & typeof NEW_TURN;
+  ctxTokens: number;
+  costUsd: number;
+  /** The open text block, less a SILENT at either end. */
+  block?: Held;
+  tools: Record<string, { name: string; input: unknown }>;
+  tasks: Record<string, Task>;
+  hidden: Record<string, true>;
+  started: [string, number][];
+  runs: Record<string, Run>;
+  run?: string;
+  settled: Record<string, true>;
+  overtaken: string[];
+  abandoned: Record<string, true>;
+  thinking: Record<string, Thinking>;
+  closer: Job[];
+  jobs: number;
+}
+
+export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: number }): Fold {
+  return {
+    session: o.session,
+    streaming: o.streaming ?? true,
+    flushMs: o.flushMs ?? 600,
+    n: 0,
+    minted: 0,
+    out: {},
+    timers: [],
+    msgs: {},
+    busy: false,
+    turn: { id: '', msgs: 0, start: 0, addressed: true, spoke: false, touched: false, pending: false, streamed: false, ...NEW_TURN },
+    ctxTokens: 0,
+    costUsd: 0,
+    tools: {},
+    tasks: {},
+    hidden: {},
+    started: [],
+    runs: {},
+    settled: {},
+    overtaken: [],
+    abandoned: {},
+    thinking: {},
+    closer: [],
+    jobs: 0,
+  };
+}
+
+interface Ctx {
+  f: Fold;
+  at: number;
+  turn?: string;
+  calls: Call[];
+}
+
+export function step(f: Fold, i: FoldInput): FoldOut {
+  const c: Ctx = { f, at: i.at, calls: [] };
+  switch (i.type) {
+    case 'message':
+      c.turn = i.turn;
+      f.person = i.person ?? f.person;
+      received(c, i.addressed);
+      break;
+    case 'record':
+      c.turn = i.turn;
+      heard(c, i.record);
+      break;
+    case 'wake':
+      wake(c);
+      break;
+    case 'done':
+    case 'failed':
+      landed(c, i);
+      break;
+  }
+  sweep(f);
+  const due = f.timers.reduce<number | undefined>((m, t) => (m === undefined || t.due < m ? t.due : m), undefined);
+  return { calls: c.calls, ...(due === undefined ? {} : { wake: due }) };
+}
+
+// ---- calls, timers, messages ----
+
+type Body = { to: 'message'; message: string; intent: Intent; status?: Status } | { to: 'session'; status: Status };
+
+function call(c: Ctx, body: Body, heardBy?: { message?: string; job?: number }) {
+  const f = c.f;
+  const n = ++f.n;
+  const person = body.to === 'message' ? f.msgs[body.message]?.person : f.person;
+  c.calls.push({ n, ...(person ? { person } : {}), ...body });
+  if (heardBy) c.f.out[`c${n}`] = heardBy;
+}
+
+function arm(f: Fold, due: number, kind: Timer['kind'], ref: string) {
+  f.timers.push({ due, kind, ref });
+}
+
+function disarm(f: Fold, kind: Timer['kind'], ref?: string) {
+  f.timers = f.timers.filter((t) => t.kind !== kind || (ref !== undefined && t.ref !== ref));
+}
+
+/** Every timer that is due, in the order they were due; one armed meanwhile waits for the next wake. */
+function wake(c: Ctx) {
+  const f = c.f;
+  const due = f.timers.filter((t) => t.due <= c.at).sort((a, b) => a.due - b.due);
+  for (const t of due) {
+    const k = f.timers.indexOf(t);
+    if (k < 0) continue; // disarmed by one before it
+    f.timers.splice(k, 1);
+    if (t.kind === 'write') {
+      const m = f.msgs[t.ref];
+      if (m) feed(c, m, { type: 'wake' });
+    } else if (t.kind === 'think') showThinking(c, t.ref);
+    else {
+      arm(f, t.due + TICK_MS, 'tick', '');
+      tick(c);
+    }
+  }
+}
+
+type In = WriterInput extends infer I ? (I extends { at: number } ? Omit<I, 'at'> : never) : never;
+
+/** One step of a message's writer, and what it asks for: the timer, the next call, what follows its close. */
+function feed(c: Ctx, m: Msg, input: In) {
+  const f = c.f;
+  const o = write(m.w, { ...input, at: c.at } as WriterInput);
+  if (o.streaming === false) f.streaming = false;
+  if (m.w.due === undefined) disarm(f, 'write', m.name);
+  if (o.wake !== undefined) {
+    disarm(f, 'write', m.name);
+    arm(f, c.at + o.wake, 'write', m.name);
+  }
+  if (o.intent) {
+    let status: Status | undefined;
+    if (o.intent.op === 'stop') {
+      // Decided when the stop is first made: a turn that began meanwhile keeps its working status.
+      m.decided ??= { status: m.status === 'turn' ? (f.busy ? undefined : 'active') : m.status };
+      status = m.decided.status;
+    }
+    call(c, { to: 'message', message: m.name, intent: o.intent, ...(status ? { status } : {}) }, { message: m.name });
+  }
+  if (o.settled !== undefined) closed(c, m, o.settled);
+}
+
+const live = (f: Fold): Msg | undefined => (f.seg === undefined ? undefined : f.msgs[f.seg]);
+
+/** A new live message; it is posted only after the last turn's close, so the thread reads in order. */
+function open(c: Ctx): Msg {
+  const f = c.f;
+  const after = f.closer.at(-1)?.id;
+  const name = messageName(f.turn.id, ++f.turn.msgs);
+  const m: Msg = { name, ...(f.person ? { person: f.person } : {}), w: writer({ streaming: f.streaming, flushMs: f.flushMs, gated: after !== undefined }), ...(after === undefined ? {} : { after }) };
+  f.msgs[name] = m;
+  f.seg = name;
+  return m;
+}
+
+/** The live message to write into, a fresh one when it is full or there is none. */
+function into(c: Ctx): Msg {
+  const m = live(c.f);
+  if (m && isFull(m.w)) rotate(c);
+  return live(c.f) ?? open(c);
+}
+
+function drop(f: Fold, name: string) {
+  delete f.msgs[name];
+  disarm(f, 'write', name);
+}
+
+/** Messages that are through leave the state. */
+function sweep(f: Fold) {
+  for (const m of Object.values(f.msgs)) {
+    if (m.w.settled === undefined || m.w.call || m.name === f.seg) continue;
+    if (f.closer.some((j) => j.msg === m.name)) continue;
+    drop(f, m.name);
+  }
+}
+
+/** Finalize the live message; the next output starts a new one below. */
+function rotate(c: Ctx) {
+  const f = c.f;
+  if (opening(f)) closeRun(c); // an unclaimed `Started` card is done, not "continues below"
+  const m = live(f);
+  f.seg = undefined;
+  if (!m) return;
+  if (isEmpty(m.w)) return drop(f, m.name);
+  // Running steps continue in the next message; don't leave spinners behind.
+  for (const t of openTasks(m.w)) feed(c, m, { type: 'task', task: { ...t, status: 'pending', details: 'continues below ↓', elapsed: undefined } });
+  f.run = undefined; // the run's card belongs to the old message
+  m.status = 'processing';
+  feed(c, m, { type: 'close' });
+}
+
+// ---- the session: what a message and a record mean for the thread ----
+
+function received(c: Ctx, addressed: boolean) {
+  const f = c.f;
+  if (f.busy) {
+    // A message mid-turn joins the running turn; its output goes on in a fresh message below it.
+    rotate(c);
+    f.turn.pending = true;
+    return;
+  }
+  beginTurn(c);
+  f.turn.addressed = addressed;
+  // An addressed turn's message opens now, before the model answers.
+  if (addressed) openRun(c);
+}
+
+function beginTurn(c: Ctx) {
+  const f = c.f;
+  if (f.busy) return;
+  f.busy = true;
+  f.turn = { id: c.turn ?? f.turn.id, msgs: 0, start: c.at, addressed: f.turn.addressed, spoke: false, touched: false, pending: false, streamed: f.turn.streamed, ...NEW_TURN };
+  call(c, { to: 'session', status: 'processing' });
+  arm(f, c.at + TICK_MS, 'tick', '');
+}
+
+function heard(c: Ctx, e: Heard) {
+  const f = c.f;
+  const t = f.turn;
+  judge(f, e);
+  switch (e.t) {
+    case 'request':
+      if (e.phase === 'start') {
+        // A message the harness held over starts a turn, unseen until its first token.
+        if (!f.busy && t.pending) beginTurn(c);
+        return;
+      }
+      beginTurn(c);
+      if (e.phase === 'first_token') {
+        abandonRunning(c);
+        f.turn.streamed = false;
+      }
+      if (e.phase === 'first_token' || e.usage) {
+        const u = e.usage ?? { input: 0 };
+        f.ctxTokens = u.input + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
+      }
+      return;
+    case 'block':
+      beginTurn(c);
+      if (e.phase === 'end') {
+        emit(c, '', true);
+        f.block = undefined;
+        return stopThinking(c, e.id);
+      }
+      if (e.kind === 'thinking') startThinking(c, e.id, opening(f) ? 0 : f.turn.addressed && !live(f) && !f.turn.spoke ? FIRST_THINKING_CARD_MS : THINKING_CARD_MS);
+      else if (e.kind === 'tool' && e.name) {
+        if (HIDDEN_TOOLS.has(e.name)) f.hidden[taskKey(e.id)] = true;
+        else {
+          f.turn.spoke = true;
+          setTask(c, { id: e.id, name: e.name, title: `${e.name}…`, status: 'in_progress' });
+        }
+      } else if (e.kind === 'text') f.block = held();
+      return;
+    case 'live':
+      beginTurn(c);
+      if (e.kind === 'thinking') return thinkingDelta(c, e.id, e.delta);
+      if (e.delta) f.turn.streamed = true;
+      return emit(c, e.delta);
+    case 'message':
+      return beginTurn(c);
+    // A message that never streamed arrives only whole.
+    case 'text':
+      if (!f.turn.streamed && e.delta) emit(c, e.delta, true);
+      return;
+    case 'thinking':
+      return;
+    case 'tool':
+      return onTool(c, e);
+    case 'tool_result':
+      return onToolResult(c, e);
+    case 'turn_ended':
+      f.costUsd = e.costTotalUsd ?? f.costUsd;
+      return endTurn(c, e.reason === 'interrupted' ? 'interrupted' : e.detail);
+  }
+}
+
+/** Whether the turn will have been silent: what it said and did, as silence.ts counts it for a turn a person is in. */
+function judge(f: Fold, e: Heard) {
+  const t = f.turn;
+  if (e.t === 'tool' && !e.parent) {
+    if (!HIDDEN_TOOLS.has(e.name)) t.worked = true;
+    if (!NO_STEP.has(e.name)) t.since = false;
+  } else if (e.t === 'text' && e.delta.trim()) {
+    const words = unmarked(e.delta);
+    if (words !== e.delta) t.passed = true;
+    if (words) t.said = t.since = true;
+  }
+}
+
+/** Model text → the live message, without a SILENT that begins or ends its block. */
+function emit(c: Ctx, text: string, end = false) {
+  const f = c.f;
+  const first = f.block && !f.block.shown;
+  const t = f.block ? show(f.block, text, end) : unmarked(text);
+  const m = live(f);
+  if (t && first && m && endsWithText(m.w)) feed(c, into(c), { type: 'text', delta: '\n\n' });
+  if (!t) return;
+  if (t.trim()) f.turn.spoke = true;
+  closeRun(c);
+  feed(c, into(c), { type: 'text', delta: t });
+}
+
+function onTool(c: Ctx, e: Extract<Heard, { t: 'tool' }>) {
+  if (HIDDEN_TOOLS.has(e.name)) return;
+  const { cwd } = c.f.session;
+  const title = toolTitle(e.name, e.input, cwd);
+  if (e.parent) return patchTask(c, e.parent, { details: `↳ ${title}` });
+  c.f.tools[taskKey(e.id)] = { name: e.name, input: e.input };
+  const details = e.name === 'TodoWrite' ? todoDetails(e.input) : e.name === 'Bash' ? bashDetails(e.input, cwd) : editStats(e.name, e.input);
+  patchTask(c, e.id, { name: e.name, title, details, status: 'in_progress' });
+}
+
+function onToolResult(c: Ctx, e: Extract<Heard, { t: 'tool_result' }>) {
+  const f = c.f;
+  const tool = f.tools[taskKey(e.id)];
+  if (!tool) return;
+  if (FILE_TOOLS.has(tool.name) && e.ok) f.turn.touched = true;
+  const prev = f.tasks[taskKey(e.id)]?.details;
+  const details = prev?.startsWith('running') ? undefined : prev;
+  patchTask(c, e.id, { status: e.ok ? 'complete' : 'error', details, output: e.ok ? summarizeOutput(tool.name, e.output) : tail(e.output, 240) });
+}
+
+function endTurn(c: Ctx, failure?: string) {
+  const f = c.f;
+  if (!f.busy) return;
+  emit(c, '', true); // a stopped turn never sees its text block end: what it holds back is shown
+  const t = f.turn;
+  const silent = !failure && !t.said && !t.worked && t.passed;
+  const reason = failure && (failure === 'error_during_execution' ? 'interrupted' : failure);
+  disarm(f, 'tick');
+  disarm(f, 'think');
+  f.thinking = {};
+  endSteps(c, reason);
+  f.block = undefined;
+  f.tools = {};
+  const m = live(f);
+  f.seg = undefined;
+  f.busy = false;
+  if (silent) return queue(c, { kind: 'discard', ...(m ? { msg: m.name } : {}) });
+  const footer = (reason ? `⏹ ${reason} · ` : '') + fmtStatus({ ...f.session, durMs: c.at - t.start, ctxTokens: f.ctxTokens });
+  const last = m ?? open(c);
+  f.seg = undefined;
+  queue(c, { kind: 'finish', msg: last.name, footer });
+}
+
+// ---- the close of a turn's message, one after another ----
+
+function queue(c: Ctx, job: Pick<Job, 'kind' | 'msg' | 'footer'>) {
+  const f = c.f;
+  const j: Job = { id: ++f.jobs, phase: 'queued', ...job };
+  f.closer.push(j);
+  if (f.closer.length === 1) begin(c, j);
+}
+
+function begin(c: Ctx, j: Job) {
+  const f = c.f;
+  const m = j.msg === undefined ? undefined : f.msgs[j.msg];
+  j.phase = 'closing';
+  if (j.kind === 'discard') {
+    // A silent turn: what made it out (a card) goes away; no footer.
+    if (!m || isEmpty(m.w)) return m && drop(f, m.name), status(c, j, false);
+    return feed(c, m, { type: 'close' });
+  }
+  if (!m) return status(c, j, false);
+  m.status = 'turn';
+  const blocks: Block[] = [{ type: 'context', elements: [{ type: 'mrkdwn', text: j.footer ?? '' }] } as Block];
+  feed(c, m, { type: 'close', blocks });
+}
+
+/** A message's close is through. `stopped`: a stream was stopped, and carried the session's status. */
+function closed(c: Ctx, m: Msg, stopped: boolean) {
+  const j = c.f.closer[0];
+  if (!j || j.msg !== m.name || j.phase !== 'closing') return; // a rotated message: nothing follows
+  if (j.kind === 'finish') return status(c, j, stopped);
+  feed(c, m, { type: 'discard' });
+  if (m.w.call) j.phase = 'deleting';
+  else status(c, j, false);
+}
+
+/** `set`: the stop carried a status. Otherwise (no stream, edit mode, a failure, silent) it is set here. */
+function status(c: Ctx, j: Job, set: boolean) {
+  if (set || c.f.busy) return working(c, j);
+  j.phase = 'active';
+  call(c, { to: 'session', status: 'active' }, { job: j.id });
+}
+
+/** A turn that began while this closed keeps its working status, whatever landed last. */
+function working(c: Ctx, j: Job) {
+  if (!c.f.busy) return finished(c, j);
+  j.phase = 'processing';
+  call(c, { to: 'session', status: 'processing' }, { job: j.id });
+}
+
+function finished(c: Ctx, j: Job) {
+  const f = c.f;
+  f.closer = f.closer.filter((x) => x.id !== j.id);
+  for (const m of Object.values(f.msgs)) if (m.after === j.id) feed(c, m, { type: 'release', show: true });
+  const next = f.closer[0];
+  if (next) begin(c, next);
+}
+
+/** The outcome of a call. */
+function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' }>) {
+  const f = c.f;
+  const who = f.out[`c${i.call}`];
+  if (!who) return;
+  delete f.out[`c${i.call}`];
+  const head = f.closer[0];
+  if (who.job !== undefined) {
+    if (!head || head.id !== who.job) return;
+    return head.phase === 'active' ? working(c, head) : finished(c, head);
+  }
+  const m = who.message === undefined ? undefined : f.msgs[who.message];
+  if (!m) return;
+  feed(c, m, i.type === 'done' ? { type: 'done', ...(i.ts === undefined ? {} : { ts: i.ts }) } : { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }), ...(i.message === undefined ? {} : { message: i.message }) });
+  if (head && head.msg === m.name && head.phase === 'deleting' && !m.w.call) status(c, head, false);
+}
+
+// ---- steps and their runs (the runner's timeline.ts) ----
+
+const mint = (f: Fold, kind: 'run' | 'think') => `${kind}-${++f.minted}`;
+const runOf = (f: Fold): Run | undefined => (f.run === undefined ? undefined : f.runs[f.run]);
+const stepsOf = (f: Fold, run: Run) => run.steps.flatMap((id) => f.tasks[taskKey(id)] ?? []);
+
+/** The opening card is still waiting for its first step. */
+function opening(f: Fold) {
+  const run = runOf(f);
+  return !!run?.opening && !run.closed && !run.steps.length;
+}
+
+function newRun(f: Fold, o: Partial<Run> = {}): Run {
+  const run: Run = { id: mint(f, 'run'), steps: [], closed: false, ...o };
+  f.runs[run.id] = run;
+  f.run = run.id;
+  return run;
+}
+
+/** The turn's first card, before the model shows anything: `Started`, which the first step replaces. */
+function openRun(c: Ctx) {
+  const m = into(c);
+  const run = newRun(c.f, { opening: true });
+  feed(c, m, { type: 'task', task: { id: run.id, title: OPENING, status: 'in_progress', opening: true } });
+}
+
+/** Settle an unclaimed opening card: done (text came first) or failed with `reason`. */
+function settleOpening(c: Ctx, reason?: string) {
+  const run = runOf(c.f)!;
+  run.closed = true;
+  const done: Task = { id: run.id, title: OPENING, status: 'complete', final: true, opening: true };
+  const m = live(c.f);
+  if (m) feed(c, m, { type: 'task', task: reason ? { ...done, status: 'error', details: reason } : done });
+}
+
+function setTask(c: Ctx, t: Task, tick = false) {
+  const f = c.f;
+  const k = taskKey(t.id);
+  // An update to a settled step would land mid-text or open a stray card, so it is only remembered.
+  if (f.settled[k]) return void (f.tasks[k] = t);
+  if (t.status === 'in_progress' && !f.started.some(([id]) => id === t.id)) f.started.push([t.id, c.at]);
+  f.tasks[k] = t;
+  const m = into(c); // may rotate first, which drops the current run
+  let run = runOf(f);
+  if (!run?.steps.includes(t.id)) {
+    if (!run || run.closed) run = newRun(f);
+    run.steps.push(t.id);
+  }
+  feed(c, m, { type: 'task', task: rollup(run.id, stepsOf(f, run), run.closed), tick });
+}
+
+function patchTask(c: Ctx, id: string, patch: Partial<Task>, tick = false) {
+  const f = c.f;
+  const k = taskKey(id);
+  if (f.hidden[k] || f.abandoned[k]) return;
+  const next: Task = { ...(f.tasks[k] ?? { id, title: '…', status: 'in_progress' }) };
+  for (const [key, v] of Object.entries(patch)) if (v !== undefined || key === 'details') (next as unknown as Record<string, unknown>)[key] = v;
+  if (patch.waiting) next.elapsed = undefined;
+  setTask(c, next, tick);
+}
+
+/**
+ * Text is about to follow: the run is closed and takes no more updates, which
+ * would land mid-text. If nothing in it runs it folds into its summary now;
+ * otherwise its card stays as it is until the end of the turn.
+ */
+function closeRun(c: Ctx) {
+  const f = c.f;
+  const run = runOf(f);
+  const m = live(f);
+  if (!run || run.closed || !m) return;
+  if (opening(f)) return settleOpening(c);
+  run.closed = true;
+  for (const id of run.steps) f.settled[taskKey(id)] = true;
+  const steps = stepsOf(f, run);
+  if (steps.some((s) => s.status === 'in_progress')) {
+    run.seg = m.name;
+    f.overtaken.push(run.id);
+  } else feed(c, m, { type: 'task', task: rollup(run.id, steps, true) });
+}
+
+/**
+ * A model call starts: every tool result of the previous one has arrived, so
+ * a step still running never ran (a call that broke off and was retried). It
+ * leaves its run; a card left with no steps says so.
+ */
+function abandonRunning(c: Ctx) {
+  const f = c.f;
+  for (const id of new Set([...(f.run === undefined ? [] : [f.run]), ...f.overtaken])) {
+    const run = f.runs[id];
+    if (!run) continue;
+    const orphans = run.steps.filter((s) => {
+      const t = f.tasks[taskKey(s)];
+      return t?.status === 'in_progress' && !isThinking(t);
+    });
+    if (!orphans.length) continue;
+    const first = f.tasks[taskKey(orphans[0]!)]!;
+    run.steps = run.steps.filter((s) => !orphans.includes(s));
+    for (const s of orphans) {
+      delete f.tasks[taskKey(s)];
+      f.started = f.started.filter(([x]) => x !== s);
+      f.abandoned[taskKey(s)] = true;
+    }
+    const m = run.seg === undefined ? live(f) : f.msgs[run.seg];
+    const steps = stepsOf(f, run);
+    // A spinner with nothing behind it must go; a closed run's card otherwise waits for the end of the turn.
+    if (!steps.length) m && feed(c, m, { type: 'task', task: { id: run.id, title: first.title, status: 'pending', details: 'not run', final: true } });
+    else if (!run.closed) m && feed(c, m, { type: 'task', task: rollup(run.id, steps, false) });
+  }
+  // A run emptied by its orphans is over; the opening card's run is still waiting for its first step.
+  const run = runOf(f);
+  if (run && !run.steps.length && !opening(f)) f.run = undefined;
+  f.overtaken = f.overtaken.filter((id) => f.runs[id]?.steps.length);
+}
+
+/** Live elapsed time on slow steps. */
+function tick(c: Ctx) {
+  const f = c.f;
+  for (const [id, t0] of [...f.started]) {
+    const t = f.tasks[taskKey(id)];
+    if (t?.status !== 'in_progress' || t.waiting || isThinking(t)) continue;
+    const ms = c.at - t0;
+    if (ms >= 4000) patchTask(c, id, { elapsed: fmtDuration(ms) }, true);
+  }
+}
+
+/** The turn is over: running steps show as interrupted, the run closes, the state clears. `failure`: why, for an unclaimed opening card. */
+function endSteps(c: Ctx, failure?: string) {
+  const f = c.f;
+  if (opening(f)) settleOpening(c, failure);
+  const interrupt = (id: string) => {
+    const t = f.tasks[taskKey(id)];
+    if (t?.status === 'in_progress') f.tasks[taskKey(id)] = { ...t, status: 'error', details: 'interrupted', interrupted: true };
+  };
+  for (const id of f.overtaken) {
+    const run = f.runs[id];
+    if (!run) continue;
+    run.steps.forEach(interrupt);
+    const m = run.seg === undefined ? undefined : f.msgs[run.seg];
+    if (m) feed(c, m, { type: 'task', task: rollup(run.id, stepsOf(f, run), true) });
+  }
+  const run = runOf(f);
+  if (run && !run.closed) {
+    run.steps.forEach(interrupt);
+    closeRun(c);
+  }
+  f.run = undefined;
+  f.runs = {};
+  f.overtaken = [];
+  f.tasks = {};
+  f.hidden = {};
+  f.started = [];
+  f.settled = {};
+  f.abandoned = {};
+}
+
+// ---- thinking cards (the runner's thinking.ts) ----
+
+/** Thinking block `key` started; its card shows after `delay` ms if it is still going (0: now). */
+function startThinking(c: Ctx, key: string, delay: number) {
+  const f = c.f;
+  disarm(f, 'think', key);
+  f.thinking[taskKey(key)] = { started: c.at, id: mint(f, 'think'), notes: '', waiting: true };
+  if (delay <= 0) showThinking(c, key);
+  else arm(f, c.at + delay, 'think', key);
+}
+
+function showThinking(c: Ctx, key: string) {
+  const b = c.f.thinking[taskKey(key)];
+  if (!b?.waiting) return;
+  b.waiting = false;
+  setTask(c, { id: b.id, title: 'Thinking…', status: 'in_progress', details: tail(b.notes) });
+}
+
+function thinkingDelta(c: Ctx, key: string, text: string) {
+  const b = c.f.thinking[taskKey(key)];
+  if (!b || !text) return;
+  b.notes += text;
+  if (!b.waiting) patchTask(c, b.id, { details: tail(b.notes) });
+}
+
+function stopThinking(c: Ctx, key: string) {
+  const f = c.f;
+  const b = f.thinking[taskKey(key)];
+  if (!b) return;
+  delete f.thinking[taskKey(key)];
+  if (b.waiting) return disarm(f, 'think', key);
+  const secs = Math.max(1, Math.round((c.at - b.started) / 1000));
+  patchTask(c, b.id, { title: `Thought for ${secs}s`, status: 'complete', details: tail(b.notes) });
+}
+
+export { SILENT };
