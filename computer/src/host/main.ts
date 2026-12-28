@@ -77,6 +77,8 @@ import { offloadRelay } from './offload-relay.js';
 import { hostPreviews } from './previews.js';
 import { startHostTelemetry, workspaceTelemetry } from './telemetry.js';
 import { diskReport, hostSampler } from './sample.js';
+import { blindness, CHECK_MS, memoryRelief, readCgroupMemory, runnersSlice, sliceFigures as mb } from './memory-pressure.js';
+import { unitName } from './sandbox/podman-args.js';
 import { runnerGone, traceFields } from './trace.js';
 import { startGate } from './start-gate.js';
 import { type SessionNames, sessionIndex } from './session-index.js';
@@ -327,19 +329,43 @@ function ensureRunner(spec: SessionSpec, f: Fields, first?: HostCredentials): Pr
   return s.runner;
 }
 
-setInterval(() => {
+/** Runners that may be asked to exit for idleness, with how long each has been idle. */
+function idleRunners() {
+  const out: { r: Runner; idleMs: number; kept?: number }[] = [];
   for (const r of runners.values()) {
     if (api.workRunning(r.report)) r.lastDelivery = Date.now(); // idle counts from the end of the last subagent or upload
     // A kept runner of another release (release.ts) goes sooner, idle counted from this host's start at the earliest.
     const kept = keptIdleMs.get(r.id);
-    const idleFor = Date.now() - (kept === undefined ? r.lastDelivery : Math.max(r.lastDelivery, HOST_STARTED));
-    if (!r.exiting && r.report?.status !== 'busy' && idleFor > (kept ?? IDLE_MS) && !api.terminalsOpen(api.sessionOf(r.id))) {
-      log.info(kept === undefined ? 'idle, asking runner to exit' : 'idle runner of the release before, asking it to exit', r.sessionId);
-      r.exiting = true;
-      send(r.sock, { t: 'exit' } satisfies HostToRunner);
-    }
+    const idleMs = Date.now() - (kept === undefined ? r.lastDelivery : Math.max(r.lastDelivery, HOST_STARTED));
+    if (!r.exiting && r.report?.status !== 'busy' && !api.terminalsOpen(api.sessionOf(r.id))) out.push({ r, idleMs, kept });
+  }
+  return out;
+}
+const exitIdle = (r: Runner) => ((r.exiting = true), send(r.sock, { t: 'exit' } satisfies HostToRunner));
+setInterval(() => {
+  for (const { r, idleMs, kept } of idleRunners()) {
+    if (idleMs <= (kept ?? IDLE_MS)) continue;
+    log.info(kept === undefined ? 'idle, asking runner to exit' : 'idle runner of the release before, asking it to exit', r.sessionId);
+    exitIdle(r);
   }
 }, Math.min(60_000, Math.max(1000, IDLE_MS / 4))).unref();
+// Work 216: the runners slice near its MemoryHigh stalls the whole host; idle runners go early (memory-pressure.ts).
+const RUNNERS_SLICE = runnersSlice(runnerUser(RUNNER_USER)?.uid ?? process.getuid?.() ?? 0);
+const sliceExpected = () => LAUNCH === 'podman' && runners.size > 0; // the slice may be missing before the first runner
+setInterval(memoryRelief({
+  slice: RUNNERS_SLICE, unit: (id) => (LAUNCH === 'podman' ? unitName(id) : undefined),
+  idle: () => idleRunners().map(({ r, idleMs }) => ({ id: r.id, r, idleMs, used: undefined as number | undefined, background: !!r.report?.background,
+    previewing: !!sandbox?.previews.ports.all().some((e) => e.id === r.id && e.name) })),
+  stop: ({ r, idleMs, used, previewing, background }, m) => {
+    log.info(`runners slice at ${mb(m).runners_mem_mb} of ${mb(m).runners_high_mb} MiB: asking an idle runner to exit`, r.sessionId);
+    tm.emit('runner.reclaimed', { ...traceFields(r), data: { idle_s: Math.round(idleMs / 1000), previewing, background,
+      ...(used !== undefined && { runner_mem_mb: Math.round(used / 2 ** 20) }), ...mb(m) } });
+    exitIdle(r);
+  },
+  unrelieved: (bytes, m) => (log.warn(`runners slice at ${mb(m).runners_mem_mb} of ${mb(m).runners_high_mb} MiB and no idle runner left to ask`),
+    tm.emit('runner.reclaim_unrelieved', { data: { short_mb: Math.round(bytes / 2 ** 20), ...mb(m) } })),
+  expected: sliceExpected, blind: (why) => log.warn(`runners slice ${RUNNERS_SLICE} ${why}: idle runners are not stopped under memory pressure`),
+}), CHECK_MS).unref();
 
 // ---------------------------------------------------------------- gateway link (gateway-link.ts)
 
@@ -544,6 +570,7 @@ const emitSample = () =>
     telemetry_dropped: telemetry.dropped,
     ...sandbox?.health(),
     model_proxy_down_s: subs.downS(),
+    ...((m) => ({ ...mb(m), ...(sliceExpected() && { runners_slice_blind: blindness(m) }) }))(readCgroupMemory(RUNNERS_SLICE)),
   }) });
 emitSample();
 setInterval(emitSample, 60_000).unref();
