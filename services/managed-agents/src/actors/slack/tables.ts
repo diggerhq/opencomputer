@@ -21,8 +21,10 @@ export const threads = {
   keyOf(sql: Sql, sessionId: string): string | undefined {
     return sql.exec<{ key: string }>("SELECT key FROM thread WHERE session_id = ?", sessionId)[0]?.key;
   },
-  put(sql: Sql, key: string, sessionId: string): void {
+  /** Record a thread's session, the first for good. The session that has it. */
+  put(sql: Sql, key: string, sessionId: string): string {
     sql.exec("INSERT INTO thread (key, session_id) VALUES (?, ?) ON CONFLICT(key) DO NOTHING", key, sessionId);
+    return this.sessionOf(sql, key)!;
   },
 };
 

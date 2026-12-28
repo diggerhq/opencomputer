@@ -13,9 +13,8 @@
 // open declines every one of them (work 084 A6, replyToPrompts).
 
 import { randomUUID } from 'node:crypto';
-import path from 'node:path';
 import type { KnownBlock } from '@slack/types';
-import { encodeActionId } from '../protocol.js';
+import { approvalPrompt, decidedPlan, MODE_LABEL, PLAN_TITLE, type Question, questionBlocks, questionPrompt as questionMessage } from '../../contracts/slack/ask-prompts.js';
 import type { Said } from './names.js';
 import type { Display } from './display.js';
 import type { GateAsk, GateDecision } from './harness/types.js';
@@ -26,6 +25,9 @@ import { REQUEST_SECRET_TOOL } from './session-secrets.js';
 import type { SessionInfo } from './session.js';
 import type { Silence } from './silence.js';
 import { sessionNames } from './spec-view.js';
+
+export { previewFor, waitingLine } from '../../contracts/slack/ask-prompts.js';
+import { previewFor } from '../../contracts/slack/ask-prompts.js';
 import { START_THREAD_TOOL } from './spawn.js';
 import { POST_THREAD_TOOL } from './threads.js';
 import type { Surface } from './api/surface.js';
@@ -78,9 +80,6 @@ export function mayAnswer(p: Pick<Pending, 'asked'>, role: 'owner' | 'driver' | 
   return role !== 'driver' || p.asked === userId;
 }
 
-/** The line under a prompt's buttons; `Waiting on <@asked> · ` first when a driver's message caused it. */
-export const waitingLine = (asked: string | undefined, text: string) => (asked ? `Waiting on <@${asked}> · ${text}` : text);
-
 /** Open prompts (permission / question) waiting on a Slack button, by prompt id. */
 export const prompts = new Map<string, Pending>();
 
@@ -108,9 +107,6 @@ function closeAs(res: GateDecision, said?: string, reply?: Reply): [AskStatus, A
 
 const nameOf = (r: Resolution) => r.actor.name || r.actor.id;
 
-/** How a plan approval names the mode it switched to. */
-const MODE_LABEL: Record<string, string> = { default: 'asking before edits', acceptEdits: 'auto-accepting edits', auto: 'auto mode', bypassPermissions: 'bypassing permissions' };
-
 /** The mode an approved plan continues in. A thread that was not asking before its plan does not ask after it. */
 export function modeAfterPlan(info: Pick<SessionInfo, 'mode' | 'modeBeforePlan'>, acceptEdits: boolean): SessionInfo['mode'] {
   const before = info.mode === 'plan' ? info.modeBeforePlan : info.mode;
@@ -124,7 +120,7 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
   const bypass = isPlan && modeAfterPlan(host.info, false) === 'bypassPermissions';
   if (!isPlan) host.patchTask(ask.id, { details: 'waiting for approval ↓', waiting: true });
   const title = isPlan
-    ? 'Plan ready for review'
+    ? PLAN_TITLE
     : name === START_THREAD_TOOL
       ? 'Claude wants to start a new thread'
       : name === SEND_FILE_TOOL
@@ -136,45 +132,14 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
         : (ask.title ?? `Claude wants to use ${name}`);
   const description = ask.description ?? ask.reason;
   const preview = previewFor(name, host.display.input(input), host.info.cwd); // filtered before it is cut
-  const buttons: { text: string; value: string; style?: 'primary' | 'danger' }[] = isPlan
-    ? [
-        ...(bypass
-          ? [{ text: 'Approve', value: 'allow', style: 'primary' as const }]
-          : [
-              { text: 'Approve · auto-accept edits', value: 'accept', style: 'primary' as const },
-              { text: 'Approve · ask before edits', value: 'allow' },
-            ]),
-        { text: 'Keep planning', value: 'deny' },
-      ]
-    : [
-        { text: 'Allow', value: 'allow', style: 'primary' },
-        ...(ask.canRemember ? [{ text: `Allow ${name} for this session`, value: 'always' }] : []),
-        { text: 'Deny', value: 'deny', style: 'danger' },
-      ];
-  const head: KnownBlock[] = [
-    { type: 'section', text: { type: 'mrkdwn', text: `*${title}*${description ? `\n${description}` : ''}` } },
-    ...(preview ? [{ type: 'markdown', text: preview } as KnownBlock] : []),
-  ];
   const api = relay();
   const tracked = host.asks?.open(
     { kind: 'approval', approval: { toolName: name, callId: ask.id, input: input as never, title, ...(description ? { description } : {}), alwaysAllows: isPlan ? (bypass ? null : 'acceptEdits') : ask.canRemember ? name : null } },
     api.resolve,
   );
   const pid = tracked?.id ?? local; // the ask's id, so a button names its ask (work 118, section 40.11)
-  const ts = await host.thread.post(title, [
-    ...head,
-    {
-      type: 'actions',
-      elements: buttons.map((b) => ({
-        type: 'button',
-        text: { type: 'plain_text', text: b.text },
-        action_id: encodeActionId(sessionNames(host.info).buttonAddress, pid, b.value),
-        value: b.value,
-        ...(b.style ? { style: b.style } : {}),
-      })),
-    },
-    { type: 'context', elements: [{ type: 'mrkdwn', text: waitingLine(asked, 'or reply here to decline and say what to do instead') }] },
-  ]);
+  const { head, blocks } = approvalPrompt({ key: sessionNames(host.info).buttonAddress, id: pid, tool: name, title, note: description, preview, plan: isPlan, bypass, remember: !!ask.canRemember, asked });
+  const ts = await host.thread.post(title, blocks as KnownBlock[]);
 
   return new Promise<GateDecision>((resolve) => {
     let done = false;
@@ -189,7 +154,7 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
       if (isPlan) {
         host.rotate();
         const md = `${label}${who ? ` · ${who}` : ''}`;
-        await host.thread.update(ts, md, [...head, { type: 'context', elements: [{ type: 'mrkdwn', text: md }] }], 'update prompt');
+        await host.thread.update(ts, md, decidedPlan(head, md) as KnownBlock[], 'update prompt');
         return;
       }
       host.patchTask(ask.id, { details: `${label}${who ? ` by ${who}` : ''}`, waiting: false });
@@ -271,37 +236,14 @@ export async function questionPrompt(
   const answers: Record<string, string> = {};
   /** Not answered yet; a reply that is only a file answers with no words. */
   const unanswered = (q: { question: string }) => answers[q.question] === undefined;
-  const render = (final = false): KnownBlock[] =>
-    qs.flatMap((q, qi): KnownBlock[] => {
-      const a = answers[q.question];
-      const head: KnownBlock = {
-        type: 'section',
-        text: { type: 'mrkdwn', text: `*${q.header ?? 'Question'}* — ${q.question}${a ? `\n→ *${a}*` : ''}` },
-      };
-      if (a || final) return [head];
-      return [
-        head,
-        {
-          type: 'actions',
-          elements: q.options.map((o: any, oi: number) => ({
-            type: 'button',
-            text: { type: 'plain_text', text: host.display.input(String(o.label)).slice(0, 75) },
-            action_id: encodeActionId(sessionNames(host.info).buttonAddress, pid, `${qi}.${oi}`),
-            value: `${qi}.${oi}`,
-          })),
-        },
-        ...(q.options.some((o: any) => o.description)
-          ? [
-              {
-                type: 'context',
-                elements: [
-                  { type: 'mrkdwn', text: host.display.input(q.options.map((o: any) => `*${o.label}*: ${o.description}`).join('  ·  ')).slice(0, 2900) },
-                ],
-              } as KnownBlock,
-            ]
-          : []),
-      ];
-    });
+  const shape = (): Parameters<typeof questionBlocks>[0] => ({
+    key: sessionNames(host.info).buttonAddress,
+    id: pid,
+    questions: qs.map((q): Question => ({ header: q.header ?? 'Question', text: q.question, options: q.options })),
+    answers: qs.map((q) => answers[q.question]),
+    shown: (x) => host.display.input(x),
+  });
+  const render = (final = false) => questionBlocks({ ...shape(), final }) as KnownBlock[];
   const api = relay();
   const tracked = host.asks?.open(
     {
@@ -321,10 +263,7 @@ export async function questionPrompt(
   );
   const pid = tracked?.id ?? local;
   let lastUser: string | undefined;
-  const ts = await host.thread.post(qs[0]?.question ?? 'Question', [
-    ...render(),
-    { type: 'context', elements: [{ type: 'mrkdwn', text: waitingLine(asked, 'or reply here with your own answer') }] },
-  ]);
+  const ts = await host.thread.post(qs[0]?.question ?? 'Question', questionMessage({ ...shape(), asked }) as KnownBlock[]);
 
   return new Promise<GateDecision>((resolve) => {
     let done = false;
@@ -418,42 +357,4 @@ export async function questionPrompt(
       void finish({ behavior: 'deny', message: why }, `dismissed by ${nameOf(r)}`, r.how);
     });
   });
-}
-
-/** What the prompt shows of the tool call: the command, the edit as a diff, the plan. */
-export function previewFor(name: string, input: any, cwd: string): string | undefined {
-  const fence = (s: string, n = 2500) => '```\n' + (s.length > n ? s.slice(0, n) + '\n…' : s) + '\n```';
-  switch (name) {
-    case 'Bash':
-      return fence(String(input.command ?? ''));
-    case 'Edit':
-      // A unified diff where the harness gives one (Codex's file changes); Claude's Edit gives old and new.
-      if (typeof input.diff === 'string') return `\`${path.relative(cwd, input.file_path ?? '')}\`\n` + fence(input.diff);
-      return (
-        `\`${path.relative(cwd, input.file_path ?? '')}\`\n` +
-        fence(
-          String(input.old_string ?? '')
-            .split('\n')
-            .map((l) => '- ' + l)
-            .join('\n') +
-            '\n' +
-            String(input.new_string ?? '')
-              .split('\n')
-              .map((l) => '+ ' + l)
-              .join('\n'),
-        )
-      );
-    case 'Write':
-      return `\`${path.relative(cwd, input.file_path ?? '')}\`\n` + fence(String(input.content ?? ''), 1500);
-    case 'ExitPlanMode':
-      return String(input.plan ?? '').slice(0, 11000);
-    case START_THREAD_TOOL:
-      return `↳ ${input.task ?? ''}${input.brief ? `\nBrief: \`${input.brief}\`` : ''}${input.under ? `\nUnder: ${input.under}` : ''}`;
-    case POST_THREAD_TOOL:
-      return `${input.thread ?? ''}\n` + fence(String(input.text ?? ''), 1500);
-    case SEND_FILE_TOOL:
-      return `\`${path.relative(cwd, path.resolve(cwd, input.path ?? ''))}\`` + (input.comment ? `\n> ${String(input.comment).slice(0, 500)}` : '');
-    default:
-      return fence(JSON.stringify(input, null, 2), 1500);
-  }
 }

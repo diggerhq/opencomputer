@@ -1,7 +1,7 @@
 // The Slack actor's storage (tracks and threads, spec 35.4): Computer's Slack tables unchanged,
 // its settings, and the added `link`, `thread`, `meta` and `marks` (marks.ts). Slack's event ids go to the shared module's `idem`, so
 // `slack_events` is not here, and its queue is owed `process` calls, so `slack_queue` is not either.
-// One step until the first deploy: the steps before it were folded in, as nothing had stored them yet.
+// The first step holds every one from before the first deploy, folded in, as nothing had stored them yet.
 
 import { type Sql } from "../../durable/sql.js";
 
@@ -48,4 +48,6 @@ export const STEPS: ((sql: Sql) => void)[] = [
   },
   // What Slack calls a person (`Ana`) or a conversation (`#eng`), as it last said (names.ts).
   (sql) => sql.exec("CREATE TABLE IF NOT EXISTS called (id TEXT PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL)"),
+  // The writer of a session's Slack thread (writers.ts).
+  (sql) => sql.exec("CREATE TABLE writer (session_id TEXT PRIMARY KEY, id TEXT UNIQUE, gone INTEGER NOT NULL DEFAULT 0)"),
 ];

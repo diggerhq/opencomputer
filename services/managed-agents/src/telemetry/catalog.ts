@@ -69,6 +69,39 @@ export const CATALOG = {
   'dispatch.replied': gateway('method', 'code'),
   // A call of an actor's owed outbox (durable/outbox.ts) that ran out of tries and went to the dead list.
   'owed.dead': gateway('actor', 'group', 'call', 'tries', 'error'),
+  // A thread writer went while it might have made a message it had not recorded, and the next one looked: found (one
+  // message, taken over) | absent (sent now) | unreadable (sent now, perhaps twice).
+  'thread.recovered': gateway('found'),
+  // The feed dropped what it folded since its last keep and began again from the log (feed.ts): resent | epoch |
+  // unheld | reset. `shortened`: how many messages a person saw get shorter by it.
+  'thread.restarted': gateway('why', 'shortened'),
+  // One per message whose shown text is taken back, the one allowed case (design 029, "Unconfirmed text").
+  // `known` false: an object that woke found the log turned with the message open, and cannot tell whether text had
+  // gone out past what was kept. Counted with those, this is an upper bound.
+  'thread.shortened': gateway('why', 'known', 'from_chars', 'to_chars'),
+  // A Slack call of the fold failed for good. The session's log says so too (`delivery.failed`) once its machine takes the record.
+  'thread.lost': gateway('key', 'what', 'code'),
+  // The writer's alarm read the session's log and found events its feed was never told of (design 029 S4, catch-up).
+  // `woke`: the alarm woke the object, which reads from its stored cursor either way: not a count of lost calls.
+  'thread.caught_up': gateway('events', 'woke'),
+  // A Slack call the fold asked for under a generation that does not hold the thread: not sent. What the runner's
+  // own call is compared with (pipe `slack_shadow`), found by `session_key` and the turn (`public_turn_id`, absent
+  // outside one). The text is named by where it lies, never carried.
+  'shadow.call': gateway('public_turn_id', 'method', 'requested_at', 'generation', 'text_chars', 'first_item', 'first_offset', 'last_item', 'last_offset'),
+  // A create with a stored send time was retried after two minutes without readable history. A possible duplicate.
+  'thread.blind_resend': gateway('method'),
+  // What Slack would not take, not told to its session for good: `reason` gone (the host has not had the session for ten minutes) | late
+  // (owed for 23 h: the host may have forgotten the key). And at each retry, what still waits.
+  'thread.lost_dropped': gateway('reason', 'kind', 'age_ms'),
+  'thread.lost_owed': gateway('count', 'oldest_ms'),
+  // A session's writer asked for at a dispatch (`kept` claimed | had_one | none: it holds no thread). `wanted`: the Computer's city;
+  // `city`: where the one offered was made, of `made` tries. The share with `same_city` false is what a move of placement would show in.
+  'thread.writer_claimed': gateway('kept', 'wanted', 'city', 'same_city', 'made'),
+  // A session's turn was announced to a writer that is not its own: `reason` retired (its session was deleted) | session | thread.
+  'thread.open_refused': gateway('reason'),
+  // A read of the session's log failed (design 029 S4, catch-up). The feed reads again, slower each time: a writer
+  // that never reads its log is this event again and again, and no `thread.caught_up`.
+  'thread.log_unread': gateway('epoch', 'seq'),
   'host.connected': gateway('host_version'),
   'host.disconnected': gateway('host_version', 'close_code'),
   'interaction.received': gateway('kind'),

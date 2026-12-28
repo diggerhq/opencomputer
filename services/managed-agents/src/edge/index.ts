@@ -332,6 +332,7 @@ import type { OrgRpc } from "../actors/org/contract.js";
 import type { ActorEnv } from "../actors/addresses.js";
 import { SlackDurableObject } from "../actors/slack/durable-object.js";
 import { CiQueueDurableObject } from "../actors/ci-queue/durable-object.js";
+import { ThreadWriterDurableObject } from "../actors/thread-writer/durable-object.js";
 import type { ComputerEdgeEnv } from "../actors/computer/config.js";
 import { computerOf, reservedName } from "../http/computer-objects.js";
 import { isPoolId } from "../ids/computer-names.js";
@@ -361,6 +362,7 @@ export {
   SessionDurableObject,
   SessionLogDurableObject,
   SlackDurableObject,
+  ThreadWriterDurableObject,
   WorkIndexDurableObject,
 };
 

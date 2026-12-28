@@ -10,7 +10,7 @@ import { type SlackEcho } from "../org/contract.js";
 import { type BillingNotice, type BillingNoticeResult, type SlackGrant, type SlackRpc } from "./contract.js";
 import { POSTED_BY, POSTED_FOR } from "../../slack-api/posted-for.js";
 import { type Reply } from "../../durable/rpc-reply.js";
-import { type ActorEnv, logOf, orgOf, slackOf, computerOf } from "../addresses.js";
+import { type ActorEnv, logOf, orgOf, slackOf, computerOf, threadWriterOf } from "../addresses.js";
 import { alarms } from "../../durable/alarms.js";
 import { type Emitter, emitter } from "../../telemetry/log-emitter.js";
 import { slackTsMs, type TelemetryEnv } from "../../telemetry/gateway.js";
@@ -85,7 +85,8 @@ import { surfaceIdFor } from "../../ids/surface-ids.js";
 import { marks } from "./marks.js";
 import { Names } from "./names.js";
 import { links, settings, threads } from "./tables.js";
-import { owePost, oweProcess, postGroup, processGroup } from "./outbox.js";
+import { eraseGroup, writers } from "./writers.js";
+import { type OwedPost, owePost, oweProcess, postGroup, processGroup } from "./outbox.js";
 import { STEPS } from "./schema.js";
 import { tellBilling } from "./billing-notices.js";
 import { announce } from "./announcements.js";
@@ -422,7 +423,8 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
         console.warn(JSON.stringify({ level: "warn", event: "slack.session_refused", code: created.code }));
         return false;
       }
-      threads.put(this.sql, key, sid);
+      // A thread announced here meanwhile (`announce`) has it: the next try finds that session, and asks whether this person may write to it.
+      if (threads.put(this.sql, key, sid) !== sid) throw new Error("another session has the thread");
     }
 
     // The turn.
@@ -737,16 +739,32 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       const { from, to } = body as { from: string; to: string };
       return orgOf(this.env, this.org()).linkPerson(from, to);
     }
+    if (call === "eraseWriter") return threadWriterOf(this.env, (body as { id: string }).id).erase();
     if (call === "changed") return computerOf(this.env, this.org()).changed("slack");
     if (call === "memberLeft") return computerOf(this.env, this.org()).memberLeft(body as string);
     if (call === "post") {
-      const { method, body: args } = body as { method: string; body: Record<string, unknown> };
+      const post = body as OwedPost;
+      if (post.writer && (await this.byWriter(post, post.writer))) return;
+      const { method, body: args } = post;
       const result = await this.slack(method, args);
       // Rate limited: tried again on the post schedule, not before Slack's Retry-After; other refusals are final.
       if (slackRateLimited(result)) throw new RetryAfter(`${method}: ${result.error}`, result.retryAfterMs ?? 0);
       return;
     }
     console.warn(JSON.stringify({ level: "warn", event: "slack.owed_unknown", call }));
+  }
+
+  /** Whether the thread's writer answers for the post: it took it, or its session is deleted and nobody sends it. */
+  private async byWriter({ method, body }: OwedPost, writer: NonNullable<OwedPost["writer"]>): Promise<boolean> {
+    const { teamId, channelId, threadTs } = parseSessionKey(writer.thread)!;
+    const answer = await threadWriterOf(this.env, writer.id).post({
+      org: this.org(),
+      thread: { team: teamId, channel: channelId, ts: threadTs },
+      method,
+      args: body,
+      ...(writer.key ? { key: writer.key } : {}),
+    });
+    return answer !== "not_holder";
   }
 
   private sendOwedNow(): Promise<void> {
@@ -1006,7 +1024,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
 
 
   /** A child of a Slack thread's session: its brief posted at the top level of the parent's channel, once, and that thread recorded as the child's. */
-  async announce(child: { sessionId: string; parent: string; brief: string }): Promise<{ threadKey: string }> {
+  async announce(child: { sessionId: string; parent: string; brief: string }): Promise<{ threadKey: string | null }> {
     await this.ready();
     this.org();
     return announce(this.sql, (method, body) => this.slack(method, body), child);
@@ -1087,6 +1105,16 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     });
     // Off SessionLog's call: Slack's answers are this actor's to wait for.
     this.ctx.waitUntil(this.sendPosts([key]));
+  }
+
+  /** Reads its own rows and nothing else: a claim is made beside a turn's start (thread-writer/claim.ts). */
+  async threadWriter(key: string, session: string, candidate: string): Promise<string | null> {
+    return this.sql.transaction(() => writers.claim(this.sql, key, session, candidate));
+  }
+
+  async sessionGone(sessionId: string): Promise<void> {
+    this.sql.transaction(() => writers.gone(this.sql, sessionId));
+    this.ctx.waitUntil(owed.run(this.sql, (call, body) => this.sendOwed(call, body), Date.now(), this.owedEmit, eraseGroup(sessionId)));
   }
 
   async held(sessionId: string): Promise<void> {
