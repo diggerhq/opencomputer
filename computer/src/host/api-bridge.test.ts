@@ -72,6 +72,19 @@ describe('apiBridge', () => {
     b.stop();
   });
 
+  it('the platform records what a surface could not show, and no event of the host\'s own', async () => {
+    const w = fakeWriter();
+    const g = gateway();
+    const b = apiBridge({ send: g.send, writer: async () => w.port, disk: () => [], flushMs: 10_000 });
+    b.open(S, 1, 0);
+    await b.api(frame('a1', 'host.record', { type: 'terminal.opened', data: {} }));
+    expect(w.calls).toEqual([]);
+    expect(g.sent.at(-1)).toMatchObject({ t: 'api-result', id: 'a1', error: { code: 'invalid_request' } });
+    await b.api(frame('a2', 'host.record', { type: 'delivery.failed', data: {} }));
+    expect(w.calls).toMatchObject([{ method: 'host.record', params: { type: 'delivery.failed', sessionId: S } }]);
+    b.stop();
+  });
+
   it('calls one session in arrival order even when finding its writer takes time', async () => {
     const w = fakeWriter();
     const g = gateway();

@@ -37,7 +37,9 @@ export type AskStatus = 'answered' | 'dismissed' | 'declined' | 'interrupted';
 /** How the API closed an ask, as the prompt that shows it acts on it. */
 export type Resolution =
   | { how: 'answered'; answer: AskAnswer; actor: Actor }
-  | { how: 'dismissed'; message?: string; actor: Actor };
+  | { how: 'dismissed'; message?: string; actor: Actor }
+  /** No surface could show it: nobody saw it, so nobody dismissed it. */
+  | { how: 'unshown'; code: string | null; actor: Actor };
 
 /** What a prompt registers: the ask's body, and how to act on an answer that came from elsewhere. */
 export type AskSpec =
@@ -189,6 +191,13 @@ export class Asks {
     this.settle(id, 'dismissed', null, actor);
     e.resolve({ how: 'dismissed', message, actor });
     return { ask: e.ask, seq: e.seq };
+  }
+
+  /** It could not be shown to anyone: closed `dismissed`, and the call that waits on it says why. Undefined when it was closed already: somebody saw it. */
+  unshown(id: string, code: string | null, actor: Actor): Ask | undefined {
+    const e = this.settle(id, 'dismissed', null, actor);
+    e?.resolve({ how: 'unshown', code, actor });
+    return e?.ask;
   }
 
   /** The session ends (suspend, quit): every open ask closes `interrupted`, its prompt denied as by an interrupt. */

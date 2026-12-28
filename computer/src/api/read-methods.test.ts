@@ -24,6 +24,23 @@ async function fresh(writes: WriteHandlers = {}) {
 const decodeResult = (method: keyof typeof METHODS, r: unknown) => Schema.decodeUnknownSync(METHODS[method].result as unknown as Schema.Codec<unknown, unknown>)(r);
 
 describe('dispatch', () => {
+  it('host.record: a writer that dies right after the event left it with its retry record, so the next one does not record it again', async () => {
+    const { log, sid } = await fresh();
+    const lost = { sessionId: sid, type: 'delivery.failed', data: { surfaceId: 'sf_0000000000000001', item: { kind: 'card', id: null }, code: 'invalid_blocks' } };
+    const ctx = { ...ANN_CTX, idempotencyKey: 'card.1' };
+    const dies = () => {
+      throw new Error('died');
+    };
+    expect((await dispatch(log, {}, dies)('host.record', lost, ctx)).error?.code).toBe('internal');
+    const { lastSeq } = log;
+    await log.release();
+    const again = await openLog(log.journal.file, sid);
+    cleanups.push(() => again.release());
+    expect(await dispatch(again, {})('host.record', lost, ctx)).toEqual({ result: { seq: lastSeq } });
+    expect(again.lastSeq).toBe(lastSeq);
+    again.append('terminal.closed', {}); // the file goes on after the two lines
+    expect(again.hub.since(lastSeq - 1, 10).map((e) => e.type)).toEqual(['delivery.failed', 'terminal.closed']);
+  });
 
   it('list cursors are blue\'s (base64url kind:seq:filter): an HTTP cursor continues here, another filter is invalid_cursor (review r2 P2-6)', async () => {
     const { log, sid, call } = await fresh();

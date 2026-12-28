@@ -1,11 +1,12 @@
 // A session's journal (work 084, "One writer, one log"): one JSONL file per
 // session, `<dataDir>/journals/<cs_…>/<cs_…>.jsonl` (journal-dir.ts), written only by the process that
 // holds its flock (journal-lock.ts): the runner while it runs, the host's
-// session-writer otherwise. Three kinds of line:
+// session-writer otherwise. Four kinds of line:
 //
 //   {"k":"epoch","sessionId","epoch","startSeq","through","at"}   a writer's term began (and on each new epoch); `through`: the DO's events it commits, written before it
 //   {"id":"ev_…","seq",…}                                one public Event envelope, exactly as served
 //   {"k":"idem","id","op","hash","result","seq","at"}    an idempotency record (24 h; read-methods.ts)
+//   {"k":"once","eventId","record"}                       a retry record committed only by the event immediately after it
 //
 // Invariants:
 // - `seq` is gapless from the open: it continues at max(local tail, the DO's
@@ -14,8 +15,9 @@
 //   appends the DO's `tail` verbatim, then the new epoch's line (the commit record, fsynced; the `epoch` frame,
 //   /tmp recovery-fix: no relabelling, no seq collisions); a lower epoch is
 //   refused (`stale_epoch`): a fenced writer never writes.
-// - An event is one write(2) of one line on an fd held open, no fsync, before
-//   anyone sees it (SessionLog fans out after `append` returns).
+// - An event is one write(2) on an fd held open, no fsync, before
+//   anyone sees it (SessionLog fans out after `append` returns). A caller that must not record it twice has its
+//   retry marker first in the same write. A torn prefix cannot publish an event without its marker.
 // - Reads go through a sparse index (seq → offset every INDEX_EVERY events) and
 //   a turn index (each turn's first event), so a cursor or a tail seeks.
 // - An open reads from the checkpoint (journal-checkpoint.ts) when one matches
@@ -62,6 +64,13 @@ export interface JournalOpen {
   waitMs?: number;
   redact?: (s: string) => string;
   now?: () => number;
+}
+
+export interface AppendMeta {
+  turnId?: string | null;
+  actor?: ApiActor | null;
+  /** The idempotency record of the call that records this event, written with it. */
+  once?: (e: JournalEvent) => Omit<IdemRecord, 'at'>;
 }
 
 export interface IdemRecord {
@@ -214,14 +223,19 @@ export class Journal {
     // A checkpoint holding events at or past a new epoch's first seq would keep what the cut drops: read whole then.
     const usable = ck && !(o.epoch > ck.epoch && ck.tail >= from) && (!o.fold || o.fold.restore(ck.fold));
     const k = usable ? fromCheckpoint(ck, t, read.bytes) : unknown();
+    let marker: { eventId: string; record: IdemRecord } | undefined;
     const take = (l: Line) => {
       (k.end = l.end), (k.lastLine = l.start);
       const v = l.v;
       if (isEvent(v)) {
+        // A torn write or an epoch cut can leave a marker alone. A different event can reuse its seq.
+        if (marker && marker.eventId === v.id && marker.record?.seq === v.seq && t - marker.record.at < IDEM_TTL_MS)
+          k.idem.set(marker.record.id, marker.record);
         Journal.indexInto(k, v, l.start);
         k.lastSeq = v.seq;
         o.fold?.apply(v, l.end - l.start);
       } else if (v.k === 'idem' && t - (v.at as number) < IDEM_TTL_MS) k.idem.set(v.id as string, v as unknown as IdemRecord);
+      marker = v.k === 'once' ? { eventId: v.eventId as string, record: v.record as IdemRecord } : undefined;
     };
     // Lines from the first event at or past `from` on, while a higher epoch may cut them (the DO's copy wins).
     let held = null as Line[] | null;
@@ -306,13 +320,24 @@ export class Journal {
     this.tailSeq = Math.max(this.tailSeq, e.seq);
   }
 
-  private writeLine(v: object): number {
+  private writeLine(v: object, marker?: object): number {
     if (this.closed) throw new JournalError('closed', 'the journal was released');
     const line = `${JSON.stringify(v)}\n`;
     const start = this.bytes;
-    this.bytes += writeSync(this.fd, line);
-    this.lastLine = start;
-    return start;
+    if (marker) {
+      const prefix = `${JSON.stringify(marker)}\n`;
+      const pair = Buffer.from(prefix + line);
+      if (writeSync(this.fd, pair) !== pair.length) {
+        ftruncateSync(this.fd, start);
+        throw new Error('short journal write');
+      }
+      this.bytes += pair.length;
+      this.lastLine = start + Buffer.byteLength(prefix);
+    } else {
+      this.bytes += writeSync(this.fd, line);
+      this.lastLine = start;
+    }
+    return this.lastLine;
   }
 
   get lastSeq(): number {
@@ -323,8 +348,8 @@ export class Journal {
     return this.bytes;
   }
 
-  /** Record one event; returns it as served. Bytes of its line: `size` before and after. */
-  append(type: string, data: unknown, meta: { turnId?: string | null; actor?: ApiActor | null } = {}): JournalEvent {
+  /** Record one event, and with `once` its idempotency record; returns it as served. Bytes written: `size` before and after. */
+  append(type: string, data: unknown, meta: AppendMeta = {}): JournalEvent {
     const now = (this.o.now ?? Date.now)();
     const a = meta.actor;
     const event: JournalEvent = {
@@ -338,7 +363,9 @@ export class Journal {
       actor: a ? { id: a.id, name: a.name ?? a.id, via: a.via, client: a.client } : null,
       data: this.o.redact ? redactAll(data, this.o.redact) : data,
     };
-    const offset = this.writeLine(event);
+    const once = meta.once && { ...meta.once(event), at: now };
+    const offset = this.writeLine(event, once && { k: 'once', eventId: event.id, record: once });
+    if (once) this.idem.set(once.id, once);
     this.seq = event.seq;
     this.indexEvent(event, offset);
     return event;

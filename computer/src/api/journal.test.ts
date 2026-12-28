@@ -167,3 +167,51 @@ describe('Journal', () => {
     expect(r.events.map((e) => e.id)).toEqual([expect.stringMatching(/^ev_/), 'ev_new0', 'ev_new1']);
   });
 });
+
+describe('a retry marker commits only with its event', () => {
+  it('a torn prefix never publishes an event or suppresses a retry, even after its seq is reused', async () => {
+    const j = await take();
+    status(j, null, 'old');
+    j.idemPut({ id: 'legacy', op: 'old', hash: 'old', result: {}, seq: 1 });
+    const start = j.size;
+    const once = (e: { seq: number }) => ({ id: 'key', op: 'host.record', hash: 'hash', result: { seq: e.seq }, seq: e.seq });
+    const event = j.append('delivery.failed', { code: 'lost 👋' }, { once });
+    await j.release();
+    const data = fs.readFileSync(file);
+    const boundary = data.indexOf(10, start) + 1;
+    for (const end of [start, boundary - 1, boundary, boundary + 1, data.length - 2, data.length - 1, data.length]) {
+      fs.writeFileSync(file, data.subarray(0, end));
+      const complete = end === data.length;
+      expect(readJournalFile(file, 1).events).toEqual(complete ? [event] : []);
+      const r = await take();
+      expect(r.idemGet('legacy')?.seq).toBe(1);
+      expect(r.read(1, 10)).toEqual(complete ? [event] : []);
+      expect(r.idemGet('key')?.seq).toBe(complete ? 2 : undefined);
+      if (!complete) expect(status(r, 'old', 'new').seq).toBe(2);
+      await r.release();
+      const reopened = await take();
+      expect(reopened.idemGet('key')?.seq).toBe(complete ? 2 : undefined);
+      if (!complete) reopened.append('delivery.failed', {}, { once });
+      expect(reopened.read(0, 10).filter((e) => e.type === 'delivery.failed')).toHaveLength(1);
+      await reopened.release();
+    }
+  });
+
+  it('a checkpoint keeps a pair, but an epoch replacing the event also drops its retry record', async () => {
+    const j = await take();
+    status(j, null, 'old');
+    j.append('delivery.failed', {}, { once: (e) => ({ id: 'key', op: 'host.record', hash: 'hash', result: { seq: e.seq }, seq: e.seq }) });
+    j.checkpoint({});
+    await j.release();
+    const same = await take();
+    expect(same.idemGet('key')?.seq).toBe(2);
+    await same.release();
+    const next = await take({ epoch: 2, epochStartSeq: 2, lastSeq: 1 });
+    expect(next.idemGet('key')).toBeUndefined();
+    expect(status(next, 'old', 'new').seq).toBe(2);
+    await next.release();
+    const r = await take({ epoch: 2 });
+    expect(r.idemGet('key')).toBeUndefined();
+    expect(r.read(1, 10).map((e) => e.type)).toEqual(['session.status_changed']);
+  });
+});
