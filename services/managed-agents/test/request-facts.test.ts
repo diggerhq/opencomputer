@@ -56,11 +56,12 @@ describe("timedActors", () => {
     expect(f.doMs).toBe(40);
   });
 
-  it("passes a location hint through to the namespace", () => {
-    const getByName = vi.fn(() => ({}));
-    const { env } = timed({ COMPUTERS: { getByName }, AZURE_COMPUTER_REGION: "eastus" }, facts());
-    computerOf(env, "o");
-    expect(getByName).toHaveBeenCalledWith("o", { locationHint: "enam" });
+  it("hands a location hint on to the namespace: a Computer first reached inside a request is made beside the hosts", () => {
+    const asked: unknown[][] = [];
+    const { env } = timed({ AZURE_COMPUTER_REGION: "eastus", COMPUTERS: { getByName: (...args: unknown[]) => (asked.push(args), {}) }, ORGS: { getByName: (...args: unknown[]) => (asked.push(args), {}) } }, facts());
+    computerOf(env, "machine-2");
+    orgOf(env, "o");
+    expect(asked).toEqual([["machine-2", { locationHint: "enam" }], ["o"]]);
   });
 
   it("leaves LIVE, and a binding the deployment lacks, as they are", () => {
