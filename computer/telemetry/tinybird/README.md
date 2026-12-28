@@ -115,6 +115,8 @@ blocks has no per-block count and contributes nothing to this lower bound.
 
 When a write crosses blocks, its positions start in the first block and end in the last.
 The writer includes text recovered at completion, even if the block arrived without a live delta.
+Both sides count a block as it is shown: blank lines that lead it and a `<no-reply/>` are in neither offset,
+and a block that shows nothing is named by no write.
 The two line breaks between adjacent text blocks count toward the write size but neither block’s offset.
 
 The 600 ms clock can split an append into two. For order and call counts, both A/A and shadow

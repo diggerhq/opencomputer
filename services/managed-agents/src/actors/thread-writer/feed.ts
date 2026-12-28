@@ -32,6 +32,7 @@
 import { read, reader, type Reader, type Reported } from "../../../../../computer/contracts/slack/journal-records.js";
 import type { Block } from "../../../../../computer/contracts/slack/message-writer.js";
 import { NOT_SENT } from "../../../../../computer/contracts/slack/message-writer.js";
+import { held, show, unmarked, type Held } from "../../../../../computer/contracts/slack/silent.js";
 import { seen, words, type Call } from "../../../../../computer/contracts/slack/thread-fold.js";
 import type { Outcome } from "../../durable/dispatch.js";
 import { Show, type Saved } from "./show.js";
@@ -227,13 +228,43 @@ export class Feed {
     void this.catchUp();
   }
 
-  /** Where the live text given to the fold ends: the block, and the characters of it so far. For what a call's text covers. */
+  /**
+   * Where the text the fold has shown ends: the block, and how many of its characters were shown so far. For what a
+   * call's text covers. Shown, not heard: the unit of the runner's own stamp (text-source.ts), so the two can pair.
+   */
   private at: { item: string; offset: number } | undefined;
   private first: { item: string; offset: number } | undefined;
+  /** The open blocks' text as the fold filters it (silent.ts): what it holds back is not shown yet. */
+  private texts: Record<string, { held: Held; shown: number }> = {};
 
-  private mark(item: string, offset: number) {
-    this.first ??= this.at ?? { item, offset: 0 };
-    this.at = { item, offset };
+  private mark(item: string, from: number, to: number) {
+    this.first ??= this.at ?? { item, offset: from };
+    this.at = { item, offset: to };
+  }
+
+  /** The next piece of a block the fold streams, before the reader has it. Nothing shown names nothing. */
+  private count(id: string, text: string, end = false) {
+    let b = this.texts[id];
+    if (!b) {
+      b = this.texts[id] = { held: held(), shown: 0 };
+      // An object that woke inside the block: the reader kept what was said of it.
+      if (this.r.text === id) b.shown = show(b.held, this.r.said).length;
+    }
+    const kept = show(b.held, text, end).length;
+    if (kept) this.mark(id, b.shown, (b.shown += kept));
+  }
+
+  /** A block's end, as `read` and the fold will take it: its tail, the block whole where every delta was lost, or text that never streamed. */
+  private whole(id: string, whole: string) {
+    const r = this.r;
+    if (r.text) this.count(r.text, whole.startsWith(r.said) && whole.length > r.said.length ? whole.slice(r.said.length) : "", true);
+    else if (r.streams && whole) this.count(id, whole, true);
+    else if (!this.show.saved().fold.turn.streamed) {
+      const shown = unmarked(whole).length;
+      if (shown) this.mark(id, 0, shown);
+    }
+    delete this.texts[r.text ?? id];
+    delete this.texts[id];
   }
 
   /** The next call can carry the tail of one block and the start of another. */
@@ -386,11 +417,14 @@ export class Feed {
     if ((e.type === "message.completed" || e.type === "reasoning.completed") && d?.blockId) {
       // Its event has the block whole: text a lost delta left out is shown from it, so live text ends at its end.
       const whole = (d as { text?: unknown }).text;
-      if (e.type === "message.completed" && typeof whole === "string" && whole.length) this.mark(d.blockId, whole.length);
+      if (e.type === "message.completed" && typeof whole === "string") this.whole(d.blockId, whole);
       delete this.blocks[d.blockId];
       this.ended.add(d.blockId);
     }
     if (e.type === "turn.completed" || e.type === "turn.failed" || e.type === "turn.cancelled") {
+      // A turn that ends inside a block: the fold shows what it held back.
+      if (this.r.text) this.count(this.r.text, "", true);
+      this.texts = {};
       this.ended.clear();
       this.blocks = {};
       this.floor = e.seq;
@@ -434,7 +468,7 @@ export class Feed {
       const rest = data.text.slice(have - d.offset);
       if (!rest) return;
       this.blocks[id] = have + rest.length;
-      if (d.type === "message.delta") this.mark(id, have + rest.length);
+      if (d.type === "message.delta") this.count(id, rest);
       d = { ...d, data: { ...data, text: rest } };
     }
     for (const input of read(this.r, d, {})) this.show.give(input);
