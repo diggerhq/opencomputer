@@ -12,7 +12,7 @@
 //
 // Protocol 7 (work 168, CI runners) only adds the `ci-*` frames (CalvinGatewayToHostCi): the gateway
 // takes a hello from CALVIN_PROTOCOL_MIN, welcomes with the lower of the host's number and its own,
-// and sends the CI frames only to a host at CALVIN_CI_PROTOCOL or more.
+// and sends the CI frames only to a host at CALVIN_CI_PROTOCOL or more (calvin src/protocol-ci.ts).
 //
 // Protocol 9 (design 029) names a session by its id alone. Its frames are in computer/contracts/host/, and only the
 // socket's edge reads and writes them (actors/computer/host-bridge.ts): the shapes below, 6 to 8, are what this service
