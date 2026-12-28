@@ -315,8 +315,10 @@ export type MessageProgress =
   | { is: "began"; turnId: string; seq: number }
   /** Message `id` waits: for its own turn, or for the running one to read it. */
   | { is: "queued"; id: string }
-  | { is: "steered"; id: string; messageSeq: number }
+  | { is: "steered"; id: string; messageSeq: number; turnId: string }
   /** The running turn read the steer recorded at this sequence. */
   | { is: "read"; messageSeq: number }
+  /** A turn finished, or was cancelled before it began. Its steers no longer wait on it. */
+  | { is: "ended"; turnId: string }
   /** Message `id` was taken back, or its answer started no turn. */
   | { is: "over"; id: string };

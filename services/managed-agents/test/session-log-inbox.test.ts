@@ -519,7 +519,7 @@ describe("message progress, told to the Slack actor", () => {
     await log.stub.append(log.identity, 1, [log.ev(7, "message.completed", "tn_a", { text: "Done." })]);
     await log.flush();
     expect(said(log)).toEqual([
-      [{ is: "began", turnId: "tn_a", seq: 2 }, { is: "steered", id: "tn_b", messageSeq: 3 }, { is: "queued", id: "tn_c" }],
+      [{ is: "began", turnId: "tn_a", seq: 2 }, { is: "steered", id: "tn_b", messageSeq: 3, turnId: "tn_a" }, { is: "queued", id: "tn_c" }],
       [{ is: "read", messageSeq: 3 }, { is: "over", id: "tn_c" }],
     ]);
     expect(log.fakes.progress[0]!.sessionId).toBe(log.sessionId);
@@ -540,7 +540,7 @@ describe("message progress, told to the Slack actor", () => {
     await log.stub.append(log.identity, 1, [log.ev(1, "turn.cancelled", "tn_q", { reason: "withdrawn", forced: false, input: "later", text: null })]);
     for (let i = 0; i < 2; i++) await log.stub.delivered("tn_a", { ok: false, code: "computer_unavailable", message: "Unavailable" });
     await log.flush();
-    expect(said(log).flat()).toEqual([{ is: "over", id: "tn_q" }, { is: "over", id: "tn_a" }]);
+    expect(said(log).flat()).toEqual([{ is: "ended", turnId: "tn_q" }, { is: "over", id: "tn_a" }]);
   });
 
   it("says nothing of a session nobody wrote to from Slack", async () => {

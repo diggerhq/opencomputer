@@ -362,20 +362,22 @@ describe("the Slack actor: the working status", () => {
     expect(await shown.left()).toEqual([]);
   });
 
-  it("puts 👀 on a steer until the turn reads it, or the next turn begins with it", async () => {
+  it("puts 👀 on a steer until the turn reads it, or that turn ends", async () => {
     const org = "org_eyes_steer";
     const t = await took(org, ["1170.1", "1170.2", "1170.3"]);
     await slackOf(org).progress(t.sid, [{ is: "began", seq: 1, turnId: await t.id("1170.1") }]);
-    const steered = [{ is: "steered" as const, messageSeq: 2, id: await t.id("1170.2") }];
+    const steered = [{ is: "steered" as const, turnId: "tn_running", messageSeq: 2, id: await t.id("1170.2") }];
     await slackOf(org).progress(t.sid, steered);
     await slackOf(org).progress(t.sid, steered);
     expect(await t.eyes()).toEqual([["add", "1170.2"]]);
-    await slackOf(org).progress(t.sid, [{ is: "read", messageSeq: 2 }, { is: "steered", messageSeq: 4, id: await t.id("1170.3") }]);
+    await slackOf(org).progress(t.sid, [{ is: "read", messageSeq: 2 }, { is: "steered", turnId: "tn_running", messageSeq: 4, id: await t.id("1170.3") }]);
     expect(await t.eyes()).toEqual([["remove", "1170.2"], ["add", "1170.3"]]);
     await slackOf(org).progress(t.sid, [{ is: "began", seq: 1, turnId: await t.id("1170.1") }, { is: "read", messageSeq: 2 }]);
     expect(await t.eyes()).toEqual([]);
-    // Not read before the turn ended: the next one, from anywhere, takes it in.
-    await slackOf(org).progress(t.sid, [{ is: "began", seq: 6, turnId: "tn_elsewhere" }]);
+    // Cancelling a different queued turn leaves the steer alone. Ending its own turn retires it.
+    await slackOf(org).progress(t.sid, [{ is: "ended", turnId: "tn_elsewhere" }]);
+    expect(await t.eyes()).toEqual([]);
+    await slackOf(org).progress(t.sid, [{ is: "ended", turnId: "tn_running" }, { is: "read", messageSeq: 4 }]);
     expect(await t.eyes()).toEqual([["remove", "1170.3"]]);
     expect(await t.left()).toEqual([]);
   });
