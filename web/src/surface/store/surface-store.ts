@@ -250,7 +250,13 @@ export function createSurface(o: SurfaceOptions) {
     // with it, made the first time they open it (design 028 4.1); the bot's own read mark is left as it was.
     const open = visible() && !s.loc.result ? sid : null
     const reading = open ? chatIn(s, open) : null
-    if (sid && s.synced && derive.isBot(ixOf(s.rows), sid) && !chatIn(s, sid)) void conversationWith(sid).then((c) => c && carryDraft(sid, c))
+    if (sid && s.synced && derive.isBot(ixOf(s.rows), sid)) {
+      // What the bot's box still holds once the conversation is there (it arrived by the feed after a failed
+      // open, or the page was reloaded while a first message waited) goes on in the conversation's box.
+      const chat = chatIn(s, sid)
+      if (!chat) void conversationWith(sid).then((c) => c && carryDraft(sid, c))
+      else if (chat !== sid) carryDraft(sid, chat)
+    }
     if (reading) {
       const row = s.rows.session.get(reading)
       const read = readRow((id) => s.rows.read.get(id), me, reading)?.readSeq ?? 0
@@ -367,7 +373,9 @@ export function createSurface(o: SurfaceOptions) {
   const joined = (...texts: (string | undefined)[]) =>
     texts.filter((t) => t?.trim()).join('\n\n')
   // What was being written on the bot's page before its conversation was there, words and files, goes on in the
-  // conversation's box.
+  // conversation's box. A file that could not go (its bytes are gone, or the server refused it) stays, and is
+  // not tried again.
+  const uncarried = new Set<string>()
   function carryDraft(bot: string, chat: string) {
     const from = `t:${bot}`
     const to = `t:${chat}`
@@ -376,11 +384,13 @@ export function createSurface(o: SurfaceOptions) {
       actions.setDraft(to, joined(get().drafts[to], typed))
       actions.setDraft(from, '')
     }
-    const files = get().draftAttachments[from]
-    if (files?.length) {
+    const all = get().draftAttachments[from] ?? []
+    const files = all.filter((id) => !uncarried.has(id))
+    if (files.length) {
       const { again, kept } = uploadedFor(chat, files)
+      for (const id of kept) uncarried.add(id)
       setDraftAttachments(to, [...(get().draftAttachments[to] ?? []), ...again])
-      setDraftAttachments(from, kept)
+      setDraftAttachments(from, all.filter((id) => uncarried.has(id)))
     }
   }
   // `again`: asked of the server even when it refused before.
@@ -416,8 +426,20 @@ export function createSurface(o: SurfaceOptions) {
   }
   // The caller's first message to a bot waits for their conversation with it to be made. One at a time for a bot:
   // the box it was written in is emptied when the message is taken, so a second Enter has nothing to send twice,
-  // and what it held is back in `back`'s box when the conversation cannot be had.
+  // and what it held is back in `back`'s box when the conversation cannot be had. While it waits, its words and
+  // files are a kept draft of their own (`first:<bot>`), so a page reloaded meanwhile still has them: `unheld`
+  // puts them back in the bot's box.
   const first = new Set<string>()
+  function unheld() {
+    for (const held of new Set([...Object.keys(get().drafts), ...Object.keys(get().draftAttachments)])) {
+      if (!held.startsWith('first:')) continue
+      const back = `t:${held.slice('first:'.length)}`
+      actions.setDraft(back, joined(get().drafts[held], get().drafts[back]))
+      actions.setDraft(held, '')
+      setDraftAttachments(back, [...(get().draftAttachments[held] ?? []), ...(get().draftAttachments[back] ?? [])])
+      setDraftAttachments(held, [])
+    }
+  }
   async function sendFirst(
     bot: string,
     input: string,
@@ -426,6 +448,7 @@ export function createSurface(o: SurfaceOptions) {
     if (first.has(bot)) return
     first.add(bot)
     const held = `first:${bot}`
+    actions.setDraft(held, input)
     if (opt.draftKey) {
       setDraftAttachments(held, get().draftAttachments[opt.draftKey] ?? [])
       setDraftAttachments(opt.draftKey, [])
@@ -439,6 +462,7 @@ export function createSurface(o: SurfaceOptions) {
       setDraftAttachments(held, [])
       return
     }
+    actions.setDraft(held, '')
     actions.setDraft(opt.back, joined(input, get().drafts[opt.back]))
     setDraftAttachments(opt.back, [
       ...(get().draftAttachments[held] ?? []),
@@ -693,9 +717,9 @@ export function createSurface(o: SurfaceOptions) {
 
   // The server serves a newer shell than this page's: it reloads at the next quiet moment, when the
   // page is hidden or the person moves to another page, with nothing unsent (kept writes survive a
-  // reload, but a file being uploaded does not).
+  // reload, but a file being uploaded does not), and no first message to a bot waiting for its conversation.
   function reloadIfStale() {
-    if (get().stale && get().attachments.every((a) => a.state === 'ready' || a.state === 'failed')) host.build?.reload()
+    if (get().stale && !first.size && get().attachments.every((a) => a.state === 'ready' || a.state === 'failed')) host.build?.reload()
   }
   function watchBuild(): () => void {
     const b = host.build
@@ -738,6 +762,7 @@ export function createSurface(o: SurfaceOptions) {
     stops.push((o.wake ?? pageWake)(hurry))
     stops.push(watchBuild())
     stops.push(client.status.subscribe((status) => set({ status })))
+    unheld()
     dropUnknown(client.attachments().get())
     set({ ready: true, status: client.status.get(), pending: client.pending().get(), attachments: client.attachments().get() })
     recompose()

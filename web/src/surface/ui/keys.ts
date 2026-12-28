@@ -12,6 +12,14 @@ import type { Surface } from '../store/surface-store'
 // ⌘M, ⌘H and ⌘N never reach a browser tab (the OS or browser takes them), hence
 // ⌘⇧M, ⌘⇧H and ⌘⇧O.
 
+// The step offered above the box, which ⌘⇧M takes. None on a bot's page while the reader has no conversation with
+// it, or while the bot's own turns are shown: no one acts in a bot's own thread, and no step is offered there.
+export function stepOf(surface: Pick<Surface, 'get' | 'thread'>) {
+  const sid = talkOf(surface.get())
+  const t = sid ? surface.thread(sid) : undefined
+  return t && !t.done && !t.bot ? nextStep(t) : null
+}
+
 const typing = (e: KeyboardEvent) => {
   const t = e.target as HTMLElement | null
   return (
@@ -161,8 +169,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
       },
       // Merge, while the thread offers it above the box (work 118, 189).
       '$mod+Shift+m': mod(() => {
-        const t = talkThread()
-        const step = t && !t.done ? nextStep(t) : null
+        const step = stepOf(surface)
         if (step?.kind === 'merge') surface.merge(step.pull.id)
       }),
       Space: plain(() => {

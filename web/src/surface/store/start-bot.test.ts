@@ -14,6 +14,11 @@ let feedRows: Row[] = []
 let unreachable = 0
 // The server's refusal of a conversation, while set.
 let refusal: string | null = null
+// While set, the server's answer about a conversation waits for it.
+let hang: Promise<void> | null = null
+let attached = 0
+let push: (rows: Row[]) => void = () => {}
+const frame = (rows: Row[], to: string, from: string | null = null): FeedFrame => ({ protocol: 1, org: 'o', subject: 'usr_me', from, to, more: false, rows, gone: [], version: 1 })
 const signal = <T>(v: T) => ({ get: () => v, subscribe: () => () => {} })
 
 vi.mock('@opencomputer/sdk/computer', async (actual) => ({
@@ -26,7 +31,9 @@ vi.mock('@opencomputer/sdk/computer', async (actual) => ({
     failures: { subscribe: () => () => {} },
     feed: () => ({
       subscribe: (cb: (f: FeedFrame) => void) => {
-        if (feedRows.length) cb({ protocol: 1, org: 'o', subject: 'usr_me', from: null, to: '1', more: false, rows: feedRows, gone: [], version: 1 })
+        if (feedRows.length) cb(frame(feedRows, '1'))
+        let n = 1
+        push = (rows) => cb(frame(rows, String(n + 1), String(n++)))
         return () => {}
       },
     }),
@@ -34,14 +41,13 @@ vi.mock('@opencomputer/sdk/computer', async (actual) => ({
     bots: {
       create: () => (calls.push('bot'), Promise.resolve({ id: 'bot_new' })),
       conversations: {
-        open: (bot: string) => (
-          calls.push(`conversation ${bot}`),
-          refusal
-            ? Promise.reject(new Refused('refused', refusal))
-            : unreachable-- > 0
-              ? Promise.reject(new Error('offline'))
-              : Promise.resolve({ sessionId: 'cs_mine' })
-        ),
+        open: async (bot: string) => {
+          calls.push(`conversation ${bot}`)
+          await hang
+          if (refusal) throw new Refused('refused', refusal)
+          if (unreachable-- > 0) throw new Error('offline')
+          return { sessionId: 'cs_mine' }
+        },
       },
     },
     mutate: () => ({ op: Promise.resolve(null), settled: Promise.resolve() }),
@@ -58,6 +64,11 @@ vi.mock('@opencomputer/sdk/computer', async (actual) => ({
       sent.push(text),
       { turnId: 'tn_1', settled: Promise.resolve() }
     ),
+    attach: (sid: string) => (
+      calls.push(`attach ${sid}`),
+      { id: `at_${++attached}` }
+    ),
+    removeAttachment: () => Promise.resolve(),
     events: () => ({ subscribe: () => () => {} }),
     held: () => Promise.resolve(null),
     prefetch: () => Promise.resolve(),
@@ -70,19 +81,24 @@ const { createSurface } = await import('./surface-store')
 const { startWith } = await import('../ui/start-thread')
 const { memoryStorage, Refused } = await import('@opencomputer/sdk/computer')
 const { talkOf } = await import('./views')
+const { sideOf } = await import('../ui/side-of')
+const { doneAsk, deleteAsk } = await import('../ui/thread-acts')
+const { stepOf } = await import('../ui/keys')
 
 let close = () => {}
 afterEach(() => {
   calls.length = 0
   sent.length = 0
   refusal = null
+  hang = null
+  attached = 0
   feedRows = []
   unreachable = 0
-  vi.unstubAllGlobals()
   close()
+  vi.unstubAllGlobals()
 })
 
-function open(at: string | null = null) {
+function open(at: string | null = null, more: { kept?: { v: string | null }; reload?: () => void } = {}) {
   let moved: (loc: Location) => void = () => {}
   const host = {
     platform: 'web',
@@ -94,8 +110,10 @@ function open(at: string | null = null) {
     openExternal: () => {},
     onOpen: () => {},
     location: { get: () => ({ ...NOWHERE, thread: at }), set: () => {}, onChange: (cb: typeof moved) => ((moved = cb), () => {}) },
+    ...(more.reload && { build: { newer: () => Promise.resolve(true), reload: more.reload } }),
   } as unknown as Host
-  const s = createSurface({ host, storage: memoryStorage(), visible: () => true, focused: () => true, wake: () => () => {} })
+  const kept = more.kept && { get: () => more.kept!.v, set: (v: string) => void (more.kept!.v = v) }
+  const s = createSurface({ host, storage: memoryStorage(), kept, visible: () => true, focused: () => true, wake: () => () => {} })
   close = () => s.close()
   return { s, back: () => moved({ ...NOWHERE, thread: 'cs_1' }) }
 }
@@ -260,6 +278,141 @@ describe("the first message to a bot, while the writer's conversation with it is
     s.send('cs_bot', 'Hello', { draftKey: 't:cs_bot' })
     await tick()
     expect(sent).toEqual(['Hello'])
+  })
+})
+
+describe("a first message to a bot that waits for the writer's conversation when the page is reloaded", () => {
+  const tick = () => new Promise((r) => setTimeout(r, 0))
+  const drafts = (kept: { v: string | null }) => (JSON.parse(kept.v ?? '{}') as { drafts?: Record<string, string> }).drafts
+
+  it("is kept, and is in the box of the bot's page when it loads again, unsent", async () => {
+    const kept = { v: null as string | null }
+    feedRows = [bot]
+    hang = new Promise(() => {})
+    const { s } = open('cs_bot', { kept })
+    await tick()
+    s.setDraft('t:cs_bot', 'Hello')
+    s.send('cs_bot', 'Hello', { draftKey: 't:cs_bot' })
+    expect(drafts(kept)).toEqual({ 'first:cs_bot': 'Hello' })
+    // The page goes; the server's answer never reaches it.
+    s.close()
+    // It loads again: the conversation was made meanwhile, and the words are in its box.
+    hang = null
+    feedRows = rows
+    const again = open('cs_bot', { kept })
+    await tick()
+    expect(again.s.get().drafts).toEqual({ 't:cs_talk': 'Hello' })
+    expect(sent).toEqual([])
+  })
+
+  it('holds back the reload for a newer build until the message has gone', async () => {
+    vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => true, addEventListener: () => {}, removeEventListener: () => {}, querySelector: () => null })
+    feedRows = [bot, rows[2]]
+    let answer = () => {}
+    let reloads = 0
+    const { s } = open('cs_bot', { reload: () => reloads++ })
+    await tick()
+    expect(s.get().stale).toBe(true)
+    hang = new Promise((r) => (answer = r))
+    s.send('cs_bot', 'Hello', { draftKey: 't:cs_bot' })
+    s.openThread('cs_plain')
+    expect(reloads).toBe(0)
+    answer()
+    await tick()
+    expect(sent).toEqual(['Hello'])
+    s.openThread('cs_bot')
+    expect(reloads).toBe(1)
+  })
+})
+
+describe("what the bot's box holds when the writer's conversation arrives", () => {
+  const tick = () => new Promise((r) => setTimeout(r, 0))
+
+  it('goes on in the box of the conversation, words and files', async () => {
+    feedRows = [bot]
+    unreachable = 1
+    const { s } = open('cs_bot')
+    await tick()
+    s.setDraft('t:cs_bot', 'Hello')
+    s.attach('t:cs_bot', [new Blob(['x'])])
+    expect(s.get().draftAttachments).toEqual({ 't:cs_bot': ['at_1'] })
+    // The conversation comes by the feed, not by asking.
+    push([rows[1]])
+    await tick()
+    expect(s.get().drafts).toEqual({ 't:cs_talk': 'Hello' })
+    expect(s.get().draftAttachments).toEqual({ 't:cs_talk': ['at_2'] })
+    expect(calls.filter((c) => c.startsWith('attach'))).toEqual(['attach cs_bot', 'attach cs_talk'])
+  })
+})
+
+describe('a bot that refused the reader a conversation', () => {
+  const tick = () => new Promise((r) => setTimeout(r, 0))
+
+  it('is not asked again while it is as it was, and is asked once its row changes', async () => {
+    feedRows = [bot, rows[2]]
+    refusal = 'bot_ended'
+    const { s } = open('cs_bot')
+    await tick()
+    s.openThread('cs_plain')
+    s.openThread('cs_bot')
+    await tick()
+    expect(calls).toEqual(['conversation cs_bot'])
+    push([{ ...bot, version: 2 } as Row])
+    await tick()
+    expect(calls).toEqual(['conversation cs_bot', 'conversation cs_bot'])
+  })
+})
+
+const pull = (id: string, sessionId: string) =>
+  ({ kind: 'result', id, version: 1, sessionId, type: 'pr', ref: `https://github.com/o/r/pull/${id}`, title: id, state: 'open', meta: null, pull: { checks: 'success', head: 'abc' } }) as unknown as Row
+const theirs = row('cs_theirs', { parentSession: 'cs_bot', conversation: 'user:usr_other', owner: { kind: 'member', id: 'usr_other', name: 'Other' } })
+
+describe("a bot's page, beside the chat", () => {
+  const tick = () => new Promise((r) => setTimeout(r, 0))
+  const side = async (more: Row[]) => {
+    feedRows = [...rows, theirs, ...more]
+    const { s } = open('cs_bot')
+    await tick()
+    return { s, side: sideOf(s.get().rows, s.thread('cs_bot')!, null, 'usr_me') }
+  }
+
+  it("lists what the reader's conversation made as the bot's, and nothing another member's made", async () => {
+    const { side: of } = await side([pull('res_mine', 'cs_talk'), pull('res_theirs', 'cs_theirs')])
+    expect(of?.made.map((m) => [m.result.id, m.from])).toEqual([['res_mine', null]])
+  })
+
+  it('has threads only when one that is no conversation is under the bot', async () => {
+    expect((await side([])).side?.under).toBe(false)
+    close()
+    expect((await side([row('cs_work', { parentSession: 'cs_bot' })])).side?.under).toBe(true)
+  })
+
+  it('asks nothing of Done for conversations alone, and names only the threads when there are some', async () => {
+    const alone = await side([])
+    expect(doneAsk(alone.s, alone.s.thread('cs_bot')!)).toBeNull()
+    expect(deleteAsk(alone.s, alone.s.thread('cs_bot')!).alt).toBeUndefined()
+    close()
+    const { s } = await side([row('cs_work', { title: 'Changelog', parentSession: 'cs_bot' })])
+    expect(doneAsk(s, s.thread('cs_bot')!)).toMatchObject({ title: 'Mark "Releases" done, with 1 under it?', description: expect.stringMatching(/^Changelog is closed with it\./) as unknown })
+  })
+})
+
+describe("the step ⌘⇧M takes on a bot's page", () => {
+  const tick = () => new Promise((r) => setTimeout(r, 0))
+
+  it("is the reader's conversation's, never the bot's own: none before there is a conversation or over the bot's own turns", async () => {
+    feedRows = [...rows, pull('res_bot', 'cs_bot'), pull('res_mine', 'cs_talk')]
+    const { s } = open('cs_bot')
+    await tick()
+    expect(stepOf(s)).toMatchObject({ kind: 'merge', pull: { id: 'res_mine' } })
+    s.openOwn()
+    expect(stepOf(s)).toBeNull()
+    close()
+    feedRows = [bot, pull('res_bot', 'cs_bot')]
+    refusal = 'writers_only'
+    const none = open('cs_bot')
+    await tick()
+    expect(stepOf(none.s)).toBeNull()
   })
 })
 
