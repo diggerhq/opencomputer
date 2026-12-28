@@ -85,8 +85,11 @@ export interface FeedOptions {
    * the log still has (the last seq a reader of the old epoch shares with it).
    */
   log(after: At): Promise<{ epoch: number; events: FedEvent[]; more: boolean } | { reset: At }>;
-  /** Store `kept`. Synchronous: one transaction. */
-  keep(kept: Kept): void;
+  /**
+   * Store `kept`. Synchronous: one transaction. `level`: nothing of it is running, no call is out and none is owed,
+   * so everything this feed asked for has ended (the dispatch's `level`, in the same write).
+   */
+  keep(kept: Kept, level: boolean): void;
   /**
    * A fold that has seen nothing, for when the log no longer has the place the kept one stood at. It begins at
    * `at`, and what it makes must not be what the fold before it made: its keys say so (the fold's `from`).
@@ -172,6 +175,11 @@ export class Feed {
   private life = 0;
   /** Of an object that woke, until the log first answers: the messages open in what was kept. */
   private open: string[] = [];
+  /**
+   * Of an object that woke, until its first read has the log's end: what it folds was said to the object before it,
+   * which may have shown live text of a block after it. Such an event does not end the fold's hold (`old`).
+   */
+  private back = false;
   /** Shows that were given up (`leave`): each still closes the messages it has open, and hears how. */
   private readonly left = new Set<number>();
   /** Those Shows, by life. One with a call out is owed: kept with the fold, so an object that wakes closes what it did not. */
@@ -193,11 +201,15 @@ export class Feed {
     this.show = this.begin(clone(kept.saved), true);
     if (!o.woke) return;
     this.open = seen(kept.saved.fold).flatMap((m) => (m.open ? [m.message] : []));
+    this.back = true;
     void this.catchUp();
   }
 
   /** Where the live text given to the fold ends: the block, and the characters of it so far. For what a call's text covers. */
   at: { item: string; offset: number } | undefined;
+
+  /** The turn of the last event or live text folded. */
+  turn: string | undefined;
 
   /** The epoch and seq the stored state stands at. */
   get cursor(): At {
@@ -287,7 +299,11 @@ export class Feed {
   private fold(e: FedEvent): void {
     this.applied = e.seq;
     const d = e.data as { blockId?: string } | null;
+    if (e.turnId) this.turn = e.turnId;
     if ((e.type === "message.completed" || e.type === "reasoning.completed") && d?.blockId) {
+      // Its event has the block whole: text a lost delta left out is shown from it, so live text ends at its end.
+      const whole = (d as { text?: unknown }).text;
+      if (this.blocks[d.blockId] !== undefined && typeof whole === "string") this.at = { item: d.blockId, offset: whole.length };
       delete this.blocks[d.blockId];
       this.ended.add(d.blockId);
     }
@@ -296,7 +312,7 @@ export class Feed {
       this.blocks = {};
       this.floor = e.seq;
     }
-    for (const input of read(this.r, e, this.o.card ? { card: this.o.card } : {})) this.show.give(input);
+    for (const input of read(this.r, e, this.o.card ? { card: this.o.card } : {})) this.show.give(this.back && input.type === "record" ? { ...input, old: true } : input);
     this.drain();
   }
 
@@ -328,6 +344,7 @@ export class Feed {
       if (!rest) return;
       this.blocks[id] = have + rest.length;
       this.at = { item: id, offset: have + rest.length };
+      if (d.turnId) this.turn = d.turnId;
       d = { ...d, data: { ...data, text: rest } };
     }
     for (const input of read(this.r, d, {})) this.show.give(input);
@@ -377,7 +394,8 @@ export class Feed {
     const kept: Kept = { epoch: this.epoch, cursor: this.applied, saved: this.show.saved(), reader: this.r, ...this.owes() };
     this.kept = this.keeping(kept);
     this.dirty = false;
-    this.o.keep(JSON.parse(this.kept) as Kept);
+    const fold = kept.saved.fold;
+    this.o.keep(JSON.parse(this.kept) as Kept, !kept.owed && kept.saved.calls.length === 0 && !fold.busy && fold.closer.length === 0);
   }
 
   private keeping(kept: Kept): string {
@@ -415,7 +433,7 @@ export class Feed {
           }
           if (page.events.length) this.dirty = true;
         });
-        if (!page.more) return;
+        if (!page.more) return void (this.back = false);
       }
     };
     const from = { epoch: this.epoch, seq: this.applied };

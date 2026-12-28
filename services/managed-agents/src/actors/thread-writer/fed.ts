@@ -15,15 +15,15 @@ import type { ThreadFed, ThreadHolder, ThreadState } from "./contract.js";
 import { begun, Feed, type At, type FedDelta, type FedEvent, type FeedOptions, type Kept, type Shortened } from "./feed.js";
 import { fresh, sender, type Sends } from "./show.js";
 import type { SlackPlace } from "./slack-thread.js";
-import { about, advance, read } from "./store.js";
+import { about, advance, holds, read } from "./store.js";
 
 export interface FedOptions {
   sql: Sql;
   emit: Emitter;
   /** The session's log after a place in it (SessionLog's events read). */
   log(session: string, after: At): ReturnType<FeedOptions["log"]>;
-  /** The thread in Slack, for the generation that holds it. */
-  place(state: ThreadState): { dispatch: Sends; slack: Pick<SlackPlace, "upload"> };
+  /** The thread in Slack, for the generation that holds it. `level`: everything asked of it has ended (the dispatch's). */
+  place(state: ThreadState): { dispatch: Sends & { level(): void }; slack: Pick<SlackPlace, "upload"> };
   /** The bytes of one of the session's attachments, or null while they are not stored. */
   stored(state: ThreadState, attachment: string): Promise<ReadableStream | null>;
   /** Tell the session's log that a call failed for good (design 029: `delivery.failed`). */
@@ -38,6 +38,12 @@ function chars(call: Call): number {
   if (Array.isArray(chunks)) return chunks.reduce((n, c) => n + (c.type === "markdown_text" ? (c.text?.length ?? 0) : 0), 0);
   const text = (call.args as { markdown_text?: unknown }).markdown_text;
   return typeof text === "string" ? text.length : 0;
+}
+
+/** What a Feed has folded when a call is made: where its live text ends, and the turn. */
+interface Heard {
+  at: { item: string; offset: number } | undefined;
+  turn: string | undefined;
 }
 
 export class Fed {
@@ -84,11 +90,18 @@ export class Fed {
     this.now?.feed.end();
     this.covered = undefined;
     const kept = (mine ? null : (row.fold as Kept | null)) ?? begun(this.fresh(), { epoch: row.epoch, seq: row.cursor });
+    // The thread in Slack, when the platform holds it as this Feed is made; shadow otherwise.
+    const place = row.holder === "platform" ? this.o.place(row) : undefined;
     let made: Feed | undefined;
     made = new Feed(kept, {
-      send: this.sender(row, () => made?.at),
+      send: this.sender(row, place, () => ({ at: made?.at, turn: made?.turn })),
       log: (after) => this.o.log(session, after),
-      keep: (k) => advance(this.o.sql, session, { epoch: k.epoch, cursor: k.cursor }, k),
+      keep: (k, level) => {
+        advance(this.o.sql, row, { epoch: k.epoch, cursor: k.cursor }, k);
+        // The mark `open` left (the dispatch's `ahead`) goes with the turn's last store: an object that wakes after
+        // it reads nothing from Slack before its first message.
+        if (level && place && holds(this.o.sql, row.generation)) place.dispatch.level();
+      },
       fresh: (at) => this.fresh(at),
       ...(this.o.card ? { card: this.o.card } : {}),
       woke: woke && !mine,
@@ -119,11 +132,10 @@ export class Fed {
    * Where a Feed's calls go: the thread's dispatch when the platform held the thread as the Feed was made, `shadow`
    * when it did not. A call made after the thread changed hands is not sent.
    */
-  private sender(state: ThreadState, at: () => { item: string; offset: number } | undefined): (call: FoldCall) => Promise<Outcome> {
-    const held = state.holder === "platform";
-    const place = held ? this.o.place(state) : undefined;
+  private sender(state: ThreadState, place: ReturnType<FedOptions["place"]> | undefined, heard: () => Heard): (call: FoldCall) => Promise<Outcome> {
+    const held = place !== undefined;
     const send = sender({
-      dispatch: place?.dispatch ?? this.shadow(state.generation, at),
+      dispatch: place?.dispatch ?? this.shadow(state.generation, heard),
       // Shadow's `apart` does not run the work, so nothing is uploaded.
       slack: place?.slack ?? { upload: () => async () => ({ did: "done" }) },
       thread: state.thread,
@@ -144,15 +156,21 @@ export class Fed {
   }
 
   /** A dispatch that sends nothing and says what it was asked for. Ids are its own: nothing of Slack's is named by them. */
-  private shadow(generation: number, at: () => { item: string; offset: number } | undefined): Sends {
+  private shadow(generation: number, heard: () => Heard): Sends {
     const say = (call: Call): void => {
       const n = chars(call);
-      const last = n > 0 ? at() : undefined;
+      const { at, turn } = heard();
+      const last = n > 0 ? at : undefined;
       // As the runner marks its own calls (`text-source.ts`): from where the text heard before this call ended to
       // where it ends now. Positions heard, an upper bound of what the call shows, not a count of its characters.
       const first = last ? (this.covered && this.covered.item === last.item && this.covered.offset <= last.offset ? this.covered : { item: last.item, offset: 0 }) : undefined;
       if (last) this.covered = last;
+      // The session and the turn, as the runner's `surface.call` names them: a call that carries no text, and a
+      // turn's first request, are compared by them.
+      const key = about(this.o.sql)?.facts.key;
       this.o.emit("shadow.call", {
+        ...(key ? { session_key: key } : {}),
+        ...(turn ? { turn_id: turn } : {}),
         method: call.method,
         requested_at: (this.o.now ?? Date.now)(),
         generation,

@@ -3,9 +3,13 @@
 // log holds them (`committed`, at the append's answer) and the live text (`deltas`, beside Live's publish).
 //
 // Invariants:
-// - Nothing here is waited for. Every call is handed to `waitUntil`; one that fails is said in a log line and not
-//   tried again. The writer makes up for each: a lost delta by the block's event, lost events by reading the log at
-//   the next `committed`, a lost `committed` by the next one, a lost `open` by the next turn's.
+// - Nothing here is waited for. Every call is handed to `waitUntil`; one that fails is said in a log line. The
+//   writer makes up for each but one: a lost delta by the block's event, lost events by reading the log at the next
+//   `committed`, a lost `committed` by the next one. A lost `open` it cannot make up for: a writer that was not told
+//   of a session drops all it hears of it, so a session's first turn in a thread would show nothing. `open` alone is
+//   tried again, and the writer reads from the log what it dropped meanwhile.
+// - What is said to one thread arrives in the order it was said: one stub per thread, and calls on one stub keep
+//   their order. Calls on stubs made anew each time do not, and events out of order cost the writer a read of the log.
 // - A session with no Slack surface costs one map read per frame.
 // - `committed` is said only with what the log answered (its ack), never with what was sent to it.
 
@@ -20,12 +24,20 @@ interface Shown {
   thread: SlackThread;
 }
 
+type Writer = Pick<ThreadWriterRpc, "open" | "events" | "deltas" | "committed">;
+
+/** The waits before an `open` that failed is said again. */
+export const OPEN_AGAIN_MS = [500, 2_000];
+
+const nameOf = (t: SlackThread) => `${t.team}/${t.channel}/${t.ts}`;
+
 export interface ThreadFeedDeps {
   organizationId(): string;
-  writer(thread: SlackThread): Pick<ThreadWriterRpc, "open" | "events" | "deltas" | "committed">;
+  writer(thread: SlackThread): Writer;
   /** The session's surfaces as its row has them (`CalvinApiSurface[]` as JSON), for an object that woke in the middle of a turn. */
   surfaces(sessionId: string): string | null | undefined;
   waitUntil(promise: Promise<unknown>): void;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 /** The Slack threads among a session's surfaces. */
@@ -51,6 +63,10 @@ function facts(spec: CalvinSessionSpec): SessionFacts {
 export class ThreadFeed {
   /** The threads each session shows in, as its last dispatch or its row said. */
   private readonly shown = new Map<string, Shown[]>();
+  /** Each thread's writer, as long as it answers: see the invariants. */
+  private readonly writers = new Map<string, Writer>();
+  /** Per thread, how many times it was opened: an `open` said again must still be its last. */
+  private readonly opens = new Map<string, number>();
 
   constructor(private readonly deps: ThreadFeedDeps) {}
 
@@ -60,7 +76,20 @@ export class ThreadFeed {
     this.shown.set(sessionId, shown);
     const about = { facts: facts(spec), title: spec.title, starter: spec.owner.slackUserId ?? "" };
     const org = this.deps.organizationId();
-    for (const surface of shown) this.say(sessionId, surface.thread, "open", (w) => w.open({ org, session: sessionId, surface, epoch: at.epoch, about, seq: at.lastSeq }));
+    for (const surface of shown) {
+      const name = nameOf(surface.thread);
+      const n = (this.opens.get(name) ?? 0) + 1;
+      this.opens.set(name, n);
+      const open = (w: Writer) => w.open({ org, session: sessionId, surface, epoch: at.epoch, about, seq: at.lastSeq });
+      // Said again only while no later `open` was said to the thread: an older one would bind it back.
+      const again = async (tries: number): Promise<void> => {
+        const wait = OPEN_AGAIN_MS[tries];
+        if (wait === undefined) return;
+        await (this.deps.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(wait);
+        if (this.opens.get(name) === n) this.say(sessionId, surface.thread, "open", open, () => again(tries + 1));
+      };
+      this.say(sessionId, surface.thread, "open", open, () => again(0));
+    }
   }
 
   events(sessionId: string, epoch: number, events: CalvinJournalEvent[]): void {
@@ -94,9 +123,17 @@ export class ThreadFeed {
     return shown;
   }
 
-  private say(sessionId: string, thread: SlackThread, what: string, call: (writer: ReturnType<ThreadFeedDeps["writer"]>) => Promise<void>): void {
-    const said = new Promise<void>((resolve) => resolve(call(this.deps.writer(thread)))).catch((error: unknown) => {
+  private say(sessionId: string, thread: SlackThread, what: string, call: (writer: Writer) => Promise<void>, failed?: () => Promise<void>): void {
+    const name = nameOf(thread);
+    const said = new Promise<void>((resolve) => {
+      let writer = this.writers.get(name);
+      if (!writer) this.writers.set(name, (writer = this.deps.writer(thread)));
+      resolve(call(writer));
+    }).catch((error: unknown) => {
+      // A stub that failed may fail every call after it: the next is said to a new one.
+      this.writers.delete(name);
       console.warn(JSON.stringify({ level: "warn", event: "computer.thread_feed_failed", sessionId, what, message: String(error) }));
+      return failed?.();
     });
     this.deps.waitUntil(said);
   }

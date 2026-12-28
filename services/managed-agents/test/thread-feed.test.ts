@@ -12,21 +12,27 @@ const slack: CalvinApiSurface = { id: "sf_1", kind: "slack", link: { slack: thre
 const web: CalvinApiSurface = { id: "sf_2", kind: "web", link: { slack: null, client: "app" }, since: "2026-12-28T00:00:00Z" };
 const spec = { key: "T1:C1:1700000000.000100", sessionId: "cs_1", kind: "thread", title: "A thread", mode: "default", model: "claude-opus-5-6", owner: { slackUserId: "U1" } } as unknown as CalvinSessionSpec;
 
-function world(o: { row?: string | null; fail?: boolean } = {}) {
+function world(o: { row?: string | null; fail?: boolean | number } = {}) {
   const said: { thread: SlackThread; what: string; input: unknown }[] = [];
   const waited: Promise<unknown>[] = [];
   let reads = 0;
+  let made = 0;
   const say = (thread: SlackThread, what: string) => async (input: unknown) => {
-    if (o.fail) throw new Error("the writer is not reached");
+    if (o.fail === true || (typeof o.fail === "number" && o.fail-- > 0)) throw new Error("the writer is not reached");
     said.push({ thread, what, input });
   };
   const feed = new ThreadFeed({
     organizationId: () => "org_1",
-    writer: (thread) => ({ open: say(thread, "open"), events: say(thread, "events"), deltas: say(thread, "deltas"), committed: say(thread, "committed") }),
+    writer: (thread) => (made++, { open: say(thread, "open"), events: say(thread, "events"), deltas: say(thread, "deltas"), committed: say(thread, "committed") }),
     surfaces: () => (reads++, o.row),
     waitUntil: (promise) => void waited.push(promise),
+    sleep: async () => {},
   });
-  return { feed, said, settle: () => Promise.all(waited), reads: () => reads };
+  const settle = async (): Promise<unknown[]> => {
+    for (let n = -1; n !== waited.length; ) await Promise.all(waited.slice(0, (n = waited.length)));
+    return waited;
+  };
+  return { feed, said, settle, reads: () => reads, made: () => made };
 }
 
 const event = { id: "ev_1", seq: 5, createdAt: "2026-12-28T00:00:00Z", sessionId: "cs_1", turnId: "tn_1", type: "message.completed", actor: null, data: { blockId: "b1", text: "hello" } };
@@ -89,6 +95,30 @@ describe("the Computer's thread feed", () => {
     w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 });
     w.feed.events("cs_1", 2, [event]);
     await expect(w.settle()).resolves.toBeDefined();
+  });
+
+  it("an open that failed is said again: a writer that was never told of the session would drop its whole turn", async () => {
+    const w = world({ fail: 1 });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 });
+    await w.settle();
+    expect(w.said.map((s) => s.what)).toEqual(["open"]);
+  });
+
+  it("an open is not said again once a later one was said to the thread: it would bind the thread back", async () => {
+    const w = world({ fail: 1 });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 });
+    w.feed.open("cs_9", spec, [slack], { epoch: 1, lastSeq: 0 });
+    await w.settle();
+    expect(w.said.map((s) => (s.input as { session: string }).session)).toEqual(["cs_9"]);
+  });
+
+  it("says everything of a thread through one stub, so that it arrives in the order it was said", async () => {
+    const w = world();
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 });
+    w.feed.events("cs_1", 2, [event]);
+    w.feed.committed("cs_1", 2, 5);
+    await w.settle();
+    expect(w.made()).toBe(1);
   });
 
   it("a row whose surfaces do not parse names no thread", () => {

@@ -43,6 +43,8 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     super(ctx, env);
     this.sql = sqlOf(ctx.storage);
     migrate(this.sql, STEPS);
+    // An object that wakes to the feed, not to `open`, says whose it is all the same.
+    this.org = read(this.sql)?.org;
     this.fed = new Fed({
       sql: this.sql,
       emit: this.emit,

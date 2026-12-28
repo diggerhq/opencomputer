@@ -36,6 +36,7 @@ class World {
   sent: Call[] = [];
   emitted: { event: string; fields: Record<string, unknown> }[] = [];
   placed = 0;
+  levels = 0;
   fed!: Fed;
   private n = 0;
   private ids = 0;
@@ -51,7 +52,8 @@ class World {
       this.sent.push(call);
       return new Promise((resolve) => setTimeout(() => resolve({ type: "done", ...(id ? { id } : {}) }), 40));
     };
-    const dispatch: Sends = {
+    const dispatch: Sends & { level(): void } = {
+      level: () => void (this.levels += 1),
       create: (_key, call) => answer(call, `1.${++this.ids}`),
       repeat: (call) => answer(call),
       once: (call) => answer(call),
@@ -242,5 +244,79 @@ describe("the feed in the thread writer", () => {
     const shortened = world.emitted.filter((e) => e.event === "thread.shortened");
     expect(shortened).toEqual([{ event: "thread.shortened", fields: { why: "epoch", known: false } }]);
   });
-});
 
+  it("an object evicted two blocks after it last kept leaves the message as it is until a block it did not hear before ends", async () => {
+    const world = new World();
+    world.open();
+    world.take();
+    await world.append([asked, ev("tool.started", { callId: "c1", toolName: "t1", input: {} }), ev("tool.completed", { callId: "c1", output: "ok" })]);
+    await tick(2_000);
+    await world.stream("b1", words(1, 5));
+    // The next block's text is out before the log holds this one's end: the fold is not kept at it.
+    const batch = [said("b1", 1, 5), ev("tool.preparing", { callId: "c2", toolName: "t2" }), ev("tool.started", { callId: "c2", toolName: "t2", input: {} }), ev("tool.completed", { callId: "c2", output: "ok" })].map((e) => ({ ...e, seq: ++world["n"], id: `ev_${world["n"]}` }));
+    world.fed.events({ session: "ses_a", epoch: 1, events: batch });
+    await world.stream("b2", words(6, 9));
+    world.log.push(...batch);
+    world.fed.committed({ session: "ses_a", epoch: 1, seq: world["n"] });
+    await tick(1_000);
+    expect(world.text, "Slack shows the second block's text").toContain("w9");
+    expect(read(world.sql)!.cursor, "kept before the first block ended").toBe(3);
+
+    world.wake();
+    const before = world.sent.length;
+    world.fed.deltas({ session: "ses_a", epoch: 1, deltas: [{ type: "message.delta", turnId: "t1", data: { blockId: "b2", text: "w10 " }, offset: words(6, 9).join("").length, afterSeq: 7 }] });
+    await tick(5_000);
+    // The first block's end and the tool after it are read back from the log. Written whole now, the message would lose w6 to w9.
+    const wrote = () => world.sent.slice(before).filter((c) => c.method === "chat.update");
+    expect(wrote(), "nothing is written over what a person has read").toEqual([]);
+
+    await world.append([said("b2", 6, 10), done]);
+    await tick(5_000);
+    expect(JSON.stringify(wrote().at(-1)), "then it is written whole").toContain("w10");
+  });
+
+  it("the turn's last store levels the dispatch, and not a store before it", async () => {
+    const world = new World();
+    world.open();
+    world.take();
+    await world.append([asked]);
+    await world.stream("b1", words(1, 5));
+    await world.append([said("b1", 1, 5), ev("tool.started", { callId: "c1", toolName: "t1", input: {} })]);
+    await tick(2_000);
+    expect((read(world.sql)!.fold as Kept).cursor, "kept in the middle of the turn").toBe(3);
+    expect(world.levels).toBe(0);
+    await world.append([ev("tool.completed", { callId: "c1", output: "ok" }), done]);
+    await tick(5_000);
+    expect(world.levels).toBeGreaterThan(0);
+  });
+
+  it("a feed made before the thread changed hands stores nothing after it", async () => {
+    const world = new World();
+    world.open();
+    await world.append([asked]);
+    await world.stream("b1", words(1, 5));
+    world.take();
+    const row = read(world.sql)!;
+    // No call of the Computer's has reached the object since: the shadow's Feed is still the one it has.
+    const batch = [said("b1", 1, 5), done].map((e) => ({ ...e, seq: ++world["n"], id: `ev_${world["n"]}` }));
+    world.log.push(...batch);
+    await tick(60_000);
+    expect(read(world.sql)).toEqual(row);
+    world.fed.committed({ session: "ses_a", epoch: 1, seq: world["n"] });
+    await tick(5_000);
+    expect(JSON.stringify(read(world.sql)!.fold ?? null), "the row holds no fold that names shadow's messages").not.toContain("shadow.");
+  });
+
+  it("a shadow call names the session and the turn, and its text ends where the block's event ended it", async () => {
+    const world = new World();
+    world.open();
+    await world.append([asked]);
+    await world.stream("b1", words(1, 3));
+    // The deltas of w4 and w5 were lost: the block's event has them.
+    await world.append([said("b1", 1, 5), done]);
+    await tick(5_000);
+    expect(world.shadow.every((c) => c.session_key === "C1-1.0" && c.turn_id === "t1")).toBe(true);
+    const carried = world.shadow.filter((c) => c.text_chars);
+    expect(carried.at(-1)).toMatchObject({ last_item: "b1", last_offset: words(1, 5).join("").length });
+  });
+});

@@ -65,9 +65,21 @@ export function holds(sql: Sql, generation: number): boolean {
   return now !== null && now.holder === "platform" && now.generation === generation;
 }
 
-/** Move the cursor and the fold together, in one statement; the epoch only forward. For `session` alone: a thread that shows another by now keeps what it has. */
-export function advance(tx: Sql, session: string, at: { epoch: number; cursor: number }, fold: unknown): void {
-  tx.exec("UPDATE thread SET cursor = ?, epoch = MAX(epoch, ?), fold = ? WHERE k = 1 AND session = ?", at.cursor, at.epoch, fold === null ? null : JSON.stringify(fold), session);
+/**
+ * Move the cursor and the fold together, in one statement; the epoch only forward. For the feed of `of` alone: a
+ * thread that shows another session by now, or changed hands since that feed began, keeps what it has. A fold names
+ * what its holder made, and a feed lives until the object next hears of the thread, which may be after the change.
+ */
+export function advance(tx: Sql, of: Pick<ThreadState, "session" | "generation" | "holder">, at: { epoch: number; cursor: number }, fold: unknown): void {
+  tx.exec(
+    "UPDATE thread SET cursor = ?, epoch = MAX(epoch, ?), fold = ? WHERE k = 1 AND session = ? AND generation = ? AND holder = ?",
+    at.cursor,
+    at.epoch,
+    fold === null ? null : JSON.stringify(fold),
+    of.session,
+    of.generation,
+    of.holder,
+  );
 }
 
 export const about = (sql: Sql): ThreadAbout | null => {
