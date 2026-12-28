@@ -7,8 +7,10 @@
 // Each load is saved with the message `LOADED <commit>`. A dashboard whose latest version has another message was
 // changed in Grafana since: the load refuses it, so a change made there is never silently lost. Carry the change
 // into dashboards.mjs or render.mjs first, then load with --take-over. The previous version number is printed as the
-// way back (Dashboard settings → Versions → Restore).
+// way back (Dashboard settings → Versions → Restore). A dashboard Grafana already holds as rendered is left as it is
+// (Grafana saves no version for an unchanged dashboard, so its latest message can stay older than this loader).
 
+import { isDeepStrictEqual } from 'node:util';
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -52,6 +54,12 @@ for (const d of rendered) {
     continue;
   }
   const version = live?.dashboard.version;
+  const dashboard = { ...d, id: live?.dashboard.id ?? null, version };
+  for (const v of dashboard.templating?.list ?? []) if (v.name === 'datasource') v.current = DATASOURCE;
+  if (live && Object.entries(dashboard).every(([k, v]) => isDeepStrictEqual(live.dashboard[k], v))) {
+    console.log(`${d.uid}: version ${version} already as rendered, nothing to load`);
+    continue;
+  }
   if (live) {
     const versions = await api('GET', `/api/dashboards/uid/${d.uid}/versions?limit=1`);
     const last = (versions.versions ?? versions)[0];
@@ -61,8 +69,6 @@ for (const d of rendered) {
       continue;
     }
   }
-  const dashboard = { ...d, id: live?.dashboard.id ?? null, version };
-  for (const v of dashboard.templating?.list ?? []) if (v.name === 'datasource') v.current = DATASOURCE;
   if (DRY) {
     console.log(`${d.uid}: would load over version ${version ?? '(new)'}`);
     continue;
