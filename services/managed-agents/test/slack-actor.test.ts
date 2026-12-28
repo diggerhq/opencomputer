@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ActorEnv } from "../src/actors/addresses.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
+import { calvinEvent } from "../src/telemetry/log-emitter.js";
 import { claimThreadWriter } from "../src/actors/thread-writer/contract.js";
 import type { ThreadWriterDurableObject } from "../src/actors/thread-writer/durable-object.js";
 import { oweLost, type LostRecord } from "../src/actors/thread-writer/lost.js";
@@ -1433,6 +1434,14 @@ describe("a session's thread writer (design 029, S6)", () => {
     expect(await claim("org_claim", key, "cs_a")).toBe(one);
   });
 
+  it("says its claim under the session's id, in a field the telemetry row keeps", async () => {
+    const key = await thread("org_claim_said", "1.1", "cs_a");
+    const said: Record<string, unknown>[] = [];
+    await claimThreadWriter(writers, slackOf("org_claim_said") as never, key, "cs_a", (name, fields) => void (name === "thread.writer_claimed" && said.push(calvinEvent(name, fields ?? {}, "info") as never)));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatchObject({ gateway_session_id: "cs_a", data: { kept: "claimed" } });
+  });
+
   it("is not given to a session that does not hold the thread, which then has no writer to open or erase", async () => {
     const key = await thread("org_loser", "2.1", "cs_winner");
     const [lost, won] = await Promise.all([claim("org_loser", key, "cs_loser"), claim("org_loser", key, "cs_winner")]);
@@ -1548,14 +1557,25 @@ describe("a session's thread writer (design 029, S6)", () => {
   });
 
   const erased = { rows: ["retired"], alarm: null };
-  const until = async (done: () => Promise<boolean>) => {
-    for (let i = 0; i < 200; i++) {
+  const until = async (done: () => Promise<boolean>, tries = 200) => {
+    for (let i = 0; i < tries; i++) {
       if (await done()) return;
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     throw new Error("it did not come to that");
   };
   const owedOf = (org: string, call: string) => inSlack(org, (exec) => exec("SELECT tries FROM _owed WHERE call = ?", call));
+  /**
+   * Everything owed is due and has been sent. Every `add` arms the object's alarm for at once, so its own alarm may be
+   * under way when this one is asked for, which then finds none to run and returns before the calls are answered.
+   * Waited for under a second: a try that fails here is not made again sooner (two seconds at the least), so a later
+   * try cannot pass for this one.
+   */
+  const alarmed = async (org: string, call: string) => {
+    await inSlack(org, (exec) => (exec("UPDATE _owed SET at = 0"), exec("UPDATE _alarm SET at = 0")));
+    await runDurableObjectAlarm(slackOf(org));
+    await until(async () => (await owedOf(org, call)).length === 0, 80);
+  };
   const notice = (org: string, key: string) => slackOf(org).notify({ kind: "refused", threadKey: key, person: "slack:T1:U1", code: "computer_unavailable" });
 
   it("goes with its session: a turn announced late, or a claim, finds nothing, also after an eviction", async () => {
@@ -1593,8 +1613,7 @@ describe("a session's thread writer (design 029, S6)", () => {
     await slackOf(org).sessionGone("cs_a");
     await until(async () => (await owedOf(org, "eraseWriter"))[0]?.tries === 1);
     expect(await left(id)).toEqual(erased);
-    await inSlack(org, (exec) => (exec("UPDATE _owed SET at = 0"), exec("UPDATE _alarm SET at = 0")));
-    await runDurableObjectAlarm(slackOf(org));
+    await alarmed(org, "eraseWriter");
     expect(await owedOf(org, "eraseWriter")).toEqual([]);
     expect(await left(id)).toEqual(erased);
   });
@@ -1637,8 +1656,7 @@ describe("a session's thread writer (design 029, S6)", () => {
     await notice(org, key);
     expect((await owedOf(org, "post"))[0]).toEqual({ tries: 1 });
     await until(async () => posts.length === 1);
-    await inSlack(org, (exec) => (exec("UPDATE _owed SET at = 0"), exec("UPDATE _alarm SET at = 0")));
-    await runDurableObjectAlarm(slackOf(org));
+    await alarmed(org, "post");
     expect(await owedOf(org, "post")).toEqual([]);
     expect(posts).toHaveLength(1);
     expect(await calls()).toEqual([]);
@@ -1660,8 +1678,7 @@ describe("a session's thread writer (design 029, S6)", () => {
     await notice(org, key);
     await slackOf(org).sessionGone("cs_a");
     await until(async () => (await owedOf(org, "eraseWriter")).length === 0);
-    await inSlack(org, (exec) => (exec("UPDATE _owed SET at = 0"), exec("UPDATE _alarm SET at = 0")));
-    await runDurableObjectAlarm(slackOf(org));
+    await alarmed(org, "post");
     expect(await owedOf(org, "post")).toEqual([]);
     expect(await calls()).toEqual([]);
   });
