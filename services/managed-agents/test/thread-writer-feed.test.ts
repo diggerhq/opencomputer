@@ -58,7 +58,7 @@ class Slack {
   private land(call: Call): Outcome {
     if (call.to === "session") return (this.status = call.status), { type: "done" };
     if (call.to === "channel") return (this.bar = call.bar), { type: "done" };
-    if (call.to === "thread") return this.make(`note.${call.n}`, { text: call.text });
+    if (call.to === "thread") return this.make(call.key, { text: call.text });
     if (call.to === "file") return call.op === "upload" ? { type: "done", id: `F${++this.files}` } : this.make(`file.${call.file.attachment.id}`, { text: call.file.attachment.name });
     if (call.status) this.status = call.status;
     const i = call.intent;

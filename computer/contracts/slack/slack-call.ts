@@ -52,6 +52,12 @@ export function messageCall(t: Target, i: Intent, status?: string): SlackCall<Me
   }
 }
 
+/** A note in the thread, as plain text. */
+export const noteCall = (t: Pick<Target, 'channel' | 'threadTs'>, text: string): SlackCall<'chat.postMessage'> => ({
+  method: 'chat.postMessage',
+  args: { channel: t.channel, ...(t.threadTs ? { thread_ts: t.threadTs } : {}), text },
+});
+
 /** The session's status in Slack's agent sessions list. `title`: the session's name; `userId`: who started it. */
 export function statusCall(s: { channel: string; threadTs?: string; title: string; userId: string }, status: string): SlackCall<'agents.sessions.setStatus'> {
   return {

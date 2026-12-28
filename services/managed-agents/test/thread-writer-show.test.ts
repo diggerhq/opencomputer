@@ -31,6 +31,7 @@ const thread = { team: "T1", channel: "C1", ts: `${START / 1_000 - 60}.000100` }
 class FakeSlack {
   messages: Message[] = [];
   uploads: string[] = [];
+  bar = "";
   calls: string[] = [];
   faults: Record<string, (Fault | undefined)[]> = {};
   /** What a fault other than an answer does. */
@@ -82,7 +83,7 @@ class FakeSlack {
         if (method === "chat.stopStream") at.open = false;
         return {};
       case "chat.postMessage":
-        return make({ blocks: args.blocks, metadata: args.metadata });
+        return make({ text: args.blocks ? "" : args.text, blocks: args.blocks ?? [], metadata: args.metadata });
       case "chat.update":
         if (!at) throw no("message_not_found");
         if (at.open) throw no("streaming_state_conflict");
@@ -99,6 +100,9 @@ class FakeSlack {
         return { upload_url: `https://files.test/${++this.n}`, file_id: `F${this.n}` };
       case "files.completeUploadExternal":
         return make({ files: args.files });
+      case "agents.conversations.setProperties":
+        this.bar = JSON.stringify(args);
+        return {};
       default:
         return {};
     }
@@ -106,7 +110,7 @@ class FakeSlack {
 
   /** What a person reads, message by message: the words, and the files' titles. */
   get shown(): string[] {
-    return this.messages.map((m) => `${m.text} ${JSON.stringify(m.blocks).replaceAll("\\n", " ")} ${(m.files ?? []).map((f) => f.title).join(" ")}`.match(/\b(w\d+|[\w-]+\.png|notice)\b/g)?.join(" ") ?? "");
+    return this.messages.map((m) => `${m.text} ${JSON.stringify(m.blocks).replaceAll("\\n", " ")} ${(m.files ?? []).map((f) => f.title).join(" ")}`.match(/\b(w\d+|[\w-]+\.png|notice|gone|Still)\b/g)?.join(" ") ?? "");
   }
 }
 
@@ -134,7 +138,7 @@ class Thread {
   evictions = 0;
   stored = true;
   private generation = 1;
-  private kept: { saved: string; cursor: number } = { saved: JSON.stringify(fresh({ session: { cwd: "/w", mode: "default" } })), cursor: 0 };
+  private kept: { saved: string; cursor: number };
   private instance = 0;
   private place!: SlackPlace;
   private shows: Show[] = [];
@@ -143,7 +147,8 @@ class Thread {
   /** The one before went inside a block: its text comes whole with the event. */
   private missed = false;
 
-  constructor() {
+  constructor(session: object = {}) {
+    this.kept = { saved: JSON.stringify(fresh({ session: { cwd: "/w", mode: "default", ...session } })), cursor: 0 };
     dispatchTable(this.sql);
     this.slack.on = {
       evict: () => {
@@ -273,6 +278,33 @@ describe("a thread, from the log to Slack", () => {
     t.stored = false;
     setTimeout(() => void (t.stored = true), 30_000);
     expect(await t.play(turn())).toEqual([w(1, 20), w(21, 40), "a.png"]);
+  });
+
+  const steps = (id: string): Entry => ({ log: record({ t: "tool", id, name: "Bash", input: { command: "sleep 60" } }) });
+  const died: Entry = { log: record({ t: "turn_ended", reason: "error", detail: "runtime_failed", last: "gone" }) };
+  for (const fault of ["limit", "lost", "dropped", "evict", "newer"] as const) {
+    it(`a note comes once, below the turn it is about: ${fault}`, async () => {
+      const t = new Thread();
+      t.slack.faults = { "chat.postMessage": [fault] };
+      expect(await t.play([asked, ...says(20), died])).toEqual([w(1, 20), "gone"]);
+      expect(t.slack.faults["chat.postMessage"]).toEqual([]);
+    });
+    it(`a note that a message waits behind a step comes once: ${fault}`, async () => {
+      const t = new Thread();
+      t.slack.faults = { "chat.postMessage": [fault] };
+      // The step runs until the log ends, 10 s and more after the message.
+      const got = await t.play([asked, ...says(5), steps("a"), asked, ...Array.from({ length: 4 }, (): Entry => ({ delta: record({ t: "live", kind: "text", id: "z", delta: "" }) }))], 3_000);
+      expect(got.filter((m) => m === "Still")).toHaveLength(1);
+      expect(t.slack.faults["chat.postMessage"]).toEqual([]);
+    });
+  }
+
+  it("a code channel's bar whose answer is lost is set again", async () => {
+    const t = new Thread({ channel: true, branch: "main" });
+    t.slack.faults = { "agents.conversations.setProperties": ["lost", "dropped"] };
+    await t.play([asked, ...says(5), ended]);
+    expect(t.slack.bar).toContain("main");
+    expect(t.slack.faults["agents.conversations.setProperties"]).toEqual([]);
   });
 
   it("a post of the platform's own goes between, once", async () => {
