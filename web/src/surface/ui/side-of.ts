@@ -17,8 +17,9 @@ export interface SideOf {
 export function sideOf(rows: Rows, thread: ThreadView, device: ResultRow | null, me: string): SideOf | null {
   const ix = ixOf(rows)
   const below = derive.descendantsOf(ix, thread.id).filter((t) => !derive.isDone(t))
-  // A need raised in a bot's conversation is its holder's (design 028 8.1), here as on Home: another member's is not listed.
-  const needs = [thread.id, ...below.filter((t) => !derive.isConversation(ix, t.id) || derive.holderOf(ix, t) === me).map((t) => t.id)].flatMap(
+  // What a bot's conversation raises or makes is its holder's (design 028 8.1), here as on Home: another member's is not listed.
+  const shown = below.filter((t) => !derive.isConversation(ix, t.id) || derive.holderOf(ix, t) === me)
+  const needs = [thread.id, ...shown.map((t) => t.id)].flatMap(
     (id) => derive.needsYouRows(ix, id),
   )
   // The thread the page's chat is: on a bot's page, the reader's conversation.
@@ -26,7 +27,7 @@ export function sideOf(rows: Rows, thread: ThreadView, device: ResultRow | null,
   const visible = (r: ResultRow) => rows.arrangement.get(`${thread.id}:${r.id}`)?.visible ?? true
   const made = [
     ...thread.results.map((result) => ({ result, from: null })),
-    ...below.flatMap((t) =>
+    ...shown.flatMap((t) =>
       [...rows.result.values()]
         .filter((r) => r.sessionId === t.id && r.type !== 'device')
         .map((result) => ({ result, from: nameOf(rows.session.get(t.id)) })),
