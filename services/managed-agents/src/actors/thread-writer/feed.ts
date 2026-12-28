@@ -194,6 +194,8 @@ export class Feed {
    * which may have shown live text of a block after it. Such an event does not end the fold's hold (`old`).
    */
   private back = false;
+  /** A given-up fold said a turn's status that the fold standing since did not know. */
+  private thinking = false;
   /** Shows that were given up (`leave`): each still closes the messages it has open, and hears how. */
   private readonly left = new Set<number>();
   /** Those Shows, by life. One with a call out is owed: kept with the fold, so an object that wakes closes what it did not. */
@@ -504,7 +506,7 @@ export class Feed {
           }
           if (page.events.length) this.dirty = true;
         });
-        if (!page.more) return this.reach();
+        if (!page.more) return this.rest(), this.reach();
       }
     };
     const from = { epoch: this.epoch, seq: this.applied };
@@ -517,6 +519,16 @@ export class Feed {
         this.behind(this.epoch !== from.epoch || this.applied !== from.seq);
       }));
     return reading;
+  }
+
+  /**
+   * The log's end, after a fold that was in a turn was given up for one that is in none. If the log holds no such
+   * turn (it refused the event, or the host never sent it), nothing else would end the "thinking" that turn began.
+   */
+  private rest(): void {
+    if (!this.thinking) return;
+    this.thinking = false;
+    if (!this.show.saved().fold.busy) void this.o.send({ n: 0, to: "session", status: "active" }); // no fold's call: no Show hears its answer
   }
 
   /** The read has the log's end. The first one of an object that woke says what its folds know of Slack by now. */
@@ -603,6 +615,8 @@ export class Feed {
     // So the Show is given up, and closes what it has open as it stands. A message that was kept is closed too, and
     // then written whole by the Show that begins: a stop of a stream that has ended changes nothing.
     if (unknown.length) this.leave({});
+    // The status it said is not known to what was kept either, and no close takes a status back.
+    if (now.fold.busy && !kept.saved.fold.busy) this.thinking = true;
     this.stand(kept);
     // What the given-up Show still owes is stored with the next store, for an object that wakes before it has closed.
     if (unknown.length) this.dirty = true;

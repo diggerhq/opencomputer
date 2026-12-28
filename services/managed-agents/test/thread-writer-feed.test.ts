@@ -307,6 +307,20 @@ describe("the feed: before the log has answered", () => {
     expect(await world.settle()).toEqual([w(1, 5), "t99"]);
   });
 
+  it("a turn the log never comes to hold: its reply is closed as it stands, and nothing is left thinking", async () => {
+    const world = new World();
+    world.early([asked]);
+    await world.stream("b1", words(1, 5));
+    await tick(1_000);
+    expect(world.slack.shown).toEqual([`${w(1, 5)} (streaming)`]);
+    expect(world.slack.status).toBe("processing");
+    await world.settle();
+    expect(world.restarts).toEqual(["unheld"]);
+    expect(world.slack.shown, "what a person saw stays, and the stream is ended").toEqual([w(1, 5)]);
+    expect(world.slack.status, "the session's status is taken back").toBe("active");
+    expect(world.feed.stands).toEqual({ seq: 0, busy: false });
+  });
+
   it("a card on the open reply goes out early", async () => {
     const world = new World();
     await world.append([asked]);
