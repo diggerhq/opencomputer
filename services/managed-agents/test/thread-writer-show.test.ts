@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Heard } from "../../../computer/contracts/slack/thread-fold.js";
 import type { ThreadPost } from "../src/actors/thread-writer/contract.js";
 import { fresh, sender, Show, type Saved, type ShowInput } from "../src/actors/thread-writer/show.js";
-import { LOST, lostGroup, oweLost, type LostRecord } from "../src/actors/thread-writer/lost.js";
+import { LOST, LOST_FOR_MS, lostGroup, oweLost, reportLost, sendLost, type LostRecord } from "../src/actors/thread-writer/lost.js";
 import { owePost, sendPost } from "../src/actors/thread-writer/posts.js";
 import { named, SlackPlace } from "../src/actors/thread-writer/slack-thread.js";
 import { SlackApiError, type slackRequest } from "../src/channels/slack-api.js";
@@ -200,13 +200,15 @@ class Thread {
     const mine = ++this.instance;
     const alive = () => this.instance === mine;
     for (const show of this.shows.splice(0)) show.end();
-    const sql = {
-      exec: (query: string, ...args: unknown[]) => {
+    const sql: Sql = {
+      exec: <T>(query: string, ...args: unknown[]): T[] => {
         if (!alive()) return [];
         if (!query.startsWith("SELECT")) this.order.push("write");
-        return this.sql.exec(query, ...args);
+        return this.sql.exec<T>(query, ...args);
       },
-    } as typeof this.sql;
+      transaction: (fn) => this.sql.transaction(fn),
+      arm: () => {},
+    };
     const { request, fetch } = this.slack.reach(alive);
     const slack: SlackPlace = new SlackPlace({ thread, bot: async () => ({ token: "t", user: "UBOT" }), taken: (id) => dispatch.made(id), request: (...a) => (this.order.push(a[1]), request(...a)), fetch });
     const dispatch: Dispatch = new Dispatch(sql, {
@@ -254,8 +256,7 @@ class Thread {
     const { dispatch, mine } = this;
     const take = async (call: string, body: unknown) => {
       if (call !== LOST) return void (await sendPost(dispatch, body as ThreadPost));
-      this.recorded.push(body as LostRecord);
-      if (this.deaf-- > 0) throw new Error("invalid_request");
+      await sendLost(body as LostRecord, async (lost) => (this.recorded.push(lost), this.deaf-- > 0 ? "invalid_request" : undefined), () => {});
     };
     void owed.run(mine, take, Date.now(), () => {}).then(() => owed.pending(this.sql, lostGroup("ses_a")) && setTimeout(() => this.tell(), 60_000));
   }
@@ -472,10 +473,10 @@ describe("a thread, from the log to Slack", () => {
 
   it("a file Slack refuses is told to the session until the host takes it, however long, and holds nothing back", async () => {
     const t = new Thread();
-    t.deaf = 12;
+    t.deaf = 2;
     t.slack.faults = { "files.completeUploadExternal": ["refuse"] };
     expect(await t.play(turn())).toEqual([w(1, 20), w(21, 40)]);
-    expect(t.recorded).toHaveLength(13);
+    expect(t.recorded).toHaveLength(3);
     expect(new Set(t.recorded.map((r) => JSON.stringify(r))).size).toBe(1);
     expect(t.recorded[0]).toMatchObject({
       org: "org_1",
@@ -503,10 +504,23 @@ describe("a thread, from the log to Slack", () => {
       t.slack.faults = { "chat.postMessage": [fault] };
       t.post("z", "notice");
       t.post("a", "gone");
-      expect(await t.play(turn())).toEqual(["notice", "gone", w(1, 20), "a.png", w(21, 40)]);
+      const got = await t.play(turn());
+      // A file held up goes below what the agent wrote meanwhile.
+      expect(got.filter((m) => m !== "a.png")).toEqual(["notice", "gone", w(1, 20), w(21, 40)]);
+      expect(got.indexOf("a.png")).toBeGreaterThan(2);
       expect(t.slack.faults["chat.postMessage"]).toEqual([]);
     });
   }
+
+  it("posts that had not been sent when the object went are sent in the order they were asked for", async () => {
+    const t = new Thread();
+    t.slack.faults = { "chat.postMessage": ["limit"] };
+    t.post("z", "notice");
+    t.post("a", "gone");
+    setTimeout(() => t.slack.on.evict(), 1_000);
+    expect((await t.play(turn())).slice(0, 2)).toEqual(["notice", "gone"]);
+    expect(t.evictions).toBe(1);
+  });
 
   it("a message that had not been sent when the object went comes below the posts that waited behind it, once", async () => {
     const t = new Thread();
@@ -686,5 +700,80 @@ describe("the failure outbox", () => {
     }
     expect(seen).toEqual([to.surface, "sf_0000000000000002"]);
     expect(owed.groups(sql)).toEqual([lostGroup(to.session)]);
+  });
+
+  /** A host that knows a key for 24 h after it took it, and what its log holds. */
+  const host = () => {
+    const taken = new Map<string, number>();
+    const log: string[] = [];
+    return {
+      log,
+      take(r: LostRecord) {
+        const at = taken.get(r.idempotencyKey);
+        if (at !== undefined && Date.now() - at < 24 * 3_600_000) return;
+        taken.set(r.idempotencyKey, Date.now());
+        log.push(r.idempotencyKey);
+      },
+    };
+  };
+  /** The outbox on its alarm, for `hours`. */
+  const alarms = async (sql: Sql, record: (r: LostRecord) => Promise<string | undefined>, hours: number) => {
+    const events: { event: string; reason?: unknown; count?: unknown; oldest_ms?: unknown }[] = [];
+    const emit = (event: string, fields = {}) => void events.push({ event, ...fields });
+    for (let minute = 0; minute <= hours * 60; minute++) {
+      await owed.run(sql, (_, body) => sendLost(body as LostRecord, record, emit), Date.now(), emit);
+      reportLost(sql, emit);
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
+    return events;
+  };
+
+  it("drops the records of a session the host no longer has, each with one event, and no other session's", async () => {
+    const sql = sqlite();
+    migrate(sql, []);
+    oweLost(sql, to, "ses_a/one", { what: "reply" });
+    oweLost(sql, to, "ses_a/two", { what: "card" });
+    oweLost(sql, { ...to, session: "ses_b" }, "ses_b/one", { what: "file" });
+    const events = await alarms(sql, async (r) => (r.params.sessionId === "ses_a" ? "session_not_found" : "computer_unavailable"), 0);
+    expect(events).toEqual([
+      { event: "thread.lost_dropped", reason: "gone", kind: "message", age_ms: 0 },
+      { event: "thread.lost_dropped", reason: "gone", kind: "card", age_ms: 0 },
+      { event: "thread.lost_owed", count: 1, oldest_ms: 0 },
+    ]);
+    expect(owed.groups(sql)).toEqual([lostGroup("ses_b")]);
+  });
+
+  it("whatever the host answers, sends nothing it could have forgotten the key of, and then drops it with one event", async () => {
+    const sql = sqlite();
+    migrate(sql, []);
+    oweLost(sql, to, "ses_a/one", { what: "reply" });
+    const from = Date.now();
+    const sent: number[] = [];
+    const { log, take } = host();
+    // It takes the record each time and its answer never comes.
+    const events = await alarms(sql, async (r) => (sent.push(Date.now() - from), take(r), "computer_unavailable"), 30);
+    expect(log).toEqual(["ses_a/one"]);
+    expect(sent.length).toBeGreaterThan(20);
+    expect(sent.at(-1)).toBeLessThan(LOST_FOR_MS);
+    expect(events.filter((e) => e.event !== "thread.lost_owed")).toMatchObject([{ event: "thread.lost_dropped", reason: "late" }]);
+    expect(owed.groups(sql)).toEqual([]);
+  });
+
+  it("the object goes after the host took a record and before its answer: the same call is made again, and the log holds it once", async () => {
+    const sql = sqlite();
+    migrate(sql, []);
+    oweLost(sql, to, "ses_a/one", { what: "reply", code: "msg_too_long" });
+    const { log, take } = host();
+    const sent: LostRecord[] = [];
+    void owed.run(sql, (_, body) => sendLost(body as LostRecord, (r) => (sent.push(r), take(r), new Promise(() => {})), () => {}), Date.now(), () => {});
+    // Another instance over the same rows; its fold, replayed, says it once more.
+    const next: Sql = { ...sql };
+    oweLost(next, to, "ses_a/one", { what: "reply", code: "msg_too_long" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await alarms(next, async (r) => void (sent.push(r), take(r)), 0);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(log).toEqual(["ses_a/one"]);
+    expect(owed.groups(next)).toEqual([]);
   });
 });

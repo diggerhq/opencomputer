@@ -105,9 +105,15 @@ export const owed = {
     const row = sql.exec<{ body: string | null }>("SELECT body FROM _dead WHERE grp = ? ORDER BY n DESC LIMIT 1", group)[0];
     return row?.body ? JSON.parse(row.body) : undefined;
   },
-  /** The groups with a call owed. */
+  /** The groups with a call owed, the one that waits longest first. */
   groups(sql: Sql): string[] {
-    return sql.exec<{ grp: string }>("SELECT DISTINCT grp FROM _owed ORDER BY grp").map((row) => row.grp);
+    return sql.exec<{ grp: string }>("SELECT grp FROM _owed GROUP BY grp ORDER BY MIN(n)").map((row) => row.grp);
+  },
+  /** How many of one call are owed, and the body of the one added first. */
+  waiting(sql: Sql, call: string): { count: number; first: unknown } {
+    const { count } = sql.exec<{ count: number }>("SELECT COUNT(*) AS count FROM _owed WHERE call = ?", call)[0]!;
+    const row = sql.exec<{ body: string | null }>("SELECT body FROM _owed WHERE call = ? ORDER BY n LIMIT 1", call)[0];
+    return { count, first: row?.body ? JSON.parse(row.body) : undefined };
   },
   /** What waited for an event (a peer that came back): due now, every group's or one group's. Call `run` after. */
   due(tx: Sql, group?: string): void {

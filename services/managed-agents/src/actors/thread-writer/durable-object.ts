@@ -13,7 +13,7 @@ import type { TelemetryEnv } from "../../telemetry/gateway.js";
 import { emitter } from "../../telemetry/log-emitter.js";
 import { slackOf, type ActorEnv } from "../addresses.js";
 import { type ThreadOpen, type ThreadPost, type ThreadState, type ThreadWriterRpc } from "./contract.js";
-import { LOST } from "./lost.js";
+import { LOST, reportLost, sendLost, type LostRecord } from "./lost.js";
 import { owePost, sendPost } from "./posts.js";
 import { SlackPlace } from "./slack-thread.js";
 import { STEPS, bind, holds, read } from "./store.js";
@@ -55,6 +55,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
 
   override async alarm(): Promise<void> {
     await alarms.run(this.sql, Date.now(), { owed: () => this.sendOwed() });
+    reportLost(this.sql, this.emit);
   }
 
   async state(): Promise<ThreadState | null> {
@@ -66,8 +67,8 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
       .run(
         this.sql,
         async (owes, body) => {
-          // The host's build that records `delivery.failed` is not out (029, S3), and an older one refuses it: kept until then.
-          if (owes === LOST) throw new Error("no host records delivery.failed yet");
+          // The host's build that records `delivery.failed` is not out (029, S3): as an older one answers, so kept until then.
+          if (owes === LOST) return sendLost(body as LostRecord, async () => "invalid_request", this.emit);
           const post = body as ThreadPost;
           const refused = await sendPost(this.to(post.org, post.thread).dispatch, post);
           if (refused !== undefined) this.emit("thread.post_refused", { method: post.method, code: refused }, "warn");

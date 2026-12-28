@@ -72,6 +72,10 @@ export const CATALOG = {
   // A thread writer went while it might have made a message it had not recorded, and the next one looked: found (one
   // message, taken over) | absent (sent now) | unreadable (sent now, perhaps twice).
   'thread.recovered': gateway('found'),
+  // What Slack would not take, not told to its session for good: `reason` gone (the host has no such session) | late
+  // (owed for 23 h: the host may have forgotten the key). And at each retry, what still waits.
+  'thread.lost_dropped': gateway('reason', 'kind', 'age_ms'),
+  'thread.lost_owed': gateway('count', 'oldest_ms'),
   'host.connected': gateway('host_version'),
   'host.disconnected': gateway('host_version', 'close_code'),
   'interaction.received': gateway('kind'),
