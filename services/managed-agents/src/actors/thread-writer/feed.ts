@@ -66,6 +66,8 @@ export interface Kept {
    * closing text and the calls that were out. An object that wakes closes them from here.
    */
   owed?: Saved[];
+  /** When this was stored. A stream begun since may be one it does not know (`reached`). */
+  at?: number;
 }
 
 /** A message that is written again with less text than was sent of it: characters before and after. */
@@ -118,6 +120,12 @@ export interface FeedOptions {
    *   edit-mode message took since its last write.
    */
   turned?(why: "epoch" | "reset", open: string[]): void;
+  /**
+   * An object that woke has read the log to its end. `since`: when what it began from was stored. `keys` and `ts`:
+   * the messages its folds are making or have in Slack by now. A stream begun since then that is none of them was
+   * started on an event the log did not come to hold, by the object before this one: it is the caller's to stop.
+   */
+  reached?(known: { since: number; keys: string[]; ts: string[] }): void;
   now?: () => number;
 }
 
@@ -132,7 +140,7 @@ const READ_AGAIN_MOST_MS = 30_000;
 const HELD_MAX = 2_000;
 
 /** A call that only extends or closes a reply that exists: it makes no message, removes none and rewrites none. */
-const early = (call: Call) => call.to === "message" && (call.intent.op === "append" || call.intent.op === "stop");
+const early = (call: Call) => call.to === "session" || (call.to === "message" && (call.intent.op === "start" || call.intent.op === "append" || call.intent.op === "stop"));
 /** A call that carries streamed text. */
 const text = (call: Call) => call.to === "message" && (call.intent.op === "start" || call.intent.op === "append" || call.intent.op === "stop");
 
@@ -170,6 +178,8 @@ export class Feed {
   private keptOut = new Set<number>();
   private dirty = false;
   private sentText = false;
+  /** When what this feed began from was stored; 0 when nothing was. */
+  private readonly since: number;
   private depth = 0;
   private reading: Promise<void> | undefined;
   private late: ReturnType<typeof setTimeout> | undefined;
@@ -205,6 +215,7 @@ export class Feed {
     ({ epoch: this.epoch, reader: this.r } = clone(kept));
     this.applied = this.held = this.floor = kept.cursor;
     this.want = { epoch: kept.epoch, seq: kept.cursor };
+    this.since = kept.at ?? 0;
     // Begun from what an earlier object kept: text of an open block may be in Slack that this state lacks.
     // What a Show that was given up still owed, first: its Show is gone with the object that had it.
     for (const owed of clone(kept).owed ?? []) this.close(owed);
@@ -452,7 +463,7 @@ export class Feed {
     this.sentText = false;
     if (sent || !this.dirty || this.applied > this.held || this.queue.length || this.reading) return;
     for (const _ in this.blocks) return; // live text the log does not hold yet
-    const kept: Kept = { epoch: this.epoch, cursor: this.applied, saved: this.show.saved(), reader: this.r, ...this.owes() };
+    const kept: Kept = { epoch: this.epoch, cursor: this.applied, saved: this.show.saved(), reader: this.r, ...this.owes(), at: this.now() };
     this.kept = this.keeping(kept);
     this.dirty = false;
     const fold = kept.saved.fold;
@@ -495,7 +506,7 @@ export class Feed {
           }
           if (page.events.length) this.dirty = true;
         });
-        if (!page.more) return void (this.back = false);
+        if (!page.more) return this.reach();
       }
     };
     const from = { epoch: this.epoch, seq: this.applied };
@@ -508,6 +519,18 @@ export class Feed {
         this.behind(this.epoch !== from.epoch || this.applied !== from.seq);
       }));
     return reading;
+  }
+
+  /** The read has the log's end. The first one of an object that woke says what its folds know of Slack by now. */
+  private reach(): void {
+    if (!this.back) return;
+    this.back = false;
+    const all = [this.show, ...this.gone.values()].map((show) => show.saved());
+    this.o.reached?.({
+      since: this.since,
+      keys: all.flatMap((saved) => saved.calls.flatMap((c) => (c.to === "message" && (c.intent.op === "start" || c.intent.op === "post") ? [c.key ?? c.message] : []))),
+      ts: all.flatMap((saved) => seen(saved.fold).map((m) => m.ts)),
+    });
   }
 
   /**

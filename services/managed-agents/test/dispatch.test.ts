@@ -100,6 +100,24 @@ describe("dispatch", () => {
     });
   });
 
+  it("says what was created since a time, with or without an answer, and not its own mark", async () => {
+    await withThread("since", async (sql, thread) => {
+      const d = thread.dispatch(sql);
+      d.ahead();
+      await d.create("a", post("a", "one"), 1);
+      thread.clock += 1_000;
+      const later = thread.clock;
+      await d.create("b", post("b", "two"), 1);
+      // One that went and whose answer no instance heard.
+      sql.exec("INSERT INTO _created (key, call, at, sends) VALUES ('c', ?, ?, 1)", JSON.stringify(post("c", "three")), later + 5);
+      expect(thread.dispatch(sql).since(later)).toEqual([
+        { key: "b", call: post("b", "two"), id: "m2" },
+        { key: "c", call: post("c", "three") },
+      ]);
+      expect(d.since(0).map((c) => c.key)).toEqual(["a", "b", "c"]);
+    });
+  });
+
   it("a rate limit holds what follows until its time, and the call lands once", async () => {
     await withThread("limit", async (sql, thread) => {
       const d = thread.dispatch(sql);

@@ -287,14 +287,16 @@ describe("the feed: before the log has answered", () => {
     expect(world.restarts).toEqual([]);
   });
 
-  it("a reply is not begun, and a file not shown, before the log holds what caused it", async () => {
+  it("the status and the reply's start leave on the event; a file is not shown before the log holds what caused it", async () => {
     const world = new World();
     const first = world.early([asked]);
+    expect(world.slack.calls.map((c) => c.to), "the status in the event itself").toEqual(["session"]);
+    await tick(1);
+    expect(world.slack.calls.map((c) => (c.to === "message" ? c.intent.op : c.to)), "the start at the fold's next step, before Slack or the log answers").toEqual(["session", "start"]);
     await tick(500);
-    expect(world.slack.calls, "nothing of a message the log may refuse").toEqual([]);
     world.hold(first);
     await tick(500);
-    expect(world.slack.calls.length).toBeGreaterThan(0);
+    expect(world.slack.calls, "and are not sent again when it does").toHaveLength(2);
     await world.stream("b1", words(1, 5));
     const made = world.slack.messages.length;
     const batch = world.early([said("b1", 1, 5), ev("attachment.shared", { attachment: { id: "at_1", name: "t99.png", bytes: 5 }, caption: null, title: null, alt: null })]);
@@ -431,11 +433,16 @@ describe("the feed: Slack ends holding what the log holds", () => {
     await tick(50);
     world.early([ev("message.received", { input: "[Slack: from Ann (<@U1>) in #eng, mentions you]\nmore" }, "t3"), ev("message.completed", { blockId: "b7", text: "w41 " }, "t3")]);
     await tick(5_000);
-    expect(world.slack.shown.join(" ")).not.toMatch(/w16|w41/);
+    expect(world.slack.shown.join(" ")).not.toMatch(/w16/);
     expect(world.feed.cursor).toEqual({ epoch: 2, seq: 6 });
     expect(world.restarts).toEqual(["epoch"]);
     expect(world.slack.shown.join(" ")).not.toMatch(/w1[1-6]|t1\b/);
     expect(world.slack.shown.join(" ")).toContain(w(31, 35));
+    // A turn of the log's own epoch that the log never comes to hold: its reply began on the event, and is closed as it stands.
+    expect(world.slack.shown.at(-1)).toBe("w41 (streaming)");
+    await world.settle();
+    expect(world.restarts).toEqual(["epoch", "unheld"]);
+    expect(world.slack.shown.at(-1)).toBe("w41");
     expect((JSON.parse(world.kept) as Kept).epoch).toBe(2);
   });
 
@@ -463,8 +470,9 @@ describe("the feed: Slack ends holding what the log holds", () => {
   it("the object is evicted inside the reply's first block, when what it kept does not know the message was made: its words stay", async () => {
     // Nothing is stored in the event that begins the reply, nor inside a block: what is kept has made no call.
     const world = new World();
-    await world.append([asked]);
+    const first = world.early([asked]);
     await world.stream("b1", words(1, 5));
+    world.hold(first);
     await tick(2_000);
     expect((JSON.parse(world.kept) as Kept).saved.fold.n).toBe(0);
     const seen = world.slack.shown.join(" ");
@@ -560,7 +568,7 @@ describe("the feed: Slack ends holding what the log holds", () => {
     const world = new World();
     await world.append([asked]);
     await world.append([said("b1", 1, 10)]);
-    await tick(20);
+    await tick(15);
     // Kept with the event, and written at the next flush: the log is taken before that.
     const batch = world.early([said("b2", 11, 15)]);
     world.hold(batch);
@@ -586,7 +594,7 @@ describe("the feed: Slack ends holding what the log holds", () => {
     const world = new World(o);
     await world.append([asked]);
     await world.append([said("b1", 1, 10)]);
-    await tick(20);
+    await tick(15);
     const batch = world.early([said("b2", 11, 15)]);
     world.hold(batch);
     await tick(1);
@@ -806,9 +814,11 @@ describe("the feed: Slack ends holding what the log holds", () => {
 
   it("the fold begins again from what was kept, which does not know a message Slack has: that message is closed as it stands", async () => {
     const world = new World();
-    await world.append([asked]);
+    const ask = world.early([asked]);
     // Begun and streaming, and not kept: a block is open.
     await world.stream("b1", words(1, 5));
+    world.hold(ask);
+    await tick(5);
     await world.append([ev("tool.started", { callId: "c1", toolName: "t1", input: {} })]);
     await tick(2_000);
     expect(world.feed.cursor.seq, "kept before the message was made").toBeLessThan(2);

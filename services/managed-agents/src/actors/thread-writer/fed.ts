@@ -8,7 +8,7 @@
 
 import type { Block } from "../../../../../computer/contracts/slack/message-writer.js";
 import type { Call as FoldCall, Lost } from "../../../../../computer/contracts/slack/thread-fold.js";
-import type { Call, Outcome } from "../../durable/dispatch.js";
+import type { Call, Dispatch, Outcome } from "../../durable/dispatch.js";
 import type { Sql } from "../../durable/sql.js";
 import { sessionKey } from "../../host-protocol/session-key.js";
 import type { Emitter } from "../../telemetry/log-emitter.js";
@@ -24,7 +24,7 @@ export interface FedOptions {
   /** The session's log after a place in it (SessionLog's events read). */
   log(session: string, after: At): ReturnType<FeedOptions["log"]>;
   /** The thread in Slack, for the generation that holds it. `level`: everything asked of it has ended (the dispatch's). */
-  place(state: ThreadState): { dispatch: Sends & { level(): void }; slack: Pick<SlackPlace, "upload"> };
+  place(state: ThreadState): { dispatch: Sends & Pick<Dispatch, "level" | "since">; slack: Pick<SlackPlace, "upload"> };
   /** The bytes of one of the session's attachments, or null while they are not stored. */
   stored(state: ThreadState, attachment: string): Promise<ReadableStream | null>;
   /** Tell the session's log that a call failed for good (design 029: `delivery.failed`). */
@@ -188,6 +188,8 @@ export class Fed {
       turned: (why, open) => {
         for (const _ of open) this.o.emit("thread.shortened", { why, known: false });
       },
+      // Shadow keeps no record of what it "made": its ids name nothing in Slack.
+      ...(place ? { reached: (known) => this.unknown(row, place.dispatch, known) } : {}),
       ...(this.o.now ? { now: this.o.now } : {}),
     });
     this.now = { session, generation: row.generation, holder: row.holder, feed: made };
@@ -198,6 +200,21 @@ export class Fed {
     const a = about(this.o.sql);
     if (!a) throw new Error("the thread shows no session");
     return fresh({ session: a.facts, ...(at ? { from: at } : {}) });
+  }
+
+  /**
+   * An object that woke read the log to its end, and the dispatch has streams begun since the fold was last stored
+   * that no fold makes or has: started on an event the log did not come to hold (a stream's start does not wait for
+   * the log). Each is closed as it stands, as every message the writer can no longer account for (design 029). One
+   * whose start has no answer is asked for again under its key first, which finds it or makes it.
+   */
+  private unknown(state: ThreadState, dispatch: Sends & Pick<Dispatch, "since">, known: { since: number; keys: string[]; ts: string[] }): void {
+    const keys = new Set(known.keys.map((key) => `${state.session}/${key}`));
+    for (const { key, call, id } of dispatch.since(known.since)) {
+      if (call.method !== "chat.startStream" || keys.has(key) || (id !== undefined && known.ts.includes(id))) continue;
+      const made = id === undefined ? dispatch.create(key, call, state.generation).then((o) => (o.type === "done" ? o.id : undefined)) : Promise.resolve(id);
+      void made.then((ts) => (ts === undefined ? undefined : dispatch.repeat({ method: "chat.stopStream", args: { channel: state.thread.channel, ts } }, state.generation)));
+    }
   }
 
   private restarted(why: string, shortened: Shortened[]): void {

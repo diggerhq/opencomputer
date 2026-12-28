@@ -177,6 +177,13 @@ export class Dispatch {
     return this.sql.exec("SELECT 1 FROM _created WHERE id = ?", id).length > 0;
   }
 
+  /** What was created, or sent to be, since `since`: for a caller that woke and cannot say what the one before it made. */
+  since(since: number): { key: string; call: Call; id?: string }[] {
+    return this.sql
+      .exec<{ key: string; call: string; id: string | null }>("SELECT key, call, id FROM _created WHERE key <> ? AND at >= ? ORDER BY at", AHEAD, since)
+      .map((row) => ({ key: row.key, call: JSON.parse(row.call) as Call, ...(row.id ? { id: row.id } : {}) }));
+  }
+
   /** Forget what was created before `before`: a create under its key would make it again. */
   forget(before: number): void {
     this.sql.exec("DELETE FROM _created WHERE id IS NOT NULL AND at < ?", before);

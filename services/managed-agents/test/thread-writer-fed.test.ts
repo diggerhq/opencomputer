@@ -6,7 +6,7 @@ import { Fed } from "../src/actors/thread-writer/fed.js";
 import type { At, FedEvent, Kept } from "../src/actors/thread-writer/feed.js";
 import type { Sends } from "../src/actors/thread-writer/show.js";
 import { STEPS, bind, erase, read } from "../src/actors/thread-writer/store.js";
-import type { Call, Outcome } from "../src/durable/dispatch.js";
+import type { Call, Dispatch, Outcome } from "../src/durable/dispatch.js";
 import { migrate } from "../src/durable/migrations.js";
 import type { Sql } from "../src/durable/sql.js";
 import { sqlite } from "./fixtures/sqlite.js";
@@ -44,8 +44,11 @@ class World {
   /** How often a call that failed for good was handed over to be recorded in the log. */
   lost = 0;
   fed!: Fed;
+  /** What the dispatch recorded of its creates: it is stored, so an object that wakes has it. */
+  created: { key: string; call: Call; id?: string; at: number }[] = [];
   private n = 0;
   private ids = 0;
+  private woken = 0;
 
   constructor() {
     migrate(this.sql, STEPS);
@@ -58,9 +61,18 @@ class World {
       this.sent.push(call);
       return new Promise((resolve) => setTimeout(() => resolve({ type: "done", ...(id ? { id } : {}) }), 40));
     };
-    const dispatch: Sends & { level(): void } = {
+    const life = ++this.woken;
+    const create = (key: string, call: Call): Promise<Outcome> => {
+      const id = `1.${++this.ids}`;
+      const row = { key, call, at: Date.now() } as World["created"][number];
+      this.created = [...this.created.filter((c) => c.key !== key), row];
+      // The answer of a create is recorded by the object that hears it.
+      return answer(call, id).then((outcome) => (life === this.woken && (row.id = id), outcome));
+    };
+    const dispatch: Sends & { level(): void; since: Dispatch["since"] } = {
       level: () => void (this.levels += 1),
-      create: (_key, call) => answer(call, `1.${++this.ids}`),
+      since: (since) => this.created.filter((c) => c.at >= since).map(({ key, call, id }) => ({ key, call, ...(id ? { id } : {}) })),
+      create,
       repeat: (call) => answer(call),
       once: (call) => answer(call),
       aside: (call) => answer(call),
@@ -390,6 +402,79 @@ describe("the feed in the thread writer", () => {
       expect(world.sent.slice(before)).toEqual([{ method: "chat.stopStream", args: { channel: "C1", ts: "1.1" } }]);
       expect(world.emitted.length).toBe(said0);
       expect(world.sql.exec("SELECT * FROM thread")).toEqual([]);
+    });
+  });
+
+  describe("the first status and a stream's start leave on the event, before the log holds it", () => {
+    const methods = (world: World) => world.sent.map((c) => c.method);
+    const stops = (world: World) => world.sent.filter((c) => c.method === "chat.stopStream").map((c) => c.args);
+    /** A turn's first batch is said to the writer, and the log never comes to hold it. */
+    const unheld = (world: World) => world.fed.events({ session: "ses_a", epoch: 1, events: [{ ...asked, seq: 1, id: "ev_1" }] });
+
+    it("both are sent on the event", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      unheld(world);
+      await tick(5);
+      expect(methods(world)).toEqual(["agents.sessions.setStatus", "chat.startStream"]);
+    });
+
+    it("evicted with such a stream open, and the log never holds its turn: the object that wakes stops it once, as it stands", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      unheld(world);
+      await tick(1_000);
+      expect(read(world.sql)?.fold, "nothing of it is kept").toBeNull();
+
+      world.wake();
+      await world.alarm();
+      expect(stops(world)).toEqual([{ channel: "C1", ts: "1.1" }]);
+      expect(methods(world).filter((m) => m === "chat.startStream"), "and starts nothing").toHaveLength(1);
+    });
+
+    it("evicted before the start was answered: it is asked for again under its key, and what that names is stopped", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      unheld(world);
+      await tick(10);
+      expect(world.created.map((c) => c.id)).toEqual([undefined]);
+
+      world.wake();
+      await world.alarm();
+      expect(methods(world).filter((m) => m === "chat.startStream")).toHaveLength(2);
+      expect(stops(world)).toEqual([{ channel: "C1", ts: "1.2" }]);
+    });
+
+    it("evicted with such a stream open, and the log holds its turn after all: the fold has the message, and it is not stopped as unknown", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      unheld(world);
+      await tick(1_000);
+      world.lose([asked, said("b1", 1, 9), done]);
+
+      world.wake();
+      await world.alarm();
+      expect(stops(world).filter((a) => a.ts === "1.1")).toEqual([]);
+      expect(world.text).toBe(words(1, 9).join("").trim());
+    });
+
+    it("a stream the kept fold knows is not stopped by the object that wakes", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      await world.append([asked]);
+      await world.stream("b1", words(1, 5));
+      await world.append([said("b1", 1, 5), ev("tool.started", { callId: "c1", toolName: "t1", input: {} })]);
+      await tick(2_000);
+      const before = stops(world).length;
+
+      world.wake();
+      await world.alarm();
+      expect(stops(world).length).toBe(before);
     });
   });
 
