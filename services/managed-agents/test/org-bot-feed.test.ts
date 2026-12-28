@@ -22,13 +22,17 @@ const sid = (n: number) => `cs_${String(n).padStart(16, "0")}`;
 const [BOT, TALK, TALK2, WORK, PLAIN, OTHER] = [sid(1), sid(2), sid(3), sid(4), sid(5), sid(6)];
 const PERSON = "user:usr_p";
 
-type Entry = { id: string; kind: string; body: { input?: string; entryId?: string }; cause?: string; state: "waiting" | "delivered" | "refused"; error?: { code: string; message: string } };
+type Entry = { id: string; kind: string; body: { input?: string; entryId?: string }; cause?: string; state: "waiting" | "delivered" | "refused"; error?: { code: string; message: string }; n?: number; named?: boolean };
 
 class World {
   /** What the self's log holds, by entry id: what it took, in order. */
   held: Entry[] = [];
-  /** The dismisses the self's log took: `waiting` is one that named no refused entry, which the host would get. */
+  /** The dismisses the self's log took; `named`: it found a refused entry and removed it. */
   dismisses: Entry[] = [];
+  /** Admissions so far: each entry taken has its own number, as the log's rows do. */
+  admitted = 0;
+  /** As the real log: `accept` answers `waiting`, and the runner's answer comes after, with `runs`. */
+  late = false;
   /** Every call of `accept` on the self's log. */
   tries = 0;
   /** The next answers of the self's log: `before` fails without taking the entry, `after` takes it and loses the answer. */
@@ -97,6 +101,15 @@ class World {
     const inbox = this.held.filter((e) => e.state !== "delivered").map((e) => ({ id: e.id, kind: e.kind, by: "platform", at: new Date().toISOString(), text: "", error: e.state === "refused" ? e.error!.code : null }));
     expect(acceptSummary(this.sql, Date.now(), { sessionId: BOT, revision: this.revision, summary: { ...emptySummary({}, null), revision: this.revision, inbox } as never, occurrences: [] }).accepted).toBe(true);
   }
+  /** The log's drain in `late`: the runner answers each entry that waits, as `runner` says. */
+  answers(): void {
+    for (const e of this.held.filter((e) => e.state === "waiting")) {
+      if (this.runner === "waits") continue;
+      const refused = this.runner !== "takes";
+      e.state = refused ? "refused" : "delivered";
+      if (refused) e.error = { code: this.runner, message: "" };
+    }
+  }
   handUps(): Entry[] {
     return this.held.filter((e) => e.cause === HANDUP_CAUSE);
   }
@@ -129,14 +142,14 @@ async function world(fn: (w: World) => Promise<void> | void): Promise<void> {
           const how = w.lose.shift();
           if (how === "before") throw new Error("lost before admission");
           if (entry.kind === "dismiss") {
-            // As SessionLog.accept: one of an id it holds is a duplicate; one naming a refused entry removes it and
-            // is done; any other waits, and would go to the host.
+            // As SessionLog.accept: one of an id it holds is a duplicate; one naming a refused entry removes it; the
+            // platform's naming none is done too, and nothing goes to the host.
             const before = w.dismisses.find((e) => e.id === entry.id);
             if (before) return { ok: true, id: entry.id, duplicate: true, outcome: { state: before.state } } as never;
             const named = w.held.some((e) => e.id === (entry.body as { entryId?: string }).entryId && e.state === "refused");
             w.held = w.held.filter((e) => !(e.id === (entry.body as { entryId?: string }).entryId && e.state === "refused"));
-            w.dismisses.push({ ...(entry as Entry), state: named ? "delivered" : "waiting" });
-            return { ok: true, id: entry.id, duplicate: false, outcome: named ? { state: "delivered", result: null } : { state: "waiting" } } as never;
+            w.dismisses.push({ ...(entry as Entry), state: "delivered", named });
+            return { ok: true, id: entry.id, duplicate: false, outcome: { state: "delivered", result: null } } as never;
           }
           let same = w.held.find((e) => e.id === entry.id);
           // As SessionLog.accept: other text under a held id is a conflict, but for a hand-up, which is its range's one entry.
@@ -144,11 +157,11 @@ async function world(fn: (w: World) => Promise<void> | void): Promise<void> {
           const duplicate = same !== undefined;
           if (!same) {
             const refused = w.runner === "queue_full" || w.runner === "invalid_request";
-            same = { ...(entry as Entry), state: refused ? "refused" : w.runner === "waits" ? "waiting" : "delivered", ...(refused ? { error: { code: w.runner, message: "" } } : {}) };
+            same = { ...(entry as Entry), n: (w.admitted += 1), state: w.late || w.runner === "waits" ? "waiting" : refused ? "refused" : "delivered", ...(refused && !w.late ? { error: { code: w.runner, message: "" } } : {}) };
             w.held.push(same);
           }
           if (how === "after") throw new Error("lost after admission");
-          const outcome = same.state === "refused" ? { state: "refused", error: same.error } : same.state === "delivered" ? { state: "delivered", result: null } : { state: "waiting" };
+          const outcome = same.state === "refused" ? { state: "refused", error: same.error, n: same.n } : same.state === "delivered" ? { state: "delivered", result: null } : { state: "waiting" };
           return { ok: true, id: entry.id, duplicate, outcome } as never;
         },
       }),
@@ -357,7 +370,7 @@ describe("feedOf: whose rows", () => {
       expect(back.events.map((e) => e.data.text)).toEqual(["c", "b"]);
       expect(back.hasMore).toBe(true);
       expect(page(feedOf(w.sql, BOT, { before: back.cursor, limit: 2 }, sees))).toMatchObject({ events: [{ data: { text: "a" } }], hasMore: false });
-      // With every filter at once, and without a reader: every row.
+      // With every filter at once; and for a reader that sees every session, every row.
       expect(texts(feedOf(w.sql, BOT, { conversation: "support:2" }, sees))).toEqual([]);
       expect(texts(feedOf(w.sql, BOT, { types: ["message.*"], limit: 500 }, sees))).toEqual(["a", "b", "c"]);
       expect(texts(feedAll(w.sql, BOT, {}))).toHaveLength(6);
@@ -620,16 +633,46 @@ describe("the hand-up to the self", () => {
       const handUp = () => (w.org as unknown as { handUp(bot: string, now: boolean): Promise<void> }).handUp(BOT, true);
       // Two calls for one range, each past its `accept` before the other dismisses.
       await Promise.all([handUp(), handUp()]);
-      expect(w.dismisses).toMatchObject([{ state: "delivered" }]);
+      expect(w.dismisses).toMatchObject([{ named: true }]);
       expect(w.held).toEqual([]);
       // Refused again a minute on: that refusal's dismiss is another, so the entry is put away again.
       await w.drain();
-      expect(w.dismisses).toMatchObject([{ state: "delivered" }, { state: "delivered" }]);
+      expect(w.dismisses).toMatchObject([{ named: true }, { named: true }]);
       expect(w.held).toEqual([]);
       w.runner = "takes";
       await w.drain();
       expect(w.handUps()).toMatchObject([{ state: "delivered" }]);
-      expect(w.dismisses.filter((e) => e.state === "waiting")).toEqual([]);
+      expect(w.dismisses.filter((e) => !e.named)).toEqual([]);
+    });
+  });
+
+  it("puts a second refusal away with its first dismiss, when each refusal comes after the log's answer and is read by a plain call", async () => {
+    await world(async (w) => {
+      w.runner = "queue_full";
+      w.late = true;
+      w.says(TALK, "First", QUIET);
+      const range = w.rows().at(-1)!.n;
+      // Each round as the real log has it: taken and waiting; refused by the runner after; read by the call the
+      // self's summary owes, which dismisses it and owes the retry; the retry takes it anew.
+      for (const round of [1, 2, 3]) {
+        await w.drain();
+        expect(w.handUps()).toMatchObject([{ state: "waiting", n: round }]);
+        w.answers();
+        w.selfSummary();
+        await w.drain();
+        expect(w.held).toEqual([]);
+        expect(w.dismisses).toHaveLength(round);
+        expect(w.dismisses.every((e) => e.named)).toBe(true);
+        expect(new Set(w.dismisses.map((e) => e.id)).size).toBe(round);
+        expect(w.self()).toEqual({ told: null, telling: range });
+      }
+      w.runner = "takes";
+      await w.drain();
+      w.answers();
+      w.selfSummary();
+      await w.drain();
+      expect(w.self()).toEqual({ told: range, telling: null });
+      expect(w.dismisses).toHaveLength(3);
     });
   });
 

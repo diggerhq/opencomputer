@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { INBOX_KEEP_MS, INBOX_MAX_WAITING } from "../src/actors/session-log/durable-object.js";
+import { HANDUP_CAUSE } from "../src/actors/session-log/contract.js";
 import { surfaceIdFor } from "../src/ids/surface-ids.js";
 import { accessOf, agent, MACHINE, MATE_ID, member, openLog, OWNER_ID, platform } from "./session-log-kit.js";
 import type { Actor } from "../src/api-objects/objects.js";
@@ -144,7 +145,7 @@ describe("accept", () => {
 
   it("answers a hand-up sent again under its id with other words as the one it holds, and no other entry so", async () => {
     const log = await openLog();
-    const handUp = (input: string, cause = "platform:handup") => ({ id: "hu_a", kind: "turn" as const, cause, body: { input } });
+    const handUp = (input: string, cause: string = HANDUP_CAUSE) => ({ id: "hu_a", kind: "turn" as const, cause, body: { input } });
     await log.stub.accept(platform, handUp("first words"));
     await log.stub.delivered("hu_a", { ok: false, code: "queue_full", message: "full" });
     // The feed's text changed before the next try (a message withdrawn): the same hand-up, still refused, not a conflict.
@@ -154,6 +155,34 @@ describe("accept", () => {
     // Another cause under the same id is another entry's words.
     expect(await log.stub.accept(platform, handUp("other words", "platform:system"))).toEqual({ ok: false, code: "idempotency_conflict" });
     expect(await log.stub.accept(member(), { id: "hu_a", kind: "turn", body: { input: "other words" } })).toEqual({ ok: false, code: "idempotency_conflict" });
+  });
+
+  it("names the admission a hand-up was refused under, another when the id is taken anew", async () => {
+    const log = await openLog();
+    const handUp = { id: "hu_n", kind: "turn" as const, cause: HANDUP_CAUSE, body: { input: "words" } };
+    const refusal = async () => {
+      await log.stub.accept(platform, handUp);
+      await log.stub.delivered("hu_n", { ok: false, code: "queue_full", message: "full" });
+      const again = await log.stub.accept(platform, handUp);
+      return again.ok && again.outcome.state === "refused" ? again.outcome.n : undefined;
+    };
+    const first = await refusal();
+    expect(first).toEqual(expect.any(Number));
+    expect(await log.stub.accept(platform, { id: "ds_1", kind: "dismiss", body: { entryId: "hu_n" } })).toMatchObject({ ok: true, outcome: { state: "delivered" } });
+    expect(await refusal()).toBeGreaterThan(first!);
+  });
+
+  it("takes the platform's dismiss of an entry that is gone as done, and sends the host nothing", async () => {
+    const log = await openLog();
+    await log.stub.accept(platform, { id: "hu_g", kind: "turn", cause: HANDUP_CAUSE, body: { input: "words" } });
+    await log.stub.delivered("hu_g", { ok: false, code: "queue_full", message: "full" });
+    // A later turn taken on clears the refused one (work 207), before Org's dismiss of it arrives.
+    await log.stub.accept(platform, turn("tn_later"));
+    await log.stub.delivered("tn_later", { ok: true });
+    expect(await log.stub.accept(platform, { id: "ds_g", kind: "dismiss", body: { entryId: "hu_g" } })).toEqual({ ok: true, id: "ds_g", duplicate: false, outcome: { state: "delivered", result: null } });
+    expect((await log.stub.inbox()).entries).toEqual([]);
+    // A person's dismiss that names nothing held is the host's to answer, as before.
+    expect(await log.stub.accept(member(), { id: "ds_p", kind: "dismiss", body: { entryId: "hu_g" } })).toMatchObject({ ok: true, outcome: { state: "waiting" } });
   });
 
   it("is idempotent on the id: duplicate with the entry's outcome, conflict on another body", async () => {

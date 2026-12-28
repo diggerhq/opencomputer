@@ -261,9 +261,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     if (outcome.state === "waiting") return;
     if (outcome.state === "refused" && outcome.error.code === "queue_full") {
       // The runner's queue was full, which passes: the refused entry is put away, so the same id is taken anew.
-      // Under an id of this refusal: a call that overlaps this one sends the same dismiss, not a second.
-      await log.accept(platform, { id: dismissId(range.id, range.refusals), kind: "dismiss", body: { entryId: range.id } });
-      return this.settle((tx) => retryHandUp(tx, bot, range));
+      // Under an id of this refusal, from the admission the log names: a call that overlaps this one sends the same
+      // dismiss, not a second, and the same range refused again is another admission and another dismiss.
+      await log.accept(platform, { id: dismissId(range.id, outcome.n ?? 0), kind: "dismiss", body: { entryId: range.id } });
+      return this.settle((tx) => retryHandUp(tx, bot));
     }
     // Delivered. Or refused for good: the self's thread shows that turn as not run, and the feed keeps the words.
     this.settle((tx) => settleHandUp(tx, bot, range));

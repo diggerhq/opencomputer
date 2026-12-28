@@ -133,7 +133,7 @@ export const SLOT_REFRESH_MS = 30_000;
 /** The events that count as occurrences when appended (spec 35.2). */
 const OCCURRENCES = new Set(["message.received", "message.withdrawn", "ask.opened", "ask.closed", "turn.completed", "turn.failed", "turn.cancelled"]);
 /** One summary carries at most this many bytes of its occurrences' words; what is left goes with the next (design 028 6.2). */
-export const SUMMARY_WORDS_CHARS = 2_000_000;
+export const SUMMARY_WORDS_BYTES = 2_000_000;
 /** The occurrences one summary carries at most. */
 export const SUMMARY_OCCURRENCES = 500;
 const SWEEP_PURPOSE = "sweep";
@@ -653,6 +653,14 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           this.bump(this.meta, now);
           return { ok: true, duplicate: false };
         }
+        // The platform's dismiss of an entry by its id (Org's, of a refused hand-up: design 028 4.2) that finds none
+        // refused: the entry went already, by an earlier dismiss or by a later turn taken on (`delivered`). Done, and
+        // nothing for the host, which knows no such entry.
+        if (p.kind === "platform" && typeof (body as { entryId?: unknown } | null)?.entryId === "string") {
+          insert("delivered");
+          alarms.set(this.db, SWEEP_PURPOSE, now + INBOX_KEEP_MS);
+          return { ok: true, duplicate: false };
+        }
       }
       if (this.waiting() >= INBOX_MAX_WAITING) return { ok: false, code: "inbox_full" };
       insert("waiting");
@@ -688,7 +696,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   private outcome(id: string): EntryOutcome {
     const row = this.sql.exec<InboxRow>("SELECT * FROM inbox WHERE id = ?", id).toArray()[0];
     if (!row || row.state === "delivered") return { state: "delivered", result: row?.result ? (JSON.parse(row.result) as unknown) : null };
-    if (row.state === "refused") return { state: "refused", error: JSON.parse(row.error ?? "{}") as EntryError };
+    if (row.state === "refused") return { state: "refused", error: JSON.parse(row.error ?? "{}") as EntryError, n: row.n };
     return { state: "waiting" };
   }
 
@@ -778,15 +786,15 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const org = this.meta.organizationId;
     if (!sessionId || !org) throw new Error("summary: the log does not know its organization");
     // What waits is read in two steps, so a long backlog is never loaded whole: the sizes of its first rows, then the
-    // rows that go, SUMMARY_OCCURRENCES and SUMMARY_WORDS_CHARS at most. Sizes are of the bytes: SQLite's length of a
+    // rows that go, SUMMARY_OCCURRENCES and SUMMARY_WORDS_BYTES at most. Sizes are of the bytes: SQLite's length of a
     // text stops at a NUL, so a row that opens with one would count as nothing.
     const sizes = this.sql
-      .exec<{ epoch: number; seq: number; chars: number }>(
-        `SELECT epoch, seq, COALESCE(length(CAST(text AS BLOB)), 0) + COALESCE(length(CAST(ask AS BLOB)), 0) + COALESCE(length(CAST(error AS BLOB)), 0) AS chars FROM occ_pending ORDER BY epoch, seq LIMIT ?`,
+      .exec<{ epoch: number; seq: number; bytes: number }>(
+        `SELECT epoch, seq, COALESCE(length(CAST(text AS BLOB)), 0) + COALESCE(length(CAST(ask AS BLOB)), 0) + COALESCE(length(CAST(error AS BLOB)), 0) AS bytes FROM occ_pending ORDER BY epoch, seq LIMIT ?`,
         SUMMARY_OCCURRENCES + 1,
       )
       .toArray();
-    const going = withinWords(sizes.slice(0, SUMMARY_OCCURRENCES), SUMMARY_WORDS_CHARS);
+    const going = withinWords(sizes.slice(0, SUMMARY_OCCURRENCES), SUMMARY_WORDS_BYTES);
     const last = going.at(-1);
     const occurrences = last
       ? this.sql

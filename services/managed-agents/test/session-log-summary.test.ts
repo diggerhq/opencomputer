@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Actor } from "../src/api-objects/objects.js";
-import { SLOT_REFRESH_MS, SUMMARY_OCCURRENCES, SUMMARY_WORDS_CHARS } from "../src/actors/session-log/durable-object.js";
+import { SLOT_REFRESH_MS, SUMMARY_OCCURRENCES, SUMMARY_WORDS_BYTES } from "../src/actors/session-log/durable-object.js";
 import { FEED_TEXT_CHARS } from "../src/actors/org/contract.js";
 import { member, openLog, OWNER_ID, platform } from "./session-log-kit.js";
 
@@ -307,7 +307,7 @@ describe("the summary slot", () => {
     it("counts the words that begin with a NUL, which SQL's length of text would count as none", async () => {
       const log = await openLog();
       const long = "\u0000" + "y".repeat(FEED_TEXT_CHARS - 1);
-      const turns = Math.ceil(SUMMARY_WORDS_CHARS / FEED_TEXT_CHARS) + 2;
+      const turns = Math.ceil(SUMMARY_WORDS_BYTES / FEED_TEXT_CHARS) + 2;
       const events = running(log);
       let seq = 4;
       events.push(log.ev(++seq, "turn.completed", T1, { text: long }));
@@ -318,14 +318,14 @@ describe("the summary slot", () => {
       await log.stub.append(log.identity, 1, events);
       await log.flush();
       expect(log.fakes.summaries.length).toBeGreaterThan(1);
-      for (const s of log.fakes.summaries) expect(s.occurrences.reduce((n, o) => n + (o.text?.length ?? 0), 0)).toBeLessThanOrEqual(SUMMARY_WORDS_CHARS);
+      for (const s of log.fakes.summaries) expect(s.occurrences.reduce((n, o) => n + (o.text?.length ?? 0), 0)).toBeLessThanOrEqual(SUMMARY_WORDS_BYTES);
       expect(log.fakes.summaries.flatMap((s) => s.occurrences).filter((o) => o.text === long)).toHaveLength(turns);
     });
 
     it("sends more words than one summary carries in several, in order, each under a revision of its own", async () => {
       const log = await openLog();
       const long = "y".repeat(FEED_TEXT_CHARS);
-      const turns = Math.ceil(SUMMARY_WORDS_CHARS / FEED_TEXT_CHARS) + 2;
+      const turns = Math.ceil(SUMMARY_WORDS_BYTES / FEED_TEXT_CHARS) + 2;
       const events = running(log);
       let seq = 4;
       events.push(log.ev(++seq, "turn.completed", T1, { text: long }));
@@ -338,7 +338,7 @@ describe("the summary slot", () => {
       expect(log.fakes.summaries.length).toBeGreaterThan(1);
       const revisions = log.fakes.summaries.map((s) => s.revision);
       expect(new Set(revisions).size).toBe(revisions.length);
-      for (const s of log.fakes.summaries) expect(s.occurrences.reduce((n, o) => n + (o.text?.length ?? 0), 0)).toBeLessThanOrEqual(SUMMARY_WORDS_CHARS);
+      for (const s of log.fakes.summaries) expect(s.occurrences.reduce((n, o) => n + (o.text?.length ?? 0), 0)).toBeLessThanOrEqual(SUMMARY_WORDS_BYTES);
       const seqs = log.fakes.summaries.flatMap((s) => s.occurrences.map((o) => o.seq));
       expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
       expect(seqs.filter((n, i) => seqs.indexOf(n) !== i)).toEqual([]);
