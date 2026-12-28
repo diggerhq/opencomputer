@@ -146,8 +146,10 @@ export function startRun(tx: Tx, s: ScheduleRec, slot: Slot): string {
   } else if (s.action === "turn") {
     tx.sql.exec("UPDATE schedule_run SET run_session = ?, turn_id = ? WHERE id = ?", at.id, turnId, run.id);
     tx.accept(at.id, { id: turnId, kind: "turn", body: { input: turnInput(s, run), ifBusy: "queue" }, runId: run.id });
-  } else if (placeRefusal(tx.sql, null, at.id) === "too_deep") {
-    endRun(tx, run, "failed", { code: "too_deep", message: "Its thread is too deep for a thread under it." });
+  } else if (placeRefusal(tx.sql, null, at.id) !== null) {
+    // Too deep, or a thread with a conversation's key, which has nothing beneath it (placement.ts).
+    const code = placeRefusal(tx.sql, null, at.id)!;
+    endRun(tx, run, "failed", { code, message: code === "too_deep" ? "Its thread is too deep for a thread under it." : "Nothing is started under a bot's conversation." });
   } else {
     const id = mintId("cs");
     // The run is the thread's from the start, so its row says so wherever it is read.

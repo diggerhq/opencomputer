@@ -66,7 +66,9 @@ function definition(tx: Tx, sid: string, args: Record<string, unknown>): Values 
   if (args.action !== undefined) {
     const type = (args.action as { type?: unknown } | null)?.type;
     if (type !== "session" && type !== "turn") return refuse("invalid_request", "action");
-    if (type === "session" && placeRefusal(tx.sql, null, sid) === "too_deep") return refuse("refused", "too_deep");
+    // Too deep for a thread under it, or one with a conversation's key, which has nothing beneath it (placement.ts).
+    const no = type === "session" ? placeRefusal(tx.sql, null, sid) : null;
+    if (no) return refuse("refused", no);
     out.action = type;
   }
   if (args.overlap !== undefined) {

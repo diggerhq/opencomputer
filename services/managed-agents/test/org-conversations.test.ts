@@ -431,6 +431,35 @@ describe("a bot's conversations", () => {
     });
   });
 
+  it("starts nothing beneath a thread with a conversation's key from a schedule, and ends what was scheduled on it when its bot is one again", async () => {
+    await withActor("conv-schedule", async (org, _fakes, sql) => {
+      const a = member("usr_a", "conv-schedule");
+      const run = (name: string, args: Record<string, unknown>) => org.mutate(a, { name: name as never, args, idem: crypto.randomUUID() });
+      const set = (type: string) => run("schedule.set", { sid: mine, when: { type: "cron", cron: "0 9 * * *", timezone: "UTC" }, input: "Look", action: { type } });
+      await org.createSession(a, { id: BOT });
+      await run("thread.bot", { sid: BOT, bot: true });
+      const mine = conversationId(BOT, personKey("usr_a"));
+      await run("thread.bot", { sid: BOT, bot: false });
+      const on = () => sql.exec<{ id: string; status: string }>("SELECT id, status FROM schedule WHERE session_id = ?", mine);
+
+      // Its keyed thread is a thread of its own now, and still has nothing beneath it: not a schedule's runs either.
+      expect(await set("session")).toMatchObject({ error: { code: "refused", reason: "is_conversation" } });
+      expect(await set("turn")).not.toHaveProperty("error");
+      expect(on()).toMatchObject([{ status: "active" }]);
+      // One that asks for a thread all the same (a row from before this was refused) fails its run and starts none.
+      sql.exec("UPDATE schedule SET action = 'session' WHERE session_id = ?", mine);
+      expect(await run("schedule.fire", { sid: mine, scheduleId: on()[0]!.id })).not.toHaveProperty("error");
+      expect(sql.exec("SELECT status, error FROM schedule_run")).toMatchObject([{ status: "failed", error: expect.stringContaining("is_conversation") }]);
+      expect(sql.exec("SELECT id FROM session WHERE parent_session = ?", mine)).toEqual([]);
+
+      // A bot again, the thread is its conversation, whose schedules are the bot's: this one ends, and Undo sets it going again.
+      const remade = (await run("thread.bot", { sid: BOT, bot: true })) as { opId: string };
+      expect(on()).toMatchObject([{ status: "ended" }]);
+      expect(await run("undo", { opId: remade.opId })).not.toHaveProperty("error");
+      expect([row(sql, BOT).bot, on()[0]!.status]).toEqual([0, "active"]);
+    });
+  });
+
   it("quotes the talk from before only to the owner's conversation, and takes no reserved word for a key", async () => {
     await withActor("conv-earlier", async (org, fakes, sql) => {
       const a = member("usr_a", "conv-earlier");
