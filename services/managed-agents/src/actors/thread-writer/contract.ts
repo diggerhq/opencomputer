@@ -5,6 +5,8 @@
 // Until the handoff (S7) the runner holds every thread: the writer folds and reports, and calls nothing in Slack.
 
 import type { Intent, Writer } from "../../../../../computer/contracts/slack/message-writer.js";
+import type { SessionFacts } from "../../../../../computer/contracts/slack/thread-fold.js";
+import type { FedDelta, FedEvent } from "./feed.js";
 
 /** What one Slack call should be, and the open message it comes from: the message writer's, which the runner drives too. */
 export type { Intent, Writer };
@@ -33,8 +35,16 @@ export interface ThreadState {
   epoch: number;
   /** The last seq of the session's log the fold has taken in. */
   cursor: number;
-  /** The fold's state, as it serializes itself; null before the first event. */
+  /** What the feed keeps (feed.ts `Kept`): the fold, the calls that were out, and the reader; null before the first is kept. */
   fold: unknown;
+}
+
+/** What the thread says of the session it shows, which no event of the log carries. */
+export interface ThreadAbout {
+  facts: SessionFacts;
+  title: string;
+  /** The Slack user the session's status is shown to when a call names no person. */
+  starter: string;
 }
 
 /** The outbox group a thread's calls go in, one after another (durable/outbox.ts). */
@@ -59,6 +69,18 @@ export interface ThreadOpen {
   surface: { id: string; thread: SlackThread };
   /** The epoch of the session's log at dispatch. */
   epoch: number;
+  about: ThreadAbout;
+  /**
+   * The last seq the session's log held when the thread first came to show this session: the fold begins after it.
+   * 0 for a session that begins in this thread.
+   */
+  seq?: number;
+}
+
+/** Whose report it is: the session, and the epoch of its log. One for a session the thread no longer shows is dropped. */
+export interface ThreadFed {
+  session: string;
+  epoch: number;
 }
 
 /** A post of the platform's own (a notice, a reaction, a button), in the thread's order with the session's messages. */
@@ -79,6 +101,15 @@ export interface ThreadWriterRpc {
    * Commits which session the thread shows. Said again for every turn; the caller does not wait for it.
    */
   open(input: ThreadOpen): Promise<void>;
+  /**
+   * Journal events on their way to the log, said beside the append and not after it: the fold takes them at once, and
+   * only what extends a reply that exists goes to Slack before `committed` says the log holds them.
+   */
+  events(input: ThreadFed & { events: FedEvent[] }): Promise<void>;
+  /** Live text. Lossy: one that is lost is made up by the block's event. */
+  deltas(input: ThreadFed & { deltas: FedDelta[] }): Promise<void>;
+  /** The log holds everything up to `seq`. Owed by the log, at least once. */
+  committed(input: ThreadFed & { seq: number }): Promise<void>;
   /** The row, or null for a thread nothing was opened on. */
   state(): Promise<ThreadState | null>;
 }

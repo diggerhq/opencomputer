@@ -2,7 +2,7 @@
 
 import { dispatchTable } from "../../durable/dispatch.js";
 import type { Sql } from "../../durable/sql.js";
-import type { ThreadHolder, ThreadOpen, ThreadState } from "./contract.js";
+import type { ThreadAbout, ThreadHolder, ThreadOpen, ThreadState } from "./contract.js";
 
 export const STEPS: ((sql: Sql) => void)[] = [
   (sql) => {
@@ -10,7 +10,7 @@ export const STEPS: ((sql: Sql) => void)[] = [
       k INTEGER PRIMARY KEY CHECK (k = 1),
       org TEXT NOT NULL, team TEXT NOT NULL, channel TEXT NOT NULL, ts TEXT NOT NULL, surface TEXT NOT NULL,
       generation INTEGER NOT NULL DEFAULT 0, holder TEXT NOT NULL DEFAULT 'runner',
-      session TEXT NOT NULL, epoch INTEGER NOT NULL, cursor INTEGER NOT NULL DEFAULT 0, fold TEXT)`);
+      session TEXT NOT NULL, epoch INTEGER NOT NULL, cursor INTEGER NOT NULL DEFAULT 0, fold TEXT, about TEXT NOT NULL)`);
   },
   dispatchTable,
 ];
@@ -48,14 +48,15 @@ export function bind(sql: Sql, o: ThreadOpen): void {
   const now = read(sql);
   const { team, channel, ts } = o.surface.thread;
   if (!now) {
-    sql.exec("INSERT INTO thread (k, org, team, channel, ts, surface, session, epoch) VALUES (1, ?, ?, ?, ?, ?, ?, ?)", o.org, team, channel, ts, o.surface.id, o.session, o.epoch);
+    sql.exec("INSERT INTO thread (k, org, team, channel, ts, surface, session, epoch, cursor, about) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)", o.org, team, channel, ts, o.surface.id, o.session, o.epoch, o.seq ?? 0, JSON.stringify(o.about));
     return;
   }
   if (now.org !== o.org || now.thread.team !== team || now.thread.channel !== channel || now.thread.ts !== ts) {
     throw new Error(`this thread writer is ${now.org}'s ${now.thread.channel}/${now.thread.ts}, not ${o.org}'s ${channel}/${ts}`);
   }
-  if (now.session !== o.session) sql.exec("UPDATE thread SET session = ?, surface = ?, epoch = ?, cursor = 0, fold = NULL WHERE k = 1", o.session, o.surface.id, o.epoch);
-  else if (o.epoch > now.epoch) sql.exec("UPDATE thread SET epoch = ? WHERE k = 1", o.epoch);
+  if (now.session !== o.session) sql.exec("UPDATE thread SET session = ?, surface = ?, epoch = ?, cursor = ?, fold = NULL, about = ? WHERE k = 1", o.session, o.surface.id, o.epoch, o.seq ?? 0, JSON.stringify(o.about));
+  else if (o.epoch > now.epoch) sql.exec("UPDATE thread SET epoch = ?, about = ? WHERE k = 1", o.epoch, JSON.stringify(o.about));
+  else if (o.epoch === now.epoch) sql.exec("UPDATE thread SET about = ? WHERE k = 1 AND about <> ?", JSON.stringify(o.about), JSON.stringify(o.about));
 }
 
 /** Whether a call made under `generation` may be sent: the platform holds the thread, and it has not changed hands since. */
@@ -64,7 +65,12 @@ export function holds(sql: Sql, generation: number): boolean {
   return now !== null && now.holder === "platform" && now.generation === generation;
 }
 
-/** Move the cursor and the fold together, inside the caller's transaction with the calls they owe. */
-export function advance(tx: Sql, cursor: number, fold: unknown): void {
-  tx.exec("UPDATE thread SET cursor = ?, fold = ? WHERE k = 1", cursor, fold === null ? null : JSON.stringify(fold));
+/** Move the cursor and the fold together, in one statement; the epoch only forward. For `session` alone: a thread that shows another by now keeps what it has. */
+export function advance(tx: Sql, session: string, at: { epoch: number; cursor: number }, fold: unknown): void {
+  tx.exec("UPDATE thread SET cursor = ?, epoch = MAX(epoch, ?), fold = ? WHERE k = 1 AND session = ?", at.cursor, at.epoch, fold === null ? null : JSON.stringify(fold), session);
 }
+
+export const about = (sql: Sql): ThreadAbout | null => {
+  const row = sql.exec<{ about: string }>("SELECT about FROM thread WHERE k = 1")[0];
+  return row ? (JSON.parse(row.about) as ThreadAbout) : null;
+};
