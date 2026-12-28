@@ -164,6 +164,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       attempt: fields.tries,
     }, "error");
   };
+  private readonly names: Names;
   private access?: { teamId: string; threads: ThreadAccess };
   /** Acknowledgements in flight, by `<channel>:<message ts>`: ordering only, so a withdrawal comes after its acknowledgement. */
   private readonly acking = new Map<string, Promise<void>>();
@@ -174,6 +175,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     super(ctx, env);
     this.sql = sqlOf(ctx.storage);
     migrate(this.sql, STEPS);
+    this.names = new Names(this.sql, (id) => this.calledInSlack(id), (work) => this.ctx.waitUntil(work));
   }
 
   override fetch(): Response {
@@ -280,7 +282,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     });
     if (left) {
       this.access?.threads.forget(left);
-      this.names().forget(left);
+      this.names.forget(left);
     }
     // The working status before the queue gets to the message, beside it, never holding it up.
     if (acked) this.startAcknowledgement(acked);
@@ -385,7 +387,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     const text = commandText(job.text);
     const command = slackCommand(commandWord(text));
     // The names the turn needs, asked beside all that comes before it. A linked thread is read with its people named.
-    const names = this.names();
+    const names = this.names;
     const dm = job.channelType === "im" || job.channelId.startsWith("D");
     const said = [...this.heldContext(key).context, ...forwardedLinked(job.forwarded)];
     const named = command ? undefined : names.ask([...peopleIn(job.text, job.userId, said), ...(dm ? [] : [job.channelId])]);
@@ -987,10 +989,6 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     return [...forwarded, ...linked];
   }
 
-  private names(): Names {
-    return new Names(this.sql, (id) => this.calledInSlack(id), (work) => this.ctx.waitUntil(work));
-  }
-
   private async calledInSlack(id: string): Promise<string | undefined> {
     if (/^[UW]/.test(id)) {
       const name = await this.threadAccess().name(id);
@@ -1178,7 +1176,10 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     this.mayInstall(p);
     const sealed = await seal(grant.botToken, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, "slack-bot-token", `${org}\0${grant.teamId}`);
     this.sql.transaction(() => {
-      if (settings.get(this.sql, "slackTeamId") !== grant.teamId) this.sql.exec("DELETE FROM join_requests");
+      if (settings.get(this.sql, "slackTeamId") !== grant.teamId) {
+        this.sql.exec("DELETE FROM join_requests");
+        this.names.clear();
+      }
       settings.put(this.sql, "slackTeamId", grant.teamId);
       settings.put(this.sql, "slackTeamName", grant.teamName);
       settings.put(this.sql, "slackBotUserId", grant.botUserId);
@@ -1214,6 +1215,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     this.sql.transaction(() => {
       for (const key of ["slackTeamId", "slackTeamName", "slackBotUserId", "slackBotToken", "slackInstallerUserId"]) settings.drop(this.sql, key);
       this.sql.exec("DELETE FROM join_requests");
+      this.names.clear();
       owed.add(this.sql, { group: "changed", key: "changed:slack", call: "changed", body: "slack" });
     });
     this.token = undefined;

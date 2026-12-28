@@ -25,6 +25,18 @@ describe("a frame to a host at 9", () => {
     expect(wire(encoded(eight))).toEqual(nine);
   });
 
+  it("keeps the exact legacy bytes for all three ways a message can mention the agent", () => {
+    for (const mention of [{ mentioned: true }, { mentioned: false }, { mentioned: true, mentionedInline: true }]) {
+      const turn = { userId: "U03ANA", ts: "1.2", files: [], ...mention, context: [], linked: [] };
+      const params = { sessionId: SLACK_ID, input: "look", slack: turn };
+      const old = { ...slackApi, params } as CalvinGatewayToHost;
+      const named = { people: { U03ANA: "Ana" }, where: "#general" };
+      const next = { ...slackApi, params: { ...params, slack: { ...turn, named } } } as CalvinGatewayToHost;
+      expect(JSON.stringify(asSlackHasIt(next))).toBe(JSON.stringify(old));
+      expect(JSON.stringify(encoded(next).input)).toBe(JSON.stringify({ authority: "owner", as: "slack-turn", turn }));
+    }
+  });
+
   it("is typed to a runner that takes it: by its own report when there is one, else by its host's", () => {
     const named = { people: { U03ANA: "Ana" }, where: "#general" };
     const frame = { ...slackApi, params: { sessionId: SLACK_ID, input: "look", slack: { userId: "U03ANA", ts: "1.2", files: [], mentioned: true, context: [], linked: [], named } } } as CalvinGatewayToHost;

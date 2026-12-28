@@ -206,7 +206,7 @@ describe("the Slack actor: accept, the queue, turns", () => {
     expect(answers).toHaveLength(2);
     expect(await named()).toEqual({ people: { U1: "Ana" }, where: "channel C1" });
     const asked = (await calls()).map(([method, body]) => `${method} ${body.user ?? body.status ?? ""}`);
-    expect(asked).toContain("agents.sessions.setStatus processing");
+    expect(asked[0]).toBe("agents.sessions.setStatus processing");
     // The member check and the names ask for the sender once between them; the other is `registerPerson`'s, behind the message.
     expect(asked.filter((call) => call === "users.info U1")).toHaveLength(2);
 
@@ -215,6 +215,30 @@ describe("the Slack actor: accept, the queue, turns", () => {
     await settled(org);
     expect(await named()).toEqual({ people: { U1: "Ana", U0OTHER01: "Bo" }, where: "#eng" });
     expect((await calls()).filter(([method]) => method === "users.info" || method === "conversations.info")).toEqual([]);
+  });
+
+  it("bounds the name cache, refreshes a rename and ignores a late answer after a departure", async () => {
+    const org = "org_rename";
+    await linked(org);
+    const answers: (() => void)[] = [];
+    await recordSlack(org, (method, body) => {
+      if (method === "users.info" && body.user === "U0OTHER01") return new Promise((resolve) => answers.push(() => resolve({ ok: true, user: { id: body.user, real_name: "Former" } })));
+      if (method === "users.info") return { ok: true, user: { id: body.user, real_name: "Ana", team_id: "T1" } };
+      if (method === "conversations.info") return { ok: true, channel: { name: "renamed" } };
+      return undefined;
+    });
+    await inSlack(org, (exec) => {
+      exec("WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<4094) INSERT INTO called SELECT 'W'||i, 'old', i FROM ids");
+      exec("INSERT INTO called VALUES ('C1', '#past', ?), ('U0OTHER01', 'Old', ?)", Date.now() - 7200000, Date.now() - 7200000);
+    });
+    await slackOf(org).accept(message({ text: "ask <@U0OTHER01>", ts: "226.1" }));
+    await settled(org);
+    expect(answers).toHaveLength(1);
+    expect(await inSlack(org, (exec) => exec("SELECT COUNT(*) AS n FROM called"))).toEqual([{ n: 4096 }]);
+    expect(await inSlack(org, (exec) => exec("SELECT name FROM called WHERE id = 'C1'"))).toEqual([{ name: "#renamed" }]);
+    await slackOf(org).accept({ kind: "event", id: "EvGone", body: { type: "event_callback", event_id: "EvGone", team_id: "T1", event: { type: "team_leave", user: { id: "U0OTHER01" } } } });
+    await inSlack(org, () => answers.forEach((answer) => answer()));
+    expect(await inSlack(org, (exec) => exec("SELECT * FROM called WHERE id = 'U0OTHER01'"))).toEqual([]);
   });
 
   it("goes on in a thread Computer ran before tracks and threads, unmentioned, and no other", async () => {
@@ -694,7 +718,9 @@ describe("the Slack actor: install, unlink, import", () => {
       installer: { slackUser: "UINST", member: "usr_admin" },
     });
     expect((await callsOf(orgOf(org))).filter((c) => c.method === "linkPerson")).toEqual([{ method: "linkPerson", args: ["slack:T1:UINST", "usr_admin"] }]);
+    await inSlack(org, (exec) => exec("INSERT INTO called VALUES ('C1', '#previous', ?)", Date.now()));
     await slackOf(org).unlink(p as never);
+    expect(await inSlack(org, (exec) => exec("SELECT * FROM called"))).toEqual([]);
     expect((await slackOf(org).forHost()).slack).toBeNull();
     expect((await callsOf(computerOf(org))).filter((c) => c.method === "changed")).toHaveLength(2);
   });

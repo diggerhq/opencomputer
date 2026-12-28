@@ -334,6 +334,7 @@ export class ThreadAccess {
 
   /** Drop what is cached about a person: they left, or changed (Slack's team_leave, user_change). */
   forget(id: string): void {
+    this.asking.delete(id);
     this.users.delete(id);
   }
 
@@ -391,7 +392,12 @@ export class ThreadAccess {
     if (cached && Date.now() - cached.at < USERS_TTL_MS) return cached;
     let asked = this.asking.get(id);
     if (!asked) {
-      asked = this.askUser(id).finally(() => this.asking.delete(id));
+      asked = this.askUser(id).then((user) => {
+        if (this.asking.get(id) === asked) this.users.set(id, user);
+        return user;
+      }).finally(() => {
+        if (this.asking.get(id) === asked) this.asking.delete(id);
+      });
       this.asking.set(id, asked);
     }
     return asked;
@@ -409,7 +415,6 @@ export class ThreadAccess {
       guest,
       member: !u.deleted && !u.is_bot && !guest && (!u.team_id || u.team_id === this.teamId),
     };
-    this.users.set(id, user);
     return user;
   }
 
