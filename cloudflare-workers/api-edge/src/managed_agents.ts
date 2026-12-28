@@ -2969,6 +2969,8 @@ function isAllowedManagedAgentsRoute(
   if (suffix.startsWith("/openrouter/")) return true;
   // Connectors' tools for a session (design 032): MCP, whose own answer to a GET or DELETE is a 405.
   if (suffix === "/mcp") return ["POST", "GET", "DELETE"].includes(method);
+  if (suffix === "/connectors") return method === "GET" || method === "POST";
+  if (/^\/connectors\/[^/]+$/.test(suffix)) return ["GET", "PATCH", "DELETE"].includes(method);
   if (method === "POST" && suffix === "/sessions") return true;
   if (method === "GET" && suffix === "/sessions") return true;
   if (method === "GET" && suffix === "/billing/sessions") return true;
@@ -3145,13 +3147,14 @@ async function forwardProviderCallback(
   /** A small form post is forwarded too (the Slack-native Connect page's button). */
   allowFormPost = false,
   facts?: EdgeRequestFacts,
+  maxFormChars = 2048,
 ): Promise<Response> {
   const post = allowFormPost && request.method === "POST";
   if (request.method !== "GET" && !post) {
     return new Response("Method not allowed", { status: 405 });
   }
   const form = post ? await request.text() : undefined;
-  if (form !== undefined && form.length > 2048) {
+  if (form !== undefined && form.length > maxFormChars) {
     return new Response("Request too large", { status: 413 });
   }
   const requestURL = new URL(request.url);
@@ -3277,6 +3280,23 @@ export async function handleComputerSlackConnect(
     "The connection",
     true,
     facts,
+  );
+}
+
+/** Where a person enters a connector's key (design 032): the page's own link is its credential. */
+export async function handleConnectorKeyForm(
+  request: Request,
+  env: ManagedAgentsEnv,
+  facts?: EdgeRequestFacts,
+): Promise<Response> {
+  return forwardProviderCallback(
+    request,
+    env,
+    "/v1/connect/header",
+    "The connection",
+    true,
+    facts,
+    32 * 1024,
   );
 }
 
@@ -4124,6 +4144,12 @@ export async function proxyManagedAgents(
     if (memoryRoute) return memoryResponse(upstream, method, suffix);
     // Its errors are the protocol's, status and body both.
     if (suffix === "/mcp") return upstream;
+    // Connectors' routes (design 032) share a path with the built-in services', and say which answers are theirs.
+    if (/^\/connect(?:ors|ions)(?:\/|$)/.test(suffix) && upstream.headers.has("x-opencomputer-public")) {
+      const answer = new Response(upstream.body, upstream);
+      answer.headers.delete("x-opencomputer-public");
+      return answer;
+    }
     if (
       method === "GET" &&
       /^\/sessions\/[^/]+\/workspace\/download$/.test(suffix) &&

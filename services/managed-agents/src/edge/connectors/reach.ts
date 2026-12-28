@@ -37,6 +37,10 @@ export function grantsInReach(grants: ConnectorGrant[], audience: ComputerGrantA
   return new Map([...nearest].map(([connectionId, { grant }]) => [connectionId, grant]));
 }
 
+/** Every grant by which the session reaches a connection, whichever of them counts. */
+export const allInReach = (grants: ConnectorGrant[], audience: ComputerGrantAudience): ConnectorGrant[] =>
+  grants.filter((grant) => distance(grant, audience) !== null);
+
 /** Whether a grant gives this definition of this tool. */
 export function gives(grant: ConnectorGrant, tool: { name: string; digest: string }): boolean {
   return !grant.tools || grant.tools.some((pin) => pin.name === tool.name && pin.digest === tool.digest);

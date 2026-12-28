@@ -46,6 +46,8 @@ export class RemoteFailure extends Error {
     message: string,
     /** The server may have acted on the request. */
     readonly maybeDone = false,
+    /** What a server that wants a sign-in said about it: its `WWW-Authenticate`. */
+    readonly challenge = "",
   ) {
     super(message);
   }
@@ -198,7 +200,7 @@ export class RemoteServer {
       });
       if (response.status === 401 || response.status === 403) {
         await response.body?.cancel();
-        throw new RemoteFailure("sign_in_refused", "The server did not accept the connection's sign-in");
+        throw new RemoteFailure("sign_in_refused", "The server did not accept the connection's sign-in", false, response.headers.get("www-authenticate") ?? "");
       }
       sent = response.ok;
       const answer = message.id === undefined ? await drop(response) : await this.#answer(protocol, message.id!, response, options);

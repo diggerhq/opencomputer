@@ -33,6 +33,8 @@ export interface ConnectorConnection {
   account?: { id: string; name: string };
   scopes: string[];
   state: ConnectorConnectionState;
+  /** Its account's credential is held. */
+  hasCredential: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -57,6 +59,8 @@ export interface ReviewedTool extends ToolPin {
 export interface ToolInventory {
   /** Moves whenever a tool is added, changed or removed; an approval names the one it was read at. */
   revision: number;
+  /** When the server was last asked; null before the first time. */
+  listedAt: string | null;
   tools: ReviewedTool[];
 }
 
@@ -72,6 +76,15 @@ export interface ConnectorGrant {
   grantedBy: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/** A create sent with a retry key: the same caller's repeat within a day finds what the first one made. */
+export interface RetryKey {
+  /** The operation and who asked. */
+  caller: string;
+  key: string;
+  /** Digest of what was asked, since a key belongs to one request. */
+  body: string;
 }
 
 /** How a remote server is spoken to: requests on their own (2026-07-28), or through a session. */

@@ -32,7 +32,7 @@ interface Env {
 }
 
 /** A thread's names, as its Computer has them. It cannot say: the one given, so that a revoke never waits on a computer. */
-async function threadNames(env: Env, accountId: string, subject: string): Promise<string[]> {
+export async function threadNames(env: Env, accountId: string, subject: string): Promise<string[]> {
   if (!env.COMPUTERS) return [subject];
   try {
     return await computerOf(env as unknown as ActorEnv, accountId).grantSubjects(subject);

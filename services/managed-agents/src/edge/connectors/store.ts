@@ -22,6 +22,7 @@ import type {
   OfferedTool,
   RemoteAccess,
   RemoteProtocol,
+  RetryKey,
   ReviewedTool,
   ToolDefinition,
   ToolInventory,
@@ -39,6 +40,8 @@ const CALLS_PER_CONNECTION = 32;
 /** An older-protocol session unused this long is opened again. */
 const REMOTE_SESSION_MS = 24 * 60 * 60_000;
 const MACHINE_NAME_MAX = 24;
+const RETRY_MS = 24 * 60 * 60_000;
+export const HEADER_FORM_MS = 30 * 60_000;
 
 type Row = Record<string, SqlStorageValue>;
 
@@ -101,6 +104,14 @@ export function ensureConnectorSchema(sql: SqlStorage): void {
       updated_at INTEGER NOT NULL,
       PRIMARY KEY(connection_id, thread)
     );
+    CREATE TABLE IF NOT EXISTS connector_creates (
+      caller TEXT NOT NULL,
+      retry_key TEXT NOT NULL,
+      body TEXT NOT NULL,
+      made_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY(caller, retry_key)
+    );
   `);
 }
 
@@ -113,6 +124,27 @@ export interface ConnectorStoreDeps {
 export type ApprovalOutcome = { inventory: ToolInventory } | { refused: "not_found" | "revision_moved" | "unknown_digest" };
 export type GrantOutcome = { grant: ConnectorGrant } | { refused: "not_found" | "not_connected" | "tool_not_approved" };
 
+export type DeleteOutcome = { deleted: true } | { refused: "not_found" } | { refused: "in_use"; connections: number };
+/** A connection, its connector, and whether a tool somebody approved has changed since. */
+export interface ConnectionView {
+  connection: ConnectorConnection;
+  connector: Connector;
+  changed: boolean;
+}
+export interface Page<T> {
+  items: T[];
+  /** Where the next page starts; null at the end. */
+  after: number | null;
+}
+
+const HEADER_FORM = "connector-header";
+const urlSafe = (base64: string) => base64.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+const fromUrlSafe = (value: string) => value.replaceAll("-", "+").replaceAll("_", "/");
+/** One more row than a page holds is read, to know whether there is a next one. */
+const pageOf = <T>(rows: Row[], limit: number, item: (row: Row) => T): Page<T> => ({
+  items: rows.slice(0, limit).map(item),
+  after: rows.length > limit ? Number(rows[limit - 1]!.at) : null,
+});
 const opaque = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll("-", "")}`;
 
 export class ConnectorStore extends RpcTarget {
@@ -127,15 +159,20 @@ export class ConnectorStore extends RpcTarget {
 
   // ── Connectors ─────────────────────────────────────────────────────────────
 
-  createConnector(input: { name: string; url: string; auth: ConnectorAuth; issuer?: string; addedBy: string }): Connector {
-    const id = opaque("cn");
-    const now = new Date().toISOString();
-    this.#sql.exec(
-      `INSERT INTO connectors (id, name, machine_name, url, auth, issuer, added_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      id, input.name, this.#freeMachineName(input.name), input.url, input.auth, input.issuer ?? null, input.addedBy, now, now,
-    );
-    return this.connector(id)!;
+  createConnector(input: { name: string; url: string; auth: ConnectorAuth; issuer?: string; addedBy: string; retry?: RetryKey }): Connector {
+    return this.#deps.storage().transactionSync(() => {
+      const before = input.retry && this.madeBefore(input.retry);
+      if (before && "id" in before) return this.connector(before.id)!;
+      const id = opaque("cn");
+      const now = new Date().toISOString();
+      this.#sql.exec(
+        `INSERT INTO connectors (id, name, machine_name, url, auth, issuer, added_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, input.name, this.#freeMachineName(input.name), input.url, input.auth, input.issuer ?? null, input.addedBy, now, now,
+      );
+      if (input.retry) this.#remember(input.retry, id);
+      return this.connector(id)!;
+    });
   }
 
   connector(id: string): Connector | null {
@@ -143,21 +180,72 @@ export class ConnectorStore extends RpcTarget {
     return row ? connectorFromRow(row) : null;
   }
 
+  listConnectors(after: number, limit: number): Page<Connector> {
+    return pageOf(this.#rows("SELECT rowid AS at, * FROM connectors WHERE rowid > ? ORDER BY rowid LIMIT ?", after, limit + 1), limit, connectorFromRow);
+  }
+
+  renameConnector(id: string, name: string): Connector | null {
+    this.#sql.exec("UPDATE connectors SET name = ?, updated_at = ? WHERE id = ?", name, new Date().toISOString(), id);
+    return this.connector(id);
+  }
+
+  /** Refused while an account is connected or being connected at it; disconnected ones go with it. */
+  deleteConnector(id: string): DeleteOutcome {
+    return this.#deps.storage().transactionSync((): DeleteOutcome => {
+      if (!this.connector(id)) return { refused: "not_found" };
+      const at = this.#rows(
+        "SELECT c.id, c.status FROM connector_connections k JOIN connections c ON c.id = k.connection_id WHERE k.connector_id = ?",
+        id,
+      );
+      const inUse = at.filter((row) => row.status !== "disconnected").length;
+      if (inUse > 0) return { refused: "in_use", connections: inUse };
+      for (const row of at) {
+        this.forget(String(row.id), true);
+        this.#sql.exec("DELETE FROM connections WHERE id = ?", row.id!);
+      }
+      this.#sql.exec("DELETE FROM connectors WHERE id = ?", id);
+      return { deleted: true };
+    });
+  }
+
+  /** What a create with this retry key made, if it did and that is still there. */
+  madeBefore(retry: RetryKey): { id: string } | { conflict: true } | null {
+    const row = this.#rows(
+      "SELECT body, made_id FROM connector_creates WHERE caller = ? AND retry_key = ? AND created_at > ?",
+      retry.caller, retry.key, Date.now() - RETRY_MS,
+    )[0];
+    if (!row) return null;
+    if (row.body !== retry.body) return { conflict: true };
+    const id = String(row.made_id);
+    return this.connector(id) || this.connection(id) ? { id } : null;
+  }
+
+  #remember(retry: RetryKey, madeId: string): void {
+    this.#sql.exec("DELETE FROM connector_creates WHERE created_at <= ?", Date.now() - RETRY_MS);
+    this.#sql.exec(
+      "INSERT OR REPLACE INTO connector_creates (caller, retry_key, body, made_id, created_at) VALUES (?, ?, ?, ?, ?)",
+      retry.caller, retry.key, retry.body, madeId, Date.now(),
+    );
+  }
+
   // ── Connections ────────────────────────────────────────────────────────────
 
-  createConnection(input: { connectorId: string; ownerUserId: string; label: string }): ConnectorConnection | null {
-    if (!this.connector(input.connectorId)) return null;
-    const id = opaque("con");
-    const now = new Date().toISOString();
-    this.#deps.storage().transactionSync(() => {
+  createConnection(input: { connectorId: string; ownerUserId: string; label: string; retry?: RetryKey }): ConnectorConnection | null {
+    return this.#deps.storage().transactionSync(() => {
+      if (!this.connector(input.connectorId)) return null;
+      const before = input.retry && this.madeBefore(input.retry);
+      if (before && "id" in before) return this.connection(before.id);
+      const id = opaque("con");
+      const now = new Date().toISOString();
       this.#sql.exec(
         `INSERT INTO connections (id, kind, provider, label, owner_user_id, agent_id, alias, scopes_json, status, created_at, updated_at)
          VALUES (?, 'connector', 'connector', ?, ?, '', '', '[]', 'pending', ?, ?)`,
         id, input.label, input.ownerUserId, now, now,
       );
       this.#sql.exec("INSERT INTO connector_connections (connection_id, connector_id) VALUES (?, ?)", id, input.connectorId);
+      if (input.retry) this.#remember(input.retry, id);
+      return this.connection(id);
     });
-    return this.connection(id);
   }
 
   connection(id: string): ConnectorConnection | null {
@@ -169,11 +257,52 @@ export class ConnectorStore extends RpcTarget {
     return row ? connectionFromRow(row) : null;
   }
 
+  view(id: string): ConnectionView | null {
+    const connection = this.connection(id);
+    if (!connection) return null;
+    const changed = this.#rows(
+      "SELECT 1 FROM connector_tools WHERE connection_id = ? AND approved_digest IS NOT NULL AND approved_digest != digest LIMIT 1",
+      id,
+    ).length > 0;
+    return { connection, connector: this.connector(connection.connectorId)!, changed };
+  }
+
+  /** The connections at a connector, one person's or, without an owner, everybody's. */
+  listConnections(input: { connectorId: string; ownerUserId?: string; after: number; limit: number }): Page<ConnectionView> {
+    const rows = this.#rows(
+      `SELECT k.rowid AS at, k.connection_id FROM connector_connections k JOIN connections c ON c.id = k.connection_id
+       WHERE k.connector_id = ? AND (? IS NULL OR c.owner_user_id = ?) AND k.rowid > ? ORDER BY k.rowid LIMIT ?`,
+      input.connectorId, input.ownerUserId ?? null, input.ownerUserId ?? null, input.after, input.limit + 1,
+    );
+    return pageOf(rows, input.limit, (row) => this.view(String(row.connection_id))!);
+  }
+
+  /**
+   * What opens the page where a person enters a connection's header. Sealed rather than kept, so a
+   * client that reads the connection again and again never spoils the address a person has open. It
+   * is spent once the connection has its header.
+   */
+  async headerFormToken(connectionId: string): Promise<{ token: string; expiresAt: string }> {
+    const expiresAt = Date.now() + HEADER_FORM_MS;
+    const { ciphertext, iv } = await this.#deps.encrypt(JSON.stringify({ use: HEADER_FORM, connectionId, expiresAt }));
+    return { token: `${urlSafe(iv)}.${urlSafe(ciphertext)}`, expiresAt: new Date(expiresAt).toISOString() };
+  }
+
+  /** The connection a form's token is for, while it still waits for its header. */
+  async headerForm(token: string): Promise<ConnectionView | null> {
+    const [iv = "", ciphertext = ""] = token.split(".").map(fromUrlSafe);
+    const sealed = await this.#deps.decrypt(ciphertext, iv).then(JSON.parse).catch(() => null) as Record<string, unknown> | null;
+    if (sealed?.use !== HEADER_FORM || Number(sealed.expiresAt) <= Date.now()) return null;
+    const view = this.view(String(sealed.connectionId));
+    return view && view.connector.auth === "header" && view.connection.state === "pending" && !view.connection.hasCredential ? view : null;
+  }
+
+  /** Gives a connection its header, once. */
   async setHeaderCredential(connectionId: string, header: HeaderCredential): Promise<boolean> {
     const sealed = await this.#deps.encrypt(JSON.stringify({ header }));
     return this.#rows(
       `UPDATE connections SET credential_ciphertext = ?, credential_iv = ?, updated_at = ?
-       WHERE id = ? AND kind = 'connector' AND status != 'disconnected' RETURNING id`,
+       WHERE id = ? AND kind = 'connector' AND status = 'pending' AND credential_ciphertext IS NULL RETURNING id`,
       sealed.ciphertext, sealed.iv, new Date().toISOString(), connectionId,
     ).length > 0;
   }
@@ -190,7 +319,7 @@ export class ConnectorStore extends RpcTarget {
   // ── Tools ──────────────────────────────────────────────────────────────────
 
   inventory(connectionId: string): ToolInventory | null {
-    const row = this.#rows("SELECT revision FROM connector_connections WHERE connection_id = ?", connectionId)[0];
+    const row = this.#rows("SELECT revision, listed_at FROM connector_connections WHERE connection_id = ?", connectionId)[0];
     if (!row) return null;
     const tools = this.#rows(
       `SELECT t.*, a.alias FROM connector_tools t
@@ -198,7 +327,11 @@ export class ConnectorStore extends RpcTarget {
        WHERE t.connection_id = ? ORDER BY t.position`,
       connectionId,
     );
-    return { revision: Number(row.revision), tools: tools.map(toolFromRow) };
+    return {
+      revision: Number(row.revision),
+      listedAt: row.listed_at === null ? null : new Date(Number(row.listed_at)).toISOString(),
+      tools: tools.map(toolFromRow),
+    };
   }
 
   /**
@@ -448,6 +581,11 @@ export class ConnectorStore extends RpcTarget {
   }
 }
 
+/** The store as a caller outside its object sees it. */
+export type RemoteConnectorStore = {
+  [K in keyof ConnectorStore]: ConnectorStore[K] extends (...args: infer A) => infer R ? (...args: A) => Promise<Awaited<R>> : never;
+};
+
 function connectorFromRow(row: Row): Connector {
   return {
     id: String(row.id),
@@ -474,6 +612,7 @@ function connectionFromRow(row: Row): ConnectorConnection {
       : {}),
     scopes: JSON.parse(String(row.scopes_json)) as string[],
     state,
+    hasCredential: row.credential_ciphertext !== null,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
