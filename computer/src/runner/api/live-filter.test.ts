@@ -121,16 +121,18 @@ it('nothing of them is shown wherever a delta ends, and a copy of the prompt is 
     `x${VALUE.slice(0, 10)}${VALUE} made-up-<system-reminder>${HIDDEN} ${VALUE}</system-reminder>value-0123456789 ${copy.toUpperCase()}`,
   ];
   const never = [VALUE.slice(0, 12), VALUE.slice(-12), HIDDEN, words.slice(204, 214).join(' '), words.slice(215, 226).join(' ')];
+  let trips = 0;
+  const guard = new PromptGuard(true, () => trips++);
   for (const raw of raws)
     for (const kind of ['text', 'thinking'] as const) {
-      let trips = 0;
-      const one = new Display({ secrets, guard: new PromptGuard(true, () => trips++) });
+      trips = 0;
+      const one = new Display({ secrets, guard });
       const whole = one.whole(raw);
       const copies = trips;
       expect(copies).toBeGreaterThan(0);
       for (let i = 0; i <= raw.length; i++) {
         trips = 0;
-        const d = new Display({ secrets, guard: new PromptGuard(true, () => trips++) });
+        const d = new Display({ secrets, guard });
         const records: HarnessEvent[] = [{ t: 'block', phase: 'start', id: '0', kind }, { t: 'live', kind, id: '0', delta: raw.slice(0, i) }, { t: 'live', kind, id: '0', delta: raw.slice(i) }, ...close(kind, raw)];
         const out = records.flatMap((e) => d.shown(e));
         const deltas = out.map((e) => (e.t === 'live' ? e.delta : '')).join('');
