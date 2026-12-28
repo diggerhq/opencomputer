@@ -134,7 +134,8 @@ export class PersonInput {
     if (refused) return void (await s.say(refused), this.eyes(s, ts, 'remove'));
     if (s.isBusy) this.eyes(s, ts, 'add');
     else if (ts) this.awaiting.push({ s, ts });
-    // Now, not when the turn is taken: that can be after a long turn before it, and the passes would have ended.
+    // At arrival, as the message's own files are, and not when the turn is taken: behind a long turn that is after the
+    // passes have ended, and the copy would be lost. The price is the bytes of a message that is never taken.
     if (m.heldFiles.length) this.deps.stage(m.heldFiles);
     const files = m.slackFiles.length ? this.deps.fetch(m.slackFiles) : m.unread;
     await s.send(m.original, userId, files, m.mentioned, m.from, authority, m.written);

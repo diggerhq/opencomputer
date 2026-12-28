@@ -66,7 +66,10 @@ describe('byPass', () => {
     const body = { error: { code: 'slack_refused', message: 'Slack answered with an HTML page (missing files:read scope?).' } };
     const open = byPass({ ...fakeApi(() => ({})).api, stream: async () => Response.json(body, { status: 502 }) }, 'cs_x');
     await expect(open(file('F1', { pass: 'p' }))(new AbortController().signal)).rejects.toThrow('HTTP 502 (Slack answered with an HTML page (missing files:read scope?).)');
-    expect(() => open(file('F1'))).toThrow('no address');
+    // Who did not give one: the platform for a file on Slack's hosts, and nobody could for one kept elsewhere.
+    expect(() => open(file('F1', { url_private: 'https://files.slack.com/a' }))).toThrow('the platform sent no pass');
+    expect(() => open(file('F1', { url_private: 'https://drive.google.com/a', url_private_download: undefined }))).toThrow('not kept in Slack but at drive.google.com');
+    expect(() => open(file('F1', { url_private: undefined, url_private_download: undefined }))).toThrow('Slack gave no address');
   });
 });
 

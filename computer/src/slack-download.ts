@@ -2,14 +2,10 @@
 // process's own and which has no API to ask. On a computer a file comes by its pass (runner/slack-files.ts `byPass`),
 // and no runner may import this.
 //
-// The token goes only to Slack's file hosts, over https, whatever URL a file object carries.
+// The token goes only to Slack's file hosts (contracts/slack/file-hosts.ts), whatever URL a file object carries.
 
+import { slackHosted } from '../contracts/slack/file-hosts.js';
 import type { Open, SlackFile } from './runner/attachments.js';
-
-function slackHosted(url: string) {
-  const u = URL.canParse(url) ? new URL(url) : undefined;
-  return u?.protocol === 'https:' && /(^|\.)(slack\.com|slack-gov\.com|slack-files\.com)$/.test(u.hostname);
-}
 
 export const withBotToken = (token: string | undefined) => (f: SlackFile): Open => {
   const url = f.url_private_download ?? f.url_private;

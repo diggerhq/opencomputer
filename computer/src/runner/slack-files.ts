@@ -26,6 +26,7 @@
 
 import { copyFile, link, mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { slackHosted } from '../../contracts/slack/file-hosts.js';
 import type { LinkedMessage } from '../links.js';
 import { log } from '../log.js';
 import type { SlackFile } from '../protocol.js';
@@ -148,10 +149,11 @@ async function downloaded(f: PassedFile, d: CopyDeps): Promise<{ path: string; b
 }
 
 /** A Slack file's fetch: its pass, for the bytes, at the session's own route. The API asks Slack, and checks what it answers; this machine never does. */
-export const byPass = (api: CloudApi | undefined, sessionId: string | undefined) => ({ pass }: PassedFile): Open => {
+export const byPass = (api: CloudApi | undefined, sessionId: string | undefined) => (f: PassedFile): Open => {
+  const { pass } = f;
   const stream = api?.stream;
   if (!stream || !sessionId) throw new Error('no session credential');
-  if (!pass) throw new Error('Slack gave no address it can be downloaded from');
+  if (!pass) throw new Error(noPass(f));
   return async (signal) => {
     const r = await stream(`/sessions/${encodeURIComponent(sessionId)}/slack-file`, { pass }, signal);
     // Its message, which says what a person can do about it (a missing scope).
@@ -159,6 +161,14 @@ export const byPass = (api: CloudApi | undefined, sessionId: string | undefined)
     return r;
   };
 };
+
+/** Why a file came with no pass. The platform makes one for every file on Slack's hosts, so for one of those it is the platform that did not. */
+function noPass(f: SlackFile): string {
+  const url = f.url_private_download ?? f.url_private;
+  if (!url) return 'Slack gave no address for it';
+  if (slackHosted(url)) return 'the platform sent no pass to download it with: it could not make one, or is older than this machine';
+  return `it is not kept in Slack${URL.canParse(url) ? ` but at ${new URL(url).host}` : ''}, so only its link can be had`;
+}
 
 /** `m` with each file's pass on the file itself, so it goes wherever the file does. */
 export function withPasses<M extends SlackFiles>(m: M, passes: Record<string, string> = {}): M {
