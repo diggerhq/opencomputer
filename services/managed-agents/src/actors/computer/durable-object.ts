@@ -134,6 +134,7 @@ import { codeStorageConfigurationFromEnv } from "../../edge/template-service.js"
 import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, unpaidWarningGiven } from "./machine/parking.js";
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
 import { POOL_OBJECT, isPoolId } from "../../ids/computer-names.js";
+import { besideHosts } from "../../deployment-region.js";
 import { ComputerPool, type PoolClaim, type PoolProbeResult, type PoolSlot, type PoolSlotStatus, SLOT_PROBE_TIMEOUT_MS, poolSize } from "../computer-pool/pool.js";
 import { ComputerPreviews } from "./previews.js";
 import { workspaceFile } from "./workspace-file.js";
@@ -1791,7 +1792,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   /** Another ComputerDurableObject by name: a routing object such as `computer-connect-codes:<x>`. */
   private computerObject(name: string): DurableObjectStub<ComputerDurableObject> {
-    return (this.env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>).getByName(name);
+    return besideHosts(this.env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>, name, this.env);
   }
 
   /**
@@ -1919,11 +1920,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   // ------------------------------------------------------------------ warm pool: the organization's side
 
   private poolObject(): DurableObjectStub<ComputerDurableObject> {
-    return (this.env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>).getByName(POOL_OBJECT);
+    return besideHosts(this.env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>, POOL_OBJECT, this.env);
   }
 
   private poolSlotObject(poolId: string): DurableObjectStub<ComputerDurableObject> {
-    return (this.env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>).getByName(poolId);
+    return besideHosts(this.env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>, poolId, this.env);
   }
 
   /** Reminds the pool to look at itself, at most every few minutes, off the request's path. */

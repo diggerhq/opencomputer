@@ -878,9 +878,9 @@ async function operatorComputer(
 ): Promise<Response> {
   const admin = await operatorAdminAccount(request, env);
   if (admin instanceof Response) return admin;
-  const namespace = env.COMPUTERS as DurableObjectNamespace<ComputerDurableObject> | undefined;
-  if (!namespace) return problem(503, "not_configured", "Computers are not configured");
-  const computer = namespace.getByName(admin.accountId);
+  if (!env.COMPUTERS) return problem(503, "not_configured", "Computers are not configured");
+  // Through `computerOf`: asking after an organization that has no computer yet is its object's first `get`.
+  const computer = computerOf(env, admin.accountId);
   if (action === "status") {
     const status = await computer.operatorStatus(admin.accountId);
     return status ? json(status) : problem(404, "no_computer", "This organization has no computer");
