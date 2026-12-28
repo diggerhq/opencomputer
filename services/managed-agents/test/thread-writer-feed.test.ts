@@ -1,0 +1,485 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { read, reader, type Reported } from "../../../computer/contracts/slack/journal-records.js";
+import type { Call } from "../../../computer/contracts/slack/thread-fold.js";
+import { begun, Feed, UNHELD_AFTER_MS, type FedDelta, type FedEvent, type Kept } from "../src/actors/thread-writer/feed.js";
+import { fresh, Show, type ShowInput } from "../src/actors/thread-writer/show.js";
+import type { Outcome } from "../src/durable/dispatch.js";
+
+/**
+ * The feed (design 029, S4): journal batches before the log acknowledged them, the acknowledgements, and live text,
+ * into the fold and out to a Slack that keeps what lands.
+ *
+ * Two things are shown. Fed the recorded fixtures, the thread ends as it does when the fold is given the same
+ * records directly. And whatever happens to an append (refused, late, said again by a Computer that restarted,
+ * overtaken by another generation of the session), the thread ends holding what the log holds.
+ */
+
+const START = Date.parse("2026-12-28T12:00:00Z");
+const ANSWER_MS = 40;
+const card = () => ({ text: "card", blocks: [] });
+
+interface Message {
+  key: string;
+  text: string;
+  cards: Record<string, string>;
+  blocks: unknown;
+  open: boolean;
+}
+
+/** Slack, as far as the fold's calls reach it. A message made under a key that exists is that message (the dispatch's `create`). */
+class Slack {
+  messages: Message[] = [];
+  status: string | undefined;
+  bar: unknown;
+  calls: Call[] = [];
+  private ids = new Map<string, Message>();
+  private n = 0;
+  private files = 0;
+
+  send = (call: Call): Promise<Outcome> => {
+    this.calls.push(call);
+    const outcome = this.land(call);
+    return new Promise((resolve) => setTimeout(() => resolve(outcome), ANSWER_MS));
+  };
+
+  private make(key: string, m: Partial<Message>): Outcome {
+    const earlier = this.messages.find((x) => x.key === key);
+    if (earlier) return { type: "done", id: [...this.ids].find(([, x]) => x === earlier)![0], earlier: true };
+    const made: Message = { key, text: "", cards: {}, blocks: null, open: false, ...m };
+    const id = `1.${++this.n}`;
+    this.ids.set(id, made);
+    this.messages.push(made);
+    return { type: "done", id };
+  }
+
+  private land(call: Call): Outcome {
+    if (call.to === "session") return (this.status = call.status), { type: "done" };
+    if (call.to === "channel") return (this.bar = call.bar), { type: "done" };
+    if (call.to === "thread") return this.make(`note.${call.n}`, { text: call.text });
+    if (call.to === "file") return call.op === "upload" ? { type: "done", id: `F${++this.files}` } : this.make(`file.${call.file.attachment.id}`, { text: call.file.attachment.name });
+    if (call.status) this.status = call.status;
+    const i = call.intent;
+    const add = (m: Message, chunks: { type: string; text?: string; id?: string }[]) => {
+      for (const c of chunks) {
+        if (c.type === "markdown_text") m.text += c.text ?? "";
+        else m.cards[c.id ?? ""] = JSON.stringify(c);
+      }
+    };
+    if (i.op === "start" || i.op === "post") {
+      const out = this.make(call.key ?? call.message, i.op === "start" ? { open: true } : { blocks: i.blocks, text: i.text ?? "" });
+      if (out.type === "done" && !out.earlier && i.op === "start") add(this.ids.get(out.id!)!, i.chunks as never);
+      return out;
+    }
+    const at = this.ids.get(i.ts);
+    if (!at || !this.messages.includes(at)) return { type: "failed", code: "message_not_found" };
+    switch (i.op) {
+      case "append":
+      case "stop":
+        // A stop of a stream that already ended says so, and the driver takes that as done.
+        if (!at.open) return i.op === "stop" && !i.chunks.length && !i.blocks ? { type: "done" } : { type: "failed", code: "message_not_in_streaming_state" };
+        add(at, i.chunks as never);
+        if (i.op === "stop") {
+          at.open = false;
+          if (i.blocks) at.blocks = i.blocks;
+        }
+        return { type: "done" };
+      case "update":
+        if (at.open) return { type: "failed", code: "streaming_state_conflict" };
+        Object.assign(at, { text: i.text ?? "", cards: {}, blocks: i.blocks });
+        return { type: "done" };
+      case "delete":
+        this.messages = this.messages.filter((m) => m !== at);
+        return { type: "done" };
+    }
+  }
+
+  /** Everything the thread holds, without Slack's ids. */
+  get state() {
+    return JSON.parse(JSON.stringify({ messages: this.messages.map(({ key: _, ...m }) => m), status: this.status, bar: this.bar }));
+  }
+
+  /** What a person reads, message by message: the numbered words and tools, wherever in the message they are. */
+  get shown(): string[] {
+    const all = this.messages.map((m) => [...new Set(`${m.text} ${Object.values(m.cards).join(" ")} ${JSON.stringify(m.blocks)}`.match(/\b[wt]\d+\b/g) ?? [])].join(" ") + (m.open ? " (streaming)" : ""));
+    return all.filter((m) => m);
+  }
+}
+
+const session = { cwd: "/w", key: "C1-1.0", mode: "default" } as const;
+
+/** The log, the object's storage and its feed. `wake` is the object evicted and begun again from what it kept. */
+class World {
+  slack = new Slack();
+  log: FedEvent[] = [];
+  epoch = 1;
+  kept: string;
+  feed!: Feed;
+  restarts: string[] = [];
+  keeps = 0;
+  /** Set while an event that sent text has not ended. */
+  private sentText = false;
+  private seq = 0;
+  private lost = false;
+
+  constructor(o: Parameters<typeof fresh>[0] = { session }) {
+    this.fresh = () => fresh(o);
+    this.kept = JSON.stringify(begun(this.fresh(), { epoch: 1, seq: 0 }));
+    this.wake();
+  }
+  private fresh: () => ReturnType<typeof fresh>;
+
+  wake() {
+    this.feed?.end();
+    const mine = (this.feed = new Feed(JSON.parse(this.kept) as Kept, {
+      send: (call) => {
+        if (this.feed !== mine) return new Promise(() => {});
+        if (call.to === "message" && call.intent.op !== "post" && call.intent.op !== "update" && call.intent.op !== "delete") {
+          this.sentText = true;
+          setTimeout(() => void (this.sentText = false), 0);
+        }
+        return this.slack.send(call).then((outcome) => (this.feed === mine ? outcome : new Promise<Outcome>(() => {})));
+      },
+      log: async (after) => {
+        if (this.lost) throw new Error("the log is not reached");
+        const events = this.log.filter((e) => e.seq > after);
+        return { epoch: this.epoch, events: events.slice(0, 3), more: events.length > 3 };
+      },
+      keep: (kept) => {
+        expect(this.sentText, "nothing is stored in an event that sent text").toBe(false);
+        expect(kept.cursor, "what is stored is in the log").toBeLessThanOrEqual(this.log.at(-1)?.seq ?? 0);
+        this.keeps += 1;
+        this.kept = JSON.stringify(kept);
+      },
+      fresh: this.fresh,
+      card,
+      restarted: (why) => void this.restarts.push(why),
+    }));
+  }
+
+  /** Events as the host numbers them. */
+  number(events: Reported[], from = this.seq): FedEvent[] {
+    return events.map((e, i) => ({ ...e, seq: from + i + 1, id: `ev_${this.epoch}_${from + i + 1}_${e.type}_${JSON.stringify(e.data).length}` }));
+  }
+
+  /** A batch said to the writer beside its append, which the log has not answered. */
+  early(events: Reported[]): FedEvent[] {
+    const batch = this.number(events);
+    this.seq += batch.length;
+    this.feed.events(this.epoch, batch);
+    return batch;
+  }
+
+  /** The log takes a batch and says so. */
+  hold(batch: FedEvent[]) {
+    this.log.push(...batch);
+    this.seq = Math.max(this.seq, batch.at(-1)!.seq);
+    this.feed.committed(this.epoch, batch.at(-1)!.seq);
+  }
+
+  /** Said, appended and acknowledged, each a little after the other. */
+  async append(events: Reported[]) {
+    const batch = this.early(events);
+    await tick(5);
+    this.hold(batch);
+    await tick(5);
+  }
+
+  /** Live text of a block, in deltas of one word, after the last event said. */
+  async stream(block: string, words: string[], from = 0) {
+    let offset = from;
+    for (const word of words) {
+      this.feed.deltas(this.epoch, [{ type: "message.delta", turnId: "t1", data: { blockId: block, text: word }, offset, afterSeq: this.seq }]);
+      offset += word.length;
+      await tick(60);
+    }
+  }
+
+  async settle() {
+    await tick(120_000);
+    return this.slack.shown;
+  }
+}
+
+const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+const words = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `w${from + i} `);
+const w = (from: number, to: number) => words(from, to).join("").trim();
+
+const ev = (type: string, data: unknown, turnId = "t1"): Reported => ({ type, turnId, data });
+const asked = ev("message.received", { input: "[Slack: from Ann (<@U1>) in #eng, mentions you]\nhello" });
+const said = (block: string, from: number, to: number) => ev("message.completed", { blockId: block, text: words(from, to).join("") });
+const tool = (n: number) => [ev("tool.started", { callId: `c${n}`, toolName: `t${n}`, input: {} }), ev("tool.completed", { callId: `c${n}`, output: "ok" })];
+const done = ev("turn.completed", {});
+const died = ev("turn.failed", { error: { code: "runtime_failed", message: "the harness died", detail: "gone" } });
+
+/** What a thread shows that was only ever given this log: no early batch, no live text. */
+async function fromLog(log: FedEvent[]): Promise<string[]> {
+  const world = new World();
+  world.hold(log);
+  return world.settle();
+}
+
+beforeEach(() => void vi.useFakeTimers({ now: START, toFake: ["Date", "setTimeout", "clearTimeout"] }));
+afterEach(() => void vi.useRealTimers());
+
+describe("the feed: before the log has answered", () => {
+  it("text goes out as it comes, and the fold is stored between blocks only", async () => {
+    const world = new World();
+    await world.append([asked]);
+    const before = world.keeps;
+    await world.stream("b1", words(1, 10));
+    expect(world.slack.shown).toEqual([`${w(1, 10)} (streaming)`]);
+    expect(world.keeps, "not inside a block").toBe(before);
+    await world.append([said("b1", 1, 10), done]);
+    expect(await world.settle()).toEqual([w(1, 10)]);
+    expect((JSON.parse(world.kept) as Kept).cursor).toBe(3);
+    expect(world.restarts).toEqual([]);
+  });
+
+  it("a reply is not begun, and a file not shown, before the log holds what caused it", async () => {
+    const world = new World();
+    world.early([asked]);
+    await tick(500);
+    expect(world.slack.calls, "nothing of a message the log may refuse").toEqual([]);
+    world.hold(world.number([asked], 0));
+    await tick(500);
+    expect(world.slack.calls.length).toBeGreaterThan(0);
+    await world.stream("b1", words(1, 5));
+    const made = world.slack.messages.length;
+    const batch = world.early([said("b1", 1, 5), ev("attachment.shared", { attachment: { id: "at_1", name: "t99.png", bytes: 5 }, caption: null, title: null, alt: null })]);
+    await tick(2_000);
+    expect(world.slack.messages.length, "the file waits for the log").toBe(made);
+    world.hold(batch);
+    await world.append([done]);
+    expect(await world.settle()).toEqual([w(1, 5), "t99"]);
+  });
+
+  it("a card on the open reply goes out early", async () => {
+    const world = new World();
+    await world.append([asked]);
+    await world.stream("b1", words(1, 5));
+    await world.append([said("b1", 1, 5)]);
+    const batch = world.early([tool(1)[0]!]);
+    await tick(1_500);
+    expect(world.slack.shown.join(" ")).toContain("t1");
+    world.hold(batch);
+    await world.append([tool(1)[1]!, done]);
+    expect(await world.settle()).toEqual(await fromLog(world.log));
+  });
+
+  it("deltas wait for the event they follow, and a lost one is made up at the block's end", async () => {
+    const world = new World();
+    await world.append([asked]);
+    const all = words(1, 9);
+    const at = (i: number) => all.slice(0, i).join("").length;
+    const delta = (i: number, afterSeq: number): FedDelta => ({ type: "message.delta", turnId: "t1", data: { blockId: "b1", text: all[i]! }, offset: at(i), afterSeq });
+    // After an event that has not come: held.
+    world.feed.deltas(1, [delta(0, 2)]);
+    await tick(1_000);
+    expect(world.slack.shown).toEqual([]);
+    await world.append([ev("usage.recorded", { costUsd: null, usedTokens: null })]);
+    await tick(1_000);
+    expect(world.slack.shown).toEqual(["w1 (streaming)"]);
+    // The same delta twice, one lost (w4), and what follows the gap.
+    world.feed.deltas(1, [delta(1, 2), delta(1, 2), delta(2, 2), delta(4, 2), delta(5, 2)]);
+    await tick(1_000);
+    expect(world.slack.shown).toEqual(["w1 w2 w3 (streaming)"]);
+    // The block whole, as the host answers a reader that lost its place.
+    world.feed.deltas(1, [{ type: "message.delta", turnId: "t1", data: { blockId: "b1", text: all.slice(0, 7).join("") }, offset: 0, whole: true, afterSeq: 2 }]);
+    await tick(1_000);
+    expect(world.slack.shown).toEqual([`${w(1, 7)} (streaming)`]);
+    await world.append([said("b1", 1, 9), done]);
+    expect(await world.settle()).toEqual([w(1, 9)]);
+  });
+});
+
+describe("the feed: Slack ends holding what the log holds", () => {
+  /** A turn that streamed ten words and holds them, then goes on in an early batch the log has not answered. */
+  async function begun2() {
+    const world = new World();
+    await world.append([asked]);
+    await world.stream("b1", words(1, 10));
+    await world.append([said("b1", 1, 10)]);
+    return world;
+  }
+
+  it("an append the log refuses: what it showed goes", async () => {
+    const world = await begun2();
+    world.early([...tool(1)]);
+    await world.stream("b2", words(11, 15));
+    await tick(1_000);
+    expect(world.slack.shown, "shown before the log answered").toEqual([`${w(1, 15)} t1 (streaming)`]);
+    // The log never takes the batch; the platform ends the turn in the log.
+    await tick(4 * UNHELD_AFTER_MS);
+    expect(world.restarts).toEqual(["unheld"]);
+    world.hold(world.number([died], 2));
+    expect(await world.settle()).toEqual(await fromLog(world.log));
+    expect(world.slack.shown.join(" ")).not.toMatch(/w11|t1\b/);
+    expect(world.slack.shown.join(" ")).toContain(w(1, 10));
+  });
+
+  it("an append that is late: nothing is dropped, and nothing waits for it but what must", async () => {
+    const world = await begun2();
+    const batch = world.early([...tool(1)]);
+    await world.stream("b2", words(11, 15));
+    const second = world.early([said("b2", 11, 15), done]);
+    await tick(1.5 * UNHELD_AFTER_MS);
+    expect(world.slack.shown[0], "text and the card did not wait").toContain(`${w(1, 15)} t1`);
+    world.hold(batch);
+    world.hold(second);
+    expect(await world.settle()).toEqual(await fromLog(world.log));
+    expect(world.restarts).toEqual([]);
+    expect((JSON.parse(world.kept) as Kept).cursor).toBe(6);
+  });
+
+  it("a late append while the log cannot be reached: the writer waits", async () => {
+    const world = await begun2();
+    const batch = world.early([...tool(1), done]);
+    (world as unknown as { lost: boolean }).lost = true;
+    await tick(10 * UNHELD_AFTER_MS);
+    expect(world.restarts).toEqual([]);
+    (world as unknown as { lost: boolean }).lost = false;
+    world.hold(batch);
+    expect(await world.settle()).toEqual(await fromLog(world.log));
+  });
+
+  it("a batch said again with other events, after the Computer restarted", async () => {
+    const world = await begun2();
+    world.early([...tool(1)]);
+    await world.stream("b2", words(11, 15));
+    await tick(500);
+    expect(world.slack.shown[0]).toContain("w15");
+    // The Computer lost that batch and what the host said after it; the host says what it now has from seq 3.
+    const again = world.number([...tool(2), said("b3", 21, 25), done], 2);
+    world.feed.events(1, again);
+    await tick(5);
+    expect(world.restarts).toEqual(["resent"]);
+    world.hold(again);
+    expect(await world.settle()).toEqual(await fromLog(world.log));
+    expect(world.slack.shown.join(" ")).not.toMatch(/w1[1-5]|t1\b/);
+    expect(world.slack.shown.join(" ")).toMatch(/t2.*w21 w22 w23 w24 w25|w21 w22 w23 w24 w25.*t2/);
+  });
+
+  it("another generation of the session takes the log over", async () => {
+    const world = await begun2();
+    world.early([...tool(1)]);
+    await world.stream("b2", words(11, 15));
+    await tick(500);
+    // A newer generation appended from seq 3; the old one's batch is refused. Its late words change nothing.
+    world.epoch = 2;
+    const theirs = world.number([died, ev("message.received", { input: "[Slack: from Ann (<@U1>) in #eng, mentions you]\nagain" }, "t2"), ev("message.completed", { blockId: "b9", text: words(31, 35).join("") }, "t2"), ev("turn.completed", {}, "t2")], 2);
+    world.hold(theirs);
+    world.feed.events(1, world.number([said("b2", 11, 15)], 4));
+    world.feed.deltas(1, [{ type: "message.delta", turnId: "t1", data: { blockId: "b2", text: "w16 " }, offset: 25, afterSeq: 4 }]);
+    world.feed.committed(1, 5);
+    expect(await world.settle()).toEqual(await fromLog(world.log));
+    expect(world.restarts).toEqual(["epoch"]);
+    expect(world.slack.shown.join(" ")).not.toMatch(/w1[1-6]|t1\b/);
+    expect(world.slack.shown.join(" ")).toContain(w(31, 35));
+    expect((JSON.parse(world.kept) as Kept).epoch).toBe(2);
+  });
+
+  it("the object is evicted inside a block: the text comes back with the block", async () => {
+    const world = await begun2();
+    await world.append([...tool(1)]);
+    await world.stream("b2", words(11, 15));
+    world.wake();
+    // Deltas go on from where the host is; the one who took them is gone.
+    await world.stream("b2", words(16, 18), words(11, 15).join("").length);
+    expect(world.slack.shown.join(" ")).not.toContain("w16");
+    await world.append([said("b2", 11, 18), done]);
+    expect(await world.settle()).toEqual(await fromLog(world.log));
+    expect(world.slack.shown.join(" ")).toContain(w(11, 18));
+  });
+
+  it("the object is evicted with an early batch folded: the log gives it again", async () => {
+    const world = await begun2();
+    const batch = world.early([...tool(1), said("b2", 11, 15), done]);
+    await tick(20);
+    world.wake();
+    world.hold(batch);
+    expect(await world.settle()).toEqual(await fromLog(world.log));
+    expect(world.slack.shown.join(" ")).toContain(w(11, 15));
+  });
+
+  it("the log no longer has the place the writer stood at: it begins where the log is", async () => {
+    const world = await begun2();
+    const feed = new Feed(JSON.parse(world.kept) as Kept, { send: world.slack.send, log: async () => "reset", keep: (kept) => void (world.kept = JSON.stringify(kept)), fresh: () => fresh({ session }), restarted: (why) => void world.restarts.push(why) });
+    world.feed.end();
+    feed.committed(1, 9);
+    await tick(1_000);
+    expect(world.restarts).toEqual(["reset"]);
+    expect(feed.cursor).toEqual({ epoch: 1, seq: 9 });
+    feed.end();
+  });
+});
+
+// ---- the recorded fixtures ----
+
+const DIR = path.join(import.meta.dirname, "../../../computer/src/runner/replay/fixtures");
+type Entry = { at: number } & ({ in: "event"; event: FedEvent } | { in: "delta"; delta: Reported } | { in: "source" } | { out: string });
+interface Fixture {
+  kind?: string;
+  entries: Entry[];
+}
+const options = (fx: Fixture) => ({ session: { ...session, ...(fx.kind === "channel" ? { channel: true, branch: "main" } : {}) } }) as Parameters<typeof fresh>[0];
+
+/** The fold given the fixture's records as they came. */
+async function direct(fx: Fixture) {
+  const slack = new Slack();
+  const show = new Show(fresh(options(fx)), { send: slack.send });
+  const r = reader();
+  for (const e of fx.entries) {
+    if (!("in" in e) || e.in === "source") continue;
+    await tick(Math.max(0, START + e.at - Date.now()));
+    for (const input of read(r, e.in === "event" ? e.event : e.delta, { card })) show.give(input as ShowInput);
+  }
+  await tick(600_000);
+  show.end();
+  return slack;
+}
+
+/** The same through the feed: each event said early and acknowledged `lag` ms later, each delta stamped as the host stamps it. */
+async function fed(fx: Fixture, lag: number) {
+  const world = new World(options(fx));
+  const lengths = new Map<string, number>();
+  let seq = 0;
+  for (const e of fx.entries) {
+    if (!("in" in e) || e.in === "source") continue;
+    await tick(Math.max(0, START + e.at - Date.now()));
+    if (e.in === "event") {
+      seq = e.event.seq;
+      world.feed.events(1, [e.event]);
+      const event = e.event;
+      setTimeout(() => world.hold([event]), lag);
+      continue;
+    }
+    const data = e.delta.data as { blockId?: string; text?: string } | null;
+    const block = typeof data?.text === "string" ? data.blockId : undefined;
+    const offset = block === undefined ? undefined : (lengths.get(block) ?? 0);
+    if (block !== undefined) lengths.set(block, offset! + data!.text!.length);
+    world.feed.deltas(1, [{ ...e.delta, ...(offset === undefined ? {} : { offset }), afterSeq: seq }]);
+  }
+  await tick(600_000);
+  world.feed.end();
+  return world;
+}
+
+describe("the feed: the recorded fixtures end as the fold alone leaves them", () => {
+  for (const file of readdirSync(DIR).filter((f) => f.endsWith(".json")).sort()) {
+    const fx = JSON.parse(readFileSync(path.join(DIR, file), "utf8")) as Fixture;
+    it(file.replace(".json", ""), async () => {
+      const want = (await direct(fx)).state;
+      vi.setSystemTime(START);
+      for (const lag of [3, 400]) {
+        const world = await fed(fx, lag);
+        expect(world.slack.state, `acknowledged after ${lag} ms`).toEqual(want);
+        expect(world.restarts).toEqual([]);
+        expect((JSON.parse(world.kept) as Kept).cursor, "stored up to the log's end").toBe(world.log.at(-1)?.seq ?? 0);
+        vi.setSystemTime(START);
+      }
+    });
+  }
+});

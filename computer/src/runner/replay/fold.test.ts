@@ -5,10 +5,8 @@
 //
 // No Session, no Slack client, no timers: the fold is driven here by a loop
 // that holds the clock, as a writer on the platform would hold it. Beside the
-// journal it is given the two records the journal lacks for these fixtures
-// (replay.test.ts, FACTS): where a model call began to answer, where
-// reasoning began; and the Slack name of who pressed a button, which the
-// interaction brings (design 029, S5).
+// journal and the live records it is given one thing: the Slack name of who
+// pressed a button, which the interaction brings (design 029, S5).
 //
 // FOLDED names the fixtures that are equal today. `notice-command` is not
 // among them and will not be: a command's answer is not the machine's to
@@ -19,9 +17,9 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { barCall } from '../../../contracts/slack/context-bar.js';
 import { fileCalls } from '../../../contracts/slack/file-calls.js';
-import { began, read, reader } from '../../../contracts/slack/journal-records.js';
+import { read, reader } from '../../../contracts/slack/journal-records.js';
 import { messageCall, statusCall } from '../../../contracts/slack/slack-call.js';
-import { type Call as FoldCall, fold, type FoldInput, type Heard, step } from '../../../contracts/slack/thread-fold.js';
+import { type Call as FoldCall, fold, type FoldInput, step } from '../../../contracts/slack/thread-fold.js';
 import type { Block } from '../../../contracts/slack/message-writer.js';
 import { toSlack } from '../post-card.js';
 import type { Entry, Fixture } from './record.js';
@@ -121,9 +119,6 @@ function run(fx: Fixture): Call[] {
     if (e.in === 'source') {
       const s = e.what;
       if ('act' in s && s.act === 'press') pressed = s.user;
-      if (!('t' in s)) continue;
-      if (s.t === 'request' && s.phase === 'first_token') give(e.at, { type: 'record', record: s as Heard }, false);
-      if (s.t === 'block' && s.phase === 'start' && s.kind === 'thinking') began(r, s.id), give(e.at, { type: 'record', record: s as Heard }, false);
       continue;
     }
     const x = e.in === 'event' ? e.event : e.delta;

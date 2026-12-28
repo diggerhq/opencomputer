@@ -2,10 +2,9 @@
 // event and live delta becomes the records a harness would have given the
 // runner for it. Plain state, no clock, no call.
 //
-// What the journal does not say is not made up here: where a model call began
-// to answer and where reasoning began are records the feed has to carry
-// besides (design 029, S3); a caller that has them gives them to the fold
-// itself, and tells this reader of an open reasoning block with `began`.
+// Where a model call began to answer and where reasoning began are live
+// records only (`model.responding`, `reasoning.started`): a reader that lost
+// them opens the reasoning at its first delta.
 //
 // Read so far: a person's message, text, reasoning, tool calls, asks,
 // subagents, files, cards, compaction, usage, a turn's end. Not yet: a
@@ -34,17 +33,14 @@ export interface Reader {
   answered?: string;
   /** The open text block's deltas so far. */
   said: string;
+  /** The turn's text comes in deltas: a block none of whose deltas came is read whole at its end. */
+  streams?: true;
   /** Tool calls announced before their input was whole. */
   prepared: Record<string, true>;
   costUsd?: number;
 }
 
 export const reader = (): Reader => ({ said: '', prepared: {} });
-
-/** A reasoning block began, known from beside the journal: its deltas belong to it. */
-export function began(r: Reader, id: string) {
-  r.thinking = id;
-}
 
 type In = FoldInput extends infer I ? (I extends { at: number } ? Omit<I, 'at'> : never) : never;
 
@@ -62,7 +58,10 @@ export function read(r: Reader, x: Reported, o: { card?: (spec: unknown) => { te
     const out: Heard[] = [];
     if (!r[kind]) out.push({ t: 'block', phase: 'start', id: (r[kind] = d.blockId as string), kind });
     out.push({ t: 'live', kind, id: r[kind]!, delta: d.text });
-    if (kind === 'text') r.said += d.text;
+    if (kind === 'text') {
+      r.said += d.text;
+      if (d.text) r.streams = true;
+    }
     return out;
   };
   const end = (kind: 'text' | 'thinking'): Heard[] => {
@@ -70,6 +69,11 @@ export function read(r: Reader, x: Reported, o: { card?: (spec: unknown) => { te
     r[kind] = undefined;
     return id ? [{ t: 'block', phase: 'end', id, kind }] : [];
   };
+  // A turn's end leaves no block open.
+  if (x.type === 'turn.completed' || x.type === 'turn.cancelled' || x.type === 'turn.failed') {
+    r.text = r.thinking = r.streams = undefined;
+    r.said = '';
+  }
   switch (x.type) {
     case 'message.received': {
       // Who it is from, as Slack knows them, is in the journal only inside the text written for the model.
@@ -78,6 +82,11 @@ export function read(r: Reader, x: Reported, o: { card?: (spec: unknown) => { te
       if (d.answeredAskId) r.answered = d.answeredAskId;
       return [{ type: 'message', turn: turn ?? '', ...(m ? { person: m[1] } : {}), addressed, attended: isPerson(x.actor), ...(!addressed && !d.inlineMention ? { aside: true } : {}), ...(d.answeredAskId ? { answers: d.answeredAskId } : {}) }];
     }
+    case 'model.responding':
+      // A model call began to answer, with what it was given to read.
+      return records({ t: 'request', phase: 'first_token', ...(typeof d.contextTokens === 'number' ? { usage: { input: d.contextTokens } } : {}) });
+    case 'reasoning.started':
+      return records({ t: 'block', phase: 'start', id: (r.thinking = d.blockId as string), kind: 'thinking' });
     case 'reasoning.delta':
       return records(...live('thinking'));
     case 'reasoning.completed':
@@ -87,7 +96,9 @@ export function read(r: Reader, x: Reported, o: { card?: (spec: unknown) => { te
     case 'message.completed': {
       // What the whole text has beyond its deltas was held back to the block's end; the journal has it only here.
       const whole = d.text as string;
-      const rest: Heard[] = r.text && whole.startsWith(r.said) && whole.length > r.said.length ? [{ t: 'live', kind: 'text', id: r.text, delta: whole.slice(r.said.length) }] : [];
+      // A reader that lost every delta of a block (it began inside it) says the block whole, as the fold takes streamed text only live.
+      const lost: Heard[] = !r.text && r.streams && whole && d.blockId ? [{ t: 'block', phase: 'start', id: (r.text = d.blockId as string), kind: 'text' }] : [];
+      const rest: Heard[] = r.text && whole.startsWith(r.said) && whole.length > r.said.length ? [...lost, { t: 'live', kind: 'text', id: r.text, delta: whole.slice(r.said.length) }] : [];
       const ended = end('text');
       r.said = '';
       return records(...rest, ...ended, { t: 'text', delta: whole }, { t: 'message' });
