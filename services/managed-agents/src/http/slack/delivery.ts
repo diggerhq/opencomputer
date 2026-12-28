@@ -1,7 +1,7 @@
 // What became of each request Slack sent the edge (work 216, Track 1): one `slack.delivery` per
-// request to the events or interactivity route, with its final result. Every way a delivery can
-// end is counted, so a message that never reached its organization shows up as a result rather
-// than as nothing.
+// request to the events or interactivity route, with its final result, so a message that never
+// reached its organization shows up as a result rather than as nothing. Not counted: a request
+// whose actor call hangs until the isolate or its `waitUntil` ends leaves no event.
 //
 // Invariants: the event is sent from `waitUntil`, never in the way of Slack's answer, and nothing
 // here throws. A request that failed verification (or arrived with no signing secret set) is
@@ -14,10 +14,12 @@ export type DeliveryRoute = "events" | "interactions";
 
 /**
  * - accepted: the organization's Slack actor took it (`accept` or `interact` returned), also on the stale-link retry
+ *   (reason relinked)
  * - ignored: verified, and nothing for the computer to do (a challenge, a bot's message, an event without an id)
- * - unlinked: no organization holds the workspace
+ * - unlinked: no organization holds the workspace, or the one asked no longer did (reason stale_link; relinked_unlinked
+ *   when the organization asked on the retry turned it down too, tries 2)
  * - revoked: the app was uninstalled or its token revoked
- * - failed: the actor call threw
+ * - failed: the actor call or the workspace lookup (reason team_lookup) threw
  * - rejected: the signature or the body did not verify or parse
  * - unconfigured: no signing secret, so nothing could be verified
  */

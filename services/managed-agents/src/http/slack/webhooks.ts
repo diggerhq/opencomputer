@@ -141,7 +141,7 @@ async function events(request: Request, env: SlackRouteEnv, context: ExecutionCo
         return console.warn(JSON.stringify({ level: "warn", event: "slack.team_unlinked", teamId }));
       }
       delivery.set({ org });
-      if (parsed.kind === "revoked") return void delivery.end("revoked", { reason: (await releaseRevoked(env, teamId, org)) ? "released" : "kept" });
+      if (parsed.kind === "revoked") return void delivery.end("revoked", { reason: await releaseRevoked(env, teamId, org) });
       const e = { kind: "event" as const, id: eventId!, body: payload };
       delivery.set({ tries: 1 });
       if (!(await slackOf(env, org).accept(e)).unlinked) return void delivery.end("accepted");
@@ -150,7 +150,7 @@ async function events(request: Request, env: SlackRouteEnv, context: ExecutionCo
       const now = await teamOrg(env, teamId);
       if (!now || now === org) return void delivery.end("unlinked", { reason: "stale_link" });
       delivery.set({ org: now, tries: 2 });
-      await slackOf(env, now).accept(e);
+      if ((await slackOf(env, now).accept(e)).unlinked) return void delivery.end("unlinked", { reason: "relinked_unlinked" });
       delivery.end("accepted", { reason: "relinked" });
     })().catch((error) => {
       delivery.end("failed", {}, error);
@@ -171,7 +171,13 @@ async function interactions(request: Request, env: SlackRouteEnv, context: Execu
   }
   const teamId = interaction.team?.id;
   delivery.set({ ...(typeof interaction.type === "string" ? { kind: interaction.type } : {}), ...(teamId ? { team: teamId } : {}) });
-  const org = teamId ? await teamOrg(env, teamId) : null;
+  let org: string | null = null;
+  try {
+    org = teamId ? await teamOrg(env, teamId) : null;
+  } catch (error) {
+    delivery.end("failed", { reason: "team_lookup" }, error);
+    throw error;
+  }
   if (!org) {
     delivery.end(teamId ? "unlinked" : "ignored", teamId ? {} : { reason: "no_team" });
     return new Response(null, { status: 200 });
@@ -231,7 +237,7 @@ async function callback(env: SlackRouteEnv, url: URL): Promise<Response> {
   if (!grant.teamId || !grant.botUserId) return fail("oauth_failed");
   // One workspace links to one organization; a holder whose token is dead no longer holds it.
   let claim = await teamRouter(env, grant.teamId).claimTeam(grant.teamId, org);
-  if (!claim.ok && (await releaseRevoked(env, grant.teamId, claim.holder))) claim = await teamRouter(env, grant.teamId).claimTeam(grant.teamId, org);
+  if (!claim.ok && (await releaseRevoked(env, grant.teamId, claim.holder)) === "released") claim = await teamRouter(env, grant.teamId).claimTeam(grant.teamId, org);
   if (!claim.ok) {
     // The holder's actor DMs the person who tried and its installer; the redirect never names the holder.
     let installerNotified = false;
@@ -258,14 +264,17 @@ async function callback(env: SlackRouteEnv, url: URL): Promise<Response> {
   return redirect(env, { ok: true });
 }
 
-/** Unlinks `holder` from `teamId` and frees the workspace when Slack says its token is dead. Whether it did; never throws. */
-async function releaseRevoked(env: SlackRouteEnv, teamId: string, holder: string): Promise<boolean> {
+/**
+ * Unlinks `holder` from `teamId` and frees the workspace when Slack says its token is dead: released, kept (the token is
+ * alive) or release_failed (the call threw). Never throws.
+ */
+async function releaseRevoked(env: SlackRouteEnv, teamId: string, holder: string): Promise<"released" | "kept" | "release_failed"> {
   try {
     const { unlinked } = await slackOf(env, holder).unlinkRevoked(teamId);
     if (unlinked) await releaseTeam(env, teamId, holder);
-    return unlinked;
+    return unlinked ? "released" : "kept";
   } catch (error) {
     console.error(JSON.stringify({ level: "error", event: "slack.release_failed", holder, teamId, message: errorText(error) }));
-    return false;
+    return "release_failed";
   }
 }

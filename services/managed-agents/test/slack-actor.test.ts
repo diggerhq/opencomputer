@@ -1143,6 +1143,41 @@ describe("the edge's Slack routes", () => {
       expect(["done", "errors", "view"]).toContain(d!.data.reason);
     });
 
+    it("counts a stale link whose retry is turned down too as unlinked, with both tries", async () => {
+      const [a, b] = ["org_retry_a", "org_retry_b"];
+      await linked(a, "TR");
+      await linked(b, "TR");
+      await slackOf("slack-team:TR").claimTeam("TR", a);
+      await route(await signed(JSON.stringify(message({ text: "remembered", ts: "1303.1", team: "TR" }).body), "shh"));
+      await deliveries(1);
+      posted = [];
+      // The router moves to `b`, and neither organization holds TR any more: both answer `unlinked`.
+      await slackOf("slack-team:TR").releaseTeam(a);
+      await slackOf("slack-team:TR").claimTeam("TR", b);
+      for (const org of [a, b]) await inSlack(org, (exec) => exec("DELETE FROM settings WHERE key IN ('slackTeamId', 'slackBotToken')"));
+      await route(await signed(JSON.stringify(message({ text: "nobody took it", ts: "1303.2", team: "TR" }).body), "shh"));
+      const [d] = await deliveries(1);
+      expect(d).toMatchObject({ org_id: b, surface_workspace_id: "TR", outcome: "completed" });
+      expect(d!.data).toMatchObject({ route: "events", result: "unlinked", reason: "relinked_unlinked", tries: 2 });
+      await slackOf("slack-team:TR").releaseTeam(b);
+    });
+
+    it("counts an interaction whose workspace lookup throws as failed, and answers Slack as before", async () => {
+      const broken = {
+        ...tbEnv,
+        SLACK: new Proxy({}, { get: () => () => { throw new Error("router unavailable"); } }),
+      } as unknown as SlackRouteEnv;
+      const payload = { team: { id: "TBROKEN" }, user: { id: "U1" }, type: "block_actions" };
+      const body = `payload=${encodeURIComponent(JSON.stringify(payload))}`;
+      const request = await signed(body, "shh");
+      const context = createExecutionContext();
+      await expect(routeSlackPublic(new Request("https://edge.test/v1/webhooks/computer/slack/interactivity", { method: "POST", body, headers: request.headers }), broken, context)).rejects.toThrow("router unavailable");
+      await waitOnExecutionContext(context);
+      const [d] = await deliveries(1);
+      expect(d).toMatchObject({ surface_workspace_id: "TBROKEN", outcome: "failed" });
+      expect(d!.data).toEqual({ route: "interactions", result: "failed", reason: "team_lookup", kind: "block_actions", error: "router unavailable" });
+    });
+
     it("reports a failed actor call once, with its error, and never throws", async () => {
       const context = createExecutionContext();
       const d = slackDelivery(tbEnv, new Request("https://edge.test/"), "events", context);
