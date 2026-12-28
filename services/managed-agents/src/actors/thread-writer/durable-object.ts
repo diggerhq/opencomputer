@@ -176,8 +176,15 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     return cityHere(this.env);
   }
 
+  /**
+   * The session is deleted. A stream the writer has open is stopped first, as it stands (design 029, "A writer whose
+   * session is deleted"): the stop goes through the dispatch as any call, and the row and the dispatch's rows are
+   * what it needs, so the writer forgets after it is answered. The caller owes this call and says it again if this
+   * object goes meanwhile; the one that wakes stops what its kept fold has open.
+   */
   async erase(): Promise<void> {
     this.stored();
+    if (!retired(this.sql)) await this.fed.leave();
     if (!retired(this.sql)) erase(this.sql);
     this.fed.end();
   }
