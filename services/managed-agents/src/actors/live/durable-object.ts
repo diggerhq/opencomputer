@@ -180,7 +180,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
 
   // ---------------------------------------------------------------- publishers
 
-  async publish(stream: string, frame: Push): Promise<{ head: string }> {
+  async publish(stream: string, frame: Push): Promise<{ head: string; watched?: boolean }> {
     if ("head" in frame) {
       this.heads.set(stream, frame.head);
       this.fanOut(stream, () => ({ t: "behind", stream, head: frame.head }));
@@ -202,7 +202,8 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
           ...(typeof delta.at === "number" ? { at: delta.at, hops: { ...delta.hops, l: Date.now() } } : {}),
         }));
       }
-      return { head: "" };
+      // A socket is indexed before its watch is sent to the Computer (`subscribe`), so `false` is never said after that watch left.
+      return { head: "", watched: !!this.subscribers.get(stream)?.size };
     }
     const push = frame as EventPush;
     this.heads.set(stream, push.to);

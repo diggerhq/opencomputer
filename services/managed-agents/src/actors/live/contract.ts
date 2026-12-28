@@ -185,7 +185,10 @@ export interface DeltaHops {
 }
 
 export interface LiveRpc {
-  /** Streams: `feed`, `events:<cs_…>`, `deltas:<cs_…>`. The reply is the head Live now holds. */
-  publish(stream: string, frame: FeedPush | EventPush | DeltaPush | { head: string }): Promise<{ head: string }>;
+  /**
+   * Streams: `feed`, `events:<cs_…>`, `deltas:<cs_…>`. The reply is the head Live now holds; for `deltas`, also
+   * whether a socket reads the stream (`watched`), so the Computer stops publishing live text nobody reads.
+   */
+  publish(stream: string, frame: FeedPush | EventPush | DeltaPush | { head: string }): Promise<{ head: string; watched?: boolean }>;
   revoke(credentialId: string): Promise<void>;
 }
