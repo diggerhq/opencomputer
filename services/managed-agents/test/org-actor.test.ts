@@ -239,6 +239,21 @@ describe("route.answer", () => {
 });
 
 describe("route.correct", () => {
+  it("names the person's conversation, not the bot, when a route to a bot is confirmed", async () => {
+    await withOrg((sql) => {
+      // More people read the bot than the thread the words came from: the person confirms first.
+      seedThread(sql, T, "usr_a", {}, "member:usr_a");
+      seedThread(sql, U, "usr_a", {}, "org");
+      sql.exec("UPDATE session SET bot = 1 WHERE id = ?", U);
+      const id = say(sql);
+      expect(value(answer(sql, id, { to: U }))).toMatchObject({ state: "confirm" });
+      const mine = conversationId(U, personKey("usr_a"));
+      const confirmed = value(send(sql, A, "route.confirm", { opId: id })) as { sid: string; turnId: string };
+      expect(confirmed.sid).toBe(mine);
+      expect(turnsOwed(sql).filter((t) => t.kind === "turn" && t.sessionId !== actorId(sql)).map((t) => t.sessionId)).toEqual([mine]);
+    });
+  });
+
   it("refuses a bot whose conversation with the person another thread has the id of, and starts no thread beneath it", async () => {
     await withOrg((sql) => {
       for (const s of [T, U]) seedThread(sql, s);

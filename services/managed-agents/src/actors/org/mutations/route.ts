@@ -82,7 +82,8 @@ const routeConfirm: MutationFn = (tx, p, args) => {
   if (!to) return refuse("not_found", "to");
   if (conversationTaken(tx.sql, r.owner, to)) return refuse("refused", "conversation_taken");
   deliver(tx, r, { to }, r.args.why);
-  return applied({ sid: to.id, turnId: r.args.turnId });
+  // Where it went, which for a bot is the person's conversation with it (`deliver`).
+  return applied({ sid: r.args.to, turnId: r.args.turnId });
 };
 
 /** What the actor did instead of delivering is undone, but for what was changed since, which is as the person wants it; what it offered is dismissed. */

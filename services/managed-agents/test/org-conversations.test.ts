@@ -314,6 +314,45 @@ describe("a bot's conversations", () => {
     });
   });
 
+  const parse = (j: string) => JSON.parse(j) as unknown;
+
+  it("puts back at Undo a conversation's writers and Done only by its bot's op, and by a bot's op only what is its conversation now", async () => {
+    await withActor("conv-undo", async (org, _fakes, sql) => {
+      const a = member("usr_a", "conv-undo");
+      const run = async (name: string, args: Record<string, unknown>) => {
+        const r = await org.mutate(a, { name: name as never, args, idem: crypto.randomUUID() });
+        expect(r).not.toHaveProperty("error");
+        return (r as { opId: string }).opId;
+      };
+      const undo = (opId: string, resolution?: string) => org.mutate(a, { name: "undo", args: { opId, resolution }, idem: crypto.randomUUID() });
+      await org.createSession(a, { id: BOT, bot: true });
+      const mine = conversationId(BOT, personKey("usr_a"));
+      const [open, wide] = ['["user:usr_a"]', '["user:usr_a","user:usr_b"]'];
+      await run("thread.writers", { sid: BOT, writers: ["user:usr_a"] });
+
+      // Un-made, its keyed thread is an ordinary one: another is let write there, then not. Made a bot again, that
+      // thread is its conversation, and the Undo of its own op would let the other in beside a bot that does not.
+      await run("thread.bot", { sid: BOT, bot: false });
+      await run("thread.writers", { sid: mine, writers: ["user:usr_a", "user:usr_b"] });
+      const revoked = await run("thread.writers", { sid: mine, writers: ["user:usr_a"] });
+      await run("thread.bot", { sid: BOT, bot: true });
+      for (const resolution of [undefined, "force", "rest"]) expect(await undo(revoked, resolution)).toMatchObject({ error: { code: "refused", reason: "changed" } });
+      expect([BOT, mine].map((id) => row(sql, id).writers)).toEqual([open, open]);
+
+      // The bot's own op: a writer added and taken away. The bot is un-made, the keyed thread deleted, and a thread of
+      // nobody's conversation has its id. Undo of the bot's op puts the bot's row back and leaves that thread alone.
+      await run("thread.writers", { sid: BOT, writers: ["user:usr_a", "user:usr_b"] });
+      const taken = await run("thread.writers", { sid: BOT, writers: ["user:usr_a"] });
+      expect(parse(sql.exec<{ fields: string }>("SELECT fields FROM op WHERE id = ?", taken)[0]!.fields)).toMatchObject({ conversations: [mine] });
+      await run("thread.bot", { sid: BOT, bot: false });
+      await run("thread.delete", { sid: mine });
+      await org.createSession(a, { id: mine });
+      await run("thread.writers", { sid: mine, writers: ["user:usr_a"] });
+      expect(await undo(taken)).not.toHaveProperty("error");
+      expect([BOT, mine].map((id) => row(sql, id).writers)).toEqual([wide, open]);
+    });
+  });
+
   it("quotes the talk from before only to the owner's conversation, and takes no reserved word for a key", async () => {
     await withActor("conv-earlier", async (org, fakes, sql) => {
       const a = member("usr_a", "conv-earlier");

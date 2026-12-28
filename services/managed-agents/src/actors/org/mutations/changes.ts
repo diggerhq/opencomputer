@@ -27,7 +27,8 @@ const COLUMNS: Record<Table, Set<string>> = {
 };
 
 export type Values = Record<string, unknown>;
-export type OpFields = { rows: Record<string, Values> };
+/** `conversations`: the threads this op wrote as its bot's conversations; Undo puts back only those that still are (undo.ts). */
+export type OpFields = { rows: Record<string, Values>; conversations?: string[] };
 export type OpInverse = { rows: Record<string, Values> };
 
 export class Changes {
@@ -36,6 +37,9 @@ export class Changes {
 
   /** Threads whose `was_track` this cleared: `op` names anew those that still have threads under them. */
   private readonly untracked = new Set<string>();
+
+  /** Threads written here because they are a bot's conversations, not for themselves. */
+  readonly conversations = new Set<string>();
 
   constructor(
     readonly tx: Tx,
@@ -103,7 +107,11 @@ export class Changes {
       recheckSources(tx, key);
       // A bot's writers are each of its conversations' (design 028 5.1), one made since the op an Undo replays too.
       const self = readSession(tx.sql, key)!;
-      for (const c of conversationsOf(tx.sql, self)) if (c.writers !== self.writers) this.set("session", c.id, { writers: self.writers });
+      for (const c of conversationsOf(tx.sql, self)) {
+        if (c.writers === self.writers) continue;
+        this.conversations.add(c.id);
+        this.set("session", c.id, { writers: self.writers });
+      }
     }
     // `was_track` is written only for older clients (mutations/track.ts): a track that is no more leaves their feed.
     if (table === "session" && "was_track" in values && typeof row.was_track === "string" && row.was_track !== values.was_track) {
@@ -119,6 +127,7 @@ export class Changes {
   /** A bot's conversations are ended as it is, or open as it is, as rows of this op. */
   private endedAs(self: SessionRec): void {
     for (const c of conversationsOf(this.tx.sql, self)) {
+      if ((self.done_at === null) !== (c.done_at === null)) this.conversations.add(c.id);
       if (self.done_at !== null && c.done_at === null) markDone(this, c, self.outcome);
       else if (self.done_at === null && c.done_at !== null) this.set("session", c.id, { done_at: null, outcome: null, done_by: null, earlier_at: null });
     }
@@ -133,7 +142,7 @@ export class Changes {
       by: this.by,
       name: o.name,
       args: o.args,
-      fields: { rows: this.after } satisfies OpFields,
+      fields: { rows: this.after, ...(this.conversations.size > 0 ? { conversations: [...this.conversations] } : {}) } satisfies OpFields,
       inverse: { rows: this.before } satisfies OpInverse,
       sessionId: o.sessionId ?? null,
       cause: o.cause ?? null,
