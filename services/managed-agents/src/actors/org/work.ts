@@ -94,14 +94,15 @@ export function acceptPull(sql: Sql, now: number, pub: PullPub): void {
       // Absent from the event (`head` and `draft` of an older sender): as it was. Checks are of one head: a new head has none yet.
       const head = pub.head ?? pull.head ?? null;
       const draft = pub.draft ?? pull.draft ?? null;
+      const base = pub.base ?? pull.base ?? null;
       const checks = pub.checks ?? (head === (pull.head ?? null) ? (pull.checks ?? null) : null);
-      const same = r.state === pub.state && r.title === pub.title && (pull.checks ?? null) === checks && (pull.head ?? null) === head && (pull.draft ?? null) === draft;
+      const same = r.state === pub.state && r.title === pub.title && (pull.checks ?? null) === checks && (pull.head ?? null) === head && (pull.draft ?? null) === draft && (pull.base ?? null) === base;
       // A merge a person began from the surface, said by GitHub before the edge (or instead of it, if the edge's request died).
       const by = pub.state === "merged" && !pull.merge ? begunBy(pull, pub.head, pub.at) : null;
       if (same && by === null) continue;
       sql.exec("UPDATE result SET state = ?, state_at = ?, title = ? WHERE id = ?", pub.state, pub.at, pub.title, r.id);
-      setPull(tx, r.id, { ...pull, head, draft, checks });
-      if (by !== null) recordMerge(tx, { ...r, state: pub.state, pull: JSON.stringify({ ...pull, head, draft, checks }) }, by, { method: null, base: pub.base ?? null, sha: pub.sha ?? null, branchDeleted: false });
+      setPull(tx, r.id, { ...pull, head, draft, ...(base !== null ? { base } : {}), checks });
+      if (by !== null) recordMerge(tx, { ...r, state: pub.state, pull: JSON.stringify({ ...pull, head, draft, ...(base !== null ? { base } : {}), checks }) }, by, { method: null, base: pub.base ?? null, sha: pub.sha ?? null, branchDeleted: false });
       tx.occur({ key: `${r.id}:${pub.state}`, kind: "result.changed", sessionId: r.session_id, by: "platform", audience: r.audience });
       if (r.state !== pub.state && (pub.state === "merged" || pub.state === "closed") && runOnEvent(tx, r.session_id, r.id, `pull_request.${pub.state}`)) ran.add(r.session_id);
       if (pub.state === "merged") settleReverts(tx, pub.url, "platform");
@@ -122,9 +123,14 @@ export function acceptPull(sql: Sql, now: number, pub: PullPub): void {
 }
 
 /** Before the edge merges or reverts a result's pull request (http/api/result-merge.ts): whether `p` may, the row, and the reply the request already got. */
-export function mergeStart(sql: Sql, p: Principal, id: string, replay: MutateReply | null): Reply<{ result: ResultRow; replay: MutateReply | null }> {
+export function mergeStart(sql: Sql, now: number, p: Principal, id: string, replay: MutateReply | null, intent?: { head: string }): Reply<{ result: ResultRow; replay: MutateReply | null }> {
   const found = pullFor(sql, p, id);
   if ("ok" in found) return found;
+  // `intent`: the merge they are about to ask GitHub for, begun in the same call (one round trip fewer). Not for a request already answered.
+  if (intent && !replay) {
+    const begun = mergeIntent(sql, now, p, id, intent);
+    if (!begun.ok) return begun;
+  }
   return { ok: true, result: result(sql, p, id)!, replay };
 }
 

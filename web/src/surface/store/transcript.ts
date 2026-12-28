@@ -675,7 +675,7 @@ export function opLines(
     if (op.sessionId !== where.sessionId) continue
     // A person's merge of a pull request, and its revert (work 118): GitHub's, so said whoever did it.
     if (op.name === 'result.merge' || op.name === 'result.revert') {
-      const m = op.args as { number?: number; base?: string; method?: string | null; branchDeleted?: boolean }
+      const m = op.args as { number?: number; base?: string | null; method?: string | null; branchDeleted?: boolean }
       const who = op.by === names.me ? 'You' : op.by.startsWith('agent:') ? 'The agent' : 'A teammate'
       const how = m.method === 'squash' ? ' · squashed' : m.method === 'rebase' ? ' · rebased' : ''
       const merged = op.name === 'result.merge'
@@ -683,7 +683,7 @@ export function opLines(
         kind: 'line',
         key: op.id,
         text: merged
-          ? `${who} merged #${m.number} into **${m.base}**${how}${m.branchDeleted ? ' · branch deleted' : ''}`
+          ? `${who} merged #${m.number}${m.base ? ` into **${m.base}**` : ''}${how}${m.branchDeleted ? ' · branch deleted' : ''}`
           : `${who} reverted it with #${m.number}`,
         tone: 'muted',
         at: new Date(op.at).toISOString(),

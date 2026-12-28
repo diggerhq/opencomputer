@@ -538,10 +538,12 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return work.result(this.sql, p, id);
   }
 
-  async mergeStart(p: Principal, id: string, m: Pick<MutateRequest, "name" | "args" | "idem">): Promise<Reply<{ result: ResultRow; replay: MutateReply | null }>> {
+  async mergeStart(p: Principal, id: string, m: Pick<MutateRequest, "name" | "args" | "idem">, intent?: { head: string }): Promise<Reply<{ result: ResultRow; replay: MutateReply | null }>> {
     this.seen(p);
     const replay = m.idem === undefined ? null : feeds.replayOf(this.sql, p, m.idem, await hashOf({ name: m.name, args: m.args }));
-    return work.mergeStart(this.sql, p, id, replay);
+    const out = work.mergeStart(this.sql, Date.now(), p, id, replay, intent);
+    if (intent) this.flush();
+    return out;
   }
 
   async mergeIntent(p: Principal, id: string, intent: { head: string } | "revert" | null): Promise<Reply<object>> {

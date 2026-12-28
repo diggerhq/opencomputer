@@ -72,12 +72,24 @@ export function pullPub(fullName: string, pr: Pull, checks: string | null, at: n
 /** The methods in the order tried: the first the repository allows. */
 const METHODS: MergeMethod[] = ["squash", "merge", "rebase"];
 
-/** Merge a pull request by the first method its repository allows. `sha`: only if that is still its head. */
-export async function mergePull(github: RepoCall, number: string | number, message: string, sha?: string): Promise<{ ok: true; method: MergeMethod; sha: string | null } | Failed> {
+/** The method each repository (`owner/repo`) last merged by here, tried first: a repository that refuses squash is not asked again on every click. Per isolate. */
+const merged = new Map<string, MergeMethod>();
+
+/** For tests: every repository's method forgotten. */
+export function forgetMergeMethods(): void {
+  merged.clear();
+}
+
+/** Merge a pull request by the first method its repository allows. `sha`: only if that is still its head. `repo`: `owner/repo`, to try its last method first. */
+export async function mergePull(github: RepoCall, number: string | number, message: string, sha?: string, repo?: string): Promise<{ ok: true; method: MergeMethod; sha: string | null } | Failed> {
   let last: Failed = { ok: false, status: 405, message: "This repository allows no merge method." };
-  for (const method of METHODS) {
+  const known = repo ? merged.get(repo) : undefined;
+  for (const method of known ? [known, ...METHODS.filter((m) => m !== known)] : METHODS) {
     const response = await github(`/pulls/${String(number)}/merge`, { method: "PUT", body: { merge_method: method, ...(method === "rebase" ? {} : { commit_message: message }), ...(sha ? { sha } : {}) } }).catch(() => null);
-    if (response?.ok) return { ok: true, method, sha: ((await response.json().catch(() => null)) as { sha?: string } | null)?.sha ?? null };
+    if (response?.ok) {
+      if (repo) merged.set(repo, method);
+      return { ok: true, method, sha: ((await response.json().catch(() => null)) as { sha?: string } | null)?.sha ?? null };
+    }
     last = await failed(response);
     if (!(last.status === 405 && /not allowed on this repository/i.test(last.message))) break;
   }

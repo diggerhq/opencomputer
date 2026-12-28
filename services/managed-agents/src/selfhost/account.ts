@@ -59,6 +59,9 @@ export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> {
   async getGitHubInstallation(): Promise<null> {
     return null;
   }
+  async gitHubRepoToken(): Promise<{ outcome: "not_connected" }> {
+    return { outcome: "not_connected" };
+  }
   async mintGitHubInstallationToken(): Promise<never> {
     throw new Error("GitHub is not configured on this self-hosted gateway");
   }
