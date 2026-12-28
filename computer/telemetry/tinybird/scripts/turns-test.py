@@ -334,7 +334,15 @@ r, _, _ = path_case([("runner.ready", -50, 200, "timed_out"), ("runner.launched"
 check("path: a timed-out ready gives no launch time", cols(r[2]) == ("resume", "session") and r[2]["launch_ms"] is None, r[2])
 r, _, _ = path_case([], host_events=False)
 check("path: no start event and no earlier turn is blank, not warm", cols(r[0]) == ("", "") and r[0]["start_source"] == "", r[0])
-check("path: later turns of the session are warm by the earlier turn", [cols(x) for x in r[1:]] == [("warm", "session")] * 2, r[1:])
+check("path: with no start, turn_seq 2+ (the runner served a turn before) is warm", cols(r[1]) == ("warm", "session"), r[1])
+check("path: with no start, turn_seq 1 (a new runner whose start was lost) is blank, not warm", cols(r[2]) == ("", ""), r[2])
+# Two starts in one window (a launch that failed its ready, then another): every value from the last one, the same on every read.
+r, _, diffs = path_case([("runner.launched", -900, None, ""), ("runner.ready", -700, 100, "timed_out"), ("fork.done", -650, 30, ""),
+                         ("runner.launched", -300, None, ""), ("fork.done", -280, 70, ""), ("runner.ready", -50, 200, "")])
+check("path: two starts in a window: the times are the last start's", (r[2]["path"], r[2]["launch_ms"], r[2]["fork_ms"]) == ("resume", 200, 70), (r[2]["path"], r[2]["launch_ms"], r[2]["fork_ms"]))
+check("path: a read for one turn equals the full read (two starts)", not diffs, diffs)
+r, _, _ = path_case([("runner.launched", -900, None, ""), ("runner.ready", -50, 200, ""), ("runner.launched", -300, None, ""), ("runner.ready", -40, 100, "timed_out")])
+check("path: a last start whose ready timed out has no launch time, not an earlier start's", (r[2]["launch_ms"], r[2]["runner_ready_at"]) == (None, None), (r[2]["launch_ms"], r[2]["runner_ready_at"]))
 r, _, _ = path_case([("runner.claimed", -100, 50, "")], runner_path=True)
 check("path: the runner's own path wins", [cols(x) for x in r] == [("new", "runner"), ("warm", "runner"), ("warm", "runner")], [cols(x) for x in r])
 

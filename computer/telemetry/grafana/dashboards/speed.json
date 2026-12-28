@@ -744,7 +744,7 @@
           }
         ]
       },
-      "description": "Counts only Slack turns that carry a `path` (warm, new, resume; #1744). Turns from the app and the API have none, so a blank panel means no such turns, not a fault. The reply speed of all turns is \"Time to answer\" above."
+      "description": "Counts only turns answered in Slack: K2 and K3 read `first_visible_ms` and `overhead_ms`, which come from Slack writes. Every turn has a `path` (the runner's, else matched by session: `path_source`), but app and API turns have neither column and are timed in `shown_ms`, so a blank panel means no Slack turns, not a fault. The reply speed of all turns is \"Time to answer\" above."
     },
     {
       "id": 5,
@@ -928,7 +928,7 @@
           }
         ]
       },
-      "description": "Counts only Slack turns that carry a `path` (warm, new, resume; #1744). Turns from the app and the API have none, so a blank panel means no such turns, not a fault. The reply speed of all turns is \"Time to answer\" above."
+      "description": "Counts only turns answered in Slack: K2 and K3 read `first_visible_ms` and `overhead_ms`, which come from Slack writes. Every turn has a `path` (the runner's, else matched by session: `path_source`), but app and API turns have neither column and are timed in `shown_ms`, so a blank panel means no Slack turns, not a fault. The reply speed of all turns is \"Time to answer\" above."
     },
     {
       "id": 6,
@@ -1112,7 +1112,7 @@
           }
         ]
       },
-      "description": "Counts only Slack turns that carry a `path` (warm, new, resume; #1744). Turns from the app and the API have none, so a blank panel means no such turns, not a fault. The reply speed of all turns is \"Time to answer\" above."
+      "description": "Counts only turns answered in Slack: K2 and K3 read `first_visible_ms` and `overhead_ms`, which come from Slack writes. Every turn has a `path` (the runner's, else matched by session: `path_source`), but app and API turns have neither column and are timed in `shown_ms`, so a blank panel means no Slack turns, not a fault. The reply speed of all turns is \"Time to answer\" above."
     },
     {
       "id": 7,
@@ -1296,7 +1296,7 @@
           }
         ]
       },
-      "description": "Counts only Slack turns that carry a `path` (warm, new, resume; #1744). Turns from the app and the API have none, so a blank panel means no such turns, not a fault. The reply speed of all turns is \"Time to answer\" above."
+      "description": "Counts only turns answered in Slack: K2 and K3 read `first_visible_ms` and `overhead_ms`, which come from Slack writes. Every turn has a `path` (the runner's, else matched by session: `path_source`), but app and API turns have neither column and are timed in `shown_ms`, so a blank panel means no Slack turns, not a fault. The reply speed of all turns is \"Time to answer\" above."
     },
     {
       "id": 8,
