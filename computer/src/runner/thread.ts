@@ -23,6 +23,8 @@ const LOOKUP_MS = 800;
 /** Slack's limit on a diff view, with room. */
 const DIFF_MAX = 990_000;
 const MISS_TTL_MS = 10 * 60_000;
+/** What the session posts waits this long for an echo, then goes first: Slack's client has no time limit and retries for half an hour. */
+const ECHO_HOLD_MS = 5_000;
 const within = async <T>(call: () => Promise<T>): Promise<T | undefined> =>
   Promise.race([call(), new Promise<undefined>((r) => setTimeout(r, LOOKUP_MS))]);
 
@@ -50,7 +52,9 @@ export class SlackThread implements Names {
   /** Whether the app may post under another name and photo (`chat:write.customize`), asked once per process. */
   private static customize?: Promise<boolean>;
   private channelName?: string;
-  /** The echoes still on their way (`echo`), one after another; never rejects. What the session posts goes below them. */
+  /** The echoes (`echo`), one after another; never rejects. */
+  private echoing: Promise<void> = Promise.resolve();
+  /** Set while what the session posts waits for an echo, to go below it: until the last one is in, or `ECHO_HOLD_MS` after it was sent. Never rejects. */
   echoed?: Promise<void>;
 
   constructor(
@@ -230,19 +234,23 @@ export class SlackThread implements Names {
 
   /**
    * A message sent from outside Slack, shown here: under Slack user `as.id`'s name and photo when Slack allows it, else
-   * `quoted`. The turn never waits for it (029 S5); what the session posts does, so the thread reads in order.
+   * `quoted`. The turn never waits for it (029 S5); what the session posts does (`echoed`), so the thread reads in order.
+   * Settles once it is in, or Slack refused it.
    */
   echo(quoted: string, as?: { id: string; text: string }): Promise<void> {
     const post = async () => {
       if (!as || !(await this.sayAs(as.id, as.text))) await this.sayNow(quoted);
     };
-    const mine: Promise<void> = (this.echoed ?? Promise.resolve())
-      .then(post)
-      .catch((e) => void this.warn('echo', e))
-      .then(() => {
-        if (this.echoed === mine) this.echoed = undefined;
-      });
-    return (this.echoed = mine);
+    const posted = (this.echoing = this.echoing.then(post).catch((e) => void this.warn('echo', e)));
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const held = new Promise<void>((r) => (late = setTimeout(() => (this.warn('echo', new Error(`not in after ${ECHO_HOLD_MS} ms; the session's output goes first`)), r()), ECHO_HOLD_MS)));
+    late?.unref?.();
+    const mine: Promise<void> = Promise.race([posted, held]).then(() => {
+      clearTimeout(late);
+      if (this.echoed === mine) this.echoed = undefined;
+    });
+    this.echoed = mine;
+    return posted;
   }
 
   /** `text` posted under Slack user `id`'s name and photo, as Devin does; false (nothing posted) when the app lacks `chat:write.customize` or Slack can't name them. */

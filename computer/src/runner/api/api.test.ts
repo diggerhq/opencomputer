@@ -164,6 +164,32 @@ describe('SessionApi', () => {
     expect(calls.slice(calls.indexOf(posts[1]!) + 1)).toContain('status processing');
   });
 
+  it('an echo Slack never answers holds what the session posts for five seconds, no longer', async () => {
+    const w = await world();
+    const slackCall = w.t.sess.thread.client;
+    const posts: string[] = [];
+    const node = (names: string[]): unknown =>
+      new Proxy(() => {}, {
+        get: (_, k) => (k === 'then' ? undefined : node([...names, String(k)])),
+        apply: (_, __, [args]) => {
+          if (names.join('.') !== 'chat.postMessage') return names.reduce<any>((o, k) => o[k], slackCall)(args); // biome-ignore lint/suspicious/noExplicitAny: a method by its path
+          posts.push(args.text);
+          return /from the API/.test(args.text) ? new Promise(() => {}) : slackCall.chat.postMessage(args);
+        },
+      });
+    w.t.sess.thread.client = node([]) as typeof slackCall;
+    result(await w.call('turns.send', { input: 'one' }, BOB));
+    void w.t.sess.say('a note');
+    await w.t.settle(3000);
+    expect(posts).toEqual(['*Bob* from the API:\n> one']);
+    await w.t.settle(2000);
+    expect(posts).toEqual(['*Bob* from the API:\n> one', 'a note']);
+    // And nothing waits from there on, the echo still out.
+    void w.t.sess.say('another');
+    await w.t.settle(100);
+    expect(posts.at(-1)).toBe('another');
+  });
+
   it('an inbox entry the journal already holds (the host recorded it, its idempotency record is gone) is answered, not run twice', async () => {
     const turnId = 'tn_0000000000r1';
     const w = await world((log) => {

@@ -85,6 +85,11 @@ export async function world(o: WorldOptions = {}) {
       tl.source({ act: 'send', text, user, mentioned });
       pending.push(sess.send(text, user, [], mentioned));
     },
+    /** A message from the web, by someone who is not the owner (their words are quoted into the thread, with no lookup). */
+    web(text: string, ifBusy: 'steer' | 'queue' = 'steer') {
+      tl.source({ act: 'web', text, ifBusy });
+      pending.push(api.call('turns.send', { sessionId: tmp.sessionId, input: text, ifBusy }, { actor: { id: 'usr_bob', name: 'Bob', via: 'api', client: 'test/1' }, member: 'usr_bob' }));
+    },
     gate(name: string, input: Record<string, unknown>, id: string, kind: GateKind) {
       tl.source({ act: 'gate', name, input, id, kind });
       t.gate(name, input, id, kind);

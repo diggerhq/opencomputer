@@ -131,7 +131,7 @@ async function replay(fx: Fixture): Promise<Call[]> {
   };
 
   // biome-ignore lint/suspicious/noExplicitAny: journal data is read by its event type here, as a client of the wire would
-  const fromJournal = (type: string, d: any, at: number) => {
+  const fromJournal = (type: string, d: any, at: number, actor?: { via?: string }) => {
     const live = (kind: 'text' | 'thinking') => {
       if (!open[kind]) push({ t: 'block', phase: 'start', id: (open[kind] = d.blockId as string), kind });
       push({ t: 'live', kind, id: open[kind]!, delta: d.text });
@@ -144,6 +144,7 @@ async function replay(fx: Fixture): Promise<Call[]> {
     switch (type) {
       case 'message.received': {
         const m = /^\[Slack: from [^\n]*?\(<@(\w+)>\)[^\n]*?, (mentions you|does not mention you)[^\n]*\]\n([\s\S]*)$/.exec(d.input);
+        if (!m && actor?.via === 'api') return w.web(d.input, d.ifBusy);
         if (!m) throw new Error(`no sender in ${d.input}`);
         return w.send(m[3], m[1], m[2] === 'mentions you');
       }
@@ -224,7 +225,7 @@ async function replay(fx: Fixture): Promise<Call[]> {
     if (e.in === 'source') fromSource(e.what);
     else {
       const x: JournalEvent | JournalDelta = e.in === 'event' ? e.event : e.delta;
-      fromJournal(x.type, x.data, e.at);
+      fromJournal(x.type, x.data, e.at, 'actor' in x ? (x.actor ?? undefined) : undefined);
     }
   }
   await w.pass(end + 1000 - w.tl.at());

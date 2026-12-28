@@ -37,7 +37,7 @@ export interface Surface extends Names {
   say(text: string): Promise<void>;
   /** A message sent from outside Slack, shown under Slack user `as.id`'s name and photo when Slack allows it, else `quoted`; never throws. */
   echo(quoted: string, as?: { id: string; text: string }): Promise<void>;
-  /** Echoes still on their way; what the session shows goes below them. */
+  /** Set while what the session shows waits for an echo, to go below it; a few seconds at most. */
   readonly echoed?: Promise<void>;
   post(text: string, blocks: KnownBlock[]): Promise<string>;
   update(ts: string, text: string, blocks: KnownBlock[], what?: string): Promise<void>;
