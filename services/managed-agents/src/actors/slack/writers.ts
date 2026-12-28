@@ -2,8 +2,12 @@
 // session that holds a thread is that session's for good. The row outlives the session, so that a claim which arrives
 // after the deletion gets nothing, and so that no other session is ever given the same writer.
 
+import { owed } from "../../durable/outbox.js";
 import { type Sql } from "../../durable/sql.js";
 import { threads } from "./tables.js";
+
+/** The owed group of the one call that erases a deleted session's writer. */
+export const eraseGroup = (session: string): string => `erase:${session}`;
 
 export const writers = {
   /**
@@ -14,6 +18,14 @@ export const writers = {
     if (threads.sessionOf(tx, key) !== session) return null;
     tx.exec("INSERT INTO writer (session_id, id) VALUES (?, ?) ON CONFLICT DO NOTHING", session, candidate);
     return this.idOf(tx, session) ?? null;
+  },
+  /**
+   * The session is deleted: no claim gives it a writer from here on, whether or not it had one. Its writer is owed
+   * `erase` in the same transaction, tried until it answers. Said again, it is owed again, which changes nothing.
+   */
+  gone(tx: Sql, session: string): void {
+    const { id } = tx.exec<{ id: string | null }>("INSERT INTO writer (session_id, gone) VALUES (?, 1) ON CONFLICT(session_id) DO UPDATE SET gone = 1 RETURNING id", session)[0]!;
+    if (id) owed.add(tx, { group: eraseGroup(session), key: eraseGroup(session), call: "eraseWriter", body: { id }, schedule: { every: 60_000 } });
   },
   /** The writer of a session that is not deleted. */
   idOf(sql: Sql, session: string): string | undefined {

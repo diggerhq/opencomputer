@@ -12,8 +12,14 @@ import { type ActorEnv, newThreadWriter } from "../addresses.js";
 import type { ThreadWriterBinder } from "./contract.js";
 
 /**
- * The id of the writer of `session` in the thread named `key`, or null when the session holds no such thread or is
- * deleted. Throws when none could be made or the Slack object did not answer. Either way: claim again at the next dispatch.
+ * The id of the writer of `session` in the thread named `key`. Safe to call again at any time, also while another claim
+ * is out: every claim for the session that answers an id answers the same one.
+ *
+ * Null: the session does not hold the thread now, and nothing was stored. That is for good when it is deleted, or when
+ * another session took the thread first. It is not when the turn came from elsewhere (the app) while a message was still
+ * starting the session: Org knows the thread before the Slack object records it. A turn that came by Slack never sees
+ * that, as the thread is recorded before its message is accepted. So a null is asked again a few times within the turn,
+ * as is a throw: none could be made, or the Slack object did not answer.
  */
 export async function claimThreadWriter(env: ActorEnv, slack: ThreadWriterBinder, key: string, session: string, emit: Emitter): Promise<string | null> {
   const began = Date.now();

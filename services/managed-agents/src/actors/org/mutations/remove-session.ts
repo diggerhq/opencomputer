@@ -58,6 +58,8 @@ export function removeSession(tx: Tx, s: SessionRec): void {
   owed.drop(tx.sql, { key: `start:${s.id}` });
   tx.stop(s.id, s.machine);
   tx.destroy(s.id);
+  // Its Slack thread's writer goes with it. Also for one with no Slack thread that Org knows of: an announcement may be out.
+  tx.owe({ group: `gone:${s.id}`, call: "Slack.sessionGone", body: { sessionId: s.id }, schedule: { every: 60_000 } });
   // Its attachments go with it: the objects as one owed call (work 126).
   removeForSession(tx.sql, tx.now, s.id);
 }
