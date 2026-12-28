@@ -15,7 +15,8 @@
 //   /tmp recovery-fix: no relabelling, no seq collisions); a lower epoch is
 //   refused (`stale_epoch`): a fenced writer never writes.
 // - An event is one write(2) of one line on an fd held open, no fsync, before
-//   anyone sees it (SessionLog fans out after `append` returns).
+//   anyone sees it (SessionLog fans out after `append` returns). A caller that must not record it twice has its
+//   idempotency record go in the same write, so no crash leaves the event without it.
 // - Reads go through a sparse index (seq → offset every INDEX_EVERY events) and
 //   a turn index (each turn's first event), so a cursor or a tail seeks.
 // - An open reads from the checkpoint (journal-checkpoint.ts) when one matches
@@ -62,6 +63,13 @@ export interface JournalOpen {
   waitMs?: number;
   redact?: (s: string) => string;
   now?: () => number;
+}
+
+export interface AppendMeta {
+  turnId?: string | null;
+  actor?: ApiActor | null;
+  /** The idempotency record of the call that records this event, written with it. */
+  once?: (e: JournalEvent) => Omit<IdemRecord, 'at'>;
 }
 
 export interface IdemRecord {
@@ -306,12 +314,12 @@ export class Journal {
     this.tailSeq = Math.max(this.tailSeq, e.seq);
   }
 
-  private writeLine(v: object): number {
+  private writeLine(v: object, next?: object): number {
     if (this.closed) throw new JournalError('closed', 'the journal was released');
     const line = `${JSON.stringify(v)}\n`;
     const start = this.bytes;
-    this.bytes += writeSync(this.fd, line);
-    this.lastLine = start;
+    this.bytes += writeSync(this.fd, next ? `${line}${JSON.stringify(next)}\n` : line);
+    this.lastLine = next ? start + Buffer.byteLength(line) : start;
     return start;
   }
 
@@ -323,8 +331,8 @@ export class Journal {
     return this.bytes;
   }
 
-  /** Record one event; returns it as served. Bytes of its line: `size` before and after. */
-  append(type: string, data: unknown, meta: { turnId?: string | null; actor?: ApiActor | null } = {}): JournalEvent {
+  /** Record one event, and with `once` its idempotency record; returns it as served. Bytes written: `size` before and after. */
+  append(type: string, data: unknown, meta: AppendMeta = {}): JournalEvent {
     const now = (this.o.now ?? Date.now)();
     const a = meta.actor;
     const event: JournalEvent = {
@@ -338,7 +346,9 @@ export class Journal {
       actor: a ? { id: a.id, name: a.name ?? a.id, via: a.via, client: a.client } : null,
       data: this.o.redact ? redactAll(data, this.o.redact) : data,
     };
-    const offset = this.writeLine(event);
+    const once = meta.once && { ...meta.once(event), at: now };
+    const offset = this.writeLine(event, once && { k: 'idem', ...once });
+    if (once) this.idem.set(once.id, once);
     this.seq = event.seq;
     this.indexEvent(event, offset);
     return event;
