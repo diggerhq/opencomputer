@@ -225,7 +225,7 @@ export const CATALOG = {
   'names.resolved': runner('count', 'timed_out'),
   // The runner asked Org what the turn starts from. Raw times, epoch ms: asked, answered (or given up: `result` read|missed), and
   // `waited_at`, when the turn began to wait on the answer; later than `answered_at` when it never waited. None when nothing was asked.
-  'start.read': runner('asked_at', 'answered_at', 'waited_at', 'result'),
+  'start.read': runner('asked_at', 'answered_at', 'waited_at', 'result', 'role'),
   'attachments.fetched': runner('count', 'bytes'),
   'intro.posted': runner(),
   // `claimed`: a spare's harness (work 069), up before the session was known; `parked_ms`: how long it waited.

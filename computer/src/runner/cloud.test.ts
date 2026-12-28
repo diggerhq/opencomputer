@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import { cloudApi } from './cloud.js';
+import http from 'node:http';
+import type { AddressInfo, Socket } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import { cloudApi, keptFetch } from './cloud.js';
 
 function rig(replies: Array<{ status: number; body?: unknown }>, expiresIn = 3_600_000) {
   const asked: Array<{ url: string; init: any }> = [];
@@ -41,5 +43,99 @@ describe('cloudApi', () => {
     const t = rig([{ status: 200, body: '<!doctype html><html></html>' }, { status: 405, body: 'Method Not Allowed' }]);
     await expect(t.api.call('GET', '/feed')).rejects.toMatchObject({ status: 200, code: 'http_200' });
     await expect(t.api.call('PUT', '/work/tracks/trk_1/stand', { body: { stand: 'x' } })).rejects.toMatchObject({ status: 405, code: 'http_405' });
+  });
+
+  it('asks for the key ahead of the first call when told the session is known, and a failed ask is asked again', async () => {
+    let asks = 0;
+    const api = cloudApi({
+      now: () => 0,
+      key: async () => {
+        if (++asks === 1) throw new Error('the host gave no key');
+        return { token: 'k', expiresAt: new Date(3_600_000).toISOString(), apiUrl: 'https://api.test/' };
+      },
+      fetch: (async () => new Response('{}', { status: 200 })) as never,
+    });
+    api.ready!(); // fails, and throws nowhere
+    await new Promise((r) => setImmediate(r));
+    api.ready!();
+    await Promise.all([api.call('GET', '/a'), api.call('GET', '/a')]); // both wait for the one asking under way
+    expect(asks).toBe(2);
+  });
+});
+
+// A new connection cost each turn's Org read about 40 ms (work 211); a kept one that fails a call would cost a turn its start.
+describe('keptFetch', () => {
+  const servers: http.Server[] = [];
+  afterEach(() => {
+    for (const s of servers.splice(0)) s.closeAllConnections(), s.close();
+  });
+
+  /** A server that counts connections and requests; `drop(n)`: the nth request's socket is destroyed with no answer. */
+  async function serve(drop?: number) {
+    const seen: Array<{ method: string; socket: Socket; key?: string; agent?: string }> = [];
+    const sockets = new Set<Socket>();
+    const server = http.createServer({ keepAliveTimeout: 60_000 }, (req, res) => {
+      seen.push({ method: req.method!, socket: req.socket, key: req.headers['idempotency-key'] as string | undefined, agent: req.headers['user-agent'] });
+      if (seen.length === drop) return void req.socket.destroy();
+      req.resume().on('end', () => (req.url!.endsWith('/empty') ? res.writeHead(204).end() : res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ n: seen.length }))));
+    });
+    server.on('connection', (s) => sockets.add(s));
+    servers.push(server);
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen, sockets };
+  }
+  const api = (url: string, f = keptFetch()) => cloudApi({ fetch: f, key: async () => ({ token: 'k', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), apiUrl: url }) });
+
+  it('sends every call on one connection, kept between them, and reads a reply with no body', async () => {
+    const t = await serve();
+    const a = api(t.url);
+    expect(await a.call('GET', '/work/threads/s/start')).toEqual({ n: 1 });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(await a.call('POST', '/x', { body: { a: 1 }, key: 'toolu_1' })).toEqual({ n: 2 });
+    expect(await a.call('DELETE', '/empty')).toBeNull();
+    expect(t.sockets.size).toBe(1);
+    expect(t.seen[0].agent).toBe('node'); // as Node's fetch named itself: the edge has seen no other
+    expect(t.seen.map((s) => [s.method, s.key])).toEqual([['GET', undefined], ['POST', 'toolu_1'], ['DELETE', undefined]]);
+  });
+
+  it('closes a connection nothing used for the idle time, and the next call opens another', async () => {
+    const t = await serve();
+    const a = api(t.url, keptFetch(40));
+    await a.call('GET', '/a');
+    await new Promise((r) => setTimeout(r, 120));
+    expect([...t.sockets].every((s) => s.destroyed)).toBe(true);
+    expect(await a.call('GET', '/a')).toEqual({ n: 2 });
+    expect(t.sockets.size).toBe(2);
+  });
+
+  it('sends a call once more when its kept connection was gone, if sending twice cannot land twice', async () => {
+    for (const write of [false, true]) {
+      const t = await serve(2);
+      const a = api(t.url);
+      await a.call('GET', '/a');
+      expect(await (write ? a.call('POST', '/x', { body: {}, key: 'toolu_1' }) : a.call('GET', '/a'))).toEqual({ n: 3 });
+      expect(t.sockets.size).toBe(2);
+    }
+  });
+
+  it('does not repeat a write that names no Idempotency-Key, nor a call that failed on a new connection', async () => {
+    const bare = await serve(2);
+    const a = api(bare.url);
+    await a.call('GET', '/a');
+    await expect(a.call('POST', '/x', { body: {} })).rejects.toMatchObject({ code: 'ECONNRESET' });
+    expect(bare.seen).toHaveLength(2);
+    const fresh = await serve(1);
+    await expect(api(fresh.url).call('GET', '/a')).rejects.toMatchObject({ code: 'ECONNRESET' });
+    expect(fresh.seen).toHaveLength(1);
+  });
+
+  it('gives up at the time limit, a resent call within the same one', async () => {
+    const t = await serve();
+    const server = servers[0];
+    server.removeAllListeners('request');
+    server.on('request', () => {}); // never answers
+    const from = Date.now();
+    await expect(api(t.url).call('GET', '/a', { timeout: 60 })).rejects.toMatchObject({ name: 'TimeoutError' });
+    expect(Date.now() - from).toBeLessThan(1_000);
   });
 });

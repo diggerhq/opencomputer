@@ -9,7 +9,17 @@
 // before it expires, and after a 401, naming the refused key so the host drops
 // it too instead of giving it again; a mutation carries the tool call's id as
 // its Idempotency-Key, so a retried tool call lands once.
+//
+// The connection to the API is kept between calls (`keptFetch`): a turn's
+// start reads Org through it, and a new TCP and TLS connection cost that read
+// about 40 ms each turn (work 211). Invariants of the kept connection: it is
+// this side that closes an unused one, before the edge would; a call that
+// finds its kept connection already gone is sent once more on a new one, only
+// when sending twice cannot land twice (a GET, or a write with its
+// Idempotency-Key), and within the same time limit, so it never waits longer.
 
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 
 /** The public API's prefix on the key's `apiUrl`, the edge's `COMPUTER_API_PREFIX` (spec 34.2). */
@@ -44,6 +54,8 @@ export interface CloudApi {
   call(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, o?: CloudCall): Promise<any>;
   /** The app's origin, the key's `apiUrl` (the app serves the public API): what a link to a thread starts with. */
   origin?(): Promise<string>;
+  /** Asks for the session's key now, so the first call does not wait for the host to mint it. Never throws: a call asks again. */
+  ready?(): void;
 }
 
 /** One JSON line to the token socket, one back. `refused`: the key a call was just refused with. */
@@ -71,15 +83,58 @@ export function askKey(socket: string, refused?: string): Promise<CloudKey> {
   });
 }
 
+/** How long an unused connection is kept: past the ordinary gap between two turns, and short of the 400 s after which Cloudflare closes its side. */
+export const KEPT_IDLE_MS = 300_000;
+/** Statuses a `Response` takes no body with. */
+const BODILESS = new Set([204, 205, 304]);
+/** The kept connection was closed by the other side as this request went out on it. */
+const GONE = new Set(['ECONNRESET', 'EPIPE']);
+
+/**
+ * `fetch` for the API's JSON calls, over Node's own keep-alive agents: what `cloudApi` sends (method, headers, a
+ * string body, a signal) and reads (status, text). No redirects followed, no compression asked for. It names itself
+ * as Node's `fetch` did, and a call past its time limit fails with the signal's reason, as there.
+ */
+export function keptFetch(idleMs = KEPT_IDLE_MS): typeof fetch {
+  // `timeout`: Node's agent closes a free socket that stays unused this long. Free sockets do not hold the process open.
+  const kept = { keepAlive: true, timeout: idleMs, maxFreeSockets: 4 };
+  const agents = { 'http:': new http.Agent(kept), 'https:': new https.Agent(kept) };
+  const send = (url: URL, init: RequestInit, again: boolean): Promise<Response> =>
+    new Promise((resolve, reject) => {
+      const headers = { 'user-agent': 'node', accept: '*/*', ...(init.headers as Record<string, string>) };
+      const web = url.protocol === 'http:' ? ('http:' as const) : ('https:' as const);
+      const req = (web === 'http:' ? http : https).request(url, { agent: agents[web], method: init.method, headers, signal: init.signal ?? undefined }, (res) => {
+        const parts: Buffer[] = [];
+        res.on('data', (d: Buffer) => parts.push(d));
+        res.on('error', reject);
+        res.on('end', () => {
+          const status = res.statusCode ?? 502;
+          const type = res.headers['content-type'];
+          resolve(new Response(BODILESS.has(status) ? null : Buffer.concat(parts), { status, headers: type ? { 'content-type': type } : {} }));
+        });
+      });
+      req.on('error', (e: NodeJS.ErrnoException) => {
+        if (init.signal?.aborted) return reject(init.signal.reason);
+        const safe = init.method === 'GET' || 'idempotency-key' in headers;
+        if (again && safe && req.reusedSocket && GONE.has(e.code ?? '')) send(url, init, false).then(resolve, reject);
+        else reject(e);
+      });
+      req.end(init.body as string | undefined);
+    });
+  return ((url: URL, init: RequestInit = {}) => send(new URL(url), init, true)) as typeof fetch;
+}
+
 export function cloudApi(o: { key: (refused?: string) => Promise<CloudKey>; fetch?: typeof fetch; now?: () => number }): CloudApi {
   const now = o.now ?? Date.now;
-  const doFetch = o.fetch ?? fetch;
+  const doFetch = o.fetch ?? keptFetch();
   let held: Promise<CloudKey> | undefined;
+  /** The asking under way: calls that find no usable key together wait for one answer of the host's. */
+  let asking: Promise<CloudKey> | undefined;
   const key = async (refused?: string) => {
     const k = held && (await held.catch(() => undefined));
     if (k && k.token !== refused && Date.parse(k.expiresAt) - now() > 5 * 60_000) return k;
-    held = o.key(refused);
-    return held;
+    asking ??= (held = o.key(refused)).finally(() => (asking = undefined));
+    return asking;
   };
   const once = async (method: string, path: string, c: CloudCall, k: CloudKey) => {
     if (!k.apiUrl) throw new Error('the host gave a key without its API URL');
@@ -98,6 +153,7 @@ export function cloudApi(o: { key: (refused?: string) => Promise<CloudKey>; fetc
     });
   };
   return {
+    ready: () => void key().catch(() => undefined),
     async origin() {
       const k = await key();
       if (!k.apiUrl) throw new Error('the host gave a key without its API URL');

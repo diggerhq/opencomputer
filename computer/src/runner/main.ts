@@ -329,6 +329,7 @@ function bind(b: Bound, kind?: HarnessKind) {
   slackTraces.bound({ spare: !!spare, resumes: !!(b.began || b.sdkSessionId) });
   telemetryBase.session_key = b.sessionId;
   secrets.base(sessionVars(b));
+  work.api.ready?.(); // the host knows the session now: its key is minted before the first turn reads Org with it
   s = new Session(
     sessionInfo(b),
     renderTarget(b) ? makeClient(botToken) : new NullSurface(),
