@@ -126,6 +126,10 @@ ev("mirror.ack", 612, dict(seq=8, batches=2, events=8, commit_ms=210, age_ms=250
 ev("edge.request", 800, dict(route="sessions", method="GET", status=200, upstream="blue", auth="ok", via="api"), service="edge", surface="api", duration_ms=50)
 ev("edge.request", 801, dict(route="messages", method="POST", status=503, upstream="blue", auth="ok", via="api"), service="edge", surface="api", duration_ms=30)
 ev("edge.request", 802, dict(route="sessions", method="GET", status=429, upstream="edge", auth="ok", via="api", rate_limited=True, key_id="key_1"), service="edge", surface="api", duration_ms=2)
+# api-edge's other doors (Slack, connect, generic v1) report edge.request too: not the computer API, so Q4 leaves them out.
+ev("edge.request", 808, dict(route="slack_events", method="POST", status=200, upstream="blue", auth="none", via="none", door="slack"), service="edge", surface="api", duration_ms=20)
+ev("edge.request", 809, dict(route="sessions", method="GET", status=401, upstream="edge", auth="invalid", via="none", door="v1"), service="edge", surface="api", duration_ms=2)
+ev("edge.request", 810, dict(route="sessions", method="GET", status=200, upstream="blue", auth="ok", via="api", door="api"), service="edge", surface="api", duration_ms=60)
 ev("httpapi.request", 803, dict(route="events", op="poll", method="GET", status=200, wait_ms=25000, events=0, empty=True), service="gateway", surface="api", duration_ms=25000)
 ev("httpapi.request", 804, dict(route="events", op="poll", method="GET", status=200, wait_ms=3000, events=2, empty=False, oldest_age_ms=80, newest_age_ms=20),
    service="gateway", surface="api", duration_ms=3000)
@@ -385,6 +389,7 @@ check("Q4: 503 at the edge", one(ha, layer="edge", route="messages", status_clas
 check("Q4: rate limited", one(ha, layer="edge", route="sessions", status_class="4xx", auth="ok").get("rate_limited") == 1, ha)
 check("Q4: outages and time until the host came", (lambda r: (r.get("n"), r.get("p50")))(one(ha, layer="outage")) == (2, 5000), ha)
 check("Q4: auth failures by class", one(ha, layer="edge", auth="invalid").get("n") == 1, ha)
+check("Q4: the computer API's door only", (not [r for r in ha if r.get("route") == "slack_events"], one(ha, layer="edge", route="sessions", status_class="2xx").get("n")) == (True, 2), ha)
 check("Q4: by key", one(rows("http_api", by_key=1), layer="edge", key_id="key_1", status_class="4xx", auth="ok").get("rate_limited") == 1)
 
 wi = rows("wire")

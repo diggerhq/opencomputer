@@ -1,5 +1,5 @@
 DESCRIPTION >
-    Work 084 Q4, "how is the HTTP API doing?", over `[since, until)`. One row per layer (`edge`: api-edge's `edge.request`, the total a caller sees; `blue`: `httpapi.request`, blue's share), route family, method, status class and, at the edge, auth class: n, latency p50/p95/p99, blue's DO time p95 (`do_ms`) and SessionLog time p95 (`log_ms`), 503s, idempotent replays, 429s, long-polls (a `wait_ms` was asked), how many came back empty and their hold time p95. Plus one row per layer `outage` (`computer.unavailable`): outages and the time until the host came back. With `by_key` set, edge rows are also split by API key id (429s by key). Synthetic traffic is excluded unless `include_synthetic`.
+    Work 084 Q4, "how is the HTTP API doing?", over `[since, until)`. One row per layer (`edge`: api-edge's `edge.request`, the total a caller sees; `blue`: `httpapi.request`, blue's share), route family, method, status class and, at the edge, auth class: n, latency p50/p95/p99, blue's DO time p95 (`do_ms`) and SessionLog time p95 (`log_ms`), 503s, idempotent replays, 429s, long-polls (a `wait_ms` was asked), how many came back empty and their hold time p95. Plus one row per layer `outage` (`computer.unavailable`): outages and the time until the host came back. With `by_key` set, edge rows are also split by API key id (429s by key). Synthetic traffic is excluded unless `include_synthetic`. Edge rows are the computer API's door only (`door` api, or none before it was sent): api-edge also reports its Slack, connect and generic v1 doors as `edge.request`, which are not this API.
 
 TOKEN "calvin_read" READ
 
@@ -24,6 +24,7 @@ SQL >
     FROM calvin_events
     WHERE
         event_name IN ('edge.request', 'httpapi.request')
+        AND (event_name = 'httpapi.request' OR JSONExtractString(data, 'door') IN ('', 'api'))
         AND occurred_at >= {{ DateTime(since, required=True) }}
         AND occurred_at < {{ DateTime(until, required=True) }}
         {% if defined(org_id) %} AND org_id = {{ String(org_id) }} {% end %}
