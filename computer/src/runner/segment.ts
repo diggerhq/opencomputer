@@ -27,8 +27,8 @@
 import type { WebClient } from '@slack/web-api';
 import type { KnownBlock } from '@slack/types';
 import { log } from '../log.js';
-import { clip } from '../../contracts/slack/message-render.js';
-import { appendText, cards, endsWithText, type Input, type Intent, isEmpty, isFull, isOpened, type Item, openTasks, step, type Task, type Writer, writer } from '../../contracts/slack/message-writer.js';
+import { historyBlocks, summarize } from '../../contracts/slack/history.js';
+import { appendText, cards, endsWithText, type Input, type Intent, isEmpty, isFull, type Item, openTasks, step, type Task, type Writer, writer } from '../../contracts/slack/message-writer.js';
 import { messageCall, type Target } from '../../contracts/slack/slack-call.js';
 import { placeholderWrites, queuedSince, textQueuedSince, textSources } from './surface-meter.js';
 import { joined, type TextSource } from './text-source.js';
@@ -36,6 +36,7 @@ import { joined, type TextSource } from './text-source.js';
 export type { Item, Task, TaskStatus } from '../../contracts/slack/message-writer.js';
 
 export type { Target } from '../../contracts/slack/slack-call.js';
+export { summarize } from '../../contracts/slack/history.js';
 
 const NATIVE_FLUSH_MS = Number(process.env.FLUSH_MS ?? 600);
 
@@ -245,9 +246,6 @@ export class Segment {
 
 const slackError = (e: unknown) => (e as { data?: { error?: string }; message?: string })?.data?.error ?? (e as Error)?.message;
 
-const HISTORY_CHARS = 1200;
-const HISTORY_LINES = 6;
-
 /**
  * Earlier messages of a long turn, folded into one compact grey block. The
  * first folded message is edited into the history; later ones are deleted and
@@ -272,58 +270,8 @@ export class History {
         if (!seg.ts) return;
         if (!this.ts) this.ts = seg.ts;
         else await this.client.chat.delete({ channel: this.target.channel, ts: seg.ts });
-        await this.client.chat.update({ channel: this.target.channel, ts: this.ts, text: ' ', blocks: this.blocks() });
+        await this.client.chat.update({ channel: this.target.channel, ts: this.ts, text: ' ', blocks: historyBlocks(this.lines) as KnownBlock[] });
       })
       .catch((e) => log.error('history', e?.data ?? e));
   }
-
-  private blocks(): KnownBlock[] {
-    const kept: string[] = [];
-    let len = 0;
-    for (let i = this.lines.length - 1; i >= 0 && kept.length < HISTORY_LINES; i--) {
-      if (len + this.lines[i].length + 1 > HISTORY_CHARS) break;
-      kept.unshift(this.lines[i]);
-      len += this.lines[i].length + 1;
-    }
-    const dropped = this.lines.length - kept.length;
-    if (dropped) kept.unshift(`_… ${dropped} earlier_`);
-    return [{ type: 'context', elements: [{ type: 'mrkdwn', text: kept.join('\n') }] }];
-  }
-}
-
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-/**
- * One line per narration with a count of the steps that followed it:
- * `text · 3 steps`. Step titles stay out; the narration says what happened,
- * and commands are noise once the turn has moved on.
- */
-export function summarize(items: readonly Item[]): string[] {
-  const lines: string[] = [];
-  let steps = 0;
-  let failed = 0;
-  const flush = () => {
-    if (!steps) return;
-    const tag = `${steps} step${steps > 1 ? 's' : ''}${failed ? ` (${failed} failed)` : ''}`;
-    if (lines.length) lines[lines.length - 1] += ` · ${tag}`;
-    else lines.push(tag);
-    steps = failed = 0;
-  };
-  for (const i of items) {
-    if (i.kind === 'text') {
-      const t = i.text.replace(/\s+/g, ' ').trim();
-      if (!t) continue;
-      flush();
-      lines.push(esc(clip(t, 160)!));
-      continue;
-    }
-    const t = i.task;
-    if (isOpened(t)) continue;
-    // A closed multi-step run is "Ran N steps · K failed".
-    const m = /^Ran (\d+) steps(?: · (\d+) failed)?/.exec(t.title);
-    steps += m ? Number(m[1]) : 1;
-    failed += m ? Number(m[2] ?? 0) : t.status === 'error' || t.title.endsWith(' · failed') ? 1 : 0;
-  }
-  flush();
-  return lines;
 }

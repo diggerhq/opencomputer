@@ -22,7 +22,7 @@ import type { Entry, Fixture } from './record.js';
 
 const DIR = path.join(import.meta.dirname, 'fixtures');
 const READS = new Set(['conversations.info', 'users.info', 'auth.test']);
-const FOLDED = new Set((process.env.FOLDED ?? 'append-refused,interrupted,normal,paywall,requests,rotation,silent,steer-taken,stream-refused-once,stream-unavailable,tool-across-request,tool-only,unaddressed-spoken').split(','));
+const FOLDED = new Set((process.env.FOLDED ?? 'append-refused,interrupted,multi-block,normal,paywall,requests,rotation,silent,steer-taken,stream-refused-once,stream-unavailable,tool-across-request,tool-only,unaddressed-spoken').split(','));
 /** The session the fixtures were recorded in (api/testing.ts). */
 const CWD = '/tmp/calvin-golden/work';
 /** Where the fixtures' session is in Slack: a thread, or a code channel. */
