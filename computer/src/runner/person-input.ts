@@ -95,8 +95,8 @@ function read(text: string, said: SaidInput, from: SentFrom): Received {
 const notRead = (f: { name: string; mimetype: string }): Attachment => ({ name: f.name, path: '', mimetype: f.mimetype, error: 'this session cannot read it yet' });
 
 export interface PersonInputDeps {
-  /** The session, about to take new work for `turnId`; throws when there is none or the runner is on its way out. */
-  take(turnId: string | undefined): Session;
+  /** The session, about to take new work for `turnId` from `who` (`ts`: the Slack message, of the old form only); throws when there is none or the runner is on its way out. */
+  take(turnId: string | undefined, who: { userId: string; ts?: string }): Session;
   /** Why no turn can run now (model-access.ts); commands still do. */
   refusal(): string | undefined;
   /** Slack's files, downloaded for the agent. */
@@ -116,9 +116,9 @@ export class PersonInput {
 
   /** Settles once the session took it: the next one may follow. */
   async handle(text: string, input: SaidInput, sentFrom: SentFrom): Promise<void> {
-    const s = this.deps.take(sentFrom.turnId);
-    const { authority } = input;
     const { command, userId, ts, ...m } = read(text, input, sentFrom);
+    const s = this.deps.take(sentFrom.turnId, { userId, ts });
+    const { authority } = input;
     s.thread.called(userId, input.as === 'typed' ? input.input.sender.name || userId : undefined);
     if (command) {
       if (authority !== 'owner' && commandAction(command) === 'settings') await s.say(`<@${userId}> only the session's owner can use \`!${commandWord(command)}\`.`);
