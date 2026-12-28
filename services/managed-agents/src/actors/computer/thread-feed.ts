@@ -30,10 +30,11 @@
 //   today, and its writer hears nothing.
 // - `committed` is said only with what the log answered (its ack), never with what was sent to it.
 // - The host sends live text only while someone watches the session (computer/src/host/delta-link.ts), and a writer is
-//   a reader of it like a browser: the feed holds a watch (`WATCH_MS`) from a turn's `open`, also while the claim is
-//   out, and renews it from the frames it is handed once less than `WATCH_RENEW_MS` of it is left. A map read and a
-//   compare per frame; no timer and no write. Exposed: a turn that sends no event and no text for `WATCH_MS` loses
-//   the watch until its next event, and the text of a block that began in between shows when the block ends.
+//   a reader of it like a browser: the feed asks at a turn's `open`, also while the claim is out, and the watch holds
+//   until the session is stopped (`stopped`). A frame of a session this object holds no watch for asks (it woke in
+//   the middle of a turn, or the session was stopped and runs again): a map read and a compare per frame, no timer,
+//   no write. The watch has an end only as a guard (`WATCH_MS`, far beyond any silence of a turn, renewed from a
+//   frame in its second half): a host that never hears of the stop does not send for good.
 
 import type { SessionFacts } from "../../../../../computer/contracts/slack/thread-fold.js";
 import type { CalvinDelta, CalvinJournalEvent } from "../../host-protocol/api-shapes.js";
@@ -74,9 +75,9 @@ export interface ThreadFeedDeps {
   watch(sessionId: string, until: number): void;
 }
 
-/** How long the host sends a session's live text after the feed last asked, and how much of that is left when it asks again. */
-export const WATCH_MS = 120_000;
-export const WATCH_RENEW_MS = 60_000;
+/** The guard on the feed's watch, and how much of it is left when a frame asks again. The watch ends at the session's stop, not by time. */
+export const WATCH_MS = 24 * 3_600_000;
+export const WATCH_RENEW_MS = WATCH_MS / 2;
 
 /** The thread a session's runner writes to; `team` when the row knows it. */
 export interface Own {
@@ -308,7 +309,12 @@ export class ThreadFeed {
     }
   }
 
-  /** The host is asked for the session's live text: at an `open` (`anew`), and from a frame once the watch runs low or this object holds none (it woke in the middle of a turn). */
+  /** The session's runner is stopped: its watch is over, and the next frame or `open` of it asks anew. */
+  stopped(sessionId: string): void {
+    this.watched.delete(sessionId);
+  }
+
+  /** The host is asked for the session's live text: at an `open` (`anew`), and from a frame when this object holds no watch (it woke in the middle of a turn, the session was stopped) or the guard is half gone. */
   private watch(sessionId: string, anew: boolean): void {
     const now = this.deps.now();
     if (!anew && (this.watched.get(sessionId) ?? 0) - now >= WATCH_RENEW_MS) return;
@@ -367,9 +373,9 @@ function later(first: ThreadOpen | undefined, next: ThreadOpen): ThreadOpen {
   return first && first.epoch === next.epoch && (first.seq ?? 0) < (next.seq ?? 0) ? { ...next, seq: first.seq ?? 0 } : next;
 }
 
-/** The `open` owed is `open` itself: not one of another turn in its slot, and not gone. */
+/** The `open` owed is `open` itself: that of the same dispatch, not one of another turn in its slot, and not gone. What a turn's `open` looks like is not who it is: two turns can say the same title, facts and place. */
 function same(owed: ThreadOpen | undefined, open: ThreadOpen): boolean {
-  return owed !== undefined && JSON.stringify(owed) === JSON.stringify(open);
+  return owed !== undefined && owed.dispatched === open.dispatched;
 }
 
 function warn(sessionId: string, what: string, error: unknown): void {

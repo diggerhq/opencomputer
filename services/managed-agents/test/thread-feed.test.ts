@@ -111,7 +111,7 @@ describe("the Computer's thread feed", () => {
 
   // The host sends live text only under a watch (computer/src/host/delta-link.ts). Found on the rig: every test here
   // hands the feed its deltas, and on a machine none came, because nobody had asked the host for them.
-  it("asks the host for the session's live text from the turn's `open`, and again from its frames when the watch runs low", async () => {
+  it("asks the host for the session's live text from the turn's `open` until its stop, and again from a frame when the guard is half gone", async () => {
     const w = world();
     const delta = { type: "message.delta", turnId: "tn_1", data: { blockId: "b1", text: "he" }, offset: 0 };
     w.feed.open("cs_1", spec, [web, slack], { epoch: 2, lastSeq: 7 }, W);
@@ -127,9 +127,14 @@ describe("the Computer's thread feed", () => {
     w.clock.now += WATCH_RENEW_MS + 1;
     w.feed.events("cs_1", 2, [event]);
     expect(w.watched[2]).toEqual(["cs_1", w.clock.now + WATCH_MS]);
-    // A later turn asks anew, whatever is left: a stopped session's watch was dropped.
+    // A later turn asks anew, whatever is left.
     w.feed.open("cs_1", spec, [web, slack], { epoch: 2, lastSeq: 9 }, W);
     expect(w.watched).toHaveLength(4);
+    // A stopped session's watch is over: a frame with no `open` before it (a host that restarted) asks at once.
+    w.feed.stopped("cs_1");
+    w.feed.deltas("cs_1", 2, [delta] as never);
+    w.feed.deltas("cs_1", 2, [delta] as never);
+    expect(w.watched).toHaveLength(5);
     await w.settle();
   });
 

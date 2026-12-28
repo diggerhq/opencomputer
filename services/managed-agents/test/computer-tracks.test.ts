@@ -653,13 +653,13 @@ describe("the Computer actor of tracks and threads", () => {
     await until(watches, (all) => all.length > 0, "the feed's watch");
     const fed = watches().at(-1)!;
     expect(fed.sessionId).toBe(SESSION(1));
-    expect(fed.until).toBeGreaterThanOrEqual(from + 120_000);
+    expect(fed.until).toBeGreaterThanOrEqual(from + 3_600_000);
     const told = watches().length;
     // A browser that watches for less, then one that watches for longer.
     await stub.watch(SESSION(1), Date.now() + 30_000);
     await until(watches, (all) => all.length > told, "the browser's watch relayed");
     expect(watches().at(-1)!.until).toBe(fed.until);
-    const longer = Date.now() + 600_000;
+    const longer = fed.until + 600_000;
     await stub.watch(SESSION(1), longer);
     await until(watches, (all) => all.length > told + 1, "the longer watch relayed");
     expect(watches().at(-1)!.until).toBe(longer);

@@ -694,6 +694,7 @@ export class ComputerSessionsApi {
     if (owed.has(this.deps.store, drainKey(sessionId))) this.owe(sessionId);
     this.watches.delete(sessionId);
     this.feeding.delete(sessionId);
+    this.threads.stopped(sessionId);
     if (!row || !this.v4Host()) return;
     await this.ask({
       t: "api", id: crypto.randomUUID(), sessionId, method: "sessions.suspend", params: { sessionId },

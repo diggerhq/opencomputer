@@ -515,6 +515,7 @@ export default defineConfig({
             "test/thread-writer-show.test.ts",
             "test/thread-writer-fed.test.ts",
             "test/thread-feed.test.ts",
+            "test/thread-live-text.test.ts",
             "test/thread-writer-feed.test.ts",
             "test/session-runtime-selection.test.ts",
             "test/egress-exit.test.ts",
