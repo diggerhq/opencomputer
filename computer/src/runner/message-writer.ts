@@ -111,7 +111,7 @@ export interface Writer {
   /** Slack ended the stream; a new one opens only for a real change. */
   ended: boolean;
   started: boolean;
-  /** Native writes keep their cadence across idle gaps. */
+  /** Writes keep their cadence across idle gaps: native from when one began, edits from when one ended. */
   lastFlush?: number;
   /** When the armed wake is due. */
   due?: number;
@@ -121,7 +121,9 @@ export interface Writer {
   blocks?: KnownBlock[];
   settled?: boolean;
   /** The intent out, and what it carried, to put back if it fails. */
-  call?: { op: Intent['op']; ctx: Ctx; queued?: Pending[]; real?: string[]; sent?: Shown };
+  call?: { op: Intent['op']; ctx: Ctx; queued?: Pending[]; real?: string[]; sent?: Shown; md?: string };
+  /** Edit mode: the markdown the message shows, so a write that would change nothing is not made. */
+  shown?: string;
 }
 
 const EDIT_FLUSH_MS = 1200;
@@ -235,7 +237,7 @@ function emit(s: Writer, out: Out, intent: Intent, carried: Omit<NonNullable<Wri
 function schedule(s: Writer, at: number, out: Out) {
   if (s.due !== undefined || s.closed || s.flushing) return;
   const elapsed = s.lastFlush === undefined ? 0 : at - s.lastFlush;
-  const delay = !s.started ? 0 : s.mode === 'native' ? Math.max(0, s.flushMs - elapsed) : EDIT_FLUSH_MS;
+  const delay = !s.started ? 0 : Math.max(0, (s.mode === 'native' ? s.flushMs : EDIT_FLUSH_MS) - elapsed);
   s.started = true;
   s.due = at + delay;
   out.wake = delay;
@@ -321,6 +323,9 @@ function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' }>, out: 
     case 'post':
     case 'update':
       if (c.op === 'post' && i.type === 'done') s.ts = i.ts;
+      s.lastFlush = i.at;
+      if (ok) s.shown = c.md;
+      else back(); // the next timed write tries again
       return c.ctx === 'final' ? settle(s, false, out) : flushed(s, c.ctx, ok, i.at, out);
     case 'stop':
       if (ok) return settle(s, true, out);
@@ -367,12 +372,19 @@ const taskSize = (t: Task) => t.title.length + (t.details?.length ?? 0) + (t.out
 
 // ---- edit-mode fallback ----
 
-/** The whole message as one markdown block, posted or updated. False when there is nothing to show. */
+/**
+ * The whole message as one markdown block, posted or updated. False when there
+ * is nothing to show, or nothing the message does not show already: here
+ * `pending` only says that something changed, and it is put back when the
+ * write fails.
+ */
 function render(s: Writer, ctx: Ctx, extra: KnownBlock[] | undefined, out: Out): boolean {
+  const queued = s.pending;
+  s.pending = [];
   const md = renderMarkdown(s.items).slice(-11500);
-  if (!md && !extra?.length) return false;
+  if (!extra?.length && (!md || (s.ts && md === s.shown))) return false;
   const blocks = [...(md ? [{ type: 'markdown', text: md } as KnownBlock] : []), ...(extra ?? [])];
-  if (s.ts) emit(s, out, { op: 'update', ts: s.ts, blocks }, { ctx });
-  else emit(s, out, { op: 'post', blocks, placeholder: !extra?.length && s.items.every((i) => i.kind === 'task' && isOpening(s, i.task.id)) }, { ctx });
+  if (s.ts) emit(s, out, { op: 'update', ts: s.ts, blocks }, { ctx, queued, md });
+  else emit(s, out, { op: 'post', blocks, placeholder: !extra?.length && s.items.every((i) => i.kind === 'task' && isOpening(s, i.task.id)) }, { ctx, queued, md });
   return true;
 }
