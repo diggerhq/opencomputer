@@ -688,7 +688,11 @@ export class ComputerSessionsApi {
     if (!this.row(sessionId)) return;
     const log = this.log(sessionId);
     let inbox = await this.admit(sessionId, await log.inbox());
-    if (!this.v4Host()) return this.awaitHost(sessionId, start, inbox.entries, token);
+    if (!this.v4Host()) {
+      // Billing is asked before the host is looked at again: a host that says hello meanwhile is drained now.
+      const refused = inbox.entries.length > 0 && (await this.planRefused());
+      if (!this.v4Host()) return this.awaitHost(sessionId, start, inbox.entries, token, refused);
+    }
     if (inbox.entries.length === 0) return start ? this.sendStart(sessionId, inbox, token) : undefined;
     const moving = this.epochSends.get(sessionId);
     if (moving) {
@@ -750,10 +754,7 @@ export class ComputerSessionsApi {
    * Entries that wait wake the machine, each reported `dispatch.parked` (the no-host alert); a start alone does not,
    * nor entries of an organization whose machine will not wake (`planRefusal`), which wait PLAN_AWAITED_MS.
    */
-  private async awaitHost(sessionId: string, start: boolean, entries: InboxEntry[], token?: string): Promise<void> {
-    // The machine will not wake for this organization (2026-12-01): the entries wait for the computer a connected plan
-    // brings, unreported and waking nothing. Billing that cannot answer is no refusal: they are parked as ever.
-    const refused = entries.length > 0 && (await this.deps.planRefusal?.().catch(() => undefined)) !== undefined;
+  private awaitHost(sessionId: string, start: boolean, entries: InboxEntry[], token?: string, refused = false): void {
     // A drain owed while this one ran replaces it and runs next, reading the inbox again: it waits and reports, not this one.
     const current = owed.body(this.deps.store, drainKey(sessionId)) as OwedDrain | undefined;
     if (current && current.token !== token) return;
@@ -762,6 +763,14 @@ export class ComputerSessionsApi {
     const key = this.row(sessionId)?.key;
     for (const entry of entries) this.emit("dispatch.parked", { ...dispatchOf(entry), session_key: key, method: DRAIN_METHODS[entry.kind] });
     this.wakeHost();
+  }
+
+  /**
+   * The machine will not wake for this organization (2026-12-01, a trial with no plan connected): its waiting entries
+   * wait for the computer a connected plan brings, unreported and waking nothing. Billing that cannot answer is no refusal.
+   */
+  private async planRefused(): Promise<boolean> {
+    return (await this.deps.planRefusal?.().catch(() => undefined)) !== undefined;
   }
 
   /** Throws for a session the host cannot be told of: what waits stays in the inbox and its drain is tried again, and the machine is not woken for it. */

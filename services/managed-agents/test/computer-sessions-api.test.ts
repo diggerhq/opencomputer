@@ -162,7 +162,7 @@ const event = (seq: number, sessionId = SID): ApiEvent => ({
   data: {},
 });
 
-function fixture(options: { protocol?: number | null; status?: "ready" | "asleep" | "not_set_up"; admitted?: boolean | "throws"; ticketKey?: boolean; wireUrl?: string; events?: Record<string, any>[]; telemetry?: ApiTelemetry; ahead?: Ahead; routeSession?: SessionsApiDeps["routeSession"]; planRefusal?: string | "throws"; secretsFor?: SessionsApiDeps["secretsFor"] } = {}) {
+function fixture(options: { protocol?: number | null; status?: "ready" | "asleep" | "not_set_up"; admitted?: boolean | "throws"; ticketKey?: boolean; wireUrl?: string; events?: Record<string, any>[]; telemetry?: ApiTelemetry; ahead?: Ahead; routeSession?: SessionsApiDeps["routeSession"]; planRefusal?: string | "throws" | (() => Promise<string | undefined>); secretsFor?: SessionsApiDeps["secretsFor"] } = {}) {
   const sql = sqlStorage();
   sql.exec(`
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -224,6 +224,7 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
     computerStatus: () => options.status ?? "ready",
     planRefusal: async () => {
       if (options.planRefusal === "throws") throw new Error("billing down");
+      if (typeof options.planRefusal === "function") return options.planRefusal();
       return options.planRefusal;
     },
     admitted: async (row) => {
@@ -671,6 +672,31 @@ describe("the drain's alert events (no-host, dark dispatch, held writes)", () =>
     await sent(f, events, 2);
     expect(f.frames("api").map((frame) => [frame.idempotencyKey, frame.method])).toEqual([["ie_0000000000000001", "sessions.update"]]);
     expect(events.filter((e) => e.event_name === "dispatch.parked")).toEqual([]);
+  });
+
+  it.each([
+    ["refused", "Connect your Claude or ChatGPT plan."],
+    ["not refused", undefined],
+  ])("a host that says hello while billing is asked (%s): the entry goes now, not at the backstop", async (_name, refusal) => {
+    const events: Record<string, any>[] = [];
+    let answer!: (refusal: string | undefined) => void;
+    const asked = new Promise<string | undefined>((resolve) => (answer = resolve));
+    let asking!: () => void;
+    const askedYet = new Promise<void>((resolve) => (asking = resolve));
+    const f = fixture({ events, protocol: null, status: "asleep", planRefusal: () => (asking(), asked) });
+    await created(f);
+    f.answers.set("sessions.update", () => ({ result: {} }));
+    f.logOf(SID).entries = [entry("ie_0000000000000001", "settings", { title: "Renamed" })];
+    const draining = f.api.drain(SID);
+    await askedYet;
+    f.state.protocol = 6;
+    f.api.onHello([]);
+    answer(refusal);
+    await draining;
+    await sent(f, events, 2);
+    expect(f.frames("api").map((frame) => [frame.idempotencyKey, frame.method])).toEqual([["ie_0000000000000001", "sessions.update"]]);
+    expect(events.filter((e) => e.event_name === "dispatch.parked")).toEqual([]);
+    expect(owed.has(f.store, `drain:${SID}`)).toBe(false);
   });
 
   it("billing that cannot say whether the plan refuses: the entries are parked and wake the machine as ever", async () => {
