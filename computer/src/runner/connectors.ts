@@ -36,7 +36,8 @@ import { admits } from './peer.js';
 
 /** The server's name in both harnesses: a tool is `mcp__connectors__<alias>`. No hyphen: Codex would turn it into an underscore. */
 export const CONNECTORS = 'connectors';
-/** The platform's MCP route, below the public API's prefix. */
+/** The platform's MCP route: not of the public API but of the edge's general mount, which reads a key from `x-api-key` alone. */
+const MOUNT = '/api/managed-agents/v1';
 const ROUTE = '/mcp';
 /** The MCP request headers passed on; every other is the harness's own. */
 const FORWARDED = ['content-type', 'accept', 'mcp-protocol-version', 'mcp-session-id', 'mcp-method', 'mcp-name'];
@@ -129,10 +130,10 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
     const k = await o.key();
     if (!k) return undefined;
     const send = (key: CloudKey) =>
-      doFetch(apiUrl(key, ROUTE), {
+      doFetch(apiUrl(key, ROUTE, MOUNT), {
         method: 'POST',
         // With an Idempotency-Key, cloud.ts sends again what met a connection already closed: never a tool call.
-        headers: { ...headers, ...(once ? {} : { 'idempotency-key': randomUUID() }), authorization: `Bearer ${key.token}` },
+        headers: { ...headers, ...(once ? {} : { 'idempotency-key': randomUUID() }), 'x-api-key': key.token },
         body,
         signal,
       });

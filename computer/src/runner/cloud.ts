@@ -129,10 +129,10 @@ export function heldKey(ask: (refused?: string) => Promise<CloudKey>, now: () =>
   };
 }
 
-/** Where `path` of the public API is, for the key that says so. */
-export function apiUrl(k: CloudKey, path: string): URL {
+/** Where `path` is, for the key that says so: of the public API, or below another of the edge's mounts. */
+export function apiUrl(k: CloudKey, path: string, prefix = API_PREFIX): URL {
   if (!k.apiUrl) throw new Error('the host gave a key without its API URL');
-  return new URL(`${k.apiUrl.replace(/\/$/, '')}${API_PREFIX}${path}`);
+  return new URL(`${k.apiUrl.replace(/\/$/, '')}${prefix}${path}`);
 }
 
 export function cloudApi(o: { key: (refused?: string) => Promise<CloudKey>; fetch?: typeof fetch; now?: () => number }): CloudApi {

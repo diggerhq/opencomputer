@@ -14,7 +14,8 @@ async function platform() {
     for await (const c of req) body += c;
     const m = JSON.parse(body);
     p.seen.push({ method: m.method, headers: req.headers });
-    if (req.headers.authorization !== `Bearer ${p.valid}`) return void res.writeHead(401).end();
+    if (req.url !== '/api/managed-agents/v1/mcp') return void res.writeHead(404).end('{}');
+    if (req.headers['x-api-key'] !== p.valid) return void res.writeHead(401).end();
     if (p.cut && m.method === 'tools/call') return void req.socket.destroy();
     if (m.method === 'resources/list') return void res.writeHead(404).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'unknown' } }));
     if (p.status !== 200) return void res.writeHead(p.status).end();
@@ -58,8 +59,9 @@ describe('the connectors endpoint', () => {
     p.valid = 'key-2';
     const res = await post('tools/call', { name: 'a' }, { authorization: 'Bearer mine', cookie: 'c=1', 'x-destination': 'elsewhere', 'mcp-session-id': 's1' });
     expect(await res.json()).toMatchObject({ result: { ran: 'tools/call' } });
-    expect(p.seen.map((s) => s.headers.authorization)).toEqual(['Bearer key-1', 'Bearer key-2']);
+    expect(p.seen.map((s) => s.headers['x-api-key'])).toEqual(['key-1', 'key-2']);
     expect(p.seen[1].headers).toMatchObject({ 'mcp-session-id': 's1' });
+    expect(p.seen[1].headers).not.toHaveProperty('authorization');
     expect(p.seen[1].headers).not.toHaveProperty('cookie');
     expect(p.seen[1].headers).not.toHaveProperty('x-destination');
   });
