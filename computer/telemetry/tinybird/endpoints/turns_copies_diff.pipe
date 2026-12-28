@@ -1,19 +1,19 @@
 DESCRIPTION >
-    Work 216 gap 3: turns sent in `[since, until)` whose row differs between `turns` (read from `calvin_events`) and `turns_from_copies` (read from `turn_runner_events` and `turn_trace_events`), or that only one has. Empty when the copies hold everything `turns` reads. A row is compared whole, by a hash of every column.
+    Work 216 gap 3: turns sent in `[since, until)` whose row differs between `turns` (read from `calvin_events`) and `turns_from_copies` (read from `turn_runner_events` and `turn_trace_events`), or that only one has. Empty when the copies hold everything `turns` reads. A row is compared whole, by a hash of its text form (`cityHash64(*)` is NULL as soon as one column is), so NULLs compare equal.
 
 TOKEN "calvin_read" READ
 
 NODE from_events
 SQL >
     %
-    SELECT turn_id, cityHash64(*) AS h
+    SELECT turn_id, cityHash64(toString(tuple(*))) AS h
     FROM turns
     WHERE sent_at >= {{ DateTime(since, required=True) }} AND sent_at < {{ DateTime(until, required=True) }}
 
 NODE from_copies
 SQL >
     %
-    SELECT turn_id, cityHash64(*) AS h
+    SELECT turn_id, cityHash64(toString(tuple(*))) AS h
     FROM turns_from_copies
     WHERE sent_at >= {{ DateTime(since, required=True) }} AND sent_at < {{ DateTime(until, required=True) }}
 
