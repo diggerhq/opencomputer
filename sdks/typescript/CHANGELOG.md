@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `@opencomputer/sdk/computer`: drafts, what a person typed in a box and has
+  not sent, kept per person per box (`new`, or a thread's id). Mutation
+  `draft.set` (`PUT /work/drafts/{box}`, `client.saveDraft`) saves one; the
+  feed has a new kind, `draft` (`DraftRow`), which only its author receives.
 - `@opencomputer/sdk/computer`: `client.bots`, the bots API (`/bots`): make
   one, open a conversation with it by a key of yours or `me`, send messages,
   read its feed from a cursor, answer what it asks and read or write its Doc.

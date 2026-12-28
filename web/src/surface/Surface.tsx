@@ -325,7 +325,15 @@ export function Surface({
       storage: idbStorage(host.principal),
       kept: {
         get: () => localStorage.getItem(key),
-        set: (v) => localStorage.setItem(key, v),
+        // Storage full, or refused: a throw here would stop the store's other listeners. The words are kept
+        // on the server too (work 215).
+        set: (v) => {
+          try {
+            localStorage.setItem(key, v)
+          } catch {
+            // Kept as it was.
+          }
+        },
       },
     })
     // The surface is an external system made here and closed in the cleanup;

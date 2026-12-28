@@ -2,6 +2,7 @@ import type { ApiEvent, Pending, PendingAttachment, SettingsPatch, Storage } fro
 import type { Host, Location } from '../host'
 import type { Refusal } from './pulls'
 import type { Rows } from './rows'
+import type { Seen } from './draft-sync'
 import type { OpenBlock } from './transcript'
 
 // What the surface's store holds (spec 26.2): what the server last said, the
@@ -60,6 +61,8 @@ export interface Kept {
   // Threads whose summary above the box the person collapsed to one line, until they open it.
   summaryFolded: Record<string, true>
   drafts: Record<string, string>
+  // Per box, what this device and the server last agreed it held (work 215, draft-sync.ts).
+  draftsSeen: Record<string, Seen>
   // The files attached in each composer, by draft key (work 126): ids of the
   // client's pending attachments. After a reload the ones it no longer holds
   // are dropped; the bytes do not survive one, so an unfinished upload is failed.
@@ -146,6 +149,7 @@ export const KEPT: (keyof Kept)[] = [
   'doneOpen',
   'summaryFolded',
   'drafts',
+  'draftsSeen',
   'draftAttachments',
   'startSession',
   'startSettings',

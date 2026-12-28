@@ -89,6 +89,15 @@ export interface MutationArgs {
   "read.set": { sid: string; seq: number };
   "pref.set": { key: string; value: unknown };
   /**
+   * What the caller has typed and not sent in one box (work 215): `box` is `new` (the new-thread box) or a thread's id.
+   * Private to the caller, like `read.set` and `pref.set`. `base` is the `rev` of the draft the text was typed on, 0 for none.
+   * When the box moved on the server since `base` (another device), the server keeps both texts rather than choose,
+   * and keeps what is there when the text sent is empty. `unsent`: the text was sent, not yet accepted, as this turn
+   * (`tn_…`) or, from `new`, as the first message of this thread (`cs_…`).
+   * The reply's value is the draft as stored (`MutationValues`).
+   */
+  "draft.set": { box: string; text: string; base: number; unsent?: string | null };
+  /**
    * `sid`: the thread whose Doc it is, the top-level thread's (`PUT /work/threads/{sid}/doc`). One of `sid` and `tid` is sent.
    * `spans` omitted: the caller wrote no lines of its own (an agent's save).
    * @deprecated `tid`: the shape before parents; resolved through `was_track` until removal.
@@ -188,6 +197,7 @@ export interface MutationValues {
   "thread.ready": { noteId: string };
   /** The `route` op, whose `args` say where it went and why, once that is known. */
   say: { opId: string };
+  "draft.set": { rev: number; text: string };
   "work.edit": { op: string | null; /** Whether the message it was for is answered by it. */ answered: boolean; items: WorkEditResult[] };
   /** The schedule (the feed's `schedule` row says the rest). */
   "schedule.set": ScheduleValue;
@@ -230,6 +240,7 @@ export const MUTATION_ROUTES: Record<MutationName, readonly [method: string, pat
   "track.delete": ["DELETE", "/work/tracks/{tid}"],
   "read.set": ["PUT", "/work/reads/{sid}"],
   "pref.set": ["PUT", "/work/prefs/{key}"],
+  "draft.set": ["PUT", "/work/drafts/{box}"],
   "doc.save": ["PUT", "/work/tracks/{tid}/doc"],
   "result.add": ["PUT", "/work/results/{resultId}"],
   "review.save": ["PUT", "/work/results/{resultId}/review"],

@@ -94,12 +94,15 @@ describe('a refused message', () => {
     s.close()
   })
 
-  it('does not overwrite what was typed there meanwhile', async () => {
+  it('keeps what was typed there meanwhile, after it', async () => {
     feedRows = []
     const { s } = await open()
     s.setDraft('t:cs_1', 'something new')
     fail(refused(turn('cs_1', 'deploy it'), 'conflict'))
-    expect(s.get().drafts['t:cs_1']).toBe('something new')
+    expect(s.get().drafts['t:cs_1']).toBe('deploy it\n\nsomething new')
+    // Refused again, with the words still there: not twice.
+    fail(refused(turn('cs_1', 'deploy it'), 'conflict'))
+    expect(s.get().drafts['t:cs_1']).toBe('deploy it\n\nsomething new')
     s.close()
   })
 })

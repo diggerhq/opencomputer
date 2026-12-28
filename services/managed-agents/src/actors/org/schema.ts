@@ -33,6 +33,7 @@ export const FEED_TABLES = {
   arrangement: ["id"],
   highlight: ["id"],
   schedule: ["id"],
+  draft: ["member", "box"],
 } as const satisfies Record<string, readonly string[]>;
 export type FeedTable = keyof typeof FEED_TABLES;
 export const FEED_KINDS = Object.keys(FEED_TABLES) as FeedTable[];
@@ -148,6 +149,8 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addConversations,
   // Design 028 3.2: where a thread that became a bot stood in its own log.
   addBotFromSeq,
+  // Work 215: what each person typed in a box and has not sent, kept for their other devices.
+  draftTable,
 ];
 
 /**
@@ -184,6 +187,17 @@ function linkTables(sql: Sql): void {
   sql.exec("CREATE TABLE linked (session_id TEXT PRIMARY KEY, cursor TEXT, want INTEGER NOT NULL DEFAULT 0, live INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0)");
   sql.exec("INSERT INTO linked (session_id, want) SELECT id, 1 FROM session ORDER BY created_at");
   if (sql.exec("SELECT 1 FROM linked LIMIT 1").length > 0) alarms.set(sql, "links", 0);
+}
+
+/**
+ * The draft table (work 215, mutations/draft.ts): one row per member and box (`new`, or a thread's id), in the feed of
+ * that member alone. `IF NOT EXISTS`, so `completeFolded` may run it too.
+ */
+function draftTable(sql: Sql): void {
+  sql.exec(`CREATE TABLE IF NOT EXISTS draft (member TEXT NOT NULL, box TEXT NOT NULL, text TEXT NOT NULL, rev INTEGER NOT NULL, unsent TEXT,
+     at INTEGER NOT NULL, ${FEED}, PRIMARY KEY (member, box))`);
+  sql.exec("CREATE INDEX IF NOT EXISTS draft_feed ON draft (version, audience)");
+  sql.exec("CREATE INDEX IF NOT EXISTS draft_box ON draft (box)");
 }
 
 /** The highlight table; `IF NOT EXISTS`, so `completeFolded` may run it too. */
@@ -413,6 +427,7 @@ export function completeFolded(sql: Sql): void {
   addCheckIn(sql);
   addConversations(sql);
   addBotFromSeq(sql);
+  draftTable(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */

@@ -13,6 +13,7 @@ import { createCtx, refusal } from "./ctx.js";
 import { createEvents } from "./events.js";
 import { createFeed } from "./feed.js";
 import { makeId } from "./ids.js";
+import { mutationRequest } from "./mutation-table.js";
 import { createQueue } from "./queue.js";
 import { createBots } from "./bots.js";
 import { createSchedules } from "./schedules.js";
@@ -237,6 +238,12 @@ export function createClient(o: ClientOptions): Client {
         body: JSON.stringify(secret),
       });
       if (reply.status >= 300) throw refusal(reply);
+    },
+    async saveDraft(box, text, base, unsent) {
+      const m = mutationRequest("draft.set", { box, text, base, unsent: unsent ?? null });
+      const reply = await ctx.request(m.path, { method: m.method, headers: { "content-type": "application/json" }, body: JSON.stringify(m.body) });
+      if (reply.status >= 300) throw refusal(reply);
+      return (reply.body as { value: { rev: number; text: string } }).value;
     },
     async withdraw(sessionId, turnId) {
       const reply = await ctx.request(`/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/cancel`, {

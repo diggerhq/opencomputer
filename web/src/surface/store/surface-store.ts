@@ -36,6 +36,7 @@ import { mergeable, pullNumber, revertOf, underWay } from './pulls'
 import { hurriedClient } from './hurried-client'
 import { overlay } from './overlay'
 import { pageWake } from './page-wake'
+import { draftSync } from './draft-sync'
 import { serverReads } from './server-reads'
 import { isCompacting } from './transcript'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
@@ -118,6 +119,7 @@ export function createSurface(o: SurfaceOptions) {
     doneOpen: false,
     summaryFolded: {},
     drafts: {},
+    draftsSeen: {},
     draftAttachments: {},
     startSession: null,
     startSettings: {},
@@ -187,6 +189,7 @@ export function createSurface(o: SurfaceOptions) {
     // The pending copies this frame confirms have already left `pending()`
     // (the SDK drops them in the same step), so one set shows neither twice.
     const base = applyFrame(s.base, frame)
+    for (const row of frame.rows) if (row.kind === 'draft') boxes.row(row)
     // The list's Earlier is of top-level threads: the ones under a parent are counted apart.
     if (frame.counts) {
       let under = 0
@@ -202,6 +205,7 @@ export function createSurface(o: SurfaceOptions) {
     })
     for (const sid of watching.keys()) begin(sid)
     recompose()
+    if (frame.rows.some((r) => r.kind === 'session')) boxes.threadsChanged()
     if (s.synced || frame.more || frame.held) return
     // Set once the rows are in: what this first answer brings is not announced as new.
     set({ synced: true })
@@ -566,6 +570,12 @@ export function createSurface(o: SurfaceOptions) {
   // The box a need's answer was typed in, where that was not its thread's.
   const answeredIn = new Map<string, string>()
 
+  // A message that did not go, back in its box: first, as it was written first. A box typed in since
+  // keeps that too (work 215: putting it back only in an empty box lost it otherwise).
+  const restore = (key: string, text: string) => {
+    const now = get().drafts[key] ?? ''
+    if (!now.includes(text)) actions.setDraft(key, joined(text, now))
+  }
   const onFailure = (f: Failure) => {
     answered.delete(f.entry.key)
     const e = f.entry
@@ -585,7 +595,7 @@ export function createSurface(o: SurfaceOptions) {
     if (e.kind === 'mutation' && e.name === 'say') {
       const { text, from } = e.args as MutationArgs['say']
       const key = from ? draftKeyOf(from.sid) : 'new'
-      if (!get().drafts[key]) actions.setDraft(key, text)
+      restore(key, text)
     }
     // A message the host refused is held in the session's inbox and stands by the box as the
     // thread's next step, with Send again and Edit: putting it back in the box as well would leave
@@ -596,18 +606,17 @@ export function createSurface(o: SurfaceOptions) {
       if (e.attachments?.length) refusedFiles.set(e.turnId, e.attachments)
       return
     }
-    // What the person typed is not lost: it goes back in its box, unless
-    // something new was typed there meanwhile.
+    // What the person typed is not lost: it goes back in its box, before what was typed there since.
     if (e.kind === 'mutation' && e.name === 'need.answer') {
       const { needId, text } = e.args as MutationArgs['need.answer']
       const sid = get().rows.need.get(needId)?.sessionId
       const key = answeredIn.get(needId) ?? (sid && draftKeyOf(sid))
-      if (text && key && !get().drafts[key]) actions.setDraft(key, text)
+      if (text && key) restore(key, text)
     }
     if (e.kind === 'turn' || e.kind === 'session') {
       const input = e.kind === 'turn' ? e.input : e.body.input
       const key = e.kind === 'session' ? 'new' : draftKeyOf(e.sessionId)
-      if (input && !get().drafts[key]) actions.setDraft(key, input)
+      if (input) restore(key, input)
       // Its files too (work 126): the client still holds them, and one that
       // failed (the server refused the message for it) shows why, to be taken out.
       const ids = e.kind === 'turn' ? e.attachments : e.body.attachments
@@ -708,6 +717,29 @@ export function createSurface(o: SurfaceOptions) {
     actions.setDraft(key, '')
     return typingMs
   }
+  // What is typed is kept on the server too (work 215): a pause after typing, or the app hidden, saves it.
+  const sending = (id: string) => client.pending().get().some((p) => (p.kind === 'turn' && p.turnId === id) || (p.kind === 'session' && p.sessionId === id))
+  const boxes = draftSync({
+    save: (box, text, base, unsent) => client.saveDraft(box, text, base, unsent),
+    text: (key) => get().drafts[key] ?? '',
+    put: (key, text) => set({ drafts: text ? { ...get().drafts, [key]: text } : without(get().drafts, key) }),
+    seen: () => get().draftsSeen,
+    setSeen: (draftsSeen) => set({ draftsSeen }),
+    sending,
+    arrived: (_box, id) => {
+      const s = get()
+      if (id.startsWith('cs_')) return s.rows.session.has(id)
+      for (const row of s.rows.session.values()) if (row.inbox.some((i) => i.id === id)) return true
+      return Object.values(s.convos).some((c) => c.events.some((e) => e.turnId === id))
+    },
+    now: () => Date.now(),
+  })
+  stops.push(() => boxes.stop())
+  if (typeof document !== 'undefined') {
+    const hidden = () => document.visibilityState === 'hidden' && boxes.flush()
+    document.addEventListener('visibilitychange', hidden)
+    stops.push(() => document.removeEventListener('visibilitychange', hidden))
+  }
   if (typeof document !== 'undefined') {
     const changed = () => (meter.visibilityChanged(), opens.visibilityChanged())
     document.addEventListener('visibilitychange', changed)
@@ -758,11 +790,11 @@ export function createSurface(o: SurfaceOptions) {
     const here = get().loc.thread
     if (here) await recall(here)
     if (closed) return
-    stops.push(client.feed(['session', 'schedule', 'need', 'note', 'highlight', 'arrangement', 'result', 'proposal', 'doc', 'read', 'pref', 'machine', 'op']).subscribe(onFrame))
-    stops.push(client.pending().subscribe((pending) => recompose({ pending })))
+    stops.push(client.feed(['session', 'schedule', 'need', 'note', 'highlight', 'arrangement', 'result', 'proposal', 'doc', 'read', 'pref', 'draft', 'machine', 'op']).subscribe(onFrame))
+    stops.push(client.pending().subscribe((pending) => (recompose({ pending }), boxes.pendingChanged())))
     stops.push(client.attachments().subscribe(onAttachments))
     stops.push(client.failures.subscribe(onFailure))
-    stops.push((o.wake ?? pageWake)(hurry))
+    stops.push((o.wake ?? pageWake)(() => (hurry(), boxes.flush())))
     stops.push(watchBuild())
     stops.push(client.status.subscribe((status) => set({ status })))
     unheld()
@@ -952,6 +984,7 @@ export function createSurface(o: SurfaceOptions) {
       if (text) drafts[key] = text
       else delete drafts[key]
       set({ drafts })
+      boxes.typed(key)
     },
     setTheme(theme: Theme) {
       set({ theme })
@@ -1022,6 +1055,7 @@ export function createSurface(o: SurfaceOptions) {
       const id = attachments ? (get().startSession ?? undefined) : undefined
       const r = client.createSession({ id, input, ...(opt.parent ? { parent: opt.parent } : {}), ...opt.settings, attachments })
       meter.sent(r.id, r.turnId, { newThread: true, typingMs: opt.draftKey ? takeDraft(opt.draftKey) : undefined, ...prepare.started() })
+      if (opt.draftKey) boxes.sent(opt.draftKey, input, r.id)
       setDraftAttachments('new', [])
       set({ startSession: null, ...(opt.draftKey === 'new' && { startSettings: {}, startBot: false }) })
       settle(r)
@@ -1104,6 +1138,7 @@ export function createSurface(o: SurfaceOptions) {
       if (opt?.draftKey) setDraftAttachments(opt.draftKey, kept)
       const r = client.send(sid, input, { ifBusy: busy ? (opt?.now && !isCompacting(get().convos[sid]?.events ?? []) ? 'interrupt' : 'steer') : undefined, attachments })
       meter.sent(sid, r.turnId, { newThread: false, typingMs: opt?.draftKey ? takeDraft(opt.draftKey) : undefined })
+      if (opt?.draftKey) boxes.sent(opt.draftKey, input, r.turnId)
       settle(r)
     },
     // Files for a composer's next message (work 126): uploaded at once by the

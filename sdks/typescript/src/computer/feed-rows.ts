@@ -272,6 +272,21 @@ export interface PrefRow extends RowBase<"pref"> {
   value: unknown;
 }
 
+/**
+ * What the member typed in one box and has not sent (`draft.set`, work 215); the feed sends only the member's own. `id`
+ * is the box: `new`, or a thread's id. `text` empty: nothing is held. `rev` counts its changes. `unsent`: the text was
+ * sent from a device, as this turn (`tn_…`) or as the first message of this thread (`cs_…`), and the server
+ * had not accepted it when it was saved; never sent again by itself.
+ */
+export interface DraftRow extends RowBase<"draft"> {
+  member: string;
+  box: string;
+  text: string;
+  rev: number;
+  unsent: string | null;
+  at: string;
+}
+
 export interface MachineRow extends RowBase<"machine"> {
   state: string;
   revision: number;
@@ -296,8 +311,8 @@ export interface OpRow extends RowBase<"op"> {
   undoneBy: string | null;
 }
 
-export type Row = SessionRow | PlaceRow | TrackRow | NeedRow | NoteRow | HighlightRow | ArrangementRow | ScheduleRow | ResultRow | ProposalRow | DocRow | ReadRow | PrefRow | MachineRow | OpRow;
+export type Row = SessionRow | PlaceRow | TrackRow | NeedRow | NoteRow | HighlightRow | ArrangementRow | ScheduleRow | ResultRow | ProposalRow | DocRow | ReadRow | PrefRow | DraftRow | MachineRow | OpRow;
 export type RowKind = Row["kind"];
 export type RowOf<K extends RowKind> = Extract<Row, { kind: K }>;
 
-export const ROW_KINDS = ["session", "place", "track", "need", "note", "highlight", "arrangement", "schedule", "result", "proposal", "doc", "read", "pref", "machine", "op"] as const satisfies readonly RowKind[];
+export const ROW_KINDS = ["session", "place", "track", "need", "note", "highlight", "arrangement", "schedule", "result", "proposal", "doc", "read", "pref", "draft", "machine", "op"] as const satisfies readonly RowKind[];
