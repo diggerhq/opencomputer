@@ -53,6 +53,7 @@ The token is never printed, logged, committed or passed as an argument. The log 
 | `SP_HOST_ID` | yes | hostname | `GATEWAY_ORG` (`org_selfhost`); written by `--link-gateway` |
 | `SP_RUNNER_MEMORY_MAX`, `SP_IDLE_MS`, `SP_POOL_SIZE`, `SP_ARTIFACTS_IDLE_HOURS`, `SP_SWEEP_AGE_MS`, `SP_FETCH_INTERVAL`, `SP_FETCH_TIMEOUT`, `SP_FORK_FETCH_TIMEOUT`, `SP_FORK_FETCH_FRESH`, `SP_FORK_RETENTION_DAYS` | no | code defaults | tuning (`src/host/host-config.ts`, `src/workspaces/clones.ts`) |
 | `SP_TELEMETRY_URL`, `SP_TELEMETRY_CREDENTIAL`, `SP_REGION`, `SP_SUBSTRATE` | no | unset: nothing leaves | leave unset |
+| `SP_SLACK_API_URL` | no | unset: Slack (`https://slack.com/api/`) | leave unset. A stand-in for Slack's Web API, for a test; the gateway takes the same name, and both are set or neither |
 
 ### Host: set by the units (written by `host-install.sh` and the fleet scripts it calls; not the operator's)
 
@@ -85,9 +86,11 @@ Reads no configuration from the environment and never talks to the gateway. Mode
 | `SP_SETUP_REMOTE` | no | | `1`: `/setup` answers requests that are not loopback (through `PUBLIC_URL`); otherwise only loopback |
 | `ANTHROPIC_API_KEY` | no | yes | the sessions' shared key; `/setup` can store one instead (encrypted in `/data`) |
 | `ATTACHMENTS_S3_ENDPOINT`, `ATTACHMENTS_S3_BUCKET`, `ATTACHMENTS_S3_ACCESS_KEY_ID`, `ATTACHMENTS_S3_SECRET_ACCESS_KEY` | no | the key pair | an S3-compatible store (R2, S3, MinIO) for attachments, used when all four are set; `ATTACHMENTS_S3_REGION` is optional (default `auto`). Unset: attachments are in the volume (`r2/`), see below |
+| `SP_SLACK_API_URL` | no | | leave unset. Where the gateway's calls to Slack's Web API go instead of `https://slack.com/api/`, a stand-in for a test. The host's variable of the same name moves the runner; set both or neither, or half the stack still talks to Slack |
+| `TINYBIRD_API_URL`, `TINYBIRD_APPEND_TOKEN` | no | the token | leave unset: nothing leaves. The gateway's performance telemetry, as the hosted deploy sets it; both or neither (one alone stops the gateway at start) |
 | `CLOUDFLARE_TUNNEL_TOKEN`, `NGROK_*` | for a tunnel profile | yes | |
 
-None of the gateway's variables are needed on the host, and none of the host's on the gateway. The host's three values come from the running container (§2).
+None of the gateway's variables are needed on the host, and none of the host's on the gateway. One name is on both sides, `SP_SLACK_API_URL`: each process reads its own file. The host's three values come from the running container (§2).
 
 Attachments without `ATTACHMENTS_S3_*`: the gateway keeps the bytes in its `ATTACHMENTS` bucket (Miniflare's R2, in the volume) and serves them itself. The API hands a client a URL of the gateway's own, `<origin>/v1/computer/attachment-objects/<org>/<session>/<id>?…&sig=…`, signed with `ATTACHMENTS_URL_KEY` (generated into `/data/keys.json`); the router sends `/v1/*` to managed-agents, so the URL needs no sign-in, only its signature. `<origin>` is the one the caller reached the API at: api-edge passes it on (`x-opencomputer-public-origin`), a direct `/v1/computer` caller's request has it, and `PUBLIC_URL` is the fallback. Sessions fetch attachments at `PUBLIC_URL`, as they reach the rest of the API (`services/managed-agents/src/http/api/attachment-objects.ts`, `src/attachments/store.ts`).
 
