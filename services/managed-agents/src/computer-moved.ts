@@ -12,7 +12,8 @@ export function movedTo(error: unknown): string | null {
   const at = text.indexOf(MOVED);
   return at < 0 ? null : text.slice(at + MOVED.length).trim() || null;
 }
-export const isArriving = (error: unknown): boolean => (error instanceof Error ? error.message : String(error)).includes(ARRIVING);
+/** Arriving, or the abort that ends an arrival reaching a call that was waiting at the door: nothing ran, so the call is made again. */
+export const isArriving = (error: unknown): boolean => /computer_arriving|computer arrived|move: taken back/.test(error instanceof Error ? error.message : String(error));
 
 // What this isolate has learnt: the name a moved Computer answers under now.
 const moved = new Map<string, string>();
@@ -48,6 +49,8 @@ export function following<S>(at: (name: string) => S, name: string): S {
         }
         target = to;
       } else if (isArriving(refusal) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, ARRIVING_RETRY_MS));
+      // The host's dial is answered, not thrown at: its route would turn a throw into a 500.
+      else if (method === "fetch" && isArriving(refusal)) return new Response(ARRIVING, { status: 503, headers: { "retry-after": "1" } });
       else throw refusal instanceof Error ? refusal : new Error(String(refusal));
     }
   };

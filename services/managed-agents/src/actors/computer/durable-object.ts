@@ -829,7 +829,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * so what it holds in memory is built again from the copied tables; the caller asks again on a
    * fresh stub and reads the stored arrival.
    */
-  async moveArrive(from: string, force = false): Promise<Arrival> {
+  async moveArrive(from: string, force = false, again = false): Promise<Arrival> {
     const state = this.move!;
     const sql = this.ctx.storage.sql;
     const stored = [...sql.exec<{ value: string }>("SELECT value FROM _move WHERE key = 'arrival'")][0];
@@ -844,7 +844,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const arrival = await moveArrive(this.ctx, state, from, self, source, async () => {
       // The alarm looks at once: it re-arms from the copied `alarms` and starts the wait for the host's dial.
       await this.ctx.storage.setAlarm(Date.now() + 1);
-    });
+    }, again);
     sql.exec("INSERT OR REPLACE INTO _move (key, value) VALUES ('arrival', ?)", JSON.stringify(arrival));
     await this.ctx.storage.sync();
     this.ctx.abort("computer arrived");
@@ -859,7 +859,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** A move taken back before this object went live: the old one is in use again and this one points at it. */
   async moveBack(): Promise<void> {
     const from = this.move!.arrivingFrom;
-    await moveBack(this.ctx, this.move!, async (attempt) => {
+    const done = await moveBack(this.ctx, this.move!, async (attempt) => {
       // The thaw aborts the old instance, which fails the call that asked: asked again, it has nothing to do.
       for (let tries = 1; ; tries++) {
         try {
@@ -869,7 +869,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         }
       }
     });
-    this.ctx.abort("computer move taken back");
+    // The reason is what a copy still running in this instance fails with: a refusal, which its caller does not retry.
+    if (done === "back") this.ctx.abort("move: taken back");
   }
 
   /** Where this object stands in a move; open to a frozen and an arriving object. */
@@ -1320,7 +1321,12 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   override async alarm(): Promise<void> {
     // A frozen object deleted its alarm and an arriving one has none yet: one that fires all the same does nothing, and is not retried.
-    if (this.move!.movedTo || this.move!.arrivingFrom) return;
+    if (this.move!.movedTo) return;
+    if (this.move!.arrivingFrom) {
+      // Live in storage and about to be aborted (`moveArrive`): the alarm armed at go-live is kept for the instance that follows.
+      if ([...this.ctx.storage.sql.exec("SELECT 1 FROM _move WHERE key = 'arrivedFrom'")].length) await this.ctx.storage.setAlarm(Date.now() + 200);
+      return;
+    }
     const now = Date.now();
     const due = [...this.ctx.storage.sql.exec<{ purpose: AlarmPurpose }>("SELECT purpose FROM alarms WHERE at <= ?", now)].map(
       (row) => row.purpose,

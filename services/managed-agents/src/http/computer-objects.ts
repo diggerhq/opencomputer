@@ -26,8 +26,15 @@ export const movedName = (organizationId: string): string => `machine:${organiza
  * so the new name is asked only when the old one says a move was asked for; until then it is "absent" and stays so.
  */
 export async function moveStatusOf(env: ComputerEdgeEnv, organizationId: string): Promise<{ old: MoveStatus; new: MoveStatus | "absent" }> {
-  const old = await computerOf(env, organizationId, true).moveStatus();
-  return { old, new: old.asked || old.movedTo ? await computerOf(env, movedName(organizationId), true).moveStatus() : "absent" };
+  // Either end aborts its instance as a step of the move ends, which fails a read that lands on it: read again on fresh stubs.
+  for (let tries = 1; ; tries++) {
+    try {
+      const old = await computerOf(env, organizationId, true).moveStatus();
+      return { old, new: old.asked || old.movedTo ? await computerOf(env, movedName(organizationId), true).moveStatus() : "absent" };
+    } catch (error) {
+      if (tries >= 3) throw error;
+    }
+  }
 }
 
 /** Names of ComputerDurableObjects that are not an organization's: the pool's slot table, a moved organization's object, Slack team links and connect code routing. */

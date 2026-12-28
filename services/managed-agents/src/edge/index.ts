@@ -933,11 +933,13 @@ async function operatorComputerMove(
     try {
       if (empty) await computerOf(env, to, true).moveForgetOld();
       else if (back) await computerOf(env, to, true).moveBack();
-      else await computerOf(env, to, true).moveArrive(admin.accountId, url.searchParams.get("force") === "1");
+      else await computerOf(env, to, true).moveArrive(admin.accountId, url.searchParams.get("force") === "1", tries > 1);
       return json(await status());
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (message.includes("move: ")) return json({ error: message.slice(message.indexOf("move: ")), ...(await status()) }, { status: 409 });
+      // A take-back's own abort fails the call that asked with its reason: asked again, it answers that it is done.
+      const own = back && message.includes("move: taken back") && tries < 3;
+      if (message.includes("move: ") && !own) return json({ error: message.slice(message.indexOf("move: ")), ...(await status()) }, { status: 409 });
       if (tries >= 3) throw error;
     }
   }

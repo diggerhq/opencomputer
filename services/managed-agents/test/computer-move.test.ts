@@ -145,6 +145,10 @@ describe("moving a Computer under the rule's name", () => {
     });
     await computer(org).moveFreeze(`machine:${org}`, 1).catch(() => undefined);
     await computer(`machine:${org}`).moveBack().catch(() => undefined);
+    // Asked again after its own abort, the take-back has nothing left to do; and the asking it took back,
+    // made again (a route's retry), does not move the organization after all.
+    await computer(`machine:${org}`).moveBack();
+    expect(await failure(() => computer(`machine:${org}`).moveArrive(org, false, true))).toContain("move: taken back");
 
     expect(await computer(org).moveStatus()).toMatchObject({ movedTo: null });
     expect(await computer(`machine:${org}`).moveStatus()).toMatchObject({ movedTo: org, arrivingFrom: null });

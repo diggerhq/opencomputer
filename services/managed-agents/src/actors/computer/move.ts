@@ -257,8 +257,10 @@ export async function moveThaw(ctx: DurableObjectState, state: MoveState, attemp
  * their way back, so this object does not become empty and usable: it points at the old one, which
  * is thawed first.
  */
-export async function moveBack(ctx: DurableObjectState, state: MoveState, thaw: (attempt: number) => Promise<void>): Promise<void> {
+export async function moveBack(ctx: DurableObjectState, state: MoveState, thaw: (attempt: number) => Promise<void>): Promise<"back" | "already"> {
   const from = state.arrivingFrom;
+  // Asked again after its own abort failed the call that asked: already pointing back, nothing left to do.
+  if (!from && state.movedTo && !read(ctx.storage.sql, "arrivedFrom")) return "already";
   if (!from) throw new Error("move: not arriving");
   // Before the old object is thawed: a copy running in this same instance stops at its next step instead of
   // going live beside an old object that is in use again. The caller aborts the instance when this returns.
@@ -272,6 +274,7 @@ export async function moveBack(ctx: DurableObjectState, state: MoveState, thaw: 
   state.arrivingFrom = null;
   state.movedTo = from;
   await ctx.storage.sync();
+  return "back";
 }
 
 /**
@@ -287,13 +290,17 @@ export async function moveArrive(
   self: string,
   source: () => MoveSource,
   arm: () => Promise<void>,
+  again = false,
 ): Promise<Arrival> {
   const sql = ctx.storage.sql;
   const started = Date.now();
   if (read(sql, "arrivedFrom")) return { outcome: "already", pages: 0, rows: 0, ms: 0 };
   if (state.movedTo && state.movedTo !== from) throw new Error(`${MOVED}${state.movedTo}`);
+  // The same asking, made again after a failure, finds its move taken back in between: it must not redo it
+  // (seen on a real host: the retry of the call the take-back failed moved the organization after all).
+  if (state.movedTo && again) throw new Error("move: taken back");
   if (state.movedTo) {
-    // A move taken back and asked for again: this object stops pointing at the old one and starts over.
+    // A move taken back and asked for anew: this object stops pointing at the old one and starts over.
     sql.exec("DELETE FROM _move WHERE key IN ('movedTo', 'frozenAt', 'emptiedAt')");
     state.movedTo = null;
   }
@@ -365,7 +372,8 @@ export async function moveArrive(
     write(sql, "arrivedAt", String(Date.now()));
     forgetWatch(sql);
   });
-  state.arrivingFrom = null;
+  // In memory this instance stays arriving, and so refuses every call, until its caller aborts it: what it
+  // holds was built from an empty object, and a call let in now would run on that.
   await arm();
   await ctx.storage.sync();
   return { outcome: "live", pages, rows: copied, ms: Date.now() - started };
