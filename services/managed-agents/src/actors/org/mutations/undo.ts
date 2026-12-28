@@ -126,6 +126,8 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   }
   const changed = [...drift(tx, plan, left), ...taken];
   const theirs = new Set([...left, ...(resolution === "rest" ? changed.map((c) => c.row as string) : [])]);
+  // Where the bot's own row is left as it is, so is what the op wrote to its conversations because of it.
+  if (theirs.has(`session:${op.session_id}`)) for (const id of asBot) theirs.add(`session:${id}`);
   const inverse = Object.entries(plan.inverse.rows).filter(([rk]) => !theirs.has(rk));
   if (changed.length > 0 && resolution !== "force" && !(resolution === "rest" && inverse.length > 0)) return refuse("refused", "changed", { would: changed });
   if (taken.length > 0 && inverse.length === 0) return refuse("refused", "changed", { would: changed });

@@ -190,6 +190,8 @@ export function convertBots(tx: Tx, unmake: (s: SessionRec) => void): void {
       continue;
     }
     if (s.done_at === null && !readSession(tx.sql, conversationId(s.id, personKey(s.owner)))) becomeBot(tx, s);
+    // Whatever left a conversation out of step with its bot (shared, set or ended otherwise) is put right here.
+    else follow(tx, s);
     tx.sendAccess(s.id);
     for (const c of conversationsOf(tx.sql, s)) tx.sendAccess(c.id);
   }

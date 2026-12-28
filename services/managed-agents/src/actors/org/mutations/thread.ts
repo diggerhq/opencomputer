@@ -147,10 +147,13 @@ const threadDone: MutationFn = (tx, p, args) => {
 const threadReopen: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
-  if (!ownerOnly(p, t.s)) return refuse("not_found");
+  // Asked of a conversation, it is asked of its bot: it is open with its bot and no other way (design 028 3.4), and so are the bot's others.
+  const s = selfOf(tx.sql, t.s) ?? t.s;
+  if (!ownerOnly(p, s)) return refuse("not_found");
   const ch = new Changes(tx, byFor(p, args));
-  reopenChain(ch, t.s);
-  const op = ch.op({ name: "thread.reopen", args: { sid: t.s.id }, sessionId: t.s.id, audience: t.s.audience });
+  reopenChain(ch, s);
+  if (s.id !== t.s.id) ch.endedAs(readSession(tx.sql, s.id)!);
+  const op = ch.op({ name: "thread.reopen", args: { sid: s.id }, sessionId: s.id, audience: s.audience });
   return applied({ op });
 };
 

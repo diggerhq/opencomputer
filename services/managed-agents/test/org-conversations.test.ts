@@ -342,6 +342,36 @@ describe("a bot's conversations", () => {
     });
   });
 
+  it("keeps a conversation open or ended as its bot is through Reopen asked of it, an Undo that leaves the bot's row, and the hourly pass", async () => {
+    await withActor("conv-step", async (org, _fakes, sql) => {
+      const a = member("usr_a", "conv-step");
+      const run = async (name: string, args: Record<string, unknown>) => (await org.mutate(a, { name: name as never, args, idem: crypto.randomUUID() })) as { opId: string };
+      await org.createSession(a, { id: BOT, bot: true });
+      const mine = conversationId(BOT, personKey("usr_a"));
+      const ended = () => [BOT, mine].map((id) => row(sql, id).done_at !== null);
+
+      // Reopen asked of the conversation is asked of its bot: one op, and its Undo ends both again.
+      await run("thread.done", { sid: BOT });
+      const opened = await run("thread.reopen", { sid: mine });
+      expect(ended()).toEqual([false, false]);
+      expect(await run("undo", { opId: opened.opId })).not.toHaveProperty("error");
+      expect(ended()).toEqual([true, true]);
+
+      // Opened, ended and opened again: Undo of the first opening, leaving what changed since, leaves the bot's row and so its conversation's.
+      const first = await run("thread.reopen", { sid: BOT });
+      await run("thread.done", { sid: BOT });
+      sql.exec("UPDATE session SET brought_back_at = 1 WHERE id = ?", BOT);
+      await run("thread.reopen", { sid: BOT });
+      await run("undo", { opId: first.opId, resolution: "rest" });
+      expect(ended()).toEqual([false, false]);
+
+      // Whatever left one out of step, the hourly pass puts right.
+      sql.exec("UPDATE session SET done_at = 5 WHERE id = ?", mine);
+      await org.alarm();
+      expect(ended()).toEqual([false, false]);
+    });
+  });
+
   it("puts back at Undo a conversation's writers and Done only by its bot's op, and by a bot's op only what is its conversation now", async () => {
     await withActor("conv-undo", async (org, _fakes, sql) => {
       const a = member("usr_a", "conv-undo");

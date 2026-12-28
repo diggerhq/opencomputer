@@ -135,7 +135,7 @@ export class Changes {
   }
 
   /** A bot's conversations are ended as it is, or open as it is, as rows of this op. */
-  private endedAs(self: SessionRec): void {
+  endedAs(self: SessionRec): void {
     for (const c of conversationsOf(this.tx.sql, self)) {
       if ((self.done_at === null) !== (c.done_at === null)) this.conversations.add(c.id);
       if (self.done_at !== null && c.done_at === null) markDone(this, c, self.outcome);
