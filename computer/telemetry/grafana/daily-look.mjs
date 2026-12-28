@@ -74,12 +74,11 @@ const CAUSE = `multiIf(event_name = 'turn.abandoned', 'abandoned',
   outcome = 'failed', if(error_code = '', 'failed, no code', error_code), '')`;
 const TARGET = 0.001;
 
-/** Failures by cause over the day and the 7 days to `end`: count and distinct sessions; '*' is all rows. Surface calls
- * mostly carry no session (2026-12-28: most of the day's), so they count without one (sessions then include ''). */
-const ratesSql = (end, names, cause, anySession = false) => `SELECT if(grouping(c) = 1, '*', c) AS cause,
+/** Failures by cause over the day and the 7 days to `end`: count and distinct sessions; '*' is all rows. */
+const ratesSql = (end, names, cause) => `SELECT if(grouping(c) = 1, '*', c) AS cause,
   countIf(day) AS n_day, uniqExactIf(session_key, day) AS s_day, count() AS n_week, uniqExact(session_key) AS s_week
 FROM (SELECT ${cause} AS c, session_key, occurred_at > ${end} - INTERVAL 1 DAY AS day
-  FROM ${EVENTS(names, `occurred_at > ${end} - INTERVAL 7 DAY AND occurred_at <= ${end}${anySession ? '' : " AND session_key != ''"}`)})
+  FROM ${EVENTS(names, `occurred_at > ${end} - INTERVAL 7 DAY AND occurred_at <= ${end} AND session_key != ''`)})
 GROUP BY GROUPING SETS ((c), ()) ORDER BY n_week DESC`;
 
 const pct = (a, b) => (b ? `${((100 * a) / b).toPrecision(2)}%` : 'n/a');
@@ -110,7 +109,18 @@ FROM ${EVENTS(['turn.ended'], `occurred_at > ${t} - INTERVAL 7 DAY AND occurred_
 WHERE ${CAUSE} = 'credit refusal' GROUP BY org_id ORDER BY week DESC`);
   for (const o of orgs ?? []) console.log(`  credit refusals, org ${o.org_id}: day ${o.day}, 7 days ${o.week} in ${o.sessions} sessions`);
   table('computer API requests', 'request', await paced(ratesSql(t, ['httpapi.request'], "if(JSONExtractInt(data, 'status') = 503, '503 computer_unavailable', '')")));
-  table('surface calls', 'call', await paced(ratesSql(t, ['surface.call'], "if(JSONExtractString(data, 'status') = 'error', if(error_code = '', 'error, no code', error_code), '')", true)));
+  table('surface calls', 'call', await paced(ratesSql(t, ['surface.call'], "if(JSONExtractString(data, 'status') = 'error', if(error_code = '', 'error, no code', error_code), '')")));
+  // surface-repeat reads only failed calls (no data is OK), so this is where surface.call going silent shows: Slack turns
+  // were sent (turn_origins: from Slack, or to a session rendered in a Slack thread) and no surface call came back.
+  // mirror.batch with surface 'slack' is not Slack activity: the mirror writes whatever the session does.
+  const slack = await paced(`SELECT (SELECT uniqExact(dispatch_id) FROM turn_origins WHERE dispatched_at > ${t} - INTERVAL 1 DAY AND dispatched_at <= ${t}
+    AND (via = 'slack' OR session_kind = 'thread')) AS turns,
+  (SELECT count() FROM calvin_events WHERE occurred_at > ${t} - INTERVAL 1 DAY AND occurred_at <= ${t} AND event_name = 'surface.call' AND NOT synthetic) AS calls`);
+  if (slack?.[0]) {
+    const { turns, calls } = slack[0];
+    console.log(`${Number(turns) > 0 && Number(calls) === 0 ? 'BLIND ' : 'ok    '}surface calls: ${calls} in the day for ${turns} Slack turns sent` +
+      (Number(turns) > 0 && Number(calls) === 0 ? ' (surface.call is silent: k8-errors and surface-repeat cannot see Slack failures)' : ''));
+  }
 }
 
 const fmt = (d) => d.toISOString().slice(0, 19).replace('T', ' ');

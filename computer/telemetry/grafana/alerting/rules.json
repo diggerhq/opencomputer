@@ -956,7 +956,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(x >= 3 AND 1 - arraySum(arrayMap(k -> exp(-l + k * log(l) - lgamma(k + 1)), range(toUInt32(x)))) < 0.001, x, 0) AS value FROM (\n  SELECT uniqExactIf(session_key, recent AND fail) AS x,\n    uniqExactIf(session_key, recent) * least(greatest(uniqExactIf(pair, NOT recent AND fail) / uniqExactIf(pair, NOT recent), 0.001), 0.05) AS l\n  FROM (SELECT occurred_at > now() - INTERVAL 60 MINUTE AS recent, (event_name = 'turn.abandoned' OR (outcome = 'failed' AND error_code != 'credits')) AS fail, session_key,\n      (session_key, intDiv(toUnixTimestamp(occurred_at), 3600)) AS pair\n    FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 10140 MINUTE AND session_key != '' AND event_name IN ('turn.ended', 'turn.abandoned') AND NOT synthetic LIMIT 1 BY event_id))\n  HAVING uniqExactIf(pair, NOT recent) > 0)"
+                "rawSql": "SELECT if(x >= 3 AND 1 - arraySum(arrayMap(k -> exp(-l + k * log(l) - lgamma(k + 1)), range(toUInt32(x)))) < 0.001, x, 0) AS value FROM (\n  SELECT uniqExactIf(session_key, recent AND fail) AS x,\n    uniqExactIf(session_key, recent) * least(greatest(uniqExactIf(pair, NOT recent AND fail) / uniqExactIf(pair, NOT recent), 0.001), 0.01) AS l\n  FROM (SELECT occurred_at > now() - INTERVAL 60 MINUTE AS recent, (event_name = 'turn.abandoned' OR (outcome = 'failed' AND error_code != 'credits')) AS fail, session_key,\n      (session_key, intDiv(toUnixTimestamp(occurred_at), 3600)) AS pair\n    FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 10140 MINUTE AND session_key != '' AND event_name IN ('turn.ended', 'turn.abandoned') AND NOT synthetic LIMIT 1 BY event_id))\n  HAVING uniqExactIf(pair, NOT recent) > 0)"
               }
             },
             {
@@ -1082,7 +1082,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT session_key, any(org_id) AS org_id, uniqExact(toStartOfFiveMinutes(occurred_at)) AS value FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('surface.call') AND NOT synthetic LIMIT 1 BY event_id)\nWHERE JSONExtractString(data, 'status') = 'error' GROUP BY session_key"
+                "rawSql": "SELECT session_key, any(org_id) AS org_id, uniqExact(toStartOfFiveMinutes(occurred_at)) AS value FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('surface.call') AND NOT synthetic LIMIT 1 BY event_id)\nWHERE JSONExtractString(data, 'status') = 'error' AND session_key != '' GROUP BY session_key"
               }
             },
             {
@@ -1147,7 +1147,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(x >= 3 AND 1 - arraySum(arrayMap(k -> exp(-l + k * log(l) - lgamma(k + 1)), range(toUInt32(x)))) < 0.001, x, 0) AS value FROM (\n  SELECT uniqExactIf(session_key, recent AND fail) AS x,\n    uniqExactIf(session_key, recent) * least(greatest(uniqExactIf(pair, NOT recent AND fail) / uniqExactIf(pair, NOT recent), 0.0001), 0.05) AS l\n  FROM (SELECT occurred_at > now() - INTERVAL 15 MINUTE AS recent, JSONExtractInt(data, 'status') = 503 AS fail, session_key,\n      (session_key, intDiv(toUnixTimestamp(occurred_at), 900)) AS pair\n    FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 10095 MINUTE AND session_key != '' AND event_name IN ('httpapi.request') AND NOT synthetic LIMIT 1 BY event_id))\n  HAVING uniqExactIf(pair, NOT recent) > 0)"
+                "rawSql": "SELECT if(x >= 3 AND 1 - arraySum(arrayMap(k -> exp(-l + k * log(l) - lgamma(k + 1)), range(toUInt32(x)))) < 0.001, x, 0) AS value FROM (\n  SELECT uniqExactIf(session_key, recent AND fail) AS x,\n    uniqExactIf(session_key, recent) * least(greatest(uniqExactIf(pair, NOT recent AND fail) / uniqExactIf(pair, NOT recent), 0.0001), 0.01) AS l\n  FROM (SELECT occurred_at > now() - INTERVAL 15 MINUTE AS recent, JSONExtractInt(data, 'status') = 503 AS fail, session_key,\n      (session_key, intDiv(toUnixTimestamp(occurred_at), 900)) AS pair\n    FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 10095 MINUTE AND session_key != '' AND event_name IN ('httpapi.request') AND NOT synthetic LIMIT 1 BY event_id))\n  HAVING uniqExactIf(pair, NOT recent) > 0)"
               }
             },
             {

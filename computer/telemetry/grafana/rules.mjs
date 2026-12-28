@@ -308,7 +308,7 @@ HAVING count() = 2 AND min(n) >= 30`,
 // - spike: more failing sessions in the window than the 7 days before it make plausible. A session counts once, however
 //   often it fails (its turns are not independent: one session's burst is the repeat rule's). Expected = sessions active
 //   in the window x the share of active (session, window-length bucket) pairs that failed in the 7 days before the window
-//   (the window itself excluded), clamped so a bad week cannot become normal. Fires at >= 3 failing sessions and
+//   (the window itself excluded), clamped to [floor, 1%] so a bad week cannot become normal. Fires at >= 3 failing sessions and
 //   P(X >= x | Poisson) < 0.001. No baseline (nothing in the 7 days) returns no row: NoData, blind, not the floor.
 // - repeat: one session failing again and again (per session, labelled with it).
 // A slow rise is not an alert: the daily look reports failures per turn and per session by cause against 0.1%.
@@ -329,8 +329,8 @@ const errorRateRules = () => [
     uid: 'calvin-turn-spike',
     title: 'Turns failing in more sessions than usual',
     // Waits for #1834 (credits). Replay 12-14 to 12-28 (credits as openrouter authentication_failed): no firing; no hour
-    // had 3 failing sessions. Session-hours failing in the baseline: median 0, max 1.3%.
-    sql: spikeSql({ names: ['turn.ended', 'turn.abandoned'], fail: TURN_FAILED, minutes: 60, lo: 0.001, hi: 0.05 }),
+    // had 3 failing sessions. Session-hours failing in the baseline: median 0, max 1.3% (the 1% ceiling changes no firing).
+    sql: spikeSql({ names: ['turn.ended', 'turn.abandoned'], fail: TURN_FAILED, minutes: 60, lo: 0.001, hi: 0.01 }),
     value: 0,
     window: H(1) + 7 * 86400,
     noData: 'NoData',
@@ -355,7 +355,7 @@ WHERE ${TURN_FAILED} AND session_key != '' GROUP BY session_key`,
     // cs_8e6spdaq8vfd1h47 posting to a deleted channel 3,379 times (twice: it went quiet for 38 h), cs_6bbetxx8v0jtpb4v,
     // and one Slack thread with message_not_in_streaming_state (12-17, unsure).
     sql: `SELECT session_key, any(org_id) AS org_id, uniqExact(toStartOfFiveMinutes(occurred_at)) AS value FROM ${EVENTS(['surface.call'], recent(60))}
-WHERE JSONExtractString(data, 'status') = 'error' GROUP BY session_key`,
+WHERE JSONExtractString(data, 'status') = 'error' AND session_key != '' GROUP BY session_key`,
     value: 2,
     keepFiring: '12h',
     once: true,
@@ -367,7 +367,7 @@ WHERE JSONExtractString(data, 'status') = 'error' GROUP BY session_key`,
     title: 'Computer API: 503s in more sessions than usual',
     // Replaces api-api-503-ratio, which never fired in 14 days and missed the 12-25 16:27-17:27 outage. Replay: once,
     // 12-25 17:10-17:35 (6 sessions). Session-15-min pairs with a 503 in the baseline: median 0.23%, max 0.76%.
-    sql: spikeSql({ names: ['httpapi.request'], fail: STATUS_503, minutes: 15, lo: 0.0001, hi: 0.05 }),
+    sql: spikeSql({ names: ['httpapi.request'], fail: STATUS_503, minutes: 15, lo: 0.0001, hi: 0.01 }),
     value: 0,
     window: 900 + 7 * 86400,
     noData: 'NoData',
