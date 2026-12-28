@@ -36,8 +36,12 @@ const LIMITED = new Set(["ratelimited", "rate_limited", "http_429"]);
 const TOKEN_REFUSED = new Set(["invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive"]);
 /** Refusals that say the thread already is as asked: what an earlier try whose answer was lost left behind. */
 const ALREADY: Record<string, string> = { "reactions.add": "already_reacted", "reactions.remove": "no_reaction", "chat.delete": "message_not_found" };
-/** Slack's clock and ours, apart at most this much. */
-const SKEW_MS = 5_000;
+/**
+ * Slack's clock and ours, apart at most this much: our first answer to a thread was never less than 0.42 s after its
+ * own time (649 threads, 60 days). It is kept short because another writer's stream this long before a lost start,
+ * opened with the same words, would be taken for it.
+ */
+const SKEW_MS = 1_000;
 /** The page Slack gives an app outside its marketplace. */
 const PAGE = 15;
 /** What a posted message carries so that it can be told from others: `metadata`, which only the app's own reads show. */

@@ -245,6 +245,13 @@ class Thread {
     this.missed = true;
   }
 
+  /** The log was replaced under the fold: it is given up, and one begun afresh shows the new log. */
+  reset(from: string) {
+    this.show.give({ type: "left" });
+    this.kept = { saved: JSON.stringify(fresh({ session: { cwd: "/w", mode: "default" }, from })), cursor: 0 };
+    this.hold();
+  }
+
   /** A post of the platform's own. */
   post(key: string, text: string) {
     owePost(this.sql, { org: "org_1", thread, method: "chat.postMessage", args: { channel: "C1", thread_ts: thread.ts, blocks: [text] }, key });
@@ -483,6 +490,38 @@ describe("a thread, from the log to Slack", () => {
       idempotencyKey: expect.stringMatching(/^ses_a\/file\./),
       params: { sessionId: "ses_a", type: "delivery.failed", data: { surfaceId: "sf_0000000000000001", item: { kind: "file", id: "at_a.png" }, code: "restricted_action" } },
     });
+  });
+
+  for (const fault of ["lost", "slow", "behind", "dropped", "evict", "newer"] as const) {
+    it(`two messages that open the same way stay two, each whole: the second's start, ${fault}`, async () => {
+      const t = new Thread();
+      const answer = () => ((words = 0), says(5));
+      const next = (entries: Entry[]) => JSON.parse(JSON.stringify(entries).replaceAll("trn_1", "trn_2")) as Entry[];
+      t.slack.faults = { "chat.startStream": [undefined, fault] };
+      expect(await t.play([asked, ...answer(), ended, ...next([asked, ...answer(), ended])], 20)).toEqual([w(1, 5), w(1, 5)]);
+      expect(t.slack.faults["chat.startStream"]).toEqual([]);
+    });
+
+    it(`another writer's stream that opened the same way 2 s before (every stream opens with the same card) is left as it is: ${fault}`, async () => {
+      const t = new Thread();
+      t.slack.messages.push({ ts: `${START / 1_000 - 2}.000000`, user: "UBOT", text: "w1 w2 w3 w4 w5 ", blocks: [{ type: "task_update", title: "Started" }], open: false });
+      t.slack.faults = { "chat.startStream": [fault] };
+      expect(await t.play([asked, ...says(5), ended], 20)).toEqual([w(1, 5), w(1, 5)]);
+      expect(t.slack.faults["chat.startStream"]).toEqual([]);
+    });
+  }
+
+  it("a fold begun afresh leaves the old one's message as it stands and writes its own, under keys of its own", async () => {
+    const t = new Thread();
+    expect(await t.play([asked, ...says(20).slice(0, -1)])).toEqual([w(1, 20), "1 still streaming"]);
+    t.slack.faults = { "files.completeUploadExternal": ["refuse"] };
+    t.reset("7");
+    expect(await t.play([asked, ...says(5), file("a.png"), ended])).toEqual([w(1, 20), w(21, 25)]);
+    expect(t.recorded.map((r) => r.idempotencyKey)).toEqual([expect.stringMatching(/^ses_a\/.+@7$/)]);
+    const keys = t.sql.exec<{ key: string }>("SELECT key FROM _created WHERE key != '' ORDER BY rowid").map((r) => r.key);
+    expect(keys[0]).not.toContain("@");
+    expect(keys.slice(1).filter((k) => !k.endsWith("@7"))).toEqual([]);
+    expect(keys.length).toBeGreaterThan(1);
   });
 
   it("a post of the platform's own goes between, once", async () => {

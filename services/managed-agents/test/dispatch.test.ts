@@ -146,6 +146,21 @@ describe("dispatch", () => {
     });
   });
 
+  it("a create that landed and cannot be looked for is there alone for two minutes, and then twice", async () => {
+    await withThread("unreadable-landed", async (sql, thread) => {
+      const d = thread.dispatch(sql);
+      const from = thread.clock;
+      const sent: number[] = [];
+      thread.during = () => void sent.push(thread.clock - from);
+      thread.unreadable = true;
+      thread.faults = { post: ["lost"] };
+      expect(await d.create("a", post("a", "one"), 1)).toEqual({ type: "done", id: "m2" });
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toBeGreaterThanOrEqual(UNREADABLE_MS);
+      expect(thread.texts).toEqual(["one", "one"]);
+    });
+  });
+
   it("evicted while a create is out: the next instance finds it, and says when it holds something older", async () => {
     await withThread("evicted", async (sql, thread) => {
       thread.faults = { post: ["hang"] };
