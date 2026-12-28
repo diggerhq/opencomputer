@@ -163,14 +163,15 @@ HAVING count() >= 20`,
     summary: 'More than half of the turns started in the last hour carry no public_turn_id.',
   }),
   // `turns` reads copies its materialized views fill (work 216 gap 3). A view that stops copying leaves `turns` quiet, not
-  // broken, and the rules on `turns` see no data (state OK). The filters come from the views (copies.mjs). Always one row:
-  // 1 when no copy had 20 source rows, so no data means the query failed. ~0.3 s per evaluation (2026-12-28).
-  // Dry run 2026-12-21 15:00 to 12-28 15:00, hourly: every copy held every source row, never fired.
+  // broken, and the rules on `turns` see no data (state OK). The filters come from the views (copies.mjs). No sample
+  // minimum: copies hold exactly their source, and the trace copy sees a few rows an hour. Always one row: 1 when no
+  // copy had a source row, so no data means the query failed. ~0.3 s per evaluation (2026-12-28).
+  // Dry run 2026-12-21 15:00 to 12-28 15:00, hourly, any source row: every copy held every source row, never fired.
   rule({
     uid: 'calvin-copies-fill',
     title: 'Copies: a copy turns reads holds < 95% of its source rows in the last hour',
     sql: `SELECT if(count() = 0, 1, min(copied / source)) AS value FROM
-  (SELECT copy, sum(source) AS source, sum(copied) AS copied FROM (${fillSql('occurred_at > now() - INTERVAL 60 MINUTE')}) GROUP BY copy HAVING source >= 20)`,
+  (SELECT copy, sum(source) AS source, sum(copied) AS copied FROM (${fillSql('occurred_at > now() - INTERVAL 60 MINUTE')}) GROUP BY copy HAVING source > 0)`,
     op: 'lt',
     value: 0.95,
     forDur: '15m',
