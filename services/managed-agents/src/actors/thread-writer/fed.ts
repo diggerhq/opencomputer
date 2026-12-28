@@ -142,7 +142,15 @@ export class Fed {
     let made: Feed | undefined;
     made = new Feed(kept, {
       send: this.sender(row, place, () => made),
-      log: (after) => this.o.log(session, after),
+      // A read that fails is tried again by the feed, slower each time; said each time, or a writer that can never read its log looks well.
+      log: async (after) => {
+        try {
+          return await this.o.log(session, after);
+        } catch (error) {
+          this.o.emit("thread.log_unread", { epoch: after.epoch, seq: after.seq, message: String(error).slice(0, 200) }, "warn");
+          throw error;
+        }
+      },
       keep: (k, level) => {
         // After `erase` there is no row, so this would write nothing; neither is the dispatch asked anything.
         if (retired(this.o.sql)) return;

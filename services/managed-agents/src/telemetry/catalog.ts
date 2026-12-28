@@ -99,6 +99,9 @@ export const CATALOG = {
   'thread.writer_claimed': gateway('kept', 'wanted', 'city', 'same_city', 'made'),
   // A session's turn was announced to a writer that is not its own: `reason` retired (its session was deleted) | session | thread.
   'thread.open_refused': gateway('reason'),
+  // A read of the session's log failed (design 029 S4, catch-up). The feed reads again, slower each time: a writer
+  // that never reads its log is this event again and again, and no `thread.caught_up`.
+  'thread.log_unread': gateway('epoch', 'seq'),
   'host.connected': gateway('host_version'),
   'host.disconnected': gateway('host_version', 'close_code'),
   'interaction.received': gateway('kind'),

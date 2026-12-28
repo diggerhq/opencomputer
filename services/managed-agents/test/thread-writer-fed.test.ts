@@ -39,6 +39,8 @@ class World {
   levels = 0;
   /** How often the log was read. */
   reads = 0;
+  /** How many of the next reads of the log fail. */
+  fails = 0;
   /** How often a call that failed for good was handed over to be recorded in the log. */
   lost = 0;
   fed!: Fed;
@@ -69,6 +71,7 @@ class World {
       emit: (event, fields) => void this.emitted.push({ event, fields: (fields ?? {}) as Record<string, unknown> }),
       log: async (_session, after: At) => {
         this.reads++;
+        if (this.fails-- > 0) throw new Error("the log is not reached");
         const end = this.log.at(-1)?.seq ?? 0;
         if (after.seq > end) return { reset: { epoch: this.epoch, seq: end } };
         const events = this.log.filter((e) => e.seq > after.seq);
@@ -455,6 +458,24 @@ describe("the feed in the thread writer", () => {
       expect(world.text).toContain("w10");
       expect(world.caughtUp).toEqual([2]);
       expect(world.sent.map((c) => c.method)).toContain("chat.stopStream");
+    });
+
+    it("a read of the log that fails is said, once for each failure, and read again", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      await world.append([asked]);
+      world.lose([said("b1", 1, 10), done]);
+      world.fails = 1;
+      await tick(REREAD_MS);
+
+      await world.alarm();
+      expect(world.emitted.filter((e) => e.event === "thread.log_unread").map((e) => e.fields)).toEqual([{ epoch: 1, seq: 1, message: "Error: the log is not reached" }]);
+      // The alarm is still set, and its next read has what this one did not.
+      await tick(REREAD_MS);
+      await world.alarm();
+      expect(world.text).toContain("w10");
+      expect(world.emitted.filter((e) => e.event === "thread.log_unread").length).toBe(1);
     });
 
     it("the same after an eviction: the object that the alarm woke reads from its stored cursor", async () => {
