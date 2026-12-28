@@ -3,6 +3,7 @@
   "main": "worker.js",
   "compatibility_date": "2026-07-01",
   "workers_dev": true,
-  "durable_objects": { "bindings": [{ "name": "ACTOR", "class_name": "Actor" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Actor"] }]
+  "durable_objects": { "bindings": [{ "name": "ACTOR", "class_name": "Actor" }, { "name": "CARRIER", "class_name": "Carrier" }] },
+  "vars": { "AZURE_COMPUTER_REGION": "eastus" },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Actor"] }, { "tag": "v2", "new_sqlite_classes": ["Carrier"] }]
 }

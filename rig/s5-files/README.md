@@ -5,6 +5,8 @@ getting slower than it is now, when the machine fetches the file from Slack itse
 
 One Worker, `devin-s5-files`, with one Durable Object class. `POST /accept` starts a download in the actor, as the Slack
 actor would on accepting a message. `GET /file` asks a second actor (the check of who asks), then takes the bytes from the first.
+With `via`, the actor instead starts the download in an object of a second class, `Carrier`, made beside the hosts as `besideHosts`
+(#1762) makes them, and `GET /file` goes straight to that object. `new` is an object made for this one file; `awake` one object kept for all.
 Slack is played by a fixed public file on S3 in us-east-1, so no Slack token is needed.
 
 ## Run
@@ -24,7 +26,14 @@ Time it from a machine in Azure `eastus`, where the hosts are (Node 20 or later,
 RIG_KEY=… node time.mjs https://devin-s5-files.<subdomain>.workers.dev 60 | tee s5-files.tsv
 ```
 
-About 12 minutes, and about 6 GB downloaded; a p95 needs the 60 rounds. For a first look give `5` in place of `60` (1 minute).
+The objects beside the hosts are a second set, on the same deployment (deploy only while no run is going: it clears the actors' memory):
+
+```sh
+RIG_KEY=… node time.mjs https://devin-s5-files.<subdomain>.workers.dev 60 beside | tee s5-beside.tsv
+```
+
+Its actors are in `weur` and `wnam`. `awake` and `new` on the first two lines say where the objects beside the hosts ran: near the edge
+(`IAD`) is right. About 12 minutes too, or 1 minute for 5 rounds. The first set is about 12 minutes, and about 6 GB downloaded; a p95 needs the 60 rounds. For a first look give `5` in place of `60` (1 minute).
 
 Send back the whole output. Its first two lines say where the edge and the actors ran: if an actor is not in the region it is
 named for (`enam`, `weur`), say so. `failed` at the end should be 0.
@@ -33,6 +42,10 @@ named for (`enam`, `weur`), say so. `failed` at the end should be 0.
 
 - `direct` is today's way. Each `platform` way is held against it at the same size.
 - 243 and 344 ms are production's p5 and p50 from accepting a file message to the runner having it.
+- `direct` is not what people feel today, which is 130/593 ms (p50/p95, 63 file messages in 14 days): it lacks Slack's own time
+  to a first byte. The `beside` rows asked after 243 and 344 ms are the ones that stand for production: the runner's GET finds no
+  connection open. `connection open` is not a case that happens (work 211, S5).
+- `early` in `held`: the GET reached the object before the actor's call did, and waited for it.
 - `held` counts what the GET found: `ready` (all of it had arrived), `pending` (on its way), `none` (not started).
 - It passes when `asked after 243 ms` and `asked after 344 ms` are no slower than `direct`, p50 and p95, in the regions actors run in.
 - Not in it: api-edge's own check of the key, and Slack's own time to a first byte, which is likely longer than S3's. The

@@ -1,14 +1,14 @@
-// node time.mjs <worker url> [rounds]   with RIG_KEY in the environment. Node 20 or later, no packages.
+// node time.mjs <worker url> [rounds] [held | beside]   with RIG_KEY in the environment. Node 20 or later, no packages.
 import https from "node:https";
 import http from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 
-const [base, rounds = "60"] = process.argv.slice(2);
+const [base, rounds = "60", set = "held"] = process.argv.slice(2);
 const key = process.env.RIG_KEY;
-if (!base || !key) throw new Error("usage: RIG_KEY=… node time.mjs <worker url> [rounds]");
+if (!base || !key || !["held", "beside"].includes(set)) throw new Error("usage: RIG_KEY=… node time.mjs <worker url> [rounds] [held | beside]");
 const SOURCE = "https://noaa-ghcn-pds.s3.amazonaws.com/ghcnd-stations.txt";
-const REGIONS = ["enam", "weur"];
+const REGIONS = set === "held" ? ["enam", "weur"] : ["weur", "wnam"];
 const SIZES = [50_000, 1_000_000, 8_000_000];
 const auth = { authorization: `Bearer ${key}` };
 const kept = new https.Agent({ keepAlive: true });
@@ -32,7 +32,7 @@ function get(url, { headers = {}, method = "GET", agent = false } = {}) {
 }
 
 // `wait`: from accept to the runner's GET. 243 and 344 ms are production's p5 and p50.
-const MODES = {
+const HELD = {
   direct: {},
   "platform, not started early": { region: true },
   "platform, asked after 243 ms": { region: true, wait: 243 },
@@ -40,14 +40,25 @@ const MODES = {
   "platform, bytes waiting": { region: true, wait: 1000 },
   "platform, bytes waiting, connection open": { region: true, wait: 1000, agent: kept },
 };
+// The download runs in an object beside the hosts, started by the actor: one made for this file, or one already awake.
+const BESIDE = {
+  direct: {},
+  "beside, new, asked after 243 ms": { region: true, wait: 243, via: "new" },
+  "beside, new, asked after 344 ms": { region: true, wait: 344, via: "new" },
+  "beside, awake, asked after 243 ms": { region: true, wait: 243, via: "awake" },
+  "beside, awake, asked after 344 ms": { region: true, wait: 344, via: "awake" },
+};
+const MODES = set === "held" ? HELD : BESIDE;
 
 async function once(m, region, bytes) {
   if (!m.region) return get(SOURCE, { headers: { range: `bytes=0-${bytes - 1}` } });
-  const q = `region=${region}&bytes=${bytes}&id=${randomUUID()}`;
+  const q = `region=${region}&bytes=${bytes}&id=${randomUUID()}${m.via ? `&via=${m.via}` : ""}`;
   if (m.wait !== undefined) {
     const a = await get(`${base}/accept?${q}`, { method: "POST", headers: auth, agent: kept });
     if (a.status !== 204) throw new Error(`accept answered ${a.status}`);
-    await sleep(m.wait);
+    // `beside`: counted from the actor's accept, so the answer's way back (half the call) is part of the wait. In `held` it is
+    // not, as in the runs already made: those rows have that much more of a head start (about 45 ms from Europe).
+    await sleep(m.via ? Math.max(0, m.wait - a.total / 2) : m.wait);
   }
   return get(`${base}/file?${q}`, { headers: auth, agent: m.agent });
 }
