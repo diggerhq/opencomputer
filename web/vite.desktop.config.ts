@@ -28,7 +28,8 @@ function reachEdge(): Plugin {
 // by the Electron shell from its own origin. `npm run build:desktop`.
 export default defineConfig({
   plugins: [react(), tailwindcss(), reachEdge()],
-  base: './',
+  // Both apps serve it at the root of an origin, and may reload it at /thread/…: not './'.
+  base: '/',
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
