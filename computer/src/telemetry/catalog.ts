@@ -116,10 +116,12 @@ export const CATALOG = {
   // written → its first output item) and the `service_tier` it was served on. Over a WebSocket each response is one
   // (`transport` websocket, `prewarm` for its warm-up) and the connection one more (`responses` it carried, `closed`).
   // A 200 event stream says whether it was read (`stream_watched`: false when compressed) and the class of an error
-  // event in it (`stream_error`: rate_limited, overloaded, other), which makes the request failed.
+  // event in it (`stream_error`: rate_limited, overloaded, other), which makes the request failed. A 429 says which
+  // limit it is from its headers (work 216): `retry_after_s`, `should_retry`, `limit_status` (Anthropic's unified status:
+  // allowed, allowed_warning, rejected) and `limit_claim` (its representative claim).
   // `refusal` is `credits` when the provider refused for credit (402, or a 403 "key limit exceeded"), not for the key.
   'model.request': host('status', 'route', 'stream', 'overhead_us', 'ttfb_ms', 'first_output_ms', 'service_tier', 'stream_error', 'stream_watched', 'key', 'swapped',
-    'conn_wait_ms', 'conn_reused', 'transport', 'prewarm', 'responses', 'closed', 'refusal'),
+    'conn_wait_ms', 'conn_reused', 'transport', 'prewarm', 'responses', 'closed', 'refusal', 'retry_after_s', 'should_retry', 'limit_status', 'limit_claim'),
   'model.held': host('held_ms', 'released'),
   'model.denied': host('reason', 'route', 'suppressed'),
   'model.proxy_started': host('version', 'bindings'),

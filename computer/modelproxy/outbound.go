@@ -113,6 +113,7 @@ func (o *outbound) modifyResponse(res *http.Response) error {
 	}
 	st.status = res.StatusCode
 	st.stream = isEventStream(res.Header.Get("Content-Type"))
+	st.limit = limitFactsOf(res.StatusCode, res.Header)
 	o.observe(st, res)
 	res.Body = &upstreamBody{ReadCloser: res.Body, st: st}
 	if (st.rs.responses || st.stream) && res.StatusCode == http.StatusOK && res.Header.Get("Content-Encoding") == "" {

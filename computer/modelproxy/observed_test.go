@@ -163,3 +163,43 @@ func TestCreditRefusalClass(t *testing.T) {
 		}
 	}
 }
+
+// A 429's model.request says which limit it is, from its headers alone; a
+// 200's says nothing of limits (work 216).
+func TestRateLimitFacts(t *testing.T) {
+	var n atomic.Int64
+	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Retry-After", "7")
+		w.Header().Set("X-Should-Retry", "true")
+		w.Header().Set("Anthropic-Ratelimit-Unified-Status", "Allowed_Warning")
+		w.Header().Set("Anthropic-Ratelimit-Unified-Representative-Claim", "five_hour")
+		if n.Add(1) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+		io.WriteString(w, `{}`)
+	})
+	h := newHarness(t, up, harnessOpts{})
+	k := h.dialControl()
+	h.bindReady(k, testCaller, "s1", "tok", "fpA")
+
+	if st := doReq(t, h, testCaller, h.messagesReq(context.Background())); st != 429 {
+		t.Fatalf("status %d", st)
+	}
+	e := k.waitFor(isRoute("messages"))
+	d := evData(e)
+	if e["error_type"] != "provider_rate_limited" || d["retry_after_s"] != float64(7) || d["should_retry"] != true ||
+		d["limit_status"] != "allowed_warning" || d["limit_claim"] != "five_hour" {
+		t.Fatalf("429 event %v", e)
+	}
+	if st := doReq(t, h, testCaller, h.messagesReq(context.Background())); st != 200 {
+		t.Fatalf("status %d", st)
+	}
+	d = evData(k.waitFor(isRoute("messages")))
+	for _, f := range []string{"retry_after_s", "should_retry", "limit_status", "limit_claim"} {
+		if _, ok := d[f]; ok {
+			t.Fatalf("200 event has %s: %v", f, d)
+		}
+	}
+}
