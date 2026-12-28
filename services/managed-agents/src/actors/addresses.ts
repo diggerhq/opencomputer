@@ -1,9 +1,10 @@
 // How one actor reaches another (spec 17): a typed stub by name. The only place a binding is read.
 //
-// Every Computer, Live and SessionLog is made beside the hosts (deployment-region.ts `besideHosts`).
+// Every Computer, Live, SessionLog and Org is made beside the hosts (deployment-region.ts `besideHosts`).
 // The hint counts when an object is first reached and is ignored ever after, so it is given on every call.
 // A log made before the hint stays where it fell until its session ends; no lookup of where its Computer
-// is: a Computer still far is being moved beside the hosts (design 029).
+// is: a Computer still far is being moved beside the hosts (design 029). An Org made before the hint stays
+// where it fell: every machine-side caller of it is beside the hosts, and moving one is its own piece.
 
 import { besideHosts, type HostRegionEnv } from "../deployment-region.js";
 import type { SessionLogRpc } from "./session-log/contract.js";
@@ -29,10 +30,10 @@ export interface ActorEnv extends HostRegionEnv {
   CI_QUEUE?: DurableObjectNamespace;
 }
 
-/** For objects that hold no stream with a host; a Computer, a Live or a SessionLog goes through `besideHosts`. */
+/** For objects that hold no stream with a host; a Computer, a Live, a SessionLog or an Org goes through `besideHosts`. */
 const stub = <T>(objects: DurableObjectNamespace, name: string): T => objects.getByName(name) as unknown as T;
 
-export const orgOf = (env: ActorEnv, org: string) => stub<OrgRpc>(env.ORGS, org);
+export const orgOf = (env: ActorEnv, org: string) => besideHosts(env.ORGS, org, env) as unknown as OrgRpc;
 export const logOf = (env: ActorEnv, sessionId: string) => besideHosts(env.SESSION_LOG, sessionId, env) as unknown as SessionLogRpc;
 /** A machine's Computer. The organization's first machine is named by the organization's id (spec 34.1). */
 export const computerOf = (env: ActorEnv, machine: string) => besideHosts(env.COMPUTERS, machine, env) as unknown as ComputerRpc;
