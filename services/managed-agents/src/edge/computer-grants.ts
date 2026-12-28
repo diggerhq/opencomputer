@@ -110,9 +110,8 @@ export function reachableGrantedConnections(
  * everyone.
  */
 async function grantAudience(env: Env, identity: RequestIdentity): Promise<ComputerGrantAudience | null> {
-  const computers = env.COMPUTERS as DurableObjectNamespace<ComputerDurableObject> | undefined;
-  return identity.sessionKey && computers
-    ? await besideHosts(computers, identity.accountId, env).grantAudience(identity.sessionKey)
+  return identity.sessionKey && env.COMPUTERS
+    ? await besideHosts(env.COMPUTERS as DurableObjectNamespace<ComputerDurableObject>, identity.accountId, env).grantAudience(identity.sessionKey)
     : null;
 }
 

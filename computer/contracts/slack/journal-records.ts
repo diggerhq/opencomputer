@@ -1,0 +1,107 @@
+// The journal, read as the thread fold hears a session (thread-fold.ts): each
+// event and live delta becomes the records a harness would have given the
+// runner for it. Plain state, no clock, no call.
+//
+// What the journal does not say is not made up here: where a model call began
+// to answer and where reasoning began are records the feed has to carry
+// besides (design 029, S3); a caller that has them gives them to the fold
+// itself, and tells this reader of an open reasoning block with `began`.
+//
+// Read so far: a person's message, text, reasoning, tool calls, usage, a
+// turn's end. Not yet: asks, subagents, files, compaction, a harness that died.
+
+import { SILENT } from './silent.js';
+import type { FoldInput, Heard } from './thread-fold.js';
+
+/** A journal event or a live delta, as far as it is read here. */
+export interface Reported {
+  type: string;
+  turnId?: string | null;
+  data: unknown;
+}
+
+export interface Reader {
+  /** The open text and reasoning blocks. */
+  text?: string;
+  thinking?: string;
+  /** The open text block's deltas so far. */
+  said: string;
+  /** Tool calls announced before their input was whole. */
+  prepared: Record<string, true>;
+  costUsd?: number;
+}
+
+export const reader = (): Reader => ({ said: '', prepared: {} });
+
+/** A reasoning block began, known from beside the journal: its deltas belong to it. */
+export function began(r: Reader, id: string) {
+  r.thinking = id;
+}
+
+type In = FoldInput extends infer I ? (I extends { at: number } ? Omit<I, 'at'> : never) : never;
+
+/** The fold's inputs for one event or delta, in order; the caller adds the time. */
+export function read(r: Reader, x: Reported): In[] {
+  // biome-ignore lint/suspicious/noExplicitAny: journal data is read by its event type, as a client of the wire would
+  const d = x.data as any;
+  const turn = x.turnId ?? undefined;
+  const records = (...rs: Heard[]): In[] => rs.map((record) => ({ type: 'record', ...(turn ? { turn } : {}), record }));
+  const live = (kind: 'text' | 'thinking'): Heard[] => {
+    const out: Heard[] = [];
+    if (!r[kind]) out.push({ t: 'block', phase: 'start', id: (r[kind] = d.blockId as string), kind });
+    out.push({ t: 'live', kind, id: r[kind]!, delta: d.text });
+    if (kind === 'text') r.said += d.text;
+    return out;
+  };
+  const end = (kind: 'text' | 'thinking'): Heard[] => {
+    const id = r[kind];
+    r[kind] = undefined;
+    return id ? [{ t: 'block', phase: 'end', id, kind }] : [];
+  };
+  switch (x.type) {
+    case 'message.received': {
+      // Who it is from and whether it addresses the agent is in the journal only inside the text written for the model.
+      const m = /^\[Slack: from [^\n]*?\(<@(\w+)>\)[^\n]*?, (mentions you|does not mention you)[^\n]*\]\n/.exec(d.input);
+      return [{ type: 'message', turn: turn ?? '', ...(m ? { person: m[1] } : {}), addressed: !m || m[2] === 'mentions you' }];
+    }
+    case 'reasoning.delta':
+      return records(...live('thinking'));
+    case 'reasoning.completed':
+      return records(...end('thinking'), { t: 'thinking', delta: d.text });
+    case 'message.delta':
+      return records(...live('text'));
+    case 'message.completed': {
+      // What the whole text has beyond its deltas was held back to the block's end; the journal has it only here.
+      const whole = d.text as string;
+      const rest: Heard[] = r.text && whole.startsWith(r.said) && whole.length > r.said.length ? [{ t: 'live', kind: 'text', id: r.text, delta: whole.slice(r.said.length) }] : [];
+      const ended = end('text');
+      r.said = '';
+      return records(...rest, ...ended, { t: 'text', delta: whole }, { t: 'message' });
+    }
+    case 'tool.preparing':
+      r.prepared[d.callId] = true;
+      return records({ t: 'block', phase: 'start', id: d.callId, kind: 'tool', name: d.toolName });
+    case 'tool.started': {
+      const was = r.prepared[d.callId];
+      delete r.prepared[d.callId];
+      return records(...(was ? ([{ t: 'block', phase: 'end', id: d.callId, kind: 'tool' }, { t: 'message' }] as Heard[]) : []), { t: 'tool', id: d.callId, name: d.toolName, input: d.input, ...(d.parentCallId ? { parent: d.parentCallId } : {}) });
+    }
+    case 'tool.completed':
+      return records({ t: 'tool_result', id: d.callId, ok: true, output: d.output });
+    case 'tool.failed':
+      return d.settledBy ? [] : records({ t: 'tool_result', id: d.callId, ok: false, output: d.message });
+    case 'usage.recorded':
+      r.costUsd = d.costUsd === null ? undefined : Number(d.costUsd);
+      return d.usedTokens === null ? [] : records({ t: 'request', phase: 'end', usage: { input: d.usedTokens } });
+    case 'turn.completed':
+      return records(
+        ...(d.silent ? ([{ t: 'block', phase: 'start', id: 'silent', kind: 'text' }, { t: 'live', kind: 'text', id: 'silent', delta: SILENT }, { t: 'block', phase: 'end', id: 'silent', kind: 'text' }, { t: 'text', delta: SILENT }] as Heard[]) : []),
+        { t: 'turn_ended', reason: 'done', ...(r.costUsd === undefined ? {} : { costTotalUsd: r.costUsd }) },
+      );
+    case 'turn.cancelled':
+      return records({ t: 'turn_ended', reason: 'interrupted' });
+    case 'turn.failed':
+      return d.error.code === 'runtime_failed' ? [] : records({ t: 'turn_ended', reason: 'error', detail: d.error.message });
+  }
+  return [];
+}

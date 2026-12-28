@@ -28,21 +28,14 @@ import type { WebClient } from '@slack/web-api';
 import type { KnownBlock } from '@slack/types';
 import { log } from '../log.js';
 import { clip } from '../../contracts/slack/message-render.js';
-import { appendText, type Block, cards, endsWithText, type Input, type Intent, isEmpty, isFull, isOpened, type Item, openTasks, step, type Task, type Writer, writer } from '../../contracts/slack/message-writer.js';
+import { appendText, cards, endsWithText, type Input, type Intent, isEmpty, isFull, isOpened, type Item, openTasks, step, type Task, type Writer, writer } from '../../contracts/slack/message-writer.js';
+import { messageCall, type Target } from '../../contracts/slack/slack-call.js';
 import { placeholderWrites, queuedSince, textQueuedSince, textSources } from './surface-meter.js';
 import { joined, type TextSource } from './text-source.js';
 
 export type { Item, Task, TaskStatus } from '../../contracts/slack/message-writer.js';
 
-/** The writer passes a caller's blocks through as it got them, typed only by `type`; here they are Slack's again. */
-const slack = (blocks: Block[]) => blocks as KnownBlock[];
-
-export interface Target {
-  channel: string;
-  threadTs?: string; // undefined = top-level (code channel)
-  recipientUserId: string;
-  recipientTeamId?: string;
-}
+export type { Target } from '../../contracts/slack/slack-call.js';
 
 const NATIVE_FLUSH_MS = Number(process.env.FLUSH_MS ?? 600);
 
@@ -204,53 +197,29 @@ export class Segment {
     else log.error('segment', (e as { data?: unknown })?.data ?? e);
   }
 
-  /** The call an intent names, to this message's place in Slack. */
+  /** The call an intent names (contracts/slack/slack-call.ts), to this message's place in Slack. */
   private async send(i: Intent): Promise<{ ts?: string } | undefined> {
     await undefined; // a call goes out after what asked for it has returned, as when each waited its turn in a chain
-    const t = this.target;
+    if (i.op === 'stop') this.decided ??= { status: typeof this.status === 'function' ? this.status() : this.status };
+    const { method, args } = messageCall(this.target, i, this.decided?.status);
     const chat = this.client.chat;
-    const again = (args: object) => (e: unknown) => (this.unstamp(args), Promise.reject(e));
-    switch (i.op) {
-      case 'start': {
-        // thread_ts is typed as required; omitting it streams a top-level
-        // message, which Slack allows in code channels.
-        const args = {
-          channel: t.channel,
-          ...((t.threadTs ? { thread_ts: t.threadTs } : {}) as { thread_ts: string }),
-          recipient_user_id: t.recipientUserId,
-          ...(t.recipientTeamId ? { recipient_team_id: t.recipientTeamId } : {}),
-          task_display_mode: 'timeline',
-          chunks: i.chunks,
-        };
-        // Telemetry tells the opening card apart from the first real content (surface-meter.ts).
-        if (i.placeholder) placeholderWrites.add(args);
-        return chat.startStream(this.stamp(args)).catch(again(args));
-      }
-      case 'append': {
-        const args = this.stamp({ channel: t.channel, ts: i.ts, chunks: i.chunks });
-        return chat.appendStream(args).catch(again(args));
-      }
-      case 'stop': {
-        this.decided ??= { status: typeof this.status === 'function' ? this.status() : this.status };
-        const status = this.decided.status;
-        const args = this.stamp({
-          channel: t.channel,
-          ts: i.ts,
-          ...(i.chunks.length ? { chunks: i.chunks } : {}),
-          ...(i.blocks ? { blocks: slack(i.blocks) } : {}),
-          ...(status ? { session_status: status } : {}),
-        });
-        return chat.stopStream(args).catch(again(args));
-      }
-      case 'post': {
-        const args = { channel: t.channel, ...(t.threadTs ? { thread_ts: t.threadTs } : {}), text: ' ', blocks: slack(i.blocks) };
-        if (i.placeholder) placeholderWrites.add(args);
-        return chat.postMessage(this.stamp(args));
-      }
-      case 'update':
-        return chat.update(this.stamp({ channel: t.channel, ts: i.ts, text: ' ', blocks: slack(i.blocks) }));
-      case 'delete':
-        return void (await chat.delete({ channel: t.channel, ts: i.ts }));
+    // Telemetry tells the opening card apart from the first real content (surface-meter.ts).
+    if ((i.op === 'start' || i.op === 'post') && i.placeholder) placeholderWrites.add(args);
+    if (method !== 'chat.delete') this.stamp(args);
+    const again = (e: unknown) => (this.unstamp(args), Promise.reject(e));
+    switch (method) {
+      case 'chat.startStream':
+        return chat.startStream(args as unknown as Parameters<typeof chat.startStream>[0]).catch(again);
+      case 'chat.appendStream':
+        return chat.appendStream(args as unknown as Parameters<typeof chat.appendStream>[0]).catch(again);
+      case 'chat.stopStream':
+        return chat.stopStream(args as unknown as Parameters<typeof chat.stopStream>[0]).catch(again);
+      case 'chat.postMessage':
+        return chat.postMessage(args as unknown as Parameters<typeof chat.postMessage>[0]);
+      case 'chat.update':
+        return chat.update(args as unknown as Parameters<typeof chat.update>[0]);
+      case 'chat.delete':
+        return void (await chat.delete(args as unknown as Parameters<typeof chat.delete>[0]));
     }
   }
 
