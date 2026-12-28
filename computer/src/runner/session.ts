@@ -21,19 +21,19 @@ import type { AgentsPanel } from './agents.js';
 import type { History, Segment, Task } from './segment.js';
 import { bashDetails, editStats, HIDDEN_TOOLS, fmtStatus, summarizeOutput, todoDetails, toolTitle } from './format.js';
 import { gitDiff } from '../workspace.js';
-import { safeKey } from '../workspaces/index.js';
+import { sessionNames } from './spec-view.js';
 import type { Attachment } from './attachments.js';
 import { labelled, type Mentioned } from './names.js';
 import { log } from '../log.js';
 import type { PermissionMode } from '../protocol.js';
 import { attends, fromOther, senderOf } from './not-the-persons.js';
-import { prefaced, turned } from './role-notes.js';
 import { fileSender, type FileSender, type FileUpload } from './send-file.js';
 import { fmtBytes } from './format.js';
 import { cardSender } from './post-card.js';
 import { TIERS, takeTier } from '../tiers.js';
 import { FIRST_THINKING_CARD_MS, OPENING_THINKING_CARD_MS, THINKING_CARD_MS, ThinkingCards } from './thinking.js';
 import { ReminderFilter } from './stream.js';
+import { TextTrail } from './text-source.js';
 import { Silence, Unmarking, unmarked } from './silence.js';
 import { SILENT } from './system-prompt.js';
 import { close, type Compactor, type Gate, type Harness, type HarnessEvent, type HarnessKind, type Running, type StartSpec, type TaskRecord } from './harness/types.js';
@@ -81,8 +81,8 @@ export class Session {
   });
   /** A message went into the current harness; until then a credential change may replace it (prewarm). */
   private used = false;
-  /** The role note (role-notes.ts) went into the current harness's context, and no compaction has summarised it since. */
-  private noted = false;
+  /** The harness conversation the session goes on in was adopted and has no message yet, so there is nothing to resume. */
+  private blank = false;
   private touched = false;
   private timeline = new Timeline(
     () => this.out,
@@ -94,7 +94,7 @@ export class Session {
   private thinking = new ThinkingCards(this.timeline, () => this.hooks.turns?.thinkingShown());
   readonly compaction = new Compaction(
     this.timeline,
-    (f) => ((this.noted = false), this.hooks.turns?.compacted(f)),
+    (f) => (this.hooks.start?.lost(), this.hooks.turns?.compacted(f)),
     () => this.busy,
   );
   readonly shadow: Compactor;
@@ -107,8 +107,8 @@ export class Session {
   });
   /** The current text block, less a SILENT at either end. */
   private block?: Unmarking;
-  /** When the oldest model text not yet passed to the segment was made (`performance.now()`): held text is timed from the model's delta, not its release (design 022, 8.2). */
-  private heldSince?: number;
+  /** The model text not yet passed to the segment: held text is timed from the model's delta, not its release (design 022, 8.2). */
+  private trail = new TextTrail();
   readonly silence = new Silence();
   /** This turn showed something besides thinking. */
   private spoke = false;
@@ -127,7 +127,7 @@ export class Session {
   private streamedText = false;
   readonly notes = new LateNotes(() => this.busy, (t) => ((this.pending = true), Effect.runSync(this.ensureHarness().send({ text: t, attachments: [] }, 'steer')))); // no person's message: unrecorded
   readonly sendFile: FileSender; // send_file and `calvin-send-file` (the runner serves it): one limit for both
-  readonly postCard = cardSender((text, blocks) => this.below(async (b) => void (await b, await this.thread.post(text, blocks))), (b) => this.hooks.secrets?.foundIn(b));
+  readonly postCard = cardSender((text, blocks) => this.below(async (b) => void (await b, await this.thread.post(text, blocks))), (b) => this.hooks.secrets?.foundIn(b), (at) => this.hooks.turns?.cardPosted(at));
 
   constructor(
     public info: SessionInfo,
@@ -139,7 +139,7 @@ export class Session {
   ) {
     this.shadow = kind.compactor?.(this) ?? NO_COMPACTOR;
     this.thread = isSurface(client) ? client : new SlackSurface(client, info as ThreadInfo);
-    this.fresh = !info.sdkSessionId;
+    this.fresh = !info.sdkSessionId && !info.began;
     this.sendFile = fileSender({
       cwd: info.cwd,
       slack: this.thread.slack ? (f) => this.below((b) => this.thread.upload(f, b)) : undefined,
@@ -168,7 +168,7 @@ export class Session {
   get isBusy() { return this.busy; }
 
   /** The thread's id in a copyable form: the fork directory and branch suffix (`sp/<id>`). */
-  get threadId() { return safeKey(this.info.key); }
+  get threadId() { return sessionNames(this.info).storage.dir; }
 
   private get out(): Segment {
     if (this.seg?.full) this.rotate();
@@ -191,8 +191,9 @@ export class Session {
     this.shadow.cancel();
     this.info.userId = userId ?? this.info.userId;
     if (role !== 'participant') this.driver = role === 'driver' ? userId : undefined;
-    const urgent = raw.startsWith('!!');
-    const { tier, rest: typed } = takeTier(urgent ? raw.slice(2).trim() : raw);
+    const bang = raw.startsWith('!!');
+    const urgent = bang && !(this.busy && this.compaction.running); // a compaction is stopped by a stop only: the message steers
+    const { tier, rest: typed } = takeTier(bang ? raw.slice(2).trim() : raw);
     const intro = this.intro();
     if (tier) {
       await intro; // the model switch answers below the intro
@@ -200,20 +201,21 @@ export class Session {
       if (!typed && !(await files).length) return;
     }
     const named = mentioned === undefined ? typed : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned));
+    const start = this.hooks.start?.read(this.busy && !urgent);
     const [text, atts] = await Promise.all([named, files]);
     // What the model reads; the log keeps the text as sent.
     const person = !senderOf(from?.actor);
-    const input = from?.sender ? fromOther(from.sender, text) : text;
-    if (await replyToPrompts(this, input, userId ?? '', from, (declined) => this.hooks.api?.replied(text, userId, declined, from) ?? 0)) return void (person && this.silence.joined());
+    const input = () => (from?.sender ? fromOther(from.sender, text, this.hooks.start?.speaker(from.actor)) : text); // read once `start` is
+    if (await replyToPrompts(this, input(), userId ?? '', from, (declined) => this.hooks.api?.replied(text, userId, declined, from) ?? 0)) return void (person && this.silence.joined());
     // `!! text` is Esc + type: stop what's running, then redirect. The API records the message before the harness stops.
     const stopping = urgent && this.busy;
     if (stopping) this.hooks.api?.sent(text, userId, false, from);
     if (stopping) await (this.hooks.turns?.interrupting('interrupted'), this.stopTurn());
-    else if (this.busy) this.rotate();
+    await start;
+    if (!stopping && this.busy) this.rotate();
     const h = this.ensureHarness();
-    const asked = mentioned === false ? input : turned(this.hooks.work, input);
-    const body = this.notes.with(this.noted ? asked : prefaced(this.hooks.work, asked, this.hooks.page?.note()));
-    (this.used = true), (this.noted = true);
+    const body = this.notes.with(this.hooks.start?.before(input(), mentioned === false, () => this.hooks.api?.earlier() ?? '') ?? input());
+    this.used = true;
     if (this.busy) this.pending = true;
     if (!stopping) this.hooks.api?.sent(text, userId, this.busy && !urgent, from);
     // Mid-turn messages land at the next tool boundary, like Claude Code's queue.
@@ -246,7 +248,7 @@ export class Session {
   }
 
   /** Takes back the steer sent as `id` if the agent has not read it (the app's Edit and Remove): true when gone. */
-  async withdraw(id: string) { const h = this.busy ? this.run?.harness : undefined; return h?.withdraw ? Effect.runPromise(h.withdraw(id)) : false; }
+  async withdraw(id: string) { const h = this.busy ? this.run?.harness : undefined; return h?.withdraw ? Effect.runPromise(h.withdraw(id)).then((gone) => (gone && this.hooks.turns?.withdrawn(id), gone)) : false; }
   /** The harness would not stop (the API's 10 s): its process ends, and the pump ends the turn `crashed`. */
   kill() { this.run && close(this.run); }
   get asks() { return this.hooks.api?.asks; }
@@ -295,8 +297,9 @@ export class Session {
   /** The harness, started if it is not up. */
   ensureHarness(): Harness {
     if (this.run) return this.run.harness;
-    (this.used = false), (this.noted = false);
-    const run = (this.run = this.kind.start(this.spec()));
+    const spec = this.spec();
+    (this.used = false), this.hooks.start?.lost(!spec.resume, () => this.silence.person);
+    const run = (this.run = this.kind.start(spec));
     // Up once its start-up handshake answers, before any turn when prewarmed.
     Effect.runPromise(run.harness.ready).then(
       () => this.run === run && this.hooks.turns?.harnessStarted(run.harness.startup),
@@ -309,7 +312,7 @@ export class Session {
   /** What a harness for this session starts with, now. */
   spec(): StartSpec {
     const { cwd, sdkSessionId, mode } = this.info;
-    return { cwd, resume: sdkSessionId, mode, model: this.model, effort: effortOf(this.info), speed: speedOf(this.info), gate: this.gate, tools: { cwd: () => cwd, hooks: this.hooks, sendFile: this.sendFile, postCard: this.postCard, remind: this.remind } };
+    return { cwd, resume: this.blank ? undefined : sdkSessionId, mode, model: this.model, effort: effortOf(this.info), speed: speedOf(this.info), gate: this.gate, tools: { cwd: () => cwd, hooks: this.hooks, sendFile: this.sendFile, postCard: this.postCard, remind: this.remind } };
   }
 
   /** What a turn about to end with `last` is asked first (page.ts). */
@@ -317,13 +320,13 @@ export class Session {
 
   /** A claimed spare's harness (work 069, harness/claude/spare.ts): already up, as a prewarmed one is. */
   claimed(run: Running, parkedMs?: number) {
-    (this.run = run), (this.used = false), (this.noted = false), this.hooks.turns?.harnessStarted({ parkedMs }), void this.pump(run);
+    (this.run = run), (this.used = false), this.hooks.start?.lost(true), this.hooks.turns?.harnessStarted({ parkedMs }), void this.pump(run);
   }
 
-  /** Continue on a compacted fork (harness/claude/shadow.ts): it replaces the harness as prewarm(true) does, and its id is persisted. */
-  adopt(run: Running, sdkSessionId: string, ctxTokens: number) {
+  /** Continue on a compacted fork, or on a new conversation (`anew`), of harness/claude/shadow.ts: it replaces the harness as prewarm(true) does, and its id is persisted. */
+  adopt(run: Running, sdkSessionId: string, ctxTokens: number, anew = false) {
     const old = this.run;
-    (this.run = run), (this.info.sdkSessionId = sdkSessionId), (this.ctxTokens = ctxTokens), (this.noted = false);
+    (this.run = run), (this.info.sdkSessionId = sdkSessionId), (this.ctxTokens = ctxTokens), (this.blank = anew), this.hooks.start?.lost(anew);
     old && close(old), this.persist();
     if (this.info.kind === 'channel') void this.updateContextBar();
     void this.pump(run);
@@ -374,7 +377,7 @@ export class Session {
     this.silence.event(e);
     switch (e.t) {
       case 'session':
-        this.info.sdkSessionId = e.ref.id;
+        (this.info.sdkSessionId = e.ref.id), (this.blank = false);
         this.info.model = e.model;
         this.persist();
         if (e.note) void this.say(e.note);
@@ -403,12 +406,12 @@ export class Session {
             this.spoke = true;
             this.timeline.setTask({ id: e.id, name: e.name, title: `${e.name}…`, status: 'in_progress' });
           }
-        } else if (e.kind === 'text') this.block = new Unmarking();
+        } else if (e.kind === 'text') (this.block = new Unmarking()), this.trail.began(e.id);
         return;
       case 'live':
         this.output();
         if (e.kind === 'thinking') return this.thinking.delta(e.id, e.delta);
-        if (e.delta) (this.streamedText = true), (this.heldSince ??= performance.now());
+        if (e.delta) (this.streamedText = true), this.trail.heard(e, this.hooks.api?.textItem?.(e.id));
         return this.emit(this.textFilter.push(e.delta));
       case 'message':
         return this.output();
@@ -452,14 +455,13 @@ export class Session {
     t = this.block ? this.block.push(t, end) : unmarked(t);
     if (t && first && this.seg?.endsWithText()) this.out.text('\n\n');
     if (!t) {
-      if (end) this.heldSince = undefined; // a block that showed nothing (whitespace, SILENT, all filtered) leaves no stamp for the next
+      if (end) this.trail.drop(); // a block that showed nothing (whitespace, SILENT, all filtered) leaves no stamp for the next
       return;
     }
     if (t.trim()) this.spoke = true;
     this.timeline.closeRun();
     this.maybeFold();
-    this.out.text(t, this.heldSince);
-    this.heldSince = undefined;
+    this.out.text(t, this.trail.release());
   }
 
   /** Subagent lifecycle → the agents panel. Arrives during and after turns. */
@@ -519,7 +521,7 @@ export class Session {
     clearInterval(this.ticker), this.heldSteer.cancel();
     this.thinking.clear();
     this.timeline.endTurn(reason);
-    this.history = this.block = this.heldSince = undefined;
+    (this.history = this.block = undefined), this.trail.ended();
     const seg = this.seg;
     this.seg = undefined;
     this.busy = false;
@@ -579,7 +581,7 @@ export class Session {
 
   /** A brand-new session's first reply, above any output (thread.ts); posted once, never throws. */
   private intro() {
-    if (this.fresh) this.introducing ??= this.timed('intro', this.thread.intro(this.threadId, this.info.key));
+    if (this.fresh) this.introducing ??= this.timed('intro', this.thread.intro(this.threadId, sessionNames(this.info).buttonAddress));
     return this.introducing;
   }
 

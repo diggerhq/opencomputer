@@ -8,9 +8,12 @@
  * something new here. Pages read it as `window.oc.host.api`; a UI bundle that
  * cannot do without says so in web/desktop-shell.json (work 186).
  */
-export const SHELL_API = 2
+export const SHELL_API = 3
 
 export type Principal = { org: string; subject: string }
+
+/** One of the member's orgs; `current` is the one the app is signed in to. */
+export type OrgChoice = { id: string; name: string; personal: boolean; current: boolean }
 
 export type OpenTarget = { threadId?: string; trackId?: string; askId?: string; new?: boolean }
 
@@ -49,6 +52,9 @@ export type PageToMain =
   | { t: 'busy'; busy: boolean }
   // Shell API 2: install the update the page was told of.
   | { t: 'update.install' }
+  // Shell API 3: the member's orgs (answered with `orgs`), and moving the app to one.
+  | { t: 'orgs.read'; id: string }
+  | { t: 'org.switch'; org: string }
   // Not in the spec's table (build log, lane 5): the sign-in page and the
   // surface start and end a sign-in.
   | { t: 'signin' }
@@ -64,6 +70,10 @@ export type MainToPage =
   | { t: 'signed-out' }
   // Shell API 2: told when a page loads, if there is one, and whenever it changes.
   | { t: 'update'; update: AppUpdate | null }
+  // Shell API 3: null when the edge could not be asked. A switch that works
+  // reloads the page as the new principal; one that fails says why.
+  | { t: 'orgs'; id: string; orgs: OrgChoice[] | null }
+  | { t: 'org.error'; message: string }
   // Not in the spec's table: a sign-in failed (the sign-in page shows why).
   | { t: 'signin.error'; message: string }
 

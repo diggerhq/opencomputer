@@ -26,6 +26,31 @@ describe("managed agents proxy", () => {
     vi.unstubAllGlobals();
   });
 
+  // The computer API has one door, /api/managed-agents/computer (with its
+  // rate limit); the generic mount's /v1 is not a second one.
+  it("refuses the computer API on the generic /v1 mount", async () => {
+    const fetchSpy = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const env = { OC_MANAGED_AGENTS_SECRET: "test-secret", MANAGED_AGENTS_API_URL: "https://managedagents.test", COMPUTER_ENABLED_FOR_ALL: "true" };
+    const caller = { orgID: "org_test", userID: "user_test", role: "admin" };
+    const second = await proxyManagedAgents(
+      new Request("https://mo-oc-dev.com/api/managed-agents/v1/computer/me"),
+      env,
+      caller,
+      "/api/managed-agents",
+    );
+    expect(second.status).toBe(404);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    const door = await proxyManagedAgents(
+      new Request("https://mo-oc-dev.com/api/managed-agents/computer/me"),
+      env,
+      caller,
+      "/api/managed-agents",
+    );
+    expect(door.status).toBe(200);
+    expect(String(fetchSpy.mock.calls[0][0])).toBe("https://managedagents.test/v1/computer/me");
+  });
+
   it("allows BYOK on the trial through its byo_model_subscriptions flag", async () => {
     const access = async (customer: Record<string, unknown>) => {
       vi.stubGlobal("fetch", vi.fn(async () => Response.json({ id: "org_test", ...customer })));
@@ -803,7 +828,7 @@ describe("organization computer (work 052)", () => {
 
   // One-command connect (work 082).
 
-  it("lets an API key (the CLI) reach the model keys, and nothing else of the computer", async () => {
+  it("lets an API key (the CLI) reach the model keys; the rest of the computer is the API's", async () => {
     const api = "/api/managed-agents";
     const keys = await call(
       "GET",
@@ -819,9 +844,11 @@ describe("organization computer (work 052)", () => {
       api,
     );
     expect(write.response.status).toBe(200);
-    const status = await call("GET", "/computer", Response.json(computerStatus), api);
+    // Not the dashboard's status: the API surface, whose route table (managed-agents) has no such row.
+    const status = await call("GET", "/computer", Response.json({ error: { code: "not_found" } }, { status: 404 }), api);
     expect(status.response.status).toBe(404);
-    expect(status.fetchMock).not.toHaveBeenCalled();
+    const headers = new Headers((status.fetchMock.mock.calls[0][1] as RequestInit).headers);
+    expect(headers.get("x-opencomputer-surface")).toBe("api");
   });
 
   it("never lets the computer's own key write a model key", async () => {

@@ -37,6 +37,9 @@ import { accessOf } from "./access.js";
 import { sessionCreatedFact, shareFact } from "./session-analytics.js";
 import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
+import { checkIn } from "./check-in.js";
+import { crockfordId } from "../../ids/crockford.js";
+import { HANDUP_CALL, HANDUP_CAUSE, beginHandUp, handUpAhead, owedAgain, retryHandUp, settleHandUp } from "./hand-up.js";
 import { attachmentKey, attachmentPrefix, type AttachmentsEnv } from "../../attachments/store.js";
 import { readSession, type SessionRec } from "./records.js";
 import { HELD_DUE, releaseHeld } from "./unattended.js";
@@ -186,8 +189,12 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const { text, from } = work.digest(sql, sessionId, ns);
         if (from.length === 0) return;
         const cause = from.length === 1 ? `report:${from[0]}` : "platform:report";
+        // To a bot's own thread: what it was not told of its conversations goes first (design 028 4.2).
+        if (transact(sql, Date.now(), (tx) => handUpAhead(tx, sessionId))) await this.handUpAhead(sessionId);
         return this.send("SessionLog.accept", { sessionId, id: body.id, kind: "turn", body: { input: text, ifBusy: "queue" }, cause, ns });
       }
+      case HANDUP_CALL:
+        return body.ahead === true ? this.handUpAhead(sessionId) : this.handUp(sessionId, body.now === true);
       case "Actor.began": {
         // Threads that began outside the app with no place: each one's first message, read from its log now (org/actor.ts).
         const { actor, rows } = begunOf(sql, body.owner as string);
@@ -227,6 +234,44 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       default:
         throw new Error(`Org owes an unknown call: ${call}`);
     }
+  }
+
+  /**
+   * One hand-up to a bot's own thread (design 028 4.2, hand-up.ts): the range fixed, its text sent under the id that
+   * follows from the range, and `told` moved once the runner has taken it as a turn. While the entry waits in the
+   * self's inbox the range stays outstanding, and the self's next summary owes this call again (`selfHeard`).
+   */
+  private async handUp(bot: string, now: boolean): Promise<void> {
+    const range = this.settle((tx) => beginHandUp(tx, bot, now));
+    if (!range) return;
+    if (range.text === null) return this.settle((tx) => settleHandUp(tx, bot, range));
+    const log = this.out.log(bot);
+    const platform = platformPrincipal(this.org);
+    const result = await log.accept(platform, { id: range.id, kind: "turn", body: { input: range.text, ifBusy: "queue" }, cause: HANDUP_CAUSE });
+    if (!result.ok) {
+      // The inbox is full: later, by the call's own retries.
+      if (result.code === "inbox_full") throw new Error(result.code);
+      // The log is not there or does not take it: nothing a retry changes, and nothing behind this call waits on
+      // it. The range stays as it is, for the hourly pass to ask again.
+      if (result.code !== "idempotency_conflict") return;
+      // The log holds an entry of this id with other text: this range's, from before a source of it was deleted or
+      // the text's wording changed (the id is 60 bits of the range's hash, so not another turn's). It was sent.
+      return this.settle((tx) => settleHandUp(tx, bot, range));
+    }
+    const outcome = result.outcome;
+    if (outcome.state === "waiting") return;
+    if (outcome.state === "refused" && outcome.error.code === "queue_full") {
+      // The runner's queue was full, which passes: the refused entry is put away, so the same id is taken anew.
+      await log.accept(platform, { id: crockfordId("ds", 12), kind: "dismiss", body: { entryId: range.id } });
+      return this.settle((tx) => retryHandUp(tx, bot));
+    }
+    // Delivered. Or refused for good: the self's thread shows that turn as not run, and the feed keeps the words.
+    this.settle((tx) => settleHandUp(tx, bot, range));
+  }
+
+  /** A hand-up tried ahead of another turn for the self: that turn is not held back by it, and its own call retries. */
+  private async handUpAhead(bot: string): Promise<void> {
+    await this.handUp(bot, false).catch(() => undefined);
   }
 
   /** Send what is owed. Awaited by tests; a method leaves it to `waitUntil`. */
@@ -300,6 +345,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         work.age(sql, Date.now());
         // One an Undo of its Done brought back as held is let go here.
         transact(sql, Date.now(), releaseHeld);
+        transact(sql, Date.now(), checkIn);
+        transact(sql, Date.now(), owedAgain);
         alarms.set(sql, "age", Date.now() + AGE_EVERY_MS);
         this.flush();
       },

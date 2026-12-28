@@ -525,6 +525,15 @@ async function main(): Promise<void> {
       case 'signout':
         void auth.signOut()
         return
+      case 'orgs.read':
+        if (isString(msg.id, 64)) {
+          const id = msg.id
+          void auth.orgs().then((orgs) => send(wc, { t: 'orgs', id, orgs }))
+        }
+        return
+      case 'org.switch':
+        if (isString(msg.org, 128)) auth.switchOrg(msg.org).catch((e: Error) => send(wc, { t: 'org.error', message: e.message }))
+        return
     }
   })
 
@@ -536,8 +545,21 @@ async function main(): Promise<void> {
     if (!globalShortcut.isRegistered(START_HOTKEY)) globalShortcut.register(START_HOTKEY, () => deliverOpen({ new: true }))
   }
 
+  let lastPrincipal = auth.principal
   auth.onChange((principal) => {
+    const before = lastPrincipal
+    lastPrincipal = principal
     if (principal) {
+      if (before && before.org !== principal.org) {
+        // Another org: nothing open or subscribed carries over, and the
+        // socket reconnects as the new principal.
+        socket.stop()
+        listening = false
+        pendingOpen = null
+        badge(0)
+        windowState = { bounds: windowState.bounds }
+        saveWindowState()
+      }
       signedIn()
       for (const win of windows()) send(win.webContents, { t: 'principal', principal })
       void showMain().loadURL(homeUrl())

@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils'
 import { useLast, usePull, useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { atOnce } from '../phone/nav'
-import { broken, daysInRange, END_EXAMPLES, endFromWords, endInWords, foldQuiet, localZone, moment, nextInWords, nextTimes, over, runAt, runInWords, tooOften, WHEN_EXAMPLES, whenFromWords, whenInWords } from '../store/schedule-words'
+import { ahead, broken, daysInRange, END_EXAMPLES, endFromWords, endInWords, foldQuiet, localZone, moment, nextInWords, nextTimes, over, runAt, runInWords, tooOften, WHEN_EXAMPLES, whenFromWords, whenInWords } from '../store/schedule-words'
 import { reportOf } from '../store/views'
 import { I } from './icons'
 import { TitleMk } from './Mark'
@@ -55,6 +55,13 @@ export function NoSchedule({ sid, className }: { sid: string; className: string 
       </span>
     </Pressable>
   )
+}
+
+// What wakes a bot when none of its schedules do (design 028 5.10). Nothing to press: it is a rule, not one of them.
+export function CheckIn({ at }: { at?: string | null }) {
+  if (!at) return null
+  const when = ahead(at)
+  return <p className="text-muted-foreground px-2 py-1 text-xs text-pretty">OpenComputer wakes it if nothing else does{when && ` · ${when}`}</p>
 }
 
 // Label and value on one line, the value's text on one edge down the panel, edited or not.

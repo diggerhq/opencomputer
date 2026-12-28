@@ -48,7 +48,6 @@ export const MAX_FIRST_MONTH_USD = 20
 export const PLAN_NAMES: Record<UsagePlanId, string> = USAGE_PLAN_NAMES
 
 // The one plan prompts sell.
-export const UPGRADE_PLAN = 'max' as const satisfies PaidPlanId
 export type UpgradePlanId = PaidPlanId
 
 // "Max ($200/mo)", "Pro ($20/mo)".
@@ -231,7 +230,7 @@ export function haltNotice(
   if (reason && reason in TRIAL_HALTS) {
     return {
       title: TRIAL_OVER.replace(/\.$/, ''),
-      body: `${TRIAL_HALTS[reason]} Get Max for ${maxPriceText(firstMonth)} to keep your computer and automations running.`,
+      body: `${TRIAL_HALTS[reason]} Get Max for ${maxPriceText(firstMonth)} to keep your computer running.`,
       actions: ['plans'],
     }
   }
@@ -247,7 +246,7 @@ export function haltNotice(
   if (reason === 'no_plan') {
     return {
       title: 'Subscribe to Max',
-      body: `Your workspace has no plan yet. Get Max for ${maxPriceText(firstMonth)} to run your computer and automations.`,
+      body: `Your workspace has no plan yet. Get Max for ${maxPriceText(firstMonth)} to run your computer.`,
       actions: ['plans'],
     }
   }

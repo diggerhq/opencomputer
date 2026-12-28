@@ -3,7 +3,7 @@
 // The asking is each harness's own (claude/title.ts, codex/title.ts), on the
 // session's credentials.
 
-import { NOTES } from '../role-notes.js';
+import { withoutNotes } from '../role-notes.js';
 
 /** Messages from people before a session's name is final; until then it has a first one, from its opening (work 177). */
 export const TITLE_AFTER = 3;
@@ -34,10 +34,8 @@ export function askFor(text: string, current?: string): string {
 }
 
 /** Text a runner puts around a person's message that says nothing of the work: role notes, harness reminders, Slack sender lines. */
-const SETUP = NOTES;
 function withoutSetup(text: string): string {
-  for (const note of SETUP) text = text.split(note).join('');
-  return text
+  return withoutNotes(text)
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
     .replace(/^\[Slack: [^\]\n]*\]$/gm, '');
 }

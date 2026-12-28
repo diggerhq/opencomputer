@@ -34,7 +34,7 @@ import { type Cloudflared, cloudflared } from './cloudflared.js';
 import type { RunRoot } from '../ipc.js';
 import { type Dialer, nothingListens, sandboxDialer } from './preview-dial.js';
 import { HOST_PORTS, PREVIEW_PROXY_PORT, previewProxy } from './preview-proxy.js';
-import type { PreviewEntry, PreviewPorts } from './sandbox/preview-ports.js';
+import type { Owed, PreviewEntry, PreviewPorts } from './sandbox/preview-ports.js';
 import { probePort } from './preview-probe.js';
 
 type Ask = Extract<RunnerToHost, { t: 'preview' | 'unpreview' }>;
@@ -74,8 +74,12 @@ export function hostPreviews(o: { ask: (m: Extract<HostToGateway, { t: 'preview'
   /** The gateway was not there, or did not answer: it may never have heard. */
   class Unheard extends Error {}
 
-  /** Ask the gateway to take an owed name away; it stays owed only when the gateway did not hear. */
-  function unowe(name: string, from: string) {
+  /**
+   * The host's own cleanup of a removed sandbox's name, for no session: it stays owed only when the gateway did not hear.
+   * At protocol 8 it is an `unpreview` like a runner's, which goes by name alone. The wire release sends `preview-cleanup`
+   * here instead, with `registration` of the entry (preview-ports.ts).
+   */
+  function cleanup({ name, from }: Owed) {
     if (forgetting.has(name)) return;
     forgetting.add(name);
     gateway(from, { t: 'unpreview', id: '', req: { name } })
@@ -170,10 +174,10 @@ export function hostPreviews(o: { ask: (m: Extract<HostToGateway, { t: 'preview'
       } catch (e) {
         log.warn(`preview ${name} of a removed sandbox not noted as owed: ${(e as Error)?.message ?? e}`);
       }
-      unowe(name, from);
+      cleanup(sb?.ports.owed().find((x) => x.name === name) ?? { name, from });
     },
     connected() {
-      for (const x of sb?.ports.owed() ?? []) unowe(x.name, x.from);
+      for (const x of sb?.ports.owed() ?? []) cleanup(x);
     },
     answer: (m) => waiters.get(m.id)?.(m),
     stop() {

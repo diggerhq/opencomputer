@@ -5,6 +5,7 @@ import type { Row, SessionRow } from "./contract.js";
 import type { Sql } from "../../durable/sql.js";
 import { FEED_TABLES, type FeedTable } from "./schema.js";
 import type { Raw, SessionRec } from "./records.js";
+import { nextCheckIn } from "./check-in.js";
 import { iso, isoOrNull } from "./iso.js";
 import { parse } from "./parse-json.js";
 import { accessView } from "./audience.js";
@@ -101,6 +102,7 @@ export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audien
     outcome: s.outcome,
     keep: s.keep === 1,
     bot: s.bot === 1,
+    checkAt: isoOrNull(nextCheckIn(sql, s)),
     broughtBackAt: isoOrNull(s.brought_back_at),
     earlierAt: isoOrNull(s.earlier_at),
     thingSince: isoOrNull(s.thing_since),

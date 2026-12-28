@@ -2,8 +2,8 @@
 // needs the person, the state a thread shows, the sections of home, and the order of the list.
 //
 // One module, pure, importing nothing. Org and the web client both compute from it, so the list, home
-// and `list_work` cannot disagree. This file is the source; `sdks/typescript/src/computer/derive.ts`
-// is a copy written by `npm run mutations` there and held equal by a test. Edit here.
+// and `list_work` cannot disagree: Org imports this file
+// (services/managed-agents/src/actors/org/derive.ts).
 //
 // The inputs are the feed's rows in camelCase, named structurally so that a feed row is one and Org
 // can build one from its records. A time is only ever read as set or null, or compared with another
@@ -30,6 +30,8 @@ export interface ThreadIn {
   thingSince?: When | null;
   keep?: boolean;
   bot?: boolean;
+  /** The key a conversation is addressed by beneath its bot (design 028); null or absent for any other thread. */
+  conversation?: string | null;
 }
 
 export interface NeedIn {
@@ -194,6 +196,21 @@ export function isTopLevel(ix: Index, id: string): boolean {
 /** A bot (design 028): a top-level thread that does not end. The only one of these that somebody says. */
 export function isBot(ix: Index, id: string): boolean {
   return ix.threads.get(id)?.bot === true && isTopLevel(ix, id);
+}
+
+/**
+ * A conversation of a bot (design 028 3.3): it has a key and its parent is a bot. Beneath a thread that is no
+ * longer a bot it is an ordinary thread that keeps its key.
+ */
+export function isConversation(ix: Index, id: string): boolean {
+  const t = ix.threads.get(id);
+  return t !== undefined && t.conversation != null && t.parentSession != null && isBot(ix, t.parentSession);
+}
+
+/** The bot a thread is or is beneath, else null. Whatever is beneath a bot and is no conversation is its work. */
+export function botOf(ix: Index, id: string): string | null {
+  const top = topOf(ix, id);
+  return isBot(ix, top) ? top : null;
 }
 
 /** A thing: top-level, not a bot, and `thingSince` is set. Derived, never created. */

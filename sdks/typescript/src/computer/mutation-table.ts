@@ -1,9 +1,9 @@
 // The mutation table (spec 37.3, 39; design 026 section 7): every mutation's name, its route and its
 // arguments, once. Org's `MUTATIONS` (run.ts) is keyed by it and the API's routes
-// (http/api/dispatch.ts) match it; the TypeScript SDK and the runner send by it. Each of those ships
-// on its own, so each holds a copy of this file, written by its `npm run mutations` and held to this
-// one by a test there (sdks/typescript/src/computer/mutation-table.ts,
-// computer/src/runner/mutation-table.ts). So this file imports nothing.
+// (http/api/dispatch.ts) match it; the TypeScript SDK and the runner send by it. The source is
+// sdks/typescript/src/computer/mutation-table.ts, which managed agents imports. The runner's release
+// holds computer/ only, so computer/src/runner/mutation-table.ts is a copy, written by `npm run
+// mutations` there and held to the source by a test. So this file imports nothing.
 //
 // A route's `{name}` segments are arguments taken from the path; the rest of the arguments are the
 // body. `args` reach a mutation unchecked: these types are what a client sends, not a guarantee.

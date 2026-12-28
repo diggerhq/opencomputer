@@ -57,12 +57,16 @@ export interface SlackRpc {
   }>;
   /** Computer only, owed: a billing notice, told once (billing-notices.ts). */
   billing(n: BillingNotice): Promise<BillingNoticeResult>;
+  /** Computer only, owed once a session: its messages cannot be delivered. Told in its thread; nothing where it has none. */
+  held(sessionId: string): Promise<void>;
   /** Org only. Idempotent on `sessionId`. */
   announce(child: { sessionId: string; parent: string; brief: string }): Promise<{ threadKey: string }>;
   /** Org only, the echo of an occurrence (spec 40.6). */
   notify(e: SlackEcho): Promise<void>;
   /** post_thread. */
   post(p: Principal, threadKey: string, text: string): Promise<Reply<{ ts: string }>>;
+  /** post_thread to a channel: a new top-level message, for the session's person. */
+  postChannel(p: Principal, channelId: string, text: string): Promise<Reply<{ ts: string }>>;
 
   // The install's edges, moved from Computer with the install (the edge's Slack routes call them).
   /** A nonce for the install's OAuth state, bound to the person starting it; ten minutes. */

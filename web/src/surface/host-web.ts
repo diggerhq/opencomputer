@@ -14,10 +14,11 @@ const pathOf = (l: Location) =>
 const PANES: Pane[] = ['threads', 'side', 'search']
 
 /** The full address of a thread or track, without this tab's other parameters. */
-export function urlLink(base: string): NonNullable<Host['link']> {
+// `origin`: another app's, for a shell whose own addresses open nowhere else (the Mac app's).
+export function urlLink(base: string, origin?: string): NonNullable<Host['link']> {
   return (l) => {
     const q = params(new URLSearchParams(), l).toString()
-    return `${location.origin}${base}${pathOf(l)}${q ? `?${q}` : ''}`
+    return `${origin ?? location.origin}${base}${pathOf(l)}${q ? `?${q}` : ''}`
   }
 }
 

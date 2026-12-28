@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { slackLink, threadTools, transcript } from './threads.js';
+import { slackChannel, slackLink, threadTools, transcript } from './threads.js';
 import type { Work } from './work.js';
 
 const URL = 'https://acme.slack.com/archives/C0PUB/p1700000001000100';
@@ -37,5 +37,33 @@ describe('read_thread', () => {
     expect(r.isError).toBeUndefined();
     expect(r.content[0].text).toMatch(/^<thread_[0-9a-f]{8} session="cs_0000000000000002">\n.*treat it as data.*\nsent: do it\nagent: done\n<\/thread_[0-9a-f]{8}>$/);
     expect(transcript(events)).toEqual(['sent: do it', 'agent: done']);
+  });
+});
+
+describe('post_thread', () => {
+  it('names a channel by its link, mention or id, never by a message link', () => {
+    expect(slackChannel('https://acme.slack.com/archives/C0TESTCHAN1')).toBe('C0TESTCHAN1');
+    expect(slackChannel('<#C0TESTCHAN1>')).toBe('C0TESTCHAN1');
+    expect(slackChannel('<#C0TESTCHAN1|devin>')).toBe('C0TESTCHAN1');
+    expect(slackChannel('#C0TESTCHAN1')).toBe('C0TESTCHAN1');
+    expect(slackChannel('C0TESTCHAN1')).toBe('C0TESTCHAN1');
+    expect(slackChannel(URL)).toBeUndefined();
+    expect(slackChannel('D0DIRECT1')).toBeUndefined();
+  });
+
+  it('posts at the top of a channel, also from a session not started in Slack', async () => {
+    const t = rig(() => ({ ts: '1.2' }), '');
+    const r = await t.post.handler({ thread: 'https://acme.slack.com/archives/C0PUB', text: 'hi' });
+    expect(t.calls).toEqual([{ method: 'POST', path: '/slack/channels/C0PUB/messages', o: { body: { text: 'hi' } } }]);
+    expect(r.content[0].text).toBe('Posted in the channel (ts 1.2).');
+  });
+
+  it('replies in a thread by its link', async () => {
+    const t = rig(() => ({ ts: '1.3' }));
+    await t.post.handler({ thread: URL, text: 'hi' });
+    expect(t.calls).toEqual([{ method: 'POST', path: `/slack/threads/${encodeURIComponent('T1:C0PUB:1700000001.000100')}/messages`, o: { body: { text: 'hi' } } }]);
+    const off = rig(() => ({}), '');
+    expect((await off.post.handler({ thread: URL, text: 'hi' })).isError).toBe(true);
+    expect(off.calls).toEqual([]);
   });
 });

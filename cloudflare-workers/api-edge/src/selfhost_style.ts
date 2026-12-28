@@ -5,11 +5,13 @@
 // Self-contained under the pages' CSP (style-src 'unsafe-inline', nothing else): no @font-face or
 // url(). Dark follows prefers-color-scheme.
 
-/** The `>_` mark (web/public/favicon.svg). */
+/** The OpenComputer O mark (web/public/favicon.svg), drawn in the page's colors. */
 export const LOGO_SVG = `<svg class="mark" viewBox="0 0 32 32" width="24" height="24" aria-hidden="true" focusable="false">
-<rect x="1" y="1" width="30" height="30" rx="6.5" fill="var(--card)" stroke="currentColor" stroke-width="1.5"/>
-<path d="M10 11l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M17.5 21.2h5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>`;
+<rect x="1" y="1" width="30" height="30" rx="6.5" fill="var(--card)" stroke="currentColor" stroke-opacity=".45" stroke-width="1.5"/>
+<path fill="currentColor" fill-rule="evenodd" d="M16 5.7c-5.3 0-9.4 4.6-9.4 10.3S10.7 26.3 16 26.3s9.4-4.6 9.4-10.3S21.3 5.7 16 5.7Zm0 2.5c-2.3 0-3.9 3.5-3.9 7.8s1.6 7.8 3.9 7.8 3.9-3.5 3.9-7.8S18.3 8.2 16 8.2Z"/></svg>`;
+
+/** web/public/favicon.svg as a tab icon; the page's CSP must allow `img-src data:`. */
+export const FAVICON_LINK = `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' role='img' aria-label='OpenComputer'%3E%3Crect x='1' y='1' width='30' height='30' rx='6.5' fill='%23FAF8F5' stroke='%23161513' stroke-opacity='0.45' stroke-width='1.5' /%3E%3Cpath fill='%23161513' fill-rule='evenodd' d='M16 5.7c-5.3 0-9.4 4.6-9.4 10.3S10.7 26.3 16 26.3s9.4-4.6 9.4-10.3S21.3 5.7 16 5.7Zm0 2.5c-2.3 0-3.9 3.5-3.9 7.8s1.6 7.8 3.9 7.8 3.9-3.5 3.9-7.8S18.3 8.2 16 8.2Z' /%3E%3C/svg%3E">`;
 
 export const STYLE = `:root{color-scheme:light;
 --bg:hsl(40 33% 97%);--fg:hsl(45 8% 8%);--strong:hsl(45 10% 6%);--card:hsl(40 40% 99%);

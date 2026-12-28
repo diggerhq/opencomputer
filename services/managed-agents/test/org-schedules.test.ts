@@ -1,12 +1,14 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { Principal } from "../src/auth/principal.js";
+import { checkIn, nextCheckIn } from "../src/actors/org/check-in.js";
 import type { Schedule, ScheduleRun } from "../src/api-objects/schedule.js";
 import type { MutateReply, SummaryPub } from "../src/actors/org/contract.js";
 import type { Summary } from "../src/actors/session-log/contract.js";
 import { acceptSummary, feed, mutate } from "../src/actors/org/feed.js";
 import { acceptPull, age } from "../src/actors/org/work.js";
 import { RUN_MAX_MS, RUN_PENDING_MAX_MS, SCHEDULES_MAX } from "../src/actors/org/limits.js";
+import { readSession } from "../src/actors/org/records.js";
 import { STEPS } from "../src/actors/org/schema.js";
 import { listRuns, listSchedules } from "../src/actors/org/schedule-reads.js";
 import { ownerGone, runAccepted } from "../src/actors/org/schedule-turns.js";
@@ -624,5 +626,107 @@ describe("who changes a schedule, and what a thread's Done does to it", () => {
       expect(w.session("cs_0000000000000003").earlier_at).toBeNull(); // nor does a bot age
       const frame = feed(w.sql, later, A, {}) as { rows: { kind: string; id: string }[] };
       expect(frame.rows.filter((r) => r.kind === "schedule").map((r) => r.id)).toEqual([s.id]);
+    }));
+});
+
+describe("a bot nothing has woken (design 028 5.10)", () => {
+  const DAY = 24 * HOUR;
+  const bot = (w: World) => w.ok(agent(T), "thread.bot", { sid: T, bot: true });
+  /** Org's hourly pass, at `at`; how many check-ins are owed in all. */
+  const pass = (w: World, at: number): number => {
+    w.now = at;
+    transact(w.sql, at, checkIn);
+    return w.sql.exec<{ body: string }>("SELECT body FROM _owed WHERE call = 'SessionLog.accept'").filter((r) => r.body.includes("platform:check-in")).length;
+  };
+  /** A turn of T ends now. */
+  const turn = (w: World, cause: string | null, kind = "completed", said = 0): void => {
+    const at = w.now + 1;
+    w.reports(T, { lastTurn: { status: kind, endedAt: iso(at) } } as unknown as Partial<Summary>, [{ epoch: 1, seq: at, kind: `turn.${kind}`, by: "platform", at, cause, turnId: "tn_000000000001", said }]);
+  };
+  const due = (w: World) => nextCheckIn(w.sql, readSession(w.sql, T)!);
+
+  it("is woken after a day, once, and less often until something else does", () =>
+    world((w) => {
+      bot(w);
+      const made = readSession(w.sql, T)!.checked_at!;
+      expect(pass(w, made + DAY - 1)).toBe(0);
+      expect(pass(w, made + DAY)).toBe(1);
+      // Its computer has not taken it yet: not another at each pass.
+      expect(pass(w, made + DAY + HOUR)).toBe(1);
+      let sent = 1;
+      for (const days of [2, 4, 7, 7]) {
+        // Whatever became of the last: an unanswered question does not come back every day.
+        turn(w, "platform:check-in", days === 4 ? "failed" : "completed", days === 2 ? 1 : 0);
+        const ended = w.now;
+        expect(due(w)).toBe(ended + days * DAY);
+        expect(pass(w, ended + days * DAY - 1)).toBe(sent);
+        expect(pass(w, ended + days * DAY)).toBe(++sent);
+      }
+      // One its computer refused woke nothing: the wait stays.
+      const asked = w.now;
+      w.reports(T, { inbox: [{ id: "tn_000000000003", kind: "turn", by: "user:usr_a", at: iso(w.now), text: "hi", error: "refused" }] });
+      expect(readSession(w.sql, T)!.checks).toBe(5);
+      expect(due(w)).toBe(asked + 7 * DAY);
+      turn(w, null);
+      expect(due(w)).toBe(w.now + DAY);
+    }));
+
+  it("is let be while it lives by its own clock, works, or is no open bot of someone here", () =>
+    world((w) => {
+      expect(pass(w, START + 9 * DAY)).toBe(0);
+      bot(w);
+      turn(w, "run:run_1");
+      expect(pass(w, w.now + DAY - HOUR)).toBe(0);
+      // A message its computer has not taken yet is about to run in it.
+      w.reports(T, { inbox: [{ id: "tn_000000000002", kind: "turn", by: "user:usr_a", at: iso(w.now), text: "hi", error: null }] });
+      expect(pass(w, w.now + 9 * DAY)).toBe(0);
+      w.reports(T, { status: "running", inbox: [] });
+      expect(pass(w, w.now + 9 * DAY)).toBe(0);
+      turn(w, null);
+      w.ok(A, "thread.done", { sid: T });
+      expect(due(w)).toBeNull();
+      expect(pass(w, w.now + 9 * DAY)).toBe(0);
+      w.ok(A, "thread.reopen", { sid: T });
+      expect(due(w)).not.toBeNull();
+      transact(w.sql, w.now, (tx) => ownerGone(tx, "usr_a"));
+      expect(due(w)).toBeNull();
+      expect(pass(w, w.now + 9 * DAY)).toBe(0);
+    }));
+
+  it("is given a first turn when its person makes a conversation one, not when it is new", () =>
+    world((w) => {
+      const asked = () => w.turns().filter((t) => t.body.input.includes("made this thread a bot")).length;
+      w.ok(A, "thread.bot", { sid: T, bot: true });
+      expect(asked()).toBe(0);
+      w.ok(A, "thread.bot", { sid: T, bot: false });
+      turn(w, null);
+      w.ok(A, "thread.bot", { sid: T, bot: true });
+      expect(asked()).toBe(1);
+      // However long it was quiet before.
+      expect(due(w)).toBe(w.now + DAY);
+    }));
+
+  it("is told by its runs, which do not write its Doc", () =>
+    world((w) => {
+      const s = w.set();
+      w.tick(NINE);
+      expect(w.turns()[0]!.body.input).toContain("write there what the next run needs");
+      w.end(w.runs(s.id)[0]!);
+      bot(w);
+      w.tick(NINE + HOUR);
+      expect(w.turns()[1]!.body.input).toContain(`in one tell_thread to ${T}`);
+      expect(w.turns()[1]!.body.input).not.toContain("write there what the next run needs");
+    }));
+
+  it("is not told by the runs of a thread beneath it, which may be idle or Done: those speak to the person", () =>
+    world((w) => {
+      const over = "cs_0000000000000003";
+      w.thread(over);
+      w.ok(A, "thread.bot", { sid: over, bot: true });
+      w.ok(A, "thread.place", { sid: T, parent: over });
+      w.set();
+      w.tick(NINE);
+      expect(w.turns()[0]!.body.input).toContain("To tell them something, call mark_ready");
+      expect(w.turns()[0]!.body.input).not.toContain("tell_thread");
     }));
 });

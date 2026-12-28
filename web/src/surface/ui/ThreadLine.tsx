@@ -1,12 +1,13 @@
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
-import { useSurface } from '../hooks'
-import type { ThreadView } from '../store/views'
+import { useS, useSurface } from '../hooks'
+import { pinsOf, type ThreadView } from '../store/views'
 import { I } from './icons'
 import { Mk } from './Mark'
 import { MenuButton, type MenuItem } from './MenuButton'
 import { UNDER } from './pane-classes'
+import { keepItem } from './thread-acts'
 
 // Under the text box: what is done with the thread itself, apart from the next message, whose own
 // controls are in the box (design 026 4.3, work 198). Done is quiet here, also when the agent thinks
@@ -36,7 +37,10 @@ export function ThreadLine({
   onDone: () => void
 }) {
   const surface = useSurface()
+  // Read here so the button follows a pin made elsewhere, on another device too.
   const sid = thread.id
+  const pinned = useS((s) => pinsOf(s.rows, s.me).includes(sid))
+  const keep = keepItem(surface, thread)
   const proposed = thread.proposals.some((p) => p.type === 'done')
   return (
     <div role="group" aria-label="This thread" className={cn(UNDER, TALL, IN_FOOT)} data-thread-line>
@@ -70,10 +74,10 @@ export function ThreadLine({
         </>
       )}
       <span className="flex-1" />
-      {!thread.done && !thread.bot && (
-        <Button variant="ghost" size="meta" className={WIDE} onClick={() => surface.keep(sid, !thread.keep)}>
-          {I.keep}
-          {thread.keep ? 'Stop keeping' : 'Keep in list'}
+      {keep && (
+        <Button variant="ghost" size="meta" className={WIDE} onClick={keep.onSelect}>
+          {pinned ? I.unpin : I.keep}
+          {keep.label}
         </Button>
       )}
       {surface.canLink && (

@@ -1,18 +1,11 @@
 {
   "name": "@opencomputer/cli",
   "version": "0.7.24",
-  "description": "Build, test, deploy, and share OpenComputer agents as code.",
+  "description": "The OpenComputer CLI: sign in, connect accounts and models, and manage your organization's computer.",
   "type": "module",
   "bin": {
     "cli": "dist/index.js",
-    "opencomputer": "dist/index.js",
-    "opencomputer-create": "dist/create-start-bin.js"
-  },
-  "exports": {
-    "./create-start": {
-      "types": "./dist/create-start.d.ts",
-      "import": "./dist/create-start.js"
-    }
+    "opencomputer": "dist/index.js"
   },
   "files": [
     "dist",
@@ -20,9 +13,7 @@
   ],
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
-    "build:server": "tsc -p tsconfig.json && node -e \"for (const f of ['dist/index.js','dist/create-start-bin.js']) require('node:fs').chmodSync(f, 0o755)\"",
-    "build:ui": "tsc -p tsconfig.ui.json --noEmit && vite build",
-    "build": "npm run clean && npm run build:server && npm run build:ui",
+    "build": "npm run clean && tsc -p tsconfig.json && node -e \"require('node:fs').chmodSync('dist/index.js', 0o755)\"",
     "test": "npm run build && node --test dist/*.test.js",
     "prepack": "npm test"
   },
@@ -38,29 +29,11 @@
     "directory": "cli"
   },
   "keywords": [
-    "agents",
-    "ai",
-    "opencomputer"
+    "opencomputer",
+    "cli"
   ],
-  "dependencies": {
-    "@opencode-ai/sdk": "1.18.4",
-    "ai": "^7.0.45",
-    "croner": "^9.1.0",
-    "esbuild": "^0.28.2",
-    "opencode-ai": "1.18.4",
-    "react": "^19.2.8",
-    "smol-toml": "1.9.1",
-    "typescript": "^5.9.0"
-  },
   "devDependencies": {
-    "@ai-sdk/react": "^4.0.48",
     "@types/node": "^24.0.0",
-    "@types/react": "^19.2.18",
-    "@types/react-dom": "^19.2.4",
-    "@vitejs/plugin-react": "^6.0.5",
-    "react-dom": "^19.2.8",
-    "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1",
-    "vite": "^8.2.0"
+    "typescript": "^5.9.0"
   }
 }

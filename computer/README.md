@@ -40,8 +40,9 @@ Computer 👀 …  ✓ Edit src/auth/refresh.ts · ✓ Bash(npm test)
   agent streaming APIs. Tool calls appear as timeline cards with running
   timers and output tails.
 - **Steering.** Messages you send while it works are picked up at the next
-  tool step. `!! <text>` interrupts and starts over with your text; Slack's
-  stop button works like Esc.
+  tool step. `!! <text>` interrupts and starts over with your text, except
+  while the conversation is compacted, which only a stop stops; Slack's stop
+  button works like Esc.
 - **Knows when to stay quiet.** Others can talk in the thread too. Each message
   reaches the agent with who sent it (Slack name and id), the channel's name, and whether it @mentions the bot; when a
   message isn't for it (people talking to each other, a reply that @mentions
@@ -136,7 +137,7 @@ it happens and can steer at any moment.
 | plan mode → `ExitPlanMode` | the plan stays posted, with Approve (back to bypass) or, in a thread that asks, Approve (auto-accept edits) / Approve (ask before edits); and Keep planning. Only `!mode plan` starts it, never the agent |
 | typing while it works | the message is queued into the running turn and picked up at the next tool boundary. Your message gets 👀 and the output continues in a new message below it, so the thread reads in order |
 | Esc | Slack's native stop button (`agent_session_stopped`) or `!stop` |
-| Esc + type | `!! <text>` interrupts within about 1 s and starts a new turn with your text |
+| Esc + type | `!! <text>` interrupts within about 1 s and starts a new turn with your text; while the conversation is compacted it waits like any message |
 | status line | a footer on each turn: `opus-5-5 · default · 34s · ctx 21.3k · $0.12` |
 | shift-tab modes | `!mode default\|accept\|plan\|auto\|bypass` |
 | (no terminal equivalent) | `start_thread` starts another thread for the same person ([details](#start_thread)) |

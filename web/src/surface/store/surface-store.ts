@@ -35,9 +35,10 @@ import { hurriedClient } from './hurried-client'
 import { overlay } from './overlay'
 import { pageWake } from './page-wake'
 import { serverReads } from './server-reads'
+import { isCompacting } from './transcript'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
 import { KEPT, NO_COUNTS, type Counts, type Kept, type Landing, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
-import { homeView, ixOf, listView, openTops, placesView, threadView, underView, type ListView, type ThreadView } from './views'
+import { homeView, ixOf, listView, openTops, pinsOf, PINNED, placesView, threadView, underView, type ListView, type ThreadView } from './views'
 
 // The surface's one store (spec 26.2): what the server last said, the
 // person's unconfirmed writes replayed on top, and what is open on screen.
@@ -313,11 +314,12 @@ export function createSurface(o: SurfaceOptions) {
       : get().arrive
         ? { arrive: null }
         : {}
-  // What home's box starts is chosen for one visit: away from home it is a thread again.
   const isHome = (loc: Location) => !loc.thread && !loc.scheduled && !loc.track
-  // Home, its box focused. `bot`: what it starts is a bot.
+  // That home's box starts a bot is chosen for what is written in it: with nothing there it is a thread again.
+  const stillBot = () => get().startBot && !!get().drafts.new?.trim()
+  // Home, its box focused. `bot`: it is chosen to start one.
   function openStart(bot = false) {
-    set({ startBot: bot, ...(bot && { scope: null }) })
+    set(bot ? { startBot: true, scope: null } : { startBot: stillBot() })
     go({ ...NOWHERE, start: true })
   }
   function go(loc: Location, opt?: { replace?: boolean; started?: boolean; to?: Landing }) {
@@ -332,7 +334,7 @@ export function createSurface(o: SurfaceOptions) {
     if (s.device && s.device.page !== loc.thread) change.device = null
     if (s.doc && s.doc !== loc.thread) change.doc = null
     if (s.schedule && s.schedule.page !== loc.thread) change.schedule = null
-    if (!isHome(loc)) change.startBot = false
+    if (!isHome(loc)) change.startBot = stillBot()
     opens.at(loc.thread, { started: opt?.started })
     set(change)
     host.location.set(loc, opt)
@@ -344,7 +346,7 @@ export function createSurface(o: SurfaceOptions) {
       // Only a pane over the place: the person has not gone anywhere.
       if (loc.pane !== get().loc.pane && samePlace(loc, get().loc)) return set({ loc })
       opens.at(loc.thread)
-      set({ loc, ...arriving(loc), ...(!isHome(loc) && { startBot: false }) })
+      set({ loc, ...arriving(loc), ...(!isHome(loc) && { startBot: stillBot() }) })
       after()
     }),
   )
@@ -748,13 +750,9 @@ export function createSurface(o: SurfaceOptions) {
       set({ earlierOpen: !get().earlierOpen })
       if (get().earlierNext === undefined) void actions.loadEarlier()
     },
-    // Home's box sends to this thing, or starts a new thread (null).
-    setScope(scope: string | null) {
-      set({ scope, startBot: false })
-    },
-    // It starts a bot.
-    setStartBot() {
-      set({ startBot: true, scope: null })
+    // Home's box sends to this thing, or starts something new (null): a thread, or a bot.
+    setScope(scope: string | null, bot = false) {
+      set({ scope, startBot: bot })
     },
     setStartSettings(patch: SettingsPatch) {
       set({ startSettings: { ...get().startSettings, ...patch } })
@@ -897,7 +895,7 @@ export function createSurface(o: SurfaceOptions) {
         if (opt.draftKey === 'new' && !kept.length) set({ startSession: null })
       }
       if (opt?.draftKey) setDraftAttachments(opt.draftKey, kept)
-      const r = client.send(sid, input, { ifBusy: busy ? (opt?.now ? 'interrupt' : 'steer') : undefined, attachments })
+      const r = client.send(sid, input, { ifBusy: busy ? (opt?.now && !isCompacting(get().convos[sid]?.events ?? []) ? 'interrupt' : 'steer') : undefined, attachments })
       meter.sent(sid, r.turnId, { newThread: false, typingMs: opt?.draftKey ? takeDraft(opt.draftKey) : undefined })
       settle(r)
     },
@@ -985,8 +983,11 @@ export function createSurface(o: SurfaceOptions) {
         settle(client.dismiss(sid, r.id))
       }
     },
-    // Also "Send now" for messages waiting on the running turn: it stops, and
-    // the agent starts again from what is waiting (work 134).
+    // "Send now" for messages waiting on the running turn: it stops, and the agent starts again from
+    // what is waiting (work 134). Never a compaction: the next turn would only start it over.
+    sendNow(sid: string) {
+      if (!isCompacting(get().convos[sid]?.events ?? [])) settle(client.interrupt(sid))
+    },
     stop(sid: string) {
       settle(client.interrupt(sid))
     },
@@ -1087,6 +1088,14 @@ export function createSurface(o: SurfaceOptions) {
     },
     keep(sid: string, keep: boolean) {
       mutate('thread.keep', { sid, keep })
+    },
+    // Pinned (a pref of the person's, so on all their devices): between Bots and Threads. A pinned thread is
+    // also kept, so it does not age into Earlier; unpinned, it may again.
+    pin(sid: string, on: boolean) {
+      const rows = get().rows
+      const pins = pinsOf(rows, me).filter((id) => id !== sid && rows.session.has(id))
+      mutate('pref.set', { key: PINNED, value: on ? [sid, ...pins] : pins })
+      mutate('thread.keep', { sid, keep: on })
     },
     // Its conversation, Doc, schedules and the threads under it stay as they are, either way (design 028 4.1).
     setBot(sid: string, bot: boolean) {

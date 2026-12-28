@@ -5,11 +5,9 @@
 # `podman-compose up`: when the gateway exits for any reason, `up` returns
 # (--abort-on-container-exit), and systemd runs it again, which starts the container again.
 #
-# Install, as oc-gateway (lingering on, so the unit starts at boot without a login):
-#   sudo loginctl enable-linger oc-gateway
-#   sudo -iu oc-gateway
-#   install -D -m 0644 ~/selfhost/systemd/opencomputer-gateway.service ~/.config/systemd/user/opencomputer-gateway.service
-#   systemctl --user daemon-reload && systemctl --user enable --now opencomputer-gateway.service
+# host-install.sh installs this file on every run, so change it with a drop-in, and restarts the unit once
+# .env has a SETUP_TOKEN. The first start, as oc-gateway:
+#   systemctl --user enable --now opencomputer-gateway.service
 #
 # The stack's directory is ~/selfhost (compose.yaml and .env). Elsewhere, or with a
 # tunnel profile, add a drop-in (`systemctl --user edit opencomputer-gateway`):

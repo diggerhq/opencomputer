@@ -1,12 +1,36 @@
 import { spawnSync } from "node:child_process";
-import { gitPushEnvironment, type AutomationsRepositoryCredential } from "./push.js";
 
 // The organization's memory repository (work 170): what its computer sessions
 // learned, in the Agent Memory Repo format. `opencomputer computer memory`
 // lets a person read and edit it locally; every session already has it as
 // `memory/`.
 
-export type MemoryRepositoryCredential = AutomationsRepositoryCredential;
+/** A one-hour git credential for the memory repository. */
+export interface MemoryRepositoryCredential {
+  remoteUrl: string;
+  username: string;
+  password: string;
+  expiresAt: string;
+}
+
+/**
+ * Git configuration that authenticates one call to the repository, passed in
+ * the environment so the credential never appears in argv, a remote, or a
+ * config file.
+ */
+function gitAuthEnvironment(
+  credential: MemoryRepositoryCredential,
+): Record<string, string> {
+  const authorization = Buffer.from(
+    `${credential.username}:${credential.password}`,
+  ).toString("base64");
+  return {
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: `http.${new URL(credential.remoteUrl).origin}/.extraheader`,
+    GIT_CONFIG_VALUE_0: `Authorization: Basic ${authorization}`,
+    GIT_TERMINAL_PROMPT: "0",
+  };
+}
 
 /**
  * The git config of a memory clone: its credential helper asks this CLI for
@@ -48,7 +72,7 @@ export function cloneMemoryRepository(input: {
 }): void {
   run(["clone", input.credential.remoteUrl, input.directory], {
     ...process.env,
-    ...gitPushEnvironment(input.credential),
+    ...gitAuthEnvironment(input.credential),
   });
   const origin = new URL(input.credential.remoteUrl).origin;
   run(

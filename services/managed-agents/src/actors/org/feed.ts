@@ -1,6 +1,8 @@
 // Org's feed, occurrence stream, mutation envelope and summary slot (spec 37.1, 37.3, 40.3, 40.4).
 // Pure functions over `Sql`.
 
+import { feedFor, occurred, refused } from "./bot-feed.js";
+import { oweHandUp, selfHeard } from "./hand-up.js";
 import { answersOne, type FeedFrame, type FeedPush, type MutateReply, type MutateRequest, type Occurrence, type Row, type SummaryPub } from "./contract.js";
 import type { Summary } from "../session-log/contract.js";
 import { cursor } from "../../durable/cursor.js";
@@ -16,6 +18,7 @@ import { linksOwed } from "./links.js";
 import { closeNeeds, dismissedNotice, replyNotice, takeDismissed } from "./needs.js";
 import { forClient, rowOf } from "./feed-rows.js";
 import { LEGACY_KINDS, LEGACY_SESSION_WHERE, legacyCounts, legacyTables, project, projectGone } from "./legacy-projection.js";
+import { checkedIn } from "./check-in.js";
 import { iso } from "./iso.js";
 import { DAY_MS, FEED_ROWS_MAX, IDEM_TTL_MS, PUSH_BYTES_MAX } from "./limits.js";
 import { chainOf, readSession } from "./records.js";
@@ -291,10 +294,17 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     let saidAt = 0;
     let openAt: number | null = null;
     const ended: TurnEnd[] = [];
+    // Design 028 3.4: what happens in or beneath a bot is written on its feed as well. Any other thread has none.
+    const feed = feedFor(sql, s);
+    let handUp: "quiet" | "now" | null = null;
     for (const o of pub.occurrences) {
+      const asks = feed ? occurred(tx, feed, s, o) : null;
+      if (asks !== null && handUp !== "now") handUp = asks;
+      // A message taken back is an event of a bot's feed alone: no occurrence, so nothing else of a thread reads it.
+      if (o.kind === "message.withdrawn") continue;
       const written = tx.occur({ key: `${s.id}:${o.epoch}:${o.seq}`, kind: o.kind, sessionId: s.id, by: o.by, audience: s.audience, at: o.at, cause: o.cause ?? null });
       any ||= written;
-      if (written && o.turnId && TURN_ENDS.has(o.kind)) ended.push({ kind: o.kind, turnId: o.turnId, said: o.said !== 0 });
+      if (written && o.turnId && TURN_ENDS.has(o.kind)) ended.push({ kind: o.kind, turnId: o.turnId, said: o.said !== 0, cause: o.cause });
       const said = written && o.kind === "message.received" && isPerson(o.by);
       reply ||= said;
       if (said && first && o.by === `user:${s.owner}`) began(tx, s, o);
@@ -308,7 +318,12 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     for (const entry of next.inbox ?? []) {
       if (entry.error === null) continue;
       if (tx.occur({ key: `${s.id}:inbox:${entry.id}`, kind: "turn.refused", sessionId: s.id, by: "platform", audience: s.audience })) ended.push({ kind: "turn.refused", turnId: entry.id });
+      if (feed) refused(tx, feed, s, entry);
     }
+    // A bot's own thread with a hand-up outstanding (design 028 4.2 step 3): its inbox says whether the entry still waits.
+    selfHeard(tx, s, next.inbox ?? []);
+    // Design 028 4.2 step 1: what a person said, or was told, in a conversation is owed to the bot's own thread.
+    if (feed && handUp !== null) oweHandUp(tx, feed.bot.id, handUp === "now");
     if (reply) {
       // rule:reply (design 026 5.2): a person's message in the thread answers its every open need, and the
       // agent is told which, inside the turn that message started, so that it raises again what was not answered.
@@ -345,6 +360,7 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
         tx.stamp("session", t.id);
       }
     }
+    if (s.bot === 1) checkedIn(tx, s, ended);
     // A run's turn may be among them (design 027 5.3). After the above, so what this message said and brought back is in the rows.
     if (ended.length > 0 || s.run_of !== null) turnsOver(tx, readSession(sql, s.id)!, ended, next);
     tx.reblock(s.id);

@@ -17,9 +17,11 @@ export function startThread(surface: Surface, now?: (change: () => void) => void
 }
 
 /** Home with `text` in the box of a new thread, to edit and send. What is written there and not sent stays, with
- *  the text after it, unless it is one of `ours`, put there by an earlier press. */
+ *  the text after it, unless it is one of `ours`, put there by an earlier press. A bot chosen for what the person
+ *  wrote stays chosen with it; text they did not write starts a thread. */
 export function startWith(surface: Surface, text: string, ours: readonly string[], now?: (change: () => void) => void) {
-  surface.setScope(null)
+  const { startBot, drafts } = surface.get()
+  surface.setScope(null, startBot && !gives(drafts.new, ours))
   put(surface, 'new', text, ours)
   startThread(surface, now)
 }
@@ -33,9 +35,12 @@ export function writeWith(surface: Surface, sid: string, text: string, now?: (ch
   focus()
 }
 
+/** Whether the draft `was` gives way to a text put in its place. */
+const gives = (was = '', ours: readonly string[]) => !was.trim() || ours.includes(was)
+
 function put(surface: Surface, key: string, text: string, ours: readonly string[]) {
   const was = surface.get().drafts[key] ?? ''
-  surface.setDraft(key, !was.trim() || ours.includes(was) ? text : `${was.trimEnd()}\n\n${text}`)
+  surface.setDraft(key, gives(was, ours) ? text : `${was.trimEnd()}\n\n${text}`)
 }
 
 /** What a new schedule starts from, in the box: it is said in words, never in a form. */

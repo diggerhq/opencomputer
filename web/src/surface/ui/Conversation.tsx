@@ -207,10 +207,17 @@ function StepLine({ step }: { step: Step }) {
       </span>
       <span className="min-w-0">
         <Rich text={step.title} />
+        {step.since && step.status === 'running' && <Since at={step.since} />}
         {step.status === 'failed' ? ' · failed' : ''}
       </span>
     </div>
   )
+}
+
+// How long a step has run, ticking.
+function Since({ at }: { at: string }) {
+  const now = useNow(true)
+  return <span className="tabular-nums"> · {liveClock(now - Date.parse(at))}</span>
 }
 
 const seconds = (ms: number) => `${Math.max(1, Math.round(ms / 1000))}s`
@@ -391,6 +398,35 @@ function SettledWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
   )
 }
 
+// ---- what another thread's agent sent this one ----
+
+// One line: whose it is, and how it begins. Opened, the whole of it and the way to that thread.
+function Passed({ item }: { item: Extract<Item, { kind: 'passed' }> }) {
+  const surface = useSurface()
+  const thread = useS((s) => (item.from ? s.rows.session.get(item.from) : undefined))
+  return (
+    <Collapsible className="max-w-180" data-passed>
+      <CollapsibleTrigger data-fold className={cn(FOLD, HANG.fold)}>
+        <span className={SLOT}>
+          <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+        </span>
+        <span className="min-w-0 truncate text-left">
+          <span className="font-medium">{thread?.title || 'Another thread'}</span>
+          <span className="group-data-[state=open]:hidden"> · {firstLine(item.text)}</span>
+        </span>
+      </CollapsibleTrigger>
+      <CollapsibleContent className={cn(FOLD_BODY, HANG.body, 'text-muted-foreground text-meta')}>
+        <Rich text={item.text} />
+        {thread && (
+          <Pressable className={cn(LINK, 'mt-1 self-start')} onClick={() => surface.openThread(thread.id)}>
+            Open thread
+          </Pressable>
+        )}
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
 // ---- subagents: one group of rows, one line each (work 148) ----
 
 const count = (n: number) =>
@@ -515,6 +551,7 @@ const ESTIMATE: Partial<Record<RowKind, number>> = {
   agent: 24,
   work: 20,
   line: 20,
+  passed: 20,
   file: 144,
   sent: 74,
 }
@@ -758,8 +795,8 @@ function Dock({ sid, items }: { sid: string; items: UserItem[] }) {
           key={item.key}
           item={item}
           now={now}
-          action={item === last && item.state !== 'sending'}
-          onSendNow={() => surface.stop(sid)}
+          action={item === last && item.state !== 'sending' && !item.behind?.compacting}
+          onSendNow={() => surface.sendNow(sid)}
           onWithdraw={
             takesBack(item)
               ? (edit) => surface.withdraw(sid, item, { edit })
@@ -802,7 +839,8 @@ function Waiting({
   const waited = item.behind
     ? now - Math.max(Date.parse(item.behind.since), Date.parse(item.at))
     : 0
-  const long = waited >= LONG_WAIT_MS
+  const compacting = !!item.behind?.compacting
+  const long = compacting || waited >= LONG_WAIT_MS
   const status =
     item.state === 'sending'
       ? slow
@@ -810,7 +848,7 @@ function Waiting({
         : 'Sent'
       : item.state === 'queued'
         ? 'Queued · the computer is starting'
-        : item.state === 'next'
+        : item.state === 'next' && !item.behind?.compacting
           ? 'Read when this turn ends'
           : item.behind
             ? null
@@ -835,7 +873,7 @@ function Waiting({
         <span className="min-w-0 flex-1 truncate">
           {status ?? (
             <>
-              Waits for <Rich text={item.behind!.title} />
+              {compacting ? 'Read once the conversation is compacted' : <>Waits for <Rich text={item.behind!.title} /></>}
               {long && (
                 <span className="tabular-nums">
                   {' '}
@@ -917,6 +955,8 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
       return <SentElsewhere op={item.op} />
     case 'subagents':
       return <SubagentGroup subs={item.subs} />
+    case 'passed':
+      return <Passed item={item} />
     case 'line':
       return <Line item={item} />
   }

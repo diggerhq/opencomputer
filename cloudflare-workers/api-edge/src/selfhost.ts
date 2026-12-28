@@ -4,7 +4,7 @@
 // SELFHOST_ORG_ID, the gateway's GATEWAY_ORG, which the host dials. The WorkOS app and the
 // owner's email come from /setup, through managed-agents' SelfhostSignIn entrypoint.
 
-import { LOGO_SVG, STYLE } from "./selfhost_style";
+import { FAVICON_LINK, LOGO_SVG, STYLE } from "./selfhost_style";
 
 export interface SelfhostSignIn {
   clientId: string;
@@ -68,7 +68,7 @@ const PAGE_HEADERS = {
   "cache-control": "no-store",
   // No script and no fetches; the forms post here, and SWITCH_ACCOUNT_PATH redirects to WorkOS.
   "content-security-policy":
-    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://api.workos.com; base-uri 'none'; frame-ancestors 'none'",
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self' https://api.workos.com; base-uri 'none'; frame-ancestors 'none'",
   "referrer-policy": "no-referrer",
 };
 
@@ -83,7 +83,7 @@ export function notInvitedPage(workosSessionId?: string): Response {
     headers.append("set-cookie", `${REFUSED_SID_COOKIE}=${workosSessionId}; HttpOnly; Secure; SameSite=Lax; Path=/auth; Max-Age=900`);
   }
   const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Not a member · OpenComputer</title><style>${STYLE}</style>
+<title>Not a member · OpenComputer</title>${FAVICON_LINK}<style>${STYLE}</style>
 <body><main class="wrap"><div class="top">${LOGO_SVG}<span class="wordmark">opencomputer</span></div>
 <div class="card"><h1>You aren't a member of this OpenComputer</h1>
 <p class="muted">Ask its owner to invite the email you signed in with, then sign in again. Or sign in with a different account.</p>

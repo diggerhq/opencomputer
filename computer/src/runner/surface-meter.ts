@@ -15,10 +15,17 @@
 // hold-back and text filter (session.ts carries that moment into the segment),
 // as the app's lag starts at the delta's `at`.
 //
+// `textSources` says where that text came from (text-source.ts), and every call
+// says when it was made, both as raw times (design 029, 0c): what a hop took is
+// a query, never computed here. A failed call carries them too, so what a
+// refusal or a rate limit cost can be counted apart.
+//
 // Invariants: the wrapper never changes arguments, results or errors, and an
 // observer that throws is ignored. Only the method name, duration, outcome,
-// rate-limit facts, the placeholder mark and the queued times leave; never
+// rate-limit facts, the placeholder mark, times and the text's positions leave; never
 // arguments or responses.
+
+import type { TextSource } from './text-source.js';
 
 /** Calls that change what a person sees in the thread. */
 export const VISIBLE_METHODS = new Set([
@@ -40,8 +47,13 @@ export const queuedSince = new WeakMap<object, number>();
 /** The same for the model text such a write carries, when it carries any (design 022, 8.2); never sent anywhere. */
 export const textQueuedSince = new WeakMap<object, number>();
 
+/** Where that text came from; never sent anywhere. */
+export const textSources = new WeakMap<object, TextSource>();
+
 export interface SurfaceCall {
   method: string;
+  /** When the call was made, epoch ms. */
+  requestedAt: number;
   ms: number;
   ok: boolean;
   /** The frontend's error code (`ratelimited`, `channel_not_found`, …), never a message. */
@@ -54,6 +66,8 @@ export interface SurfaceCall {
   queuedMs?: number;
   /** The same for the oldest model text in it, when it carries any: Slack's text lag is this plus `ms`. */
   textQueuedMs?: number;
+  /** Where that text came from. */
+  source?: TextSource;
 }
 
 /**
@@ -101,9 +115,12 @@ export function meteredClient<T extends object>(client: T, observe: (c: SurfaceC
       },
       apply(f, _this, args) {
         const started = now();
+        const requestedAt = Date.now();
         const a = args[0] && typeof args[0] === 'object' ? (args[0] as object) : undefined;
         const since = a && queuedSince.get(a);
         const textSince = a && textQueuedSince.get(a);
+        const source = a && textSources.get(a);
+        const call = { method: name, requestedAt, ...(source ? { source } : {}) };
         const mark = {
           ...(a && placeholderWrites.has(a) ? { placeholder: true } : {}),
           ...(since !== undefined ? { queuedMs: Math.max(0, Math.round(started - since)) } : {}),
@@ -113,17 +130,17 @@ export function meteredClient<T extends object>(client: T, observe: (c: SurfaceC
         try {
           r = Reflect.apply(f, owner, args);
         } catch (e) {
-          report({ method: name, ms: now() - started, ok: false, error: errorCode(e) });
+          report({ ...call, ms: now() - started, ok: false, error: errorCode(e) });
           throw e;
         }
         if (!(r instanceof Promise)) return r;
         return r.then(
-          (v) => (report({ method: name, ms: now() - started, ok: true, ...mark }), v),
+          (v) => (report({ ...call, ms: now() - started, ok: true, ...mark }), v),
           (e: SlackError | undefined) => {
             const code = errorCode(e);
             const limited = code === 'slack_webapi_rate_limited_error' || e?.data?.error === 'ratelimited';
-            if (SETTLED.has(code)) report({ method: name, ms: now() - started, ok: true });
-            else report({ method: name, ms: now() - started, ok: false, error: code, rateLimited: limited, retryAfterS: e?.retryAfter });
+            if (SETTLED.has(code)) report({ ...call, ms: now() - started, ok: true });
+            else report({ ...call, ms: now() - started, ok: false, error: code, rateLimited: limited, retryAfterS: e?.retryAfter });
             throw e;
           },
         );

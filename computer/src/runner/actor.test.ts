@@ -7,7 +7,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk', async (orig) => ({ ...(await orig<obje
 
 const { actorWork } = await import('./actor.js');
 const { calvinTools } = await import('./tools.js');
-const { prefaced } = await import('./role-notes.js');
+const { StartBlock } = await import('./start-block.js');
 const { startHarness } = await import('./harness/claude/process.js');
 const { codexKind } = await import('./harness/codex/index.js');
 const { Inbox } = await import('./harness/claude/inbox.js');
@@ -44,8 +44,11 @@ describe("a person's actor", () => {
     expect(() => calvinTools(() => '/w', hooks, (async () => {}) as never, (async () => {}) as never)).toThrow('no session');
   });
 
-  it('gets no thread note, no built-in tool and no project settings', () => {
-    expect(prefaced(rig('actor').hooks.work, 'hi')).toBe('hi');
+  it('gets no thread note, no built-in tool and no project settings', async () => {
+    const { hooks, calls } = rig('actor');
+    const start = new StartBlock(hooks.work!);
+    await start.read(false);
+    expect([start.before('hi', false), calls]).toEqual(['hi', []]);
     startHarness(new Inbox(), { cwd: '/w', mode: 'default', model: 'claude-opus-5-5', effort: 'low', fast: true, canUseTool: async () => ({ behavior: 'allow' }), calvin: {} as never, only: 'You are hidden' });
     expect(started[0]!.options).toMatchObject({ systemPrompt: 'You are hidden', tools: [], settingSources: [], allowedTools: ['mcp__calvin'] });
   });

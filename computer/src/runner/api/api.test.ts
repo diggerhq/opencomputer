@@ -184,8 +184,8 @@ describe('SessionApi', () => {
     w.t.h.onInterrupt = () => w.t.h.push({ t: 'turn_ended', reason: 'error', detail: 'error_during_execution', usage: { input: 1 } });
     await w.call('sessions.interrupt');
     const c = w.of('turn.cancelled').map((e) => [e.turnId, e.data]);
-    expect(c).toContainEqual([q.turn.id, { reason: 'interrupted', forced: false, input: 'later' }]);
-    expect(c.find(([id]) => id !== q.turn.id)?.[1]).toMatchObject({ reason: 'interrupted', forced: false });
+    expect(c).toContainEqual([q.turn.id, { reason: 'interrupted', forced: false, input: 'later', text: null }]);
+    expect(c.find(([id]) => id !== q.turn.id)?.[1]).toMatchObject({ reason: 'interrupted', forced: false, text: 'on it' }); // what people saw stays on record
     await w.t.settle(10_000);
     expect(w.of('turn.cancelled')).toHaveLength(2);
   });

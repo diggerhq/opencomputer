@@ -18,7 +18,7 @@ import { TitleMk } from './Mark'
 import { MergeButton } from './MergeButton'
 import { DRAG } from './pane-classes'
 import { pullRef, resultDetail, resultTitle } from './result-text'
-import { NoSchedule, ScheduleLine, SchedulePanel } from './Schedules'
+import { CheckIn, NoSchedule, ScheduleLine, SchedulePanel } from './Schedules'
 import { ResultIcon } from './ResultIcon'
 import { sideDrag } from './side-drag'
 import { Tip } from './Tip'
@@ -232,6 +232,7 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
           {side.schedules.map((s) => (
             <ScheduleLine key={s.id} s={s} className={ROW} />
           ))}
+          <CheckIn at={thread.session.checkAt} />
         </Section>
       )}
       {(side.made.length > 0 || (doc && !thread.bot)) && (
@@ -270,6 +271,7 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
       {!side.schedules.length && !thread.done && !thread.standIn && !thread.session.runOf && (
         <Section title="Schedules">
           <NoSchedule sid={thread.id} className={ROW} />
+          <CheckIn at={thread.session.checkAt} />
         </Section>
       )}
     </div>

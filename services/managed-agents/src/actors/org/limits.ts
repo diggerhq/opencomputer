@@ -5,7 +5,8 @@ export const PUSH_BYTES_MAX = 256 * 1024;
 export const DAY_MS = 24 * 60 * 60 * 1_000;
 export const RETAIN_MS = 30 * DAY_MS;
 export const IDEM_TTL_MS = DAY_MS;
-export const AGENT_THREADS_MAX = 10;
+/** Open threads one agent started that are neither Done nor proposed done: a brake on a runaway agent, not a budget. A person's starts never count. */
+export const AGENT_THREADS_MAX = 100;
 
 /** A wake waits this long for more of the same target's occurrences, then goes as one turn. */
 export const WAKE_DEBOUNCE_MS = 20_000;
@@ -35,6 +36,11 @@ export const SCHEDULE_RUNNING_MAX = 3;
 /** A run whose turn was not taken in by then has failed, and one whose turn has not ended by then. */
 export const RUN_PENDING_MAX_MS = 10 * 60_000;
 export const RUN_MAX_MS = DAY_MS;
+
+// The check-in on a bot (design 028 5.10). Provisional.
+/** A bot in which nothing has run for this long is woken; the wait doubles with each such turn, up to the most, until anything else runs in it. */
+export const CHECK_IN_AFTER_MS = DAY_MS;
+export const CHECK_IN_AFTER_MAX_MS = 7 * DAY_MS;
 
 // Links between threads (links.ts).
 /** Links kept of one message or summary. */
