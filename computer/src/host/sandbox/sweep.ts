@@ -42,11 +42,12 @@ import { lstatSync, readdirSync, rmSync, statfsSync } from 'node:fs';
 import { type RunRoot, socketFor } from '../../ipc.js';
 import { log } from '../../log.js';
 import type { Telemetry } from '../../telemetry/emitter.js';
+import { Fenced } from '../release.js';
 import type { Containers, Inventory } from './containers.js';
 import { TIMEOUTS } from './containers.js';
 import type { AsRunner } from './podman.js';
 import { emptyRunArgs, volumeRmArgs } from './podman-args.js';
-import type { Records, SandboxRecord } from './records.js';
+import { type Records, type SandboxRecord, sessionOf } from './records.js';
 import type { ThreadLocks } from './thread-lock.js';
 
 /** "Only objects older than 10 minutes." */
@@ -147,13 +148,14 @@ export function sandboxSweep(d: SweepDeps) {
       let tokens: { close(): void } | undefined;
       let sock: net.Socket | undefined;
       try {
-        tokens = d.serveTokens(run, id, () => record.key);
+        tokens = d.serveTokens(run, id, () => sessionOf(record));
         sock = await d.dial(socketFor(run, id));
         if (!sock) throw new Error('nothing answers on its socket');
         await d.adopt(record, run, sock);
         adopted.add(id);
-        log.info(`sandbox ${id}: running, taken back for ${record.key} in ${now() - t0} ms`);
+        log.info(`sandbox ${id}: running, taken back for ${sessionOf(record)} in ${now() - t0} ms`);
       } catch (e) {
+        if (e instanceof Fenced) return log.info(`sandbox ${id}: running, not taken back (${msg(e)}); it is going`); // start-runner.ts stops it
         log.warn(`sandbox ${id}: running but not taken back (${msg(e)}); stopping it`);
         sock?.destroy();
         await c.stop(id).catch((x) => log.warn(`sandbox ${id} not stopped: ${msg(x)}`));

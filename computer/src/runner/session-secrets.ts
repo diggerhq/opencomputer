@@ -33,7 +33,6 @@ import { z } from 'zod';
 import type { SecretRequest, SessionSecret, SessionSpec } from '../protocol.js';
 import { secretNameProblem } from '../secret-names.js';
 import { errorText } from '../log.js';
-import { specView } from './spec-view.js';
 
 export const REQUEST_SECRET_TOOL = 'mcp__calvin__request_secret';
 
@@ -44,13 +43,12 @@ const MIN_LINE = 16;
 
 /**
  * The session's own variables, for `base`: commits authored by its initiator
- * (the app identity commits them), its key, and SP_SESSION_ID, its public id
- * (the key while it has none, as host/api-host.ts names it), which the knowledge
- * repository's hooks/knowledge/prepare-commit-msg puts in a `Session:` trailer.
+ * (the app identity commits them), and SP_SESSION_ID, its public id, which the
+ * knowledge repository's hooks/knowledge/prepare-commit-msg puts in a `Session:`
+ * trailer. SP_SESSION_KEY is the same id under its old name, for scripts that read it.
  */
 export function sessionVars(s: SessionSpec): Record<string, string> {
-  const { id, key } = specView(s);
-  return { GIT_AUTHOR_NAME: s.owner.gitName, GIT_AUTHOR_EMAIL: s.owner.gitEmail, SP_SESSION_KEY: key, SP_SESSION_ID: id };
+  return { GIT_AUTHOR_NAME: s.owner.gitName, GIT_AUTHOR_EMAIL: s.owner.gitEmail, SP_SESSION_KEY: s.sessionId, SP_SESSION_ID: s.sessionId };
 }
 
 const quote = (v: string) => `'${v.replaceAll("'", `'\\''`)}'`;

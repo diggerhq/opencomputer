@@ -16,7 +16,7 @@ vi.mock('../harness/claude/process.js', () => ({
 vi.mock('../harness/claude/mcp.js', () => ({ calvinServer: () => ({}) }));
 vi.mock('../../workspace.js', async (orig) => ({ ...(await orig<object>()), gitBranch: async () => 'main', gitDiff: async () => '' }));
 
-const OWNER = { slackUserId: 'U1', userId: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' };
+const OWNER = { id: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' };
 
 const cleanups: Array<() => unknown> = [];
 afterEach(async () => {

@@ -24,9 +24,9 @@ export interface WorkSession {
 
 /** The session a runner is bound to, as its tools speak for it. */
 export function workSession(s: SessionSpec | undefined): WorkSession {
-  if (!s?.sessionId) throw new Error('this session has no id on the API yet');
+  if (!s) throw new Error('this session has no id on the API yet');
   const to = renderTarget(s);
-  return { id: s.sessionId, role: s.role, ...(to?.team && to.threadTs && { slackThread: `${to.team}:${to.channel}:${to.threadTs}` }) };
+  return { id: s.sessionId, role: s.role, ...(to && { slackThread: `${to.team}:${to.channel}:${to.threadTs}` }) };
 }
 
 export interface Work {

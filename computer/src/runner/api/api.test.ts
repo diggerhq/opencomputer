@@ -18,7 +18,7 @@ vi.mock('../harness/claude/mcp.js', () => ({ calvinServer: () => ({}) }));
 vi.mock('../../workspace.js', async (orig) => ({ ...(await orig<object>()), gitBranch: async () => 'main', gitDiff: async () => '' }));
 
 const BOB = { actor: { id: 'usr_bob', name: 'Bob', via: 'api' as const, client: 'test/1' }, member: 'usr_bob' };
-const OWNER = { slackUserId: 'U1', userId: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' };
+const OWNER = { id: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' };
 
 const cleanups: Array<() => unknown> = [];
 afterEach(async () => {
@@ -40,6 +40,7 @@ async function world(before?: (log: Awaited<ReturnType<typeof openLog>>) => void
   const suspended = { n: 0, idempotent: [] as boolean[] };
   const api = new SessionApi(log, t.sess, {
     owner: OWNER,
+    ownerSlackId: 'U1',
     suspend: () => {
       suspended.n++;
       suspended.idempotent.push(log.journal.idemGet(createHash('sha256').update('usr_ann|sessions.suspend|k-suspend').digest('hex')) !== undefined);
@@ -155,13 +156,15 @@ describe('SessionApi', () => {
       await w.t.sess.send(text, m.userId, [], undefined, from as never);
     };
     const SLACK = { actor: { id: 'usr_ann', name: 'Ann', via: 'slack', client: null }, member: 'usr_ann' };
-    const slack = { userId: 'U_ANN', ts: '1.2' };
+    const slack = { input: { authority: 'owner', as: 'slack-turn', turn: { userId: 'U_ANN', ts: '1.2' } } };
+    const press = (userId: string) => ({ ...SLACK, input: { authority: 'driver', as: 'slack-press', press: { userId, value: 'allow' } } });
     const t2 = 'tn_0000000000zy';
-    const b = result(await w.call('turns.send', { input: 'from slack', turnId: t2, slack }, SLACK));
+    const b = result(await w.call('turns.send', { input: 'from slack', turnId: t2 }, { ...SLACK, ...slack }));
     expect(heard).toEqual([['from slack', 'U_ANN', 'usr_ann', t2]]);
     expect(b.delivery).toBe('started');
     expect(b.turn.id).toBe(t2);
-    result(await w.call('turns.send', { input: 'not slack', slack }, BOB));
+    // Only the gateway says so, beside the params: a caller's own `slack` in them is refused.
+    expect((await w.call('turns.send', { input: 'not slack', slack: slack.input.turn }, BOB)).error).toMatchObject({ code: 'invalid_request' });
     expect(heard).toHaveLength(1);
 
     // A Slack button: the prompt its ask id names gets the click, for the person who pressed it.
@@ -169,9 +172,9 @@ describe('SessionApi', () => {
     const clicks: unknown[] = [];
     const askId = 'ak_0000000000aa';
     prompts.set(askId, { session: w.t.sess as never, asked: 'U_BOB', onAction: async (v, u) => void clicks.push([v, u]), onText: async () => {}, cancel: async () => {} });
-    const no = await w.call('asks.answer', { askId, slack: { userId: 'U_CAT', value: 'allow' } }, SLACK);
+    const no = await w.call('asks.answer', { askId }, press('U_CAT'));
     expect((no.error as { code: string }).code).toBe('not-asked');
-    result(await w.call('asks.answer', { askId, slack: { userId: 'U_BOB', value: 'allow' } }, SLACK));
+    result(await w.call('asks.answer', { askId }, press('U_BOB')));
     expect(clicks).toEqual([['allow', 'U_BOB']]);
     prompts.delete(askId);
   });

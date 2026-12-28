@@ -28,13 +28,14 @@
 
 import { randomUUID } from 'node:crypto';
 import type http from 'node:http';
-import type { HostToGateway, HostToRunner, PreviewConfig, PreviewResult, RunnerToHost } from '../protocol.js';
+import type { HostToRunner, PreviewResult, RunnerToHost } from '../protocol.js';
+import type { GatewayToHost, HostToGateway, PreviewConfig } from '../gateway-protocol.js';
 import { log } from '../log.js';
 import { type Cloudflared, cloudflared } from './cloudflared.js';
 import type { RunRoot } from '../ipc.js';
 import { type Dialer, nothingListens, sandboxDialer } from './preview-dial.js';
 import { HOST_PORTS, PREVIEW_PROXY_PORT, previewProxy } from './preview-proxy.js';
-import type { Owed, PreviewEntry, PreviewPorts } from './sandbox/preview-ports.js';
+import { type Owed, type PreviewEntry, type PreviewPorts, registration } from './sandbox/preview-ports.js';
 import { probePort } from './preview-probe.js';
 
 type Ask = Extract<RunnerToHost, { t: 'preview' | 'unpreview' }>;
@@ -46,18 +47,18 @@ export interface HostPreviews {
   /** A `welcome` (absent: no tunnel yet) or `previews` frame. */
   configure(config: PreviewConfig | undefined): void;
   /** A runner's `preview` or `unpreview`; resolves with the frame to send back, never rejects. `sandboxId`: the runner's, when it runs in a container. */
-  request(from: string, m: Ask, sandboxId?: string): Promise<Answer>;
+  request(sessionId: string, m: Ask, sandboxId?: string): Promise<Answer>;
   /** Work 103: a sandbox was removed and `name` was its preview: tell the gateway, so the public name does not outlive the container; owed until it answered. Never throws; a failure is logged. */
   forget(name: string, from: string): void;
   /** The gateway is connected again (`welcome`): ask for every name still owed. */
   connected(): void;
-  /** The gateway's `previewed`. */
-  answer(m: { id: string; result?: PreviewResult; error?: string }): void;
+  /** The gateway's `previewed` and `preview-cleaned`. */
+  answer(m: Extract<GatewayToHost, { t: 'previewed' | 'preview-cleaned' }>): void;
   stop(): void;
 }
 
 /** `ask` sends to the gateway and returns false when it is not connected. */
-export function hostPreviews(o: { ask: (m: Extract<HostToGateway, { t: 'preview' | 'unpreview' }>) => boolean; tunnel?: Cloudflared;
+export function hostPreviews(o: { ask: (m: Extract<HostToGateway, { t: 'preview' | 'unpreview' | 'preview-cleanup' }>) => boolean; tunnel?: Cloudflared;
   probe?: typeof probePort; proxyPort?: number;
   /** Set on a host whose sessions run in containers: the virtual port table, each sandbox's run root, and the user its preview socket must belong to. */
   sandbox?: { ports: PreviewPorts; run(id: string): RunRoot; uid?: number } }): HostPreviews {
@@ -65,30 +66,26 @@ export function hostPreviews(o: { ask: (m: Extract<HostToGateway, { t: 'preview'
   let proxy: http.Server | undefined;
   const tunnel = o.tunnel ?? cloudflared();
   const probe = o.probe ?? probePort;
-  const waiters = new Map<string, (m: { result?: PreviewResult; error?: string }) => void>();
+  const waiters = new Map<string, (m: { result?: unknown; error?: string }) => void>();
   const sb = o.sandbox;
   /** Names asked of the gateway and not answered yet: the sandbox that asked first. */
   const asking = new Map<string, string>();
   /** Owed names whose `unpreview` is at the gateway now. */
   const forgetting = new Set<string>();
-  /** The gateway was not there, or did not answer: it may never have heard. */
-  class Unheard extends Error {}
 
   /**
-   * The host's own cleanup of a removed sandbox's name, for no session: it stays owed only when the gateway did not hear.
-   * At protocol 8 it is an `unpreview` like a runner's, which goes by name alone. The wire release sends `preview-cleanup`
-   * here instead, with `registration` of the entry (preview-ports.ts).
+   * The host's own cleanup of a removed sandbox's name, for no session, with what proves whose it was (preview-ports.ts
+   * `registration`): it stays owed while the gateway did not hear, or answered an error.
    */
-  function cleanup({ name, from }: Owed) {
+  function cleanup(owed: Owed) {
+    const { name } = owed;
     if (forgetting.has(name)) return;
     forgetting.add(name);
-    gateway(from, { t: 'unpreview', id: '', req: { name } })
+    gateway((id) => ({ t: 'preview-cleanup', id, name, registered: registration(owed) }))
       .then(
         () => sb?.ports.settle(name),
         (e) => {
-          const kept = e instanceof Unheard && !!sb;
-          if (!kept) sb?.ports.settle(name);
-          log.warn(`preview ${name} of a removed sandbox not unpreviewed: ${e?.message ?? e}${kept ? '; asked again when the gateway is back' : ''}`);
+          log.warn(`preview ${name} of a removed sandbox not unpreviewed: ${e?.message ?? e}${sb ? '; asked again when the gateway is back' : ''}`);
         },
       )
       .finally(() => forgetting.delete(name));
@@ -100,12 +97,12 @@ export function hostPreviews(o: { ask: (m: Extract<HostToGateway, { t: 'preview'
   };
 
   /** `preview` and `unpreview` of a runner in a container. */
-  async function sandboxed(ports: PreviewPorts, from: string, m: Ask, id: string): Promise<Answer['result']> {
+  async function sandboxed(ports: PreviewPorts, sessionId: string, m: Ask, id: string): Promise<Answer['result']> {
     if (m.t === 'unpreview') {
       // A name is its sandbox's: another session's, or nobody's, is not asked of the gateway.
       const e = ports.byName(m.req.name);
       if (e?.id !== id) throw new Error(`no preview named ${m.req.name} in this session`);
-      const result = await gateway(from, m);
+      const result = await asked(sessionId, m);
       ports.release(e.virtual);
       return { ...result, listening: false };
     }
@@ -119,7 +116,7 @@ export function hostPreviews(o: { ask: (m: Extract<HostToGateway, { t: 'preview'
     let result: PreviewResult;
     try {
       ({ entry, fresh } = ports.assign(id, m.req.port));
-      result = await gateway(from, { ...m, req: { ...m.req, port: entry.virtual } });
+      result = await asked(sessionId, { ...m, req: { ...m.req, port: entry.virtual } });
     } catch (e) {
       if (entry && fresh) ports.release(entry.virtual); // the gateway never heard of it, or refused it
       throw e;
@@ -130,17 +127,20 @@ export function hostPreviews(o: { ask: (m: Extract<HostToGateway, { t: 'preview'
     return { ...result, port: m.req.port, ...(await probe(entry.virtual, new URL(result.url).host, undefined, dialVirtual)) };
   }
 
-  function gateway(from: string, m: Ask): Promise<PreviewResult> {
+  /** A runner's own ask, for its session. */
+  const asked = (sessionId: string, m: Ask) =>
+    gateway<PreviewResult>((id) => (m.t === 'preview' ? { t: 'preview', id, sessionId, req: m.req } : { t: 'unpreview', id, sessionId, req: m.req }));
+
+  function gateway<T>(m: (id: string) => Parameters<typeof o.ask>[0]): Promise<T> {
     const id = randomUUID();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => (waiters.delete(id), reject(new Unheard('no answer from the gateway within 45 s'))), GATEWAY_WAIT_MS);
+      const timer = setTimeout(() => (waiters.delete(id), reject(new Error('no answer from the gateway within 45 s'))), GATEWAY_WAIT_MS);
       waiters.set(id, (a) => {
         clearTimeout(timer);
         waiters.delete(id);
-        a.result ? resolve(a.result) : reject(new Error(a.error ?? 'no answer'));
+        a.result ? resolve(a.result as T) : reject(new Error(a.error ?? 'no answer'));
       });
-      const sent = m.t === 'preview' ? o.ask({ t: 'preview', id, from, req: m.req }) : o.ask({ t: 'unpreview', id, from, req: m.req });
-      if (!sent) (clearTimeout(timer), waiters.delete(id), reject(new Unheard('gateway not connected')));
+      if (!o.ask(m(id))) (clearTimeout(timer), waiters.delete(id), reject(new Error('gateway not connected')));
     });
   }
 
@@ -155,13 +155,13 @@ export function hostPreviews(o: { ask: (m: Extract<HostToGateway, { t: 'preview'
         proxy.listen(o.proxyPort ?? PREVIEW_PROXY_PORT, '127.0.0.1');
       }
     },
-    async request(from, m, sandboxId) {
+    async request(sessionId, m, sandboxId) {
       try {
         if (sb) {
           if (!sandboxId) throw new Error('this computer previews only sessions that run in a container');
-          return { t: 'previewed', id: m.id, result: await sandboxed(sb.ports, from, m, sandboxId) };
+          return { t: 'previewed', id: m.id, result: await sandboxed(sb.ports, sessionId, m, sandboxId) };
         }
-        const result = await gateway(from, m);
+        const result = await asked(sessionId, m);
         if (m.t === 'unpreview') return { t: 'previewed', id: m.id, result: { ...result, listening: false } };
         return { t: 'previewed', id: m.id, result: { ...result, ...(await probe(result.port, new URL(result.url).host)) } };
       } catch (e) {
@@ -179,7 +179,7 @@ export function hostPreviews(o: { ask: (m: Extract<HostToGateway, { t: 'preview'
     connected() {
       for (const x of sb?.ports.owed() ?? []) cleanup(x);
     },
-    answer: (m) => waiters.get(m.id)?.(m),
+    answer: (m) => waiters.get(m.id)?.(m.t === 'previewed' ? m : { result: m.outcome, error: m.error }),
     stop() {
       tunnel.stop();
       proxy?.close();

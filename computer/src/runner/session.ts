@@ -168,7 +168,7 @@ export class Session {
   get isBusy() { return this.busy; }
 
   /** The thread's id in a copyable form: the fork directory and branch suffix (`sp/<id>`). */
-  get threadId() { return sessionNames(this.info).storage.dir; }
+  get threadId() { return sessionNames(this.info).dir; }
 
   private get out(): Segment {
     if (this.seg?.full) this.rotate();
@@ -526,7 +526,7 @@ export class Session {
     this.seg = undefined;
     this.busy = false;
     // Off the pump (turn-close.ts): the next turn's events don't wait for chat.stopStream.
-    if (hidden) return (log.info(`${this.info.key}: stayed silent`), this.closer.discard(seg));
+    if (hidden) return (log.info(`${this.threadId}: stayed silent`), this.closer.discard(seg));
     const footer = (reason ? `⏹ ${reason} · ` : '') + this.statusLine(Date.now() - this.turnStart, false);
     const touched = this.touched;
     this.closer.finish(seg ?? this.segment(), footer, () => {
