@@ -26,7 +26,7 @@ stop collection. `npm test` enforces the import boundary (`scripts/imports.mjs`)
 |---|---|---|
 | 200 | forwarded; body `{events, turns, invalid}` | delete the segment |
 | 400, 413 | malformed or oversized batch | drop it, count `rejected` |
-| 401 | credential missing, malformed, unsigned, expired or denylisted | drop it, count `rejected` |
+| 401 | credential missing, malformed, unsigned, expired or denylisted | keep it, back off, retry (a renewed credential may come) |
 | 429 | over the per-host rate (`Retry-After`) | keep it, back off, retry |
 | 503 | Tinybird failed or a secret is missing (`missing` names it) | keep it, back off, retry |
 
