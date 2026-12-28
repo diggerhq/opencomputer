@@ -88,7 +88,7 @@ export async function awaitRunner(
     throw new Error('runner did not start within 30 s');
   }
   const launchMs = Date.now() - t0;
-  log.info(`runner ${rs.id} up for ${rs.session?.key ?? 'the pool'} in ${launchMs} ms`);
+  log.info(`runner ${rs.id} up for ${rs.session?.sessionId ?? 'the pool'} in ${launchMs} ms`);
   tm.emit('runner.ready', { ...f, duration_ms: launchMs, data: { polls } });
   return sock;
 }
@@ -96,10 +96,6 @@ export async function awaitRunner(
 /** Launch a runner and connect to it once it listens. */
 export const launchRunner = async (rs: RunnerSpec, o: LaunchOptions) => awaitRunner(rs, { ...o, t0: await launchProcess(rs, o) });
 
-/**
- * After a restart: connect to every runner still listening and hand it to `adopt` (by its socket's
- * name); clear what the dead ones left. Resolves with the names of the runners adopted.
- */
 // The sessions' user can create anything in runners/ (a directory named like a socket, say): never the host's problem.
 function drop(p: string) {
   try {
@@ -109,7 +105,16 @@ function drop(p: string) {
   }
 }
 
-export async function rediscover(run: RunRoot, adopt: (id: string, sock: net.Socket) => Promise<unknown>) {
+/**
+ * After a restart: connect to every runner still listening and hand it to `adopt` (by its socket's
+ * name); clear what the dead ones left. Resolves with the names of the runners adopted, and of those
+ * `adopt` refused that are still on their way out (`leaving`): theirs is cleared once they are gone.
+ */
+export async function rediscover(
+  run: RunRoot,
+  adopt: (id: string, sock: net.Socket) => Promise<unknown>,
+  leaving: (e: unknown) => Promise<unknown> | undefined = () => undefined,
+) {
   const RUNNERS_DIR = runnersDir(run);
   mkdirSync(RUNNERS_DIR, { recursive: true });
   const live = new Set<string>();
@@ -118,15 +123,21 @@ export async function rediscover(run: RunRoot, adopt: (id: string, sock: net.Soc
   for (const f of names.filter((f) => f.endsWith(API_SOCK) && !names.includes(f.replace(API_SOCK, '.sock')))) drop(path.join(RUNNERS_DIR, f));
   for (const f of names.filter((f) => f.endsWith('.sock') && !f.endsWith(API_SOCK))) {
     const id = f.replace(/\.sock$/, '');
+    const clear = () => {
+      drop(path.join(RUNNERS_DIR, f));
+      drop(pidFileFor(path.join(RUNNERS_DIR, f)));
+      drop(path.join(RUNNERS_DIR, f.replace(/\.sock$/, '.files'))); // calvin-send-file's socket
+      drop(path.join(RUNNERS_DIR, `${id}${API_SOCK}`));
+    };
     await dialRunner(path.join(RUNNERS_DIR, f))
       .then((sock) => adopt(id, sock))
       .then(
         () => live.add(id),
-        () => {
-          drop(path.join(RUNNERS_DIR, f));
-          drop(pidFileFor(path.join(RUNNERS_DIR, f)));
-          drop(path.join(RUNNERS_DIR, f.replace(/\.sock$/, '.files'))); // calvin-send-file's socket
-          drop(path.join(RUNNERS_DIR, `${id}${API_SOCK}`));
+        (e) => {
+          const gone = leaving(e);
+          if (!gone) return clear();
+          live.add(id);
+          void gone.then(clear).then(() => rm(secretsFor(run, id))).catch((x) => log.warn(`secrets of ${id} not removed: ${x?.message ?? x}`));
         },
       );
   }

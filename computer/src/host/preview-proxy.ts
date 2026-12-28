@@ -17,7 +17,7 @@
 
 import http from 'node:http';
 import type { Duplex } from 'node:stream';
-import type { PreviewConfig } from '../protocol.js';
+import type { PreviewConfig } from '../gateway-protocol.js';
 import { log } from '../log.js';
 import { verifyPreview } from '../signed-header.js';
 import { type Dialer, loopbackDialer } from './preview-dial.js';

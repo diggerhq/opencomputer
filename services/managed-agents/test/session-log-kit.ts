@@ -1,7 +1,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 
 import type { Access, Principal } from "../src/auth/principal.js";
-import type { EventPush } from "../src/actors/session-log/contract.js";
+import type { EventPush, MessageProgress } from "../src/actors/session-log/contract.js";
 import type { SummaryPub } from "../src/actors/org/contract.js";
 import type { Actor, ApiEvent } from "../src/api-objects/objects.js";
 import type { SessionLogDurableObject } from "../src/actors/session-log/durable-object.js";
@@ -61,6 +61,8 @@ export interface Fakes {
   /** Every publish. */
   published: { topic: string; value: EventPush | { head: string } }[];
   publishFails: boolean;
+  /** Every `progress` told to the Slack actor. */
+  progress: { sessionId: string; said: MessageProgress[] }[];
 }
 
 let sessions = 0;
@@ -79,6 +81,7 @@ export async function openLog(over: Partial<Fakes> = {}) {
     drain: () => undefined,
     published: [],
     publishFails: false,
+    progress: [],
     ...over,
   };
   const inside = <T>(fn: (instance: SessionLogDurableObject, state: DurableObjectState) => T | Promise<T>) => runInDurableObject(object as never, fn as never) as Promise<T>;
@@ -112,6 +115,7 @@ export async function openLog(over: Partial<Fakes> = {}) {
           return { head: "to" in value ? value.to : "head" in value ? value.head : "" };
         },
       }),
+      slack: () => ({ progress: async (sessionId, said) => void fakes.progress.push({ sessionId, said }) }),
     };
   });
   let ms = Date.parse("2026-10-26T09:00:00.000Z");

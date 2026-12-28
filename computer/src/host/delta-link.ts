@@ -35,32 +35,20 @@
 //   (api-bridge.ts sends it as `subagent-progress`).
 
 import { blockKey, ClosedBlocks, ENDS_TURN, endsWithTurn, retiresBlock, textOf } from '../api/hub.js';
-import type { HostDelta, JournalDelta, JournalEvent } from '../protocol.js';
+import type { HostDelta, OpenBlock } from '../gateway-protocol.js';
+import type { JournalDelta, JournalEvent } from '../protocol.js';
 
 export const MERGE_MS = 40;
 /** A block's text kept for `block` (the block so far). */
 export const KEEP_BYTES = 2 ** 20;
 
-/** A delta with the last seq written before its text. The wire has no field for it before host protocol 9 (design 029, W1). */
-export type PlacedDelta = HostDelta & { afterSeq: number };
 export interface DeltaFrame {
   t: 'delta';
   sessionId: string;
   epoch: number;
-  deltas: PlacedDelta[];
+  deltas: HostDelta[];
 }
 
-/** The frame as protocol 8 has it; goes with the protocol 9 wire release. */
-export const unplaced = (m: DeltaFrame) => ({ ...m, deltas: m.deltas.map(({ afterSeq: _, ...d }): HostDelta => d) });
-
-/** A block so far: `data.text` starts at `offset` of what the host counted; unless `whole`, a reader waits for its completed event. */
-export interface OpenBlock {
-  type: string;
-  turnId: string | null;
-  data: Record<string, unknown>;
-  offset: number;
-  whole: boolean;
-}
 /** Every block open after event `afterSeq` of `epoch`; none is an answer too. `unavailable`: no writer is followed, or its replay has not reached the present. */
 export type OpenBlocks = { epoch: number; afterSeq: number; blocks: OpenBlock[] } | 'unavailable';
 
@@ -113,7 +101,7 @@ export function deltaLink(d: DeltaLinkDeps) {
   };
 
   // `at` is the oldest of the merged deltas' (none on a block so far); `h`, when it went up (design 022, 8.2).
-  const frame = (b: Block, offset: number, text: string, at?: number): PlacedDelta => {
+  const frame = (b: Block, offset: number, text: string, at?: number): HostDelta => {
     const { at: _first, ...first } = b.first;
     return {
       ...first,
@@ -130,7 +118,7 @@ export function deltaLink(d: DeltaLinkDeps) {
     if (!s) return;
     clearTimeout(s.timer);
     s.timer = undefined;
-    const deltas: PlacedDelta[] = [];
+    const deltas: HostDelta[] = [];
     for (const b of s.blocks.values()) {
       if (!b.pending) continue;
       deltas.push(frame(b, b.pending.offset, b.pending.text, b.pending.at));
@@ -217,9 +205,10 @@ export function deltaLink(d: DeltaLinkDeps) {
     openBlocks(sessionId: string, received: number): OpenBlocks {
       const s = sessions.get(sessionId);
       if (!s?.writer || received < s.writer.lastSeq) return 'unavailable';
-      const blocks = [...s.blocks.values()].map((b): OpenBlock => {
+      const blocks = [...s.blocks.values()].flatMap((b): OpenBlock[] => {
+        if (!b.first.turnId) return []; // of no turn: its completed event says it
         const text = b.text ?? '';
-        return { type: b.first.type, turnId: b.first.turnId, data: dataOf(b, text), offset: b.length - text.length, whole: b.text !== undefined && !isOutput(b) };
+        return [{ type: b.first.type, turnId: b.first.turnId, data: dataOf(b, text), offset: b.length - text.length, whole: b.text !== undefined && !isOutput(b) }];
       });
       return { epoch: s.writer.epoch, afterSeq: received, blocks };
     },

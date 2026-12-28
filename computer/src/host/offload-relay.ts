@@ -49,7 +49,7 @@ export function offloadRelay(d: OffloadRelayDeps) {
     return ready;
   }
 
-  /** Serve runner `id`'s offload socket, or undefined while offload is not ready. Idempotent per id. `session`: its record's key, or throws (a spare). */
+  /** Serve runner `id`'s offload socket, or undefined while offload is not ready. Idempotent per id. `session`: the `cs_` id its record says, or throws (a spare). */
   function serveRunner(run: RunRoot, id: string, session: () => string | undefined): OffloadHandle | undefined {
     const socket = offloadSocketFor(run, id);
     const open = served.get(socket);
@@ -65,13 +65,13 @@ export function offloadRelay(d: OffloadRelayDeps) {
       readLine(sock).then(async (raw) => {
         const { fence: _dropped, ...req } = (raw ?? {}) as { op?: unknown; fence?: unknown };
         if (typeof req.op !== 'string' || !SESSION_OPS.has(req.op)) return answer({ ok: false, error: `op ${String(req.op)} is not offered`, code: 'refused' });
-        let sessionKey: string | undefined;
+        let sessionId: string | undefined;
         try {
-          sessionKey = session();
+          sessionId = session();
         } catch {}
-        if (!sessionKey) return answer({ ok: false, error: 'this runner serves no thread', code: 'refused' });
-        const fence: Fence = { org: d.org(), sessionKey, runnerId: id, epoch: mine };
-        fences.set(`${fence.org}\0${sessionKey}`, fence);
+        if (!sessionId) return answer({ ok: false, error: 'this runner serves no thread', code: 'refused' });
+        const fence: Fence = { org: d.org(), sessionId, runnerId: id, epoch: mine };
+        fences.set(`${fence.org}\0${sessionId}`, fence);
         answer(await ask(d.control, { ...req, fence }).catch((e) => ({ ok: false, error: `offload service: ${e?.message ?? e}`, code: 'unavailable' as const })));
       }, (e) => answer({ ok: false, error: String(e?.message ?? e), code: 'bad-request' }));
     });

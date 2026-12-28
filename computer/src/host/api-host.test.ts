@@ -4,16 +4,19 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from '../api/socket.js';
 import { type CallOutcome, RECORD_METHOD, type SubscribeOptions } from '../api/writer.js';
-import type { ApiActor, GatewayToHost, HostToGateway, JournalEvent, SessionSpec } from '../protocol.js';
+import type { GatewayToHost, HostToGateway } from '../gateway-protocol.js';
+import type { ApiActor, JournalEvent, SessionSpec } from '../protocol.js';
+import { storageNames } from '../workspaces/clones.js';
 import { apiHost, type ApiHostDeps, type StartOptions, type WireHooks, type WireLinkLike } from './api-host.js';
 
 const S = 'cs_0000000000000001';
 const actor: ApiActor = { id: 'usr_1', name: 'Ada', via: 'api', client: null };
-const owner = { userId: 'usr_1', name: 'Ada', email: 'ada@example.com', dir: 'user-usr_1', gitName: 'Ada', gitEmail: 'ada@example.com' };
-const spec: SessionSpec = { key: S, kind: 'api', sessionId: S, owner, title: 'hi', mode: 'default' } as SessionSpec;
+const home = { name: 'Ada', email: 'ada@example.com', dir: 'user-usr_1', gitName: 'Ada', gitEmail: 'ada@example.com' };
+const owner = { id: 'usr_1', ...home };
+const spec: SessionSpec = { sessionId: S, storage: storageNames({ key: S }), owner, origin: { type: 'api' }, delivery: { mode: 'plain', generation: 0 }, title: 'hi', mode: 'default' };
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
-const welcome = (protocol: number, extra: object = {}) =>
-  ({ t: 'welcome', protocol, credentials: {}, people: [{ ...owner, admin: true }], ...extra }) as unknown as GatewayToHost;
+const welcome = (extra: object = {}) =>
+  ({ t: 'welcome', protocol: 9, credentials: { slack: null }, people: [home], ...extra }) as unknown as GatewayToHost;
 
 /** A writer with its journal in memory (the host's session-writer, or a runner's behind a fake socket). */
 function memWriter(name: string, from = 0) {
@@ -88,7 +91,6 @@ function setup(o: Partial<ApiHostDeps> = {}) {
   const wire: WireLinkLike = {
     setKey: (k) => wireCalls.push(`key ${k}`),
     setAccess: (a) => wireCalls.push(`access ${a.sessionId}`),
-    setAdmins: (a) => wireCalls.push(`admins ${a.join(',')}`),
     revoked: (k) => wireCalls.push(`revoked ${k}`),
     moved: (s) => wireCalls.push(`moved ${s}`),
     close: async () => {},
@@ -114,7 +116,7 @@ const results = (sent: HostToGateway[]) => sent.flatMap((m) => (m.t === 'api-res
 describe('apiHost', () => {
   it('serves a session with no runner from the host writer, hands it off to a runner it mints for, then serves from the runner', async () => {
     const t = setup();
-    t.a.onGateway(welcome(4, { wire: { key: 'k' } }));
+    t.a.onGateway(welcome({ wire: { key: 'k' } }));
     t.a.onGateway(api('a1', 'sessions.update', { session: spec, epoch: 3, lastSeq: 7 }));
     await tick(5);
     expect(t.opened).toMatchObject([{ sessionId: S, epoch: 3, lastSeq: 7, seed: { owner: { id: 'usr_1' } } }]);
@@ -134,7 +136,7 @@ describe('apiHost', () => {
     expect(results(t.sent)[1]).toEqual({ t: 'api-result', id: 'a2', result: { by: 'runner' } });
     expect(t.dialled[0]).toBe('beef.api.sock 43');
     expect(await t.a.hooks.where(S)).toMatchObject({ writer: 'runner', token: ra?.token, epoch: 3 });
-    expect(t.wireCalls).toEqual(expect.arrayContaining(['key k', 'admins usr_1', `moved ${S}`]));
+    expect(t.wireCalls).toEqual(expect.arrayContaining(['key k', `moved ${S}`]));
     await t.a.stop();
   });
 
@@ -151,7 +153,7 @@ describe('apiHost', () => {
         return 'idle';
       },
     });
-    t.a.onGateway(welcome(6));
+    t.a.onGateway(welcome());
     const secrets = [{ name: 'ORG_TOKEN', value: 'fixture-org', scope: 'workspace' as const }];
     const model = { provider: 'anthropic' } as unknown as StartOptions['model'];
     t.a.onGateway(api('a1', 'turns.send', { session: spec, epoch: 1, lastSeq: 0, secrets, model, idempotencyKey: 'in_1' }));
@@ -165,13 +167,13 @@ describe('apiHost', () => {
     expect(t.runner.calls).toEqual(['turns.send', 'sessions.interrupt']);
     // A start that fails answers the call, retryable.
     const f = setup({ start: async () => Promise.reject(new Error('no fork')) });
-    f.a.onGateway(welcome(6));
+    f.a.onGateway(welcome());
     f.a.onGateway(api('a3', 'turns.send', { session: spec, epoch: 1, lastSeq: 0 }));
     await tick(5);
     expect(results(f.sent)).toMatchObject([{ id: 'a3', error: { code: 'unavailable', retryable: true } }]);
     // So does one that ends with no runner: the call is never queued on the host's writer to wait for one.
     const n = setup();
-    n.a.onGateway(welcome(6));
+    n.a.onGateway(welcome());
     n.a.onGateway(api('a4', 'turns.send', { session: spec, epoch: 1, lastSeq: 0 }));
     n.a.onGateway(api('a5', 'sessions.compact'));
     await tick(5);
@@ -190,7 +192,7 @@ describe('apiHost', () => {
     try {
       let hooks: WireHooks | undefined;
       const t = setup({ wire: async (h) => ((hooks = h), { setKey() {}, setAccess() {}, setAdmins() {}, revoked() {}, moved() {}, close: async () => {} }) });
-      t.a.onGateway(welcome(4, { wire: { key: 'k' } }));
+      t.a.onGateway(welcome({ wire: { key: 'k' } }));
       await vi.advanceTimersByTimeAsync(0);
       await t.a.mint(spec, 'aaaa');
       let where: unknown;
@@ -203,7 +205,7 @@ describe('apiHost', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(where).toMatchObject({ writer: 'host' });
       t.a.startEnded(spec); // twice, or for a session with no start: nothing
-      t.a.startEnded({ ...spec, sessionId: undefined });
+      t.a.startEnded({ ...spec, sessionId: 'not-a-session' });
       await t.a.stop();
     } finally {
       vi.useRealTimers();
@@ -221,7 +223,7 @@ describe('apiHost', () => {
     expect(u.a.up('beef', { sessionId: S })).toBe(true);
     expect(u.a.sessionOf('beef')).toBe(S);
     expect(await u.a.hooks.where(S)).toMatchObject({ writer: 'runner', token: ra!.token, socket: path.join(u.root, 'runners', 'beef.api.sock') });
-    u.a.onGateway(welcome(4));
+    u.a.onGateway(welcome());
     u.a.onGateway(api('a1', 'turns.send', { session: spec }));
     await tick(5);
     expect(u.started).toHaveLength(1);
@@ -235,16 +237,16 @@ describe('apiHost', () => {
     const t = setup({
       // The first start finds a runner the API side does not have (the registries disagree); the second starts a new one.
       start: async () => (++n > 1 && (await t.a.mint(spec, 'new1'), t.a.up('new1'), t.a.startEnded(spec)), 'idle'),
-      retireSession: async (sessionId, key) => (stops.push(`${sessionId} ${key}`), n === 1 ? ['old1'] : []),
+      retireSession: async (sessionId) => (stops.push(sessionId), n === 1 ? ['old1'] : []),
     });
-    t.a.onGateway(welcome(4));
+    t.a.onGateway(welcome());
     t.a.onGateway(api('a1', 'turns.send', { session: spec }));
     await tick(10);
-    expect(stops).toEqual([`${S} ${spec.key}`]);
+    expect(stops).toEqual([S]);
     expect(n).toBe(2);
     expect(results(t.sent)).toEqual([{ t: 'api-result', id: 'a1', result: { delivery: 'queued', seq: 1 } }]);
     const f = setup({ retireSession: async () => [] });
-    f.a.onGateway(welcome(4));
+    f.a.onGateway(welcome());
     f.a.onGateway(api('a2', 'turns.send', { session: spec }));
     await tick(10);
     expect(f.started).toHaveLength(1);
@@ -264,7 +266,7 @@ describe('apiHost', () => {
     await t.a.boot();
     await tick(5);
     expect(t.sent.filter((m) => m.t === 'journal')).toMatchObject([{ sessionId: S, epoch: 2, events: [{ seq: 1 }, { seq: 2 }] }]);
-    t.a.onGateway(welcome(6));
+    t.a.onGateway(welcome());
     expect(t.sent.filter((m) => m.t === 'journal').at(-1)).toMatchObject({ sessionId: S, epoch: 2, events: [{ seq: 1 }, { seq: 2 }] });
     t.a.onGateway({ t: 'journal-ack', sessionId: S, epoch: 2, seq: 2 });
     expect(t.a.bridge.state(S)).toBeUndefined();

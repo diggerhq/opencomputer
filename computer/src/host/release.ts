@@ -10,7 +10,8 @@
 //   (work 118: one number, both sides) is not spoken to: the host asks for the
 //   self-update the same way and drops the link, which dials again with backoff.
 // - A runner of another release speaks that release's frames. A host stops
-//   such a runner when it starts: a turn in flight ends interrupted, its
+//   such a runner when it finds it, before reading more of it than the version
+//   (`Fenced`): a turn in flight ends interrupted, its
 //   journal is kept, and the session cold-starts on this release at its next
 //   delivery. Unless the two releases speak the same frames: a runner whose
 //   `runnerWire` (the hash of the files that define them, `runnerWire()`) is
@@ -53,14 +54,10 @@ export function updateOnClose(code: number, run: string, write?: (file: string) 
   return true;
 }
 
-/**
- * On `welcome`: a gateway whose protocol this release does not speak (below `min`, or above `own`) is not
- * spoken to; ask for the self-update. True when it is one. From `min` to `own` the two are compatible
- * (protocol.ts: 7 only adds the CI frames, which the gateway sends to a host at 7).
- */
-export function updateOnWelcome(protocol: number, own: number, run: string, write?: (file: string) => void, min = own): boolean {
-  if (protocol >= min && protocol <= own) return false;
-  requestUpdate(run, `the gateway speaks protocol ${protocol}, this release ${min === own ? own : `${min} to ${own}`}`, write);
+/** On `welcome`: a gateway that says another protocol than this release's is not spoken to; ask for the self-update. True when it is one. */
+export function updateOnWelcome(protocol: number, own: number, run: string, write?: (file: string) => void): boolean {
+  if (protocol === own) return false;
+  requestUpdate(run, `the gateway speaks protocol ${protocol}, this release ${own}`, write);
   return true;
 }
 
@@ -72,24 +69,38 @@ export const ofAnotherRelease = <R extends { report?: Pick<SessionReport, 'runne
 export const speaksThisRelease = (r: { report?: Pick<SessionReport, 'runnerWire'> }, wire: string | undefined): boolean =>
   !!wire && r.report?.runnerWire === wire;
 
+/** Whether a found runner's report is in another release's frames: read before anything else in it. */
+export const speaksAnotherRelease = (report: Pick<SessionReport, 'runnerVersion' | 'runnerWire'>, version: string, wire: string | undefined): boolean =>
+  report.runnerVersion !== version && !speaksThisRelease({ report }, wire);
+
+/** Why a runner found running was not taken on: it speaks another release's frames, and is on its way out. */
+export class Fenced extends Error {
+  constructor(version: string | undefined, readonly gone: Promise<void>) {
+    super(`it is of release ${version ?? 'unknown'}, which speaks other frames`);
+  }
+}
+
 /** How long a kept runner of another release may be idle before it is asked to exit, and the most added to spread them out. */
 export const OLD_RELEASE_IDLE_MS = 10 * 60_000;
 export const OLD_RELEASE_JITTER_MS = 10 * 60_000;
 
 /** The files that define what host and runner say to each other: any change to them, and runners of the release before are stopped. */
 const WIRE_FILE = /^(protocol(-[a-z]+)?|ipc)\.ts$/;
+const SHAPES = 'contracts/host/shapes.ts';
 
-/**
- * The hash of this release's host-runner frames: `src/protocol*.ts` and `src/ipc.ts` of `root`, in name order.
- * Undefined when they cannot be read, and then no runner of another release is kept.
- */
+/** Those files of the release at `root`, as paths below it: `src/protocol*.ts`, `src/ipc.ts` and the contract's shapes. */
+export const wireFiles = (root: string): string[] => [
+  SHAPES,
+  ...readdirSync(path.join(root, 'src')).filter((f) => WIRE_FILE.test(f)).sort().map((f) => `src/${f}`),
+];
+
+/** The hash of this release's host-runner frames. Undefined when they cannot be read, and then no runner of another release is kept. */
 export function runnerWire(root: string): string | undefined {
   try {
-    const dir = path.join(root, 'src');
-    const files = readdirSync(dir).filter((f) => WIRE_FILE.test(f)).sort();
-    if (!files.includes('protocol.ts')) return undefined;
+    const files = wireFiles(root);
+    if (!files.includes('src/protocol.ts')) return undefined;
     const h = createHash('sha256');
-    for (const f of files) h.update(`${f}\0`).update(readFileSync(path.join(dir, f))).update('\0');
+    for (const f of files) h.update(`${f}\0`).update(readFileSync(path.join(root, f))).update('\0');
     return h.digest('hex').slice(0, 16);
   } catch {
     return undefined;

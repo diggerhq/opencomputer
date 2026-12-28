@@ -12,7 +12,7 @@ import type { GateKind, HarnessEvent } from '../harness/types.js';
 import type { Script } from './record.js';
 
 export const T0 = Date.parse('2026-10-26T00:00:00Z');
-const OWNER = { slackUserId: 'U1', userId: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' };
+const OWNER = { id: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' };
 
 /** A step of fake time, ms. */
 const STEP = 20;
@@ -44,7 +44,7 @@ export async function world(o: WorldOptions = {}) {
   writeFileSync(path.join(T.CWD, 'chart.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
   const tmp = tempSession();
   const log = await openLog(tmp.file, tmp.sessionId);
-  const api = new SessionApi(log, sess, { owner: OWNER, suspend: () => {} });
+  const api = new SessionApi(log, sess, { owner: OWNER, ownerSlackId: 'U1', suspend: () => {} });
   const sub = log.subscribe({ deltas: true, onEvent: tl.event, onDelta: tl.delta, onDetached: () => {} });
   if ('error' in sub) throw new Error(sub.error.message);
   const pending: Promise<unknown>[] = [];

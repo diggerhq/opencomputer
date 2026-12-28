@@ -47,7 +47,7 @@ import type { AsRunner } from './podman.js';
 import {
   HOME_LABEL, containerName, createArgs, emptyRunArgs, execArgs, homeArgs, inventoryArgs, logsArgs, pidArgs, recreateRemoveArgs, removeArgs, stopArgs, unitName,
 } from './podman-args.js';
-import type { SandboxRecord } from './records.js';
+import { type SandboxRecord, sessionOf } from './records.js';
 
 /** Milliseconds, from the spec's table. `start` bounds the unit's start, `pid` the wait for the container's first process after it. */
 export const TIMEOUTS = { create: 60_000, start: 20_000, pid: 5_000, stop: 15_000, remove: 30_000, inventory: 10_000, unit: 5_000 } as const;
@@ -191,7 +191,7 @@ export function containers(d: ContainersDeps) {
    */
   async function up(id: string, spec: RunnerSpec, record?: SandboxRecord, mount?: (pid: number) => Promise<void>): Promise<Up> {
     const run = await prepareRun(id);
-    const tokens = d.serveTokens(run, id, () => record?.key);
+    const tokens = d.serveTokens(run, id, () => record && sessionOf(record));
     const t0 = Date.now();
     try {
       writeWhole(path.join(run, 'boot.env'), bootEnv({ root: d.root, spec, vars: d.vars(), offloadSocket: tokens.offload }), 0o640);
