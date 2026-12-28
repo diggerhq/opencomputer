@@ -1,7 +1,11 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import { DEPLOYMENT_REGIONS } from "../src/protocol.js";
 import {
+  hostPlacement,
   modalRegion,
   parseDeploymentRegion,
   parseLocationHint,
@@ -48,5 +52,24 @@ describe("deployment region (work 057)", () => {
     expect(parseLocationHint("weur")).toBe("weur");
     expect(parseLocationHint("mars")).toBeUndefined();
     expect(parseLocationHint(null)).toBeUndefined();
+  });
+});
+
+describe("session objects beside the hosts (design 029, S4)", () => {
+  const region = (file: string) => /"AZURE_COMPUTER_REGION":\s*"([^"]+)"/.exec(readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url).href), "utf8"))?.[1];
+
+  it("places a new object in the hosts' region, and nowhere when that is unset or unknown", () => {
+    expect(hostPlacement({ AZURE_COMPUTER_REGION: "eastus" })).toEqual({ locationHint: "enam" });
+    expect(hostPlacement({ AZURE_COMPUTER_REGION: "westeurope" })).toEqual({ locationHint: "weur" });
+    expect(hostPlacement({})).toBeUndefined();
+    expect(hostPlacement({ AZURE_COMPUTER_REGION: "" })).toBeUndefined();
+    expect(hostPlacement({ AZURE_COMPUTER_REGION: "toString" })).toBeUndefined();
+  });
+
+  it("the edge is told the region the platform creates computers in, and it is one that places", () => {
+    const platform = region("wrangler.platform.jsonc");
+    expect(platform).toBeTruthy();
+    expect(region("wrangler.production.jsonc")).toBe(platform);
+    expect(hostPlacement({ AZURE_COMPUTER_REGION: platform })).toBeDefined();
   });
 });

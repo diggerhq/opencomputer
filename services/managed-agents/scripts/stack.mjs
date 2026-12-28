@@ -570,6 +570,7 @@ function writeConfigs(stack, { bootstrap }) {
       ...(stack.apiEdgeUrl ? { OPENCOMPUTER_APP_URL: stack.apiEdgeUrl } : {}),
       COMPUTER_HOST_GATEWAY_URL: `wss://${stack.edgeHost ?? `${names.edge}.${EDGE_DOMAIN}`}`,
       ...(stack.apiEdgeUrl ? { COMPUTER_PUBLIC_ORIGIN: stack.apiEdgeUrl } : {}),
+      ...(stack.computer ? { AZURE_COMPUTER_REGION: stack.computer.region } : {}),
       COMPUTER_DEFAULT_SIZE: stack.computer?.defaultSize ?? "Standard_D2as_v7",
       COMPUTER_PAID_SIZE: stack.computer?.paidSize ?? "",
       COMPUTER_DEFAULT_DISK_GIB: String(stack.computer?.diskGiB ?? 128),

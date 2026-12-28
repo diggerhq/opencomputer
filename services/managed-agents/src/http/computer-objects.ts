@@ -4,6 +4,7 @@
 import type { ComputerEdgeEnv } from "../actors/computer/config.js";
 import type { ComputerDurableObject } from "../actors/computer/durable-object.js";
 import { CONNECT_CODE_INDEX_PREFIX } from "../actors/connect-codes/codes.js";
+import { hostPlacement } from "../deployment-region.js";
 import { POOL_OBJECT } from "../ids/computer-names.js";
 
 export type ComputerStub = DurableObjectStub<ComputerDurableObject>;
@@ -12,8 +13,10 @@ export function computers(env: ComputerEdgeEnv): DurableObjectNamespace<Computer
   return env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>;
 }
 
+/** An organization's Computer, made beside the hosts when this is the first time it is reached (actors/addresses.ts). */
 export function computerOf(env: ComputerEdgeEnv, accountId: string): ComputerStub {
-  return computers(env).getByName(accountId);
+  const placement = hostPlacement(env);
+  return placement ? computers(env).getByName(accountId, placement) : computers(env).getByName(accountId);
 }
 
 
