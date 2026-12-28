@@ -947,6 +947,18 @@ function left(c: Ctx, i: FoldInput) {
   else leave(m, i.type === 'failed' ? { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }) } : { type: 'unknown' });
 }
 
+/**
+ * Each message Slack has: `text`, the characters of text the fold has for it (sent, or sent at the next write),
+ * and `stream`, a native stream that may still run. For a driver that gives a fold up or begins again below it.
+ */
+export function seen(f: Fold): { message: string; ts: string; stream: boolean; text: number }[] {
+  const all: { message: string; ts: string; stream: boolean; text: number }[] = [];
+  for (const { name, w } of Object.values(f.msgs)) {
+    if (w.ts) all.push({ message: name, ts: w.ts, stream: w.mode === 'native' && !w.settled, text: w.items.reduce((n, x) => n + (x.kind === 'text' ? x.text.length : 0), 0) });
+  }
+  return all;
+}
+
 /** What the fold has of each held message is now what the log has: see `woken`. */
 function sure(c: Ctx) {
   for (const m of Object.values(c.f.msgs)) if (m.w.doubt) feed(c, m, { type: 'sure' });
