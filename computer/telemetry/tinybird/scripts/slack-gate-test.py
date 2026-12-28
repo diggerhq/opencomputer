@@ -191,6 +191,19 @@ check("an A/A row below zero does not lower the bar under zero", code == 1 and "
 # A/A must not silently align a shortened or reordered replay with the wrong turn.
 slow = file(turns(20, (-20, 30), more=True))
 repeat = second(turns(20, more=True, name="tm"))
+# Session titles change independently of reply timing. A second rename in a turn still counts one turn.
+def renames(prefix):
+    return [ev("surface.call", at, data=dict(method="agents.sessions.rename", status="ok", requested_at=BASE + at),
+               turn_id=f"r_{prefix}1") for at in (62000, 62800)]
+
+
+named = file(turns(20, (-20, -5), more=True) + renames("tn"))
+code, text = run(f"titles={named}", "--aa", f"titles={file(repeat)}")
+check("a rename on the first run counts the turn once without a missing writer call", code == 0
+      and "| `calls` | warm | agents.sessions.rename | 1 |  |  |  |" in text and "A/A over 20 turns" in text, text)
+code, text = run(f"titles={full}", "--aa", f"titles={file(repeat + renames('tm'))}")
+check("a rename on the second run does not change call shape", code == 0 and "A/A over 20 turns" in text, text)
+
 for fault, events in [
     ("dropped turn", [e for e in repeat if e["turn_id"] != "r_tm3"]),
     ("dropped block", [e for e in repeat if not (e["turn_id"] == "r_tm3" and "chat.startStream" in e["data"])]),
