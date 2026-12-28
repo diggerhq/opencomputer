@@ -910,7 +910,8 @@ export class ComputerSessionsApi {
     let sentAt: number | undefined;
     const sent = () => {
       sentAt = Date.now();
-      this.emit("dispatch.sent", { ...dims, wait_ms: Math.max(0, sentAt - entry.at) });
+      // `session_kind`: thread (rendered to Slack) or api, the same field that sets the host's delivery mode (host-bridge.ts).
+      this.emit("dispatch.sent", { ...dims, wait_ms: Math.max(0, sentAt - entry.at), session_kind: session.kind });
     };
     const outcome = await this.ask({
       t: "api",
