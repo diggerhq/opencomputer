@@ -118,6 +118,11 @@ SQL >
             toNullable(occurred_at),
             event_name = 'model.block_started' AND JSONExtractString(data, 'kind') = 'tool' AND NOT JSONExtractBool(data, 'hidden')
         ) AS tool_shown_at,
+        -- The first block the client is told to show: where the answer appears for a session's own clients (app, API).
+        minIf(toNullable(occurred_at), event_name = 'model.block_started' AND NOT JSONExtractBool(data, 'hidden')) AS shown_at,
+        -- Steers carry the turn's id; the prompt that started the turn joins by its public id (prompt_facts).
+        countIf(event_name = 'prompt.pushed' AND JSONExtractString(data, 'by') = 'person') AS person_steers,
+        countIf(event_name = 'prompt.pushed' AND JSONExtractString(data, 'by') != '') AS known_steers,
         minIf(toNullable(occurred_at), event_name = 'turn.ended') AS ended_at,
         minIf(toNullable(occurred_at), event_name = 'turn.closed') AS closed_at,
         anyIf(outcome, event_name = 'turn.ended') AS outcome,
@@ -232,6 +237,25 @@ SQL >
     FROM (SELECT dispatch_id, dispatched_at AS at, wait_ms, gateway_version FROM turn_dispatches LIMIT 1 BY event_id)
     GROUP BY dispatch_id
 
+NODE prompt_facts
+DESCRIPTION >
+    Who sent the prompt that started each turn, by its public turn id (`prompt.pushed.by`, runner/not-the-persons.ts; the id is on it from 2026-12-27).
+
+SQL >
+    SELECT
+        JSONExtractString(data, 'public_turn_id') AS public_turn_id,
+        max(JSONExtractString(data, 'by') = 'person') AS by_person,
+        max(JSONExtractString(data, 'by') != '') AS by_known
+    FROM
+        (
+            SELECT data
+            FROM calvin_events
+            WHERE service_name = 'runner' AND event_name = 'prompt.pushed' AND turn_id = ''
+            LIMIT 1 BY event_id
+        )
+    WHERE public_turn_id != ''
+    GROUP BY public_turn_id
+
 NODE derived
 SQL >
     SELECT
@@ -262,6 +286,26 @@ SQL >
         dp.dispatched_at AS dispatched_at,
         if(dp.wait_ms IS NOT NULL, dp.dispatched_at - toIntervalMillisecond(assumeNotNull(dp.wait_ms)), NULL) AS received_at,
         dateDiff('millisecond', received_at, tf.started_at) AS queue_ms,
+        -- The part of the wait spent behind the session's previous turn; the rest is launch, park and resume. A limit belongs on the rest.
+        lagInFrame(coalesce(tf.ended_at, tf.closed_at)) OVER (PARTITION BY tf.session_key ORDER BY tf.started_at) AS prev_ended_at,
+        if(
+            queue_ms IS NULL,
+            NULL,
+            least(assumeNotNull(queue_ms), greatest(0, ifNull(dateDiff('millisecond', received_at, prev_ended_at), 0)))
+        ) AS queue_busy_ms,
+        -- Where the person sees the answer, chosen by where the turn came from (the session key proves it):
+        -- the Slack actor's sessions (`team:channel:thread`, a colon) by Slack's writes, a session's own clients (`cs_…`) by the first shown block.
+        -- Anything else stays blank, so it can be counted.
+        multiIf(position(tf.session_key, ':') > 0, 'slack', startsWith(tf.session_key, 'cs_'), 'session', '') AS shown_source,
+        multiIf(shown_source = 'slack', first_visible_at, shown_source = 'session', tf.shown_at, NULL) AS answer_shown_at,
+        -- From the gateway's receipt: what the sender waited, queue included.
+        dateDiff('millisecond', received_at, answer_shown_at) AS shown_ms,
+        -- A person's turn if any of its prompts was a person's; blank when the runner did not say.
+        multiIf(
+            ifNull(pf.by_person, 0) OR tf.person_steers > 0, 'person',
+            ifNull(pf.by_known, 0) OR tf.known_steers > 0, 'agent',
+            ''
+        ) AS prompted_by,
         -- The first request goes out once the turn has started and the harness is up.
         if(tf.harness_at > tf.started_at, tf.harness_at, tf.started_at) AS requested_at,
         least(
@@ -380,6 +424,7 @@ SQL >
     FROM turn_facts AS tf
     LEFT JOIN trace_facts AS tr ON tr.trace_id = tf.trace_id
     LEFT JOIN dispatch_facts AS dp ON dp.dispatch_id = tf.public_turn_id
+    LEFT JOIN prompt_facts AS pf ON pf.public_turn_id = tf.public_turn_id
     LEFT JOIN turn_activity AS ta ON ta.turn_id = tf.turn_id
 
 NODE turns_all
@@ -459,7 +504,11 @@ SQL >
         loop_lag_max_ms,
         received_at,
         dispatched_at,
-        queue_ms
+        queue_ms,
+        queue_busy_ms,
+        shown_source,
+        shown_ms,
+        prompted_by
     FROM derived
     UNION ALL
     SELECT
@@ -534,7 +583,11 @@ SQL >
         CAST(NULL, 'Nullable(UInt64)') AS loop_lag_max_ms,
         CAST(NULL, 'Nullable(DateTime64(3))') AS received_at,
         CAST(NULL, 'Nullable(DateTime64(3))') AS dispatched_at,
-        CAST(NULL, 'Nullable(Int64)') AS queue_ms
+        CAST(NULL, 'Nullable(Int64)') AS queue_ms,
+        CAST(NULL, 'Nullable(Int64)') AS queue_busy_ms,
+        '' AS shown_source,
+        CAST(NULL, 'Nullable(Int64)') AS shown_ms,
+        '' AS prompted_by
     FROM calvin_turns
     -- No anti-join: a turn is either derived or legacy, never both. Runners from
     -- calvin#49 on write no row, and older ones report no `turn.started`.
