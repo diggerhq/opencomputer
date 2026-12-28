@@ -117,5 +117,32 @@ for r in rows3:
     check(f"{tag}: client lag is the content write's wait plus its call, not the opening card's", r["client_lag_max_ms"] == 350, r["client_lag_max_ms"])
     check(f"{tag}: loop lag is the worst window", r["loop_lag_max_ms"] == 40, r["loop_lag_max_ms"])
 
+# Work 216 gap 2: the front half joins by the public turn id. Give the first
+# turn a `tn_` id and the gateway's `dispatch.sent` for it, 2 s before the turn
+# started, 500 ms after the gateway accepted the message.
+facts4 = [json.loads(line) for line in (HERE / "fixtures" / "runner-facts.ndjson").read_text().splitlines()]
+first = min((f for f in facts4 if f["event_name"] == "turn.started"), key=lambda f: f["occurred_at"])
+d = json.loads(first["data"] or "{}")
+first["data"] = json.dumps({**d, "public_turn_id": "tn_gap2test0001"})
+start = datetime.datetime.fromisoformat(first["occurred_at"])
+facts4.append({**first, "event_id": first["event_id"][:-4] + "d15e", "event_name": "dispatch.sent", "service_name": "gateway",
+               "service_version": "gw-test", "turn_id": "", "trace_id": "", "dispatch_id": "tn_gap2test0001",
+               "occurred_at": (start - datetime.timedelta(seconds=2)).isoformat(sep=" ", timespec="milliseconds"),
+               "data": json.dumps({"wait_ms": 500, "method": "turns.send"})})
+with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as out:
+    out.write("\n".join(json.dumps(f) for f in facts4))
+s4 = load(out.name)
+pathlib.Path(out.name).unlink()
+rows4 = {r["turn_id"]: r for r in (json.loads(line) for line in s4.query("SELECT * FROM turns", "JSONEachRow").bytes().decode().splitlines())}
+before = {r["turn_id"]: r for r in rows}
+mine = rows4[first["turn_id"]]
+check("front half: received is the send minus its wait", mine["received_at"] is not None and ms(mine["received_at"]) == ms(first["occurred_at"]) - 2500, mine["received_at"])
+check("front half: dispatched at the send", mine["dispatched_at"] is not None and ms(mine["dispatched_at"]) == ms(first["occurred_at"]) - 2000, mine["dispatched_at"])
+check("front half: queue is receipt to start", mine["queue_ms"] == 2500, mine["queue_ms"])
+check("front half: gateway version from the send", mine["gateway_version"] == "gw-test", mine["gateway_version"])
+check("front half: sent_at and its offsets unchanged",
+      all(mine[k] == before[first["turn_id"]][k] for k in ("sent_at", "first_visible_ms", "overhead_ms", "max_silence_ms", "dispatched_ms")), mine)
+check("front half: turns without a tn_ id have none", all(r["queue_ms"] is None and r["received_at"] is None for t, r in rows4.items() if t != first["turn_id"]), rows4)
+
 print(f"{failed} FAILED" if failed else "all passed")
 sys.exit(1 if failed else 0)
