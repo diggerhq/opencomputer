@@ -288,6 +288,47 @@ slack("input.delivered", 501500, dict(public_turn_id="tn_held"), service="runner
 slack("file.posted", 140900, dict(kind="pdf", bytes=2000000, source="tool", called_at=140000, copied_at=140100, slack_shown_at=140900, store_ready_at=141200), turn_id="t29-2", duration_ms=900, service="runner")
 slack("card.posted", 150300, dict(called_at=150000), turn_id="t29-2", service="runner")
 
+# calvin-slack-lost: a Slack message to us lost or refused without a word, one organization per branch. The rule's
+# window is 23:42 to 23:57 (now 00:00 less 3 minutes' lag); handled rows count from 22:42.
+LOST_AT = 75000  # 23:50
+lost_seq = 0
+
+
+def delivery(org, at=LOST_AT, ev_id=None, kind="message", result="accepted", route="events"):
+    global lost_seq
+    lost_seq += 1
+    ev_id = ev_id or f"EvLost{lost_seq}"
+    ev("slack.delivery", at, dict(route=route, result=result, kind=kind, surface_event_id=ev_id), service="gateway", surface="slack", org_id=org, session_key="")
+    return ev_id
+
+
+def handled(org, ev_id, result, reason=None, addressed="none", at=LOST_AT + 1):
+    ev("message.handled", at, dict(result=result, addressed=addressed, surface_event_id=ev_id, **({"reason": reason} if reason else {})),
+       service="gateway", surface="slack", org_id=org, session_key="")
+
+
+delivery("lost_accepted")  # 1: never handled
+delivery("lost_failed", result="failed")  # 1: the edge failed to hand it over
+handled("lost_settled", delivery("lost_settled"), "ignored", "not_addressed")  # 0
+handled("lost_redelivered", delivery("lost_redelivered", ev_id="EvOld"), "turn", addressed="dm", at=LOST_AT - 2400)  # 0: handled 40 min before
+delivery("lost_stop", kind="stop")  # 0: never handled by design
+delivery("lost_interaction", route="interactions")  # 0
+delivery("lost_late", at=75500)  # 0: inside the lag, not yet judged
+delivery("lost_early", at=74000)  # 0: before the window
+twin = delivery("lost_twin", kind="mention")
+handled("lost_twin", twin, "turn", addressed="mention")
+handled("lost_twin", delivery("lost_twin"), "ignored", "duplicate", addressed="mention")  # 0
+handled("lost_gave_up", delivery("lost_gave_up"), "failed", "gave_up", addressed="thread")  # 1
+handled("lost_session", delivery("lost_session"), "refused", "session_limit", addressed="mention")  # 1
+for r in ("not_member", "forbidden", "inbox_full"):
+    handled("lost_told", delivery("lost_told"), "refused", r, addressed="dm")  # 0: the person is told
+handled("lost_dm_ignored", delivery("lost_dm_ignored"), "ignored", "other_team", addressed="dm")  # 1
+handled("lost_ok_ignored", delivery("lost_ok_ignored"), "ignored", "empty", addressed="dm")  # 0
+handled("lost_ok_ignored", delivery("lost_ok_ignored"), "ignored", "other_team", addressed="none")  # 0
+delivery("lost_two")
+handled("lost_two", delivery("lost_two"), "refused", "other", addressed="thread")  # 2
+LOST_WANT = {"lost_accepted": 1, "lost_failed": 1, "lost_gave_up": 1, "lost_session": 1, "lost_dm_ignored": 1, "lost_two": 2}
+
 with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as out:
     out.write("\n".join(json.dumps(f) for f in base + v4 + events))
 s = load(out.name)
@@ -547,6 +588,11 @@ first = [p for p in api["panels"][1:] if p.get("type") != "row"][:4]
 check("computer-api: four decision panels, each with a threshold and its reasoning",
       len(first) == 4 and all(p.get("description") and p["fieldConfig"]["defaults"].get("thresholds", {}).get("steps", [{}])[-1].get("value") is not None for p in first),
       [p.get("title") for p in first])
+lost_rule = next(r for g in rules["groups"] for r in g["rules"] if r["uid"] == "calvin-slack-lost")
+lost = s.query(grafana(lost_rule["data"][0]["model"]["rawSql"]), "JSONEachRow").bytes().decode()
+lost = {r["org_id"]: int(r["value"]) for r in map(json.loads, lost.splitlines()) if r["org_id"].startswith("lost_")}
+check("rule slack-lost: one count per organization, each branch", lost == LOST_WANT, lost)
+check("rule slack-lost: to the bot only, muted, told once", lost_rule["labels"] == {"team": "calvin", "route": "shadow", "notify": "once"}, lost_rule["labels"])
 ids = {r["uid"] for g in rules["groups"] for r in g["rules"]}
 check("rules: every computer_api alert row has a rule", all(f"calvin-api-{t['id'].replace('_', '-')}" in ids for t in doc["computer_api"] if t["kind"] == "alert"),
       sorted(i for i in ids if i.startswith("calvin-api")))

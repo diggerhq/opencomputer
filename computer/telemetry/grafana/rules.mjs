@@ -388,10 +388,50 @@ WHERE ${STATUS_503} AND session_key != '' GROUP BY session_key`,
   }),
 ];
 
+// A Slack message to us lost, or refused without a word (work 216). Read from the gateway's `slack.delivery` (the edge,
+// one per request Slack sent) and the Slack actor's `message.handled` (one per message that reached its queue), joined
+// on `surface_event_id`. Per organization, any count above 0:
+// - unsettled: a message delivery the edge accepted, or failed to hand over after Slack already had its 200, with no
+//   `message.handled` for that event. Handled rows are looked for from an hour before the window, since a redelivery of
+//   a message already handled writes none. Only `kind` message|mention: stop and member-left are accepted and never handled.
+// - settled badly: `failed` (the queue gave up), however addressed; `refused` for a reason the person is not told
+//   (only not_member, forbidden and inbox_full answer them; the rest only log a warning); or a DM or mention `ignored`
+//   for anything but the twin of a mention (`duplicate`) or no text (`empty`).
+// The window ends LOST_LAG_S ago: the handled row's own delay plus gateway rows' arrival delay.
+export const LOST_LAG_S = 180;
+const LOST_WINDOW_S = 900;
+const lostWindow = (lagS, widthS) => `occurred_at > now() - INTERVAL ${lagS + widthS} SECOND AND occurred_at <= now() - INTERVAL ${lagS} SECOND`;
+const field = (k) => `JSONExtractString(data, '${k}')`;
+export const lostSql = (lagS = LOST_LAG_S, widthS = LOST_WINDOW_S) => `SELECT org_id, count() AS value FROM (
+  SELECT org_id FROM ${EVENTS(['slack.delivery'], lostWindow(lagS, widthS))}
+  WHERE ${field('route')} = 'events' AND ${field('kind')} IN ('message', 'mention') AND ${field('result')} IN ('accepted', 'failed')
+    AND ${field('surface_event_id')} != ''
+    AND ${field('surface_event_id')} NOT IN (SELECT ${field('surface_event_id')} FROM ${EVENTS(['message.handled'], `occurred_at > now() - INTERVAL ${lagS + widthS + 3600} SECOND`)})
+  UNION ALL
+  SELECT org_id FROM ${EVENTS(['message.handled'], lostWindow(lagS, widthS))}
+  WHERE ${field('result')} = 'failed'
+    OR (${field('result')} = 'refused' AND ${field('reason')} NOT IN ('not_member', 'forbidden', 'inbox_full'))
+    OR (${field('addressed')} IN ('dm', 'mention') AND ${field('result')} = 'ignored' AND ${field('reason')} NOT IN ('duplicate', 'empty'))
+) GROUP BY org_id`;
+
+const lostRules = () => [
+  rule({
+    uid: 'calvin-slack-lost',
+    title: 'Slack: a message to us lost or refused without a word',
+    sql: lostSql(),
+    value: 0,
+    window: LOST_LAG_S + LOST_WINDOW_S + 3600,
+    botOnly: true,
+    once: true,
+    shadow: true,
+    summary: 'A Slack message to us got no answer: lost before the Slack actor handled it, given up on, refused without telling the person, or a DM or mention ignored. Per organization; see message.handled and slack.delivery by surface_event_id.',
+  }),
+];
+
 /** The provisioning document: one folder, groups by evaluation interval. */
 export function renderRules(thresholds, api = []) {
   const group = (name, interval, rules) => ({ orgId: 1, name, folder: 'Calvin', interval, rules });
-  const fixed = [...fixedRules(), ...errorRateRules()];
+  const fixed = [...fixedRules(), ...errorRateRules(), ...lostRules()];
   const fast = new Set(['calvin-person-wait', 'calvin-no-host', 'calvin-k8-rate-limited', 'calvin-gateway-down', 'calvin-pipeline-silent', 'calvin-k7-lost']);
   // Slow trends that must read the `turns` pipe, which derives every turn ever on each read (~9 vCPU-s per evaluation,
   // 2026-12-28): hourly, not every 5 minutes. K5's 'for: 1h' still means two evaluations in a row.

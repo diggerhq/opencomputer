@@ -1255,6 +1255,70 @@
             "team": "calvin",
             "route": "shadow"
           }
+        },
+        {
+          "uid": "calvin-slack-lost",
+          "title": "Slack: a message to us lost or refused without a word",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 4680,
+                "to": 0
+              },
+              "datasourceUid": "calvin-tinybird",
+              "model": {
+                "refId": "A",
+                "editorType": "sql",
+                "format": 1,
+                "queryType": "table",
+                "rawSql": "SELECT org_id, count() AS value FROM (\n  SELECT org_id FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 1080 SECOND AND occurred_at <= now() - INTERVAL 180 SECOND AND event_name IN ('slack.delivery') AND NOT synthetic LIMIT 1 BY event_id)\n  WHERE JSONExtractString(data, 'route') = 'events' AND JSONExtractString(data, 'kind') IN ('message', 'mention') AND JSONExtractString(data, 'result') IN ('accepted', 'failed')\n    AND JSONExtractString(data, 'surface_event_id') != ''\n    AND JSONExtractString(data, 'surface_event_id') NOT IN (SELECT JSONExtractString(data, 'surface_event_id') FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 4680 SECOND AND event_name IN ('message.handled') AND NOT synthetic LIMIT 1 BY event_id))\n  UNION ALL\n  SELECT org_id FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 1080 SECOND AND occurred_at <= now() - INTERVAL 180 SECOND AND event_name IN ('message.handled') AND NOT synthetic LIMIT 1 BY event_id)\n  WHERE JSONExtractString(data, 'result') = 'failed'\n    OR (JSONExtractString(data, 'result') = 'refused' AND JSONExtractString(data, 'reason') NOT IN ('not_member', 'forbidden', 'inbox_full'))\n    OR (JSONExtractString(data, 'addressed') IN ('dm', 'mention') AND JSONExtractString(data, 'result') = 'ignored' AND JSONExtractString(data, 'reason') NOT IN ('duplicate', 'empty'))\n) GROUP BY org_id"
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last"
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "0s",
+          "annotations": {
+            "summary": "A Slack message to us got no answer: lost before the Slack actor handled it, given up on, refused without telling the person, or a DM or mention ignored. Per organization; see message.handled and slack.delivery by surface_event_id.",
+            "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
+            "__dashboardUid__": "calvin-speed"
+          },
+          "labels": {
+            "team": "calvin",
+            "route": "shadow",
+            "notify": "once"
+          }
         }
       ]
     },

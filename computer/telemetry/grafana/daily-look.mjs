@@ -73,6 +73,8 @@ const CAUSE = `multiIf(event_name = 'turn.abandoned', 'abandoned',
   error_code = 'credits' OR (provider = 'openrouter' AND error_code = 'authentication_failed'), 'credit refusal',
   outcome = 'failed', if(error_code = '', 'failed, no code', error_code), '')`;
 const TARGET = 0.001;
+// Slack codes for a token that no longer works (opencomputer#1840): listed apart from threads that are gone.
+const REVOKED = ['token_revoked', 'account_inactive', 'invalid_auth'];
 
 /** Failures by cause over the day and the 7 days to `end`: count and distinct sessions; '*' is all rows. */
 const ratesSql = (end, names, cause) => `SELECT if(grouping(c) = 1, '*', c) AS cause,
@@ -120,6 +122,18 @@ WHERE ${CAUSE} = 'credit refusal' GROUP BY org_id ORDER BY week DESC`);
     const { turns, calls } = slack[0];
     console.log(`${Number(turns) > 0 && Number(calls) === 0 ? 'BLIND ' : 'ok    '}surface calls: ${calls} in the day for ${turns} Slack turns sent` +
       (Number(turns) > 0 && Number(calls) === 0 ? ' (surface.call is silent: k8-errors and surface-repeat cannot see Slack failures)' : ''));
+  }
+  // surface.gone (opencomputer#1840): a session's Slack thread refused writes that cannot heal (channel deleted or archived,
+  // bot removed, token revoked), so the runner stopped writing to it. No alert: listed here, revoked tokens apart.
+  const gone = await paced(`SELECT error_code AS code, count() AS n, arrayStringConcat(groupUniqArray(session_key), ' ') AS sessions,
+  arrayStringConcat(groupUniqArray(org_id), ' ') AS orgs
+FROM ${EVENTS(['surface.gone'], `occurred_at > ${t} - INTERVAL 1 DAY AND occurred_at <= ${t}`)} GROUP BY code ORDER BY n DESC`);
+  if (gone) {
+    const revoked = (g) => REVOKED.includes(g.code);
+    console.log(`surface.gone in the day: ${gone.reduce((a, g) => a + Number(g.n), 0) || 'none'}`);
+    for (const [title, list] of [['  threads gone', gone.filter((g) => !revoked(g))], ['  revoked tokens', gone.filter(revoked)]]) {
+      for (const g of list) console.log(`${title}, ${g.code || 'no code'}: ${g.n}; sessions ${g.sessions || '-'}; orgs ${g.orgs || '-'}`);
+    }
   }
 }
 
