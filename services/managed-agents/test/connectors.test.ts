@@ -215,6 +215,23 @@ describe("the remote server", () => {
     host = first;
   });
 
+  it("gets no credential under a header the platform sets", async () => {
+    const { id } = await connected();
+    for (const name of ["Content-Type", "host", "Cookie", "mcp-session-id", "transfer-encoding", "a b", ""]) {
+      expect(await inStore((store) => store.setHeaderCredential(id, { name, value: "s3cret" }).catch(String))).toContain("cannot carry a key");
+    }
+    expect(await inStore((store) => store.setHeaderCredential(id, { name: "Authorization", value: "Bearer s3cret" }))).toBe(true);
+  });
+
+  it("is cut off when it keeps asking its client things", async () => {
+    await set({ era: "session", answer: "nags" });
+    const alias = await granted();
+    const { result } = (await call(ALICE, alias)).body;
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("asked too much");
+    expect((await requests()).filter(({ message }) => String(message.id).startsWith("ask-")).length).toBeLessThanOrEqual(1);
+  });
+
   it("is not reached on a private network", async () => {
     const id = await inStore((store) => {
       const connector = store.createConnector({ name: "Inside", url: "https://private.example/mcp", auth: "none", addedBy: "alice" });
@@ -234,6 +251,9 @@ describe("the remote server", () => {
     expect(JSON.stringify(tools)).not.toContain("x-mcp-header");
     await call(ALICE, tools[0]!.name, { region: "Zürich" });
     expect((await callsMade())[0]!.headers["mcp-param-region"]).toBe("=?base64?WsO8cmljaA==?=");
+    const long = await call(ALICE, tools[0]!.name, { region: "ü".repeat(200_000) });
+    expect(long.body.result).toMatchObject({ isError: true, content: [{ text: "Test Tracker: The argument region is too long for this tool." }] });
+    expect(await callsMade()).toHaveLength(1);
   });
 
   it("streams progress, and says when a call's outcome is not known", async () => {

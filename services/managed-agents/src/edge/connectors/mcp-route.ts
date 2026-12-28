@@ -105,7 +105,10 @@ export async function handleMcpRoute(request: Request, identity: RequestIdentity
       }
       const call = { alias: params.name, args: args as Record<string, unknown>, progressToken: progressToken(params) };
       const answer = async (signal: AbortSignal, notify?: (message: RpcMessage) => void): Promise<RpcMessage> => {
-        const outcome = await callTool(deps, audience, call, signal, notify);
+        const outcome = await callTool(deps, audience, call, signal, notify).catch((error: unknown): CallOutcome => {
+          console.error(JSON.stringify({ level: "error", event: "connectors.call_failed", error: String(error) }));
+          return { error: { code: -32603, message: "The call failed. Whether it was carried out is not known: check before trying it again." } };
+        });
         if ("error" in outcome) return { jsonrpc: "2.0", id, error: outcome.error };
         return { jsonrpc: "2.0", id, result: { ...outcome.result, ...(modern ? { resultType: "complete" } : {}) } };
       };

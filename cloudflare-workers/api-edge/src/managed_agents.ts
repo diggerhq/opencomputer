@@ -150,6 +150,7 @@ export async function mintManagedAgentsAssertion(
 
 /** What MCP says in headers; `origin` so that the route can refuse a browser. */
 const MCP_REQUEST_HEADERS = ["mcp-protocol-version", "mcp-method", "mcp-name", "origin"];
+const MCP_RESPONSE_HEADERS = ["content-type", "cache-control", "allow", "www-authenticate", "retry-after"];
 
 function copyRequestHeaders(request: Request): Headers {
   const headers = new Headers();
@@ -4123,7 +4124,14 @@ export async function proxyManagedAgents(
     const upstream = await fetch(target, init);
     if (memoryRoute) return memoryResponse(upstream, method, suffix);
     // Its errors are the protocol's, status and body both.
-    if (suffix === "/mcp") return upstream;
+    if (suffix === "/mcp") {
+      const answer = new Headers();
+      for (const name of MCP_RESPONSE_HEADERS) {
+        const value = upstream.headers.get(name);
+        if (value) answer.set(name, value);
+      }
+      return new Response(upstream.body, { status: upstream.status, headers: answer });
+    }
     if (
       method === "GET" &&
       /^\/sessions\/[^/]+\/workspace\/download$/.test(suffix) &&

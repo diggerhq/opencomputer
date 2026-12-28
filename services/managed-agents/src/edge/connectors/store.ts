@@ -28,6 +28,7 @@ import type {
   ToolPin,
 } from "./contract.js";
 import { aliasCandidates, definitionDigest, nameStem } from "./definition.js";
+import { mayCarryKey } from "./network.js";
 import { gives, grantsInReach } from "./reach.js";
 
 /** How long a listing is trusted: a call after it lists the tools again first. */
@@ -170,6 +171,7 @@ export class ConnectorStore extends RpcTarget {
   }
 
   async setHeaderCredential(connectionId: string, header: HeaderCredential): Promise<boolean> {
+    if (!mayCarryKey(header.name)) throw new Error("That header cannot carry a key");
     const sealed = await this.#deps.encrypt(JSON.stringify({ header }));
     return this.#rows(
       `UPDATE connections SET credential_ciphertext = ?, credential_iv = ?, updated_at = ?
