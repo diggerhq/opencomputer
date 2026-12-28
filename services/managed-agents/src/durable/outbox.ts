@@ -52,7 +52,7 @@ interface OwedRow {
 }
 
 /** The group runs in flight, per actor: a call during one makes that group go round once more. */
-const running = new WeakMap<Sql, Map<string, { again: boolean; done: Promise<void> }>>();
+const running = new WeakMap<Sql, Map<string, { again: boolean; due: boolean; done: Promise<void> }>>();
 
 export const owed = {
   /** Write the call in the caller's transaction. Call `run` after it commits. */
@@ -119,7 +119,11 @@ export const owed = {
   due(tx: Sql, group?: string): void {
     const now = Date.now();
     if (group === undefined) tx.exec("UPDATE _owed SET at = ? WHERE at > ?", now, now);
-    else tx.exec("UPDATE _owed SET at = ? WHERE at > ? AND grp = ?", now, now, group);
+    else {
+      tx.exec("UPDATE _owed SET at = ? WHERE at > ? AND grp = ?", now, now, group);
+      const current = running.get(tx)?.get(group);
+      if (current) current.due = true;
+    }
     alarms.set(tx, OWED_PURPOSE, now);
   },
   /**
@@ -155,14 +159,14 @@ function runGroup(sql: Sql, group: string, send: (call: string, body: unknown) =
   // sender of the same row.
   let settle!: () => void;
   let fail!: (error: unknown) => void;
-  const state = { again: false, done: new Promise<void>((resolve, reject) => ((settle = resolve), (fail = reject))) };
+  const state = { again: false, due: false, done: new Promise<void>((resolve, reject) => ((settle = resolve), (fail = reject))) };
   groups.set(group, state);
   (async () => {
     try {
       let at = now;
       do {
         state.again = false;
-        await sendGroup(sql, group, send, at, emit);
+        await sendGroup(sql, group, send, at, emit, state);
         at = Date.now();
       } while (state.again);
     } finally {
@@ -174,11 +178,12 @@ function runGroup(sql: Sql, group: string, send: (call: string, body: unknown) =
   return state.done;
 }
 
-async function sendGroup(sql: Sql, group: string, send: (call: string, body: unknown) => Promise<void>, now: number, emit: Emitter): Promise<void> {
+async function sendGroup(sql: Sql, group: string, send: (call: string, body: unknown) => Promise<void>, now: number, emit: Emitter, state: { due: boolean }): Promise<void> {
   for (;;) {
     const row = sql.exec<OwedRow>("SELECT n, grp, call, body, at, tries, schedule FROM _owed WHERE grp = ? ORDER BY n LIMIT 1", group)[0];
     if (!row || row.at > now) return;
     try {
+      state.due = false;
       await send(row.call, row.body === null ? undefined : JSON.parse(row.body));
       sql.exec("DELETE FROM _owed WHERE n = ?", row.n);
     } catch (error) {
@@ -186,7 +191,10 @@ async function sendGroup(sql: Sql, group: string, send: (call: string, body: unk
       const schedule = row.schedule ? (JSON.parse(row.schedule) as NonNullable<Owed["schedule"]>) : null;
       const step = schedule ? (Array.isArray(schedule) ? schedule[tries - 1] : (schedule.first?.[tries - 1] ?? schedule.every)) : tries < BACKOFF_TRIES ? (BACKOFF_MS[tries - 1] ?? BACKOFF_REST_MS) : undefined;
       // A peer that said when to come back (a rate limit's Retry-After) is not asked sooner; the schedule still ends the call.
-      const wait = step === undefined ? undefined : Math.max(step, retryAfterOf(error));
+      // A turn made this group due during the send. Its next round must see the row now,
+      // even if this older attempt just failed. Keep finite schedules and Retry-After intact.
+      const due = state.due && schedule && !Array.isArray(schedule);
+      const wait = step === undefined ? undefined : Math.max(due ? 0 : step, retryAfterOf(error));
       if (wait === undefined) {
         const died = sql.transaction(() => {
           // Only if the row is still this one: a replaced slot is a new call.

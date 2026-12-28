@@ -888,6 +888,41 @@ describe("the failure outbox", () => {
     expect(owed.groups(sql)).toEqual([]);
   });
 
+  it("a new turn during an unanswered try still gets a retry after that try fails", async () => {
+    const sql = sqlite();
+    migrate(sql, STEPS);
+    oweLost(sql, to, "ses_a/one", { what: "reply" });
+    const first = Promise.withResolvers<string | undefined>();
+    const record = vi.fn(async (): Promise<string | undefined> => undefined).mockReturnValueOnce(first.promise);
+    const emit = vi.fn();
+    const run = () => owed.run(sql, (_, body) => sendLost(sql, body as LostRecord, record, emit), Date.now(), emit);
+    const before = run();
+    lostDue(sql, to.session);
+    const during = run();
+    expect(record).toHaveBeenCalledTimes(1);
+    first.resolve("computer_unavailable");
+    await Promise.all([before, during]);
+    expect(record).toHaveBeenCalledTimes(2);
+    expect(owed.groups(sql)).toEqual([]);
+  });
+
+  it("a refusal every minute through 23 hours ends once by age alone", async () => {
+    const sql = sqlite();
+    migrate(sql, STEPS);
+    oweLost(sql, to, "ses_a/one", { what: "reply" });
+    const record = vi.fn(async () => "invalid_request");
+    const emit = vi.fn();
+    for (let minute = 0; minute <= LOST_FOR_MS / 60_000; minute++) {
+      lostDue(sql, to.session);
+      await owed.run(sql, (_, body) => sendLost(sql, body as LostRecord, record, emit), Date.now(), emit);
+      vi.advanceTimersByTime(60_000);
+    }
+    expect(record).toHaveBeenCalledTimes(LOST_FOR_MS / 60_000);
+    expect(emit.mock.calls).toEqual([["thread.lost_dropped", { reason: "late", kind: "message", age_ms: LOST_FOR_MS }, "warn"]]);
+    expect(owed.dead(sql)).toEqual([]);
+    expect(owed.groups(sql)).toEqual([]);
+  });
+
   it("a turn of the session has its records tried at once, however often, and begins the ten minutes of a missing session again", async () => {
     const sql = sqlite();
     migrate(sql, STEPS);

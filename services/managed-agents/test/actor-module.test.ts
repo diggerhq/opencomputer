@@ -7,7 +7,7 @@ import { cursor } from "../src/durable/cursor.js";
 import { type Emitter } from "../src/telemetry/log-emitter.js";
 import { idem } from "../src/durable/idempotency.js";
 import { migrate } from "../src/durable/migrations.js";
-import { owed } from "../src/durable/outbox.js";
+import { owed, RetryAfter } from "../src/durable/outbox.js";
 import { crockfordId } from "../src/ids/crockford.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 
@@ -264,6 +264,22 @@ describe("owed", () => {
       await Promise.all(asked);
       expect(sent).toEqual(["a1", "b1", "a2"]);
       expect(owed.groups(sql)).toEqual([]);
+    });
+  });
+  it("a group made due mid-send still respects finite schedules and Retry-After", async () => {
+    await withSql("owed-due-in-flight", async (sql) => {
+      const before = Date.now();
+      owed.add(sql, { group: "finite", call: "finite", schedule: [60_000] });
+      owed.add(sql, { group: "limited", call: "limited", schedule: { every: 1_000 } });
+      const send = async (call: string) => {
+        owed.due(sql, call);
+        if (call === "limited") throw new RetryAfter("limited", 60_000);
+        throw new Error("failed");
+      };
+      await owed.run(sql, send, Date.now(), quiet);
+      const rows = sql.exec<{ at: number }>("SELECT at FROM _owed");
+      expect(rows).toHaveLength(2);
+      for (const row of rows) expect(row.at).toBeGreaterThanOrEqual(before + 60_000);
     });
   });
   it("due: a call that waited for an event goes now", async () => {
