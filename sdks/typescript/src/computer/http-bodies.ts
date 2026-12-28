@@ -102,7 +102,7 @@ export interface ComputerReply {
   };
 }
 
-/** `GET /sessions?archived=all&parent&bot&q&status&order&cursor&limit`: each session as the feed has it, parent and Done included. */
+/** `GET /sessions?archived=all&parent&q&status&order&cursor&limit`: each session as the feed has it, parent and Done included. */
 export interface SessionsPage {
   sessions: Omit<SessionRow, "kind" | "version">[];
   nextCursor: string | null;

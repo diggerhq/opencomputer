@@ -252,6 +252,8 @@ export interface Session {
   run?: RunOf | null;
   /** A bot: a top-level session that does not end. Absent from a computer's own answer. */
   bot?: boolean;
+  /** The key of the conversation with a bot it is (`client.bots`), its `parent`; null for any other. Absent from a computer's own answer. */
+  conversation?: string | null;
 }
 
 export interface RunOf {

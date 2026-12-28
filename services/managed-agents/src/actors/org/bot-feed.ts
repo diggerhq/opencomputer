@@ -257,6 +257,8 @@ const TYPE = /^[a-z]+(\.[a-z]+)*$/;
 const TYPE_PREFIX = /^([a-z]+\.)*\*$/;
 /** The types one read may name: each is a condition in the one statement. */
 export const FEED_TYPES_MAX = 20;
+/** Whether each is a type, whole, or a beginning that ends at a dot and `*`. */
+export const areFeedTypes = (types: readonly string[]): boolean => types.length <= FEED_TYPES_MAX && types.every((t) => t.length <= 64 && (TYPE.test(t) || TYPE_PREFIX.test(t)));
 
 /**
  * Which source sessions a reader may see: a condition over the table `session`, naming its columns as
@@ -348,7 +350,7 @@ export function feedOf(sql: Sql, bot: string, q: FeedQuery, sees: Sees): FeedPag
   if (q.after !== undefined && q.before !== undefined) return { ok: false, code: "invalid_request", field: "after" };
   const limit = q.limit ?? FEED_LIMIT_DEFAULT;
   if (!Number.isInteger(limit) || limit < 1 || limit > FEED_LIMIT_MAX) return { ok: false, code: "invalid_request", field: "limit" };
-  if (q.types !== undefined && (q.types.length > FEED_TYPES_MAX || !q.types.every((t) => t.length <= 64 && (TYPE.test(t) || TYPE_PREFIX.test(t))))) return { ok: false, code: "invalid_request", field: "types" };
+  if (q.types !== undefined && !areFeedTypes(q.types)) return { ok: false, code: "invalid_request", field: "types" };
   // Read once: the statement below sees no row past it that this count does not cover.
   const end = given(sql);
   const from = q.before ?? q.after;

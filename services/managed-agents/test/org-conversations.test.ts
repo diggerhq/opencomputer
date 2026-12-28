@@ -152,7 +152,7 @@ describe("a bot's conversations", () => {
       const before = row(sql, squatted);
       const taken = { error: { code: "refused", reason: "conversation_taken" } };
       expect(await org.mutate(a, { name: "thread.bot", args: { sid: PLAIN, bot: true }, idem: "t1" })).toMatchObject(taken);
-      expect(await org.patchSession(a, PLAIN, { bot: true })).toMatchObject({ ok: false, code: "refused", reason: "conversation_taken" });
+      expect(await org.writeBot(a, { op: "from", from: PLAIN }, { idem: "t2" })).toMatchObject({ ok: false, code: "refused", reason: "conversation_taken" });
       expect(await org.createSession(a, { id: DEEP, bot: true })).toMatchObject({ ok: true });
       expect([row(sql, PLAIN).bot, row(sql, squatted)]).toEqual([0, before]);
       // The same for another key: refused where it is asked, and the hourly pass leaves it.

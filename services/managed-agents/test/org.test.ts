@@ -443,24 +443,23 @@ describe("Org: session access (spec 36.2)", () => {
     });
   });
 
-  it("creates, lists and changes bots, for a key too; an agent's is at the top level", async () => {
+  it("makes a thread a bot and back, at the top level only", async () => {
     await withActor("bots", async (org) => {
-      const key: Principal = { ...member("usr_a", "bots"), kind: "key", via: "api", scopes: ["sessions:read", "sessions:write"], credential: { id: "key_a", expiresAt: null } };
-      const [bot, plain, fromAgent] = ["cs_0000000000000041", "cs_0000000000000042", "cs_0000000000000043"] as const;
-      for (const id of [bot, plain]) expect(await org.createSession(key, { id })).toMatchObject({ ok: true, session: { bot: false } });
-      expect(await org.patchSession(key, bot, { bot: true })).toMatchObject({ ok: true, session: { bot: true } });
-      const agent: Principal = { ...key, subject: plain, kind: "agent", via: "agent", audiences: [], session: plain };
-      expect(await org.createSession(agent, { id: fromAgent, input: "Mind the inbox" })).toMatchObject({ ok: true, session: { bot: false } });
-      expect(await org.patchSession(key, fromAgent, { bot: true })).toMatchObject({ ok: false, code: "refused", reason: "not_top" });
-      const ids = async (q: { bot?: boolean }) => {
-        const r = await org.listSessions(key, q);
-        return r.ok ? r.sessions.map((s) => s.id).sort() : r;
+      const a = member("usr_a", "bots");
+      const [plain, fromAgent] = ["cs_0000000000000042", "cs_0000000000000043"] as const;
+      const mark = (sid: string, bot: boolean) => org.mutate(a, { name: "thread.bot", args: { sid, bot } } as never);
+      const isBot = async (id: string) => {
+        const r = await org.getSession(a, id);
+        return r.ok && r.session.bot;
       };
-      expect([await ids({ bot: true }), (await ids({ bot: false }) as string[]).filter((id) => id === plain || id === fromAgent)]).toEqual([[bot], [plain, fromAgent]]);
-      expect(await org.patchSession(key, plain, { bot: true })).toMatchObject({ ok: true, session: { bot: true } });
-      expect(await org.patchSession(key, bot, { bot: false })).toMatchObject({ ok: true, session: { bot: false } });
-      // With them, the conversations the two that were bots keep beneath them.
-      expect(await ids({})).toEqual(expect.arrayContaining([bot, plain, fromAgent]));
+      expect(await org.createSession(a, { id: plain })).toMatchObject({ ok: true, session: { bot: false } });
+      const agent: Principal = { ...a, subject: plain, kind: "agent", via: "agent", audiences: [], session: plain };
+      expect(await org.createSession(agent, { id: fromAgent, input: "Mind the inbox" })).toMatchObject({ ok: true, session: { bot: false } });
+      expect(await mark(fromAgent, true)).toMatchObject({ error: { code: "refused", reason: "not_top" } });
+      await mark(plain, true);
+      expect(await isBot(plain)).toBe(true);
+      await mark(plain, false);
+      expect(await isBot(plain)).toBe(false);
     });
   });
 
