@@ -95,6 +95,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
       call: (call, current) => slack.call(call, current),
       find: (key, call, since) => slack.find(key, call, since),
       holds: (generation) => holds(this.sql, generation),
+      blind: (method) => this.emit("thread.blind_resend", { method }, "warn"),
       recovered: (found) => this.emit("thread.recovered", { found }),
     });
     return (this.place = { slack, dispatch });

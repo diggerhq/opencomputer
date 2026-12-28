@@ -46,6 +46,8 @@ export interface Outside {
   holds(generation: number): boolean;
   /** An instance found that the one before it was ahead, and looked for the create it may have sent. For counting doubles. */
   recovered?(what: "found" | "absent" | "unreadable"): void;
+  /** A recorded create was retried without a readable history. Either try may have landed. */
+  blind?(method: string): void;
   now?(): number;
   sleep?(ms: number): Promise<void>;
 }
@@ -250,6 +252,7 @@ export class Dispatch {
       this.sent(key, args);
       return this.landed(key, await sending);
     }
+    let blind = false;
     if (row) {
       const waited = this.now() - row.at;
       try {
@@ -262,6 +265,7 @@ export class Dispatch {
       } catch (error) {
         if (error instanceof RetryAfter) return { did: "limited", ms: error.retryAfterMs };
         if (waited < UNREADABLE_MS) return { did: "unknown", code: "unreadable" };
+        blind = true;
       }
       if (generation !== undefined && !this.outside.holds(generation)) return { did: "refused", code: "stale" };
       if (row.sends >= CREATES) {
@@ -271,7 +275,16 @@ export class Dispatch {
     }
     // Committed before the call leaves: a Durable Object holds a request until the writes before it are durable.
     this.sent(key, args);
-    return this.landed(key, await this.send(call, generation));
+    const sent = await this.send(call, generation);
+    if (row && sent.did === "limited") {
+      // The limit settles only this attempt. The previous one may still be in Slack.
+      this.sql.exec("UPDATE _created SET call = ?, at = ?, sends = ? WHERE key = ?", row.call, row.at, row.sends, key);
+      return sent;
+    }
+    const reply = this.landed(key, sent);
+    // A refusal or a rate limit cannot have made a second message.
+    if (blind && (reply.did === "done" || reply.did === "unknown")) this.outside.blind?.(call.method);
+    return reply;
   }
 
   private sent(key: string, args: string): void {

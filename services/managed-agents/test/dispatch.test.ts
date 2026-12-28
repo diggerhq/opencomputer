@@ -21,6 +21,7 @@ class Thread {
   reads = 0;
   unreadable = false;
   recovered: string[] = [];
+  blind: string[] = [];
   /** Runs while a call is out, after it landed. */
   during?: () => void;
   /** Runs while the thread is read. */
@@ -37,6 +38,7 @@ class Thread {
       },
       holds: (generation) => generation === this.generation,
       recovered: (what) => void this.recovered.push(what),
+      blind: (method: string) => void this.blind.push(method),
       now: () => this.clock,
       sleep: async (ms) => void (this.clock += ms),
     });
@@ -123,6 +125,7 @@ describe("dispatch", () => {
       const from = thread.clock;
       expect(await d.create("b", post("b", "two"), 1)).toEqual({ type: "done", id: "m2" });
       expect(thread.clock - from).toBeGreaterThanOrEqual(LANDING_MS);
+      expect(thread.blind).toEqual([]);
       expect(await d.repeat(update("m1", "one, edited"), 1)).toEqual({ type: "done" });
       expect(await d.once(append("m2", "!"), 1)).toEqual({ type: "unknown" });
       expect(thread.texts).toEqual(["one, edited", "two!"]);
@@ -158,6 +161,23 @@ describe("dispatch", () => {
       expect(sent).toHaveLength(2);
       expect(sent[1]).toBeGreaterThanOrEqual(UNREADABLE_MS);
       expect(thread.texts).toEqual(["one", "one"]);
+      expect(thread.blind).toEqual(["post"]);
+    });
+  });
+
+  it("a limit on a blind retry keeps the earlier send searchable when history returns", async () => {
+    await withThread("blind-limit", async (sql, thread) => {
+      const d = thread.dispatch(sql);
+      const from = thread.clock;
+      thread.unreadable = true;
+      thread.faults = { post: ["lost", "limit"] };
+      thread.reading = () => {
+        if (thread.clock - from >= UNREADABLE_MS + 30_000) thread.unreadable = false;
+      };
+      expect(await d.create("a", post("a", "one"), 1)).toEqual({ type: "done", id: "m1" });
+      expect(thread.calls).toEqual(["post", "post"]);
+      expect(thread.texts).toEqual(["one"]);
+      expect(thread.blind).toEqual([]);
     });
   });
 

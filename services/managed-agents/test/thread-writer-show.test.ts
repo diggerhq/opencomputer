@@ -561,6 +561,17 @@ describe("a thread, from the log to Slack", () => {
     expect(t.evictions).toBe(1);
   });
 
+  it("redelivering a pending post before eviction keeps its original place and body", async () => {
+    const t = new Thread();
+    t.slack.faults = { "chat.postMessage": ["limit"] };
+    t.post("z", "notice");
+    t.post("a", "gone");
+    setTimeout(() => t.post("z", "Still"), 300);
+    setTimeout(() => t.slack.on.evict(), 1_000);
+    expect((await t.play(turn())).slice(0, 2)).toEqual(["notice", "gone"]);
+    expect(t.evictions).toBe(1);
+  });
+
   it("a message that had not been sent when the object went comes below the posts that waited behind it, once", async () => {
     const t = new Thread();
     t.slack.faults = { "chat.startStream": ["limit"] };
