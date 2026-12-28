@@ -21,6 +21,7 @@ import { performance } from 'node:perf_hooks';
 import { Effect, Stream } from 'effect';
 import { log } from '../../../log.js';
 import { userContent } from '../../attachments.js';
+import type { ConnectorsLink } from '../../connectors.js';
 import { SYSTEM_APPEND } from '../../system-prompt.js';
 import {
   type Admission,
@@ -36,10 +37,11 @@ import {
   type Speed,
   type StartSpec,
 } from '../types.js';
+import type { PeerCheck } from '../../peer.js';
 import type { Naming } from '../title.js';
 import { type Wire, AppServer, TIMED_OUT } from './app-server.js';
-import { codexHome, configToml, PROVIDER, spawnEnv, writeHome } from './config.js';
-import { codexPids, loopback, type PeerCheck } from './loopback.js';
+import { codexHome, configToml, linkInstructions, PROVIDER, spawnEnv, writeHome } from './config.js';
+import { codexPids, loopback } from './loopback.js';
 import { Mailbox } from './mailbox.js';
 import { Served } from './serve.js';
 import { nameThread } from './title.js';
@@ -145,9 +147,11 @@ export class CodexHarness implements Harness {
   private cwd: string;
   /** Threads of the harness's own (naming, title.ts), by id, and who reads their notifications. */
   private own = new Map<string, (method: string, p: Wire) => void>();
+  private link?: ConnectorsLink;
   mode: Mode;
 
   constructor(spec: StartSpec, o: CodexOptions) {
+    this.link = spec.connectors?.();
     this.model = spec.model;
     this.effort = spec.effort;
     this.speed = spec.speed;
@@ -181,7 +185,8 @@ export class CodexHarness implements Harness {
     const { port } = await loopback(model.unixSocket, { peerCheck: o.peerCheck, checked: o.peerChecked });
     if (this.closed) throw new HarnessFailed({ reason: 'exit', message: 'closed before it started' });
     const home = codexHome(o.root, o.codexName);
-    writeHome(home, configToml({ model: this.model, port, cwd: spec.cwd }));
+    writeHome(home, configToml({ model: this.model, port, cwd: spec.cwd, connectors: this.link?.url }));
+    linkInstructions(home, spec.cwd);
     const srv = (this.srv = new AppServer({
       bin: o.bin,
       args: ['app-server'],
@@ -236,6 +241,11 @@ export class CodexHarness implements Harness {
     log.info(`codex ${version ?? '?'} up: thread ${thread}${resumed ? ' (resumed)' : ''}, model ${this.model}${this.speedFor() ? ' (fast)' : ''}, ${ms(t0)} ms`);
     this.box.push({ t: 'session', ref: { harness: 'codex', id: thread }, model: this.model, startup: this.startup, ...(note && { note }) });
     this.next();
+  }
+
+  /** A thread keeps the tools it started with, whatever the server announces and also after a reload (tried on 0.179.0). */
+  async refreshTools() {
+    return !this.link || (await this.link.drift()) === 'none';
   }
 
   /** Codex's model catalog, fetched once. */

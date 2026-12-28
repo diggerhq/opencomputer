@@ -14,6 +14,7 @@ import { type CanUseTool, type EffortLevel, type HookCallbackMatcher, type HookE
   prewarm, query } from '@anthropic-ai/claude-agent-sdk';
 import type { Inbox } from './inbox.js';
 import { DEFAULT_EFFORT } from '../../../tiers.js';
+import { CONNECTORS } from '../../connectors.js';
 import { SYSTEM_APPEND } from '../../system-prompt.js';
 import { READ_TOOLS } from '../../threads.js';
 import { workspacePrompt } from './workspace-prompt.js';
@@ -30,6 +31,8 @@ export interface HarnessSpec {
   canUseTool: CanUseTool;
   /** Calvin's own tools (tools.ts). */
   calvin: McpSdkServerConfigWithInstance;
+  /** The connectors' endpoint (../../connectors.ts): its address for this process. */
+  connectors?: string;
   /** Compaction's keep-list and summary hooks (compaction.ts). */
   hooks?: Partial<Record<HookEvent, HookCallbackMatcher[]>>;
   /** A conversation under this new id: a fork of `sdkSessionId`, which is left as it was, or without one a new conversation (shadow.ts). */
@@ -43,7 +46,7 @@ export interface HarnessSpec {
 const DENIED = { behavior: 'deny', message: 'Not now: this session is being compacted.' } as const;
 
 /** What a spare is started with: everything but the session. */
-export type SpareSpec = Pick<HarnessSpec, 'canUseTool' | 'calvin' | 'hooks'>;
+export type SpareSpec = Pick<HarnessSpec, 'canUseTool' | 'calvin' | 'connectors' | 'hooks'>;
 /** What a claim sets: the session's folder, mode, model, effort and speed. */
 export type ClaimSpec = Pick<HarnessSpec, 'cwd' | 'mode' | 'model' | 'effort' | 'fast'>;
 
@@ -86,7 +89,9 @@ function shared(h: SpareSpec, fast = true): Options {
       autoMemoryEnabled: false,
     },
     hooks: h.hooks,
-    mcpServers: { calvin: h.calvin },
+    mcpServers: { calvin: h.calvin, ...(h.connectors && { [CONNECTORS]: { type: 'http' as const, url: h.connectors } }) },
+    // Those two and no other: a repository's `.mcp.json` starts nothing (design 032, section 4).
+    strictMcpConfig: true,
     // Reading a thread or its links, which the gateway already checked, never asks (021 D9); posting does, outside bypass.
     allowedTools: [...READ_TOOLS],
     // Only a person changes a thread's mode. In plan mode Claude Code asks before nearly every command,

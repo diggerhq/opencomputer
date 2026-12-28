@@ -110,24 +110,36 @@ export function keptFetch(idleMs = KEPT_IDLE_MS): typeof fetch {
   }) as typeof fetch;
 }
 
-export function cloudApi(o: { key: (refused?: string) => Promise<CloudKey>; fetch?: typeof fetch; now?: () => number }): CloudApi {
-  const now = o.now ?? Date.now;
-  const doFetch = o.fetch ?? keptFetch();
+/**
+ * The session's key, kept until 5 minutes before it expires; `refused` names one the API just refused, so another is
+ * asked for. Shared by the API's calls and the connectors' endpoint (connectors.ts).
+ */
+export function heldKey(ask: (refused?: string) => Promise<CloudKey>, now: () => number = Date.now): (refused?: string) => Promise<CloudKey> {
   let held: Promise<CloudKey> | undefined;
   /** The asking under way: calls that find no usable key together wait for one answer of the host's. */
   let asking: Promise<CloudKey> | undefined;
-  const key = async (refused?: string): Promise<CloudKey> => {
+  return async (refused) => {
     const k = held && (await held.catch(() => undefined));
     if (k && k.token !== refused && Date.parse(k.expiresAt) - now() > 5 * 60_000) return k;
     // An asking begun without this refusal may answer with the refused key again: then it is asked once more, naming it.
     const joined = asking && (await asking);
     if (joined && joined.token !== refused) return joined;
-    asking ??= (held = o.key(refused)).finally(() => (asking = undefined));
+    asking ??= (held = ask(refused)).finally(() => (asking = undefined));
     return asking;
   };
+}
+
+/** Where `path` of the public API is, for the key that says so. */
+export function apiUrl(k: CloudKey, path: string): URL {
+  if (!k.apiUrl) throw new Error('the host gave a key without its API URL');
+  return new URL(`${k.apiUrl.replace(/\/$/, '')}${API_PREFIX}${path}`);
+}
+
+export function cloudApi(o: { key: (refused?: string) => Promise<CloudKey>; fetch?: typeof fetch; now?: () => number }): CloudApi {
+  const doFetch = o.fetch ?? keptFetch();
+  const key = heldKey(o.key, o.now);
   const once = async (method: string, path: string, c: CloudCall, k: CloudKey) => {
-    if (!k.apiUrl) throw new Error('the host gave a key without its API URL');
-    const url = new URL(`${k.apiUrl.replace(/\/$/, '')}${API_PREFIX}${path}`);
+    const url = apiUrl(k, path);
     for (const [name, v] of Object.entries(c.query ?? {})) if (v !== undefined) url.searchParams.set(name, String(v));
     return doFetch(url, {
       method,

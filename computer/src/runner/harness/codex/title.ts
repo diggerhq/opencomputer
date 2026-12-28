@@ -11,6 +11,7 @@
 //   session's model and credentials, has no tools and is let go when done.
 
 import { log } from '../../../log.js';
+import { CONNECTORS } from '../../connectors.js';
 import { askFor, cleanTitle, conversation, type Naming, type Said, TITLE_AFTER, TITLE_PROMPT } from '../title.js';
 import type { Wire } from './app-server.js';
 import { PROVIDER } from './config.js';
@@ -66,6 +67,7 @@ async function ask(n: Namer, convo: string): Promise<string> {
     approvalPolicy: 'never',
     sandbox: 'read-only',
     baseInstructions: TITLE_PROMPT,
+    config: { [`mcp_servers.${CONNECTORS}.enabled`]: false },
   });
   let stop = () => {};
   let timer: NodeJS.Timeout | undefined;
