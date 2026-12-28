@@ -226,5 +226,10 @@ check("shown: unknown origin is blank, not guessed", (r["shown_source"], r["show
 check("shown: unknown sender is blank", r["started_by"] == "", r["started_by"])
 check("queue: the wait behind the previous turn is split out", (r["queue_ms"], r["queue_busy_ms"]) == (3000, 1200), (r["queue_ms"], r["queue_busy_ms"]))
 
+# The two pipes reuse node names. Removing the local copy's input must leave the original turns alone.
+s.query("CREATE OR REPLACE VIEW turn_runner_events AS SELECT * FROM calvin_events WHERE 0")
+counts = [int(str(s.query(f"SELECT count() FROM {pipe}"))) for pipe in ("turns", "turns_from_copies")]
+check("turns reads the original even when the copies are empty", counts[0] > 0 and counts[1] == 0, counts)
+
 print(f"{failed} FAILED" if failed else "all passed")
 sys.exit(1 if failed else 0)
