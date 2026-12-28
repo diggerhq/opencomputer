@@ -101,6 +101,12 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
     if (r) surface.openResult(r)
   }
   const read = () => conversation(root, surface)?.focus({ preventScroll: true })
+  // To the box: the open thread's, or the start box on Home.
+  const reply = () => {
+    const s = surface.get()
+    const key = s.loc.thread ? `t:${talkOf(s)}` : 'new'
+    root.querySelector<HTMLElement>(`[data-draft="${key}"]`)?.focus()
+  }
   return tinykeys(
     window,
     {
@@ -138,11 +144,8 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         e.preventDefault()
         surface.openFind()
       },
-      '$mod+r': mod(() => {
-        const s = surface.get()
-        const key = s.loc.thread ? `t:${talkOf(s)}` : 'new'
-        root.querySelector<HTMLElement>(`[data-draft="${key}"]`)?.focus()
-      }),
+      '$mod+r': mod(reply),
+      '/': plain(reply),
       '$mod+e': mod(() => {
         const s = surface.get()
         const t = openThread()
