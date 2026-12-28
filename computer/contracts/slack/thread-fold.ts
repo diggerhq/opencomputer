@@ -96,8 +96,8 @@ export type Shared = SlackFile & { attachment: { id: string } };
 
 /** What the session is, where a card or the footer says it. */
 export interface SessionFacts {
-  /** The working directory: paths in a card are shown from it. */
-  cwd: string;
+  /** The working directory: paths in a card are shown from it. Unset when it is not known: paths are then shown whole, and the footer names no folder. */
+  cwd?: string;
   /** What a button's id names the session by (the runner's `buttonAddress`). */
   key?: string;
   model?: string;
