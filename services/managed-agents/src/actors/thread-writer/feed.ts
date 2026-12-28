@@ -32,6 +32,7 @@
 import { read, reader, type Reader, type Reported } from "../../../../../computer/contracts/slack/journal-records.js";
 import type { Block } from "../../../../../computer/contracts/slack/message-writer.js";
 import { NOT_SENT } from "../../../../../computer/contracts/slack/message-writer.js";
+import { held, show, unmarked, type Held } from "../../../../../computer/contracts/slack/silent.js";
 import { seen, words, type Call } from "../../../../../computer/contracts/slack/thread-fold.js";
 import type { Outcome } from "../../durable/dispatch.js";
 import { Show, type Saved } from "./show.js";
@@ -95,6 +96,7 @@ export interface FeedOptions {
    * `at`, and what it makes must not be what the fold before it made: its keys say so (the fold's `from`).
    */
   fresh(at: At): Saved;
+  refused?: (id: string, reason: "no_renderer" | "render_failed") => void;
   /** A card's spec as Slack shows it. */
   card?: (spec: unknown) => { text: string; blocks: Block[] };
   /**
@@ -116,8 +118,17 @@ export interface FeedOptions {
    * - `reset`: the log replaced events below what was kept, and the fold was given up. Each is closed with the text
    *   that was kept, and some of that may be of the replaced events: at most one flush of a stream, or what an
    *   edit-mode message took since its last write.
+   * - any restart (`restarted`'s `why`), for a message made since the keep (closed as it stands): if the fold that
+   *   begins again makes a message of the same name, the dispatch answers with the earlier one and it is written
+   *   whole from the log, without the text the log does not hold. Whether it will is not known when it begins.
    */
-  turned?(why: "epoch" | "reset", open: string[]): void;
+  turned?(why: "resent" | "epoch" | "unheld" | "reset", open: string[]): void;
+  /**
+   * An object that woke has read the log to its end: its folds hold all the log does. `ts`: the messages they have
+   * in Slack; `keys`: those they are making, under the names their calls go by. A stream in Slack that is none of
+   * them was begun on an event the log did not come to hold, by the object before this one: the caller's to stop.
+   */
+  reached?(known: { keys: string[]; ts: string[]; busy: boolean }): void;
   now?: () => number;
 }
 
@@ -131,12 +142,17 @@ const READ_AGAIN_MOST_MS = 30_000;
 /** Deltas held for an event that has not come, at most. */
 const HELD_MAX = 2_000;
 
-/** A call that only extends or closes a reply that exists: it makes no message, removes none and rewrites none. */
-const early = (call: Call) => call.to === "message" && (call.intent.op === "append" || call.intent.op === "stop");
+/** Status and native stream writes may leave before the log acknowledges the event. */
+const early = (call: Call) => call.to === "session" || (call.to === "message" && (call.intent.op === "start" || call.intent.op === "append" || call.intent.op === "stop"));
 /** A call that carries streamed text. */
 const text = (call: Call) => call.to === "message" && (call.intent.op === "start" || call.intent.op === "append" || call.intent.op === "stop");
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
+
+/** The messages whose first write is out in `saved`. */
+const begins = (saved: Saved): string[] => saved.calls.flatMap((c) => (c.to === "message" && (c.intent.op === "start" || c.intent.op === "post") ? [c.message] : []));
+/** The messages `saved` has in Slack, or is making there. */
+const made = (saved: Saved): string[] => [...seen(saved.fold).map((m) => m.message), ...begins(saved)];
 
 export class Feed {
   private show: Show;
@@ -180,10 +196,15 @@ export class Feed {
    * which may have shown live text of a block after it. Such an event does not end the fold's hold (`old`).
    */
   private back = false;
+  /** A given-up fold said a turn's status that the fold standing since did not know. */
+  private thinking = false;
   /** Shows that were given up (`leave`): each still closes the messages it has open, and hears how. */
   private readonly left = new Set<number>();
   /** Those Shows, by life. One with a call out is owed: kept with the fold, so an object that wakes closes what it did not. */
   private readonly gone = new Map<number, Show>();
+  /** Set by `retire`: nothing is folded, read or stored any more, and `closed` is told when no close is out. */
+  private over = false;
+  private closed: (() => void) | undefined;
   private readonly now: () => number;
   /** When the log last said what it holds (`committed`); never, for an object that woke. */
   private heard = Number.NEGATIVE_INFINITY;
@@ -207,8 +228,55 @@ export class Feed {
     void this.catchUp();
   }
 
-  /** Where the live text given to the fold ends: the block, and the characters of it so far. For what a call's text covers. */
-  at: { item: string; offset: number } | undefined;
+  /**
+   * Where the text the fold has shown ends: the block, and how many of its characters were shown so far. For what a
+   * call's text covers. Shown, not heard: the unit of the runner's own stamp (text-source.ts), so the two can pair.
+   */
+  private at: { item: string; offset: number } | undefined;
+  private first: { item: string; offset: number } | undefined;
+  /** The open blocks' text as the fold filters it (silent.ts): what it holds back is not shown yet. */
+  private texts: Record<string, { held: Held; shown: number }> = {};
+
+  private mark(item: string, from: number, to: number) {
+    this.first ??= this.at ?? { item, offset: from };
+    this.at = { item, offset: to };
+  }
+
+  /** The next piece of a block the fold streams, before the reader has it. Nothing shown names nothing. */
+  private count(id: string, text: string, end = false) {
+    let b = this.texts[id];
+    if (!b) {
+      b = this.texts[id] = { held: held(), shown: 0 };
+      // An object that woke inside the block: the reader kept what was said of it.
+      if (this.r.text === id) b.shown = show(b.held, this.r.said).length;
+    }
+    const kept = show(b.held, text, end).length;
+    if (kept) this.mark(id, b.shown, (b.shown += kept));
+  }
+
+  /** A block's end, as `read` and the fold will take it: its tail, the block whole where every delta was lost, or text that never streamed. */
+  private whole(id: string, whole: string) {
+    const r = this.r;
+    if (r.text) this.count(r.text, whole.startsWith(r.said) && whole.length > r.said.length ? whole.slice(r.said.length) : "", true);
+    else if (r.streams && whole) this.count(id, whole, true);
+    else if (!this.show.saved().fold.turn.streamed) {
+      const shown = unmarked(whole).length;
+      if (shown) this.mark(id, 0, shown);
+    }
+    delete this.texts[r.text ?? id];
+    delete this.texts[id];
+  }
+
+  /** The next call can carry the tail of one block and the start of another. */
+  textSpan(chars: number) {
+    const last = this.at;
+    let first = this.first ?? last;
+    this.first = undefined;
+    // The boundary adds two line breaks outside both offsets. If the entire
+    // write fits in the new block, no part of that boundary was carried here.
+    if (last && first?.item !== last.item && chars <= last.offset) first = { item: last.item, offset: 0 };
+    return { first, last };
+  }
 
 
   /** The epoch and seq the stored state stands at. */
@@ -289,11 +357,30 @@ export class Feed {
     });
   }
 
+  /**
+   * The session is deleted. Every message the feed has open is closed as it stands: a stream is stopped with nothing
+   * added, so Slack keeps the text it shows, and text that was not sent is dropped. Nothing else of the feed acts
+   * from here on. Resolves when no close is out; the calls go where every call goes, and are tried as every call is.
+   */
+  retire(): Promise<void> {
+    this.over = true;
+    clearTimeout(this.late);
+    clearTimeout(this.again);
+    this.leave({});
+    // A read of the log that is out brings nothing.
+    this.life += 1;
+    return new Promise((resolve) => {
+      this.closed = resolve;
+      this.settle();
+    });
+  }
+
   /** Nothing of this feed acts after this. */
   end(): void {
     this.life += 1;
     this.left.clear();
     this.gone.clear();
+    this.closed?.();
     this.show.end();
     clearTimeout(this.late);
     clearTimeout(this.again);
@@ -326,19 +413,31 @@ export class Feed {
   private fold(e: FedEvent): void {
     this.applied = e.seq;
     const d = e.data as { blockId?: string } | null;
+    if (e.type === "message.received" && e.turnId !== this.turn) this.first = this.at = undefined;
     if ((e.type === "message.completed" || e.type === "reasoning.completed") && d?.blockId) {
       // Its event has the block whole: text a lost delta left out is shown from it, so live text ends at its end.
       const whole = (d as { text?: unknown }).text;
-      if (this.blocks[d.blockId] !== undefined && typeof whole === "string") this.at = { item: d.blockId, offset: whole.length };
+      if (e.type === "message.completed" && typeof whole === "string") this.whole(d.blockId, whole);
       delete this.blocks[d.blockId];
       this.ended.add(d.blockId);
     }
     if (e.type === "turn.completed" || e.type === "turn.failed" || e.type === "turn.cancelled") {
+      // A turn that ends inside a block: the fold shows what it held back.
+      if (this.r.text) this.count(this.r.text, "", true);
+      this.texts = {};
       this.ended.clear();
       this.blocks = {};
       this.floor = e.seq;
     }
-    for (const input of read(this.r, e, this.o.card ? { card: this.o.card } : {})) this.show.give(this.back && input.type === "record" ? { ...input, old: true } : input);
+    let inputs: ReturnType<typeof read> = [];
+    try {
+      inputs = read(this.r, e, this.o.card ? { card: this.o.card } : {});
+    } catch (error) {
+      if (e.type !== "card.posted" || !this.o.refused) throw error;
+      const id = (e.data as { card?: { id?: unknown } } | null)?.card?.id;
+      this.o.refused(typeof id === "string" ? id : "unknown", this.o.card ? "render_failed" : "no_renderer");
+    }
+    for (const input of inputs) this.show.give(this.back && input.type === "record" ? { ...input, old: true } : input);
     this.drain();
   }
 
@@ -369,7 +468,7 @@ export class Feed {
       const rest = data.text.slice(have - d.offset);
       if (!rest) return;
       this.blocks[id] = have + rest.length;
-      this.at = { item: id, offset: have + rest.length };
+      if (d.type === "message.delta") this.count(id, rest);
       d = { ...d, data: { ...data, text: rest } };
     }
     for (const input of read(this.r, d, {})) this.show.give(input);
@@ -388,7 +487,15 @@ export class Feed {
     if (text(call)) this.sentText = true;
     return this.o.send(call).then((outcome) => {
       // A Show that was given up hears how its closes ended. What it owes changed: said with the next store.
-      if (this.left.has(life)) return (this.dirty = true), outcome;
+      if (this.left.has(life)) {
+        // The thread is another's by now: its messages are not this Show's to close, and nothing is owed.
+        this.dirty = true;
+        if (outcome.type !== "stale") return outcome;
+        // Its Show hears no more of it and gives nothing, so it is said here.
+        this.gone.delete(life);
+        this.settle();
+        return outcome;
+      }
       // A Show that ended hears nothing more.
       if (life !== this.life) return new Promise<Outcome>(() => {});
       // What a call made is worth keeping: the fold that knows it. So is the answer of a call that what is kept says
@@ -412,6 +519,7 @@ export class Feed {
   /** The end of an event: store the fold, unless the event sent text or the log does not hold all of it yet. */
   private settle(): void {
     if (this.depth > 0) return;
+    if (this.over) return void (this.owes().owed || this.closed?.());
     const sent = this.sentText;
     this.sentText = false;
     if (sent || !this.dirty || this.applied > this.held || this.queue.length || this.reading) return;
@@ -420,7 +528,7 @@ export class Feed {
     this.kept = this.keeping(kept);
     this.dirty = false;
     const fold = kept.saved.fold;
-    this.o.keep(JSON.parse(this.kept) as Kept, !kept.owed && kept.saved.calls.length === 0 && !fold.busy && fold.closer.length === 0);
+    this.o.keep(JSON.parse(this.kept) as Kept, !this.moreCommitted() && !kept.owed && kept.saved.calls.length === 0 && !fold.busy && fold.closer.length === 0);
   }
 
   private keeping(kept: Kept): string {
@@ -432,6 +540,7 @@ export class Feed {
 
   /** Read the log forward from what is folded, until it has no more. */
   private catchUp(): Promise<void> {
+    if (this.over) return Promise.resolve();
     if (this.reading) return this.reading;
     const life = this.life;
     const run = async () => {
@@ -458,7 +567,12 @@ export class Feed {
           }
           if (page.events.length) this.dirty = true;
         });
-        if (!page.more) return void (this.back = false);
+        // A newer commit can arrive while this snapshot is in flight. Its stream is not a stray.
+        if (!page.more) {
+          if (this.moreCommitted()) return; // behind() takes the next read
+          this.rest();
+          return this.reach();
+        }
       }
     };
     const from = { epoch: this.epoch, seq: this.applied };
@@ -474,6 +588,32 @@ export class Feed {
   }
 
   /**
+   * The log's end, after a fold that was in a turn was given up for one that is in none. If the log holds no such
+   * turn (it refused the event, or the host never sent it), nothing else would end the "thinking" that turn began.
+   */
+  private rest(): void {
+    if (!this.thinking) return;
+    this.thinking = false;
+    if (!this.show.saved().fold.busy) void this.o.send({ n: 0, to: "session", status: "active" }); // no fold's call: no Show hears its answer
+  }
+
+  /** The read has the log's end. The first one of an object that woke says what its folds know of Slack by now. */
+  private reach(): void {
+    if (!this.back) return;
+    this.back = false;
+    const all = [this.show, ...this.gone.values()].map((show) => show.saved());
+    this.o.reached?.({
+      keys: all.flatMap((saved) => saved.calls.flatMap((c) => (c.to === "message" && (c.intent.op === "start" || c.intent.op === "post") ? [c.key ?? c.message] : []))),
+      ts: all.flatMap((saved) => seen(saved.fold).map((m) => m.ts)),
+      busy: this.show.saved().fold.busy,
+    });
+  }
+
+  private moreCommitted(): boolean {
+    return this.want.epoch > this.epoch || (this.want.epoch === this.epoch && this.want.seq > this.applied);
+  }
+
+  /**
    * After a read: the log said it holds more than was read (a `committed` that came while the read was out, or a
    * read that failed). Nothing else would ask again before the session's next event, which may be a turn away.
    */
@@ -481,7 +621,7 @@ export class Feed {
     clearTimeout(this.again);
     this.again = undefined;
     if (moved) this.wait = READ_AGAIN_MS;
-    if (!(this.want.epoch > this.epoch || (this.want.epoch === this.epoch && this.want.seq > this.applied))) return;
+    if (!this.moreCommitted()) return;
     if (moved) return void this.catchUp();
     this.again = setTimeout(() => {
       this.again = undefined;
@@ -535,9 +675,22 @@ export class Feed {
   private restart(why: "resent" | "epoch" | "unheld" | "reset"): Promise<void> {
     const kept = JSON.parse(this.kept) as Kept;
     const to = new Map(seen(kept.saved.fold).map((m) => [m.message, m.text]));
-    const shortened = seen(this.show.saved().fold).flatMap((m) => ((to.get(m.message) ?? 0) < m.text ? [{ message: m.message, from: m.text, to: to.get(m.message) ?? 0 }] : []));
+    const now = this.show.saved();
+    // A message Slack has that what was kept does not know. The fold that begins from there cannot write it back to
+    // what the log holds, nor end its stream: it would stay as it is, streaming, for good.
+    const had = made(kept.saved);
+    const unknown = made(now).filter((m) => !had.includes(m));
+    const shortened = seen(now.fold).flatMap((m) => (!unknown.includes(m.message) && (to.get(m.message) ?? 0) < m.text ? [{ message: m.message, from: m.text, to: to.get(m.message) ?? 0 }] : []));
     this.o.restarted?.(why, shortened);
+    if (unknown.length) this.o.turned?.(why, unknown);
+    // So the Show is given up, and closes what it has open as it stands. A message that was kept is closed too, and
+    // then written whole by the Show that begins: a stop of a stream that has ended changes nothing.
+    if (unknown.length) this.leave({});
+    // The status it said is not known to what was kept either, and no close takes a status back.
+    if (now.fold.busy && !kept.saved.fold.busy) this.thinking = true;
     this.stand(kept);
+    // What the given-up Show still owes is stored with the next store, for an object that wakes before it has closed.
+    if (unknown.length) this.dirty = true;
     return this.catchUp();
   }
 
@@ -557,9 +710,9 @@ export class Feed {
     this.o.restarted?.("reset", []);
     // Its open messages are closed with the text that was kept, and some of that may be of events the log replaced.
     // One whose first write was out when it was kept is open as well.
-    const begins = was.saved.calls.flatMap((c) => (c.to === "message" && (c.intent.op === "start" || c.intent.op === "post") ? [c.message] : []));
-    const open = [...new Set([...seen(was.saved.fold).flatMap((m) => (m.open ? [m.message] : [])), ...begins])];
+    const open = [...new Set([...seen(was.saved.fold).flatMap((m) => (m.open ? [m.message] : [])), ...begins(was.saved)])];
     if (open.length) this.o.turned?.("reset", open);
+    if (this.show.saved().fold.busy) this.thinking = true;
     this.leave();
     const kept: Kept = { ...begun(this.o.fresh(at), at), ...this.owes() };
     this.kept = this.keeping(kept);
@@ -569,17 +722,18 @@ export class Feed {
   }
 
   /**
-   * Give the Show up: it closes every message it has open with the text that was kept, before another Show sends
-   * anything. Its calls that are out are still heard, since a stream can be stopped only after them; those that
-   * waited for the log were never sent. Until it has closed them all it is owed (`owes`).
+   * Give the Show up: it closes every message it has open, before another Show sends anything. `text`: how much of
+   * each message's text the close may still carry (the fold's `left`). By default what was kept, which is the most
+   * the log may still hold: text folded since is of events it replaced, or never took. `{}`: none, so each message is
+   * closed as it stands. Its calls that are out are still heard, since a stream can be stopped only after them; those
+   * that waited for the log were never sent. Until it has closed them all it is owed (`owes`).
    */
-  private leave(): void {
+  private leave(text: Record<string, number> = words((JSON.parse(this.kept) as Kept).saved.fold)): void {
     this.left.add(this.life);
     this.gone.set(this.life, this.show);
     const queue = this.queue;
     this.queue = [];
-    // What was kept is the most the log may still hold: text folded since is of events it replaced, or never took.
-    this.show.give({ type: "left", text: words((JSON.parse(this.kept) as Kept).saved.fold) });
+    this.show.give({ type: "left", text });
     for (const q of queue) q.drop();
     this.dirty = true;
   }

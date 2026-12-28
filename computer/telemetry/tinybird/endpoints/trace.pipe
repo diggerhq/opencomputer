@@ -1,78 +1,146 @@
 DESCRIPTION >
-    One message's waterfall (work 054 runbook): every event of the trace with its start and end as offsets in ms from the person's `sent_at`, then the turn row as `name = 'turn'` with its milestone offsets in `detail`. K1 is the `ack.done` row's `end_ms`.
+    One message's waterfall (work 054 runbook), by `trace_id` or by the public turn id `turn` (`tn_…`, what the gateway, the app and the logs show). It holds every event of the turn from all three producers: the runner's by its trace, the gateway's and the host's by `tn_` (`dispatch.sent`, `sessionlog.append`, `mirror.batch`), and the session's rows that name no turn, within the turn's window (`kind = 'session'`: host `model.request`, `mirror.ack`, runner `prompt.pushed`, gateway `httpapi.request`; matched by time alone, so a concurrent turn's can show). A turn whose runner never started still shows its gateway and host rows, with the window running 2 minutes past its last. Each row has its start and end as offsets in ms from the person's `sent_at` (else the gateway's first record of the turn), then the turn row as `name = 'turn'` with its milestone offsets in `detail`. K1 is the `ack.done` row's `end_ms`.
 
 TOKEN "calvin_read" READ
 
-NODE trace_events
+NODE trace_key
 SQL >
     %
-    SELECT *
+    {% if not defined(trace_id) and not defined(turn) %}
+    {{ error('trace_id or turn is required') }}
+    {% end %}
+    -- The trace, the public turn id and the session, each id found from the other when only one is given.
+    {% if defined(trace_id) %}
+    SELECT
+        {{ String(trace_id) }} AS trace,
+        {% if defined(turn) %}{{ String(turn) }}{% else %}anyIf(JSONExtractString(data, 'public_turn_id'), event_name = 'turn.started'){% end %} AS tn,
+        any(session_key) AS session
     FROM calvin_events
-    WHERE trace_id = {{ String(trace_id, required=True) }}
+    WHERE trace_id = {{ String(trace_id) }}
+    {% else %}
+    SELECT
+        anyIf(trace_id, event_name = 'turn.started' AND JSONExtractString(data, 'public_turn_id') = {{ String(turn) }}) AS trace,
+        {{ String(turn) }} AS tn,
+        any(session_key) AS session
+    FROM calvin_events
+    WHERE
+        session_key IN (SELECT session_key FROM calvin_events WHERE dispatch_id = {{ String(turn) }} OR turn_id = {{ String(turn) }})
+        AND (event_name = 'turn.started' OR dispatch_id = {{ String(turn) }} OR turn_id = {{ String(turn) }})
+    {% end %}
+
+NODE trace_scope
+SQL >
+    -- The turn's window in its session: a turn that never ended runs 2 minutes past its last row.
+    SELECT k.trace AS trace, k.tn AS tn, k.session AS session, w.starts AS starts, w.ends AS ends
+    FROM trace_key AS k
+    CROSS JOIN
+        (
+            SELECT
+                min(occurred_at) AS starts,
+                if(countIf(event_name IN ('turn.ended', 'turn.closed')) > 0, max(occurred_at), max(occurred_at) + INTERVAL 2 MINUTE) AS ends
+            FROM calvin_events
+            WHERE
+                session_key IN (SELECT session FROM trace_key)
+                AND (
+                    trace_id IN (SELECT trace FROM trace_key WHERE trace != '')
+                    OR dispatch_id IN (SELECT tn FROM trace_key WHERE tn != '')
+                    OR turn_id IN (SELECT tn FROM trace_key WHERE tn != '')
+                )
+        ) AS w
+
+NODE trace_events
+SQL >
+    -- Every row is read from the turn's session and window (the sorting key). One that names the trace or the turn is
+    -- the turn's own (`event`); one that names neither is the session's (`session`).
+    SELECT
+        *,
+        if(trace_id != '' OR dispatch_id != '' OR turn_id != '' OR JSONExtractString(data, 'public_turn_id') != '', 'event', 'session') AS matched
+    FROM calvin_events
+    WHERE
+        session_key IN (SELECT session FROM trace_scope)
+        AND occurred_at >= (SELECT starts FROM trace_scope)
+        AND occurred_at <= (SELECT ends FROM trace_scope)
+        AND (
+            trace_id IN (SELECT trace FROM trace_scope WHERE trace != '')
+            OR dispatch_id IN (SELECT tn FROM trace_scope WHERE tn != '')
+            OR turn_id IN (SELECT tn FROM trace_scope WHERE tn != '')
+            OR (
+                trace_id = '' AND dispatch_id = '' AND turn_id = ''
+                AND JSONExtractString(data, 'public_turn_id') IN ('', (SELECT tn FROM trace_scope))
+            )
+        )
     LIMIT 1 BY event_id
 
 NODE trace_turn
 SQL >
-    %
-    SELECT * FROM turns WHERE trace_id = {{ String(trace_id, required=True) }} LIMIT 1 BY turn_id
+    -- Read once; `turns` takes this call's `trace_id` or `turn` and reads only the turn's session (work 216).
+    SELECT * FROM turns WHERE trace_id IN (SELECT trace FROM trace_key WHERE trace != '') LIMIT 1
 
 NODE waterfall
 SQL >
-    WITH coalesce((SELECT min(sent_at) FROM trace_turn), (SELECT min(sent_at) FROM trace_events)) AS t0
+    -- One pass over the events and the turn row, so `turns` is read once; offsets from `t0`, the person's `sent_at`
+    -- (else the gateway's first record of the turn).
     SELECT
-        'event' AS kind,
-        event_name AS name,
-        service_name AS service,
-        toInt64(dateDiff('millisecond', t0, occurred_at)) - toInt64(ifNull(duration_ms, 0)) AS start_ms,
-        toInt64(dateDiff('millisecond', t0, occurred_at)) AS end_ms,
+        kind,
+        name,
+        service,
+        if(kind = 'turn', toInt64(0), toInt64(dateDiff('millisecond', t0, at)) - toInt64(ifNull(duration_ms, 0))) AS start_ms,
+        if(kind = 'turn', toInt64(ifNull(duration_ms, 0)), toInt64(dateDiff('millisecond', t0, at))) AS end_ms,
         duration_ms,
         outcome,
         error_type,
         tool_name,
-        data AS detail
-    FROM trace_events
-    UNION ALL
-    SELECT
-        'turn' AS kind,
-        'turn' AS name,
-        'runner' AS service,
-        toInt64(0) AS start_ms,
-        toInt64(ifNull(ended_ms, 0)) AS end_ms,
-        ended_ms AS duration_ms,
-        outcome,
-        error_type,
-        '' AS tool_name,
-        toJSONString(
-            map(
-                'received_ms',
-                received_ms,
-                'dispatched_ms',
-                dispatched_ms,
-                'host_received_ms',
-                host_received_ms,
-                'runner_ready_ms',
-                runner_ready_ms,
-                'harness_ready_ms',
-                harness_ready_ms,
-                'model_requested_ms',
-                model_requested_ms,
-                'first_token_ms',
-                first_token_ms,
-                'renderable_ms',
-                renderable_ms,
-                'first_visible_ms',
-                first_visible_ms,
-                'ended_ms',
-                ended_ms,
-                'overhead_ms',
-                overhead_ms,
-                'ttft_ms',
-                ttft_ms,
-                'max_silence_ms',
-                toNullable(max_silence_ms)
-            )
-        ) AS detail
-    FROM trace_turn
+        detail
+    FROM
+        (
+            SELECT *, coalesce(max(turn_sent) OVER (), min(sent) OVER (), min(at) OVER ()) AS t0
+            FROM
+                (
+                    SELECT
+                        matched AS kind,
+                        event_name AS name,
+                        service_name AS service,
+                        toDateTime64(occurred_at, 3) AS at,
+                        CAST(duration_ms, 'Nullable(Int64)') AS duration_ms,
+                        outcome,
+                        error_type,
+                        tool_name,
+                        data AS detail,
+                        CAST(sent_at, 'Nullable(DateTime64(3))') AS sent,
+                        CAST(NULL, 'Nullable(DateTime64(3))') AS turn_sent
+                    FROM trace_events
+                    UNION ALL
+                    SELECT
+                        'turn' AS kind,
+                        'turn' AS name,
+                        'runner' AS service,
+                        toDateTime64(sent_at, 3) AS at,
+                        CAST(ended_ms, 'Nullable(Int64)') AS duration_ms,
+                        outcome,
+                        error_type,
+                        '' AS tool_name,
+                        toJSONString(
+                            map(
+                                'received_ms', received_ms,
+                                'dispatched_ms', dispatched_ms,
+                                'host_received_ms', host_received_ms,
+                                'runner_ready_ms', runner_ready_ms,
+                                'harness_ready_ms', harness_ready_ms,
+                                'model_requested_ms', model_requested_ms,
+                                'first_token_ms', first_token_ms,
+                                'renderable_ms', renderable_ms,
+                                'first_visible_ms', first_visible_ms,
+                                'ended_ms', ended_ms,
+                                'overhead_ms', overhead_ms,
+                                'ttft_ms', ttft_ms,
+                                'max_silence_ms', toNullable(max_silence_ms)
+                            )
+                        ) AS detail,
+                        CAST(NULL, 'Nullable(DateTime64(3))') AS sent,
+                        CAST(sent_at, 'Nullable(DateTime64(3))') AS turn_sent
+                    FROM trace_turn
+                )
+        )
 
 NODE endpoint
 SQL >

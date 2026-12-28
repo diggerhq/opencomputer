@@ -1,0 +1,83 @@
+@import 'tailwindcss';
+@import 'fumadocs-ui/css/neutral.css';
+@import 'fumadocs-ui/css/preset.css';
+@import './mintlify.css';
+
+/*
+ * Theme: the docs.json Mintlify config (theme "mint", primary #131311, background
+ * #f8f6f1 / #0f0f0f, Newsreader headings, Inter body) expressed as Fumadocs tokens.
+ * Values come from computed styles on docs.opencomputer.dev; mintlify.css draws the
+ * layout and components on top.
+ */
+:root {
+  --oc-ink: #131311;
+  --oc-paper: #f8f6f1;
+  --oc-heading: rgb(23 23 23);
+  --oc-heading-2: oklch(0.21 0.034 264.665);
+  --oc-text: rgb(63 63 63);
+  --oc-muted: rgb(112 112 112);
+  --oc-toc: rgb(80 80 80);
+  --oc-line: rgb(238 238 238);
+  --oc-radius: 0.375rem;
+  --oc-sidebar-radius: 0.125rem;
+  --oc-code-bg: #fff;
+  --oc-code-border: rgb(10 10 10 / 0.1);
+  --oc-inline-code-bg: rgb(238 238 238 / 0.5);
+  --oc-active-bg: rgb(19 19 17 / 0.1);
+  --oc-nav-border: rgb(112 112 112 / 0.05);
+  --oc-control-ring: rgb(161 161 161 / 0.3);
+  --oc-control-border: rgb(223 223 223);
+  --oc-link-underline: #131311;
+
+  --color-fd-background: var(--oc-paper);
+  --color-fd-foreground: var(--oc-heading);
+  --color-fd-muted: rgb(238 238 238);
+  --color-fd-muted-foreground: var(--oc-muted);
+  --color-fd-popover: var(--oc-paper);
+  --color-fd-popover-foreground: var(--oc-heading);
+  --color-fd-card: #fff;
+  --color-fd-card-foreground: var(--oc-heading);
+  --color-fd-border: rgb(19 19 17 / 0.1);
+  --color-fd-primary: var(--oc-ink);
+  --color-fd-primary-foreground: #fff;
+  --color-fd-secondary: rgb(19 19 17 / 0.05);
+  --color-fd-secondary-foreground: var(--oc-heading);
+  --color-fd-accent: rgb(19 19 17 / 0.06);
+  --color-fd-accent-foreground: var(--oc-ink);
+  --color-fd-ring: var(--oc-ink);
+}
+
+.dark {
+  --oc-ink: #dfdfdf;
+  --oc-paper: #0f0f0f;
+  --oc-heading: #dfdfdf;
+  --oc-heading-2: #fff;
+  --oc-text: rgb(159 159 159);
+  --oc-muted: rgb(159 159 159);
+  --oc-toc: rgb(159 159 159);
+  --oc-line: rgb(38 38 38 / 0.5);
+  --oc-code-bg: rgb(11 12 14);
+  --oc-code-border: rgb(255 255 255 / 0.1);
+  --oc-inline-code-bg: rgb(255 255 255 / 0.05);
+  --oc-active-bg: rgb(225 225 225 / 0.1);
+  --oc-nav-border: rgb(213 213 213 / 0.06);
+  --oc-control-ring: rgb(82 82 82 / 0.3);
+  --oc-control-border: rgb(255 255 255 / 0.07);
+  --oc-link-underline: #dfdfdf;
+
+  --color-fd-background: var(--oc-paper);
+  --color-fd-foreground: #dfdfdf;
+  --color-fd-muted: rgb(255 255 255 / 0.05);
+  --color-fd-popover: rgb(16 16 16);
+  --color-fd-popover-foreground: #dfdfdf;
+  --color-fd-card: rgb(16 16 16);
+  --color-fd-card-foreground: #dfdfdf;
+  --color-fd-border: rgb(255 255 255 / 0.1);
+  --color-fd-primary: #dfdfdf;
+  --color-fd-primary-foreground: #0f0f0f;
+  --color-fd-secondary: rgb(255 255 255 / 0.05);
+  --color-fd-secondary-foreground: #dfdfdf;
+  --color-fd-accent: rgb(255 255 255 / 0.06);
+  --color-fd-accent-foreground: #dfdfdf;
+  --color-fd-ring: #dfdfdf;
+}

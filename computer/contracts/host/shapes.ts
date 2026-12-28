@@ -130,6 +130,8 @@ export interface SessionReport9 {
   subagents?: number;
   /** A shared file's uploads under way. Absent: 0. */
   uploads?: number;
+  /** A background command of the agent still runs (its end wakes the agent). Absent: none, or the harness cannot tell. */
+  background?: true;
   /** Absent: not known (a runner from before 9, found again by a newer host). The gateway keeps what it last knew. */
   delivery?: DeliveryReport;
   /** What this runner takes, by the names in FEATURES_9 (frames.ts), as `hello.features`: it may be older than its host. */

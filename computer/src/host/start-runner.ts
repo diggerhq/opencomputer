@@ -363,6 +363,7 @@ export function runnerStarts(d: StartDeps) {
         fork: async () => existing ?? d.inFork(f, () => forkFor(tm, spec, f)),
         claim: async (r, forkPath) => {
           // Bound to the session first (C6); Claude's credentials go before the claim, Codex's after (its claim drops the spare's).
+          r.sessionId = spec.sessionId; // before the claim: the runner asks for the session's key as it is claimed (a refused one is discarded)
           await d.models.claim(r.id, spec, spec.harness ?? 'claude');
           const c = first ?? d.models.forRunner(spec, d.creds(), spec.harness ?? 'claude');
           if (c && !codex) send(r.sock, { t: 'credentials', credentials: c } satisfies HostToRunner);
