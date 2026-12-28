@@ -247,6 +247,8 @@ export function step(s: Writer, i: Input): Out {
       if (s.closed || s.settled !== undefined || (!s.ts && !making)) landed(s, { type: 'unknown', at: i.at }, out);
       else {
         if (!making) s.call = undefined;
+        // A stop that was out is not sent again, so the stream it was to end may still run: it is ended first.
+        if (op === 'stop') s.mode = 'native';
         s.doubt = true;
         s.shown = undefined; // it may show more than the last write this knows of
       }

@@ -317,6 +317,24 @@ describe('a message begun again from kept state never gets shorter', () => {
     expect(text(written[0]!)).toContain(SEEN + 'and. ' + LATER + REST);
   });
 
+  it('a stop that was out, of a stream being ended to be written whole: the stream is ended again before the write', () => {
+    const d = begun(true);
+    d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
+    d.heard({ t: 'live', kind: 'text', id: 'b1', delta: 'and. ' });
+    d.pass(2_000);
+    // The append's answer is lost: the stream is ended, to be written whole. That stop is out when the state is kept.
+    d.give({ type: 'unknown', call: toReply(d.calls).at(-1)!.n });
+    const stop = toReply(d.calls).at(-1)!;
+    expect(stop.to === 'message' && stop.intent.op).toBe('stop');
+    const t = taken(keep(d, [stop]));
+    expect(t.resent).toEqual([]);
+    ends(t);
+    const written = settle(t);
+    // Without the stop Slack refuses the update (the stream still runs), and the reply is lost.
+    expect(written.map((c) => c.to === 'message' && c.intent.op)).toEqual(['stop', 'update']);
+    expect(text(written[1]!)).toContain(SEEN + 'and. ' + LATER + REST);
+  });
+
   it('a start that had not made the stream opens it, and the message goes on', () => {
     const d = begun(true);
     const start = toReply(d.calls).at(-1)!;
@@ -394,6 +412,22 @@ describe('a message begun again from kept state never gets shorter', () => {
       d.give({ type: 'woken' });
       d.pass(60_000);
       expect(d.calls.length, 'a fold that has closed everything asks for nothing when it wakes').toBe(from + 3);
+    });
+
+    it('begun again from kept state while an append was out when it was given up: stopped, then written whole', () => {
+      const d = begun(true);
+      d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
+      d.heard({ t: 'live', kind: 'text', id: 'b1', delta: LATER });
+      d.pass(2_000);
+      expect(ops(toReply(d.calls)).at(-1)).toBe('append');
+      const from = d.calls.length;
+      d.give({ type: 'left', text: { 'tn_1.1': SEEN.length + LATER.length } });
+      expect(d.calls.length, 'the close waits for the append').toBe(from);
+      // The append is not sent again, and no answer of it comes: without this the stream would run on.
+      d.give({ type: 'woken' });
+      const after = settle(d, from);
+      expect(ops(after)).toEqual(['stop', 'update']);
+      expect(text(after[1]!)).toContain(SEEN + LATER.trim());
     });
 
     it('an append that was never sent: what it carried goes with the stop as far as the log holds it', () => {
