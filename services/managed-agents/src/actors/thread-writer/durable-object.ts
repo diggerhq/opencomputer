@@ -5,13 +5,14 @@ import { DurableObject } from "cloudflare:workers";
 
 import { migrate } from "../../durable/migrations.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
+import type { ActorEnv } from "../addresses.js";
 import type { ThreadOpen, ThreadState, ThreadWriterRpc } from "./contract.js";
 import { STEPS, bind, read } from "./store.js";
 
-export class ThreadWriterDurableObject extends DurableObject implements ThreadWriterRpc {
+export class ThreadWriterDurableObject extends DurableObject<ActorEnv> implements ThreadWriterRpc {
   private readonly sql: Sql;
 
-  constructor(ctx: DurableObjectState, env: unknown) {
+  constructor(ctx: DurableObjectState, env: ActorEnv) {
     super(ctx, env);
     this.sql = sqlOf(ctx.storage);
     migrate(this.sql, STEPS);

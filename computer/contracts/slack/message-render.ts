@@ -66,10 +66,10 @@ export function atBreak(text: string): boolean {
   if (!text.endsWith('\n')) return false;
   let open: { ch: string; n: number } | undefined;
   for (const line of text.split('\n')) {
-    const m = /^\s*(`{3,}|~{3,})/.exec(line);
-    if (!m) continue;
-    const ch = m[1][0];
-    const n = m[1].length;
+    const fence = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (!fence) continue;
+    const ch = fence.charAt(0);
+    const n = fence.length;
     if (!open) open = { ch, n };
     else if (ch === open.ch && n >= open.n) open = undefined;
   }
