@@ -35,8 +35,10 @@ export interface Surface extends Names {
   /** A subagents panel; `stop` stops one subagent; `after` as for `segment`. */
   panel(stop: (taskId: string) => Promise<void>, after?: Promise<unknown>): AgentsPanel;
   say(text: string): Promise<void>;
-  /** `text` under Slack user `id`'s name and photo; false (nothing posted) when Slack won't. */
-  sayAs(id: string, text: string): Promise<boolean>;
+  /** A message sent from outside Slack, shown under Slack user `as.id`'s name and photo when Slack allows it, else `quoted`; never throws. */
+  echo(quoted: string, as?: { id: string; text: string }): Promise<void>;
+  /** Set while what the session shows waits for an echo, to go below it; a few seconds at most. */
+  readonly echoed?: Promise<void>;
   post(text: string, blocks: KnownBlock[]): Promise<string>;
   update(ts: string, text: string, blocks: KnownBlock[], what?: string): Promise<void>;
   delete(ts: string, what?: string): Promise<void>;
@@ -97,9 +99,7 @@ export class NullSurface implements Surface {
     return new AgentsPanel(this.client, this.target, stop, after);
   }
   async say() {}
-  async sayAs() {
-    return false;
-  }
+  async echo() {}
   async post() {
     return '';
   }
