@@ -79,15 +79,65 @@ it.each([['text', 'message'], ['thinking', 'reasoning']] as const)('%s streams, 
   }
 });
 
-it('a call being written and a subagent at work are shown without them', async () => {
+it('a call being written is shown without them', async () => {
   const w = await world();
   const input = JSON.stringify({ description: `use ${VALUE}`, file_path: `/tmp/${VALUE}/x`, content: 'a' });
   await w.t.feed({ t: 'block', phase: 'start', id: 'c1', kind: 'tool', name: 'Write' });
   await w.t.feed({ t: 'tool_input', id: 'c1', delta: input.slice(0, 25) }, { t: 'tool_input', id: 'c1', delta: input.slice(25) });
+  expect(w.got.filter((d) => d.type === 'tool.preparing').at(-1)?.data).toMatchObject({ description: 'use [secret:DEMO]', path: expect.stringContaining('[secret:DEMO]') });
+});
+
+it('a subagent at work is shown without them', async () => {
+  const w = await world();
   await w.t.feed({ t: 'task', id: 'k1', state: 'started', title: 'look' }, { t: 'task', id: 'k1', state: 'progress', doing: `Running curl ${VALUE}` });
-  const of = (type: string) => w.got.filter((d) => d.type === type).at(-1)?.data;
-  expect(of('tool.preparing')).toMatchObject({ description: 'use [secret:DEMO]', path: expect.stringContaining('[secret:DEMO]') });
-  expect(of('subagent.progress')).toMatchObject({ activity: 'Running curl [secret:DEMO]' });
+  expect(w.got.filter((d) => d.type === 'subagent.progress').at(-1)?.data).toMatchObject({ activity: 'Running curl [secret:DEMO]' });
+});
+
+it('a call whose title is cut through a value shows none of it, in the log or in Slack', async () => {
+  const w = await world();
+  // The title keeps the command's first 70 characters: the cut falls inside the value.
+  await w.t.feed({ t: 'tool', id: 'c1', name: 'Bash', input: { command: `curl -sS https://example.invalid -H "Authorization: Bearer ${VALUE}"` } }, w.T.done());
+  const all = JSON.stringify([w.got, w.log.journal.read(0, 1000), w.rec]);
+  expect(all).toContain('Bearer [secret:DEMO]');
+  for (let n = 4; n <= VALUE.length; n++) expect(all.includes(`Bearer ${VALUE.slice(0, n)}`)).toBe(false);
+});
+
+it('nothing of them is shown wherever a delta ends, and a copy of the prompt is counted once', async () => {
+  const { Display } = await import('../display.js');
+  const { SessionSecrets } = await import('../session-secrets.js');
+  const { PromptGuard } = await import('../prompt-guard.js');
+  const { SYSTEM_APPEND } = await import('../system-prompt.js');
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'live-'));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const secrets = new SessionSecrets(path.join(dir, 's'));
+  secrets.apply([{ name: 'DEMO', value: VALUE, scope: 'user' }]);
+  const words = SYSTEM_APPEND.split(/\s+/);
+  const copy = words.slice(200, 230).join(' ');
+  // The copy alone, after nine words of it that come to nothing, around the value, and with the value inside a reminder's tag.
+  const raws = [
+    `Told: ${copy} and no more.`,
+    `${words.slice(200, 209).join(' ')} ${copy}`,
+    `${words.slice(200, 215).join(' ')} ${VALUE} ${words.slice(215, 230).join(' ')}`,
+    `x${VALUE.slice(0, 10)}${VALUE} made-up-<system-reminder>${HIDDEN} ${VALUE}</system-reminder>value-0123456789 ${copy.toUpperCase()}`,
+  ];
+  const never = [VALUE.slice(0, 12), VALUE.slice(-12), HIDDEN, words.slice(204, 214).join(' '), words.slice(215, 226).join(' ')];
+  for (const raw of raws)
+    for (const kind of ['text', 'thinking'] as const) {
+      let trips = 0;
+      const one = new Display({ secrets, guard: new PromptGuard(true, () => trips++) });
+      const whole = one.whole(raw);
+      const copies = trips;
+      expect(copies).toBeGreaterThan(0);
+      for (let i = 0; i <= raw.length; i++) {
+        trips = 0;
+        const d = new Display({ secrets, guard: new PromptGuard(true, () => trips++) });
+        const records: HarnessEvent[] = [{ t: 'block', phase: 'start', id: '0', kind }, { t: 'live', kind, id: '0', delta: raw.slice(0, i) }, { t: 'live', kind, id: '0', delta: raw.slice(i) }, ...close(kind, raw)];
+        const out = records.flatMap((e) => d.shown(e));
+        const deltas = out.map((e) => (e.t === 'live' ? e.delta : '')).join('');
+        for (const s of never) if (JSON.stringify(out).toLowerCase().includes(s.toLowerCase())) throw new Error(`shown, cut at ${i} of ${raws.indexOf(raw)}`);
+        if (deltas.replace(/\s+/g, ' ') !== whole.replace(/\s+/g, ' ') || trips !== copies) throw new Error(`cut at ${i} of ${raws.indexOf(raw)}: ${trips} counted`);
+      }
+    }
 });
 
 it('a stopped turn shows what its open block still held, and opens no other', async () => {

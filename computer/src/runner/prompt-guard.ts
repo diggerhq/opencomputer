@@ -166,10 +166,10 @@ export class PromptGuard {
     return g.push(s) + g.flush();
   }
 
-  /** A filter for one stream of text; `end` gives up what it holds. */
-  stream(): (text: string, end: boolean) => string {
+  /** A filter for one stream of text; `end` gives up what it holds. `counted: false` for text that already passed one (a block's whole record after its deltas). */
+  stream(counted = true): (text: string, end: boolean) => string {
     if (!this.enabled) return (t) => t;
-    const g = guardStream(this.shingles(), (n) => this.onTrip(n, 'stream'));
+    const g = guardStream(this.shingles(), counted ? (n) => this.onTrip(n, 'stream') : undefined);
     return (text, end) => (end ? g.push(text) + g.flush() : g.push(text));
   }
 }
