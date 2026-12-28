@@ -648,7 +648,8 @@ describe("the Computer actor of tracks and threads", () => {
       instance.actors.live = () => ({
         publish: async (stream: string, frame: unknown) => {
           fakes.published.push({ stream, frame });
-          const said = { head: "", watched };
+          // The second session only marks where the frames have got to: it is always read.
+          const said = { head: "", watched: watched || stream === `deltas:${SESSION(2)}` };
           if (hold) await new Promise<void>((resolve) => answers.push(resolve));
           return said;
         },
