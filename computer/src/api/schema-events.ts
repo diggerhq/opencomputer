@@ -121,6 +121,17 @@ export const EVENT_DATA = {
   /** A question ask with several questions got an answer to one and stays open: `ask.given` has every answer so far. */
   'ask.updated': Schema.Struct({ ask: Ask }),
   'ask.closed': Schema.Struct({ ask: Ask }),
+  /**
+   * A surface could not show something of the session's, for good (design 029 S3). `item.id`: the turn whose reply it is,
+   * the attachment, the card or the ask; null when the log has none. `code`: the surface's own word for why, null when it
+   * gave none.
+   */
+  'delivery.failed': Schema.Struct({
+    surfaceId: SurfaceId,
+    item: Schema.Struct({ kind: open(['message', 'file', 'card', 'ask', 'notice']), id: NullString }),
+    code: NullString,
+    noSurface: Schema.optionalKey(Schema.Literal(true)),
+  }),
   'usage.recorded': Schema.Struct({
     model: NullString, inputTokens: Count, outputTokens: Count, reasoningTokens: Count, cachedTokens: Count, cacheWriteTokens: Count,
     costUsd: NullString, firstTokenMs: Schema.NullOr(Count), durationMs: Schema.NullOr(Count), usedTokens: Schema.NullOr(Count), windowTokens: Schema.NullOr(Count),

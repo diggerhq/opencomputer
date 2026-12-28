@@ -12,11 +12,14 @@
 import type { ApiActor, ApiAttachment, ApiError, JournalDelta, JournalEvent } from '../protocol.js';
 
 /**
- * The writer call that journals a host-side event (the host's wire-link: terminals, uploads). Not a
- * schema method, so the relay never forwards it from a client; only these types, data decoded strictly.
+ * The writer call that journals an event the writer did not cause (the host's wire-link: terminals, uploads; the
+ * platform: what a surface could not show). Not a schema method, so the relay never forwards it from a client; only
+ * these types, data decoded strictly.
  */
 export const RECORD_METHOD = 'host.record';
-export const RECORDABLE = ['terminal.opened', 'terminal.closed', 'files.pushed'] as const;
+export const RECORDABLE = ['terminal.opened', 'terminal.closed', 'files.pushed', 'delivery.failed'] as const;
+/** The one the platform records, over its `api` frame; the others are the host's own. */
+export const PLATFORM_RECORDS: (typeof RECORDABLE)[number] = 'delivery.failed';
 
 /** Who is calling, as the relay or the gateway authenticated them. */
 export interface CallContext {
