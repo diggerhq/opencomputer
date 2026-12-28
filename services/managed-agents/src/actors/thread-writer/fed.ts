@@ -10,7 +10,6 @@ import type { Block } from "../../../../../computer/contracts/slack/message-writ
 import { seen, type Call as FoldCall, type Lost } from "../../../../../computer/contracts/slack/thread-fold.js";
 import type { Call, Dispatch, Outcome } from "../../durable/dispatch.js";
 import type { Sql } from "../../durable/sql.js";
-import { sessionKey } from "../../host-protocol/session-key.js";
 import type { Emitter } from "../../telemetry/log-emitter.js";
 import { NOT_BEGUN_MS, REREAD_MOST_MS, REREAD_MS, REREAD_SLOWEST_MS, type ThreadFed, type ThreadHolder, type ThreadState } from "./contract.js";
 import { begun, Feed, type At, type FedDelta, type FedEvent, type FeedOptions, type Kept, type Shortened } from "./feed.js";
@@ -300,9 +299,6 @@ export class Fed {
 
   /** A dispatch that sends nothing and says what it was asked for. Ids are its own: nothing of Slack's is named by them. */
   private shadow(state: ThreadState, feed: () => Feed | undefined): Sends {
-    // What the runner's own call is found by (pipe `slack_shadow`) is the turn. The key is Slack's name for the thread;
-    // the machine's own name for it, which the runner's rows are keyed by, goes beside it.
-    const session_key = sessionKey(state.thread.team, state.thread.channel, state.thread.ts);
     const say = (call: Call): void => {
       const n = chars(call);
       const last = n > 0 ? feed()?.at : undefined;
@@ -312,7 +308,7 @@ export class Fed {
       const first = last ? (this.covered && this.covered.item === last.item && this.covered.offset <= last.offset ? this.covered : { item: last.item, offset: 0 }) : undefined;
       if (last) this.covered = last;
       this.o.emit("shadow.call", {
-        session_key,
+        session_key: state.session,
         gateway_session_id: state.session,
         ...(turn ? { public_turn_id: turn } : {}),
         method: call.method,
