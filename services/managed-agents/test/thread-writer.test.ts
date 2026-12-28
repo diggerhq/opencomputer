@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { threadWriterOf, type ActorEnv } from "../src/actors/addresses.js";
 import { REREAD_PURPOSE, THREAD_GROUP, intentKey, messageName, type Intent, type ThreadOpen } from "../src/actors/thread-writer/contract.js";
-import { STEPS, advance, bind, erase, holds, mark, marked, read, retired } from "../src/actors/thread-writer/store.js";
+import { STEPS, about as aboutOf, advance, bind, erase, holds, mark, marked, read, retired } from "../src/actors/thread-writer/store.js";
 import { alarms } from "../src/durable/alarms.js";
 import { migrate } from "../src/durable/migrations.js";
 import { owed } from "../src/durable/outbox.js";
@@ -11,7 +11,7 @@ import { sqlite } from "./fixtures/sqlite.js";
 
 const thread = { team: "T1", channel: "C1", ts: "1700000000.000100" };
 const about = { facts: { agent: "coder", model: "m" }, title: "A thread", starter: "U1" } as unknown as ThreadOpen["about"];
-const open = (over: Partial<ThreadOpen> = {}): ThreadOpen => ({ org: "org_1", machine: "m_1", session: "ses_a", surface: { id: "sf_1", thread }, epoch: 1, about, ...over });
+const open = (over: Partial<ThreadOpen> = {}): ThreadOpen => ({ org: "org_1", machine: "m_1", session: "ses_a", surface: { id: "sf_1", thread }, epoch: 1, dispatched: 1, head: 0, about, ...over });
 
 function store(): Sql {
   const sql = sqlite();
@@ -43,6 +43,22 @@ describe("the thread writer's row (design 029, S4)", () => {
     bind(sql, open({ epoch: 3 }));
     bind(sql, open({ epoch: 2 }));
     expect(read(sql)?.epoch).toBe(3);
+  });
+
+  it("drops an `open` of an earlier dispatch that arrives after a later turn's; the same one said again is taken", () => {
+    const sql = store();
+    const first = open({ dispatched: 10 });
+    const second = open({ dispatched: 11, about: { ...about, title: "Second" } });
+    bind(sql, first);
+    expect(bind(sql, second)).toBeUndefined();
+    expect(bind(sql, { ...first, machine: "m_0" })).toBe("late");
+    expect([aboutOf(sql)?.title, read(sql)?.machine]).toEqual(["Second", "m_1"]);
+    expect(bind(sql, second)).toBeUndefined();
+    // The first the writer hears is the later one: the earlier is late all the same.
+    const fresh = store();
+    bind(fresh, second);
+    expect(bind(fresh, first)).toBe("late");
+    expect(aboutOf(fresh)?.title).toBe("Second");
   });
 
   it("refuses another session, another thread and another organization, and keeps what it has", () => {

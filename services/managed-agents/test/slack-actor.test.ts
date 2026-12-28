@@ -1274,7 +1274,7 @@ describe("a session's thread writer (design 029, S6)", () => {
   it("is fed for its own session alone, and for none once that one is deleted", async () => {
     const key = await thread("org_fed", "5.1", "cs_a");
     const id = (await claim("org_fed", key, "cs_a"))!;
-    const open = (session: string) => ({ org: "org_fed", machine: "m_1", session, surface: { id: "sf_1", thread: { team, channel, ts: "5.1" } }, epoch: 1, seq: 4, about: { facts: { cwd: "/w", key: "C1-5.1", mode: "default" }, title: "A thread", starter: "U1" } });
+    const open = (session: string) => ({ org: "org_fed", machine: "m_1", session, surface: { id: "sf_1", thread: { team, channel, ts: "5.1" } }, epoch: 1, dispatched: 1, head: 4, seq: 4, about: { facts: { cwd: "/w", key: "C1-5.1", mode: "default" }, title: "A thread", starter: "U1" } });
     const rows = () => runInDurableObject(writerOf(id), (_o, state) => ({
       thread: state.storage.sql.exec("SELECT session, opened_seq FROM thread").toArray(),
       alarms: state.storage.sql.exec("SELECT purpose FROM _alarm").toArray(),
@@ -1301,7 +1301,7 @@ describe("a session's thread writer (design 029, S6)", () => {
   ];
   const opened = (org: string, key: string, session: string) => {
     const [t, c, ts] = key.split(":") as [string, string, string];
-    return { org, machine: "m_1", session, epoch: 1, about: { facts: { key: "C1", mode: "default" }, title: "A thread", starter: "U1" }, surface: { id: "sf_1", thread: { team: t, channel: c, ts } } };
+    return { org, machine: "m_1", session, epoch: 1, dispatched: 1, head: 0, about: { facts: { key: "C1", mode: "default" }, title: "A thread", starter: "U1" }, surface: { id: "sf_1", thread: { team: t, channel: c, ts } } };
   };
   /** The session's writer, holding the thread as after the handoff (S7). `posts`: the texts it sent to Slack. */
   async function holding(org: string, key: string, session: string, reply: (text: string) => Promise<unknown> = async () => ({ did: "done", id: "9.9" })) {

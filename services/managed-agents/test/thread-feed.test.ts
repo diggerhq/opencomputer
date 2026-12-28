@@ -16,7 +16,7 @@ const spec = { channel: "C1", threadTs: thread.ts, teamId: "T1", key: "T1:C1:170
 
 const W = "w".repeat(64);
 
-function world(o: { gate?: Promise<void>; row?: string | null; own?: typeof own | null; fail?: boolean | string[]; writer?: string | null; bound?: string | null | Error | (string | null | Error | Promise<string | null>)[] } = {}) {
+function world(o: { gate?: Promise<void>; row?: string | null; own?: typeof own | null; fail?: boolean | string[] | ((input: unknown) => boolean); writer?: string | null; bound?: string | null | Error | (string | null | Error | Promise<string | null>)[] } = {}) {
   const said: { writer: string; what: string; input: unknown }[] = [];
   const waited: Promise<unknown>[] = [];
   const kept: [string, string][] = [];
@@ -26,11 +26,12 @@ function world(o: { gate?: Promise<void>; row?: string | null; own?: typeof own 
   const answers = Array.isArray(o.bound) ? [...o.bound] : undefined;
   const asked: [SlackThread, string][] = [];
   let reads = 0;
+  let dispatches = 0;
   let made = 0;
   let fail = o.fail ?? false;
   const say = (writer: string, what: string) => async (input: unknown) => {
     if (what === "open" && o.gate) await o.gate;
-    if (fail === true || (Array.isArray(fail) && fail.includes(what))) throw new Error("the writer is not reached");
+    if (fail === true || (typeof fail === "function" && fail(input)) || (Array.isArray(fail) && fail.includes(what))) throw new Error("the writer is not reached");
     said.push({ writer, what, input });
   };
   const feed = new ThreadFeed({
@@ -45,6 +46,7 @@ function world(o: { gate?: Promise<void>; row?: string | null; own?: typeof own 
       if (answer instanceof Promise) return answer;
       return answer ?? null;
     },
+    dispatched: () => ++dispatches,
     keep: (session, writer) => void kept.push([session, writer]),
     owe: (session, writer, open) => {
       owed.push({ session, writer, open });
@@ -78,6 +80,8 @@ describe("the Computer's thread feed", () => {
           session: "cs_1",
           surface: { id: "sf_1", thread },
           epoch: 2,
+          dispatched: 1,
+          head: 7,
           seq: 7,
           about: { facts: { key: spec.key, mode: "default", model: "claude-opus-5-6" }, title: "A thread", starter: "U1" },
         },
@@ -283,6 +287,16 @@ describe("the Computer's thread feed", () => {
     expect(two.said.map((s) => (s.input as ThreadOpen).about.title)).toEqual(["A thread", "Second"]);
   });
 
+  it("a turn's late `open` does not settle a later turn's that says the same title, facts and place", async () => {
+    const w = world({ fail: (input) => (input as ThreadOpen).dispatched === 2 });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 0 }, W);
+    // The same title and facts, from the first one's place; its send fails, and the first one's arrives.
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 3 }, W);
+    await w.settle();
+    expect(w.said.map((s) => (s.input as ThreadOpen).dispatched)).toEqual([1]);
+    expect(w.slots.get("cs_1:sf_1")).toEqual({ ...(w.said[0]!.input as ThreadOpen), dispatched: 2, head: 3 });
+  });
+
   it("the outbox opens while the claim is still out: the claim's late answer opens nothing more, and a later turn's title stands", async () => {
     let answer!: (id: string) => void;
     const w = world({ bound: [new Promise<string | null>((resolve) => (answer = resolve)), W] });
@@ -334,7 +348,7 @@ describe("the Computer's thread feed", () => {
     await f.settle();
     f.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 9 }, W);
     await f.settle();
-    expect(f.owed.map((o) => o.open.seq)).toEqual([4, 4]);
+    expect(f.owed.map((o) => [o.open.seq, o.open.head]), "from the first one's place, with its own turn still named").toEqual([[4, 4], [4, 9]]);
     f.mend();
     f.feed.open("cs_1", spec, [slack], { epoch: 3, lastSeq: 2 }, W);
     await f.settle();

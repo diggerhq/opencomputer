@@ -67,16 +67,17 @@ export class Fed {
   /**
    * The thread was bound to `session` (the object's `open`). `began`: by this call, so nothing can have been missed;
    * otherwise the Feed, if this object has none, is one that woke. False when the turn it announces is one the fold
-   * has passed and left (an owed `open` that came late): nothing of it is still to be shown.
+   * has passed and left (an owed `open` that came late): nothing of it is still to be shown. `head`: what the log
+   * held when the turn was dispatched, not the place an earlier one is still to be read from.
    */
-  opened(session: string, began: boolean, seq = 0): boolean {
+  opened(session: string, began: boolean, head = 0): boolean {
     const feed = this.feed(session, !began);
     if (!feed) return true;
     const { seq: stands, busy } = feed.stands;
     // The announced turn is past both: where the fold stands, and what the log held when `open` was said. A fold
     // that is behind then passes its own place by reading the turn before, and would stop there.
-    mark(this.o.sql, (this.o.now ?? Date.now)(), Math.max(stands, seq));
-    return busy || stands <= seq;
+    mark(this.o.sql, (this.o.now ?? Date.now)(), Math.max(stands, head));
+    return busy || stands <= head;
   }
 
   /**

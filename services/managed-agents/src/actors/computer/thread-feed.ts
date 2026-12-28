@@ -53,6 +53,8 @@ export interface ThreadFeedDeps {
   row(sessionId: string): { surfaces: string | null; own: Own | undefined; writer: string | null } | undefined;
   /** For a session whose row has no writer: the claim of its thread's (first claim wins, everyone gets the stored id), or null when the session does not hold the thread. */
   bound(thread: SlackThread, sessionId: string): Promise<string | null>;
+  /** The number of the session's next dispatch: above every one before it, also after a reset of the Computer. */
+  dispatched(sessionId: string): number;
   /** The answered id, into the session's row. */
   keep(sessionId: string, writer: string): void;
   /** An `open` that was not said: the claim did not answer (`writer` null), or the writer did not take it. Said again until it is; one per surface, the last. */
@@ -120,7 +122,8 @@ export class ThreadFeed {
     const about = { facts: facts(spec), title: spec.title, starter: spec.owner.slackUserId ?? "" };
     const org = this.deps.organizationId();
     const machine = this.deps.machine();
-    const opens = shown.map((surface): ThreadOpen => this.from(sessionId, { org, machine, session: sessionId, surface, epoch: at.epoch, about, seq: at.lastSeq }));
+    const dispatched = this.deps.dispatched(sessionId);
+    const opens = shown.map((surface): ThreadOpen => this.from(sessionId, { org, machine, session: sessionId, surface, epoch: at.epoch, dispatched, head: at.lastSeq, about, seq: at.lastSeq }));
     if (writer) {
       // A claim that failed and was not asked again here: the row names the writer now, and what it kept is of no use.
       if (this.claiming.get(sessionId)?.asking === false) this.claiming.delete(sessionId);
@@ -334,7 +337,7 @@ interface Claim {
   turn?: string | null;
 }
 
-/** `next`, from where `first` began when that is an `open` of the same epoch and an earlier place. */
+/** `next`, from where `first` began when that is an `open` of the same epoch and an earlier place. Its `head` stays its own. */
 function later(first: ThreadOpen | undefined, next: ThreadOpen): ThreadOpen {
   return first && first.epoch === next.epoch && (first.seq ?? 0) < (next.seq ?? 0) ? { ...next, seq: first.seq ?? 0 } : next;
 }

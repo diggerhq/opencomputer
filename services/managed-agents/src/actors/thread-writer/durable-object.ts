@@ -87,6 +87,8 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     const platform = this.sql.transaction(() => {
       const was = read(this.sql);
       const refused = bind(this.sql, input);
+      // A later turn's is here already, and armed what this one would: taken, so that it is owed no more.
+      if (refused === "late") return false;
       // Not this writer's session, or a deleted one: nothing is folded, armed or read for it.
       if (refused) {
         this.emit("thread.open_refused", { reason: refused }, "warn");
@@ -94,7 +96,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
       }
       this.org = input.org;
       // The fold is there before the turn's first event; one that begins now has missed nothing.
-      const live = this.fed.opened(input.session, was === null, input.seq);
+      const live = this.fed.opened(input.session, was === null, input.head);
       // What is said from here on may be lost: the log is read again while the turn runs (the outbox's alarm, shared).
       alarms.set(this.sql, REREAD_PURPOSE, Date.now() + REREAD_MS);
       // An owed `open` of a turn the fold has passed and left: no message of it is still to open, so none is got ahead.

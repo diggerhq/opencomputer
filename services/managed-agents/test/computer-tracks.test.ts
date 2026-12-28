@@ -757,6 +757,8 @@ describe("the Computer actor of tracks and threads", () => {
     // The first `open` failed: it is owed, and the alarm says it again.
     await until(() => opens, (all) => all.length === 1, "the owed open");
     expect(opens[0]).toMatchObject({ org, machine: org, session: SESSION(1), surface: { id: "sf_1", thread }, epoch: 3, seq: 7 });
+    // Its number is kept in the row, so a Computer that is reset numbers the next turn above it.
+    expect(opens[0].dispatched).toBe(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT thread_dispatched FROM sessions WHERE session_id = ?", SESSION(1)).one().thread_dispatched));
     expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM _owed WHERE call = 'thread.open'").one().n)).toBe(0);
   });
 

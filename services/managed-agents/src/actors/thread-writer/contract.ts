@@ -91,6 +91,16 @@ export interface ThreadOpen {
   surface: { id: string; thread: SlackThread };
   /** The epoch of the session's log at dispatch. */
   epoch: number;
+  /**
+   * Which dispatch it was, as the session's Computer numbers them: a later turn's is higher, the same `open` said again
+   * has the same. One below what the writer took is late, and dropped. `seq` cannot say it: two turns may share one.
+   */
+  dispatched: number;
+  /**
+   * The last seq the log held at this dispatch: the turn it announces comes after it, and the writer waits for that one.
+   * `seq` is lower when an earlier turn's `open` never arrived: where to read from, not what to wait for.
+   */
+  head: number;
   about: ThreadAbout;
   /**
    * The last seq the session's log held when the thread first came to show this session: the fold begins after it.

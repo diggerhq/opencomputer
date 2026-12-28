@@ -187,6 +187,7 @@ const COLUMNS: Array<[string, string]> = [
   ["runner_features", "TEXT"],
   // The writer of the session's own Slack thread, by id (design 029, S6): the platform's alone, never sent to a host.
   ["thread_writer", "TEXT"],
+  ["thread_dispatched", "INTEGER"],
 ];
 
 /** What a report says its runner takes, as `runner_features` keeps it: nothing said is nothing taken, and no runner is null. */
@@ -312,6 +313,11 @@ export class ComputerSessionsApi {
       return { surfaces: row.surfaces ?? null, own: at.kind === "thread" && at.channel && at.threadTs ? { channel: at.channel, ts: at.threadTs, ...(at.teamId ? { team: at.teamId } : {}) } : undefined, writer: row.threadWriter ?? null };
     },
     bound: (thread: SlackThread, sessionId) => this.deps.threadWriterFor?.(sessionKey(thread.team, thread.channel, thread.ts), sessionId, this.emit) ?? Promise.resolve(null),
+    // The clock, so that a row made anew goes on above the last one's; one above the last where the clock did not move.
+    dispatched: (sessionId) => {
+      const now = this.now();
+      return [...this.deps.sql.exec<{ n: number }>("UPDATE sessions SET thread_dispatched = MAX(COALESCE(thread_dispatched, 0) + 1, ?) WHERE session_id = ? RETURNING thread_dispatched AS n", now, sessionId)][0]?.n ?? now;
+    },
     // Never replaced: a bound id is the thread's for good.
     keep: (sessionId, writer) => void this.deps.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ? AND thread_writer IS NULL", writer, sessionId),
     // In a group of its own, so it holds up no drain; one slot per surface, so a later turn's replaces it. Not tried at

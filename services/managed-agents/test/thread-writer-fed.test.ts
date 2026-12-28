@@ -19,7 +19,7 @@ import { sqlite } from "./fixtures/sqlite.js";
 const START = Date.parse("2026-12-28T12:00:00Z");
 const thread = { team: "T1", channel: "C1", ts: "1700000000.000100" };
 const about = { facts: { cwd: "/w", key: "C1-1.0", mode: "default" }, title: "A thread", starter: "U1" };
-const open = (over: Partial<ThreadOpen> = {}): ThreadOpen => ({ org: "org_1", machine: "m_1", session: "ses_a", surface: { id: "sf_1", thread }, epoch: 1, about, ...over });
+const open = (over: Partial<ThreadOpen> = {}): ThreadOpen => ({ org: "org_1", machine: "m_1", session: "ses_a", surface: { id: "sf_1", thread }, epoch: 1, dispatched: 1, head: over.seq ?? 0, about, ...over });
 
 const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 const words = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `w${from + i} `);
@@ -88,7 +88,7 @@ class World {
     this.sql.transaction(() => {
       const was = read(this.sql);
       if (bind(this.sql, input)) return;
-      this.fed.opened(input.session, was === null, input.seq);
+      this.fed.opened(input.session, was === null, input.head);
     });
   }
 
@@ -568,6 +568,19 @@ describe("the feed in the thread writer", () => {
       await tick(REREAD_MS);
       expect(await world.alarm()).toBe(false);
       expect(world.text).toContain("w6");
+    });
+
+    it("an `open` that names an earlier turn's place too: both turns are shown, though nothing but the alarm tells of them", async () => {
+      const world = new World();
+      // The first turn's `open` never arrived, and the log holds that turn whole when the second is dispatched.
+      world.lose([asked, said("b1", 1, 3), done]);
+      world.open(open({ dispatched: 2, seq: 0, head: 3 }));
+      world.take();
+      expect(await world.alarm(), "the first is read; the second is not in the log yet").toBe(true);
+      expect(world.text).toBe("w1 w2 w3");
+      world.lose([asked, said("b2", 4, 6), done]);
+      expect(await world.alarm()).toBe(false);
+      expect(world.text).toBe("w1 w2 w3 w4 w5 w6");
     });
 
     it("a thread that shows no session reads nothing", async () => {

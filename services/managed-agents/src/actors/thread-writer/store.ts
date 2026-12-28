@@ -16,6 +16,7 @@ export const STEPS: ((sql: Sql) => void)[] = [
   dispatchTable,
   goneTable,
   (sql) => sql.exec("CREATE TABLE retired (k INTEGER PRIMARY KEY CHECK (k = 1))"),
+  (sql) => sql.exec("ALTER TABLE thread ADD COLUMN dispatched INTEGER NOT NULL DEFAULT 0"),
 ];
 
 interface Row {
@@ -45,22 +46,26 @@ export function read(sql: Sql): ThreadState | null {
  * - A later epoch of the same session: the epoch is kept; the cursor stays, and the feed walks it back to
  *   where the new epoch starts when the log says so.
  * - An earlier epoch: a late call, ignored.
+ * - An earlier dispatch than one it took: `late`, and nothing is written. The Computer's outbox can still have a turn's
+ *   `open` on its way when the next turn's arrives.
  * - Another session, thread or organization, or a writer that is `retired`: refused, and nothing is written. A writer
  *   is one session's in one thread for good, so a late call never shows one session's words in another's thread.
  * Runs inside the caller's transaction: `open` commits the binding together with whatever else it owes.
  */
-export function bind(sql: Sql, o: ThreadOpen): Refused | undefined {
+export function bind(sql: Sql, o: ThreadOpen): Refused | "late" | undefined {
   if (retired(sql)) return "retired";
   const now = read(sql);
   const { team, channel, ts } = o.surface.thread;
   if (!now) {
-    sql.exec("INSERT INTO thread (k, org, machine, team, channel, ts, surface, session, epoch, cursor, about) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", o.org, o.machine, team, channel, ts, o.surface.id, o.session, o.epoch, o.seq ?? 0, JSON.stringify(o.about));
+    sql.exec("INSERT INTO thread (k, org, machine, team, channel, ts, surface, session, epoch, cursor, about, dispatched) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", o.org, o.machine, team, channel, ts, o.surface.id, o.session, o.epoch, o.seq ?? 0, JSON.stringify(o.about), o.dispatched);
     return undefined;
   }
   if (now.org !== o.org || now.thread.team !== team || now.thread.channel !== channel || now.thread.ts !== ts) {
     return "thread";
   }
   if (now.session !== o.session) return "session";
+  if (sql.exec("SELECT 1 FROM thread WHERE k = 1 AND dispatched > ?", o.dispatched).length) return "late";
+  sql.exec("UPDATE thread SET dispatched = ? WHERE k = 1 AND dispatched < ?", o.dispatched, o.dispatched);
   // The machine is the caller's word each time: it is where a loss is reported, not who may write.
   if (now.machine !== o.machine) sql.exec("UPDATE thread SET machine = ? WHERE k = 1", o.machine);
   if (o.epoch > now.epoch) sql.exec("UPDATE thread SET epoch = ?, about = ? WHERE k = 1", o.epoch, JSON.stringify(o.about));
@@ -119,7 +124,7 @@ export const about = (sql: Sql): ThreadAbout | null => {
 };
 
 /**
- * A turn was announced (`open`): when, and the seq the fold stood at. The alarm reads the log again until the fold
+ * A turn was announced (`open`): when, and the seq it comes after. The alarm reads the log again until the fold
  * has passed that seq and no turn runs (durable-object.ts `reread`). In `open`'s transaction.
  */
 export function mark(sql: Sql, at: number, seq: number): void {
