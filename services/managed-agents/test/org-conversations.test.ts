@@ -187,8 +187,9 @@ describe("a bot's conversations", () => {
       sql.exec("UPDATE session SET owner_name = 'Ada' WHERE id = ?", BOT);
       const raised = await org.mutate(agentOf(a, BOT), { name: "thread.attention", args: { sid: BOT, what: "Ship it?", options: [{ label: "Yes" }, { label: "No" }] }, idem: "n1" });
       expect(raised).not.toHaveProperty("error");
+      await org.mutate(agentOf(a, BOT), { name: "thread.attention", args: { sid: BOT, what: "And then?" }, idem: "n1b" });
       await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b1" });
-      const need = sql.exec<{ id: string }>("SELECT id FROM need WHERE session_id = ? AND state = 'open'", BOT)[0]!;
+      const [need, second] = sql.exec<{ id: string }>("SELECT id FROM need WHERE session_id = ? AND state = 'open' ORDER BY rowid", BOT) as [{ id: string }, { id: string }];
       fakes.calls.length = 0;
       expect(await org.mutate(a, { name: "need.answer", args: { needId: need.id, option: 0, text: "On Friday" }, idem: "n2" })).not.toHaveProperty("error");
       await org.drain();
@@ -206,6 +207,13 @@ describe("a bot's conversations", () => {
       expect(told[0]![1].body.input).toContain("Ship it?");
       expect(told[0]![1].body.input).toContain("Yes");
       expect(told[0]![1].body.input).toContain("On Friday");
+      // The same when the answer is what starts their conversation: its first turn carries the cause.
+      sql.exec("DELETE FROM session WHERE id = ?", conversationId(BOT, personKey("usr_a")));
+      fakes.calls.length = 0;
+      expect(await org.mutate(a, { name: "need.answer", args: { needId: second.id, text: "Next week" }, idem: "n3" })).not.toHaveProperty("error");
+      await org.drain();
+      const first = fakes.calls.filter((c) => c[0] === "SessionLog.accept" && (c[1] as { kind: string }).kind === "turn" && (c[2] as Principal).kind !== "platform");
+      expect(first.map((c) => (c[1] as { cause?: string }).cause)).toEqual([`answer:${second.id}`]);
     });
   });
 
@@ -315,6 +323,24 @@ describe("a bot's conversations", () => {
   });
 
   const parse = (j: string) => JSON.parse(j) as unknown;
+
+  it("gives a keyed thread back to who read and wrote it when making its bot again is undone", async () => {
+    await withActor("conv-share", async (org, _fakes, sql) => {
+      const a = member("usr_a", "conv-share");
+      await org.createSession(a, { id: BOT, bot: true });
+      const mine = conversationId(BOT, personKey("usr_a"));
+      expect(await org.patchSession(a, BOT, { access: { mode: "org", people: [] } })).not.toHaveProperty("error");
+      await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: false }, idem: "b1" });
+      // The former conversation is made its owner's alone; made a bot again, it is shared as the bot is; undone, it is theirs alone again.
+      expect(await org.patchSession(a, mine, { access: { mode: "owner", people: [] } })).not.toHaveProperty("error");
+      const alone = [row(sql, mine).audience, row(sql, mine).writers];
+      expect(alone[0]).not.toBe(row(sql, BOT).audience);
+      const remade = await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b2" });
+      expect([row(sql, mine).audience, row(sql, mine).writers]).toEqual([row(sql, BOT).audience, row(sql, BOT).writers]);
+      expect(await org.mutate(a, { name: "undo", args: { opId: (remade as { opId: string }).opId }, idem: "u1" })).not.toHaveProperty("error");
+      expect([row(sql, BOT).bot, row(sql, mine).audience, row(sql, mine).writers]).toEqual([0, ...alone]);
+    });
+  });
 
   it("puts back at Undo a conversation's writers and Done only by its bot's op, and by a bot's op only what is its conversation now", async () => {
     await withActor("conv-undo", async (org, _fakes, sql) => {

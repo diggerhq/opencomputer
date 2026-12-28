@@ -169,8 +169,7 @@ const threadKeep: MutationFn = (tx, p, args) => {
  * `thread.bot { sid, bot }` (design 028 7): a top-level thread that does not end, or an ordinary one again;
  * nothing else of it changes. Its owner, its own agent, or the agent that started it, which does not otherwise
  * see a top-level thread. What a person set, either way, no agent changes.
- */
-/**
+ *
  * The one way a thread becomes a bot or stops being one. `creating`: it is made one as it is created (sessions.ts), which
  * is not an act to undo: no op is recorded, as none was for the create.
  */

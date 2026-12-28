@@ -128,7 +128,7 @@ function setAccessOf(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
 }
 
 /** The same for the rows as stored: the audience, and `writers` as its JSON, exactly. */
-function setRows(tx: Tx, s: SessionRec, rows: { audience: string; writers: string }): void {
+export function setRows(tx: Tx, s: SessionRec, rows: { audience: string; writers: string }): void {
   tx.sql.exec("UPDATE session SET writers = ? WHERE id = ?", rows.writers, s.id);
   tx.stamp("session", s.id);
   if (rows.audience !== s.audience) {

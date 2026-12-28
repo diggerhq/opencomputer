@@ -2,6 +2,7 @@
 // their actor says it goes, `route.confirm` and `route.correct` are the person's word on that. A
 // message about the threads themselves is answered by `work.edit` (edit.ts). How it runs: org/actor.ts.
 
+import { conversationId, isSelf, personKey } from "../conversations.js";
 import { byOf, type Principal } from "../../../auth/principal.js";
 import { actorOwner, ask, conversationTaken, correction, deliver, holdForConfirm, nameOf, readRoute, takeBack, targetOf, wider, withdraw, type Person, type Route, type RouteEdit } from "../actor.js";
 import { placeRefusal } from "../placement.js";
@@ -104,7 +105,9 @@ const routeCorrect: MutationFn = (tx, p, args) => {
   const { to: was, started, state, edit } = r.args;
   const old = was ? readSession(tx.sql, was) : null;
   const by = byOf(p);
-  if ("to" in where && where.to.id === was && state === "sent") return applied({ sid: was, turnId: r.args.turnId });
+  // Where it would go now: on a bot, the person's conversation with it.
+  const again = "to" in where ? (isSelf(where.to) ? conversationId(where.to.id, personKey(r.owner)) : where.to.id) : null;
+  if (again !== null && again === was && state === "sent") return applied({ sid: was, turnId: r.args.turnId });
 
   if (state === "sent" && started && old && !("to" in where)) {
     // The thread it started is right, its place is not: moved, with all it has done.

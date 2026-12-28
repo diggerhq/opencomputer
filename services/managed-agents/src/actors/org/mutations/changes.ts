@@ -10,6 +10,7 @@ import { recheckSources } from "../actor.js";
 import { becomeBot, conversationsOf, isSelf } from "../conversations.js";
 import { trackLeft } from "../legacy-projection.js";
 import { descendantsOf, readSession, type SessionRec } from "../records.js";
+import { setRows } from "../sessions.js";
 import { scheduleChanged } from "../schedule-active.js";
 import type { ScheduleRec } from "../schedule-rows.js";
 import { summaryOf, working } from "../summary.js";
@@ -19,7 +20,7 @@ import { markDone } from "./done.js";
 export type Table = "session" | "need" | "proposal" | "arrangement" | "schedule";
 export const TABLES: ReadonlySet<string> = new Set(["session", "need", "proposal", "arrangement", "schedule"]);
 const COLUMNS: Record<Table, Set<string>> = {
-  session: new Set(["parent_session", "position", "placed_by", "done_at", "outcome", "done_by", "keep", "bot", "bot_by", "brought_back_at", "earlier_at", "title", "title_by", "writers", "was_track", "page_replies", "page_hidden_at", "held"]),
+  session: new Set(["audience", "parent_session", "position", "placed_by", "done_at", "outcome", "done_by", "keep", "bot", "bot_by", "brought_back_at", "earlier_at", "title", "title_by", "writers", "was_track", "page_replies", "page_hidden_at", "held"]),
   need: new Set(["state", "answer", "answered_by", "answered_at"]),
   proposal: new Set(["state"]),
   arrangement: new Set(["visible", "set_by"]),
@@ -58,7 +59,10 @@ export class Changes {
     for (const c of columns) if (!(c in before)) before[c] = row[c] ?? null;
     const after = (this.after[rk] ??= {});
     for (const c of columns) after[c] = values[c] ?? null;
-    tx.sql.exec(`UPDATE ${table} SET ${columns.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`, ...columns.map((c) => values[c] ?? null), key);
+    // Who reads a thread is written where what it holds moves with it (sessions.ts): only a bot's conversation is shared anew here, as its bot is.
+    const plain = columns.filter((c) => !(table === "session" && c === "audience"));
+    if (plain.length < columns.length) setRows(tx, row as unknown as SessionRec, { audience: String(values.audience), writers: String(values.writers ?? row.writers) });
+    if (plain.length > 0) tx.sql.exec(`UPDATE ${table} SET ${plain.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`, ...plain.map((c) => values[c] ?? null), key);
     tx.stamp(table, key);
 
     // Somebody has said where it goes: it is no longer its person's actor's to place unasked (org/actor.ts).
@@ -92,7 +96,14 @@ export class Changes {
     if (table === "session" && "bot" in values && (row.bot ?? 0) !== (values.bot ?? 0)) {
       if (values.bot === 1) {
         // The keyed threads that stayed beneath it are ended or open as it is, in this op, before `becomeBot` would do it outside one.
-        this.endedAs(readSession(tx.sql, key)!);
+        const self = readSession(tx.sql, key)!;
+        this.endedAs(self);
+        // And shared as it is, the same way: Undo gives each back to who read and wrote it.
+        for (const c of conversationsOf(tx.sql, self)) {
+          if (c.audience === self.audience && c.writers === self.writers) continue;
+          this.conversations.add(c.id);
+          this.set("session", c.id, { audience: self.audience, writers: self.writers });
+        }
         becomeBot(tx, readSession(tx.sql, key)!);
       }
       tx.sendAccess(key);
@@ -123,7 +134,6 @@ export class Changes {
     return true;
   }
 
-  /** The `op` row of what was written (spec 19.3). Its id. */
   /** A bot's conversations are ended as it is, or open as it is, as rows of this op. */
   private endedAs(self: SessionRec): void {
     for (const c of conversationsOf(this.tx.sql, self)) {
@@ -133,6 +143,7 @@ export class Changes {
     }
   }
 
+  /** The `op` row of what was written (spec 19.3). Its id. */
   op(o: { name: string; args: unknown; sessionId?: string | null; audience: string; cause?: string | null }): string {
     // Once every row is where it goes: a thread that is a track no more and still has threads under it
     // is one to an older client all the same, by an id of its own (legacy-projection.ts).

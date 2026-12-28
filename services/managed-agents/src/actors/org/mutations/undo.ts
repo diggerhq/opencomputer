@@ -46,7 +46,7 @@ const split = (rk: string): [Table, string] => {
 };
 
 /** What of a conversation follows from its bot. */
-const OF_ITS_BOT = ["writers", "done_at"];
+const OF_ITS_BOT = ["audience", "writers", "done_at"];
 
 const same = (a: unknown, b: unknown): boolean => (a ?? null) === (b ?? null);
 
