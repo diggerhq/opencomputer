@@ -17,6 +17,13 @@
 // and a later epoch is taken only from a read of the log asked with that place: the log answers with what follows
 // it, or that it no longer has it (`reset`). Events and deltas of an epoch the log has not answered in are dropped.
 //
+// When the log no longer has what was kept (`reset` to a place before it), nothing this fold shows can be told
+// from what the log holds now. Every message it has open is closed as it stands (the fold's `left`): its stream is
+// stopped and nothing is written to it. Then a fold that has seen nothing begins at the place the log still has.
+//
+// An object that begins from what was stored (`woke`) reads the log once, without being told that the log holds
+// more: what was said while no object was there is said to nobody again, and the next event may be a turn away.
+//
 // An object that is evicted inside a block comes back without that block's text so far. Its open message is left
 // as it was until the block is whole (the fold's `woken` with `hold`): what a person has read does not get shorter.
 //
@@ -67,10 +74,18 @@ export interface FeedOptions {
   log(after: At): Promise<{ epoch: number; events: FedEvent[]; more: boolean } | { reset: At }>;
   /** Store `kept`. Synchronous: one transaction. */
   keep(kept: Kept): void;
-  /** A fold that has seen nothing, for when the log no longer has the place the kept one stood at. */
-  fresh(): Saved;
+  /**
+   * A fold that has seen nothing, for when the log no longer has the place the kept one stood at. It begins at
+   * `at`, and what it makes must not be what the fold before it made: its keys say so (the fold's `from`).
+   */
+  fresh(at: At): Saved;
   /** A card's spec as Slack shows it. */
   card?: (spec: unknown) => { text: string; blocks: Block[] };
+  /**
+   * Begun from what an earlier object stored, not at the session's `open`: the log is read once now. Not at `open`,
+   * where nothing can have been missed and a read would hold back the first batch said early.
+   */
+  woke?: boolean;
   /** The feed ended a Show and began again from the log, and why. */
   restarted?(why: "resent" | "epoch" | "unheld" | "reset"): void;
   now?: () => number;
@@ -112,7 +127,7 @@ export class Feed {
   /** Deltas whose event has not come. */
   private waiting: FedDelta[] = [];
   /** Calls that wait for the log, in order, each with the seq it waits for. */
-  private queue: { call: Call; after: number; go: () => void }[] = [];
+  private queue: { call: Call; after: number; go: () => void; drop: () => void }[] = [];
   /** Blocks that ended: a delta of theirs that comes late is dropped. */
   private ended = new Set<string>();
   private kept: string;
@@ -126,6 +141,8 @@ export class Feed {
   private wait = READ_AGAIN_MS;
   /** Rises with each Show: a call of an earlier one is not sent, and its answer is not heard. */
   private life = 0;
+  /** Shows that were given up (`leave`): each still ends the streams it has open, and hears how. */
+  private readonly left = new Set<number>();
   private readonly now: () => number;
 
   constructor(
@@ -139,6 +156,7 @@ export class Feed {
     this.want = { epoch: kept.epoch, seq: kept.cursor };
     // Begun from what an earlier object kept: text of an open block may be in Slack that this state lacks.
     this.show = this.begin(clone(kept.saved), true);
+    if (o.woke) void this.catchUp();
   }
 
   /** The epoch and seq the stored state stands at. */
@@ -195,6 +213,7 @@ export class Feed {
   /** Nothing of this feed acts after this. */
   end(): void {
     this.life += 1;
+    this.left.clear();
     this.show.end();
     clearTimeout(this.late);
     clearTimeout(this.again);
@@ -274,14 +293,17 @@ export class Feed {
   // ---- calls ----
 
   private send(call: Call, life: number): Promise<Outcome> {
+    // A Show that was given up waits for nothing: what it still sends ends a stream.
+    if (this.left.has(life)) return this.out(call, life);
     if (life !== this.life) return new Promise(() => {});
     if (this.queue.length === 0 && (this.applied <= this.held || early(call))) return this.out(call, life);
-    return new Promise((resolve) => this.queue.push({ call, after: this.applied, go: () => resolve(this.out(call, life)) }));
+    return new Promise((resolve) => this.queue.push({ call, after: this.applied, go: () => resolve(this.out(call, life)), drop: () => resolve({ type: "failed", code: "not_sent" }) }));
   }
 
   private out(call: Call, life: number): Promise<Outcome> {
     if (text(call)) this.sentText = true;
     return this.o.send(call).then((outcome) => {
+      if (this.left.has(life)) return outcome;
       // A Show that ended hears nothing more.
       if (life !== this.life) return new Promise<Outcome>(() => {});
       // What a call made is worth keeping: the fold that knows it.
@@ -427,14 +449,28 @@ export class Feed {
     const was = JSON.parse(this.kept) as Kept;
     if (was.cursor <= at.seq && was.epoch <= at.epoch) return void this.restart("reset");
     this.o.restarted?.("reset");
-    const kept = begun(this.o.fresh(), at);
+    this.leave();
+    const kept = begun(this.o.fresh(at), at);
     this.kept = JSON.stringify(kept);
     this.stand(kept);
     this.dirty = true;
     void this.catchUp();
   }
 
-  /** Begin a Show from `kept`; the one before it sends and hears nothing more. */
+  /**
+   * Give the Show up: it closes every message it has open as it stands, before another Show sends anything. Its
+   * calls that are out are still heard, since a stream can be stopped only after them; those that waited for the
+   * log were never sent.
+   */
+  private leave(): void {
+    this.left.add(this.life);
+    const queue = this.queue;
+    this.queue = [];
+    this.show.give({ type: "left" });
+    for (const q of queue) q.drop();
+  }
+
+  /** Begin a Show from `kept`; the one before it sends and hears nothing more, unless it was given up (`leave`). */
   private stand(kept: Kept): void {
     this.show.end();
     clearTimeout(this.late);

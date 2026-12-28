@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { read, reader, type Reported } from "../../../computer/contracts/slack/journal-records.js";
 import type { Call } from "../../../computer/contracts/slack/thread-fold.js";
-import { begun, Feed, READ_AGAIN_MS, UNHELD_AFTER_MS, type FedDelta, type FedEvent, type FeedOptions, type Kept } from "../src/actors/thread-writer/feed.js";
+import { begun, Feed, READ_AGAIN_MS, UNHELD_AFTER_MS, type FedDelta, type FedEvent, type At, type FeedOptions, type Kept } from "../src/actors/thread-writer/feed.js";
 import { fresh, Show, type ShowInput } from "../src/actors/thread-writer/show.js";
 import type { Outcome } from "../src/durable/dispatch.js";
 
@@ -128,13 +128,15 @@ class World {
   private made = 0;
 
   constructor(o: Parameters<typeof fresh>[0] = { session }) {
-    this.fresh = () => fresh(o);
+    this.fresh = (at) => fresh({ ...o, ...(at ? { from: `${at.epoch}.${at.seq}` } : {}) });
     this.kept = JSON.stringify(begun(this.fresh(), { epoch: 1, seq: 0 }));
     this.wake();
   }
-  private fresh: () => ReturnType<typeof fresh>;
+  private fresh: (at?: At) => ReturnType<typeof fresh>;
 
+  /** Begun at the session's open the first time; after that, from what was stored. */
   wake() {
+    const woke = this.feed !== undefined;
     this.feed?.end();
     const life = ++this.lives;
     const alive = () => this.lives === life;
@@ -165,6 +167,7 @@ class World {
       fresh: this.fresh,
       card,
       restarted: (why) => void this.restarts.push(why),
+      woke,
     });
     this.feed = new Feed(JSON.parse(this.kept) as Kept, this.options());
   }
@@ -199,6 +202,13 @@ class World {
     this.log.push(...batch);
     this.seq = Math.max(this.seq, batch.at(-1)!.seq);
     this.feed.committed(this.epoch, batch.at(-1)!.seq);
+  }
+
+  /** The log takes a batch and its word of it reaches nobody: no object was there. */
+  miss(events: Reported[]) {
+    const batch = this.number(events);
+    this.log.push(...batch);
+    this.seq = batch.at(-1)!.seq;
   }
 
   /** Said, appended and acknowledged, each a little after the other. */
@@ -458,7 +468,64 @@ describe("the feed: Slack ends holding what the log holds", () => {
     await world.settle();
     expect(world.restarts).toEqual(["reset"]);
     expect(world.feed.cursor).toEqual({ epoch: 2, seq: 6 });
-    expect(world.slack.shown.join(" ")).toContain(`${w(21, 25)} t2`);
+    // What the old fold had open is closed as it stood, and the fold that began after it wrote its own message.
+    expect(world.slack.shown).toEqual([`${w(1, 10)} t1`, `${w(21, 25)} t2`]);
+  });
+
+  it("a reset past what was kept: every message the old fold had open is closed as it stands, before the next fold sends", async () => {
+    const world = await begun2();
+    await world.append([...tool(1)]);
+    await world.stream("b2", words(11, 15));
+    await tick(2_000);
+    const seen = `${w(1, 15)} t1`;
+    expect(world.slack.shown).toEqual([`${seen} (streaming)`]);
+    world.turn(3);
+    const from = world.slack.calls.length;
+    world.hold(world.number([said("b3", 21, 25), done]));
+    await world.settle();
+    expect(world.restarts).toEqual(["reset"]);
+    const after = world.slack.calls.slice(from);
+    expect(after[0], "the stop comes first, and carries nothing").toMatchObject({ to: "message", message: "t1.1", intent: { op: "stop", chunks: [] } });
+    const first = world.slack.messages[0]!;
+    expect(after.filter((c) => c.to === "message" && "ts" in c.intent && c.intent.ts === "1.1").map((c) => c.to === "message" && c.intent.op), "nothing else is sent to it").toEqual(["stop"]);
+    expect(first.open).toBe(false);
+    expect(world.slack.shown).toEqual([seen, w(21, 25)]);
+  });
+
+  it("a reset past what was kept, with the reply's append still out: the stream is stopped after it", async () => {
+    const world = await begun2();
+    await world.append([...tool(1)]);
+    await world.stream("b2", words(11, 12));
+    world.feed.deltas(1, [{ type: "message.delta", turnId: "t1", data: { blockId: "b2", text: "w13 " }, offset: 8, afterSeq: 4 }]);
+    await tick(600);
+    const out = world.slack.calls.at(-1)!;
+    expect(out.to === "message" && out.intent.op, "an append is out").toBe("append");
+    world.turn(3);
+    world.hold(world.number([said("b3", 21, 25), done]));
+    await world.settle();
+    expect(world.slack.messages[0]!.open).toBe(false);
+    expect(world.slack.shown[0]).toContain(w(1, 13));
+    expect(world.slack.shown[1]).toBe(w(21, 25));
+  });
+
+  it("the object wakes after the log took events nobody was there to hear of: it reads the log once", async () => {
+    const world = await begun2();
+    world.feed.end();
+    world.miss([...tool(1), said("b2", 11, 15), done]);
+    world.wake();
+    expect(await world.settle()).toEqual(await fromLog(world.log));
+    expect(world.slack.shown.join(" ")).toContain(w(11, 15));
+    expect(world.feed.cursor.seq).toBe(6);
+  });
+
+  it("at the session's open the log is not read: the first batch said early is folded at once", async () => {
+    const reads: At[] = [];
+    const world = new World();
+    const o = world.options();
+    world.feed.end();
+    world.feed = new Feed(JSON.parse(world.kept) as Kept, { ...o, woke: false, log: (after) => (reads.push(after), o.log(after)) });
+    world.early([asked]);
+    expect(reads).toEqual([]);
   });
 
   it("a later epoch replaced only what was folded since the keep: the kept fold goes on from the log", async () => {
@@ -588,6 +655,72 @@ describe("the feed: Slack ends holding what the log holds", () => {
       world.feed.deltas(1, [again(1)]);
       expect(await world.settle()).toEqual([w(1, 5)]);
     });
+  });
+
+  it("a Show that was ended sends nothing more, and hears nothing", async () => {
+    const world = await begun2();
+    world.early([...tool(1)]);
+    await world.stream("b2", words(11, 13));
+    // Two more words, and the append that carries the first is out when the batch is said again.
+    world.feed.deltas(1, [{ type: "message.delta", turnId: "t1", data: { blockId: "b2", text: "w14 " }, offset: 12, afterSeq: 4 }]);
+    const sent = world.slack.calls.length;
+    for (let i = 0; world.slack.calls.length === sent && i < 400; i++) await tick(5);
+    expect(JSON.stringify(world.slack.calls.at(-1)), "the append is out, and not answered").toContain("w14");
+    world.feed.deltas(1, [{ type: "message.delta", turnId: "t1", data: { blockId: "b2", text: "w15 " }, offset: 16, afterSeq: 4 }]);
+    const again = world.number([...tool(2), done], 2);
+    world.feed.events(1, again);
+    expect(world.restarts).toEqual(["resent"]);
+    const from = world.slack.calls.length;
+    world.hold(again);
+    await world.settle();
+    expect(JSON.stringify(world.slack.calls.slice(from)), "the word the ended Show still held is never sent").not.toContain("w15");
+  });
+
+  it("deltas held for an event that does not come are bounded: the oldest go, and the block's end makes them up", async () => {
+    const world = new World();
+    await world.append([asked]);
+    const all = words(1, 2_100);
+    let offset = 0;
+    for (const word of all) {
+      world.feed.deltas(1, [{ type: "message.delta", turnId: "t1", data: { blockId: "b1", text: word }, offset, afterSeq: 2 }]);
+      offset += word.length;
+    }
+    expect((world.feed as unknown as { waiting: unknown[] }).waiting.length).toBe(2_000);
+    await world.append([ev("usage.recorded", { costUsd: null, usedTokens: null })]);
+    await tick(2_000);
+    expect(world.slack.shown.join(" "), "the first hundred are gone, so the rest continue nothing").not.toMatch(/w\d/);
+    await world.append([said("b1", 1, 2_100), done]);
+    await world.settle();
+    expect(world.slack.shown.join(" ")).toContain("w2100");
+  });
+
+  it("a writer that woke takes no live text from before the place it was kept at", async () => {
+    const world = new World();
+    await world.append([asked]);
+    await world.stream("b1", words(1, 5));
+    await world.append([said("b1", 1, 5)]);
+    await tick(2_000);
+    expect(world.feed.cursor.seq).toBe(2);
+    world.wake();
+    const calls = world.slack.calls.length;
+    // The block that ended before the keep, its first word said again: this state does not know the block ended.
+    world.feed.deltas(1, [{ type: "message.delta", turnId: "t1", data: { blockId: "b1", text: "w1 " }, offset: 0, whole: true, afterSeq: 1 }]);
+    await tick(5_000);
+    expect(world.slack.calls.slice(calls)).toEqual([]);
+    await world.append([done]);
+    expect(await world.settle()).toEqual([w(1, 5)]);
+    expect(JSON.stringify(world.slack.messages).replaceAll("\\n", " ").match(/\bw1\b/g), "the word is there once").toEqual(["w1"]);
+  });
+
+  it("live text of an epoch the log is not in is dropped", async () => {
+    const world = new World();
+    await world.append([asked]);
+    for (const epoch of [0, 2]) world.feed.deltas(epoch, [{ type: "message.delta", turnId: "t1", data: { blockId: "b1", text: "w9 " }, offset: 0, afterSeq: 1 }]);
+    await tick(5_000);
+    expect(world.slack.shown.join(" ")).not.toContain("w9");
+    world.feed.deltas(1, [{ type: "message.delta", turnId: "t1", data: { blockId: "b1", text: "w1 " }, offset: 0, afterSeq: 1 }]);
+    await tick(5_000);
+    expect(world.slack.shown).toEqual(["w1 (streaming)"]);
   });
 
   it("a delta that waits for its event holds back no other block's", async () => {
