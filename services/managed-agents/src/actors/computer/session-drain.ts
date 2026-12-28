@@ -650,7 +650,7 @@ export class ComputerSessionsApi {
   /** The thread feed's lease on a session's live text (thread-feed.ts), beside the browsers': in memory, as theirs. */
   private readonly feeding = new Map<string, number>();
   /**
-   * Sessions whose live text Live said no socket reads: not published until a browser's `watch` (Live sends one at each
+   * Sessions whose live text Live said no socket reads: once the browser lease ends, skipped until a new `watch` (at each
    * subscribe and renewal). In memory and with no timer: an object that woke knows of none, publishes, and is told
    * again. Not read from `watches`, which an eviction empties while the browser still reads.
    */
@@ -998,7 +998,9 @@ export class ComputerSessionsApi {
     if (!this.hasRow(sessionId)) return;
     this.watched++;
     this.unread.delete(sessionId);
-    if (until <= this.now()) return void this.watches.delete(sessionId);
+    // Two readers and their renewals can arrive out of order. A late lease must
+    // neither shorten the host's watch nor remove the one replayed on redial.
+    if (until <= this.now() || until <= (this.watches.get(sessionId) ?? 0)) return;
     this.watches.set(sessionId, until);
     this.watching(sessionId);
   }
@@ -1076,7 +1078,9 @@ export class ComputerSessionsApi {
           const { sessionId } = frame;
           this.threads.deltas(sessionId, frame.epoch, frame.deltas);
           // The thread feed's watch has the host send a Slack turn's text whether or not a browser reads it.
-          if (this.unread.has(sessionId)) return true;
+          // A browser can resubscribe before its new watch reaches us. While its old lease
+          // still has the host sending, give that browser the same first frame as before.
+          if (this.unread.has(sessionId) && (this.watches.get(sessionId) ?? 0) <= this.now()) return true;
           // Each stamped delta notes when it got here (design 022, 8.2).
           const c = Date.now();
           const deltas = frame.deltas.map((d) => (d && typeof d.at === "number" ? { ...d, hops: { ...d.hops, c } } : d));
