@@ -357,7 +357,7 @@ describe('a bot that refused the reader a conversation', () => {
     s.openThread('cs_bot')
     await tick()
     expect(calls).toEqual(['conversation cs_bot'])
-    push([{ ...bot, version: 2 } as Row])
+    push([{ ...bot, version: 2 }])
     await tick()
     expect(calls).toEqual(['conversation cs_bot', 'conversation cs_bot'])
   })
