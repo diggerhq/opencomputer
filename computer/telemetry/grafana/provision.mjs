@@ -159,6 +159,13 @@ async function main() {
     await api('PUT', `/api/v1/provisioning/folder/${FOLDER_UID}/rule-groups/${g.name}`, { title: g.name, interval: seconds(g.interval), rules });
     console.log(`group ${g.name}: ${rules.map((r) => r.uid.replace(/^calvin-/, '')).join(', ')}`);
   }
+  // A group PUT drops the rules no longer in it, but a group left with no live rule is not PUT: delete what is loaded
+  // in this folder and not live, so taking a rule out of LIVE (or out of rules.json) unloads it.
+  const loaded = (await api('GET', '/api/v1/provisioning/alert-rules')) ?? [];
+  for (const r of loaded.filter((r) => r.folderUID === FOLDER_UID && !LIVE.has(r.uid))) {
+    await api('DELETE', `/api/v1/provisioning/alert-rules/${r.uid}`);
+    console.log(`rule ${r.uid}: removed`);
+  }
 }
 
 main().catch((e) => {
