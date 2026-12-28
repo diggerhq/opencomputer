@@ -524,6 +524,8 @@ export async function fakeWorkerdRuntime(request) {
             resolve(value);
           };
         });
+        // The Node binding survives a worker reset. A retry needs a fresh gate.
+        if (stallGate) gates.delete(stallGate);
         live.stall = undefined;
       }
       if (ending === "interrupted") {
