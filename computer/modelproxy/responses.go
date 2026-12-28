@@ -7,6 +7,12 @@
 // end; without the last fact every such finished request would be reported
 // as cancelled.
 //
+// Every event stream (Messages too) is also read for an error the upstream
+// sends after its 200: an `error` event or `response.failed`. Without it such
+// a request would be reported as completed. Only its class is kept
+// (`streamError`), never its text; a compressed stream is not read, and
+// model.request says so (`stream_watched`).
+//
 // Invariants: nothing is read ahead of the client, nothing is buffered beyond
 // a short tail kept to match markers split across reads, and nothing from the
 // stream but these three facts is kept; a compressed body is not watched.
@@ -23,6 +29,24 @@ var (
 	markOutput    = []byte(`"type":"response.output_item.added"`)
 	markCompleted = []byte(`"type":"response.completed"`)
 	markTier      = []byte(`"service_tier":"`)
+	// Quoted, so the model's own text cannot match: rate_limit_error (Anthropic), rate_limit_exceeded (OpenAI).
+	markRateLimit  = []byte(`"rate_limit_`)
+	markOverloaded = [][]byte{[]byte(`"overloaded_error"`), []byte(`"server_is_overloaded"`)}
+	// An error event: its SSE line (a raw newline cannot occur inside an event's JSON, so the model's
+	// text cannot match it), else its JSON type, compact or with a space after the colon.
+	markErrors = [][]byte{
+		[]byte("\nevent: error"), []byte("\nevent:error"),
+		[]byte("\nevent: response.failed"), []byte("\nevent:response.failed"),
+		[]byte(`"type":"error"`), []byte(`"type": "error"`),
+		[]byte(`"type":"response.failed"`), []byte(`"type": "response.failed"`),
+	}
+)
+
+// Stream error classes, `data.stream_error` of model.request.
+const (
+	streamRateLimited = "rate_limited"
+	streamOverloaded  = "overloaded"
+	streamOther       = "other"
 )
 
 // sniffTail: a marker, or the tier marker and its value, fits in it.
@@ -33,6 +57,12 @@ type responsesFacts struct {
 	firstOutput atomic.Int64 // offset from the request's start in ns (+1 so 0 means unset)
 	completed   atomic.Bool
 	tier        atomic.Value // string
+	streamErr   atomic.Value // string: a stream error's class; other until the event names one
+}
+
+func (f *responsesFacts) streamError() string {
+	s, _ := f.streamErr.Load().(string)
+	return s
 }
 
 func (f *responsesFacts) serviceTier() string {
@@ -42,12 +72,16 @@ func (f *responsesFacts) serviceTier() string {
 
 type responsesBody struct {
 	io.ReadCloser
-	st   *reqState
-	scan tailScan
+	st        *reqState
+	responses bool // a responses route: its own facts too, not only errors
+	scan      tailScan
 }
 
-func watchResponses(st *reqState, body io.ReadCloser) io.ReadCloser {
-	return &responsesBody{ReadCloser: body, st: st}
+// watchStream reads an event stream for an error; on a responses route also for its facts.
+func watchStream(st *reqState, body io.ReadCloser, responses bool) io.ReadCloser {
+	b := &responsesBody{ReadCloser: body, st: st, responses: responses}
+	b.scan.tail = append(b.scan.tail, '\n') // the stream's first line starts a line too
+	return b
 }
 
 func (b *responsesBody) Read(p []byte) (int, error) {
@@ -67,6 +101,20 @@ func (b *responsesBody) see(chunk []byte) {
 // match notes the facts in buf; the tier is the last one named (response.completed's is the one served).
 func (b *responsesBody) match(buf []byte) {
 	f := &b.st.resp
+	// An event split across reads names its class after its start: other until then, then the class.
+	switch f.streamError() {
+	case "":
+		if containsAny(buf, markErrors) {
+			f.streamErr.CompareAndSwap(nil, streamErrorClass(buf))
+		}
+	case streamOther:
+		if c := streamErrorClass(buf); c != streamOther {
+			f.streamErr.CompareAndSwap(streamOther, c)
+		}
+	}
+	if !b.responses {
+		return
+	}
 	if f.firstOutput.Load() == 0 && bytes.Contains(buf, markOutput) {
 		f.firstOutput.CompareAndSwap(0, b.st.since())
 	}
@@ -109,4 +157,25 @@ func tierIn(buf []byte) (string, bool) {
 		return string(v[:j]), true
 	}
 	return "", false
+}
+
+// streamErrorClass is the class buf names; other when it names none (a class
+// we do not name, or one still to come in a later read).
+func streamErrorClass(buf []byte) string {
+	switch {
+	case bytes.Contains(buf, markRateLimit):
+		return streamRateLimited
+	case containsAny(buf, markOverloaded):
+		return streamOverloaded
+	}
+	return streamOther
+}
+
+func containsAny(buf []byte, marks [][]byte) bool {
+	for _, m := range marks {
+		if bytes.Contains(buf, m) {
+			return true
+		}
+	}
+	return false
 }

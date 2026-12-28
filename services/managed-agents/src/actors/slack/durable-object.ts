@@ -123,6 +123,30 @@ type Job = MessageJob | OtherJob;
 const isOther = (job: Job): job is OtherJob => "item" in job;
 
 /**
+ * What became of a message (`message.handled`): a `turn` SessionLog took (started or queued), a `command`, `ignored`
+ * (not addressed to the app, another team, nothing in it, the second event of a mention), `refused` (not a member, the
+ * session or turn refused) or `failed` (the queue gave up on it).
+ */
+type HandledResult = "turn" | "command" | "ignored" | "refused" | "failed";
+type Addressed = "dm" | "mention" | "thread" | "none";
+interface Handled {
+  result: HandledResult;
+  reason?: string;
+  addressed?: Addressed;
+  sessionKey?: string;
+}
+
+/** How a message was addressed to the app: a direct message, a mention, a reply in a thread the app runs, or none. */
+function addressedOf(job: MessageJob, ours: boolean): Addressed {
+  if (job.channelType === "im" || job.channelId.startsWith("D")) return "dm";
+  if (job.mentioned) return "mention";
+  return ours ? "thread" : "none";
+}
+
+/** A refusal's code as telemetry keeps it: a short snake_case word, else `other` (codes are open strings). */
+const codeOf = (code: string): string => (/^[a-z][a-z0-9_]{0,39}$/.test(code) ? code : "other");
+
+/**
  * A held message's files, as `session_context.files` keeps them: the file objects the gateway gave (design 022, 5.3),
  * or, in a row held before that, only their names. Names for the model's text; objects for the runner's entries.
  */
@@ -156,7 +180,12 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     if (event !== "owed.dead" || fields?.call !== "process") return;
     // Given up: nothing will run, so a message's working status comes off.
     const job = owed.lastDead(this.sql, String(fields.group ?? "")) as Job | undefined;
-    if (job && !isOther(job)) this.withdraw(job);
+    if (job && !isOther(job)) {
+      this.withdraw(job);
+      const team = settings.get(this.sql, "slackTeamId");
+      const ours = team !== undefined && threads.sessionOf(this.sql, sessionKey(team, job.channelId, job.threadTs)) !== undefined;
+      this.handled(job, { result: "failed", reason: "gave_up", addressed: addressedOf(job, ours) });
+    }
     const where = /^thread:([^:]+):(.*)$/.exec(String(fields.group ?? ""));
     const team = settings.get(this.sql, "slackTeamId");
     this.emit("queue.failed", {
@@ -246,6 +275,8 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     let job: Job | null = null;
     let threadKey: string | null = null;
     let left: string | null = null;
+    /** A message that will not reach the queue, for `message.handled`. */
+    let unqueued: { job: MessageJob; reason: string } | null = null;
     if (e.kind === "interaction") {
       job = { item: "interaction", id: e.id, body: e.body };
       threadKey = `interaction:${e.id}`;
@@ -257,7 +288,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
         if (normalized) {
           job = normalized;
           threadKey = `${normalized.channelId}:${normalized.threadTs}`;
-        }
+        } else unqueued = { job: parsed.job, reason: "empty" };
       } else if (parsed.kind === "member-left") {
         if (parsed.teamId === teamId) left = parsed.userId;
       } else if (parsed.kind === "stop") {
@@ -280,8 +311,14 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       // Slack sends both `message` and `app_mention` for one mention, with different event ids: the first is the one.
       this.sql.exec("DELETE FROM slack_messages WHERE received_at < ?", now - DEDUP_TTL_MS);
       const fresh = this.sql.exec("INSERT OR IGNORE INTO slack_messages (message_key, received_at) VALUES (?, ?) RETURNING message_key", `${job.channelId}:${job.messageTs}`, now);
-      return fresh.length ? this.oweMessage(job) : null;
+      if (fresh.length) return this.oweMessage(job);
+      unqueued = { job, reason: "duplicate" };
+      return null;
     });
+    if (unqueued) {
+      const { job: dropped, reason } = unqueued as { job: MessageJob; reason: string };
+      this.handled(dropped, { result: "ignored", reason });
+    }
     if (left) {
       this.access?.threads.forget(left);
       this.names.forget(left);
@@ -373,18 +410,36 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
 
   protected async process(job: Job): Promise<void> {
     if (isOther(job)) return this.processOther(job);
+    const handled = await this.message(job);
     // A message that did not become a turn (refused, not a member, ...): its working status comes off.
-    if (!(await this.message(job))) this.withdraw(job);
+    if (handled.result !== "turn") this.withdraw(job);
+    this.handled(job, handled);
   }
 
-  /** A message: a command, or a turn in its thread's session. Whether SessionLog took a turn. */
-  private async message(job: MessageJob): Promise<boolean> {
+  /**
+   * `message.handled`, once per message that reached the queue (work 216): what became of it, and how it was
+   * addressed. Never its text, channel or person; `session_key` only on a turn, to join it to the turn's events.
+   */
+  private handled(job: MessageJob, h: Handled): void {
+    this.emit("message.handled", {
+      result: h.result,
+      ...(h.reason ? { reason: h.reason } : {}),
+      addressed: h.addressed ?? addressedOf(job, false),
+      ...(job.eventId ? { surface_event_id: job.eventId } : {}),
+      ...(h.sessionKey ? { session_key: h.sessionKey } : {}),
+    }, h.result === "failed" ? "error" : "info");
+  }
+
+  /** A message: a command, or a turn in its thread's session. What became of it. */
+  private async message(job: MessageJob): Promise<Handled> {
     const teamId = settings.get(this.sql, "slackTeamId");
-    if (!teamId || teamId !== job.teamId) return false;
+    if (!teamId || teamId !== job.teamId) return { result: "ignored", reason: "other_team" };
     const key = sessionKey(teamId, job.channelId, job.threadTs);
     const known = threads.sessionOf(this.sql, key);
     // A reply in a thread Computer ran before this actor knew threads (the carry has none) goes on as one this actor knows.
-    if (!known && !job.mentioned && job.channelType !== "im" && !(job.threadTs !== job.messageTs && (await computerOf(this.env, this.org()).slackThreadRan(key)))) return false;
+    const ours = known !== undefined || (!job.mentioned && job.channelType !== "im" && job.threadTs !== job.messageTs && (await computerOf(this.env, this.org()).slackThreadRan(key)));
+    const addressed = addressedOf(job, ours);
+    if (!ours && !job.mentioned && job.channelType !== "im") return { result: "ignored", reason: "not_addressed", addressed };
 
     const text = commandText(job.text);
     const command = slackCommand(commandWord(text));
@@ -397,14 +452,14 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     const p = await this.principal(job.userId);
     if (!p) {
       if (job.mentioned || job.channelType === "im") await this.ephemeral(job, ONLY_MEMBERS_TEXT);
-      return false;
+      return { result: "refused", reason: "not_member", addressed };
     }
     this.ctx.waitUntil(this.registerPerson(job.userId).catch(() => {}));
 
     // A command is a call, not a turn (40.11 step 3).
     if (command) {
       await this.command(command, text, job, key, known, p);
-      return false;
+      return { result: "command", reason: command, addressed };
     }
 
     // A message that starts a thread: the session (idempotent on its id, so a retry creates it again), then the thread recorded.
@@ -421,7 +476,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       });
       if (!created.ok) {
         console.warn(JSON.stringify({ level: "warn", event: "slack.session_refused", code: created.code }));
-        return false;
+        return { result: "refused", reason: `session_${codeOf(created.code)}`, addressed };
       }
       // A thread announced here meanwhile (`announce`) has it: the next try finds that session, and asks whether this person may write to it.
       if (threads.put(this.sql, key, sid) !== sid) throw new Error("another session has the thread");
@@ -450,7 +505,8 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     };
     const result = await logOf(this.env, sid).accept(p, { id, kind: "turn", body, surfaceId: await surfaceIdFor(sid, "slack", key) });
     await this.afterTurn(job, key, result, upTo);
-    return result.ok;
+    if (result.ok) return { result: "turn", addressed, sessionKey: key };
+    return { result: "refused", reason: codeOf(result.code === "refused" ? result.reason : result.code), addressed };
   }
 
   /** What SessionLog answered a turn: delivered, held (`forbidden`), or the person told. */

@@ -228,6 +228,7 @@ export class Fed {
         if (level && place && holds(this.o.sql, row.generation)) place.dispatch.level();
       },
       fresh: (at) => this.fresh(at),
+      refused: (card_id, reason) => this.o.emit("thread.card_refused", { gateway_session_id: session, card_id, reason }, "warn"),
       ...(this.o.card ? { card: this.o.card } : {}),
       woke: woke && !mine,
       restarted: (why, shortened) => this.restarted(why, shortened),
@@ -307,8 +308,7 @@ export class Fed {
       const last = n > 0 ? feed()?.at : undefined;
       // The call's own turn: a stop of one turn's message made after the next began counts against the first.
       const turn = this.calling ?? feed()?.turn;
-      // As the runner marks its own calls (`text-source.ts`): from where the text heard before this call ended to
-      // where it ends now. Positions heard, an upper bound of what the call shows, not a count of its characters.
+      // Filtered UTF-16 positions in the log. A call crossing blocks only records the end in its last block.
       const first = last ? (this.covered && this.covered.item === last.item && this.covered.offset <= last.offset ? this.covered : { item: last.item, offset: 0 }) : undefined;
       if (last) this.covered = last;
       this.o.emit("shadow.call", {
@@ -319,7 +319,7 @@ export class Fed {
         requested_at: (this.o.now ?? Date.now)(),
         generation: state.generation,
         ...(n > 0 ? { text_chars: n } : {}),
-        ...(first && last ? { first_item: first.item, first_offset: first.offset, last_item: last.item, last_offset: last.offset } : {}),
+        ...(first && last ? { offset_unit: "shown", first_item: first.item, first_offset: first.offset, last_item: last.item, last_offset: last.offset } : {}),
       });
     };
     const done = (call: Call, id?: string): Promise<Outcome> => {

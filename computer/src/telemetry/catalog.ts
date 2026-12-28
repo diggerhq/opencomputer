@@ -115,7 +115,9 @@ export const CATALOG = {
   // the envelope's `provider` dimension is the event's profile. A Responses request adds `first_output_ms` (headers
   // written → its first output item) and the `service_tier` it was served on. Over a WebSocket each response is one
   // (`transport` websocket, `prewarm` for its warm-up) and the connection one more (`responses` it carried, `closed`).
-  'model.request': host('status', 'route', 'stream', 'overhead_us', 'ttfb_ms', 'first_output_ms', 'service_tier', 'key', 'swapped',
+  // A 200 event stream says whether it was read (`stream_watched`: false when compressed) and the class of an error
+  // event in it (`stream_error`: rate_limited, overloaded, other), which makes the request failed.
+  'model.request': host('status', 'route', 'stream', 'overhead_us', 'ttfb_ms', 'first_output_ms', 'service_tier', 'stream_error', 'stream_watched', 'key', 'swapped',
     'conn_wait_ms', 'conn_reused', 'transport', 'prewarm', 'responses', 'closed'),
   'model.held': host('held_ms', 'released'),
   'model.denied': host('reason', 'route', 'suppressed'),
@@ -267,10 +269,10 @@ export const CATALOG = {
   // `queued_ms`: how long the oldest content in the write waited before the call (work 082, `client.lag` = queued_ms + duration_ms);
   // absent on a write that carries no new content (a timer tick, a footer). `placeholder`: only the opening card (work 068).
   // `requested_at`: the call was made. Of the model text in a write (runner/text-source.ts): when its first and last deltas were
-  // heard, their blocks' ids in the session's log and offsets, when the first left the filters, and when withholding it ended.
+  // heard, their blocks' ids in the session's log and offsets (shown UTF-16 units, raw when unmarked), when the first left the filters, and when withholding it ended.
   'surface.call': runner(
     'method', 'status', 'rate_limited', 'retry_after_s', 'placeholder', 'queued_ms', 'text_queued_ms',
-    'requested_at', 'first_text_at', 'first_item', 'first_offset', 'last_text_at', 'last_item', 'last_offset', 'released_at', 'withheld_until',
+    'requested_at', 'offset_unit', 'first_text_at', 'first_item', 'first_offset', 'last_text_at', 'last_item', 'last_offset', 'released_at', 'withheld_until',
   ),
   // The runner's event-loop delay over one window while a turn is open or closing (work 082, `loop.lag`): `max_ms` and `mean_ms` of
   // node's delay histogram, `window_ms` its length. Windows, not ticks: a fact per tick would outweigh the turn it measures.

@@ -13,6 +13,7 @@ Built and tested in CI against Tinybird Local, and deployed with
 | `turn_trace_events` | the nine gateway and host events `turns` joins by `trace_id` (`trace_facts`), copied on insert by `turn_trace_events_mv`; an event added to `trace_facts` must be added to the MV filter (gap 3) | `trace_id, occurred_at, event_id` | 90 days | `LIMIT 1 BY event_id` |
 | `turn_prompts` | the runner's `prompt.pushed` that started a turn (no `turn_id`), by its public turn id, with `by`; filled on insert by `turn_prompts_mv` so `turns` joins it without reading `data` across every event | `public_turn_id, pushed_at` | 90 days | `LIMIT 1 BY event_id` |
 | `turn_origins` | the gateway's `dispatch.sent` with a `session_kind` (where the session is rendered: `thread`, Slack; `api`, not) and `via` (where the message came from: `slack`, `app`, `api`, …), by its public turn id; what `turns` takes a turn's origin from; filled on insert by `turn_origins_mv`, from gateway versions that report it | `dispatch_id, dispatched_at` | 90 days | `LIMIT 1 BY event_id` |
+| `turn_starts` | the host's start events by session (`runner.launched`, `runner.claimed`, `runner.ready`, `fork.done`); what `turns` derives `path` and the start times from where the runner and the trace say nothing (API turns: the runner mints its own trace), `path_source` and `start_source` say which (work 216); filled on insert by `turn_starts_mv` | `session_key, occurred_at, event_id` | 90 days | `LIMIT 1 BY event_id` |
 | `calvin_turns` | legacy: the wide row runners wrote before calvin#49; read only through `turns` | `sent_at, org_id, path` | 400 days | `LIMIT 1 BY turn_id` |
 
 Processes report facts, never derived numbers: what happened, when, and which
@@ -39,7 +40,7 @@ tested over real runner facts in a local ClickHouse
 | `compare` | `since`, `until`, `by` (harness, provider, model, surface, substrate, path, or `ctx`: `ctx_tokens` in 0-100k / 100-150k / 150-200k / 200-300k / 300k+ buckets), `include_synthetic?` | K2 to K5, cache hit ratio, tokens, cost and failure ratio by that dimension |
 | `slack_by_protocol` | `since`, `until`, `org_id?`, `include_synthetic?` | 084 Q1: Slack K1 to K6 per runner protocol (`v3`, `v4`, `v4+client`) and path, with the journal's cost per v4 turn |
 | `slack_chain` | `since`, `until`, `org_id?`, `include_synthetic?` | 029 4.8 (0c): what a person in Slack waits for, each felt moment and each hop, cold, new and warm apart: n, p50/p95/p99, and what is missing, negative or refused |
-| `slack_shadow` | `since`, `until`, `writer_since?`, `org_id?`, `include_synthetic?` | 029 S4: the thread writer's shadow calls beside the runner's, per turn: turns and calls missing and extra by method (a Slack turn the writer made no call in is missing from the writer's first fact on, or from `writer_since`. With neither, `writer_start_unknown` counts runner-only turns without marking them missing. Re-read recent windows after late calls arrive, up to six hours past the window), calls out of order, text whose last offset differs, and `ready_lag` (writer ready minus runner's request) p50/p95 by start; checked by `scripts/slack-shadow-test.py` |
+| `slack_shadow` | `since`, `until`, `writer_since?`, `org_id?`, `include_synthetic?` | 029 S4: the thread writer's shadow calls beside the runner's, per turn: turns and calls missing and extra by method (a Slack turn the writer made no call in is missing from the writer's first fact on, or from `writer_since`. With neither, `writer_start_unknown` counts runner-only turns without marking them missing. Re-read recent windows after late calls arrive, up to six hours past the window), calls out of order, final text blocks whose shown lengths differ, and `ready_lag` (writer ready minus runner's request) p50/p95 by start; checked by `scripts/slack-shadow-test.py` |
 | `session_log_cost` | `since`, `until`, `by?` (`org_id`, `session_key`, `surface`), `org_id?` | 084 Q2: journal batches, SessionLog appends, latency, rows, bytes, dupes, refusals, spills |
 | `freshness` | `since`, `until`, `org_id?`, `per_turn?`, `include_synthetic?` | 084 Q3: event age at each hop, host → DO → API → wire → opc |
 | `http_api` | `since`, `until`, `org_id?`, `by_key?`, `include_synthetic?` | 084 Q4: edge and blue requests by route, method, status: latency, DO and log time, 503s, 429s, long-polls; outages |
@@ -62,7 +63,7 @@ unless asked for.
 
 ## Tokens
 
-None are committed. The two append tokens and `calvin_read` are declared in
+None are committed. The three append tokens and `calvin_read` are declared in
 the datafiles and created by `tb deploy`; copy them from the workspace UI.
 
 Give each consumer its own token with the narrowest scope, and store it in
@@ -72,6 +73,7 @@ that consumer's secret store, never in this repository:
 |---|---|---|
 | `calvin_append_gateway` | append `calvin_events`, `calvin_turns` | the gateway, as its secret `TINYBIRD_APPEND_TOKEN` |
 | `calvin_append_collector` | append `calvin_events`, `calvin_turns` | the collector Worker, as its secret `TINYBIRD_APPEND_TOKEN` |
+| `calvin_append_edge` | append `calvin_events` only | api-edge (`edge.request`, `billing.*`), as its secret `TINYBIRD_APPEND_TOKEN` in Infisical `/api-edge` |
 | `calvin_read` | read both datasources and the endpoints | whoever queries the endpoints, as `TINYBIRD_READ_TOKEN` |
 | `<Grafana token>` | `WORKSPACE:READ_ALL` (create by hand) | Grafana's ClickHouse data source, as its password |
 | `<deploy token>` | workspace admin | CI, as the secret `TINYBIRD_TOKEN` |
@@ -98,6 +100,30 @@ value computed by hand; it also runs every panel and rule query of
 ```bash
 python3 telemetry/tinybird/scripts/computer-api-test.py
 ```
+
+For `slack_shadow`, both writers must mark text offsets as `offset_unit=shown`. Older runner rows include
+text still held by the filter. Turns with unmarked text count under `unmarked_text` and hold the gate.
+A call can cross a block boundary without recording the earlier block's end, so only a shared final block
+with identifiable ends gets a length comparison. Different final blocks fail parity. An ambiguous end
+holds the gate. Non-final blocks count as `not compared` for end parity.
+
+Offsets name positions given to each side. The runner records text released to Segment and the writer
+records text given to the fold. The call itself can carry fewer characters and a later call can release
+the held suffix. For example, the fold can receive three units and send two. Only a sum of same-block
+writer `text_chars` exceeding that block’s last offset fails the count check. A write explicitly spanning
+blocks has no per-block count and contributes nothing to this lower bound.
+
+The `text` lag averages the writer's added wait over the UTF-16 positions observed on both sides of a turn.
+Each pair of adjacent cuts contributes its width times the difference in request times of the writes
+covering those positions. The nearest covering offset wins even if a later write was requested earlier.
+For example, sending 175 instead of 179 units on the first write and catching up 600 ms later adds 4 ms
+on average over 600 units. Each turn then contributes one sample to p50 and p95. The gate also judges
+`first_text` and `last_text` independently. The worst single-character delay per turn has its own A/A bar.
+
+A single-write stall is distinguishable from cut jitter only above one tick. Moving four units across
+a 600 ms tick and delaying one of 30 writes by 600 ms can both give a 600 ms worst delay. A delay on
+every write also raises the mean, first and last times. The gate judges p50 and p95 across turns.
+A stall affecting fewer than 5% of turns can appear only in the printed maximum.
 
 `scripts/slack_gate.py` prints design 029 4.8's gate table per cohort from `slack_chain` and `slack_shadow`, run as
 they are in `endpoints/`: over an events file (a replay's telemetry, in a local ClickHouse) or over production (read

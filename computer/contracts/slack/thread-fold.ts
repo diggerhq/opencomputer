@@ -198,6 +198,8 @@ interface Msg {
   made?: number;
   /** The close it is posted after (a job of `closer`). */
   after?: number;
+  /** Last card or file before this message. */
+  below?: number;
   /** Of a turn no person is in: not shown before one is, or the turn ends having said something. `behind`: nor before that message's close. */
   held?: true;
   behind?: string;
@@ -282,6 +284,8 @@ interface Panel {
  * bytes to be with Slack (`slack`), which go up meanwhile.
  */
 interface Below {
+  posting?: true;
+  failed?: true;
   id: number;
   after?: string;
   card?: { id: string; text: string; blocks: Block[] };
@@ -317,7 +321,7 @@ export interface Fold {
   /** A live message that does not end with text and holds this many step cards is folded before more text is written. */
   foldAt: number;
   /** Who hears of a call's outcome. */
-  out: Record<string, { message?: string; job?: number; past?: number; ask?: string; panel?: string; below?: number; rotate?: true; lost?: { key: string; what: Lost['what']; ref?: string } }>;
+  out: Record<string, { message?: string; job?: number; past?: number; ask?: string; panel?: string; below?: number; posted?: number; rotate?: true; lost?: { key: string; what: Lost['what']; ref?: string } }>;
   timers: Timer[];
   msgs: Record<string, Msg>;
   /** The live message. */
@@ -521,8 +525,9 @@ function open(c: Ctx): Msg {
   const f = c.f;
   const after = f.closer.at(-1)?.id;
   const name = messageName(f.turn.id, ++f.turn.msgs);
+  const below = f.below.findLast(blocksReply)?.id;
   const held = f.withheld ? { held: true as const, ...(f.behind ? { behind: f.behind } : {}) } : {};
-  const m: Msg = { name, ...(f.person ? { person: f.person } : {}), w: writer({ streaming: f.streaming, flushMs: f.flushMs, gated: after !== undefined || f.withheld }), ...(after === undefined ? {} : { after }), ...held };
+  const m: Msg = { name, ...(f.person ? { person: f.person } : {}), w: writer({ streaming: f.streaming, flushMs: f.flushMs, gated: after !== undefined || below !== undefined || f.withheld }), ...(below === undefined ? {} : { below }), ...(after === undefined ? {} : { after }), ...held };
   if (f.withheld) f.behind = name;
   f.msgs[name] = m;
   f.seg = name;
@@ -532,7 +537,7 @@ function open(c: Ctx): Msg {
 /** A message that waits for nothing more is posted. */
 function free(c: Ctx, m: Msg) {
   const before = m.behind === undefined ? undefined : c.f.msgs[m.behind];
-  if (m.after !== undefined || m.held || (before && before.w.settled === undefined)) return;
+  if (m.below !== undefined || m.after !== undefined || m.held || (before && before.w.settled === undefined)) return;
   delete m.behind;
   feed(c, m, { type: 'release', show: true });
 }
@@ -888,7 +893,11 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' | 'unkno
     const code = i.code ?? i.message;
     call(c, { to: 'log', key, lost: { what, ...(code === undefined ? {} : { code }), ...(ref === undefined ? {} : { ref }) } });
   };
-  if (who.lost) return lost(who.lost.key, who.lost.what, who.lost.ref);
+  if (who.lost) {
+    lost(who.lost.key, who.lost.what, who.lost.ref);
+    if (who.posted !== undefined) landedBelow(c, who.posted);
+    return;
+  }
   if (who.rotate) return rotate(c);
   if (who.past !== undefined) return pastLanded(c, who.past, i.type === 'done');
   if (who.below !== undefined) {
@@ -1069,26 +1078,53 @@ function uploaded(c: Ctx, id: number, slack?: string) {
   const f = c.f;
   const b = f.below.find((x) => x.id === id);
   if (!b) return;
-  if (!slack) return void (f.below = f.below.filter((x) => x !== b));
-  b.slack = slack;
+  if (!slack) b.failed = true;
+  else b.slack = slack;
   shown(c);
 }
 
 function released(c: Ctx, msg: string) {
   let any = false;
   for (const b of c.f.below) if (b.after === msg) (b.after = undefined), (any = true);
-  if (any) shown(c);
+  if (any) {
+    freeBelow(c);
+    shown(c);
+  }
 }
 
-/** What waits for nothing more is shown, in the order it was asked for. */
-function shown(c: Ctx) {
+/** A failed upload may finish out of order. A reply still waits for every earlier post. */
+function landedBelow(c: Ctx, id: number): void {
   const f = c.f;
-  for (const b of [...f.below]) {
-    if (b.after !== undefined || (b.file && !b.slack)) continue;
-    f.below = f.below.filter((x) => x !== b);
-    if (b.card) call(c, { to: 'message', message: `card.${b.id}`, intent: { op: 'post', text: b.card.text, blocks: b.card.blocks, placeholder: false } }, { lost: { key: `card.${b.id}`, what: 'card', ref: b.card.id } });
-    else if (b.file) call(c, { to: 'file', op: 'share', file: b.file, slack: b.slack! }, { lost: { key: `file.${b.id}`, what: 'file', ref: b.file.attachment.id } });
+  f.below = f.below.filter((b) => b.id !== id);
+  freeBelow(c);
+  shown(c);
+}
+
+/** A file still waiting for its bytes can be overtaken once the preceding stream closes. */
+function blocksReply(b: Below) {
+  return b.after !== undefined || !!b.card || !!b.slack;
+}
+
+function freeBelow(c: Ctx) {
+  const f = c.f;
+  for (const m of Object.values(f.msgs)) {
+    const through = m.below;
+    if (through === undefined || f.below.some((b) => b.id <= through && blocksReply(b))) continue;
+    delete m.below;
+    free(c, m);
   }
+}
+
+/** Keep the post in order until Slack answers, even when a whole turn arrives at once. */
+function shown(c: Ctx): void {
+  const b = c.f.below.find((x) => x.failed || blocksReply(x));
+  if (!b || b.posting || b.after !== undefined) return;
+  // An upload may fail before the preceding stream has finished closing.
+  if (b.failed) return landedBelow(c, b.id);
+  if (b.file && !b.slack) return;
+  b.posting = true;
+  if (b.card) call(c, { to: 'message', message: `card.${b.id}`, intent: { op: 'post', text: b.card.text, blocks: b.card.blocks, placeholder: false } }, { posted: b.id, lost: { key: `card.${b.id}`, what: 'card', ref: b.card.id } });
+  else if (b.file) call(c, { to: 'file', op: 'share', file: b.file, slack: b.slack! }, { posted: b.id, lost: { key: `file.${b.id}`, what: 'file', ref: b.file.attachment.id } });
 }
 
 // ---- the agents panel (the runner's agents.ts and Session.onTask) ----

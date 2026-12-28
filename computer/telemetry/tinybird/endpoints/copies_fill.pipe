@@ -27,6 +27,11 @@ SQL >
       LEFT JOIN (SELECT toStartOfHour(occurred_at) AS hour, uniqExact(event_id) AS n FROM turn_runner_events WHERE occurred_at >= {{ DateTime(since, required=True) }} AND occurred_at < {{ DateTime(until, required=True) }} GROUP BY hour) AS c
       ON c.hour = s.hour
     UNION ALL
+    SELECT 'turn_starts' AS copy, s.hour AS hour, s.n AS source, ifNull(c.n, 0) AS copied FROM
+      (SELECT toStartOfHour(occurred_at) AS hour, uniqExact(event_id) AS n FROM (SELECT session_key, event_id, event_name, occurred_at, host_id, outcome, duration_ms FROM (SELECT * FROM calvin_events WHERE occurred_at >= {{ DateTime(since, required=True) }} AND occurred_at < {{ DateTime(until, required=True) }}) WHERE service_name = 'host' AND session_key != '' AND event_name IN ('runner.launched', 'runner.claimed', 'runner.ready', 'fork.done')) GROUP BY hour) AS s
+      LEFT JOIN (SELECT toStartOfHour(occurred_at) AS hour, uniqExact(event_id) AS n FROM turn_starts WHERE occurred_at >= {{ DateTime(since, required=True) }} AND occurred_at < {{ DateTime(until, required=True) }} GROUP BY hour) AS c
+      ON c.hour = s.hour
+    UNION ALL
     SELECT 'turn_trace_events' AS copy, s.hour AS hour, s.n AS source, ifNull(c.n, 0) AS copied FROM
       (SELECT toStartOfHour(occurred_at) AS hour, uniqExact(event_id) AS n FROM (SELECT trace_id, event_id, event_name, occurred_at, service_name, service_version, outcome, duration_ms FROM (SELECT * FROM calvin_events WHERE occurred_at >= {{ DateTime(since, required=True) }} AND occurred_at < {{ DateTime(until, required=True) }}) WHERE trace_id != '' AND event_name IN ( 'message.received', 'dispatch.sent', 'deliver.received', 'runner.ready', 'delivery.received', 'fork.done', 'names.resolved', 'intro.posted', 'attachments.fetched' )) GROUP BY hour) AS s
       LEFT JOIN (SELECT toStartOfHour(occurred_at) AS hour, uniqExact(event_id) AS n FROM turn_trace_events WHERE occurred_at >= {{ DateTime(since, required=True) }} AND occurred_at < {{ DateTime(until, required=True) }} GROUP BY hour) AS c
