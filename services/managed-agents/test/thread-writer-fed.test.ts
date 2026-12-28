@@ -37,6 +37,8 @@ class World {
   emitted: { event: string; fields: Record<string, unknown> }[] = [];
   placed = 0;
   levels = 0;
+  /** What the dispatch made since it was last level, which it keeps as the row is kept: an object that wakes has it. */
+  created: { key: string; call: Call; id: string }[] = [];
   /** How often the log was read. */
   reads = 0;
   /** How many of the next reads of the log fail. */
@@ -45,10 +47,8 @@ class World {
   lost = 0;
   fed!: Fed;
   /** What the dispatch recorded of its creates: it is stored, so an object that wakes has it. */
-  created: { key: string; call: Call; id?: string; at: number }[] = [];
   private n = 0;
   private ids = 0;
-  private woken = 0;
 
   constructor() {
     migrate(this.sql, STEPS);
@@ -61,18 +61,17 @@ class World {
       this.sent.push(call);
       return new Promise((resolve) => setTimeout(() => resolve({ type: "done", ...(id ? { id } : {}) }), 40));
     };
-    const life = ++this.woken;
-    const create = (key: string, call: Call): Promise<Outcome> => {
-      const id = `1.${++this.ids}`;
-      const row = { key, call, at: Date.now() } as World["created"][number];
-      this.created = [...this.created.filter((c) => c.key !== key), row];
-      // The answer of a create is recorded by the object that hears it.
-      return answer(call, id).then((outcome) => (life === this.woken && (row.id = id), outcome));
-    };
-    const dispatch: Sends & { level(): void; since: Dispatch["since"] } = {
-      level: () => void (this.levels += 1),
-      since: (since) => this.created.filter((c) => c.at >= since).map(({ key, call, id }) => ({ key, call, ...(id ? { id } : {}) })),
-      create,
+    const dispatch: Sends & Pick<Dispatch, "level" | "unlevel"> = {
+      level: () => {
+        this.levels += 1;
+        this.created = [];
+      },
+      unlevel: () => this.created,
+      create: (_key, call) => {
+        const id = `1.${++this.ids}`;
+        this.created.push({ key: _key, call, id });
+        return answer(call, id);
+      },
       repeat: (call) => answer(call),
       once: (call) => answer(call),
       aside: (call) => answer(call),
@@ -344,6 +343,25 @@ describe("the feed in the thread writer", () => {
       expect(read(world.sql)).toBeNull();
     });
 
+    it("deleted after the object was evicted while a stream ran that it had not kept: the one that wakes stops it, from what the dispatch made", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      await world.append([asked]);
+      await world.stream("b1", words(1, 5));
+      await tick(2_000);
+      expect(world.sent.map((c) => c.method)).toContain("chat.startStream");
+      // Kept before the block's text: a fold is not kept while a block has live text.
+      expect(JSON.stringify(read(world.sql)?.fold)).not.toContain("1.1");
+      world.wake();
+      const [before, reads] = [world.sent.length, world.reads];
+      await world.erase();
+      expect(stops(world, before), "with nothing added").toEqual([{ channel: "C1", ts: "1.1" }]);
+      expect(world.sent.length).toBe(before + 1);
+      expect(world.reads).toBe(reads);
+      expect(read(world.sql)).toBeNull();
+    });
+
     it("deleted after the object was evicted with a message open: the one that wakes stops it, and reads no log", async () => {
       const world = new World();
       world.open();
@@ -432,20 +450,6 @@ describe("the feed in the thread writer", () => {
       await world.alarm();
       expect(stops(world)).toEqual([{ channel: "C1", ts: "1.1" }]);
       expect(methods(world).filter((m) => m === "chat.startStream"), "and starts nothing").toHaveLength(1);
-    });
-
-    it("evicted before the start was answered: it is asked for again under its key, and what that names is stopped", async () => {
-      const world = new World();
-      world.open();
-      world.take();
-      unheld(world);
-      await tick(10);
-      expect(world.created.map((c) => c.id)).toEqual([undefined]);
-
-      world.wake();
-      await world.alarm();
-      expect(methods(world).filter((m) => m === "chat.startStream")).toHaveLength(2);
-      expect(stops(world)).toEqual([{ channel: "C1", ts: "1.2" }]);
     });
 
     it("evicted with such a stream open, and the log holds its turn after all: the fold has the message, and it is not stopped as unknown", async () => {

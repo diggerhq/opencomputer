@@ -177,11 +177,17 @@ export class Dispatch {
     return this.sql.exec("SELECT 1 FROM _created WHERE id = ?", id).length > 0;
   }
 
-  /** What was created, or sent to be, since `since`: for a caller that woke and cannot say what the one before it made. */
-  since(since: number): { key: string; call: Call; id?: string }[] {
+  /**
+   * What was created since `ahead` and has an id, oldest first; nothing once it is `level`. It is the only record of
+   * a message that whoever drives this dispatch made and did not come to keep (the thread writer's `strays`), so
+   * `forget` must not take what is younger than the mark.
+   */
+  unlevel(): { key: string; call: Call; id: string }[] {
+    const mark = this.row(AHEAD);
+    if (!mark) return [];
     return this.sql
-      .exec<{ key: string; call: string; id: string | null }>("SELECT key, call, id FROM _created WHERE key <> ? AND at >= ? ORDER BY at", AHEAD, since)
-      .map((row) => ({ key: row.key, call: JSON.parse(row.call) as Call, ...(row.id ? { id: row.id } : {}) }));
+      .exec<{ key: string; call: string; id: string }>("SELECT key, call, id FROM _created WHERE id IS NOT NULL AND key != ? AND at >= ? ORDER BY at, rowid", AHEAD, mark.at)
+      .map((row) => ({ key: row.key, call: JSON.parse(row.call) as Call, id: row.id }));
   }
 
   /** Forget what was created before `before`: a create under its key would make it again. */

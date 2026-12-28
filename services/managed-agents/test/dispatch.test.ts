@@ -100,24 +100,6 @@ describe("dispatch", () => {
     });
   });
 
-  it("says what was created since a time, with or without an answer, and not its own mark", async () => {
-    await withThread("since", async (sql, thread) => {
-      const d = thread.dispatch(sql);
-      d.ahead();
-      await d.create("a", post("a", "one"), 1);
-      thread.clock += 1_000;
-      const later = thread.clock;
-      await d.create("b", post("b", "two"), 1);
-      // One that went and whose answer no instance heard.
-      sql.exec("INSERT INTO _created (key, call, at, sends) VALUES ('c', ?, ?, 1)", JSON.stringify(post("c", "three")), later + 5);
-      expect(thread.dispatch(sql).since(later)).toEqual([
-        { key: "b", call: post("b", "two"), id: "m2" },
-        { key: "c", call: post("c", "three") },
-      ]);
-      expect(d.since(0).map((c) => c.key)).toEqual(["a", "b", "c"]);
-    });
-  });
-
   it("a rate limit holds what follows until its time, and the call lands once", async () => {
     await withThread("limit", async (sql, thread) => {
       const d = thread.dispatch(sql);
@@ -209,6 +191,25 @@ describe("dispatch", () => {
       expect(await d.create("a", post("a", "one two"), 1)).toEqual({ type: "done", id: "m1", earlier: true });
       expect(await d.repeat(update("m1", "one two"), 1)).toEqual({ type: "done" });
       expect(thread.texts).toEqual(["one two"]);
+    });
+  });
+
+  it("unlevel: what was created since ahead, in order, for an instance that wakes; nothing once it is level", async () => {
+    await withThread("unlevel", async (sql, thread) => {
+      const d = thread.dispatch(sql);
+      await d.create("a", post("a", "one"), 1);
+      expect(d.unlevel()).toEqual([]);
+      thread.clock += 1;
+      d.level();
+      d.ahead();
+      await d.create("b", post("b", "two"), 1);
+      await d.create("c", post("c", "three"), 1);
+      expect(thread.dispatch(sql).unlevel()).toEqual([
+        { key: "b", call: post("b", "two"), id: "m2" },
+        { key: "c", call: post("c", "three"), id: "m3" },
+      ]);
+      d.level();
+      expect(thread.dispatch(sql).unlevel()).toEqual([]);
     });
   });
 

@@ -839,6 +839,31 @@ describe("the feed: Slack ends holding what the log holds", () => {
     expect(to, "one stop, which carries nothing").toMatchObject([{ op: "stop", chunks: [] }]);
   });
 
+  it("a batch is said again with a message made since the keep, and the log makes that message again: it may get shorter, and that is said", async () => {
+    const world = new World();
+    await world.append([asked]);
+    await world.stream("b1", words(1, 5));
+    const shown: string[] = [];
+    const send = world.slack.send;
+    world.slack.send = (call) => {
+      const sent = send(call);
+      shown.push(world.slack.shown.join("|"));
+      return sent;
+    };
+    // The Computer says the batch again, numbered anew; the block's text is in the log only when the block has ended.
+    const again = world.early([ev("tool.started", { callId: "c1", toolName: "t1", input: {} })]).map((e) => ({ ...e, id: `${e.id}x` }));
+    world.feed.events(world.epoch, again);
+    world.hold(again);
+    await tick(3_000);
+    expect(world.restarts).toEqual(["resent"]);
+    expect(world.shortened, "not known to get shorter: it is closed as it stands").toEqual([]);
+    expect(world.turned, "and may, when the log makes it again").toEqual([{ why: "resent", open: ["t1.1"] }]);
+    expect(shown, "as it does here: written whole from a log that does not hold the block yet").toContain("t1");
+    world.hold(world.number([said("b1", 1, 5), ...tool(1).slice(1), done]));
+    await world.settle();
+    expect(world.slack.shown).toEqual([`${w(1, 5)} t1`]);
+  });
+
   it("the log is past the place that was read, in a place the log lost: it begins at the log's end", async () => {
     const world = await begun2();
     world.log.splice(1);

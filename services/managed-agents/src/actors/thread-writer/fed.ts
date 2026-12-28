@@ -7,13 +7,14 @@
 // (`shadow.call`): the method, when, the generation, and what text the call covers. No text leaves the object.
 
 import type { Block } from "../../../../../computer/contracts/slack/message-writer.js";
-import type { Call as FoldCall, Lost } from "../../../../../computer/contracts/slack/thread-fold.js";
+import { seen, type Call as FoldCall, type Lost } from "../../../../../computer/contracts/slack/thread-fold.js";
 import type { Call, Dispatch, Outcome } from "../../durable/dispatch.js";
 import type { Sql } from "../../durable/sql.js";
 import { sessionKey } from "../../host-protocol/session-key.js";
 import type { Emitter } from "../../telemetry/log-emitter.js";
 import { NOT_BEGUN_MS, REREAD_MOST_MS, REREAD_MS, REREAD_SLOWEST_MS, type ThreadFed, type ThreadHolder, type ThreadState } from "./contract.js";
 import { begun, Feed, type At, type FedDelta, type FedEvent, type FeedOptions, type Kept, type Shortened } from "./feed.js";
+import { messageCall } from "../../../../../computer/contracts/slack/slack-call.js";
 import { fresh, sender, type Sends } from "./show.js";
 import type { SlackPlace } from "./slack-thread.js";
 import { about, advance, holds, mark, marked, read, retired } from "./store.js";
@@ -24,7 +25,7 @@ export interface FedOptions {
   /** The session's log after a place in it (SessionLog's events read). */
   log(session: string, after: At): ReturnType<FeedOptions["log"]>;
   /** The thread in Slack, for the generation that holds it. `level`: everything asked of it has ended (the dispatch's). */
-  place(state: ThreadState): { dispatch: Sends & Pick<Dispatch, "level" | "since">; slack: Pick<SlackPlace, "upload"> };
+  place(state: ThreadState): { dispatch: Sends & Pick<Dispatch, "level" | "unlevel">; slack: Pick<SlackPlace, "upload"> };
   /** The bytes of one of the session's attachments, or null while they are not stored. */
   stored(state: ThreadState, attachment: string): Promise<ReadableStream | null>;
   /** Tell the session's log that a call failed for good (design 029: `delivery.failed`). */
@@ -54,6 +55,8 @@ export class Fed {
   private made = 0;
   /** Set by `leave`: until the closes it asked for are answered. No feed is given out after it. */
   private leaving: Promise<void> | undefined;
+  /** The streams this object asked to be stopped, by Slack id. */
+  private readonly stopped = new Set<string>();
   /** The turn of the call that is being handed to the dispatch, when the call names one. */
   private calling: string | undefined;
 
@@ -62,16 +65,53 @@ export class Fed {
   /**
    * The session is being deleted (the object's `erase`, before it forgets): every message the feed has open is closed
    * as it stands, and nothing said of the session is folded from here on. An object that woke has what it kept, and
-   * closes what is open in that; the log is not read for it. Resolves when the closes are answered, which is when
-   * the object may forget: a stop needs the row and the dispatch, and both go with the rest.
+   * closes what is open in that; the log is not read for it: a stream begins from live text, which the log does not
+   * hold, and a deleted session's log answers nothing. What the kept fold does not know is stopped after (`strays`).
+   * Resolves when the closes are answered, which is when the object may forget: a stop needs the row and the
+   * dispatch, and both go with the rest.
    */
   leave(): Promise<void> {
     if (this.leaving) return this.leaving;
     const row = read(this.o.sql);
-    // Nothing kept and no feed here: no message is open.
-    const feed = row && (this.now?.session === row.session || row.fold !== null) ? this.feed(row.session, false) : undefined;
-    this.leaving = feed ? feed.retire() : Promise.resolve();
+    if (!row) return (this.leaving = Promise.resolve());
+    const known = this.known(row);
+    // Nothing kept and no feed here: no message is open that a fold knows.
+    const feed = this.now?.session === row.session || row.fold !== null ? this.feed(row.session, false) : undefined;
+    this.leaving = (feed ? feed.retire() : Promise.resolve()).then(() => this.strays(row, known));
     return this.leaving;
+  }
+
+  /** The Slack ids of the messages the kept fold has, and the folds given up with it. */
+  private known(row: ThreadState): Set<string> {
+    const kept = row.fold as Kept | null;
+    return new Set((kept ? [kept.saved, ...(kept.owed ?? [])] : []).flatMap((saved) => seen(saved.fold).map((m) => m.ts)));
+  }
+
+  /**
+   * Stop each stream the thread has that no fold here accounts for, as it stands: one chunk-less `chat.stopStream`
+   * through the dispatch. A fold is kept at most once per event and not while a block has live text, so an object
+   * that woke may have a stream in Slack its fold does not know; the dispatch's record of what it created is the
+   * only place that has it (design 029, S4). Accounted for: a message in `known` (what was kept), and one this
+   * object stopped. Messages are made in order, so a stray was created after the last one that is accounted for,
+   * and since output was last expected and not yet all stored (the dispatch's `ahead` and `level`): a thread at
+   * rest has none. A message the fold was through with before it was kept, in a turn that still runs, may be
+   * stopped a second time, which Slack refuses and nobody sees. Shadow has no such record and stops nothing.
+   *
+   * Asked for on the delete, and by an object that woke once it has read the log to its end (the feed's `reached`):
+   * a stream's start leaves on the event, before the log holds it, so the object before this one may have begun one
+   * for a turn the log never came to hold. `making`: the names of the messages a fold is making now, whose answer
+   * may not be in; they are accounted for too.
+   */
+  private async strays(row: ThreadState, known: Set<string>, making: string[] = []): Promise<void> {
+    const now = read(this.o.sql);
+    if (!now || now.holder !== "platform" || now.session !== row.session || now.generation !== row.generation) return;
+    const { dispatch } = this.o.place(now);
+    const made = dispatch.unlevel();
+    const names = new Set(making.map((name) => `${now.session}/${name}`));
+    const mine = (m: { key: string; id: string }) => known.has(m.id) || this.stopped.has(m.id) || names.has(m.key);
+    const after = made.findLastIndex(mine) + 1;
+    const strays = made.slice(after).filter((m) => m.call.method === "chat.startStream");
+    await Promise.all(strays.map((m) => dispatch.repeat(messageCall({ channel: now.thread.channel, recipientUserId: "" }, { op: "stop", ts: m.id, chunks: [] }), now.generation)));
   }
 
   /** The session is deleted (the object's `erase`): the Feed sends and stores nothing more, and what it held goes. */
@@ -189,7 +229,7 @@ export class Fed {
         for (const _ of open) this.o.emit("thread.shortened", { why, known: false });
       },
       // Shadow keeps no record of what it "made": its ids name nothing in Slack.
-      ...(place ? { reached: (known) => this.unknown(row, place.dispatch, known) } : {}),
+      ...(place ? { reached: (known) => void this.strays(row, new Set(known.ts), known.keys) } : {}),
       ...(this.o.now ? { now: this.o.now } : {}),
     });
     this.now = { session, generation: row.generation, holder: row.holder, feed: made };
@@ -200,21 +240,6 @@ export class Fed {
     const a = about(this.o.sql);
     if (!a) throw new Error("the thread shows no session");
     return fresh({ session: a.facts, ...(at ? { from: at } : {}) });
-  }
-
-  /**
-   * An object that woke read the log to its end, and the dispatch has streams begun since the fold was last stored
-   * that no fold makes or has: started on an event the log did not come to hold (a stream's start does not wait for
-   * the log). Each is closed as it stands, as every message the writer can no longer account for (design 029). One
-   * whose start has no answer is asked for again under its key first, which finds it or makes it.
-   */
-  private unknown(state: ThreadState, dispatch: Sends & Pick<Dispatch, "since">, known: { since: number; keys: string[]; ts: string[] }): void {
-    const keys = new Set(known.keys.map((key) => `${state.session}/${key}`));
-    for (const { key, call, id } of dispatch.since(known.since)) {
-      if (call.method !== "chat.startStream" || keys.has(key) || (id !== undefined && known.ts.includes(id))) continue;
-      const made = id === undefined ? dispatch.create(key, call, state.generation).then((o) => (o.type === "done" ? o.id : undefined)) : Promise.resolve(id);
-      void made.then((ts) => (ts === undefined ? undefined : dispatch.repeat({ method: "chat.stopStream", args: { channel: state.thread.channel, ts } }, state.generation)));
-    }
   }
 
   private restarted(why: string, shortened: Shortened[]): void {
@@ -248,6 +273,7 @@ export class Fed {
       const now = read(this.o.sql);
       if (!now || now.session !== state.session || now.generation !== state.generation || now.holder !== state.holder) return Promise.resolve({ type: "stale" });
       this.calling = turnOf(call);
+      if (call.to === "message" && call.intent.op === "stop") this.stopped.add(call.intent.ts);
       try {
         return send(call);
       } finally {
