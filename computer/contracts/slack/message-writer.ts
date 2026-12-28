@@ -94,6 +94,13 @@ export type Input = { at: number } & (
    * settles them. Also with none out, from a driver that finds a stream open and does not know what it holds.
    */
   | { type: 'unknown' }
+  /**
+   * What the stream shows may be more than this writer has (it was begun again from a state kept before text that
+   * went out): nothing more is sent to the message, so that it never gets shorter, until `sure`.
+   */
+  | { type: 'doubt' }
+  /** What this writer has is now at least what the message shows: the stream is ended and the message written whole. */
+  | { type: 'sure' }
 );
 
 export interface Out {
@@ -114,6 +121,8 @@ export interface Writer {
   mode: 'native' | 'edit';
   flushMs: number;
   gate: 'held' | 'open' | 'dropped';
+  /** Held back since a `doubt`: see the input. */
+  doubt?: true;
   ts?: string;
   size: number;
   items: Item[];
@@ -208,7 +217,19 @@ export function step(s: Writer, i: Input): Out {
       s.closed = true;
       s.blocks = i.blocks;
       s.due = undefined;
-      advance(s, i.at, out);
+      // The message ends here whatever it shows: written whole, then closed.
+      if (s.doubt) sure(s, out);
+      else advance(s, i.at, out);
+      break;
+    case 'doubt':
+      if (!s.ts || s.mode !== 'native' || s.settled !== undefined) landed(s, { type: 'unknown', at: i.at }, out);
+      else {
+        s.call = undefined;
+        s.doubt = true;
+      }
+      break;
+    case 'sure':
+      if (s.doubt) sure(s, out);
       break;
     case 'discard':
       if (s.ts && !s.call) emit(s, out, { op: 'delete', ts: s.ts }, { ctx: 'final' });
@@ -266,7 +287,7 @@ function schedule(s: Writer, at: number) {
 
 /** Begin what waits, in order: the timed flush, then the close. */
 function advance(s: Writer, at: number, out: Out) {
-  if (s.call || s.gate === 'held') return;
+  if (s.call || s.gate === 'held' || s.doubt) return;
   if (s.gate === 'dropped') return void (s.closed && s.settled === undefined && settle(s, false, out));
   if (s.flushing) {
     s.lastFlush = at;
@@ -383,6 +404,10 @@ function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' | 'unknow
  * What the stream shows is in doubt, and text cannot be appended twice: end it, then write the message whole.
  * It is edited from here, as after a refused start.
  */
+function sure(s: Writer, out: Out) {
+  s.doubt = undefined;
+  rewrite(s, out);
+}
 function rewrite(s: Writer, out: Out) {
   s.mode = 'edit';
   s.sent = {};

@@ -160,8 +160,11 @@ export type FoldInput = { at: number } & (
   /**
    * This state was kept, and whoever drove it is gone: appends and stops may have gone out that it does not know of.
    * The driver sends the other calls that were out again; their outcomes come as they would have.
+   * `hold`: the state was kept before text that may have gone out since (a block was open), and that text is still
+   * to come: an open message is left as it is, so that it never gets shorter, until the block it may be in has
+   * ended, a tool begins, or the message closes; then it is written whole. Without it, it is written whole now.
    */
-  | { type: 'woken' }
+  | { type: 'woken'; hold?: true }
 );
 
 export interface FoldOut {
@@ -395,7 +398,7 @@ export function step(f: Fold, i: FoldInput): FoldOut {
       landed(c, i);
       break;
     case 'woken':
-      woken(c);
+      woken(c, i.hold === true);
       break;
   }
   sweep(f);
@@ -634,6 +637,7 @@ function heard(c: Ctx, e: Heard) {
       if (e.phase === 'end') {
         emit(c, '', true);
         f.block = undefined;
+        if (e.kind === 'text') sure(c);
         return stopThinking(c, e.id);
       }
       if (e.kind === 'thinking') startThinking(c, e.id, opening(f) ? 0 : f.turn.addressed && !live(f) && !f.turn.spoke ? FIRST_THINKING_CARD_MS : THINKING_CARD_MS);
@@ -641,6 +645,7 @@ function heard(c: Ctx, e: Heard) {
         if (HIDDEN_TOOLS.has(e.name)) f.hidden[taskKey(e.id)] = true;
         else {
           f.turn.spoke = true;
+          sure(c);
           setTask(c, { id: e.id, name: e.name, title: `${e.name}…`, status: 'in_progress' });
         }
       } else if (e.kind === 'text') f.block = held();
@@ -870,14 +875,19 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' | 'unkno
 }
 
 /** What an open stream shows is in doubt: each is ended and its message written whole. */
-function woken(c: Ctx) {
+function woken(c: Ctx, hold: boolean) {
   const f = c.f;
   for (const m of Object.values(f.msgs)) {
     const op = m.w.call?.op;
     if (op !== undefined && op !== 'append' && op !== 'stop') continue; // sent again by the driver
     for (const [n, who] of Object.entries(f.out)) if (who.message === m.name) delete f.out[n];
-    feed(c, m, { type: 'unknown' });
+    feed(c, m, { type: hold ? 'doubt' : 'unknown' });
   }
+}
+
+/** What the fold has of each held message is now what the log has: see `woken`. */
+function sure(c: Ctx) {
+  for (const m of Object.values(c.f.msgs)) if (m.w.doubt) feed(c, m, { type: 'sure' });
 }
 
 // ---- a compaction's card (the runner's compaction.ts) ----
