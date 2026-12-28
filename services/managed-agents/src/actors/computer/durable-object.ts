@@ -278,6 +278,8 @@ export interface OperatorComputerStatus {
   lastActivityAt: string | null;
   nextIdleCheckAt: string | null;
   slackTeamName: string | null;
+  /** What this object stores, in bytes (SQLite `databaseSize`): what a copy of it would carry (design 029). */
+  storedBytes: number;
   /** Why it is `failed` (work 111), with the error as the cloud gave it; null in any other state. */
   failure: { code: string | null; message: string | null; at: string } | null;
   /** Org's owed calls that ran out of tries (spec 18.6); null when Org could not answer. */
@@ -1875,6 +1877,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       lastActivityAt: iso(Number(this.setting("lastActivityAt") ?? row.updatedAt)),
       nextIdleCheckAt: iso(idleAt),
       slackTeamName: this.setting("slackTeamName") ?? null,
+      storedBytes: this.ctx.storage.sql.databaseSize,
       failure: row.state === "failed" ? { code: row.failureCode, message: row.lastError, at: iso(row.updatedAt)! } : null,
       dead,
     };
