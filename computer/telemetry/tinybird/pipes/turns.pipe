@@ -399,6 +399,8 @@ SQL >
         coalesce(ta.thinking_ms, 0) AS thinking_ms,
         -- K3: ours before the request, plus ours between renderable and its content showing; the model's thinking is not ours.
         -- First content, not first visible: the opening card (work 068) shows before anything is renderable.
+        -- Blank for a turn whose first content landed after `turn.ended` (a held answer): K3 leaves those out, so a release
+        -- that pushes more answers past the end loses samples here; watch their share, not this column (work 216).
         if(
             tf.outcome != 'silent' AND renderable_at IS NOT NULL AND first_content_at IS NOT NULL,
             model_requested_ms + greatest(0, dateDiff('millisecond', renderable_at, first_content_at)),
