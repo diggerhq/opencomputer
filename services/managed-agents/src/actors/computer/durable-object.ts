@@ -1422,7 +1422,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   override async alarm(): Promise<void> {
-    // A frozen object deleted its alarm: one that fires all the same does nothing, and is not retried. An arriving one's alarm watches its move.
+    // Freeze requests cancellation, but Cloudflare can still deliver an alarm
+    // afterwards. A forwarding object must neither consume copied work nor rearm.
+    // An arriving object uses its alarm to watch the move.
     if (this.move!.movedTo) return;
     if (this.move!.arrivingFrom) {
       // Live in storage and about to be aborted (`moveArrive`): the alarm armed at go-live is kept for the instance that follows.
