@@ -2,6 +2,7 @@
 // a Slack client that logs every call: the typed form, beside the one Slack's own message is until host protocol 10.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { requestHash } from '../../contracts/host/request.js';
 import type { Sender9, TypedInput9 } from '../../contracts/host/input.js';
 import { openLog, tempSession } from '../api/testing.js';
 import type { JournalEvent } from '../protocol.js';
@@ -169,7 +170,8 @@ describe('a typed command and a typed answer', () => {
     const command = vi.spyOn(w.t.sess, 'command').mockResolvedValue(undefined as never);
     const params = { input: '!status', turnId: 'tn_000000000001', idempotencyKey: 'command-1' };
     await w.call('turns.send', params, 'U1', { as: 'slack-turn', turn: { userId: 'U1', ts: '1.2' } });
-    const again = await w.call('turns.send', params, 'U1', { as: 'typed', input: { kind: 'command', original: '!status', name: 'status', args: '', sender: ANN } });
+    const hash = requestHash('turns.send', { ...params, sessionId: w.sessionId }, { userId: 'U1', ts: '1.2' });
+    const again = await w.call('turns.send', params, 'U1', { as: 'typed', requestHash: hash, input: { kind: 'command', original: '!status', name: 'status', args: '', sender: ANN } });
     expect(again).toMatchObject({ result: { duplicate: true } });
     expect(command).toHaveBeenCalledTimes(1);
     const askId = 'ak_0000000000aa';
@@ -179,8 +181,22 @@ describe('a typed command and a typed answer', () => {
     await w.call('asks.answer', button, 'U2', { as: 'slack-press', press: { userId: 'U2', value: 'allow' } });
     const retry = await w.call('asks.answer', button, 'U2', { as: 'typed', input: { kind: 'answer', askId, value: 'allow', sender: BOB } });
     expect(retry.error).toBeUndefined();
+    const changed = await w.call('asks.answer', button, 'U2', { as: 'typed', input: { kind: 'answer', askId, value: 'deny', sender: BOB } });
+    expect(changed.error?.code).toBe('idempotency_conflict');
     expect(onAction).toHaveBeenCalledTimes(1);
     w.t.prompts.delete(askId);
+  });
+
+  it('a message taken typed and retried after rollback is one turn', async () => {
+    const w = await world();
+    const params = { input: 'hi', turnId: 'tn_000000000001', idempotencyKey: 'message-1' };
+    const turn = { userId: 'U1', ts: '1.2', mentioned: true };
+    const hash = requestHash('turns.send', { ...params, sessionId: w.sessionId }, turn);
+    const input = { kind: 'message', original: 'hi', text: '[header] hi', sender: { ...ANN, addressed: true } };
+    await w.call('turns.send', params, 'U1', { as: 'typed', requestHash: hash, input });
+    const again = await w.call('turns.send', params, 'U1', { as: 'slack-turn', turn });
+    expect(again.result).toMatchObject({ duplicate: true });
+    expect(w.model()).toHaveLength(1);
   });
 
   it('an answer is a press, by whom the prompt waits on', async () => {

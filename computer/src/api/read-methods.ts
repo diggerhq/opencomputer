@@ -25,6 +25,7 @@
 //   disk rebuilt from SessionLog) is not a second message.
 
 import { createHash } from 'node:crypto';
+import { requestHash } from '../../contracts/host/request.js';
 import type { ApiInput9 } from '../../contracts/host/input.js';
 import type { JournalEvent } from '../protocol.js';
 import { decodeParams, isMethod, type Method, type ParamsOf, WRITER_METHODS, WRITES } from './schema-methods.js';
@@ -214,27 +215,12 @@ const inflight = new WeakMap<SessionLog, Map<string, Promise<CallOutcome>>>();
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
-/** JSON with sorted keys, so equal params hash equally. */
-function stable(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
-  if (v && typeof v === 'object') {
-    const o = v as Record<string, unknown>;
-    return `{${Object.keys(o)
-      .filter((k) => o[k] !== undefined)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${stable(o[k])}`)
-      .join(',')}}`;
-  }
-  return JSON.stringify(v);
-}
-
-/** The params as one request: no key, defaults filled in (an omitted ifBusy is `queue`), the Slack input as `slack` (the header). */
-function normalised(method: Method, params: Record<string, unknown>, input: unknown): Record<string, unknown> {
-  const { idempotencyKey: _, ...rest } = params;
-  if (method === 'turns.send') rest.ifBusy ??= 'queue';
+function bodyHash(method: Method, params: Record<string, unknown>, input: unknown): string {
   const i = input as ApiInput9 | undefined;
-  const slack = i?.as === 'slack-turn' ? i.turn : i?.as === 'slack-press' ? i.press : undefined;
-  return slack ? { ...rest, slack } : rest;
+  if (i?.as === 'typed' && method === 'turns.send' && i.requestHash) return i.requestHash;
+  const slack = i?.as === 'slack-turn' ? i.turn : i?.as === 'slack-press' ? i.press
+    : i?.as === 'typed' && i.input.kind === 'answer' ? { userId: i.input.sender.id, value: i.input.value } : undefined;
+  return requestHash(method, params, slack);
 }
 
 /** The stored result as of now: its turn, ask or session re-read from the fold. */
@@ -262,7 +248,7 @@ export async function idempotent(
   const key = ctx.idempotencyKey;
   if (!key) return run();
   const id = sha256(`${ctx.member}|${method}|${key}`);
-  const hash = sha256(stable(normalised(method, params, ctx.input)));
+  const hash = bodyHash(method, params, ctx.input);
   let mine = inflight.get(log);
   if (!mine) inflight.set(log, (mine = new Map()));
   const pending = mine.get(id);
