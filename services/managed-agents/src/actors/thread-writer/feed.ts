@@ -116,8 +116,11 @@ export interface FeedOptions {
    * - `reset`: the log replaced events below what was kept, and the fold was given up. Each is closed with the text
    *   that was kept, and some of that may be of the replaced events: at most one flush of a stream, or what an
    *   edit-mode message took since its last write.
+   * - any restart (`restarted`'s `why`), for a message made since the keep (closed as it stands): if the fold that
+   *   begins again makes a message of the same name, the dispatch answers with the earlier one and it is written
+   *   whole from the log, without the text the log does not hold. Whether it will is not known when it begins.
    */
-  turned?(why: "epoch" | "reset", open: string[]): void;
+  turned?(why: "resent" | "epoch" | "unheld" | "reset", open: string[]): void;
   now?: () => number;
 }
 
@@ -579,6 +582,7 @@ export class Feed {
     const unknown = made(now).filter((m) => !had.includes(m));
     const shortened = seen(now.fold).flatMap((m) => (!unknown.includes(m.message) && (to.get(m.message) ?? 0) < m.text ? [{ message: m.message, from: m.text, to: to.get(m.message) ?? 0 }] : []));
     this.o.restarted?.(why, shortened);
+    if (unknown.length) this.o.turned?.(why, unknown);
     // So the Show is given up, and closes what it has open as it stands. A message that was kept is closed too, and
     // then written whole by the Show that begins: a stop of a stream that has ended changes nothing.
     if (unknown.length) this.leave({});
