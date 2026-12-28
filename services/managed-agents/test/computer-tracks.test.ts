@@ -1065,6 +1065,42 @@ describe("what a session does with repositories", () => {
     expect(told).toEqual([[SID, { ...entry, operation: "mint" }], [SID, { ...entry, operation: "checkout" }]]);
   });
 
+  it("is not taken for a session that is not here", async () => {
+    const told: unknown[] = [];
+    const { socket } = await joined("org_uses_unknown", async (session) => void told.push(session));
+    socket.send(JSON.stringify({ t: "checked-out", sessionId: "cs_uses00000nobody", repos: ["acme/api"] }));
+    socket.send(JSON.stringify({ t: "checked-out", sessionId: SID, repos: ["acme/api"] }));
+    await until(() => told, (all) => all.length > 0, "uses");
+    expect(told).toEqual([SID]);
+  });
+
+  it("lists the repositories again for a name not listed, once in a while, and leaves out one still not found", async () => {
+    const told: unknown[] = [];
+    let listed = 0;
+    const { socket } = await joined("org_uses_relist", async (_session, uses) => void told.push(...uses));
+    const stub = computers().getByName("org_uses_relist");
+    await inside(stub, (instance) => {
+      instance.refreshRepositories = async () => {
+        listed += 1;
+        const all = [{ id: 101, fullName: "acme/api", installationId: 1 }, { id: 102, fullName: "acme/new", installationId: 1 }];
+        instance.put("repositories", JSON.stringify(all));
+        return all;
+      };
+    });
+    const checkedOut = (...repos: string[]) => socket.send(JSON.stringify({ t: "checked-out", sessionId: SID, repos }));
+    checkedOut("acme/new", "acme/gone");
+    await until(() => told, (all) => all.length === 1, "the new one");
+    checkedOut("acme/gone");
+    checkedOut("acme/gone", "acme/api");
+    await until(() => told, (all) => all.length === 2, "the known one");
+    expect(told).toMatchObject([{ id: "102", label: "acme/new" }, { id: "101", label: "acme/api" }]);
+    expect(listed).toBe(1);
+
+    await inside(stub, (instance) => instance.put("named_relisted_at", String(Date.now() - 6 * 60_000)));
+    checkedOut("acme/gone");
+    await until(() => listed, (n) => n === 2, "a later listing");
+  });
+
   it("does not hold up or fail the token when it cannot be recorded", async () => {
     const { socket, frames } = await joined("org_uses_down", () => Promise.reject(new Error("Org is away")));
     socket.send(JSON.stringify({ t: "token", id: "k1", sessionId: SID, repos: ["acme/api"] }));

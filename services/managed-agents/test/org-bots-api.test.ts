@@ -522,7 +522,7 @@ describe("what a bot has used", () => {
     const as = { accountId: w.org, sessionKey: id } as RequestIdentity;
     const told = vi.spyOn(bindings.ORGS, "getByName");
     for (let i = 0; i < 5; i++) await connectionCallSucceeded(env, as, { service: "linear", connection });
-    expect(told.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(told).toHaveBeenCalledTimes(1);
     told.mockRestore();
     expect((await w.call("GET", `/bots/${id}/uses`)).body.uses).toMatchObject([{ kind: "connection", id: "conn_9", operation: "call", label: "Linear as Dana" }]);
   });

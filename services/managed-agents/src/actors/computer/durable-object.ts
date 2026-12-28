@@ -358,6 +358,8 @@ const REPOSITORY_PAGES = 10;
 const DEFINITION_TIMEOUT_MS = 10_000;
 /** A drain re-reads the organization's repositories at most this often (`definitionCheckedAt`). */
 const DEFINITION_RECHECK_MS = 60_000;
+/** How often a checkout of a repository not in the last listing may list them all again. */
+const NAMED_RELIST_MS = 5 * 60_000;
 
 type AlarmPurpose = typeof OWED_PURPOSE | "lifecycle" | "slack" | "idle" | "pool" | "assign" | "billing" | "size" | "model" | "agent" | "recover" | "machine" | "dial" | "fallback" | "org-codex";
 
@@ -3822,12 +3824,17 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
   }
 
-  /** The repositories with these names, with GitHub's ids: as last listed, else listed now. */
+  /**
+   * The repositories with these names, with GitHub's ids: as last listed, else listed now, at most once per
+   * `NAMED_RELIST_MS`, counted from when a listing began, so also one that failed. A name not found is left out.
+   */
   private async repositoriesNamed(names: string[]): Promise<MintedRepository[]> {
     const wanted = new Set(names.map((name) => name.toLowerCase()));
     const among = (listed: ComputerRepository[]) => listed.flatMap(({ id, fullName }) => (id !== undefined && wanted.has(fullName.toLowerCase()) ? [{ id, fullName }] : []));
     const known = among(this.cachedRepositories());
-    return known.length === wanted.size ? known : among(await this.refreshRepositories(await this.installations()));
+    if (known.length === wanted.size || Date.now() - Number(this.setting("named_relisted_at") ?? 0) < NAMED_RELIST_MS) return known;
+    this.put("named_relisted_at", String(Date.now()));
+    return among(await this.refreshRepositories(await this.installations()));
   }
 }
 

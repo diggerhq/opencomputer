@@ -382,8 +382,6 @@ export type UnchangedToGateway =
   | { t: 'model-response'; id: string; status?: number; headers?: Record<string, string>; body?: string; error?: string }
   | { t: 'started'; id: string; sessionId: string; status: 'starting' | 'running' | 'waiting' | 'idle' | 'suspended'; error?: ApiError9 }
   | { t: 'api-result'; id: string; result?: unknown; error?: ApiError9 }
-  /** A session checked repositories out: `owner/name` of each that is at GitHub. Answered by nothing. */
-  | { t: 'checked-out'; sessionId: string; repos: string[] }
   /** The next events under `epoch`, in seq order, at least once. */
   | { t: 'journal'; sessionId: string; epoch: number; events: JournalEvent9[] }
   /** The latest of a session's running subagents, at most once a second. Never journaled. */
@@ -392,7 +390,7 @@ export type UnchangedToGateway =
   | { t: 'ci-result'; id: string; ok: boolean; code?: string; error?: string; index?: number; status?: CiStatus9; drained?: boolean };
 
 export const UNCHANGED_TO_GATEWAY = [
-  'workspace', 'disk', 'model-response', 'started', 'api-result', 'checked-out', 'journal', 'subagent-progress', 'ci-result',
+  'workspace', 'disk', 'model-response', 'started', 'api-result', 'journal', 'subagent-progress', 'ci-result',
 ] as const satisfies ReadonlyArray<UnchangedToGateway['t']>;
 
 export type HostToGateway9 =
@@ -405,6 +403,8 @@ export type HostToGateway9 =
       features?: string[];
     })
   | { t: 'session'; report: SessionReport9 }
+  /** A session checked repositories out: `owner/name` of each that is at GitHub. Answered by nothing. */
+  | { t: 'checked-out'; sessionId: string; repos: string[] }
   /** `sessionId` is absent when a helper several sessions share asks. `history` is a storage path of its own, never made from the id. */
   | { t: 'token'; id: string; sessionId?: string; repos?: string[]; history?: string; kind?: TokenKind9 }
   /** Register a port's public URL (`name`: one DNS label, else one is made), or release a name. */
