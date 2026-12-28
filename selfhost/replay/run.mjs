@@ -106,7 +106,7 @@ async function turn(label, text, thread, limit = 180_000) {
   sent.push({ label, at: m.at });
   if (m.status !== 200) throw new Error(`the gateway answered ${m.status}`);
   if (cohort.cold) (await sleep(2000), host("start"));
-  for (const end = Date.now() + limit; Date.now() < end; await sleep(250)) if (stage(m.at) === "closed") return (await sleep(2000), m); // the writer's last call
+  for (const end = Date.now() + limit; Date.now() < end; await sleep(250)) if (stage(m.at) === "closed") return (m.ms = Date.now() - m.at, await sleep(2000), m); // the pause: the writer's last call
   throw new Error(`run ${label}: the turn sent at ${m.at} did not close in ${limit / 1000} s: ${stage(m.at)}, ${seen.length} rows read`);
 }
 
@@ -128,22 +128,27 @@ const since = Date.now();
 for (let i = 0; i < Number(count); i++) {
   for (const label of LABELS) {
     const m = await turn(label, cohort.text, threads[label]);
-    console.log(JSON.stringify({ cohort: name, label, i, ms: Date.now() - m.at }));
+    console.log(JSON.stringify({ cohort: name, label, i, ms: m.ms }));
   }
 }
 const until = Date.now() + 2000;
 await sleep(5000); // the last rows on their way through the collector
 read();
 
-for (const label of LABELS) {
+// A run's rows are those from a second before one of its messages was sent (the gateway's clock and this one's may
+// differ by less than that) until a second before the next message, whoever's it is. Every run is checked before a
+// byte is written: a cohort with one short run leaves no file and no line in runs.ndjson.
+const runs = LABELS.map((label) => {
   const mine = seen.filter((r) => sent.findLast((m) => m.at - 1000 <= r.at)?.label === label);
   // Its own turns only: a new thread also starts a small turn in the person's own session, which is nobody's message.
   const turns = new Set(sent.filter((m) => m.label === label && m.at >= since).map((m) => turnOf(m.at)));
   const closes = mine.filter((r) => r.event === "turn.closed" && turns.has(r.turn)).length;
   if (closes !== Number(count)) throw new Error(`run ${label}: ${closes} turns closed in its rows, ${count} sent`);
   const file = path.join(dir, `${name}-${label}.ndjson`);
-  writeFileSync(file, mine.map((r) => r.line).join("\n") + "\n");
-  const run = { cohort: name, label, file, since: stamp(since - 1000), until: stamp(until), turns: closes };
+  return { mine, run: { cohort: name, label, file, since: stamp(since - 1000), until: stamp(until), turns: closes } };
+});
+for (const { mine, run } of runs) writeFileSync(run.file, mine.map((r) => r.line).join("\n") + "\n");
+for (const { run } of runs) {
   appendFileSync(path.join(dir, "runs.ndjson"), JSON.stringify(run) + "\n");
   console.log(JSON.stringify(run));
 }

@@ -107,3 +107,22 @@ Slack's own time: the stand-in answers at once, so "shown in Slack" here is
 "the call was answered" (a delay in the stand-in would slow the runner's
 calls alone, since the shadow sends nothing). Rate
 limits, retries after Slack errors and files Slack rejects are not replayed.
+
+## Known traits of the rig
+
+**`model.denied` after every turn** (`reason: route`, `route: other`,
+provider `anthropic-key`). The harness makes one request per turn that is
+neither `POST /v1/messages` nor `POST /v1/messages/count_tokens`, the only
+routes of that profile (`computer/modelproxy/profiles/default.json`), and the
+host's model proxy answers it 404 (`matchRoute` in
+`computer/modelproxy/proxy.go`). The event does not carry the path, so which
+request it is has not been named. It comes after the turn's last Slack call
+and is no part of any measured moment.
+
+## How a difference is taken apart
+
+`split.py ROWS_DIR COHORT...` splits the writer's lag on the first urgent
+batch of each turn into host sent → object received and received → writer
+`requested_at`. `standin-lag.py ROWS_DIR COHORT...` sets the runner's
+`requested_at` against the stand-in's own arrival time for the same call, the
+second source for the runner's side of the table.
