@@ -12,14 +12,14 @@
 //
 // The connection to the API is kept between calls (`keptFetch`): a turn's
 // start reads Org through it, and a new TCP and TLS connection cost that read
-// about 40 ms each turn (work 211). Invariants of the kept connection: it is
-// this side that closes an unused one, before the edge would; a call that
-// finds its kept connection already gone is sent once more on a new one, only
-// when sending twice cannot land twice (a GET, or a write with its
-// Idempotency-Key), and within the same time limit, so it never waits longer.
+// about 40 ms each turn (work 211). It is Node's own `fetch` with Node's own
+// connection pool, told only to keep an unused connection longer than its 4 s.
+// Invariants of the kept connection: it is this side that closes an unused
+// one, before the edge would; a call whose connection was reset before any
+// answer is sent once more, only when sending twice cannot land twice (a GET,
+// or a write with its Idempotency-Key), and within the same time limit, so it
+// never waits longer.
 
-import http from 'node:http';
-import https from 'node:https';
 import net from 'node:net';
 
 /** The public API's prefix on the key's `apiUrl`, the edge's `COMPUTER_API_PREFIX` (spec 34.2). */
@@ -85,43 +85,41 @@ export function askKey(socket: string, refused?: string): Promise<CloudKey> {
 
 /** How long an unused connection is kept: past the ordinary gap between two turns, and short of the 400 s after which Cloudflare closes its side. */
 export const KEPT_IDLE_MS = 300_000;
-/** Statuses a `Response` takes no body with. */
-const BODILESS = new Set([204, 205, 304]);
-/** The kept connection was closed by the other side as this request went out on it. */
-const GONE = new Set(['ECONNRESET', 'EPIPE']);
+/** The connection was closed by the other side before it answered: `fetch`'s `cause.code`. */
+const GONE = new Set(['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET']);
 
 /**
- * `fetch` for the API's JSON calls, over Node's own keep-alive agents: what `cloudApi` sends (method, headers, a
- * string body, a signal) and reads (status, text). No redirects followed, no compression asked for. It names itself
- * as Node's `fetch` did, and a call past its time limit fails with the signal's reason, as there.
+ * The connection pool of Node's own `fetch`, made again with another idle time. Node bundles undici and gives no
+ * documented name for its `Agent`; the one `fetch` uses is on this symbol once `fetch` has been read. The package
+ * from npm is no substitute: its `Agent` is refused by Node's `fetch` when their versions differ, and loading its
+ * own `fetch` costs each runner about 30 ms. Undefined when a Node has no such handle: `fetch` then keeps its 4 s
+ * (cloud.test.ts fails on that Node).
  */
+export function keptPool(idleMs: number): object | undefined {
+  void globalThis.fetch;
+  const Agent = (globalThis as Record<symbol, any>)[Symbol.for('undici.globalDispatcher.1')]?.constructor;
+  if (typeof Agent !== 'function' || Agent === Object) return undefined;
+  try {
+    // `keepAliveMaxTimeout`: a server that names its own idle time is believed only up to ours.
+    return new Agent({ keepAliveTimeout: idleMs, keepAliveMaxTimeout: idleMs });
+  } catch {
+    return undefined;
+  }
+}
+
+/** Node's `fetch` on a pool that keeps an unused connection `idleMs`, with the one resend described at the top. */
 export function keptFetch(idleMs = KEPT_IDLE_MS): typeof fetch {
-  // `timeout`: Node's agent closes a free socket that stays unused this long. Free sockets do not hold the process open.
-  const kept = { keepAlive: true, timeout: idleMs, maxFreeSockets: 4 };
-  const agents = { 'http:': new http.Agent(kept), 'https:': new https.Agent(kept) };
-  const send = (url: URL, init: RequestInit, again: boolean): Promise<Response> =>
-    new Promise((resolve, reject) => {
-      const headers = { 'user-agent': 'node', accept: '*/*', ...(init.headers as Record<string, string>) };
-      const web = url.protocol === 'http:' ? ('http:' as const) : ('https:' as const);
-      const req = (web === 'http:' ? http : https).request(url, { agent: agents[web], method: init.method, headers, signal: init.signal ?? undefined }, (res) => {
-        const parts: Buffer[] = [];
-        res.on('data', (d: Buffer) => parts.push(d));
-        res.on('error', reject);
-        res.on('end', () => {
-          const status = res.statusCode ?? 502;
-          const type = res.headers['content-type'];
-          resolve(new Response(BODILESS.has(status) ? null : Buffer.concat(parts), { status, headers: type ? { 'content-type': type } : {} }));
-        });
-      });
-      req.on('error', (e: NodeJS.ErrnoException) => {
-        if (init.signal?.aborted) return reject(init.signal.reason);
-        const safe = init.method === 'GET' || 'idempotency-key' in headers;
-        if (again && safe && req.reusedSocket && GONE.has(e.code ?? '')) send(url, init, false).then(resolve, reject);
-        else reject(e);
-      });
-      req.end(init.body as string | undefined);
-    });
-  return ((url: URL, init: RequestInit = {}) => send(new URL(url), init, true)) as typeof fetch;
+  let pool: { dispatcher?: object } | undefined; // made at the first call: a runner that calls nothing makes none
+  return (async (url: URL, init: RequestInit = {}) => {
+    const o = { ...init, ...(pool ??= { dispatcher: keptPool(idleMs) }) } as RequestInit;
+    try {
+      return await fetch(url, o);
+    } catch (e: any) {
+      const safe = init.method === 'GET' || 'idempotency-key' in ((init.headers ?? {}) as Record<string, string>);
+      if (!safe || init.signal?.aborted || !GONE.has(e?.cause?.code)) throw e;
+      return fetch(url, o);
+    }
+  }) as typeof fetch;
 }
 
 export function cloudApi(o: { key: (refused?: string) => Promise<CloudKey>; fetch?: typeof fetch; now?: () => number }): CloudApi {
@@ -130,9 +128,12 @@ export function cloudApi(o: { key: (refused?: string) => Promise<CloudKey>; fetc
   let held: Promise<CloudKey> | undefined;
   /** The asking under way: calls that find no usable key together wait for one answer of the host's. */
   let asking: Promise<CloudKey> | undefined;
-  const key = async (refused?: string) => {
+  const key = async (refused?: string): Promise<CloudKey> => {
     const k = held && (await held.catch(() => undefined));
     if (k && k.token !== refused && Date.parse(k.expiresAt) - now() > 5 * 60_000) return k;
+    // An asking begun without this refusal may answer with the refused key again: then it is asked once more, naming it.
+    const joined = asking && (await asking);
+    if (joined && joined.token !== refused) return joined;
     asking ??= (held = o.key(refused)).finally(() => (asking = undefined));
     return asking;
   };

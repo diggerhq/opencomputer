@@ -1,7 +1,7 @@
 import http from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cloudApi, keptFetch } from './cloud.js';
+import { cloudApi, KEPT_IDLE_MS, keptFetch, keptPool } from './cloud.js';
 
 function rig(replies: Array<{ status: number; body?: unknown }>, expiresIn = 3_600_000) {
   const asked: Array<{ url: string; init: any }> = [];
@@ -63,6 +63,26 @@ describe('cloudApi', () => {
   });
 });
 
+describe('a refused key', () => {
+  it('is not taken again from an asking that began without the refusal', async () => {
+    const asked: Array<string | undefined> = [];
+    const answers: Array<(token: string) => void> = [];
+    const api = cloudApi({
+      now: () => 0,
+      key: (refused) => (asked.push(refused), new Promise((r) => answers.push((token) => r({ token, expiresAt: new Date(3_600_000).toISOString(), apiUrl: 'https://api.test/' })))),
+      fetch: (async (_u: URL, init: RequestInit) => new Response('{}', { status: (init.headers as Record<string, string>).authorization === 'Bearer old' ? 401 : 200 })) as never,
+    });
+    api.ready!(); // the asking begun at the bind, which the host answers with the key it holds
+    const call = api.call('GET', '/a');
+    answers[0]('old');
+    await new Promise((r) => setImmediate(r));
+    api.ready!(); // nothing: the refused call's asking is under way
+    answers[1]('new');
+    expect(await call).toEqual({});
+    expect(asked).toEqual([undefined, 'old']);
+  });
+});
+
 // A new connection cost each turn's Org read about 40 ms (work 211); a kept one that fails a call would cost a turn its start.
 describe('keptFetch', () => {
   const servers: http.Server[] = [];
@@ -86,16 +106,17 @@ describe('keptFetch', () => {
   }
   const api = (url: string, f = keptFetch()) => cloudApi({ fetch: f, key: async () => ({ token: 'k', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), apiUrl: url }) });
 
-  it('sends every call on one connection, kept between them, and reads a reply with no body', async () => {
+  it('sends a later read on the connection of the one before, kept between them, and reads a reply with no body', async () => {
     const t = await serve();
     const a = api(t.url);
     expect(await a.call('GET', '/work/threads/s/start')).toEqual({ n: 1 });
     await new Promise((r) => setTimeout(r, 30));
-    expect(await a.call('POST', '/x', { body: { a: 1 }, key: 'toolu_1' })).toEqual({ n: 2 });
-    expect(await a.call('DELETE', '/empty')).toBeNull();
+    expect(await a.call('GET', '/work/threads/s/start')).toEqual({ n: 2 });
     expect(t.sockets.size).toBe(1);
-    expect(t.seen[0].agent).toBe('node'); // as Node's fetch named itself: the edge has seen no other
-    expect(t.seen.map((s) => [s.method, s.key])).toEqual([['GET', undefined], ['POST', 'toolu_1'], ['DELETE', undefined]]);
+    expect(await a.call('POST', '/x', { body: { a: 1 }, key: 'toolu_1' })).toEqual({ n: 3 });
+    expect(await a.call('DELETE', '/empty')).toBeNull();
+    expect(t.seen[0].agent).toBe('node'); // it is Node's fetch: the edge has seen no other
+    expect(t.seen.map((s) => [s.method, s.key])).toEqual([['GET', undefined], ['GET', undefined], ['POST', 'toolu_1'], ['DELETE', undefined]]);
   });
 
   it('closes a connection nothing used for the idle time, and the next call opens another', async () => {
@@ -118,15 +139,21 @@ describe('keptFetch', () => {
     }
   });
 
-  it('does not repeat a write that names no Idempotency-Key, nor a call that failed on a new connection', async () => {
+  it('does not repeat a write that names no Idempotency-Key, and repeats no call twice', async () => {
     const bare = await serve(2);
     const a = api(bare.url);
     await a.call('GET', '/a');
-    await expect(a.call('POST', '/x', { body: {} })).rejects.toMatchObject({ code: 'ECONNRESET' });
+    await expect(a.call('POST', '/x', { body: {} })).rejects.toMatchObject({ cause: { code: expect.stringMatching(/ECONNRESET|UND_ERR_SOCKET/) } });
     expect(bare.seen).toHaveLength(2);
-    const fresh = await serve(1);
-    await expect(api(fresh.url).call('GET', '/a')).rejects.toMatchObject({ code: 'ECONNRESET' });
-    expect(fresh.seen).toHaveLength(1);
+    const dead = await serve();
+    servers.at(-1)!.removeAllListeners('request').on('request', (req) => (dead.seen.push({ method: req.method!, socket: req.socket }), req.socket.destroy()));
+    await expect(api(dead.url).call('GET', '/a')).rejects.toMatchObject({ cause: { code: expect.stringMatching(/ECONNRESET|UND_ERR_SOCKET/) } });
+    expect(dead.seen).toHaveLength(2);
+  });
+
+  // The pool is Node's own, reached by a name Node does not document (cloud.ts): a Node without it would silently keep 4 s.
+  it('finds the pool of this Node\'s fetch', () => {
+    expect(keptPool(KEPT_IDLE_MS)).toBeDefined();
   });
 
   it('gives up at the time limit, a resent call within the same one', async () => {
