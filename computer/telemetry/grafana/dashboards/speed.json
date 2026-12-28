@@ -314,7 +314,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT $__timeInterval(occurred_at) AS time, quantile(0.95)(duration_ms) AS p95, count() AS n FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('ack.done') AND NOT synthetic LIMIT 1 BY event_id) GROUP BY time ORDER BY time"
+          "rawSql": "SELECT $__timeInterval(occurred_at) AS time, quantileIf(0.95)(duration_ms, 1) AS p95, countIf(duration_ms IS NOT NULL AND 1) AS n FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('ack.done') AND NOT synthetic LIMIT 1 BY event_id) GROUP BY time ORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -472,7 +472,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT $__timeInterval(occurred_at) AS time, quantile(0.95)(latency_ms) AS p95, count() AS n FROM (SELECT * FROM steers WHERE $__timeFilter(occurred_at) AND NOT synthetic) GROUP BY time ORDER BY time"
+          "rawSql": "SELECT $__timeInterval(occurred_at) AS time, quantileIf(0.95)(latency_ms, by = 'person') AS p95, countIf(latency_ms IS NOT NULL AND by = 'person') AS n FROM (SELECT * FROM steers WHERE $__timeFilter(occurred_at) AND NOT synthetic) GROUP BY time ORDER BY time"
         }
       ],
       "fieldConfig": {

@@ -68,17 +68,15 @@ SQL >
     SELECT if(p.protocol = '', 'v3', p.protocol) AS protocol, s.latency_ms AS k6_ms
     FROM
         (
-            SELECT session_key, occurred_at, toInt64(dateDiff('millisecond', assumeNotNull(sent_at), occurred_at)) AS latency_ms
-            FROM calvin_events
+            SELECT session_key, occurred_at, assumeNotNull(latency_ms) AS latency_ms
+            FROM steers
             WHERE
-                event_name = 'prompt.pushed'
-                AND JSONExtractBool(data, 'steer')
-                AND sent_at IS NOT NULL
+                latency_ms IS NOT NULL
+                AND by = 'person'
                 AND occurred_at >= {{ DateTime(since, required=True) }}
                 AND occurred_at < {{ DateTime(until, required=True) }}
                 {% if defined(org_id) %} AND org_id = {{ String(org_id) }} {% end %}
                 {% if not defined(include_synthetic) %} AND synthetic = false {% end %}
-            LIMIT 1 BY event_id
         ) AS s
     ASOF LEFT JOIN sbp_protocol AS p ON p.session_key = s.session_key AND s.occurred_at >= p.started_at
 
