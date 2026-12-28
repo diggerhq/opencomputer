@@ -690,7 +690,8 @@ describe("the Computer actor of tracks and threads", () => {
     hold = false;
     watched = true;
     await stub.watch(SESSION(1), Date.now() + 60_000);
-    answers[0]!();
+    // Answered from inside the object that waits on it.
+    await inside(stub, () => answers[0]!());
     await sleep(20);
     delta(SESSION(1), "h");
     await settled();
