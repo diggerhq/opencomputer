@@ -165,6 +165,13 @@ export type FoldInput = { at: number } & (
    * ended, a tool begins, or the message closes; then it is written whole. Without it, it is written whole now.
    */
   | { type: 'woken'; hold?: true }
+  /**
+   * The log this state was folded from no longer holds it (another writer replaced events it took), and another fold
+   * begins in its place. Every message this one has open in Slack is closed as it stands: a stream is stopped, and
+   * nothing is written, so no message gets shorter and none is left streaming. After this the fold asks for nothing
+   * but those stops, and hears only the outcomes of its messages' calls.
+   */
+  | { type: 'left' }
 );
 
 export interface FoldOut {
@@ -285,6 +292,10 @@ export interface Fold {
   /** Streaming is refused for this workspace and token: messages open in edit mode. */
   streaming: boolean;
   flushMs: number;
+  /** Given up (`left`): it only ends the streams it has open. */
+  left?: true;
+  /** It began where another fold of this session was given up: the keys of what it makes end with this. */
+  from?: string;
   /** Calls and ids minted so far. */
   n: number;
   minted: number;
@@ -335,8 +346,9 @@ export interface Fold {
   compacting?: { id: string; started: number; paused: boolean; before?: number };
 }
 
-export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: number; foldAt?: number }): Fold {
+export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: number; foldAt?: number; from?: string }): Fold {
   return {
+    ...(o.from === undefined ? {} : { from: o.from }),
     session: o.session,
     streaming: o.streaming ?? true,
     flushMs: o.flushMs ?? 600,
@@ -379,6 +391,10 @@ interface Ctx {
 
 export function step(f: Fold, i: FoldInput): FoldOut {
   const c: Ctx = { f, at: i.at, calls: [] };
+  if (i.type === 'left' || f.left) {
+    left(c, i);
+    return { calls: c.calls };
+  }
   switch (i.type) {
     case 'message':
       c.turn = i.turn;
@@ -412,6 +428,11 @@ function call(c: Ctx, body: Body, heardBy?: Fold['out'][string]) {
   const f = c.f;
   const n = ++f.n;
   const person = body.to === 'message' ? f.msgs[body.message]?.person : f.person;
+  // What this fold makes is its own: under another fold's key it would be that fold's message, and write it over.
+  if (f.from !== undefined) {
+    if (body.to === 'message' && (body.intent.op === 'start' || body.intent.op === 'post')) body = { ...body, key: `${body.key ?? body.message}@${f.from}` };
+    else if (body.to === 'thread' || body.to === 'log') body = { ...body, key: `${body.key}@${f.from}` };
+  }
   c.calls.push({ n, ...(person ? { person } : {}), ...body });
   if (heardBy) c.f.out[`c${n}`] = heardBy;
 }
@@ -902,6 +923,28 @@ function woken(c: Ctx, hold: boolean) {
     if (!resent) for (const [n, who] of Object.entries(f.out)) if (who.message === m.name) delete f.out[n];
     feed(c, m, { type: held ? 'doubt' : 'unknown' });
   }
+}
+
+/** The fold is given up (`left`): each message is closed as it stands, by its writer alone. */
+function left(c: Ctx, i: FoldInput) {
+  const f = c.f;
+  const leave = (m: Msg, input: In) => {
+    const o = write(m.w, { ...input, at: c.at } as WriterInput);
+    if (o.intent) call(c, { to: 'message', message: m.name, intent: o.intent }, { message: m.name });
+  };
+  if (!f.left) {
+    f.left = true;
+    f.timers = [];
+    for (const m of Object.values(f.msgs)) leave(m, { type: 'leave' });
+    return;
+  }
+  if (i.type !== 'done' && i.type !== 'failed' && i.type !== 'unknown') return;
+  const who = f.out[`c${i.call}`];
+  delete f.out[`c${i.call}`];
+  const m = who?.message === undefined ? undefined : f.msgs[who.message];
+  if (!m) return;
+  if (i.type === 'done') leave(m, { type: 'done', ...(i.ts === undefined ? {} : { ts: i.ts }) });
+  else leave(m, i.type === 'failed' ? { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }) } : { type: 'unknown' });
 }
 
 /** What the fold has of each held message is now what the log has: see `woken`. */
