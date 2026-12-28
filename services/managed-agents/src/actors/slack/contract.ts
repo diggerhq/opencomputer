@@ -1,6 +1,7 @@
 // The Slack actor's contract (tracks and threads, spec 36.6): its RPC methods and their values.
 // Types only; nothing here runs.
 
+import type { ThreadWriterBinder } from "../thread-writer/contract.js";
 import type { Principal } from "../../auth/principal.js";
 import type { Reply } from "../../durable/rpc-reply.js";
 import type { CalvinPerson } from "../../host-protocol/person.js";
@@ -31,7 +32,7 @@ export type BillingNotice =
 /** `shown`: posted now; `known`: already told, or nobody to tell; `missed`: Slack did not take it, so it may be owed again. */
 export type BillingNoticeResult = "shown" | "known" | "missed";
 
-export interface SlackRpc {
+export interface SlackRpc extends ThreadWriterBinder {
   /**
    * Deduplicated, queued; the edge acknowledges Slack after it. `unlinked`: an event for a workspace
    * this organization is not linked to (any more), nothing kept; the edge's remembered link was stale.

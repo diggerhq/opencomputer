@@ -2,7 +2,7 @@
 // its settings, and the added `link`, `thread`, `meta` and `acks` (the message whose status or 👀 a
 // thread shows, so `notify` can take it off). Slack's event ids go to the shared module's `idem`, so
 // `slack_events` is not here, and its queue is owed `process` calls, so `slack_queue` is not either.
-// One step until the first deploy: the steps before it were folded in, as nothing had stored them yet.
+// The first step holds every one from before the first deploy, folded in, as nothing had stored them yet.
 
 import { type Sql } from "../../durable/sql.js";
 
@@ -42,4 +42,6 @@ export const STEPS: ((sql: Sql) => void)[] = [
     `.split(";"))
       if (statement.trim()) sql.exec(statement);
   },
+  // The writer of a session's Slack thread (writers.ts).
+  (sql) => sql.exec("CREATE TABLE writer (session_id TEXT PRIMARY KEY, id TEXT UNIQUE, gone INTEGER NOT NULL DEFAULT 0)"),
 ];

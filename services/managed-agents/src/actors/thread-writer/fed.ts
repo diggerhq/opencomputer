@@ -16,7 +16,7 @@ import { NOT_BEGUN_MS, REREAD_MOST_MS, REREAD_MS, type ThreadFed, type ThreadHol
 import { begun, Feed, type At, type FedDelta, type FedEvent, type FeedOptions, type Kept, type Shortened } from "./feed.js";
 import { fresh, sender, type Sends } from "./show.js";
 import type { SlackPlace } from "./slack-thread.js";
-import { about, advance, holds, mark, marked, read } from "./store.js";
+import { about, advance, holds, mark, marked, read, retired } from "./store.js";
 
 export interface FedOptions {
   sql: Sql;
@@ -49,6 +49,13 @@ export class Fed {
 
   constructor(private readonly o: FedOptions) {}
 
+  /** The session is deleted (the object's `erase`): the Feed sends and stores nothing more, and what it held goes. */
+  end(): void {
+    this.now?.feed.end();
+    this.now = undefined;
+    this.covered = undefined;
+  }
+
   /**
    * The thread was bound to `session` (the object's `open`). `began`: by this call, so nothing can have been missed;
    * otherwise the Feed, if this object has none, is one that woke.
@@ -73,6 +80,8 @@ export class Fed {
     if (!feed) return false;
     const before = feed.stands.seq;
     const { seq, busy } = await feed.reread(REREAD_MS);
+    // Deleted while the log was read: nothing is said or armed for it.
+    if (retired(this.o.sql)) return false;
     // What the thread was not told and the log held: how often the feed's calls are lost. An upper bound: events said
     // while the read was out count too. `woke`: the alarm woke this object, which reads from the stored cursor whether
     // or not a call was lost, so its count says nothing about loss.
@@ -118,6 +127,8 @@ export class Fed {
       send: this.sender(row, place, () => made),
       log: (after) => this.o.log(session, after),
       keep: (k, level) => {
+        // After `erase` there is no row, so this would write nothing; neither is the dispatch asked anything.
+        if (retired(this.o.sql)) return;
         advance(this.o.sql, row, { epoch: k.epoch, cursor: k.cursor }, k);
         // The mark `open` left (the dispatch's `ahead`) goes with the turn's last store: an object that wakes after
         // it reads nothing from Slack before its first message.
@@ -170,6 +181,7 @@ export class Fed {
       lost: (key, lost) => (held ? this.o.lost(state, key, lost) : Promise.resolve({ type: "done" })),
     });
     return (call) => {
+      // A writer whose session is deleted has no row (store.ts `erase`): every call a Feed still makes ends here.
       const now = read(this.o.sql);
       if (!now || now.session !== state.session || now.generation !== state.generation || now.holder !== state.holder) return Promise.resolve({ type: "stale" });
       return send(call);

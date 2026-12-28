@@ -753,7 +753,7 @@ describe("the Computer actor of tracks and threads", () => {
     await until(() => frames, (all) => all.some((frame) => frame.t === "api"), "the turn at the host: it waited for neither");
     const row = () => inside(stub, (_instance, state) => state.storage.sql.exec("SELECT thread_writer FROM sessions WHERE session_id = ?", SESSION(1)).one().thread_writer);
     await until(row, (id) => id === writer, "the id in the session's row");
-    expect(asked).toEqual([[`T${org}:C1:1.2`, SESSION(1)]]);
+    expect(asked).toEqual([[`T${org}:C1:1.2`, SESSION(1), expect.stringMatching(/^[0-9a-f]{64}$/)]]);
     // The first `open` failed: it is owed, and the alarm says it again.
     await until(() => opens, (all) => all.length === 1, "the owed open");
     expect(opens[0]).toMatchObject({ org, machine: org, session: SESSION(1), surface: { id: "sf_1", thread }, epoch: 3, seq: 7 });

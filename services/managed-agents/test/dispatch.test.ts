@@ -21,19 +21,24 @@ class Thread {
   reads = 0;
   unreadable = false;
   recovered: string[] = [];
+  blind: string[] = [];
   /** Runs while a call is out, after it landed. */
   during?: () => void;
+  /** Runs while the thread is read. */
+  reading?: () => void;
 
   dispatch(sql: Sql): Dispatch {
     return new Dispatch(sql, {
       call: (call) => this.call(call),
       find: async (key) => {
         this.reads += 1;
+        this.reading?.();
         if (this.unreadable) throw new Error("ratelimited");
         return this.messages.find((m) => m.key === key)?.id;
       },
-      holds: (generation) => generation === this.generation,
+      holds: (generation) => generation === undefined || generation === this.generation,
       recovered: (what) => void this.recovered.push(what),
+      blind: (method: string) => void this.blind.push(method),
       now: () => this.clock,
       sleep: async (ms) => void (this.clock += ms),
     });
@@ -120,6 +125,7 @@ describe("dispatch", () => {
       const from = thread.clock;
       expect(await d.create("b", post("b", "two"), 1)).toEqual({ type: "done", id: "m2" });
       expect(thread.clock - from).toBeGreaterThanOrEqual(LANDING_MS);
+      expect(thread.blind).toEqual([]);
       expect(await d.repeat(update("m1", "one, edited"), 1)).toEqual({ type: "done" });
       expect(await d.once(append("m2", "!"), 1)).toEqual({ type: "unknown" });
       expect(thread.texts).toEqual(["one, edited", "two!"]);
@@ -143,6 +149,38 @@ describe("dispatch", () => {
     });
   });
 
+  it("a create that landed and cannot be looked for is there alone for two minutes, and then twice", async () => {
+    await withThread("unreadable-landed", async (sql, thread) => {
+      const d = thread.dispatch(sql);
+      const from = thread.clock;
+      const sent: number[] = [];
+      thread.during = () => void sent.push(thread.clock - from);
+      thread.unreadable = true;
+      thread.faults = { post: ["lost"] };
+      expect(await d.create("a", post("a", "one"), 1)).toEqual({ type: "done", id: "m2" });
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toBeGreaterThanOrEqual(UNREADABLE_MS);
+      expect(thread.texts).toEqual(["one", "one"]);
+      expect(thread.blind).toEqual(["post"]);
+    });
+  });
+
+  it("a limit on a blind retry keeps the earlier send searchable when history returns", async () => {
+    await withThread("blind-limit", async (sql, thread) => {
+      const d = thread.dispatch(sql);
+      const from = thread.clock;
+      thread.unreadable = true;
+      thread.faults = { post: ["lost", "limit"] };
+      thread.reading = () => {
+        if (thread.clock - from >= UNREADABLE_MS + 30_000) thread.unreadable = false;
+      };
+      expect(await d.create("a", post("a", "one"), 1)).toEqual({ type: "done", id: "m1" });
+      expect(thread.calls).toEqual(["post", "post"]);
+      expect(thread.texts).toEqual(["one"]);
+      expect(thread.blind).toEqual([]);
+    });
+  });
+
   it("evicted while a create is out: the next instance finds it, and says when it holds something older", async () => {
     await withThread("evicted", async (sql, thread) => {
       thread.faults = { post: ["hang"] };
@@ -156,7 +194,7 @@ describe("dispatch", () => {
     });
   });
 
-  it("ahead, a create leaves before its row is written; an instance that finds the mark looks once before its first", async () => {
+  it("ahead, a create leaves before its row is written; a replay checks missing keys until level", async () => {
     await withThread("ahead", async (sql, thread) => {
       const order: string[] = [];
       const d = thread.dispatch({ ...sql, exec: (query, ...params) => (/^(INSERT|UPDATE)/.test(query) && order.push("write"), sql.exec(query, ...params)) });
@@ -175,19 +213,19 @@ describe("dispatch", () => {
       await next.owed(post("n", "notice"), "n");
       expect(await next.create("c", post("c", "three"), 1)).toEqual({ type: "done", id: "m3", earlier: true });
       expect(await next.create("d", post("d", "four"), 1)).toEqual({ type: "done", id: "m5" });
-      expect(thread.reads).toBe(1);
+      expect(thread.reads).toBe(2);
 
       // Ended in order: the next instance has nothing to look for.
       next.level();
       const later = thread.dispatch(sql);
       later.ahead();
       await later.create("e", post("e", "five"), 1);
-      expect(thread.reads).toBe(1);
+      expect(thread.reads).toBe(2);
 
       await thread.dispatch(sql).create("f", post("f", "six"), 1);
       thread.unreadable = true;
       await thread.dispatch(sql).create("g", post("g", "seven"), 1);
-      expect(thread.recovered).toEqual(["found", "absent", "unreadable"]);
+      expect(thread.recovered).toEqual(["found", "absent", "absent", "unreadable"]);
     });
   });
 
@@ -201,6 +239,25 @@ describe("dispatch", () => {
       expect(await next).toEqual({ type: "done", id: "m1", earlier: true });
       expect(thread.calls).toEqual(["post"]);
       expect(thread.texts).toEqual(["one"]);
+    });
+  });
+
+  it("a newer generation while a lost create is looked for: the old one does not send it again", async () => {
+    await withThread("generation-look", async (sql, thread) => {
+      // Lost, looked for until it counts as not there, and taken over during that last look.
+      const from = thread.clock;
+      thread.faults = { post: ["dropped"] };
+      thread.reading = () => void (thread.clock - from >= LANDING_MS && (thread.generation = 2));
+      expect(await thread.dispatch(sql).create("a", post("a", "one"), 1)).toEqual({ type: "stale" });
+      expect(thread.calls).toEqual(["post"]);
+
+      // The look an instance makes when the one before it was ahead.
+      thread.reading = undefined;
+      thread.dispatch(sql).ahead();
+      const next = thread.dispatch(sql);
+      thread.reading = () => void (thread.generation = 3);
+      expect(await next.create("b", post("b", "two"), 2)).toEqual({ type: "stale" });
+      expect(thread.calls).toEqual(["post"]);
     });
   });
 
@@ -227,7 +284,7 @@ describe("dispatch", () => {
     });
   });
 
-  it("an owed post takes its turn in the queue; a limited or lost one waits in its row, not in the queue", async () => {
+  it("an owed post holds its place through a limit and recovery", async () => {
     await withThread("owed", async (sql, thread) => {
       const d = thread.dispatch(sql);
       const run = (now: number) => owed.run(sql, (_call, body) => d.owed((body as { call: Call }).call, (body as { key?: string }).key).then(() => {}), now, () => undefined);
@@ -238,10 +295,10 @@ describe("dispatch", () => {
       await running;
       expect(thread.texts).toEqual(["notice", "answer"]);
 
-      thread.faults = { post: ["lost"] };
+      thread.faults = { post: ["limit", "dropped", "lost"] };
       owe("n2", "second");
-      await run(Date.now());
-      await d.once(append("m2", " goes on"), 1);
+      await Promise.all([run(Date.now()), d.once(append("m2", " goes on"), 1)]);
+      expect(thread.calls.slice(-4)).toEqual(["post", "post", "post", "append"]);
       expect(thread.texts).toEqual(["notice", "answer goes on", "second"]);
       await run(Date.now() + 5_000);
       expect(thread.texts).toEqual(["notice", "answer goes on", "second"]);
@@ -250,5 +307,45 @@ describe("dispatch", () => {
       thread.faults = { post: ["refuse"] };
       expect(await d.owed(post("n3", "never"), "n3")).toBe("channel_not_found");
     });
+  });
+});
+
+it("releases the queue after persistent limits", async () => {
+  await withThread("persistent-limit", async (sql, thread) => {
+    thread.faults = { post: Array(20).fill("limit") };
+    const d = thread.dispatch(sql);
+    expect(await d.create("a", post("a", "one"), 1)).toMatchObject({ type: "failed" });
+    expect(await d.repeat(update("1", "two"), 1)).toEqual({ type: "done" });
+  });
+});
+
+it("searches from the send even when the timeout is longer than clock skew", async () => {
+  await withThread("long-timeout", async (sql, thread) => {
+    const sent = thread.clock;
+    let sends = 0;
+    const d = new Dispatch(sql, {
+      holds: () => true,
+      now: () => thread.clock,
+      sleep: async (ms) => void (thread.clock += ms),
+      call: async () => {
+        sends++;
+        thread.clock += 10_000;
+        return { did: "unknown", code: "timeout" };
+      },
+      find: async (_key, _call, since) => since <= sent ? "1" : undefined,
+    });
+    expect(await d.create("a", post("a", "once"), 1)).toEqual({ type: "done", id: "1" });
+    expect(sends).toBe(1);
+  });
+});
+
+it("does not spend the recovery lookup on a file that becomes ready first on replay", async () => {
+  await withThread("reordered", async (sql, thread) => {
+    thread.dispatch(sql).ahead();
+    thread.messages.push({ id: "m1", key: "a", text: "already there" });
+    const next = thread.dispatch(sql);
+    await next.create("file", post("file", "file"), 1);
+    await next.create("a", post("a", "already there"), 1);
+    expect(thread.texts).toEqual(["already there", "file"]);
   });
 });

@@ -1,6 +1,8 @@
 // The thread writer (design 029 3.5, S4): one object per Slack thread, the only thing of the platform's
 // that writes to it. It folds the session's stream into what the thread should show, and sends that
-// in order. Reached by the id the organization's Slack object bound to the thread, never by a name.
+// in order. Made in the city of its session's Computer and reached by the id the organization's Slack object keeps for
+// the session (claim.ts): one of several made, so it stores nothing before its first `open`, `post` or `erase`. It is
+// one session's in one thread for good; when the session is deleted it stays, retired.
 //
 // Until the handoff (S7) the runner holds every thread: the writer folds and reports, and calls nothing in Slack.
 
@@ -103,22 +105,27 @@ export interface ThreadPost {
   key?: string;
 }
 
-/**
- * What the Computer asks of the organization's Slack object for a session whose row has no writer (one from before
- * threads had one): bind the writer of the thread named `key` (`sessionKey`) if it has none, and answer its id when
- * `session` holds the thread; null when it does not.
- */
+/** What the organization's Slack object, which keeps every session's writer, answers a claim (claim.ts). */
 export interface ThreadWriterBinder {
-  threadWriter(key: string, session: string): Promise<string | null>;
+  /**
+   * The writer of `session` in the thread named `key` (`sessionKey`): `candidate` when it had none, else the one it
+   * has. Null when the session does not hold the thread, or is deleted: it has no writer then, and nothing was stored.
+   */
+  threadWriter(key: string, session: string, candidate: string): Promise<string | null>;
 }
 
 export interface ThreadWriterRpc {
-  /** Owe the thread a post: committed when this returns, sent after, retried for about nine minutes. */
-  post(input: ThreadPost): Promise<void>;
+  /**
+   * Owe the thread a post. `taken`: committed when this returns, sent after, retried for about nine minutes; said again
+   * it is taken again, whoever holds the thread by then. `not_holder`: the runner writes the thread, so the caller
+   * posts it. `gone`: the session is deleted, and nobody does.
+   */
+  post(input: ThreadPost): Promise<"taken" | "not_holder" | "gone">;
   /**
    * The session is about to produce output for this thread: at dispatch, before the turn goes to the host.
    * Commits which session the thread shows. Said again for every turn; the caller does not wait for it, and owes
-   * one that failed. It arms the object's alarm to read the session's log again until the turn has ended (`REREAD_MS`):
+   * one that failed. One for another session or thread, or after `erase`, is dropped with an event, and nothing below
+   * happens. It arms the object's alarm to read the session's log again until the turn has ended (`REREAD_MS`):
    * what is said after it is best effort, and the log is what the thread comes to show either way.
    */
   open(input: ThreadOpen): Promise<void>;
@@ -133,4 +140,8 @@ export interface ThreadWriterRpc {
   committed(input: ThreadFed & { seq: number }): Promise<void>;
   /** The row, or null for a thread nothing was opened on. */
   state(): Promise<ThreadState | null>;
+  /** The city it runs in, or null when not known. Stores nothing. */
+  city(): Promise<string | null>;
+  /** The session is deleted: all it stores goes, and no later call or continuation writes or sends. Said again it does nothing more. */
+  erase(): Promise<void>;
 }

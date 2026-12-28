@@ -88,6 +88,17 @@ export const CATALOG = {
   // own call is compared with (pipe `slack_shadow`), found by `session_key` and the turn (`public_turn_id`, absent
   // outside one). The text is named by where it lies, never carried.
   'shadow.call': gateway('public_turn_id', 'method', 'requested_at', 'generation', 'text_chars', 'first_item', 'first_offset', 'last_item', 'last_offset'),
+  // A create with a stored send time was retried after two minutes without readable history. A possible duplicate.
+  'thread.blind_resend': gateway('method'),
+  // What Slack would not take, not told to its session for good: `reason` gone (the host has not had the session for ten minutes) | late
+  // (owed for 23 h: the host may have forgotten the key). And at each retry, what still waits.
+  'thread.lost_dropped': gateway('reason', 'kind', 'age_ms'),
+  'thread.lost_owed': gateway('count', 'oldest_ms'),
+  // A session's writer asked for at a dispatch (`kept` claimed | had_one | none: it holds no thread). `wanted`: the Computer's city;
+  // `city`: where the one offered was made, of `made` tries. The share with `same_city` false is what a move of placement would show in.
+  'thread.writer_claimed': gateway('kept', 'wanted', 'city', 'same_city', 'made'),
+  // A session's turn was announced to a writer that is not its own: `reason` retired (its session was deleted) | session | thread.
+  'thread.open_refused': gateway('reason'),
   'host.connected': gateway('host_version'),
   'host.disconnected': gateway('host_version', 'close_code'),
   'interaction.received': gateway('kind'),

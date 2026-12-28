@@ -9,28 +9,29 @@ import { platformPrincipal } from "../../auth/principal.js";
 import { alarms } from "../../durable/alarms.js";
 import { cursor } from "../../durable/cursor.js";
 import { Dispatch } from "../../durable/dispatch.js";
-import { migrate } from "../../durable/migrations.js";
+import { migrate, migrated } from "../../durable/migrations.js";
 import { errorText, owed } from "../../durable/outbox.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import type { TelemetryEnv } from "../../telemetry/gateway.js";
 import { emitter } from "../../telemetry/log-emitter.js";
+import { cityHere } from "../../deployment-region.js";
 import { logOf, slackOf, type ActorEnv } from "../addresses.js";
-import { REREAD_MS, REREAD_PURPOSE, THREAD_GROUP, type ThreadFed, type ThreadOpen, type ThreadPost, type ThreadState, type ThreadWriterRpc } from "./contract.js";
+import { REREAD_MS, REREAD_PURPOSE, type ThreadFed, type ThreadOpen, type ThreadPost, type ThreadState, type ThreadWriterRpc } from "./contract.js";
 import { Fed } from "./fed.js";
 import type { At, FedDelta, FedEvent, FeedOptions } from "./feed.js";
-import { named, SlackPlace } from "./slack-thread.js";
-import { STEPS, bind, holds, read } from "./store.js";
+import { LOST, oweLost, reportLost, sendLost, type LostRecord } from "./lost.js";
+import { owePost, sendPost, took } from "./posts.js";
+import { SlackPlace } from "./slack-thread.js";
+import { STEPS, bind, erase, holds, read, retired } from "./store.js";
 
 /** Events asked of the log in one read. */
 const PAGE = 200;
-
-/** A post's waits between tries, or Slack's Retry-After when longer: about nine minutes in all, as the Slack actor's. */
-const POST_SCHEDULE = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000];
 
 export class ThreadWriterDurableObject extends DurableObject<ActorEnv & TelemetryEnv & AttachmentsEnv> implements ThreadWriterRpc {
   private readonly sql: Sql;
   private place: { slack: SlackPlace; dispatch: Dispatch } | undefined;
   private org: string | undefined;
+  private ready = false;
   private readonly emit = emitter("thread-writer", () => ({ org: this.org }), {
     env: () => this.env,
     waitUntil: (promise) => this.ctx.waitUntil(promise),
@@ -42,31 +43,59 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
   constructor(ctx: DurableObjectState, env: ActorEnv & TelemetryEnv & AttachmentsEnv) {
     super(ctx, env);
     this.sql = sqlOf(ctx.storage);
-    migrate(this.sql, STEPS);
-    // An object that wakes to the feed, not to `open`, says whose it is all the same.
-    this.org = read(this.sql)?.org;
+    // Holds nothing and reads nothing until a feed call finds the tables there (`fedNow`).
     this.fed = new Fed({
       sql: this.sql,
       emit: this.emit,
       log: (session, after) => this.log(session, after),
       place: (state) => this.to(state.org, state.thread),
       stored: async (state, attachment) => (await attachmentsOf(this.env)?.read(attachmentKey(state.org, state.session, attachment))) ?? null,
-      // The fact itself is S3's (`delivery.failed`, appended by the machine): until it is built the loss is said here.
-      lost: async (_state, key, lost) => {
+      // Owed to the session's log through the outbox (lost.ts), and said here: until the host's build records
+      // `delivery.failed` this event is its only trace.
+      lost: async (state, key, lost) => {
         this.emit("thread.lost", { key, what: lost.what, code: lost.code }, "warn");
-        return { type: "done" };
+        const surface = this.sql.exec<{ surface: string }>("SELECT surface FROM thread WHERE k = 1 AND session = ?", state.session)[0]?.surface;
+        // No row: the session was deleted meanwhile, and nothing is owed to it.
+        if (surface === undefined) return { type: "done" };
+        const outcome = oweLost(this.sql, { org: state.org, session: state.session, surface }, key, lost);
+        this.ctx.waitUntil(this.sendOwed());
+        return outcome;
       },
     });
+    // One of several made, until it is chosen: it stores nothing before it is used (`stored`).
+    if (!migrated(this.sql)) return;
+    this.stored();
+    // What an instance before this one still owed takes its place before anything new is asked for.
+    if (owed.groups(this.sql).length) {
+      // An alarm may only have failure records to report, without ever opening a Slack connection.
+      this.org = this.sql.exec<{ org: string }>("SELECT org FROM thread WHERE k = 1")[0]?.org;
+      ctx.waitUntil(this.sendOwed());
+    }
+  }
+
+  /** Its tables, made by the first call that needs them. */
+  private stored(): void {
+    if (this.ready) return;
+    migrate(this.sql, STEPS);
+    this.ready = true;
+    // An object that wakes to the feed, not to `open`, says whose it is all the same.
+    this.org = read(this.sql)?.org;
   }
 
   async open(input: ThreadOpen): Promise<void> {
+    this.stored();
     // One commit, before the turn has output: a message that text opens then waits for no write (`ahead`).
     const platform = this.sql.transaction(() => {
       const was = read(this.sql);
-      bind(this.sql, input);
+      const refused = bind(this.sql, input);
+      // Not this writer's session, or a deleted one: nothing is folded, armed or read for it.
+      if (refused) {
+        this.emit("thread.open_refused", { reason: refused }, "warn");
+        return false;
+      }
       this.org = input.org;
       // The fold is there before the turn's first event; one that begins now has missed nothing.
-      this.fed.opened(input.session, was?.session !== input.session, input.seq);
+      this.fed.opened(input.session, was === null, input.seq);
       // What is said from here on may be lost: the log is read again while the turn runs (the outbox's alarm, shared).
       alarms.set(this.sql, REREAD_PURPOSE, Date.now() + REREAD_MS);
       if (read(this.sql)?.holder !== "platform") return false;
@@ -78,15 +107,28 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
   }
 
   async events(input: ThreadFed & { events: FedEvent[] }): Promise<void> {
-    this.fed.events(input);
+    this.fedNow()?.events(input);
   }
 
   async deltas(input: ThreadFed & { deltas: FedDelta[] }): Promise<void> {
-    this.fed.deltas(input);
+    this.fedNow()?.deltas(input);
   }
 
   async committed(input: ThreadFed & { seq: number }): Promise<void> {
-    this.fed.committed(input);
+    this.fedNow()?.committed(input);
+  }
+
+  /**
+   * The feed, for a call that is not `open`. None on an object nothing was opened on: one of several made and not kept
+   * has no tables, and a feed call does not make them. None once the session is deleted: what the feed held goes.
+   */
+  private fedNow(): Fed | undefined {
+    if (!this.ready) return undefined;
+    if (retired(this.sql)) {
+      this.fed.end();
+      return undefined;
+    }
+    return this.fed;
   }
 
   /** The session's log after a place in it, as the feed reads it. A place the log does not have: where it still agrees. */
@@ -108,35 +150,59 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     return { reset };
   }
 
-  async post(input: ThreadPost): Promise<void> {
-    const { key, method } = input;
-    if (method === "chat.postMessage" && key === undefined) throw new Error("a posted message needs a key");
-    owed.add(this.sql, { group: THREAD_GROUP, ...(key === undefined ? {} : { key: `post:${key}` }), call: "post", body: input, schedule: POST_SCHEDULE });
+  async post(input: ThreadPost): Promise<"taken" | "not_holder" | "gone"> {
+    this.stored();
+    if (retired(this.sql)) return "gone";
+    if (!took(this.sql, input)) {
+      if (read(this.sql)?.holder !== "platform") return "not_holder";
+      owePost(this.sql, input);
+    }
     this.ctx.waitUntil(this.sendOwed());
+    return "taken";
+  }
+
+  async city(): Promise<string | null> {
+    return cityHere(this.env);
+  }
+
+  async erase(): Promise<void> {
+    this.stored();
+    if (!retired(this.sql)) erase(this.sql);
+    this.fed.end();
   }
 
   override async alarm(): Promise<void> {
+    if (!this.ready) return;
+    // Set by what was under way when the session was deleted.
+    if (retired(this.sql)) {
+      this.fed.end();
+      return erase(this.sql);
+    }
     await alarms.run(this.sql, Date.now(), {
       owed: () => this.sendOwed(),
       [REREAD_PURPOSE]: async () => {
-        if (await this.fed.reread()) alarms.set(this.sql, REREAD_PURPOSE, Date.now() + REREAD_MS);
+        // Deleted while the log was read: `erase` cleared every alarm, and none is set again.
+        if ((await this.fed.reread()) && !retired(this.sql)) alarms.set(this.sql, REREAD_PURPOSE, Date.now() + REREAD_MS);
       },
     });
+    if (retired(this.sql)) return;
+    reportLost(this.sql, this.emit);
   }
 
   async state(): Promise<ThreadState | null> {
-    return read(this.sql);
+    return this.ready ? read(this.sql) : null;
   }
 
   private sendOwed(): Promise<void> {
     return owed
       .run(
         this.sql,
-        async (_call, body) => {
-          const { org, thread, method, args, key } = body as ThreadPost;
-          const call = { method, args };
-          const refused = await this.to(org, thread).dispatch.owed(key === undefined ? call : named(call, `post:${key}`), key === undefined ? undefined : `post:${key}`);
-          if (refused !== undefined) this.emit("thread.post_refused", { method, code: refused }, "warn");
+        async (owes, body) => {
+          // The host's build that records `delivery.failed` is not out (029, S3): as an older one answers, so kept until then.
+          if (owes === LOST) return sendLost(this.sql, body as LostRecord, async () => "invalid_request", this.emit, () => retired(this.sql));
+          const post = body as ThreadPost;
+          const refused = await sendPost(this.to(post.org, post.thread).dispatch, post);
+          if (refused !== undefined) this.emit("thread.post_refused", { method: post.method, code: refused }, "warn");
         },
         Date.now(),
         this.emit,
@@ -157,9 +223,10 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
       taken: (ts) => dispatch.made(ts),
     });
     const dispatch: Dispatch = new Dispatch(this.sql, {
-      call: (call) => slack.call(call),
+      call: (call, current) => slack.call(call, current),
       find: (key, call, since) => slack.find(key, call, since),
       holds: (generation) => holds(this.sql, generation),
+      blind: (method) => this.emit("thread.blind_resend", { method }, "warn"),
       recovered: (found) => this.emit("thread.recovered", { found }),
     });
     return (this.place = { slack, dispatch });

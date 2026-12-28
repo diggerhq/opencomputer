@@ -5,6 +5,7 @@ import { fileCalls, type SlackFile } from "../../../../../computer/contracts/sla
 import { fixedLength } from "../../attachments/store.js";
 import { slackRequest, SlackApiError } from "../../channels/slack-api.js";
 import type { Call, Outside, Reply } from "../../durable/dispatch.js";
+import { RetryAfter } from "../../durable/outbox.js";
 import type { SlackThread } from "./contract.js";
 
 export interface Bot {
@@ -25,17 +26,22 @@ export interface ThreadAccess {
 
 const CREATES = new Set(["chat.postMessage", "chat.startStream"]);
 const SHARE = "files.completeUploadExternal";
-/** Asked again this often, for this long, for bytes the session's machine is still storing. */
-const STORED_MS = 2_000;
+/** How long to wait for bytes the session's machine is still storing. */
 const STORING_MS = 10 * 60_000;
+/** They are asked for again after a fifth of the time waited so far, so that is the most the asking adds. */
+const askAgain = (waited: number) => Math.min(2_000, Math.max(50, waited / 5));
 /** A file's way to Slack: this, and what its size takes at 100 KB/s, as the runner's. */
 const UPLOAD_MS = 30_000;
 const LIMITED = new Set(["ratelimited", "rate_limited", "http_429"]);
 const TOKEN_REFUSED = new Set(["invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive"]);
 /** Refusals that say the thread already is as asked: what an earlier try whose answer was lost left behind. */
 const ALREADY: Record<string, string> = { "reactions.add": "already_reacted", "reactions.remove": "no_reaction", "chat.delete": "message_not_found" };
-/** Slack's clock and ours, apart at most this much. */
-const SKEW_MS = 5_000;
+/**
+ * Slack's clock and ours, apart at most this much: our first answer to a thread was never less than 0.42 s after its
+ * own time (649 threads, 60 days). It is kept short because another writer's stream this long before a lost start,
+ * opened with the same words, would be taken for it.
+ */
+const SKEW_MS = 1_000;
 /** The page Slack gives an app outside its marketplace. */
 const PAGE = 15;
 /** What a posted message carries so that it can be told from others: `metadata`, which only the app's own reads show. */
@@ -51,8 +57,8 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
     this.bot ??= (await this.o.bot()) ?? undefined;
   }
 
-  call(call: Call): Promise<Reply> {
-    return this.asBot((bot) => this.send(bot, call));
+  call(call: Call, current: () => boolean = () => true): Promise<Reply> {
+    return this.asBot((bot) => current() ? this.send(bot, call) : Promise.resolve({ did: "refused", code: "stale" }));
   }
 
   /**
@@ -61,11 +67,12 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
    * shared before its bytes are stored, so they may be a while.
    */
   upload(file: SlackFile, stored: () => Promise<ReadableStream | null>): () => Promise<Reply> {
-    const until = Date.now() + STORING_MS;
+    const from = Date.now();
     return () =>
       this.asBot(async (bot) => {
         const bytes = await stored().catch(() => null);
-        if (!bytes) return Date.now() < until ? { did: "limited", ms: STORED_MS } : { did: "refused", code: "not_stored" };
+        const waited = Date.now() - from;
+        if (!bytes) return waited < STORING_MS ? { did: "limited", ms: askAgain(waited), storing: true } : { did: "refused", code: "not_stored" };
         const reply = await this.put(bot, file, bytes);
         if (!bytes.locked) await bytes.cancel().catch(() => undefined);
         return reply;
@@ -100,7 +107,7 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
 
   private async asBot(attempt: (bot: Bot) => Promise<Reply>): Promise<Reply> {
     try {
-      await this.ready();
+      if (!this.bot) await this.ready();
     } catch {
       return { did: "limited", ms: 1_000 }; // nothing was sent
     }
@@ -124,22 +131,36 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
     await this.ready();
     if (!this.bot) throw new Error("not_connected");
     const { channel, ts } = this.o.thread;
-    const page = await this.request()(
-      this.bot.token,
-      "conversations.replies",
-      { channel, ts, oldest: ((since - SKEW_MS) / 1_000).toFixed(6), inclusive: true, include_all_metadata: true, limit: PAGE },
-      "GET",
-    );
-    const user = this.bot.user;
-    const ours = ((page.messages ?? []) as Read[]).filter((m) => m.ts !== ts && m.user === user);
-    const found =
-      call.method === SHARE
-        ? ours.flatMap((m) => m.files ?? []).find((f) => sameFile(f, call, (id) => this.o.taken(id)))?.id
-        : call.method === "chat.startStream"
-          ? ours.find((m) => m.metadata?.event_type !== EVENT && !m.files && !this.o.taken(m.ts) && begins(m, call))?.ts
-          : ours.find((m) => m.metadata?.event_type === EVENT && m.metadata.event_payload?.key === key)?.ts;
-    if (!found && page.has_more) throw new Error("the thread went on past one page");
-    return found;
+    const { token, user } = this.bot;
+    const ours: Read[] = [];
+    let cursor = "";
+    for (let n = 0; ; n++) {
+      const page = await this.request()(
+        token,
+        "conversations.replies",
+        { channel, ts, oldest: ((since - SKEW_MS) / 1_000).toFixed(6), inclusive: true, include_all_metadata: true, limit: PAGE, ...(cursor ? { cursor } : {}) },
+        "GET",
+      ).catch((error: unknown) => {
+        if (error instanceof SlackApiError && LIMITED.has(error.code)) throw new RetryAfter("replies limited", error.retryAfterMs || 1_000);
+        throw error;
+      });
+      if (!Array.isArray(page.messages)) throw new Error("missing replies");
+      ours.push(...(page.messages as Read[]).filter((m) => m.ts !== ts && m.user === user));
+      const next = (page.response_metadata as { next_cursor?: string } | undefined)?.next_cursor;
+      if (!next && !page.has_more) break;
+      if (!next || n >= 9) throw new Error("incomplete replies");
+      cursor = next;
+    }
+    if (call.method === SHARE) {
+      const files = ours.flatMap((m) => m.files ?? []);
+      const { id, title } = shared(call.args);
+      if (files.some((f) => f.id === id)) return id;
+      return unique(files.filter((f) => f.title === title && !this.o.taken(f.id)).map((f) => f.id));
+    }
+    if (call.method === "chat.startStream") {
+      return unique(ours.filter((m) => m.metadata?.event_type !== EVENT && !m.files && !this.o.taken(m.ts) && begins(m, call)).map((m) => m.ts));
+    }
+    return ours.find((m) => m.metadata?.event_type === EVENT && m.metadata.event_payload?.key === key)?.ts;
   }
 
   private request(): typeof slackRequest {
@@ -166,9 +187,9 @@ function ended(method: string, error: unknown): Reply {
 
 const shared = (args: Record<string, unknown>) => (args.files as [{ id: string; title: string }])[0];
 
-function sameFile(f: { id: string; title?: string }, call: Call, taken: (id: string) => boolean): boolean {
-  const { id, title } = shared(call.args);
-  return f.id === id || (f.title === title && !taken(f.id));
+function unique(ids: string[]): string | undefined {
+  if (ids.length > 1) throw new Error("ambiguous Slack create");
+  return ids[0];
 }
 
 /** The call with what `find` knows its message by. */
@@ -194,5 +215,6 @@ function begins(m: Read, call: Call): boolean {
   const all = plain(`${m.text ?? ""} ${JSON.stringify(m.blocks ?? "")}`);
   const said = plain(first.text ?? first.title ?? "");
   if (!said) return false;
-  return first.type === "markdown_text" ? plain(m.text ?? "").startsWith(said) : all.includes(said);
+  const text = plain(m.text ?? "");
+  return first.type === "markdown_text" ? text.length > 0 && (text.startsWith(said) || said.startsWith(text)) : all.includes(said);
 }

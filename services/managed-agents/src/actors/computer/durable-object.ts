@@ -76,7 +76,7 @@ import { migrate } from "../../durable/migrations.js";
 import { type Sql, sqlOf } from "../../durable/sql.js";
 import { turnIdFor } from "../../ids/slack-ids.js";
 import { surfaceIdFor } from "../../ids/surface-ids.js";
-import type { ThreadWriterBinder } from "../thread-writer/contract.js";
+import { claimThreadWriter } from "../thread-writer/claim.js";
 import { liveOf, logOf, orgOf, slackOf, threadWriterOf } from "../addresses.js";
 import { DurableObject } from "cloudflare:workers";
 
@@ -736,8 +736,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       log: (sessionId) => this.actors.log(sessionId),
       live: () => this.actors.live(),
       threadWriter: (id) => this.actors.threadWriter(id),
-      // The Slack object's method is S6's (#1765): until it is there the call fails, and the runner holds the thread.
-      threadWriterFor: (key, sessionId) => (this.actors.slack() as unknown as ThreadWriterBinder).threadWriter(key, sessionId),
+      threadWriterFor: (key, sessionId, emit) => claimThreadWriter(this.env, this.actors.slack(), key, sessionId, emit),
       chooseHarness: (row, harness) => this.chooseHarness(row.key, row.ownerId ?? row.ownerUserId ?? "", harness),
       slackOfMember: (member) => this.slackOfMember(member),
       transaction: (fn) => ctx.storage.transactionSync(fn),

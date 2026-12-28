@@ -81,6 +81,7 @@ import { entryIdFor, sessionIdFor, turnIdFor } from "../../ids/slack-ids.js";
 import { isMemberId, memberId } from "../../ids/session-ids.js";
 import { surfaceIdFor } from "../../ids/surface-ids.js";
 import { links, settings, threads } from "./tables.js";
+import { writers } from "./writers.js";
 import { owePost, oweProcess, postGroup, processGroup } from "./outbox.js";
 import { STEPS } from "./schema.js";
 import { tellBilling } from "./billing-notices.js";
@@ -1037,6 +1038,11 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   /** The message of a thread that has 👀 on it. */
   private ackedIn(key: string): string | undefined {
     return this.sql.exec<{ ts: string }>("SELECT ts FROM acks WHERE thread_key = ?", key)[0]?.ts;
+  }
+
+  /** Reads its own rows and nothing else: a claim is made beside a turn's start (thread-writer/claim.ts). */
+  async threadWriter(key: string, session: string, candidate: string): Promise<string | null> {
+    return this.sql.transaction(() => writers.claim(this.sql, key, session, candidate));
   }
 
   async held(sessionId: string): Promise<void> {

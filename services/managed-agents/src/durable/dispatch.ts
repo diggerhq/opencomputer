@@ -1,10 +1,10 @@
-// Calls to one place outside, in order, each landing once (work 211, S6): what an actor that is the only
+// Calls to one place outside, in order, with recovery (work 211, S6): what an actor that is the only
 // writer to something (a Slack thread) sends through. It knows calls and how they ended, not what they say.
 //
 // Three kinds of call, by what a lost answer costs:
 // - `create` makes something and answers with its id. It cannot be repeated blindly, so its row is committed
 //   before it goes and its id before the next call goes. A create whose answer was lost is looked for first
-//   (`find`) and sent again only when it is not there. The commit holds the call back (16 to 23 ms, measured), and
+//   (`find`) and retried after absence or prolonged unreadability. The commit holds the call back (16 to 23 ms, measured), and
 //   so does any other write in the same event. While the actor is `ahead` a create does not wait: it goes first and
 //   its row follows, and one committed mark tells a later instance that a create may have gone unrecorded.
 // - `repeat` can be sent again (an edit, a deletion): nothing is stored, and a lost answer is sent again.
@@ -26,7 +26,7 @@ export interface Call {
 }
 
 /** How one try ended. `unknown`: it was sent and no answer says whether it took. */
-export type Reply = { did: "done"; id?: string } | { did: "refused"; code: string } | { did: "limited"; ms: number } | { did: "unknown"; code: string };
+export type Reply = { did: "done"; id?: string } | { did: "refused"; code: string } | { did: "limited"; ms: number; storing?: true } | { did: "unknown"; code: string };
 
 export type Outcome =
   /** `earlier`: a create that was already there, made with other arguments or since written to, so what it holds may differ. */
@@ -39,13 +39,15 @@ export type Outcome =
 
 export interface Outside {
   /** Send the call. It never throws, and ends by itself (a timeout is `unknown`). */
-  call(call: Call): Promise<Reply>;
+  call(call: Call, current: () => boolean): Promise<Reply>;
   /** The id of what the create under `key`, sent at `since`, made; undefined when it is not there. Throws when it cannot tell. */
   find(key: string, call: Call, since: number): Promise<string | undefined>;
-  /** Whether this generation holds the place now. */
-  holds(generation: number): boolean;
+  /** Whether this generation holds the place now. Without one, for an owed post: whether there still is a place to post to. */
+  holds(generation?: number): boolean;
   /** An instance found that the one before it was ahead, and looked for the create it may have sent. For counting doubles. */
   recovered?(what: "found" | "absent" | "unreadable"): void;
+  /** A recorded create was retried without a readable history. Either try may have landed. */
+  blind?(method: string): void;
   now?(): number;
   sleep?(ms: number): Promise<void>;
 }
@@ -66,7 +68,7 @@ const LIMITED_MS = 1_000;
 /** The key of the mark `ahead` keeps, beside the callers' keys. */
 const AHEAD = "";
 
-/** A migration step: what was created, by the caller's key. `at`: when it was last sent, or its answer lost. */
+/** A migration step: what was created, by the caller's key. `at`: when it was last sent. */
 export const dispatchTable = (sql: Sql): void =>
   void sql.exec("CREATE TABLE _created (key TEXT PRIMARY KEY, call TEXT NOT NULL, at INTEGER NOT NULL, sends INTEGER NOT NULL, id TEXT)");
 
@@ -90,8 +92,9 @@ function repeatable(attempt: () => Promise<Reply>): () => Promise<Reply> {
 export class Dispatch {
   private tail: Promise<unknown> = Promise.resolve();
   private asides: Promise<unknown> = Promise.resolve();
-  /** An instance before this one was ahead when it went: the first create without a row may be there already. */
+  /** An instance before this one was ahead when it went: a create without a row may be there already. */
   private unsure: boolean;
+  private readonly woke: number;
   /** Per method, when its rate limit ends. */
   private readonly limits = new Map<string, number>();
   private readonly now: () => number;
@@ -103,6 +106,7 @@ export class Dispatch {
   ) {
     this.now = outside.now ?? Date.now;
     this.sleep = outside.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.woke = this.now();
     this.unsure = this.row(AHEAD) !== undefined;
   }
 
@@ -122,20 +126,20 @@ export class Dispatch {
 
   /** `key` names what is made, the same in every generation: a second create under it makes nothing. */
   create(key: string, call: Call, generation: number): Promise<Outcome> {
-    return this.held(generation, () => this.tryCreate(key, call, true));
+    return this.held(generation, () => this.tryCreate(key, call, generation));
   }
 
   repeat(call: Call, generation: number): Promise<Outcome> {
-    return this.held(generation, repeatable(() => this.send(call)));
+    return this.held(generation, repeatable(() => this.send(call, generation)));
   }
 
   once(call: Call, generation: number): Promise<Outcome> {
-    return this.held(generation, () => this.send(call), true);
+    return this.held(generation, () => this.send(call, generation), true);
   }
 
   /** A repeatable call beside the queue, after the asides before it; tried only while it is still `wanted`. */
   aside(call: Call, generation: number, wanted: () => boolean): Promise<Outcome> {
-    const result = this.asides.then(() => this.tries(generation, repeatable(async () => (wanted() ? this.send(call) : { did: "done" }))));
+    const result = this.asides.then(() => this.tries(generation, repeatable(async () => (wanted() ? this.send(call, generation) : { did: "done" }))));
     this.asides = result.catch(() => undefined);
     return result;
   }
@@ -146,13 +150,17 @@ export class Dispatch {
   }
 
   /**
-   * An owed call (outbox.ts), for `owed.run`'s `send`: no generation holds it, and its row says when it is tried
-   * again, so nothing waits for it here. With a `key` it is a create and takes its turn in the queue; without
-   * one it must be repeatable, makes nothing whose place matters (a reaction), and does not hold the queue.
+   * A keyed post keeps its place through retries while this instance lives. The outbox resumes it
+   * after eviction. No generation holds it: only the end of the place stops it. An unkeyed call
+   * must be repeatable (a reaction) and does not hold the queue.
    * A refusal is final: its code is the answer, and the row is through.
    */
   async owed(call: Call, key?: string): Promise<string | undefined> {
-    const reply = await (key === undefined ? this.send(call) : this.queued(() => this.tryCreate(key, call)));
+    if (key !== undefined) {
+      const outcome = await this.queued(() => this.tries(undefined, () => this.tryCreate(key, call)));
+      return outcome.type === "failed" ? outcome.code : undefined;
+    }
+    const reply = await this.send(call);
     if (reply.did === "done") return undefined;
     if (reply.did === "refused") return reply.code;
     if (reply.did === "limited") throw new RetryAfter(`${call.method}: rate limited`, reply.ms);
@@ -179,15 +187,17 @@ export class Dispatch {
   }
 
   /** Try until it is over, under the generation before each try and after it. */
-  private async tries(generation: number, attempt: () => Promise<Reply & { earlier?: true }>, once = false): Promise<Outcome> {
-    for (let lost = 0; ; ) {
+  private async tries(generation: number | undefined, attempt: () => Promise<Reply & { earlier?: true }>, once = false): Promise<Outcome> {
+    for (let lost = 0, limited = 0; ; ) {
       if (!this.outside.holds(generation)) return { type: "stale" };
       const reply = await attempt();
       if (!this.outside.holds(generation)) return { type: "stale" };
       if (reply.did === "done") return { type: "done", ...(reply.id === undefined ? {} : { id: reply.id }), ...(reply.earlier ? { earlier: true } : {}) };
       if (reply.did === "refused") return { type: "failed", code: reply.code };
       if (reply.did === "unknown" && once) return { type: "unknown" };
-      await this.sleep(reply.did === "limited" ? reply.ms : AGAIN_MS[Math.min(lost++, AGAIN_MS.length - 1)]!);
+      // A persistent limit must not strand every later method. A file can separately wait ten minutes for storage.
+      if (reply.did === "limited" && !reply.storing && ++limited >= 8) return { type: "failed", code: "ratelimited" };
+      await this.sleep(reply.did === "limited" ? reply.ms || LIMITED_MS : AGAIN_MS[Math.min(lost++, AGAIN_MS.length - 1)]!);
     }
   }
 
@@ -197,10 +207,10 @@ export class Dispatch {
     return result;
   }
 
-  private async send(call: Call): Promise<Reply> {
+  private async send(call: Call, generation?: number): Promise<Reply> {
     const left = (this.limits.get(call.method) ?? 0) - this.now();
     if (left > 0) return { did: "limited", ms: left };
-    const reply = await this.outside.call(call);
+    const reply = await this.outside.call(call, () => this.outside.holds(generation));
     if (reply.did !== "limited") return reply;
     const ms = reply.ms > 0 ? reply.ms : LIMITED_MS;
     this.limits.set(call.method, this.now() + ms);
@@ -208,19 +218,28 @@ export class Dispatch {
   }
 
   /** One try of a create: what an earlier one left behind is settled before anything is sent. */
-  private async tryCreate(key: string, call: Call, mayGoAhead = false): Promise<Reply & { earlier?: true }> {
+  private async tryCreate(key: string, call: Call, generation?: number): Promise<Reply & { earlier?: true }> {
     const args = JSON.stringify(call);
     const row = this.row(key);
     // Its id was known, so whoever learned it may have written to it since.
     if (row?.id) return { did: "done", id: row.id, earlier: true };
     const earlier = row && row.call !== args ? { earlier: true as const } : {};
-    const mark = row || !mayGoAhead ? undefined : this.row(AHEAD);
+    const mark = row || generation === undefined ? undefined : this.row(AHEAD);
     if (mark) {
       if (this.unsure) {
         // It was sent only if that instance went within a commit of sending it, so not finding it is believed at once.
         let readable = true;
-        const id = await this.outside.find(key, call, mark.at).catch(() => void (readable = false));
-        this.unsure = false;
+        let id: string | undefined;
+        try {
+          id = await this.outside.find(key, call, mark.at);
+        } catch (error) {
+          if (error instanceof RetryAfter) return { did: "limited", ms: error.retryAfterMs };
+          if (this.now() - this.woke < UNREADABLE_MS) return { did: "unknown", code: "unreadable" };
+          readable = false;
+        }
+        if (!this.outside.holds(generation)) return { did: "refused", code: "stale" };
+        // On replay a file and the following message can become ready in the opposite order.
+        // Multiple evictions can lose multiple rows. Keep checking until level().
         this.outside.recovered?.(id !== undefined ? "found" : readable ? "absent" : "unreadable");
         if (id !== undefined) {
           this.sent(key, args);
@@ -229,10 +248,11 @@ export class Dispatch {
         }
       }
       // The request leaves inside `send`, before its first await; a write made after that does not hold it.
-      const sending = this.send(call);
+      const sending = this.send(call, generation);
       this.sent(key, args);
       return this.landed(key, await sending);
     }
+    let blind = false;
     if (row) {
       const waited = this.now() - row.at;
       try {
@@ -242,9 +262,12 @@ export class Dispatch {
           return { did: "done", id, ...earlier };
         }
         if (waited < LANDING_MS) return { did: "unknown", code: "not_found_yet" };
-      } catch {
+      } catch (error) {
+        if (error instanceof RetryAfter) return { did: "limited", ms: error.retryAfterMs };
         if (waited < UNREADABLE_MS) return { did: "unknown", code: "unreadable" };
+        blind = true;
       }
+      if (!this.outside.holds(generation)) return { did: "refused", code: "stale" };
       if (row.sends >= CREATES) {
         this.sql.exec("DELETE FROM _created WHERE key = ?", key);
         return { did: "refused", code: "unknown_outcome" };
@@ -252,7 +275,16 @@ export class Dispatch {
     }
     // Committed before the call leaves: a Durable Object holds a request until the writes before it are durable.
     this.sent(key, args);
-    return this.landed(key, await this.send(call));
+    const sent = await this.send(call, generation);
+    if (row && sent.did === "limited") {
+      // The limit settles only this attempt. The previous one may still be in Slack.
+      this.sql.exec("UPDATE _created SET call = ?, at = ?, sends = ? WHERE key = ?", row.call, row.at, row.sends, key);
+      return sent;
+    }
+    const reply = this.landed(key, sent);
+    // A refusal or a rate limit cannot have made a second message.
+    if (blind && (reply.did === "done" || reply.did === "unknown")) this.outside.blind?.(call.method);
+    return reply;
   }
 
   private sent(key: string, args: string): void {
@@ -268,7 +300,7 @@ export class Dispatch {
   private landed(key: string, reply: Reply): Reply {
     if (reply.did === "done" && reply.id !== undefined) this.sql.exec("UPDATE _created SET id = ? WHERE key = ?", reply.id, key);
     else if (reply.did === "done" || reply.did === "unknown") {
-      this.sql.exec("UPDATE _created SET at = ? WHERE key = ?", this.now(), key);
+      // Keep the send time: a timeout can exceed the clock skew allowed by the history lookup.
       return { did: "unknown", code: reply.did === "unknown" ? reply.code : "no_id" };
     } else this.sql.exec("DELETE FROM _created WHERE key = ?", key);
     return reply;

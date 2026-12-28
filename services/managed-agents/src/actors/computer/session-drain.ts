@@ -30,7 +30,7 @@ import { type SessionAddress, deliveryRefusal } from "./host-bridge.js";
 import { logOf, threadWriterOf } from "../addresses.js";
 import { ThreadFeed } from "./thread-feed.js";
 import type { SlackThread, ThreadOpen, ThreadWriterRpc } from "../thread-writer/contract.js";
-import { emitter } from "../../telemetry/log-emitter.js";
+import { emitter, type Emitter } from "../../telemetry/log-emitter.js";
 import type { Sql } from "../../durable/sql.js";
 import { owed } from "../../durable/outbox.js";
 import type { Ask, LogSummary, SessionSurface } from "../../api-objects/objects.js";
@@ -235,7 +235,7 @@ export interface SessionsApiDeps {
   /** A Slack thread's writer, by id (actors/addresses.ts `threadWriterOf`). Absent: the `THREAD_WRITERS` binding. */
   threadWriter?: (id: string) => ThreadWriterRpc;
   /** The claim of the writer of a thread a session holds (design 029, S6): its id, the same for everyone who asks; null when the session does not hold the thread. Absent: no session is fed. */
-  threadWriterFor?: (key: string, sessionId: string) => Promise<string | null>;
+  threadWriterFor?: (key: string, sessionId: string, emit: Emitter) => Promise<string | null>;
   /** `start`: the session's harness, the spec's or its owner's (model access's `harnessFor`). */
   chooseHarness?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId">, harness?: CalvinHarness) => void;
   /** The Slack user a member linked, for a Slack thread started by one. */
@@ -300,7 +300,7 @@ export class ComputerSessionsApi {
       const at = addressOf(row);
       return { surfaces: row.surfaces ?? null, own: at.kind === "thread" && at.channel && at.threadTs ? { channel: at.channel, ts: at.threadTs, ...(at.teamId ? { team: at.teamId } : {}) } : undefined, writer: row.threadWriter ?? null };
     },
-    bound: (thread: SlackThread, sessionId) => this.deps.threadWriterFor?.(sessionKey(thread.team, thread.channel, thread.ts), sessionId) ?? Promise.resolve(null),
+    bound: (thread: SlackThread, sessionId) => this.deps.threadWriterFor?.(sessionKey(thread.team, thread.channel, thread.ts), sessionId, this.emit) ?? Promise.resolve(null),
     // Never replaced: a bound id is the thread's for good.
     keep: (sessionId, writer) => void this.deps.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ? AND thread_writer IS NULL", writer, sessionId),
     // In a group of its own, so it holds up no drain; one slot per surface, so a later turn's replaces it. Not tried at

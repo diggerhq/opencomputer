@@ -5,7 +5,7 @@ import { NOT_BEGUN_MS, REREAD_MOST_MS, REREAD_MS, type ThreadOpen } from "../src
 import { Fed } from "../src/actors/thread-writer/fed.js";
 import type { At, FedEvent, Kept } from "../src/actors/thread-writer/feed.js";
 import type { Sends } from "../src/actors/thread-writer/show.js";
-import { STEPS, bind, read } from "../src/actors/thread-writer/store.js";
+import { STEPS, bind, erase, read } from "../src/actors/thread-writer/store.js";
 import type { Call, Outcome } from "../src/durable/dispatch.js";
 import { migrate } from "../src/durable/migrations.js";
 import type { Sql } from "../src/durable/sql.js";
@@ -82,9 +82,15 @@ class World {
   open(input = open()) {
     this.sql.transaction(() => {
       const was = read(this.sql);
-      bind(this.sql, input);
-      this.fed.opened(input.session, was?.session !== input.session, input.seq);
+      if (bind(this.sql, input)) return;
+      this.fed.opened(input.session, was === null, input.seq);
     });
+  }
+
+  /** The session is deleted, as the object's `erase` does it. */
+  erase() {
+    erase(this.sql);
+    this.fed.end();
   }
 
   /** What the log came to hold and the thread was never told: the feed's calls were lost. */
@@ -233,18 +239,54 @@ describe("the feed in the thread writer", () => {
     expect(read(world.sql)).toMatchObject({ session: "ses_a", cursor: 0, fold: null });
   });
 
-  it("another session takes the thread: the one before sends nothing more, and the new one is folded from its start", async () => {
+  it("another session's turn is refused: the writer's own session goes on, and nothing of the other is folded", async () => {
     const world = new World();
     world.open();
     world.take();
     await world.append([asked]);
     await world.stream("b1", words(1, 5));
     world.open(open({ session: "ses_b", surface: { id: "sf_2", thread } }));
-    const before = world.sent.length;
+    await world.stream("b1", words(1, 3), "ses_b");
     await world.stream("b1", words(6, 9));
+    await world.append([said("b1", 1, 9), done]);
     await tick(5_000);
-    expect(world.sent.length, "the old session's text is dropped").toBe(before);
-    expect(read(world.sql)).toMatchObject({ session: "ses_b", fold: null });
+    expect(world.text).toContain("w9");
+    expect(read(world.sql)).toMatchObject({ session: "ses_a", cursor: 3 });
+  });
+
+  describe("a writer whose session is deleted", () => {
+    it("sends and stores nothing more, whatever is still said of the session, and takes no turn again", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      await world.append([asked]);
+      await world.stream("b1", words(1, 5));
+      world.erase();
+      const before = world.sent.length;
+      await world.stream("b1", words(6, 9));
+      await world.append([said("b1", 1, 9), done]);
+      world.open();
+      await tick(5_000);
+      expect(world.sent.length).toBe(before);
+      expect(read(world.sql)).toBeNull();
+      expect(world.sql.exec("SELECT * FROM thread")).toEqual([]);
+    });
+
+    it("deleted while its alarm reads the log: what the read brings is neither sent, stored nor said, and the alarm is not set again", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      await world.append([asked]);
+      world.lose([said("b1", 1, 9), done]);
+      await tick(REREAD_MS);
+      const [before, said0] = [world.sent.length, world.emitted.length];
+      const again = world.fed.reread();
+      world.erase();
+      await tick(5_000);
+      expect(await again).toBe(false);
+      expect([world.sent.length, world.emitted.length]).toEqual([before, said0]);
+      expect(world.sql.exec("SELECT * FROM thread")).toEqual([]);
+    });
   });
 
   it("an object that wakes with a message open and finds the log in a later epoch says the message may have got shorter", async () => {

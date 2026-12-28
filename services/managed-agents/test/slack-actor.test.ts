@@ -1,7 +1,10 @@
 import { createExecutionContext, env, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import type { ActorEnv } from "../src/actors/addresses.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
+import { claimThreadWriter } from "../src/actors/thread-writer/claim.js";
+import type { ThreadWriterDurableObject } from "../src/actors/thread-writer/durable-object.js";
 import { seal } from "../src/crypto/seal.js";
 import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../src/http/slack/webhooks.js";
 import { entryIdFor, sessionIdFor, turnIdFor } from "../src/ids/slack-ids.js";
@@ -14,6 +17,7 @@ const bindings = env as unknown as {
   ORGS: DurableObjectNamespace<FakeOrg>;
   SESSION_LOG: DurableObjectNamespace<FakeSessionLog>;
   COMPUTERS: DurableObjectNamespace<FakeComputer>;
+  THREAD_WRITERS: DurableObjectNamespace<ThreadWriterDurableObject>;
   BLUE_CHANNEL_ENCRYPTION_KEY: string;
 };
 
@@ -1011,3 +1015,77 @@ describe("the Slack actor: alert events and Slack's rate limit", () => {
   });
 });
 
+
+describe("a session's thread writer (design 029, S6)", () => {
+  const writers = bindings as unknown as ActorEnv;
+  const writerOf = (id: string) => bindings.THREAD_WRITERS.get(bindings.THREAD_WRITERS.idFromString(id));
+  const claim = (org: string, key: string, session: string) => claimThreadWriter(writers, slackOf(org) as never, key, session, () => {});
+  const [team, channel] = ["T1", "C1"];
+  /** Thread `ts` of a linked organization, held by `session`. */
+  const thread = async (org: string, ts: string, session: string) => {
+    await linked(org);
+    await inSlack(org, (exec) => exec("INSERT INTO thread (key, session_id) VALUES (?, ?)", `${team}:${channel}:${ts}`, session));
+    return `${team}:${channel}:${ts}`;
+  };
+
+  it("is the first one claimed, for every claim after it, also of two at once", async () => {
+    const key = await thread("org_claim", "1.1", "cs_a");
+    const [one, two] = await Promise.all([claim("org_claim", key, "cs_a"), claim("org_claim", key, "cs_a")]);
+    expect(one).toMatch(/^[0-9a-f]{64}$/);
+    expect(two).toBe(one);
+    expect(await claim("org_claim", key, "cs_a")).toBe(one);
+  });
+
+  it("is not given to a session that does not hold the thread, which then has no writer to open or erase", async () => {
+    const key = await thread("org_loser", "2.1", "cs_winner");
+    const [lost, won] = await Promise.all([claim("org_loser", key, "cs_loser"), claim("org_loser", key, "cs_winner")]);
+    expect(lost).toBeNull();
+    expect(won).not.toBeNull();
+    expect(await inSlack("org_loser", (exec) => exec("SELECT session_id, id FROM writer"))).toEqual([{ session_id: "cs_winner", id: won }]);
+  });
+
+  it("is never one that was another session's", async () => {
+    const key = await thread("org_twice", "3.1", "cs_a");
+    const id = (await claim("org_twice", key, "cs_a"))!;
+    await inSlack("org_twice", (exec) => exec("INSERT INTO thread (key, session_id) VALUES ('T1:C1:3.2', 'cs_b')"));
+    expect(await slackOf("org_twice").threadWriter("T1:C1:3.2", "cs_b", id)).toBeNull();
+    expect(await claim("org_twice", "T1:C1:3.2", "cs_b")).not.toBe(id);
+  });
+
+  it("stores nothing until it is opened", async () => {
+    const key = await thread("org_empty", "4.1", "cs_a");
+    const id = (await claim("org_empty", key, "cs_a"))!;
+    await writerOf(id).city();
+    const tables = () => runInDurableObject(writerOf(id), (_o, state) => state.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf%' ESCAPE '\\'").toArray());
+    expect(await tables()).toEqual([]);
+    // Nor do the feed's calls make its tables: said of an object nothing was opened on, they end.
+    await writerOf(id).events({ session: "cs_a", epoch: 1, events: [] });
+    await writerOf(id).deltas({ session: "cs_a", epoch: 1, deltas: [] });
+    await writerOf(id).committed({ session: "cs_a", epoch: 1, seq: 3 });
+    expect(await tables()).toEqual([]);
+    expect(await writerOf(id).state()).toBeNull();
+  });
+
+  it("is fed for its own session alone, and for none once that one is deleted", async () => {
+    const key = await thread("org_fed", "5.1", "cs_a");
+    const id = (await claim("org_fed", key, "cs_a"))!;
+    const open = (session: string) => ({ org: "org_fed", machine: "m_1", session, surface: { id: "sf_1", thread: { team, channel, ts: "5.1" } }, epoch: 1, seq: 4, about: { facts: { cwd: "/w", key: "C1-5.1", mode: "default" }, title: "A thread", starter: "U1" } });
+    const rows = () => runInDurableObject(writerOf(id), (_o, state) => ({
+      thread: state.storage.sql.exec("SELECT session, opened_seq FROM thread").toArray(),
+      alarms: state.storage.sql.exec("SELECT purpose FROM _alarm").toArray(),
+    }));
+    await writerOf(id).open(open("cs_a") as never);
+    expect(await rows()).toEqual({ thread: [{ session: "cs_a", opened_seq: 4 }], alarms: [{ purpose: "reread" }] });
+    // Another session's turn: refused before the fold, the mark and the alarm.
+    await runInDurableObject(writerOf(id), (_o, state) => void state.storage.sql.exec("DELETE FROM _alarm"));
+    await writerOf(id).open({ ...open("cs_b"), seq: 9 } as never);
+    expect(await rows()).toEqual({ thread: [{ session: "cs_a", opened_seq: 4 }], alarms: [] });
+    // Deleted: its own session's `open` and feed calls end too, and nothing is armed.
+    await writerOf(id).erase();
+    await writerOf(id).open(open("cs_a") as never);
+    await writerOf(id).events({ session: "cs_a", epoch: 1, events: [] });
+    await writerOf(id).committed({ session: "cs_a", epoch: 1, seq: 9 });
+    expect(await rows()).toEqual({ thread: [], alarms: [] });
+    expect(await writerOf(id).state()).toBeNull();
+  });
+});
