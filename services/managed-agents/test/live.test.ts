@@ -443,7 +443,7 @@ describe("Live: a session", () => {
 });
 
 describe("Live: a viewer that does not read (design 029, 3.5)", () => {
-  it("is sent no deltas until Live holds nothing for it, but every event and the block it asks for; others miss nothing", async () => {
+  it("sends one gap per skipped block, every event and the requested snapshot without slowing another reader", async () => {
     const org = "org_backlog";
     const live = liveOf(org);
     const slow = await connect(org);
@@ -471,39 +471,68 @@ describe("Live: a viewer that does not read (design 029, 3.5)", () => {
     await holds(DELTA_BACKLOG_BYTES);
     await publish(0);
     await holds(DELTA_BACKLOG_BYTES + 1);
-    await publish(1);
+    await publish(1, "b1", false, "🙂");
     await holds(1);
-    await publish(2);
+    await publish(3);
     await live.publish("events:cs_slow", { from: "e1.1.0", to: "e1.1.1", events: events(1) });
     await slow.next("events");
-    expect(await offsets(slow)).toEqual([0]);
-
-    // It has read everything: deltas again, and the first tells it of the gap.
-    await holds(0);
-    await publish(3);
     expect(await offsets(slow)).toEqual([0, 3]);
+    // Even if the block falls silent, the end offset (UTF-16) tells the reader to ask.
+    expect(slow.frames.filter((f) => f.t === "delta")[1]).toMatchObject({ data: { blockId: "b1", text: "" } });
     slow.send({ t: "block", session: "cs_slow", blockId: "b1" });
     await slow.sync();
 
-    // Behind again before the answer: that still comes, once; a block another viewer asked for does not.
-    await holds(DELTA_BACKLOG_BYTES + 1);
-    await publish(0, "b2", true);
-    expect(await offsets(slow)).toEqual([0, 3]);
-    await publish(0, "b1", true);
-    await publish(0, "b1", true);
-    expect(await offsets(slow)).toEqual([0, 3, "whole"]);
-
-    expect(await offsets(healthy)).toEqual([0, 1, 2, 3, "whole", "whole", "whole"]);
-
-    // A whole block Live still holds does not put its reader behind; as much of deltas does.
+    // The same id in another session cannot consume that request.
+    slow.send({ t: "sub", stream: "deltas:cs_other" });
+    await slow.next("subd");
+    await live.publish("deltas:cs_other", { epoch: 1, deltas: [{ type: "message.delta", turnId: "tn_2", data: { blockId: "b1", text: "abc" }, offset: 0, whole: true }] });
+    expect(await offsets(slow)).toEqual([0, 3, 3]);
+    await publish(0, "b1", true, "x🙂x");
+    expect(await offsets(slow)).toEqual([0, 3, 3, "whole"]);
     await holds(0);
+    await publish(4);
+    expect(await offsets(slow)).toEqual([0, 3, 3, "whole", 4]);
+    expect(await offsets(healthy)).toEqual([0, 1, 3, "whole", 4]);
+
+    // An actual answer does not start a catch-up loop, even for another spectator.
+    healthy.send({ t: "block", session: "cs_slow", blockId: "b1" });
+    await healthy.sync();
     await publish(0, "b1", true, "x".repeat(10_000));
     await holds(DELTA_BACKLOG_BYTES + 10_000);
     await publish(10_000);
     await holds(DELTA_BACKLOG_BYTES + 11_000);
     await publish(10_001);
-    expect((await offsets(slow)).slice(3)).toEqual(["whole", 10_000]);
+    expect((await offsets(slow)).slice(5)).toEqual(["whole", 10_000, 10_002]);
+
+    // First fragments are whole too. They must not raise the limit indefinitely.
+    await holds(0);
+    await publish(0, "b2", true, "x".repeat(10_000));
+    await holds(DELTA_BACKLOG_BYTES + 1);
+    await publish(0, "b3", true, "y".repeat(10_000));
+    expect((await offsets(slow)).slice(-2)).toEqual(["whole", 10_000]);
+    expect(slow.frames.at(-2)).toMatchObject({ data: { blockId: "b3", text: "" } });
     expect(slow.closed).toBeNull();
+  });
+
+  it("bounds notices and unanswered block requests during a long pause", async () => {
+    const live = liveOf("org_paused");
+    const c = await connect("org_paused");
+    c.send({ t: "sub", stream: "deltas:cs_one" });
+    await c.next("subd");
+    await runInDurableObject(live, (_o, state) => {
+      Object.defineProperty(state.getWebSockets()[0]!, "bufferedAmount", { value: DELTA_BACKLOG_BYTES + 1 });
+    });
+    const blocks = Array.from({ length: 150 }, (_, i) => ({
+      type: "message.delta", turnId: "tn_1", data: { blockId: String(i), text: "abc" }, offset: 0, whole: true,
+    }));
+    await live.publish("deltas:cs_one", { epoch: 1, deltas: blocks });
+    await c.sync();
+    expect(c.frames.filter((f) => f.t === "delta")).toHaveLength(128);
+    for (const { data } of blocks) c.send({ t: "block", session: "cs_one", blockId: data.blockId });
+    await c.sync();
+    await live.publish("deltas:cs_one", { epoch: 1, deltas: [blocks[0]!, blocks[149]!] });
+    await c.sync();
+    expect(c.frames.filter((f) => f.t === "delta" && f.whole)).toMatchObject([{ data: { blockId: "149" } }]);
   });
 });
 
