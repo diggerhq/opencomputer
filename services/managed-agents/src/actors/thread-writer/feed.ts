@@ -108,11 +108,11 @@ export interface FeedOptions {
    */
   restarted?(why: "resent" | "epoch" | "unheld" | "reset", shortened: Shortened[]): void;
   /**
-   * An object that woke found the log turned (a later epoch, or a place it no longer has) with these messages open
+   * An object that woke found the log in a later epoch, still holding what was kept, with these messages open
    * in what was kept: each may get shorter, by text the object before it showed and the log did not come to hold.
    * Whether it did is not kept (that would be a write for each flush), so counted, this is an upper bound.
    */
-  turned?(why: "epoch" | "reset", open: string[]): void;
+  turned?(open: string[]): void;
   now?: () => number;
 }
 
@@ -388,13 +388,10 @@ export class Feed {
         if (life !== this.life) return;
         const open = this.open;
         this.open = [];
-        if ("reset" in page) {
-          // Left, a message stands as it is; begun again from what was kept, it is written whole from the log.
-          const was = JSON.parse(this.kept) as Kept;
-          if (open.length && was.cursor <= page.reset.seq && was.epoch <= page.reset.epoch) this.o.turned?.("reset", open);
-          return this.reset(page.reset);
-        }
-        if (open.length && page.epoch > this.epoch) this.o.turned?.("epoch", open);
+        // A reset answers a place below the one asked for, and this object's first read asks for the one kept:
+        // the fold is given up, and its messages stand as they are.
+        if ("reset" in page) return this.reset(page.reset);
+        if (open.length && page.epoch > this.epoch) this.o.turned?.(open);
         this.event(() => {
           // The log answered for this place: it is a place in the log's epoch too.
           if (page.epoch > this.epoch) {

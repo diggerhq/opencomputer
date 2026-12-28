@@ -124,7 +124,7 @@ class World {
   feed!: Feed;
   restarts: string[] = [];
   shortened: Shortened[] = [];
-  turned: { why: string; open: string[] }[] = [];
+  turned: string[][] = [];
   keeps = 0;
   /** Set until the synchronous stretch that sent text has ended: a write in it would hold the text back. */
   private sentText = false;
@@ -176,7 +176,7 @@ class World {
         this.restarts.push(why);
         this.shortened.push(...shortened);
       },
-      turned: (why, open) => void this.turned.push({ why, open }),
+      turned: (open) => void this.turned.push(open),
       woke,
     });
     this.feed = new Feed(JSON.parse(this.kept) as Kept, this.options());
@@ -571,8 +571,20 @@ describe("the feed: Slack ends holding what the log holds", () => {
     world.miss([said("b2", 11, 12), done]);
     world.wake();
     await world.settle();
-    expect(world.turned).toEqual([{ why: "epoch", open: ["t1.1"] }]);
+    expect(world.turned).toEqual([["t1.1"]]);
     expect(world.restarts).toEqual([]);
+  });
+
+  it("an object that wakes with every message closed finds the log in a later epoch: it says nothing", async () => {
+    const world = await begun2();
+    await world.append([done]);
+    await tick(5_000);
+    world.turn();
+    world.miss([ev("message.received", { input: "[Slack: from Ann (<@U1>) in #eng, mentions you]\nagain" }, "t2")]);
+    world.wake();
+    await world.settle();
+    expect(world.feed.cursor.epoch).toBe(2);
+    expect(world.turned).toEqual([]);
   });
 
   it("an object that wakes with nothing open, or finds the log as it was, says nothing", async () => {

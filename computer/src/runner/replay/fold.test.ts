@@ -392,6 +392,19 @@ describe('a message begun again from kept state never gets shorter', () => {
       expect(said(d.calls.at(-1)!)).toBe(LATER.trim());
     });
 
+    it('an append that was never sent, with more than the log holds: the stop carries only what it holds', () => {
+      const d = begun(true);
+      d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
+      d.heard({ t: 'live', kind: 'text', id: 'b1', delta: LATER });
+      d.pass(2_000);
+      const append = d.calls.at(-1)!;
+      const from = d.calls.length;
+      d.give({ type: 'left', text: { 'tn_1.1': SEEN.length + 3 } });
+      d.give({ type: 'failed', call: append.n, code: 'not_sent' });
+      expect(d.calls.slice(from)).toMatchObject([{ intent: { op: 'stop', ts: '5.0' } }]);
+      expect(said(d.calls.at(-1)!)).toBe(LATER.slice(0, 3));
+    });
+
     it('an edited message is written once with the text the log holds', () => {
       const d = begun(false);
       d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });

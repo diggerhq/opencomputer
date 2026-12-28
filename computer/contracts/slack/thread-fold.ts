@@ -966,12 +966,12 @@ export function words(f: Fold): Record<string, number> {
 
 /**
  * Each message Slack has: `text`, the characters of text the fold has for it (sent, or sent at the next write),
- * `stream`, a native stream that may still run, and `open`, not closed yet. For a driver that gives a fold up or begins again below it.
+ * `stream`, a native stream that may still run, and `open`, still taking text (a closed one whose last write is out is not). For a driver that gives a fold up or begins again below it.
  */
 export function seen(f: Fold): { message: string; ts: string; stream: boolean; open: boolean; text: number }[] {
   const all: { message: string; ts: string; stream: boolean; open: boolean; text: number }[] = [];
   for (const { name, w } of Object.values(f.msgs)) {
-    if (w.ts) all.push({ message: name, ts: w.ts, stream: w.mode === 'native' && !w.settled, open: w.settled === undefined, text: w.items.reduce((n, x) => n + (x.kind === 'text' ? x.text.length : 0), 0) });
+    if (w.ts) all.push({ message: name, ts: w.ts, stream: w.mode === 'native' && !w.settled, open: !w.closed, text: w.items.reduce((n, x) => n + (x.kind === 'text' ? x.text.length : 0), 0) });
   }
   return all;
 }
