@@ -49,10 +49,22 @@ export const LIVE = new Set([
   'calvin-delivery-rules-failing',
 ]);
 
+// What a firing rule asks of the bot: `now`, production is broken for someone; `later`, a trend to read in the day.
+const LATER = new Set([
+  'calvin-k1-all',
+  'calvin-k5-all',
+  'calvin-deploy-regression-runner',
+  'calvin-deploy-regression-gateway',
+  'calvin-telemetry-drops',
+  'calvin-telemetry-gaps',
+  'calvin-api-freshness-p95',
+  'calvin-api-wire-refused-5m',
+]);
+
 const TEMPLATE = `{{ define "sre-bot.text" -}}
 Grafana alert for the SRE bot ({{ .Status }}, {{ len .Alerts.Firing }} firing, {{ len .Alerts.Resolved }} resolved). Stack ${GRAFANA}, folder Calvin. Rules and queries: opencomputer computer/telemetry/grafana/rules.mjs.
 {{ range .Alerts }}
-- [{{ .Status }}] {{ .Labels.alertname }} (rule {{ .Labels.__alert_rule_uid__ }}{{ if eq .Labels.email "true" }}, also emailed to a person{{ end }})
+- [{{ .Status }}] {{ .Labels.alertname }} (rule {{ .Labels.rule }}, {{ .Labels.urgency }}{{ if eq .Labels.email "true" }}, also emailed to a person{{ end }})
   since {{ .StartsAt.UTC.Format "2006-01-02 15:04:05" }} UTC{{ if eq .Status "resolved" }}, resolved {{ .EndsAt.UTC.Format "2006-01-02 15:04:05" }} UTC{{ end }}
   values: {{ range $k, $v := .Values }}{{ $k }}={{ $v }} {{ end }}
   {{ with .Annotations.summary }}summary: {{ . }}{{ end }}
@@ -82,6 +94,11 @@ async function api(method, path, body) {
   const text = await res.text();
   if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${text.slice(0, 500)}`);
   return text ? JSON.parse(text) : null;
+}
+
+// Grafana refuses `__dashboardUid__` without `__panelId__`; the rules name a dashboard, not a panel, so it becomes a link.
+function annotations({ annotations: { __dashboardUid__: dash, ...rest } }) {
+  return dash ? { ...rest, dashboard: `${GRAFANA}/d/${dash}` } : rest;
 }
 
 async function contactPoint(existing, cp) {
@@ -130,7 +147,7 @@ async function main() {
 
   const seconds = (d) => ({ '1m': 60, '5m': 300, '1h': 3600 })[d] ?? Number.parseInt(d, 10);
   for (const g of doc.groups) {
-    const rules = g.rules.filter((r) => LIVE.has(r.uid)).map((r) => ({ ...r, folderUID: FOLDER_UID, ruleGroup: g.name, orgID: 1 }));
+    const rules = g.rules.filter((r) => LIVE.has(r.uid)).map((r) => ({ ...r, annotations: annotations(r), labels: { ...r.labels, rule: r.uid, urgency: LATER.has(r.uid) ? 'later' : 'now' }, folderUID: FOLDER_UID, ruleGroup: g.name, orgID: 1 }));
     if (!rules.length) continue;
     await api('PUT', `/api/v1/provisioning/folder/${FOLDER_UID}/rule-groups/${g.name}`, { title: g.name, interval: seconds(g.interval), rules });
     console.log(`group ${g.name}: ${rules.map((r) => r.uid.replace(/^calvin-/, '')).join(', ')}`);
