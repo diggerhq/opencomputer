@@ -327,10 +327,12 @@ export async function questionPrompt(
   return new Promise<GateDecision>((resolve) => {
     let done = false;
     const redraw = (final: boolean) => host.thread.update(ts, 'Question', render(final), 'update question');
+    // Typing an option label still answers in free text. Only a button records a choice.
+    let typedQuestion: number | undefined;
     /** Question `i` as the ask records its answer. */
     const answered = (q: { question: string; options?: { label?: unknown }[] }, i: number) => {
       const a = answers[q.question];
-      const opt = q.options?.some((o) => o.label === a);
+      const opt = i !== typedQuestion && q.options?.some((o) => o.label === a);
       return { questionId: `q${i}`, choices: a && opt ? [a] : [], text: a !== undefined && !opt ? a : null };
     };
     const finish = async (res: GateDecision, note = 'cancelled', as?: AskStatus, reply?: Reply, said = '') => {
@@ -378,8 +380,10 @@ export async function questionPrompt(
       onText: async (said, user, reply) => {
         lastUser = user;
         const open = qs.filter(unanswered);
-        if (open.length <= 1 && (!reply?.by || reply.answers)) await answer(qs.indexOf(open[0]), said.words, reply, said.input);
-        else {
+        if (open.length <= 1 && (!reply?.by || reply.answers)) {
+          typedQuestion = qs.indexOf(open[0]);
+          await answer(typedQuestion, said.words, reply, said.input);
+        } else {
           const chosen = Object.entries(answers).map(([q, a]) => `"${q}" → ${a}`);
           await finish(
             {
