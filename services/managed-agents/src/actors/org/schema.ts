@@ -148,6 +148,8 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addConversations,
   // Design 028 3.2: where a thread that became a bot stood in its own log.
   addBotFromSeq,
+  // Design 031 1: what a bot is to others, and whom a thread acts as.
+  addBotState,
 ];
 
 /**
@@ -255,6 +257,15 @@ export function addConversations(sql: Sql): void {
  */
 export function addBotFromSeq(sql: Sql): void {
   if (!columnsOf(sql, "session").has("bot_from_seq")) sql.exec("ALTER TABLE session ADD COLUMN bot_from_seq INTEGER");
+}
+
+/** A bot's state and a thread's subject (design 031 1). Bots shared until now are made private by the hourly pass, which is due at once (`convertBots`). */
+export function addBotState(sql: Sql): void {
+  const has = columnsOf(sql, "session");
+  if (has.has("subject")) return;
+  for (const column of ["subject TEXT", "bot_audience TEXT", "published_from TEXT", "opened_at INTEGER"]) sql.exec(`ALTER TABLE session ADD COLUMN ${column}`);
+  sql.exec("CREATE INDEX IF NOT EXISTS session_published_from ON session (published_from) WHERE published_from IS NOT NULL");
+  if (sql.exec("SELECT 1 FROM session WHERE bot = 1 LIMIT 1").length > 0) alarms.set(sql, "age", 0);
 }
 
 /** `session.held` and `lifts`; only when missing, so `completeFolded` may run it too. */
@@ -413,6 +424,7 @@ export function completeFolded(sql: Sql): void {
   addCheckIn(sql);
   addConversations(sql);
   addBotFromSeq(sql);
+  addBotState(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */

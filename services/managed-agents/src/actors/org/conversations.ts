@@ -5,7 +5,7 @@
 // - a conversation's id follows from its bot and its key, so two callers at once make one row, and a link to it holds
 //   whoever made it;
 // - it is made with its bot's owner, audience, writers and settings, and those of the bot are applied to each from then
-//   on (sessions.ts, mutations/changes.ts): a person reaches a conversation exactly as they reach its bot;
+//   on (sessions.ts, mutations/changes.ts): a private bot is its owner's alone (bot-state.ts), and so is each of them;
 // - making one starts no process: its computer holds its row, and its runner comes up with the first message;
 // - a thread with a key never leaves the thread it is beneath (placement.ts), and nothing is put under it. Beneath a
 //   thread that is no bot it is an ordinary thread otherwise (records.ts `isConversation`); made a bot again, the
@@ -20,9 +20,10 @@ import type { Origin } from "../../api-objects/objects.js";
 import { crockfordNow } from "../../ids/slack-ids.js";
 import { firstTurnId } from "../../ids/session-ids.js";
 import type { Sql } from "../../durable/sql.js";
+import { madePrivate } from "./bot-state.js";
 import { parse } from "./parse-json.js";
 import { descendantsOf, readSession, type SessionRec } from "./records.js";
-import { shareAs } from "./sessions.js";
+import { setRows, shareAs } from "./sessions.js";
 import { startThread } from "./start-thread.js";
 import { emptySummary, summaryOf, working } from "./summary.js";
 import type { StartInput, Tx } from "./tx.js";
@@ -159,8 +160,10 @@ export function becomeBot(tx: Tx, s: SessionRec): void {
   }
   const self = readSession(tx.sql, s.id)!;
   if (!isSelf(self)) return;
-  follow(tx, self);
-  const { made } = conversationOf(tx, self, personKey(self.owner));
+  for (const { s: shared, rows } of madePrivate(tx.sql, self)) setRows(tx, shared, rows);
+  const bot = readSession(tx.sql, self.id)!;
+  follow(tx, bot);
+  const { made } = conversationOf(tx, bot, personKey(self.owner));
   // Where its own log stood: what is above is the talk it had as a thread, which its page shows above the chat (8.3).
   const end = summaryOf(self).lastSeq;
   if (made && end > 0 && self.bot_from_seq === null) {
@@ -190,8 +193,12 @@ export function convertBots(tx: Tx, unmake: (s: SessionRec) => void): void {
       continue;
     }
     if (s.done_at === null && !readSession(tx.sql, conversationId(s.id, personKey(s.owner)))) becomeBot(tx, s);
-    // Whatever left a conversation out of step with its bot (shared, set or ended otherwise) is put right here.
-    else follow(tx, s);
+    // Whatever left a conversation out of step with its bot (shared, set or ended otherwise) is put right here, and a bot
+    // that was shared before design 031 is its owner's alone from here on, an ended one too.
+    else {
+      for (const { s: shared, rows } of madePrivate(tx.sql, s)) setRows(tx, shared, rows);
+      follow(tx, readSession(tx.sql, s.id)!);
+    }
     tx.sendAccess(s.id);
     for (const c of conversationsOf(tx.sql, s)) tx.sendAccess(c.id);
   }

@@ -146,15 +146,17 @@ When too much waits in the bot already, the answer is `429 inbox_full`. That che
 
 | Route | What it does |
 | --- | --- |
-| `POST /bots` | Makes a bot. All optional: `name`, `doc`, `model`, `effort`, `speed`, `mode`, `access`, `metadata`. Or `from` alone: the id of a session that becomes a bot and keeps its history and Doc |
+| `POST /bots` | Makes a bot. All optional: `name`, `doc`, `model`, `effort`, `speed`, `mode`, `metadata`. Or `from` alone: the id of a session that becomes a bot and keeps its history and Doc |
 | `GET /bots` | Lists the bots you can see, the latest active first. `archived` is `false` (the default), `true` for those that have ended, or `all` |
 | `GET /bots/{bot}` | Reads one |
-| `PATCH /bots/{bot}` | Changes any of the fields above but `doc` and `from`. In `metadata`, only the keys you send change, and `null` removes one. A change of settings or access reaches its conversations too |
+| `PATCH /bots/{bot}` | Changes any of the fields above but `doc` and `from`. In `metadata`, only the keys you send change, and `null` removes one. A change of settings reaches its conversations too |
 | `DELETE /bots/{bot}` | Ends it and its conversations. `204`, also when repeated. Everything can still be read |
 
-A bot is returned with its `id`, `name`, `summary`, `doc` (`rev` and `at`), `settings`, `access`, `metadata`, `cursor`, `createdAt`, `lastActiveAt` and `endedAt`, which is `null` until it ends.
+A bot is returned with its `id`, `name`, `summary`, `doc` (`rev` and `at`), `settings`, `state`, `audience`, `maker`, `publishedFrom`, `publishedAs`, `metadata`, `cursor`, `createdAt`, `lastActiveAt` and `endedAt`, which is `null` until it ends.
 
-Settings and access mean what they mean for a [session](/api/sessions#create-and-list). A new bot is its owner's alone unless `access` or the organization's default says otherwise.
+Settings mean what they mean for a [session](/api/sessions#create-and-list).
+
+A bot is `private`: it and its conversations are its owner's alone, `maker` is the owner's member id, and `audience`, `publishedFrom` and `publishedAs` are `null`. It has no `access`, and changing the access of its session or of a conversation is `409 refused` with `reason: "bot_access"`. A shared session that becomes a bot stops being shared.
 
 `from` takes a top-level session that you own. `201` when it becomes a bot, `200` when it was one. It is `409 refused` with a `reason`: `not_top` when the session is under another, `is_conversation` when it is a conversation of a bot, `slack_thread` when it lives in a Slack thread. A session that was ended is opened again.
 

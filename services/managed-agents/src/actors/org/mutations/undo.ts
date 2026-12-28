@@ -7,6 +7,7 @@
 
 import { actorOwner, correction, nameOf } from "../actor.js";
 import { isPerson } from "../audience.js";
+import { endedForGood, madePrivate } from "../bot-state.js";
 import { conversationFree, follow, isSelf, personKey } from "../conversations.js";
 import { parse } from "../parse-json.js";
 import { placeRefusal } from "../placement.js";
@@ -139,6 +140,12 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   if (changed.length > 0 && resolution !== "force" && !(resolution === "rest" && inverse.length > 0)) return refuse("refused", "changed", { would: changed });
   if (taken.length > 0 && inverse.length === 0) return refuse("refused", "changed", { would: changed });
 
+  // A published bot that was ended is not opened again, nor anything beneath it (design 031 1).
+  for (const [rk, values] of inverse) {
+    const s = split(rk)[0] === "session" && values.done_at === null ? readSession(tx.sql, split(rk)[1]) : null;
+    if (s && s.done_at !== null && endedForGood(tx.sql, s)) return refuse("refused", "bot_ended");
+  }
+
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
   // Every thread that goes back under another leaves its place first: two that had changed places would else be under each other on the way.
@@ -181,7 +188,11 @@ const undo: MutationFn = (tx, p: Principal, args) => {
     if (s && isSelf(s)) bots.add(s.id);
     else if (s && isConversation(tx.sql, s)) bots.add(s.parent_session!);
   }
-  for (const id of bots) follow(tx, readSession(tx.sql, id)!);
+  for (const id of bots) {
+    // An op from when it was a thread that could be shared does not share the bot it now is (bot-state.ts).
+    for (const { s, rows } of madePrivate(tx.sql, readSession(tx.sql, id)!)) ch.set("session", s.id, rows);
+    follow(tx, readSession(tx.sql, id)!);
+  }
 
   tx.sql.exec("UPDATE op SET undone_by = ? WHERE id = ?", by, op.id);
   tx.stamp("op", op.id);

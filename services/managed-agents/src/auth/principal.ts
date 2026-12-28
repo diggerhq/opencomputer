@@ -24,6 +24,14 @@ export interface Principal {
   credential: { id: string; expiresAt: number | null };
 }
 
+/** Why a published bot takes no message: still being published, ended, or its owner has left the organization. */
+export type Closed = "bot_closed" | "bot_ended" | "bot_suspended";
+export const CLOSED_WORDS: Record<Closed, string> = {
+  bot_closed: "The bot is still being published. Try again in a moment.",
+  bot_ended: "The bot has ended.",
+  bot_suspended: "The bot is suspended: its owner has left the organization.",
+};
+
 /** A session's access, owned by Org, copied to its SessionLog and its machine. */
 export interface Access {
   owner: string;
@@ -38,6 +46,8 @@ export interface Access {
   revision: number;
   /** A bot's own thread (design 028 4.1): it takes no person's turn; they write to their conversation with it. Absent from a log that has not been sent it. */
   bot?: boolean;
+  /** It acts as a published bot that takes no message now, and why (design 031 1). */
+  closed?: Closed;
 }
 
 /** A stored `via` as the API says it: `dashboard`, what the app was called before, is `app` (design 022 X14). */

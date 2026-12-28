@@ -671,10 +671,6 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async writeBot(p: Principal, w: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
     this.seen(p);
     const hash = await hashOf(w);
-    if (w.op === "create" && w.body.access !== undefined) w = { ...w, body: { ...w.body, access: await memberIds(w.body.access) } };
-    if (w.op === "update" && w.patch.access !== undefined) w = { ...w, patch: { ...w.patch, access: await memberIds(w.patch.access) } };
-    const access = w.op === "update" ? w.patch.access : undefined;
-    const beforeWriters = w.op === "update" && access ? readSession(this.sql, w.bot)?.writers : undefined;
     const id = mintId("cs");
     const out = bots.write(this.sql, Date.now(), p, w, edge.idem, hash, {
       id,
@@ -684,7 +680,6 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       ...(edge.trace ? { trace: edge.trace } : {}),
     });
     if (out.ok && !out.replayed && w.op === "create") this.reportSessionCreated(p, id, edge.analyticsUserId, false);
-    if (out.ok && w.op === "update" && access && readSession(this.sql, w.bot)?.writers !== beforeWriters) this.reportShare(p, w.bot, access.mode, access.mode === "people" ? (access.people?.length ?? 0) : 0);
     this.flush();
     return out;
   }

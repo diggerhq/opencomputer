@@ -47,7 +47,20 @@ function world() {
     expect(r).toMatchObject({ status: 201 });
     return r.body;
   };
-  return { org, person, call, store, made };
+  /** Whether others read and write the bot and its conversations, as rows: no call shares one (design 031 1), and each route still asks who may. */
+  const others = (id: string, let_: boolean) =>
+    store((sql) => {
+      // The hourly pass makes a bot its owner's again: a new organization's first is now.
+      sql.exec("UPDATE _alarm SET at = ? WHERE purpose = 'age'", Date.now() + 3_600_000);
+      const rows = let_ ? ["org", '"members"'] : [`member:${ME}`, JSON.stringify([`user:${ME}`])];
+      sql.exec("UPDATE session SET audience = ?, writers = ? WHERE id = ? OR (parent_session = ? AND conversation_key IS NOT NULL)", ...rows, id, id);
+    });
+  const open = async (body: object = {}): Promise<any> => {
+    const bot = await made(body);
+    await others(bot.id, true);
+    return bot;
+  };
+  return { org, person, call, store, made, open, others };
 }
 
 const error = (r: Answer) => [r.status, r.body.error.code, r.body.error.reason ?? r.body.error.field];
@@ -58,7 +71,7 @@ describe("a bot", () => {
   it("is made, talked to and read in three calls, and nothing says how it works inside", async () => {
     const w = world();
     const bot = await w.made({ name: "Support", doc: "Answers customers.\n\nBe brief." });
-    expect(bot).toEqual({ id: expect.stringMatching(/^cs_/), name: "Support", summary: null, doc: { rev: 1, at: expect.any(String) }, settings: { model: expect.any(String), effort: null, mode: expect.any(String), speed: null }, access: { mode: expect.any(String), people: [] }, metadata: {}, cursor: expect.any(String), createdAt: expect.any(String), lastActiveAt: expect.anything(), endedAt: null });
+    expect(bot).toEqual({ id: expect.stringMatching(/^cs_/), name: "Support", summary: null, doc: { rev: 1, at: expect.any(String) }, settings: { model: expect.any(String), effort: null, mode: expect.any(String), speed: null }, state: "private", audience: null, maker: ME, publishedFrom: null, publishedAs: null, metadata: {}, cursor: expect.any(String), createdAt: expect.any(String), lastActiveAt: expect.anything(), endedAt: null });
     const sent = await w.call("POST", `/bots/${bot.id}/conversations/customer-7/messages`, { text: "Hello" });
     expect(sent).toMatchObject({ status: 202 });
     expect(Object.keys(sent.body).sort()).toEqual(["conversation", "cursor", "messageId", "sessionId"]);
@@ -98,7 +111,7 @@ describe("a bot", () => {
 
   it("is read by an agent that sees it, and written to by people only", async () => {
     const w = world();
-    const { id } = await w.made({ access: { mode: "org" } });
+    const { id } = await w.open();
     const k = (await w.call("PUT", `/bots/${id}/conversations/k`)).body.sessionId;
     const other = (await w.call("PUT", `/bots/${id}/conversations/other`)).body.sessionId;
     await w.store((sql) => {
@@ -131,9 +144,9 @@ describe("a bot", () => {
 
   it("is changed and ended by its owner; an ended one is read as before and written to by nobody, until it is opened again", async () => {
     const w = world();
-    const bot = await w.made({ name: "One", access: { mode: "org" } });
+    const bot = await w.open({ name: "One" });
     const other = w.person("usr_b");
-    expect(await w.call("PATCH", `/bots/${bot.id}`, { name: "Two", metadata: { a: "b" } })).toMatchObject({ status: 200, body: { name: "Two", metadata: { a: "b" }, access: { mode: "org", people: [] } } });
+    expect(await w.call("PATCH", `/bots/${bot.id}`, { name: "Two", metadata: { a: "b" } })).toMatchObject({ status: 200, body: { name: "Two", metadata: { a: "b" } } });
     expect((await w.call("PATCH", `/bots/${bot.id}`, { metadata: { a: null, c: "d" } })).body.metadata).toEqual({ c: "d" });
     await w.call("PUT", `/bots/${bot.id}/conversations/k`);
     expect(error(await w.call("PATCH", `/bots/${bot.id}`, { name: "Mine" }, { as: other }))).toEqual([403, "forbidden", "owner_only"]);
@@ -158,7 +171,7 @@ describe("a bot", () => {
 
   it("is not found by who may not see it, on every route", async () => {
     const w = world();
-    const bot = await w.made({ access: { mode: "owner" } });
+    const bot = await w.made();
     const plain = (await w.call("POST", "/sessions", {})).body.session.id;
     const routes: [string, string, object?][] = [
       ["GET", ""], ["PATCH", "", { name: "x" }], ["DELETE", ""], ["POST", "/conversations/a/messages", { text: "x" }], ["GET", "/conversations"], ["GET", "/conversations/a"], ["PUT", "/conversations/a"],
@@ -187,7 +200,7 @@ describe("a write", () => {
 describe("a conversation", () => {
   it("has the caller's key: `me`, or one of the client's own, whose case is kept", async () => {
     const w = world();
-    const { id } = await w.made({ access: { mode: "org" } });
+    const { id } = await w.open();
     const put = (key: string, as?: Principal) => w.call("PUT", `/bots/${id}/conversations/${key}`, undefined, as ? { as } : {});
     // Its owner's is made with it.
     expect(await put("me")).toMatchObject({ status: 200, body: { key: `user:${ME}`, botId: id, status: "idle", needs: [], lastMessageAt: null } });
@@ -239,7 +252,7 @@ describe("a conversation", () => {
   it("does not take a message sent again from one who may not send it any more, nor once the bot has ended", async () => {
     const w = world();
     const other = w.person("usr_b");
-    const { id } = await w.made({ access: { mode: "org" } });
+    const { id } = await w.open();
     const { sessionId } = (await w.call("PUT", `/bots/${id}/conversations/k`)).body;
     const log = (env as unknown as { SESSION_LOG: DurableObjectNamespace<SessionLog> }).SESSION_LOG.getByName(sessionId);
     const held = (await bindings.ORGS.getByName(w.org).access(sessionId))!;
@@ -248,7 +261,7 @@ describe("a conversation", () => {
     expect([(await say(other)).status, (await say(w.person(ME))).status]).toEqual([503, 503]);
     // The log now takes anyone's, so only Org's word stands in the way.
     await log.setAccess({ ...held, revision: held.revision + 1_000_000 });
-    await w.call("PATCH", `/bots/${id}`, { access: { mode: "owner" } });
+    await w.others(id, false);
     expect((await say(other)).status).toBe(404);
     await w.call("DELETE", `/bots/${id}`);
     expect(error(await say(w.person(ME)))).toEqual([409, "refused", "bot_ended"]);
@@ -258,13 +271,9 @@ describe("a conversation", () => {
   it("is not found, to write in, by who sees the bot and not the conversation", async () => {
     const w = world();
     const other = w.person("usr_b");
-    const { id } = await w.made({ access: { mode: "org" } });
+    const { id } = await w.open();
     const { sessionId } = (await w.call("PUT", `/bots/${id}/conversations/k`)).body;
-    // A conversation out of step with its bot, before the hourly pass puts it right: a new organization's first is now.
-    await w.store((sql) => {
-      sql.exec("UPDATE _alarm SET at = ? WHERE purpose = 'age'", Date.now() + 3_600_000);
-      sql.exec("UPDATE session SET audience = ?, writers = ? WHERE id = ?", `member:${ME}`, JSON.stringify([`user:${ME}`]), sessionId);
-    });
+    await w.store((sql) => sql.exec("UPDATE session SET audience = ?, writers = ? WHERE id = ?", `member:${ME}`, JSON.stringify([`user:${ME}`]), sessionId));
     expect((await w.call("PUT", `/bots/${id}/conversations/k`, undefined, { as: other })).status).toBe(404);
     expect((await w.call("POST", `/bots/${id}/conversations/k/messages`, { text: "x" }, { as: other })).status).toBe(404);
     expect((await w.call("PUT", `/bots/${id}/conversations/k`)).status).toBe(200);
@@ -370,7 +379,7 @@ describe("what a reader of the bot sees beneath it", () => {
   it("is what they may read now: private work is not on the feed nor among the needs, in either direction", async () => {
     const w = world();
     const other = w.person("usr_b");
-    const { id } = await w.made({ access: { mode: "org" } });
+    const { id } = await w.open();
     const c = (await w.call("PUT", `/bots/${id}/conversations/k`)).body.sessionId;
     const work = (await w.call("POST", "/sessions", { parent: id })).body.session.id;
     await w.store((sql) => {
@@ -396,12 +405,12 @@ describe("what a reader of the bot sees beneath it", () => {
   it("ends with their access, by the bot's routes and by the conversation's session", async () => {
     const w = world();
     const other = w.person("usr_b");
-    const { id } = await w.made({ access: { mode: "org" } });
+    const { id } = await w.open();
     const { sessionId } = (await w.call("PUT", `/bots/${id}/conversations/me`, undefined, { as: other })).body;
     const paths = [`/bots/${id}`, `/bots/${id}/events`, `/bots/${id}/conversations/me`, `/sessions/${sessionId}`];
     const statuses = async () => Promise.all(paths.map(async (path) => (await w.call("GET", path, undefined, { as: other })).status));
     expect(await statuses()).toEqual([200, 200, 200, 200]);
-    await w.call("PATCH", `/bots/${id}`, { access: { mode: "owner" } });
+    await w.others(id, false);
     expect(await statuses()).toEqual([404, 404, 404, 404]);
     expect((await w.call("POST", `/bots/${id}/conversations/me/messages`, { text: "x" }, { as: other })).status).toBe(404);
   });
@@ -431,7 +440,7 @@ describe("a need", () => {
 
   it("on the bot itself is not dismissed for an owner who left the organization", async () => {
     const w = world();
-    const { id } = await w.made({ access: { mode: "org" } });
+    const { id } = await w.open();
     const need = `nd_${id.slice(3)}`;
     await w.store((sql) => {
       sql.exec("INSERT INTO need (id, session_id, what, options, state, at_seq, created_at, version, audience) VALUES (?, ?, 'Go on?', ?, 'open', 0, ?, 1, 'org')", need, id, JSON.stringify([{ label: "Go on" }]), Date.now());
@@ -444,7 +453,7 @@ describe("a need", () => {
 describe("the Doc", () => {
   it("is written over the text it was read as, by the owner", async () => {
     const w = world();
-    const { id, doc } = await w.made({ doc: "a\nb", access: { mode: "org" } });
+    const { id, doc } = await w.open({ doc: "a\nb" });
     const put = (text: string, baseRev: number, as?: Principal) => w.call("PUT", `/bots/${id}/doc`, { text, baseRev }, as ? { as } : {});
     expect((await w.call("GET", `/bots/${id}/doc`)).body).toEqual({ text: "a\nb", rev: doc.rev, by: `user:${ME}`, at: expect.any(String) });
     expect(await put("a\nc", doc.rev)).toEqual({ status: 200, body: { rev: doc.rev + 1 } });

@@ -1,8 +1,8 @@
 // One inbox entry sent as spec 40.2 (`SessionLog.accept` with `wait`), and the ids entries are given.
 
 import { logOf, type ActorEnv } from "../../actors/addresses.js";
-import type { InboxKind } from "../../actors/session-log/contract.js";
-import type { Principal } from "../../auth/principal.js";
+import type { AcceptResult, InboxKind } from "../../actors/session-log/contract.js";
+import { CLOSED_WORDS, type Principal } from "../../auth/principal.js";
 import { base64url } from "../../encoding/base64url.js";
 import { hashOf } from "../../encoding/canonical-json.js";
 import { crockfordId } from "../../ids/crockford.js";
@@ -15,6 +15,8 @@ export async function entryId(prefix: string, length: number, seed?: unknown): P
 
 type Sent = { delivered: unknown } | { waking: true } | { response: Response };
 
+const REFUSED: Record<Extract<AcceptResult, { code: "refused" }>["reason"], string> = { ...CLOSED_WORDS, use_conversation: "A bot's own thread takes no message from a person: write to your conversation with it." };
+
 /**
  * One inbox entry, as spec 40.2: `SessionLog.accept` with `wait`, the one path to the machine (the log's
  * own drain delivers it). Delivered: the host's result (or its refusal); still waiting: waking.
@@ -23,7 +25,7 @@ export async function sendEntry(env: ActorEnv, p: Principal, sessionId: string, 
   const accepted = await logOf(env, sessionId).accept(p, { ...entry, ...(trace ? { trace } : {}) }, { wait: true });
   if (!accepted.ok) {
     const code = accepted.code === "forbidden" || accepted.code === "not_found" ? "session_not_found" : accepted.code;
-    if (accepted.code === "refused") return { response: refusalOf(out, { ok: false, code, reason: accepted.reason, message: "A bot's own thread takes no message from a person: write to your conversation with it." }) };
+    if (accepted.code === "refused") return { response: refusalOf(out, { ok: false, code, reason: accepted.reason, message: REFUSED[accepted.reason] }) };
     return { response: refusalOf(out, { ok: false, code, message: code === "session_not_found" ? "No such session." : `Refused: ${code}.` }) };
   }
   if (accepted.duplicate) out.facts.replayed = true;
