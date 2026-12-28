@@ -207,6 +207,26 @@ describe("moving a Computer under the rule's name", () => {
     expect(JSON.parse((await dump(`machine:${org}`)).sessions!)).toHaveLength(1);
   });
 
+  it("a secret replaced after the move empties the old object too: the value before it is not kept a week", async () => {
+    const org = "org_move_rotate";
+    await seed(org, "idle");
+    const set = (name: string, value: string) => inside(name, (instance) => instance.secrets.put("org", org, "API_TOKEN", value, false, { id: "U1", name: "A", surface: "dashboard" }) as Promise<boolean>);
+    await set(org, "first");
+    const before = await dump(org);
+    await arrive(org);
+    const emptied = async () => Object.values(await dump(org)).every((rows) => rows === "[]");
+    // A setting that is no credential changes, and a new secret is set: the old rows stay.
+    await inside(`machine:${org}`, (instance) => instance.put("lastActivityAt", "5"));
+    await inside(`machine:${org}`, (instance) => instance.secrets.put("org", org, "OTHER", "x", false, { id: "U1", name: "A", surface: "dashboard" }));
+    await computer(`machine:${org}`).operatorStatus(org);
+    expect(await dump(org)).toEqual(before);
+    // The secret is rotated: the old object, which still held the first value, is emptied at once.
+    expect(await set(`machine:${org}`, "second")).toBe(true);
+    await computer(`machine:${org}`).operatorStatus(org);
+    for (let tries = 0; tries < 50 && !(await emptied()); tries++) await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await emptied()).toBe(true);
+  });
+
   it("reading a move's status makes no object under the new name", async () => {
     const org = "org_move_read";
     await seed(org, "idle");

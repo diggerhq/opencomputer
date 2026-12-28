@@ -194,11 +194,25 @@ const FORGET: Record<string, string> = {
   dashboard_members: "1",
 };
 
-/** At go-live: from here a deletion in one of `FORGET`'s tables leaves a mark, which the door's wrapper acts on. */
+// A credential replaced in place counts as deleted: the value before it must not stay in the old object.
+// Table: the column that holds it, and which rows. Not here: `org_model_fallbacks.sealed`, which only the
+// object's own token refresh updates (a person's replacement there deletes the row, which `FORGET` sees),
+// and `connection_links`, whose token is never replaced.
+const REPLACED: Record<string, [column: string, when: string]> = {
+  secrets: ["sealed", "1"],
+  wire_keys: ["hash", "1"],
+  settings: ["value", "(OLD.key GLOB '*Sealed' OR OLD.key GLOB '*Token')"],
+};
+
+/** At go-live: from here a deletion or a replacement the two lists name leaves a mark, which the door's wrapper acts on. */
 function forgetWatch(sql: SqlStorage): void {
   const tables = new Set(moveTables(sql).map((table) => table.name));
+  const mark = "BEGIN INSERT OR REPLACE INTO _move (key, value) VALUES ('forget', '1'); END";
   for (const [table, when] of Object.entries(FORGET)) {
-    if (tables.has(table)) sql.exec(`CREATE TRIGGER IF NOT EXISTS _move_forget_${table} AFTER DELETE ON ${quoted(table)} WHEN ${when} BEGIN INSERT OR REPLACE INTO _move (key, value) VALUES ('forget', '1'); END`);
+    if (tables.has(table)) sql.exec(`CREATE TRIGGER IF NOT EXISTS _move_forget_${table} AFTER DELETE ON ${quoted(table)} WHEN ${when} ${mark}`);
+  }
+  for (const [table, [column, when]] of Object.entries(REPLACED)) {
+    if (tables.has(table)) sql.exec(`CREATE TRIGGER IF NOT EXISTS _move_forget_${table}_replaced AFTER UPDATE OF ${quoted(column)} ON ${quoted(table)} WHEN OLD.${quoted(column)} IS NOT NEW.${quoted(column)} AND ${when} ${mark}`);
   }
 }
 
