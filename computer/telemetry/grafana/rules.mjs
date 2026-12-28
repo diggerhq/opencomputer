@@ -8,7 +8,8 @@
 // (no data, state OK: a gap that alerts nobody, not a healthy-looking 0); absence rules treat no data as firing and also notify by
 // email (label `email: "true"`), since the SRE bot they go to runs on the product. Rules only the SRE bot can act on
 // carry `route: "bot"`: never emailed (provision.mjs). Rules on trial carry `route: "shadow"`: evaluated, kept in Grafana's state
-// history, sent to nobody, until their first day has been compared with what happened.
+// history, sent to nobody, until their first day has been compared with what happened. Rules that stay firing for one
+// stuck session carry `notify: "once"`: the bot hears when it starts and ends, not every 4 h in between.
 
 import { computerApiRules } from './computer-api.mjs';
 import { deliveryRules, outsideRules } from './delivery.mjs';
@@ -20,7 +21,7 @@ const DASH = '/d/calvin-speed';
 const TRACES = '/d/calvin-traces';
 
 const H = (h) => h * 3600;
-export function rule({ uid, title, sql, op = 'gt', value, window = H(1), forDur = '0s', noData = 'OK', onError = 'Error', email = false, botOnly = false, shadow = false, summary, panel = DASH }) {
+export function rule({ uid, title, sql, op = 'gt', value, window = H(1), forDur = '0s', keepFiring, noData = 'OK', onError = 'Error', email = false, botOnly = false, shadow = false, once = false, summary, panel = DASH }) {
   return {
     uid,
     title,
@@ -42,12 +43,13 @@ export function rule({ uid, title, sql, op = 'gt', value, window = H(1), forDur 
     noDataState: noData,
     execErrState: onError,
     for: forDur,
+    ...(keepFiring ? { keep_firing_for: keepFiring } : {}),
     annotations: {
       summary,
       description: `Value {{ $values.B.Value }}. Slowest traces: ${TRACES}; runbook: work 054, "Operator runbook"`,
       __dashboardUid__: panel.replace('/d/', ''),
     },
-    labels: { team: 'calvin', ...(email ? { email: 'true' } : {}), ...(botOnly ? { route: 'bot' } : {}), ...(shadow ? { route: 'shadow' } : {}) },
+    labels: { team: 'calvin', ...(email ? { email: 'true' } : {}), ...(botOnly ? { route: 'bot' } : {}), ...(shadow ? { route: 'shadow' } : {}), ...(once ? { notify: 'once' } : {}) },
   };
 }
 
@@ -301,10 +303,95 @@ HAVING count() = 2 AND min(n) >= 30`,
   ),
 ];
 
+// Error rates (work 216, work/216-assets/error-rates.md; Igor 2026-12-28: no fixed percentages). Traffic is small (about
+// 6,000 turns a week), so an hour's ratio is noise. Each rule asks one of two things:
+// - spike: more failing sessions in the window than the 7 days before it make plausible. A session counts once, however
+//   often it fails (its turns are not independent: one session's burst is the repeat rule's). Expected = sessions active
+//   in the window x the share of active (session, window-length bucket) pairs that failed in the 7 days before the window
+//   (the window itself excluded), clamped to [floor, 1%] so a bad week cannot become normal. Fires at >= 3 failing sessions and
+//   P(X >= x | Poisson) < 0.001. No baseline (nothing in the 7 days) returns no row: NoData, blind, not the floor.
+// - repeat: one session failing again and again (per session, labelled with it).
+// A slow rise is not an alert: the daily look reports failures per turn and per session by cause against 0.1%.
+const poisson = (x, l) => `1 - arraySum(arrayMap(k -> exp(-${l} + k * log(${l}) - lgamma(k + 1)), range(toUInt32(${x}))))`;
+const spikeSql = ({ names, fail, minutes, lo, hi, extra = '' }) => `SELECT if(x >= 3 AND ${poisson('x', 'l')} < 0.001, x, 0) AS value FROM (
+  SELECT uniqExactIf(session_key, recent AND fail) AS x,
+    uniqExactIf(session_key, recent) * least(greatest(uniqExactIf(pair, NOT recent AND fail) / uniqExactIf(pair, NOT recent), ${lo}), ${hi}) AS l
+  FROM (SELECT occurred_at > now() - INTERVAL ${minutes} MINUTE AS recent, ${fail} AS fail, session_key,
+      (session_key, intDiv(toUnixTimestamp(occurred_at), ${minutes * 60})) AS pair
+    FROM ${EVENTS(names, `occurred_at > now() - INTERVAL ${7 * 1440 + minutes} MINUTE AND session_key != ''${extra}`)})
+  HAVING uniqExactIf(pair, NOT recent) > 0)`;
+// Credit refusals (opencomputer#1834: error_code 'credits') are not failures of ours: the daily look lists them per org.
+const TURN_FAILED = "(event_name = 'turn.abandoned' OR (outcome = 'failed' AND error_code != 'credits'))";
+const STATUS_503 = "JSONExtractInt(data, 'status') = 503";
+
+const errorRateRules = () => [
+  rule({
+    uid: 'calvin-turn-spike',
+    title: 'Turns failing in more sessions than usual',
+    // Waits for #1834 (credits). Replay 12-14 to 12-28 (credits as openrouter authentication_failed): no firing; no hour
+    // had 3 failing sessions. Session-hours failing in the baseline: median 0, max 1.3% (the 1% ceiling changes no firing).
+    sql: spikeSql({ names: ['turn.ended', 'turn.abandoned'], fail: TURN_FAILED, minutes: 60, lo: 0.001, hi: 0.01 }),
+    value: 0,
+    window: H(1) + 7 * 86400,
+    noData: 'NoData',
+    shadow: true,
+    summary: 'Turns failed (or were abandoned) in more sessions this hour than the past week makes plausible (p < 0.001, >= 3 sessions). Credit refusals are not counted.',
+  }),
+  rule({
+    uid: 'calvin-turn-repeat',
+    title: 'One session: 3 or more failed turns in an hour',
+    // Waits for #1834. Replay: once, 12-28 00:20 (cs_rezavmxax106rtzd, 7 Anthropic rate limits); the current k7-failures missed it.
+    sql: `SELECT session_key, any(org_id) AS org_id, count() AS value FROM ${EVENTS(['turn.ended', 'turn.abandoned'], recent(60))}
+WHERE ${TURN_FAILED} AND session_key != '' GROUP BY session_key`,
+    value: 2,
+    shadow: true,
+    summary: 'One session had 3 or more failed or abandoned turns in the last hour: one person is getting no answers. Credit refusals are not counted.',
+  }),
+  rule({
+    uid: 'calvin-surface-repeat',
+    title: 'One session: surface calls failing for 15 minutes or more',
+    // Replaces k8-errors. A session whose calls fail in 3 or more five-minute buckets of the last hour (a fault that
+    // persists, not a burst); kept firing 12 h across quiet gaps, and told once. Replay: 4 episodes (k8-errors: 2) —
+    // cs_8e6spdaq8vfd1h47 posting to a deleted channel 3,379 times (twice: it went quiet for 38 h), cs_6bbetxx8v0jtpb4v,
+    // and one Slack thread with message_not_in_streaming_state (12-17, unsure).
+    sql: `SELECT session_key, any(org_id) AS org_id, uniqExact(toStartOfFiveMinutes(occurred_at)) AS value FROM ${EVENTS(['surface.call'], recent(60))}
+WHERE JSONExtractString(data, 'status') = 'error' AND session_key != '' GROUP BY session_key`,
+    value: 2,
+    keepFiring: '12h',
+    once: true,
+    shadow: true,
+    summary: 'A session has had surface (Slack) calls failing for 15 minutes or more in the last hour; see the error code in the trace.',
+  }),
+  rule({
+    uid: 'calvin-api-503-spike',
+    title: 'Computer API: 503s in more sessions than usual',
+    // Replaces api-api-503-ratio, which never fired in 14 days and missed the 12-25 16:27-17:27 outage. Replay: once,
+    // 12-25 17:10-17:35 (6 sessions). Session-15-min pairs with a 503 in the baseline: median 0.23%, max 0.76%.
+    sql: spikeSql({ names: ['httpapi.request'], fail: STATUS_503, minutes: 15, lo: 0.0001, hi: 0.01 }),
+    value: 0,
+    window: 900 + 7 * 86400,
+    noData: 'NoData',
+    shadow: true,
+    summary: 'The computer API answered 503 computer_unavailable to more sessions in 15 minutes than the past week makes plausible (p < 0.001, >= 3 sessions): hosts are not connected.',
+  }),
+  rule({
+    uid: 'calvin-api-503-repeat',
+    title: 'Computer API: one session refused 3 or more times in 15 minutes',
+    // Replay: 11 sessions in 6 notifications (grouped by rule): 12-25 outage (6 sessions, real), 12-26 16:03 (10 in 23 s,
+    // real), 12-24 20:35 (6, after a host reconnect, unsure), 12-17 01:35, 12-23 20:15 (3 each, unsure).
+    sql: `SELECT session_key, any(org_id) AS org_id, count() AS value FROM ${EVENTS(['httpapi.request'], recent(15))}
+WHERE ${STATUS_503} AND session_key != '' GROUP BY session_key`,
+    value: 2,
+    window: 900,
+    shadow: true,
+    summary: 'One session was refused with 503 computer_unavailable 3 or more times in 15 minutes: a person turned away.',
+  }),
+];
+
 /** The provisioning document: one folder, groups by evaluation interval. */
 export function renderRules(thresholds, api = []) {
   const group = (name, interval, rules) => ({ orgId: 1, name, folder: 'Calvin', interval, rules });
-  const fixed = fixedRules();
+  const fixed = [...fixedRules(), ...errorRateRules()];
   const fast = new Set(['calvin-person-wait', 'calvin-no-host', 'calvin-k8-rate-limited', 'calvin-gateway-down', 'calvin-pipeline-silent', 'calvin-k7-lost']);
   // Slow trends that must read the `turns` pipe, which derives every turn ever on each read (~9 vCPU-s per evaluation,
   // 2026-12-28): hourly, not every 5 minutes. K5's 'for: 1h' still means two evaluations in a row.

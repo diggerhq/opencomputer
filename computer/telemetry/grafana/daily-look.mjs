@@ -10,7 +10,11 @@
 // as the query took, so the Tinybird vCPU budget the alert rules share stays free.
 // Prints one line per check: OVER (a point over the limit), BLIND (no data or a failed query at some point: silence is
 // not health), or ok; then points over the limit, the worst value and when, and the latest value. Exit 0 either way.
+// Then the failure rates (work 216, work/216-assets/error-rates.md): per turn and per session, by cause, over the day and the
+// 7 days to the end of the window, against the 0.1% target. A slow rise shows here, not as an alert. Credit refusals are
+// their own line (those people got no answer either), with the orgs refused; then computer API 503s and surface errors.
 import { readFileSync } from 'node:fs';
+import { EVENTS } from './sql.mjs';
 
 const DAILY = `
   k1-all k5-all telemetry-drops api-api-gaps-1h api-wire-refused-5m
@@ -39,7 +43,7 @@ export function asOf(sql, at, widenTo) {
     .replaceAll('now()', t);
 }
 
-async function query(sql) {
+async function rows(sql) {
   const res = await fetch(`${GRAFANA}/api/ds/query`, {
     method: 'POST',
     headers: { authorization: `Bearer ${process.env.GRAFANA_TOKEN}`, 'content-type': 'application/json' },
@@ -52,8 +56,71 @@ async function query(sql) {
   });
   const a = (await res.json()).results?.A;
   if (!a || a.error) throw new Error(a?.error ?? `HTTP ${res.status}`);
-  const v = a.frames?.[0]?.data?.values?.[0]?.[0];
+  const f = a.frames?.[0];
+  const names = f?.schema?.fields?.map((x) => x.name) ?? [];
+  const vals = f?.data?.values ?? [];
+  return (vals[0] ?? []).map((_, i) => Object.fromEntries(names.map((n, j) => [n, vals[j][i]])));
+}
+
+async function query(sql) {
+  const r = await rows(sql);
+  const v = r[0] && Object.values(r[0])[0];
   return v === undefined || v === null ? null : Number(v);
+}
+
+// Until opencomputer#1834 is live a credit refusal reads as OpenRouter's authentication_failed.
+const CAUSE = `multiIf(event_name = 'turn.abandoned', 'abandoned',
+  error_code = 'credits' OR (provider = 'openrouter' AND error_code = 'authentication_failed'), 'credit refusal',
+  outcome = 'failed', if(error_code = '', 'failed, no code', error_code), '')`;
+const TARGET = 0.001;
+
+/** Failures by cause over the day and the 7 days to `end`: count and distinct sessions; '*' is all rows. */
+const ratesSql = (end, names, cause) => `SELECT if(grouping(c) = 1, '*', c) AS cause,
+  countIf(day) AS n_day, uniqExactIf(session_key, day) AS s_day, count() AS n_week, uniqExact(session_key) AS s_week
+FROM (SELECT ${cause} AS c, session_key, occurred_at > ${end} - INTERVAL 1 DAY AS day
+  FROM ${EVENTS(names, `occurred_at > ${end} - INTERVAL 7 DAY AND occurred_at <= ${end} AND session_key != ''`)})
+GROUP BY GROUPING SETS ((c), ()) ORDER BY n_week DESC`;
+
+const pct = (a, b) => (b ? `${((100 * a) / b).toPrecision(2)}%` : 'n/a');
+const flag = (a, b) => (b && a / b > TARGET ? ' (over 0.1%)' : '');
+
+export async function rates(end) {
+  const t = `toDateTime64('${fmt(end)}', 3)`;
+  const paced = async (sql) => {
+    const t0 = Date.now();
+    try { return await rows(sql); } catch (e) { console.log(`BLIND failure rates: ${String(e).slice(0, 200)}`); return null; }
+    finally { await sleep(Math.max(1000, 3 * (Date.now() - t0))); }
+  };
+  const table = (title, unit, r) => {
+    if (!r) return;
+    const all = r.find((x) => x.cause === '*');
+    if (!all || !Number(all.n_week)) { console.log(`BLIND ${title}: no ${unit}s in 7 days`); return; }
+    console.log(`${title}: ${all.n_day} ${unit}s / ${all.s_day} sessions in the day; ${all.n_week} / ${all.s_week} in 7 days`);
+    for (const x of r.filter((x) => x.cause !== '*' && x.cause !== '')) {
+      console.log(`  ${x.cause}: day ${x.n_day} ${unit}s ${pct(x.n_day, all.n_day)}${flag(x.n_day, all.n_day)}, ` +
+        `${x.s_day} sessions ${pct(x.s_day, all.s_day)}; 7 days ${x.n_week} ${pct(x.n_week, all.n_week)}${flag(x.n_week, all.n_week)}, ` +
+        `${x.s_week} sessions ${pct(x.s_week, all.s_week)}`);
+    }
+  };
+  console.log('failure rates (per turn / request and per session; target 0.1%):');
+  table('turns', 'turn', await paced(ratesSql(t, ['turn.ended', 'turn.abandoned'], CAUSE)));
+  const orgs = await paced(`SELECT org_id, countIf(occurred_at > ${t} - INTERVAL 1 DAY) AS day, count() AS week, uniqExact(session_key) AS sessions
+FROM ${EVENTS(['turn.ended'], `occurred_at > ${t} - INTERVAL 7 DAY AND occurred_at <= ${t}`)}
+WHERE ${CAUSE} = 'credit refusal' GROUP BY org_id ORDER BY week DESC`);
+  for (const o of orgs ?? []) console.log(`  credit refusals, org ${o.org_id}: day ${o.day}, 7 days ${o.week} in ${o.sessions} sessions`);
+  table('computer API requests', 'request', await paced(ratesSql(t, ['httpapi.request'], "if(JSONExtractInt(data, 'status') = 503, '503 computer_unavailable', '')")));
+  table('surface calls', 'call', await paced(ratesSql(t, ['surface.call'], "if(JSONExtractString(data, 'status') = 'error', if(error_code = '', 'error, no code', error_code), '')")));
+  // surface-repeat reads only failed calls (no data is OK), so this is where surface.call going silent shows: Slack turns
+  // were sent (turn_origins: from Slack, or to a session rendered in a Slack thread) and no surface call came back.
+  // mirror.batch with surface 'slack' is not Slack activity: the mirror writes whatever the session does.
+  const slack = await paced(`SELECT (SELECT uniqExact(dispatch_id) FROM turn_origins WHERE dispatched_at > ${t} - INTERVAL 1 DAY AND dispatched_at <= ${t}
+    AND (via = 'slack' OR session_kind = 'thread')) AS turns,
+  (SELECT count() FROM calvin_events WHERE occurred_at > ${t} - INTERVAL 1 DAY AND occurred_at <= ${t} AND event_name = 'surface.call' AND NOT synthetic) AS calls`);
+  if (slack?.[0]) {
+    const { turns, calls } = slack[0];
+    console.log(`${Number(turns) > 0 && Number(calls) === 0 ? 'BLIND ' : 'ok    '}surface calls: ${calls} in the day for ${turns} Slack turns sent` +
+      (Number(turns) > 0 && Number(calls) === 0 ? ' (surface.call is silent: k8-errors and surface-repeat cannot see Slack failures)' : ''));
+  }
 }
 
 const fmt = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
@@ -100,6 +167,7 @@ async function main() {
         (errors ? `; ${errors} queries failed` : ''),
     );
   }
+  await rates(end);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) main().catch((e) => { console.error(e); process.exit(1); });

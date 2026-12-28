@@ -35,6 +35,7 @@ const names = (list) => new Set(list.trim().split(/\s+/).map((n) => `calvin-${n}
 export const LIVE = names(`
   k7-failures k7-lost k8-errors k8-rate-limited
   no-host gateway-down pipeline-silent telemetry-gaps person-wait
+  surface-repeat api-503-spike api-503-repeat
   api-recover-alarms-1h api-api-503-ratio api-held-write-timeouts-15m api-freshness-p95
   delivery-bot-failed delivery-rules-failing outside-telemetry-healthz
 `);
@@ -146,6 +147,8 @@ async function main() {
           routes: [
             SHADOW,
             { receiver: 'person-email', object_matchers: [['route', '=', 'person']] },
+            // A stuck session's rule stays firing for hours: told when it starts and ends, not every 4 h.
+            { receiver: 'sre-bot', object_matchers: [['notify', '=', 'once']], repeat_interval: '168h' },
             { receiver: 'sre-bot', object_matchers: [['email', '=', 'true']], continue: true },
             { receiver: 'person-email', object_matchers: [['email', '=', 'true']] },
           ],
