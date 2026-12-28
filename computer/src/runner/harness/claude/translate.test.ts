@@ -55,7 +55,20 @@ describe('Translator', () => {
     expect(end()).not.toHaveProperty('detail');
     t.translate(assistant('API Error: 402 requires more credits', { error: 'billing_error' }));
     expect(end({ is_error: true })).toMatchObject({ reason: 'done' });
+    // OpenRouter's 403 once a key's limit is spent, as Claude Code 0.3.356 renders it (checked against the CLI).
+    t.translate(assistant('API Error: 403 Key limit exceeded (total limit). Manage it using https://openrouter.ai/settings/keys', { error: 'authentication_failed' }));
+    expect(end({ is_error: true })).toMatchObject({ reason: 'done' });
+    // Any other 403 is still a failed turn.
+    t.translate(assistant('API Error: 403 Forbidden', { error: 'authentication_failed' }));
+    expect(end({ is_error: true })).toMatchObject({ reason: 'error', detail: 'authentication_failed' });
     t.translate(assistant('model not allowed', { error: 'model_not_found' }));
     expect(end({ is_error: true })).toMatchObject({ reason: 'done' });
+  });
+
+  it("OpenRouter's key-limit 403 is a credit limit, and its text (naming OpenRouter) is not the answer", () => {
+    const text = 'API Error: 403 Key limit exceeded (total limit). Manage it using https://openrouter.ai/settings/keys';
+    expect(tr(assistant(text, { error: 'authentication_failed' }))).toEqual([{ t: 'message' }, { t: 'limit', kind: 'credits' }]);
+    // A subagent's is its own.
+    expect(tr(assistant(text, { error: 'authentication_failed', parent_tool_use_id: 'task1' }))).toEqual([{ t: 'message', parent: 'task1' }]);
   });
 });

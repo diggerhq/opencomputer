@@ -69,6 +69,10 @@ type reqState struct {
 	status     int
 	stream     bool
 	watched    bool // the event stream was read for its facts (responses.go): not compressed
+	// The upstream refused the call for credits: a 402, or OpenRouter's 403 once
+	// a key's limit is spent (creditRefusal). Set when the error body's start is
+	// read, which is before the request ends.
+	creditRefused atomic.Bool
 
 	// offsets from start in ns (+1 so 0 means unset); set from transport goroutines
 	getConn, gotConn, wroteHeaders, firstByte, firstOut atomic.Int64
@@ -217,6 +221,9 @@ func (p *Proxy) requestEvent(st *reqState, r *http.Request, now time.Time, abort
 	}
 	if st.key != "" {
 		data["key"] = st.key
+	}
+	if st.creditRefused.Load() {
+		data["refusal"] = "credits"
 	}
 	if gc, gt := st.getConn.Load(), st.gotConn.Load(); gc != 0 && gt >= gc {
 		data["conn_wait_ms"], data["conn_reused"] = ms(time.Duration(gt-gc)), st.reused.Load()

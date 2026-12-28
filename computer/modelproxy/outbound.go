@@ -131,12 +131,31 @@ func (o *outbound) observe(st *reqState, res *http.Response) {
 		return
 	}
 	obs, sub, status := o.p.observer, st.subject(), res.StatusCode
+	if status == http.StatusPaymentRequired {
+		st.creditRefused.Store(true)
+	}
 	if status >= statusFirstError && !st.stream && res.Header.Get("Content-Encoding") == "" {
 		hdr := res.Header.Clone()
-		res.Body = newHeadBody(res.Body, observedBody, func(head []byte) { obs.response(sub, status, hdr, head) })
+		res.Body = newHeadBody(res.Body, observedBody, func(head []byte) {
+			if creditRefusal(status, head) {
+				st.creditRefused.Store(true)
+			}
+			obs.response(sub, status, hdr, head)
+		})
 		return
 	}
 	obs.response(sub, status, res.Header, nil)
+}
+
+// creditRefusal: the upstream refused the call for credits, not the credential.
+// OpenRouter answers a 402 when a key's remaining limit can't cover a call and
+// a 403 "Key limit exceeded" when none is left; the edge caps an organization's
+// key at its credits, so an organization with none gets the 403. Any other 403
+// (a refused key, moderation) is not one: telemetry keeps the two apart so an
+// alert can fire on a refused key alone.
+func creditRefusal(status int, head []byte) bool {
+	return status == http.StatusPaymentRequired ||
+		status == http.StatusForbidden && bytes.Contains(bytes.ToLower(head), []byte("key limit exceeded"))
 }
 
 // switchWS takes the WebSocket handshake's response: a 101 becomes a

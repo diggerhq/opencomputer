@@ -68,15 +68,19 @@ function kindOf(type?: string): BlockKind {
 
 /**
  * The model provider refused a main-turn call for credits: the SDK's
- * `billing_error`, or the 402 it renders as text (OpenRouter refuses a call
- * its key's remaining limit can't cover).
+ * `billing_error`, or what it renders as text for OpenRouter's two refusals:
+ * a 402 when the key's remaining limit can't cover the call, and a 403 "Key
+ * limit exceeded" when nothing is left (the meter caps an organization's key
+ * at its credits, so $0 of credits is a 403). Claude Code labels every 403
+ * `authentication_failed`; only this message makes it a credit refusal.
  */
 export function isOutOfCredits(m: SDKMessage): boolean {
   if (m.type !== 'assistant' || m.parent_tool_use_id) return false;
   if (m.error === 'billing_error') return true;
   const content = m.message?.content;
-  return Array.isArray(content) && (content as Array<{ type: string; text?: string }>).some((b) => b.type === 'text' && /^API Error: 402\b/m.test(b.text ?? ''));
+  return Array.isArray(content) && (content as Array<{ type: string; text?: string }>).some((b) => b.type === 'text' && OUT_OF_CREDITS.test(b.text ?? ''));
 }
+const OUT_OF_CREDITS = /^API Error: (?:402\b|403 Key limit exceeded\b)/m;
 
 /** The main thread's model was refused for this seat (not a subagent's: those name their own model). */
 export function isModelDenied(m: SDKMessage): boolean {

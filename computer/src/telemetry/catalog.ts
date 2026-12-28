@@ -117,8 +117,9 @@ export const CATALOG = {
   // (`transport` websocket, `prewarm` for its warm-up) and the connection one more (`responses` it carried, `closed`).
   // A 200 event stream says whether it was read (`stream_watched`: false when compressed) and the class of an error
   // event in it (`stream_error`: rate_limited, overloaded, other), which makes the request failed.
+  // `refusal` is `credits` when the provider refused for credit (402, or a 403 "key limit exceeded"), not for the key.
   'model.request': host('status', 'route', 'stream', 'overhead_us', 'ttfb_ms', 'first_output_ms', 'service_tier', 'stream_error', 'stream_watched', 'key', 'swapped',
-    'conn_wait_ms', 'conn_reused', 'transport', 'prewarm', 'responses', 'closed'),
+    'conn_wait_ms', 'conn_reused', 'transport', 'prewarm', 'responses', 'closed', 'refusal'),
   'model.held': host('held_ms', 'released'),
   'model.denied': host('reason', 'route', 'suppressed'),
   'model.proxy_started': host('version', 'bindings'),
