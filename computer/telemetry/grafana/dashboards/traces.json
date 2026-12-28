@@ -11,7 +11,7 @@
     "from": "now-24h",
     "to": "now"
   },
-  "refresh": "5m",
+  "refresh": "15m",
   "templating": {
     "list": [
       {
