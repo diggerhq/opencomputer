@@ -468,11 +468,10 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     expect(owners[1]).toMatchObject({ slackUserId: "U9" }); // the Slack actor's person, as before
   });
 
-  it("a Slack thread that gains a member keeps the folder its workspace is in, and is theirs in all else (design 029 3.2)", async () => {
-    const f = fixture();
+  function startThread(f: ReturnType<typeof fixture>) {
     const at = new Date(f.now()).toISOString();
     const settings = { model: null, effort: null, mode: "auto", speed: null };
-    const start = (id: string, owner: string) =>
+    return (id: string, owner: string) =>
       f.api.start({
         session: {
           id, title: "A thread", status: "idle", archived: false,
@@ -483,6 +482,11 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
         settings,
         role: null,
       } as never);
+  }
+
+  it("a Slack thread that gains a member keeps the folder its workspace is in, and is theirs in all else (design 029 3.2)", async () => {
+    const f = fixture();
+    const start = startThread(f);
     // Started before anyone knew whose it is, then adopted by a member's session.
     await start("cs_7f3a9k2m4q8r1t6a", "unknown");
     // The first start is sent before the thread is adopted: its drain is dropped once the row names the second session.
@@ -492,6 +496,41 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     const owners = f.frames("start").map((frame) => frame.session.owner);
     expect(owners.map((o) => o.dir)).toEqual(["slack-", "slack-"]);
     expect(owners[1]).toMatchObject({ userId: OWNER });
+  });
+
+  it.each(["inbox", "routing"])("drops a superseded Slack start held at %s without sending or retrying it", async (phase) => {
+    const first = "cs_7f3a9k2m4q8r1t6a";
+    const second = "cs_7f3a9k2m4q8r1t6b";
+    let reached!: () => void;
+    let resume!: () => void;
+    const held = new Promise<void>((resolve) => { reached = resolve; });
+    const released = new Promise<void>((resolve) => { resume = resolve; });
+    const f = fixture({
+      routeSession: async (session) => {
+        if (phase === "routing" && session.sessionId === first) {
+          reached();
+          await released;
+        }
+        return { session };
+      },
+    });
+    if (phase === "inbox") {
+      const log = f.logOf(first);
+      const read = log.inbox.bind(log);
+      log.inbox = async () => {
+        reached();
+        await released;
+        return read();
+      };
+    }
+    const start = startThread(f);
+    await start(first, "unknown");
+    await held;
+    await start(second, OWNER);
+    resume();
+    await Promise.all(f.pending());
+    expect(f.frames("start").map((frame) => frame.session.sessionId)).toEqual([second]);
+    expect(f.api.owes()).toBe(false);
   });
 
   it("a host's error keeps its code, status and fields through the drain and the inbox", async () => {

@@ -3,26 +3,39 @@
 // every call, before doing anything, with `moved`, the id of the object that has them and that move's generation;
 // an object reached by id that was never given anything refuses with `unbound`. Nothing refuses yet: no object moves.
 
-/** `object_moved:<generation>:<id>`: what a moved object throws, and the value of `MOVED_HEADER` on its 409 to a `fetch`. */
 export const MOVED = "object_moved:";
-/** What an object reached by an id it does not own throws: the caller's hint is wrong, and the name knows. */
 export const UNBOUND = "object_unbound";
-/** A `fetch` cannot throw at a host's dial, so its 409 carries the refusal here. */
 export const MOVED_HEADER = "x-opencomputer-object-moved";
+export const OWNER_HEADER = "x-opencomputer-object-name";
 
+type Kind = "computer" | "log";
 export type Refusal = { kind: "moved"; to: string; generation: number } | { kind: "unbound" };
+export const movedRefusal = (to: string, generation: number): string => `${MOVED}${generation}:${to}`;
 
-// Only an error that is the refusal counts, never one that quotes it: an error's text can hold what a person typed.
-const REFUSAL = /^(?:Error: )?(?:object_moved:(\d{1,15}):([0-9a-f]{64})|(object_unbound))\s*$/;
-
-/** The refusal an error, or a `MOVED_HEADER` value, is; null for anything else. */
-export function refusalOf(error: unknown): Refusal | null {
-  const found = REFUSAL.exec(error instanceof Error ? error.message : typeof error === "string" ? error : "");
-  if (!found) return null;
-  return found[3] ? { kind: "unbound" } : { kind: "moved", to: found[2]!, generation: Number(found[1]) };
+// Reserved top-level RPC result, returned by the owner's door before execution.
+// Never infer permission to repeat a call from a thrown error or a string result.
+// Bind the result to the requested logical object, including across nested RPCs.
+export function refused(kind: Kind, name: string, code: string) {
+  return { objectRefusal: code, owner: `${kind}:${name}` };
 }
 
-export const movedRefusal = (to: string, generation: number): string => `${MOVED}${generation}:${to}`;
+export function refusalOf(code: string): Refusal | null {
+  if (code === UNBOUND) return { kind: "unbound" };
+  const match = /^object_moved:([1-9]\d{0,14}):([0-9a-f]{64})$/.exec(code);
+  return match ? { kind: "moved", to: match[2]!, generation: Number(match[1]) } : null;
+}
+
+function decision(method: string, result: unknown, owner: string): Refusal | null {
+  if (method === "fetch") {
+    if (!(result instanceof Response) || result.status !== 409 || result.headers.get(OWNER_HEADER) !== owner) return null;
+    return refusalOf(result.headers.get(MOVED_HEADER) ?? "");
+  }
+  if (!result || typeof result !== "object" || !Object.hasOwn(result, "objectRefusal")) return null;
+  const reply = result as ReturnType<typeof refused>;
+  const refusal = typeof reply.objectRefusal === "string" && refusalOf(reply.objectRefusal);
+  if (!refusal || reply.owner !== owner || Object.keys(reply).length !== 2) throw new Error("invalid object refusal");
+  return refusal;
+}
 
 // What this isolate has learnt: the object a name's rows were last seen at. A hint, lost with the isolate and never
 // the truth: a wrong one costs a refused call. It only moves forward, to a higher generation.
@@ -42,50 +55,53 @@ export const forgetHints = () => hints.clear();
  * owns nothing, a pointer that does not go forward) sends the call back to the name once; after that, or past
  * `HOPS`, the refusal is thrown: no owner is guessed. Every call returns a plain promise.
  */
-export function following<S>(kind: string, name: string, byName: () => S, byId: (id: string) => S): S {
+export function following<S>(kind: Kind, name: string, byName: () => S, byId: (id: string) => S): S {
   const key = `${kind}\n${name}`;
+  // Calls made through one stub must keep the ordering of that stub.
+  const named = byName();
+  const owner = `${kind}:${name}`;
+  let picked: { id: string; stub: S } | undefined;
+  const target = (id: string | null) => {
+    if (id === null) return named;
+    if (picked?.id !== id) picked = { id, stub: byId(id) };
+    return picked.stub;
+  };
   const call = async (method: string, args: unknown[]): Promise<unknown> => {
     const hint = hints.get(key);
-    let at: string | null = hint?.to ?? null;
+    let at = hint?.to ?? null;
     let generation = hint?.generation ?? 0;
     let returned = false;
+    let visited: Set<string> | undefined;
     for (let hops = 0; ; hops++) {
-      const target = (at === null ? byName() : byId(at)) as Record<string, (...args: unknown[]) => unknown>;
-      let refusal: Refusal | null;
-      let refused: unknown;
-      try {
-        const result = await target[method]!(...args);
-        refusal = method === "fetch" && result instanceof Response && result.status === 409 ? refusalOf(result.headers.get(MOVED_HEADER) ?? "") : null;
-        if (!refusal) return result;
-        refused = result;
-      } catch (error) {
-        refusal = refusalOf(error);
-        if (!refusal) throw error;
-        refused = error;
-      }
+      const stub = target(at) as Record<string, (...args: unknown[]) => unknown>;
+      const result = await stub[method]!(...args);
+      const refusal = decision(method, result, owner);
+      if (!refusal) return result;
       const giveUp = (): unknown => {
-        if (refused instanceof Response) return refused;
-        throw refused;
+        if (result instanceof Response) return result;
+        throw new Error(refusal.kind === "unbound" ? UNBOUND : movedRefusal(refusal.to, refusal.generation));
       };
       if (hops >= HOPS) return giveUp();
-      if (refusal.kind === "moved" && refusal.generation > generation) {
+      if (at !== null) (visited ??= new Set()).add(at);
+      if (refusal.kind === "moved" && refusal.generation > generation && !visited?.has(refusal.to)) {
+        const known = hints.get(key);
+        if (known && (known.generation > refusal.generation || (known.generation === refusal.generation && known.to !== refusal.to))) return giveUp();
         generation = refusal.generation;
         at = refusal.to;
-        const known = hints.get(key);
         if (!known || known.generation < generation) {
           if (hints.size >= HINTS) hints.clear();
           hints.set(key, { to: at, generation });
         }
       } else if (at !== null && !returned) {
-        // The hint is wrong or behind: ask the name, which every move of this object has told.
-        if (hints.get(key)?.to === at) hints.delete(key);
+        // A stale hint may ask the name once. Retain the generation floor.
+        const known = hints.get(key);
+        if (known?.to === at && known.generation === generation) hints.delete(key);
         returned = true;
         at = null;
-        generation = 0;
       } else return giveUp();
     }
   };
-  return new Proxy(byName() as object, {
+  return new Proxy(named as object, {
     get: (stub, property) =>
       typeof property !== "string" || property === "then" || property === "id" || property === "name" ? Reflect.get(stub, property) : (...args: unknown[]) => call(property, args),
   }) as S;
@@ -98,7 +114,7 @@ interface Objects<S> {
 type ById<S> = { idFromString(id: string): DurableObjectId; get(id: DurableObjectId, options?: DurableObjectNamespaceGetDurableObjectOptions): S };
 
 /** `following` over a namespace binding; `placement` as the caller already gave it to `getByName`. */
-export function followingIn<S>(kind: string, namespace: Objects<S>, name: string, placement?: DurableObjectNamespaceGetDurableObjectOptions): S {
+export function followingIn<S>(kind: Kind, namespace: Objects<S>, name: string, placement?: DurableObjectNamespaceGetDurableObjectOptions): S {
   const byId = namespace as unknown as ById<S>;
   return following(
     kind,

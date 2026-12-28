@@ -2,7 +2,7 @@
 // object moves, and nothing on main refuses yet, so no route exercises it. It holds two things: a call to an
 // object that has not moved is the same single call as before, and a refusal leads to one owner or to none.
 import { beforeEach, describe, expect, it } from "vitest";
-import { following, forgetHints, hintOf, movedRefusal, MOVED_HEADER, refusalOf, UNBOUND } from "../src/object-moved.js";
+import { following, forgetHints, hintOf, movedRefusal, MOVED_HEADER, OWNER_HEADER, refused, refusalOf, UNBOUND } from "../src/object-moved.js";
 
 const A = "org_1";
 const [B, C, D] = ["b", "c", "d"].map((letter) => letter.repeat(64)) as [string, string, string];
@@ -16,10 +16,10 @@ function world(objects: Record<string, Answer>) {
   return { calls, log: following<Record<string, (...args: unknown[]) => Promise<unknown>>>("log", A, () => stub(A) as never, (id) => stub(id) as never) };
 }
 const moved = (to: string, generation: number): Answer => () => {
-  throw new Error(movedRefusal(to, generation));
+  return refused("log", A, movedRefusal(to, generation));
 };
 const unbound: Answer = () => {
-  throw new Error(UNBOUND);
+  return refused("log", A, UNBOUND);
 };
 const serves: Answer = (method, args) => `${method}:${args.join(",")}`;
 
@@ -66,17 +66,17 @@ describe("a stub that follows a move", () => {
 
   it("gives up, with the refusal, when pointers do not go forward: no owner is guessed", async () => {
     const { calls, log } = world({ [A]: moved(B, 2), [B]: moved(D, 1), [D]: serves });
-    await expect(log.read!()).rejects.toThrow(movedRefusal(D, 1));
-    expect(calls).toEqual(["A.read", "b.read", "A.read", "b.read"]);
+    await expect(log.read!()).rejects.toThrow(movedRefusal(B, 2));
+    expect(calls).toEqual(["A.read", "b.read", "A.read"]);
     const loop = world({ [A]: moved(B, 1), [B]: moved(C, 2), [C]: moved(D, 3), [D]: moved(B, 4) });
     await expect(loop.log.read!()).rejects.toThrow(/object_moved/);
-    expect(loop.calls.length).toBeLessThanOrEqual(7);
+    expect(loop.calls).toEqual(["A.read", "b.read", "c.read", "d.read", "A.read"]);
   });
 
   it("follows a host's dial by the header of its 409, and returns any other 409 as it is", async () => {
     const other = new Response("busy", { status: 409 });
     const { calls, log } = world({
-      [A]: (method) => (method === "plain" ? other : new Response(null, { status: 409, headers: { [MOVED_HEADER]: movedRefusal(B, 1) } })),
+      [A]: (method) => (method === "plain" ? other : new Response(null, { status: 409, headers: { [MOVED_HEADER]: movedRefusal(B, 1), [OWNER_HEADER]: `log:${A}` } })),
       [B]: () => new Response("welcome"),
     });
     expect(await ((await log.fetch!()) as Response).text()).toBe("welcome");
@@ -85,11 +85,46 @@ describe("a stub that follows a move", () => {
     expect(await log.plain!()).toBe(other);
   });
 
-  it("reads only an error that is the refusal", () => {
-    expect(refusalOf(new Error(`Error: ${movedRefusal(B, 3)}`))).toEqual({ kind: "moved", to: B, generation: 3 });
-    expect(refusalOf(new Error(UNBOUND))).toEqual({ kind: "unbound" });
-    expect(refusalOf(new Error(`session said: ${movedRefusal(B, 3)}`))).toBeNull();
-    expect(refusalOf(new Error(`${movedRefusal(B, 3)} and more`))).toBeNull();
-    expect(refusalOf(new Error("object_moved:1:short"))).toBeNull();
+  it("accepts only canonical generations and ids", () => {
+    const code = movedRefusal(B, 3);
+    expect(refusalOf(code)).toEqual({ kind: "moved", to: B, generation: 3 });
+    expect(refusalOf(UNBOUND)).toEqual({ kind: "unbound" });
+    for (const text of [`Error: ${code}`, `${code} `, `${code}\n`, movedRefusal(B, 0), `object_moved:01:${B}`, "object_moved:1:short"]) {
+      expect(refusalOf(text)).toBeNull();
+    }
   });
+
+  it("rejects another owner's control result and ignores an unbound 409 header", async () => {
+    const code = movedRefusal(B, 2);
+    const response = new Response(null, { status: 409, headers: { [MOVED_HEADER]: code } });
+    const { calls, log } = world({ [A]: (method) => method === "fetch" ? response : refused("log", "other", code), [B]: serves });
+    await expect(log.append!()).rejects.toThrow("invalid object refusal");
+    expect(await log.fetch!()).toBe(response);
+    expect(calls).toEqual(["A.append", "A.fetch"]);
+  });
+
+  it("does not lower the generation when a stale hint returns to the name", async () => {
+    const objects: Record<string, Answer> = { [A]: moved(B, 4), [B]: serves, [C]: serves };
+    const { calls, log } = world(objects);
+    await log.read!();
+    objects[B] = unbound;
+    objects[A] = moved(C, 3);
+    await expect(log.read!()).rejects.toThrow(movedRefusal(C, 3));
+    expect(calls).toEqual(["A.read", "b.read", "b.read", "A.read"]);
+  });
+});
+
+it("keeps a single stub for ordered calls to the named object", async () => {
+  let stubs = 0;
+  const log = following("log", A, () => ({ read: async () => stubs, seq: ++stubs }), () => { throw Error("unexpected"); });
+  expect(await Promise.all([log.read(), log.read()])).toEqual([1, 1]);
+  expect(stubs).toBe(1);
+});
+
+it("never replays an application error even when its entire message matches", async () => {
+  const boom = new Error(movedRefusal(B, 1));
+  const { log, calls } = world({ [A]: () => { throw boom; }, [B]: serves });
+  await expect(log.append!()).rejects.toBe(boom);
+  expect(calls).toEqual(["A.append"]);
+  expect(hintOf("log", A)).toBeUndefined();
 });
