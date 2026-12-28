@@ -104,7 +104,9 @@ WHERE parked > toDateTime64(0, 3) AND sent < parked AND parked < now() - INTERVA
   rule({
     uid: 'calvin-k8-errors',
     title: 'K8 frontend API errors > 1%',
-    sql: `SELECT if(sum(surface_calls) >= 100, sum(surface_errors) / sum(surface_calls), 0) AS value FROM ${TURNS('sent_at > now() - INTERVAL 1 HOUR')}`,
+    // Errors from at least two sessions: one session whose channel is gone (channel_not_found on every post) otherwise holds it
+    // firing for hours (replay 2026-12-14 to 12-28: 8 episodes; 1 with this, two sessions of one org).
+    sql: `SELECT if(sum(surface_calls) >= 100 AND uniqExactIf(session_key, surface_errors > 0) >= 2, sum(surface_errors) / sum(surface_calls), 0) AS value FROM ${TURNS('sent_at > now() - INTERVAL 1 HOUR')}`,
     value: 0.01,
     forDur: '30m',
     summary: 'More than 1% of frontend API calls failed in the last hour.',
@@ -160,18 +162,8 @@ FROM (SELECT * FROM calvin_events WHERE ${recent(60)} LIMIT 1 BY event_id)`,
     summary: 'Messages reached a host (dispatch.sent) but no runner telemetry arrived for them.',
     panel: '/d/calvin-reliability',
   }),
-  rule({
-    uid: 'calvin-host-silent',
-    title: 'Host silent',
-    sql: `SELECT host_id, dateDiff('second', max(occurred_at), now()) AS value FROM calvin_events
-WHERE event_name = 'host.sample' AND occurred_at > now() - INTERVAL 1 DAY GROUP BY host_id`,
-    value: 300,
-    window: H(24),
-    noData: 'Alerting',
-    email: true,
-    summary: 'A host seen in the last day has sent no host.sample for 5 minutes ({{ $labels.host_id }}).',
-    panel: '/d/calvin-hosts',
-  }),
+  // No host-silent rule: hosts are per org and stop for good when an org goes (replay 2026-12-14 to 12-28: 6 hosts, each a
+  // clean host.disconnected, each alerting for a day). A message waiting for a host that does not come is calvin-no-host.
   rule({
     uid: 'calvin-gateway-down',
     title: 'Gateway down',
@@ -202,9 +194,11 @@ FROM calvin_events WHERE ${recent(5)}`,
       uid: `calvin-deploy-regression-${v.split('_')[0]}`,
       title: `Deploy regression: K3 on the newest ${v} > 1.3x the previous`,
       // Synthetic turns included for volume; versions ordered by first appearance, since idle runners keep old code for hours.
-      sql: `SELECT if(count() = 2 AND argMax(n, first_seen) >= 30, argMax(p95, first_seen) / greatest(argMin(p95, first_seen), 1), 0) AS value FROM (
-  SELECT ${v} AS version, min(sent_at) AS first_seen, count() AS n, quantile(0.95)(overhead_ms) AS p95
-  FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 14 DAY AND outcome != 'silent' LIMIT 1 BY turn_id)
+      // Warm turns only, and 30 measured turns on both versions: a new version's first turns start runners cold, so over all
+      // paths every rollout looked like a regression (replay 2026-11-12 to 11-26: 10 episodes; 0 with this).
+      sql: `SELECT if(count() = 2 AND min(n) >= 30, argMax(p95, first_seen) / greatest(argMin(p95, first_seen), 1), 0) AS value FROM (
+  SELECT ${v} AS version, min(sent_at) AS first_seen, countIf(overhead_ms IS NOT NULL) AS n, quantile(0.95)(overhead_ms) AS p95
+  FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 14 DAY AND outcome != 'silent' AND path = 'warm' LIMIT 1 BY turn_id)
   GROUP BY version ORDER BY first_seen DESC LIMIT 2)`,
       value: 1.3,
       window: H(24 * 14),
@@ -217,7 +211,7 @@ FROM calvin_events WHERE ${recent(5)}`,
 export function renderRules(thresholds, api = []) {
   const group = (name, interval, rules) => ({ orgId: 1, name, folder: 'Calvin', interval, rules });
   const fixed = fixedRules();
-  const fast = new Set(['calvin-no-host', 'calvin-k8-rate-limited', 'calvin-host-silent', 'calvin-gateway-down', 'calvin-pipeline-silent', 'calvin-k7-lost']);
+  const fast = new Set(['calvin-no-host', 'calvin-k8-rate-limited', 'calvin-gateway-down', 'calvin-pipeline-silent', 'calvin-k7-lost']);
   return {
     apiVersion: 1,
     groups: [

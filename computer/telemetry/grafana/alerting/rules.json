@@ -644,7 +644,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(sum(surface_calls) >= 100, sum(surface_errors) / sum(surface_calls), 0) AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 1 HOUR AND NOT synthetic LIMIT 1 BY turn_id)"
+                "rawSql": "SELECT if(sum(surface_calls) >= 100 AND uniqExactIf(session_key, surface_errors > 0) >= 2, sum(surface_errors) / sum(surface_calls), 0) AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 1 HOUR AND NOT synthetic LIMIT 1 BY turn_id)"
               }
             },
             {
@@ -892,7 +892,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(count() = 2 AND argMax(n, first_seen) >= 30, argMax(p95, first_seen) / greatest(argMin(p95, first_seen), 1), 0) AS value FROM (\n  SELECT runner_version AS version, min(sent_at) AS first_seen, count() AS n, quantile(0.95)(overhead_ms) AS p95\n  FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 14 DAY AND outcome != 'silent' LIMIT 1 BY turn_id)\n  GROUP BY version ORDER BY first_seen DESC LIMIT 2)"
+                "rawSql": "SELECT if(count() = 2 AND min(n) >= 30, argMax(p95, first_seen) / greatest(argMin(p95, first_seen), 1), 0) AS value FROM (\n  SELECT runner_version AS version, min(sent_at) AS first_seen, countIf(overhead_ms IS NOT NULL) AS n, quantile(0.95)(overhead_ms) AS p95\n  FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 14 DAY AND outcome != 'silent' AND path = 'warm' LIMIT 1 BY turn_id)\n  GROUP BY version ORDER BY first_seen DESC LIMIT 2)"
               }
             },
             {
@@ -954,7 +954,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(count() = 2 AND argMax(n, first_seen) >= 30, argMax(p95, first_seen) / greatest(argMin(p95, first_seen), 1), 0) AS value FROM (\n  SELECT gateway_version AS version, min(sent_at) AS first_seen, count() AS n, quantile(0.95)(overhead_ms) AS p95\n  FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 14 DAY AND outcome != 'silent' LIMIT 1 BY turn_id)\n  GROUP BY version ORDER BY first_seen DESC LIMIT 2)"
+                "rawSql": "SELECT if(count() = 2 AND min(n) >= 30, argMax(p95, first_seen) / greatest(argMin(p95, first_seen), 1), 0) AS value FROM (\n  SELECT gateway_version AS version, min(sent_at) AS first_seen, countIf(overhead_ms IS NOT NULL) AS n, quantile(0.95)(overhead_ms) AS p95\n  FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 14 DAY AND outcome != 'silent' AND path = 'warm' LIMIT 1 BY turn_id)\n  GROUP BY version ORDER BY first_seen DESC LIMIT 2)"
               }
             },
             {
@@ -1313,69 +1313,6 @@
             "summary": "The last two canary turns failed.",
             "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
             "__dashboardUid__": "calvin-speed"
-          },
-          "labels": {
-            "team": "calvin",
-            "email": "true"
-          }
-        },
-        {
-          "uid": "calvin-host-silent",
-          "title": "Host silent",
-          "condition": "C",
-          "data": [
-            {
-              "refId": "A",
-              "relativeTimeRange": {
-                "from": 86400,
-                "to": 0
-              },
-              "datasourceUid": "calvin-tinybird",
-              "model": {
-                "refId": "A",
-                "editorType": "sql",
-                "format": 1,
-                "queryType": "table",
-                "rawSql": "SELECT host_id, dateDiff('second', max(occurred_at), now()) AS value FROM calvin_events\nWHERE event_name = 'host.sample' AND occurred_at > now() - INTERVAL 1 DAY GROUP BY host_id"
-              }
-            },
-            {
-              "refId": "B",
-              "datasourceUid": "__expr__",
-              "model": {
-                "refId": "B",
-                "type": "reduce",
-                "expression": "A",
-                "reducer": "last"
-              }
-            },
-            {
-              "refId": "C",
-              "datasourceUid": "__expr__",
-              "model": {
-                "refId": "C",
-                "type": "threshold",
-                "expression": "B",
-                "conditions": [
-                  {
-                    "evaluator": {
-                      "type": "gt",
-                      "params": [
-                        300
-                      ]
-                    }
-                  }
-                ]
-              }
-            }
-          ],
-          "noDataState": "Alerting",
-          "execErrState": "Error",
-          "for": "0s",
-          "annotations": {
-            "summary": "A host seen in the last day has sent no host.sample for 5 minutes ({{ $labels.host_id }}).",
-            "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
-            "__dashboardUid__": "calvin-hosts"
           },
           "labels": {
             "team": "calvin",
