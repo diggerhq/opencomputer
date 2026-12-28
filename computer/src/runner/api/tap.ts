@@ -343,7 +343,7 @@ export class Tap implements SessionTap {
     this.cur = { id, started: this.now(), texts: [], firstTokenMs: null };
     this.personFiles.steeredInto(id); // the steers the last turn did not take: the harness starts this one with them
     const { model, effort, mode } = this.h.settings(); // speed is the session's only (session.updated), not a turn's
-    this.append('turn.started', { model, effort, mode, trigger: by ? 'subagent' : 'message', subagentId: by ?? null }, id);
+    this.append('turn.started', { cwd: this.h.cwd(), model, effort, mode, trigger: by ? 'subagent' : 'message', subagentId: by ?? null }, id);
     this.setStatus(this.asks.openIds().length ? 'waiting' : 'running');
   }
 

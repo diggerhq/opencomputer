@@ -81,7 +81,8 @@ export const EVENT_DATA = {
    * it leaves its turn as if never sent. `messageSeq`: the seq of its `message.received`.
    */
   'message.withdrawn': Schema.Struct({ messageSeq: Count, messageId: TurnId }),
-  'turn.started': Schema.Struct({ model: NullString, effort: NullString, mode: NullString, trigger: TurnTrigger, subagentId: Schema.NullOr(SubagentId), runId: Schema.optionalKey(ScheduleRunId) }),
+  /** `cwd`: the session's working directory, which the turn's paths are shown from; absent on a turn recorded before it. */
+  'turn.started': Schema.Struct({ cwd: Schema.optionalKey(Schema.String), model: NullString, effort: NullString, mode: NullString, trigger: TurnTrigger, subagentId: Schema.NullOr(SubagentId), runId: Schema.optionalKey(ScheduleRunId) }),
   'turn.status_changed': Schema.Struct({ from: Schema.String, to: Schema.String }),
   /** `silent`: the agent chose not to reply: nobody is notified, and Slack shows nothing of the turn. `text` may hold what it said on the way. */
   'turn.completed': Schema.Struct({ text: NullString, durationMs: Count, silent: Schema.Boolean }),
