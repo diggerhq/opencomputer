@@ -96,11 +96,11 @@ export function questionBlocks(o: { key: string; id: string; questions: Question
 export const questionPrompt = (o: Parameters<typeof questionBlocks>[0] & { asked?: string }): Block[] => [...questionBlocks(o), context(waitingLine(o.asked, 'or reply here with your own answer'))];
 
 /** `p` from `cwd` (node's path.relative(cwd, path.resolve(cwd, p)) for POSIX paths). */
-const from = (cwd: string, p: string) => relative(cwd, p.startsWith('/') ? p : `${cwd}/${p}`);
+const from = (cwd: string | undefined, p: string) => (cwd === undefined ? p : relative(cwd, p.startsWith('/') ? p : `${cwd}/${p}`));
 
 /** What the prompt shows of the tool call: the command, the edit as a diff, the plan. */
 // biome-ignore lint/suspicious/noExplicitAny: a tool's input is read by its tool's name
-export function previewFor(name: string, input: any, cwd: string): string | undefined {
+export function previewFor(name: string, input: any, cwd: string | undefined): string | undefined {
   const fence = (s: string, n = 2500) => '```\n' + (s.length > n ? s.slice(0, n) + '\n…' : s) + '\n```';
   switch (name) {
     case 'Bash':
