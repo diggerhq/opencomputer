@@ -68,8 +68,9 @@ export type Intent =
   | { op: 'append'; ts: string; chunks: Chunk[] }
   /** The driver adds the session's status, decided when the call is made. */
   | { op: 'stop'; ts: string; chunks: Chunk[]; blocks?: Block[] }
-  | { op: 'post'; blocks: Block[]; placeholder: boolean }
-  | { op: 'update'; ts: string; blocks: Block[] }
+  /** `text`: what a notification says of it; a blank when it has none. */
+  | { op: 'post'; blocks: Block[]; placeholder: boolean; text?: string }
+  | { op: 'update'; ts: string; blocks: Block[]; text?: string }
   | { op: 'delete'; ts: string };
 
 /** `at`: the clock when it happened, in ms on any steady scale (the runner's is `performance.now()`). */

@@ -7,8 +7,8 @@
 // besides (design 029, S3); a caller that has them gives them to the fold
 // itself, and tells this reader of an open reasoning block with `began`.
 //
-// Read so far: a person's message, text, reasoning, tool calls, usage, a
-// turn's end. Not yet: asks, subagents, files, compaction, a harness that died.
+// Read so far: a person's message, text, reasoning, tool calls, asks, usage,
+// a turn's end. Not yet: subagents, files, compaction, a harness that died.
 
 import { SILENT } from './silent.js';
 import type { FoldInput, Heard } from './thread-fold.js';
@@ -90,6 +90,22 @@ export function read(r: Reader, x: Reported): In[] {
       return records({ t: 'tool_result', id: d.callId, ok: true, output: d.output });
     case 'tool.failed':
       return d.settledBy ? [] : records({ t: 'tool_result', id: d.callId, ok: false, output: d.message });
+    case 'ask.opened': {
+      const a = d.ask;
+      if (a.approval) return records({ t: 'ask', id: a.id, approval: { tool: a.approval.toolName, call: a.approval.callId, input: a.approval.input, title: a.approval.title, remembers: a.approval.alwaysAllows } });
+      // biome-ignore lint/suspicious/noExplicitAny: as above
+      return a.question ? records({ t: 'ask', id: a.id, questions: a.question.questions.map((q: any) => ({ header: q.header, text: q.text, options: q.options })) }) : [];
+    }
+    case 'ask.closed': {
+      const a = d.ask;
+      if (!a.approval && !a.question) return [];
+      const by = a.closedBy?.name || a.closedBy?.id;
+      const w = a.answer ?? {};
+      // biome-ignore lint/suspicious/noExplicitAny: as above
+      const answers = a.question ? { answers: ((w.answers ?? []) as any[]).flatMap((x) => (x.choices?.length ? x.choices : x.text ? [x.text] : [])) } : {};
+      // A message typed in the thread declined it: it has a place in the journal (`messageSeq`); an API's refusal with words has none.
+      return records({ t: 'ask_closed', id: a.id, status: a.status, ...(w.decision ? { decision: w.decision } : {}), ...(w.mode ? { mode: w.mode } : {}), ...answers, ...(by ? { by } : {}), ...(a.status === 'declined' && w.messageSeq ? { typed: true } : {}) });
+    }
     case 'usage.recorded':
       r.costUsd = d.costUsd === null ? undefined : Number(d.costUsd);
       return d.usedTokens === null ? [] : records({ t: 'request', phase: 'end', usage: { input: d.usedTokens } });
