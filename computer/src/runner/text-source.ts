@@ -18,7 +18,7 @@ export interface TextMark {
 
 export interface TextSource {
   /** When the oldest of it was heard, on the clock of `queued_ms` (`performance.now()`). */
-  made: number;
+  made?: number; // absent on a filtered tail without a new model delta
   /** Where it starts, and where it ends. */
   first: TextMark;
   last: TextMark;
@@ -29,14 +29,18 @@ export interface TextSource {
 }
 
 /** Both, as one write carries them: the older's start, the newer's end. */
-export const joined = (older: TextSource | undefined, newer: TextSource): TextSource => (older ? { ...older, last: newer.last } : newer);
+export function joined(older: TextSource | undefined, newer: TextSource): TextSource {
+  if (!older) return newer;
+  // A tail contributes positions only. Preserve the first actual delta's clock.
+  if (older.made === undefined && newer.made !== undefined) return { ...newer, first: { ...older.first, at: newer.first.at } };
+  return { ...older, last: newer.last };
+}
 
 /** The model's text as it is heard, until the live message takes it. */
 export class TextTrail {
   private shown = new Map<string, number>();
   private id = '';
   private made = 0;
-  private lastMade = 0;
   private first?: TextMark;
   private last?: TextMark;
 
@@ -48,11 +52,10 @@ export class TextTrail {
 
   heard(e: { id: string; delta: string; at?: number }, item?: string) {
     this.id = e.id;
-    this.lastMade = performance.now();
     this.last = { at: e.at ?? Date.now(), item, offset: this.shown.get(e.id) ?? 0 };
     if (!this.first) {
       this.first = this.last;
-      this.made = this.lastMade;
+      this.made = performance.now();
     }
   }
 
@@ -61,7 +64,7 @@ export class TextTrail {
   release(length: number): TextSource | undefined {
     if (!this.last) return;
     const first = this.first ?? this.last;
-    const made = this.first ? this.made : this.lastMade;
+    const made = this.first ? this.made : undefined;
     const offset = this.last.offset + length;
     this.shown.set(this.id, offset);
     this.last = { ...this.last, offset };

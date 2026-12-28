@@ -455,15 +455,13 @@ export class Session {
   private emit(t: string, end = false) {
     const first = this.block && !this.block.shown;
     t = this.block ? this.block.push(t, end) : unmarked(t);
-    if (t && first && this.seg?.endsWithText()) this.out.text('\n\n');
-    if (!t) {
-      if (end) this.trail.drop(); // a block that showed nothing (whitespace, SILENT, all filtered) leaves no stamp for the next
-      return;
+    if (t) {
+      if (first && this.seg?.endsWithText()) this.out.text('\n\n');
+      if (t.trim()) this.spoke = true;
+      this.timeline.closeRun();
+      this.maybeFold();
+      this.out.text(t, this.trail.release(t.length));
     }
-    if (t.trim()) this.spoke = true;
-    this.timeline.closeRun();
-    this.maybeFold();
-    this.out.text(t, this.trail.release(t.length));
     if (end) this.trail.drop();
   }
 

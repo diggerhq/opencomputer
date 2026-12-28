@@ -102,13 +102,16 @@ python3 telemetry/tinybird/scripts/computer-api-test.py
 For `slack_shadow`, both writers must mark text offsets as `offset_unit=shown`. Older runner rows include
 text still held by the filter. Turns with unmarked text count under `unmarked_text` and hold the gate.
 A call can cross a block boundary without recording the earlier block's end, so only a shared final block
-with identifiable ends gets a length comparison. The other blocks count as `not compared`.
+with identifiable ends gets a length comparison. Different final blocks fail parity. An ambiguous end
+holds the gate. Earlier blocks count as `not compared`. Each same-block writer call must also agree
+with its own character count.
 
 The `text` lag averages the writer's added wait over the UTF-16 positions observed on both sides of a turn.
-Each pair of adjacent cuts contributes its width times the difference in first request times for those positions.
+Each pair of adjacent cuts contributes its width times the difference in request times of the writes
+covering those positions. The nearest covering offset wins even if a later write was requested earlier.
 For example, sending 175 instead of 179 units on the first write and catching up 600 ms later adds 4 ms
 on average over 600 units. Each turn then contributes one sample to p50 and p95. The gate also judges
-`first_text` and `last_text` independently. It prints the worst single-character delay for context only.
+`first_text` and `last_text` independently. The worst single-character delay per turn has its own A/A bar.
 
 `scripts/slack_gate.py` prints design 029 4.8's gate table per cohort from `slack_chain` and `slack_shadow`, run as
 they are in `endpoints/`: over an events file (a replay's telemetry, in a local ClickHouse) or over production (read

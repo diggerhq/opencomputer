@@ -160,7 +160,7 @@ same("no writer fact, the start given: every turn is missing", turns(silent[:4],
 apart = [e | {"surface": "slack", "session_key": "cs_1"} for e in (started("tn_apart", 1000), runner("tn_apart", 1100, "chat.startStream", "b1", 10))] + [shadow("tn_apart", 1130, "chat.startStream", "b1", 10) | {"surface": "slack"}]
 same("runner rows by session, writer rows by thread: one turn, both sides", turns(apart), {"warm": (1, 0, 0)})
 same("and its call is compared", sorted((r["measure"], r["split"], r["n"], r["p50"]) for r in measures(apart) if r["measure"] == "ready_lag"),
-     [("ready_lag", split, 1, 30) for split in ("first_text", "last_text", "text")])
+     [("ready_lag", split, 1, 30) for split in ("first_text", "last_text", "text", "worst_character")])
 # Conflicting session evidence must survive as two one-sided turns. A replay or
 # redelivery can reuse the message's public id without a new hash collision.
 identified = apart[-1] | {"gateway_session_id": "cs_1"}
@@ -231,10 +231,24 @@ def timing(cut, other, delay, tail):
 
 
 same("A/A cut jitter delays four characters by a tick", timing(179, 175, 0, 0),
-     dict(first_text=0, text=4, last_text=0, worst=600))
+     dict(first_text=0, text=4, last_text=0, worst_character=600))
 same("a uniform 100 ms delay survives averaging", timing(179, 179, 100, 100),
-     dict(first_text=100, text=100, last_text=100, worst=100))
+     dict(first_text=100, text=100, last_text=100, worst_character=100))
 same("one late final character has its own moment", timing(599, 599, 0, 200),
-     dict(first_text=0, text=0.333333, last_text=200, worst=200))
+     dict(first_text=0, text=0.333333, last_text=200, worst_character=200))
+lost = [started("lost", 1000), runner("lost", 1100, "chat.appendStream", "b1", 100),
+        runner("lost", 1200, "chat.stopStream", "b2", 50), shadow("lost", 1100, "chat.appendStream", "b1", 60),
+        shadow("lost", 1200, "chat.stopStream", "b1", 100)]
+same("equal earlier block does not hide a lost final block", parity(lost), cut | {"": (1, 0, 0, 1)})
+bad = spanning()
+bad[-1]["data"] = json.dumps(json.loads(bad[-1]["data"]) | {"text_chars": 7})
+same("a writer length that contradicts its offsets differs", parity(bad), cut | {"": (1, 0, 0, 1)})
+stall = [started("stall", 1000)]
+for i in range(30):
+    t = 1100 + 600 * i
+    stall.extend([runner("stall", t, "chat.appendStream", "block", i + 1),
+                  shadow("stall", t + (5000 if i == 10 else 0), "chat.appendStream", "block", i + 1)])
+same("one of 30 writes stalls for five seconds even when later writes arrive sooner",
+     [r["p95"] for r in measures(stall) if r["split"] == "worst_character"], [5000])
 print(f"{failed} FAILED" if failed else "all passed")
 sys.exit(1 if failed else 0)

@@ -14,7 +14,7 @@ the pipes' nodes go as one query, so a pipe need not be deployed). Replayed and 
 The bar (029 4.8, S7): no p50 or p95 rise for any felt moment. The writer sends nothing in shadow, so its side of a
 moment is `ready_lag`: when it would have asked Slack, minus when the runner did, by the kind of call that ends the
 moment. For text, each turn contributes its mean added wait across shared UTF-16 positions, plus separate first
-and last text times. The worst individual delay is informational. Unmarked text holds the cohort.
+and last text times. The worst individual delay has its own A/A bar. Unmarked text holds the cohort.
 From two machines the lag carries their clocks' error (a replay on one machine has one clock). What shadow
 cannot show is in the pipes' descriptions and stays a gap here: a row with no samples is printed, never left out.
 
@@ -87,6 +87,7 @@ ENDS = {
     "text": "mean wait per character",
     "first_text": "first text",
     "last_text": "last text",
+    "worst_character": "worst single-character wait",
     "stream": "reply final",
     "edit": "reply final, card",
     "file": "file shown",
@@ -270,9 +271,6 @@ def lag(shadow: list[dict], baselines: list[list[dict]]) -> tuple[list[str], int
     if not rows:
         rows = [["", "", "", "0", "", "", "", "", "", ""]]
     lines = table(["Writer call (`ready_lag`)", "Ends", "Start", "Samples", "p50", "p95", "max", "Missing", "A/A p50 / p95", "Rise"], rows, 3)
-    worst = [r["max"] for r in shadow if r["measure"] == "worst_character" and r["max"] is not None]
-    if worst:
-        lines.append(f"\nWorst single-character added wait (informational only): {signed(max(worst))} ms")
     return lines, rises, pending
 
 
@@ -310,7 +308,7 @@ def cohort(name: str, source: str, params: dict, seconds: list[tuple[str, str, s
             continue
         runs.update(identity)
         noise = reader(both)("slack_shadow", {k: v for k, v in params.items() if k != "writer_since"})
-        if any(r["missing"] or r["extra"] or r["differ"] or r["measure"] == "writer_start_unknown" for r in noise):
+        if any(r["missing"] or r["extra"] or r["differ"] or r["measure"] == "writer_start_unknown" or r["split"] == "unknown end" for r in noise):
             holds.append("A/A calls did not pair completely")
         baselines.append(noise)
         said = f"A/A over {paired} turns, {len(baselines)} replay(s), in argument order"
@@ -319,6 +317,8 @@ def cohort(name: str, source: str, params: dict, seconds: list[tuple[str, str, s
         holds.append("positive lag within one A/A bar needs an independent repeat")
     par, off = parity(shadow)
     compared = sum(r["n"] - r["missing"] - r["extra"] for r in shadow if r["measure"] == "turns" and r["start"] != "unknown")
+    if ambiguous := sum(r["n"] for r in shadow if r["measure"] == "text" and r["split"] == "unknown end"):
+        holds.append(f"{ambiguous} turns have no unambiguous final text block")
     if legacy := sum(r["n"] for r in shadow if r["measure"] == "unmarked_text"):
         holds.append(f"{legacy} turns lack shown offsets and cannot be compared")
     if unknown := sum(r["n"] for r in shadow if r["measure"] == "writer_start_unknown"):

@@ -119,7 +119,7 @@ check("the writer later with the stop is a rise, and the cohort fails", code == 
 
 code, text = run(f"late={late}", f"ahead={good}@2026-10-14 12:00:30/2026-10-14 13:00:00")
 check("a call the writer did not make is a parity row, and a hold: its lag is not known", "| `calls` | warm | chat.stopStream | 19 | 1 |  |  |" in text
-      and "**late: hold: `ready_lag` is not known for 1 runner calls. 20 turns compared, 5 `ready_lag` rows rise, 1 parity rows differ.**" in text, text)
+      and "**late: hold: `ready_lag` is not known for 1 runner calls. 20 turns compared, 6 `ready_lag` rows rise, 1 parity rows differ.**" in text, text)
 check("a cohort's own window, and fewer than 20 turns is a hold with how many", code == 1 and "2026-10-14 12:00:30 to 2026-10-14 13:00:00 UTC" in text
       and "**ahead: hold: 19 turns with calls on both sides, fewer than 20. 19 turns compared, 1 `ready_lag` rows rise, 0 parity rows differ.**" in text, text)
 
@@ -131,10 +131,19 @@ check("a pipe parameter reaches the pipe: the turn is the writer's to miss", "| 
 
 # The gate passes only with every felt moment seen on both sides, in some cohort.
 code, text = run(f"all={full}")
-check("every moment seen, enough turns, no rise, nothing unalike: the one way to pass", code == 0 and "Worst single-character added wait (informational only)" in text and "**all: pass: 20 turns compared, 0 `ready_lag` rows rise, 0 parity rows differ.**" in text
+check("every moment seen, enough turns, no rise, nothing unalike: the one way to pass", code == 0 and "worst single-character wait" in text and "**all: pass: 20 turns compared, 0 `ready_lag` rows rise, 0 parity rows differ.**" in text
       and "| File asked for → shown, `file_shown` | `file` | 20 |  | not compared: the runner uploads, the shadow does not |" in text
       and "| Sent → the model has it, `send_to_input` | no writer call | 20 |  | not compared: no writer call ends it, so it does not depend on the writer |" in text and "**Every felt moment has samples, and each one a writer call ends has them on both sides.**" in text, text)
 ahead = file(turns(20, (-20, -5)))
+tie = turns(20, (-20, -5), more=True)
+call = next(e for e in tie if e["event_name"] == "surface.call" and "chat.startStream" in e["data"])
+tie.append(call | {"event_id": "tie", "data": json.dumps(json.loads(call["data"]) | {"last_item": "b2"})})
+code, text = run(f"tie={file(tie)}")
+check("an ambiguous final block holds", code == 1 and "hold: 1 turns have no unambiguous final text block" in text, text)
+lines, rises, _ = slack_gate.lag([dict(measure="ready_lag", split="worst_character", start="warm", n=1,
+                                      p50=5000, p95=5000, max=5000, missing=0)], [])
+check("a stalled character fails its own timing bar", rises == 1 and "+5,000" in str(lines), lines)
+
 code, text = run(f"plain={ahead}")
 check("a passing cohort does not pass the gate over a moment nobody saw", code == 1 and "**plain: pass: 20 turns" in text
       and "| File asked for → shown, `file_shown` | `file` | 0 |  | **evidence gap**: no sample under the runner's writer |" in text
@@ -259,7 +268,7 @@ check("a file call the writer did not make is a parity row, not a lag nobody kno
 
 # A replay says how many turns it sent: a turn nobody answered is not in the rows, so only the count shows it.
 code, text = run("--turns", "all=20", f"all={full}")
-check("the turns sent are the turns compared: no hold", code == 0 and "Worst single-character added wait (informational only)" in text and "**all: pass: 20 turns compared" in text, text)
+check("the turns sent are the turns compared: no hold", code == 0 and "worst single-character wait" in text and "**all: pass: 20 turns compared" in text, text)
 code, text = run("--turns", "all=21", f"all={full}")
 check("one turn sent and not compared is a hold, though 20 are enough", code == 1 and "**all: hold: 21 turns sent, 20 with calls on both sides. 20 turns compared" in text, text)
 

@@ -236,7 +236,7 @@ describe('edit mode after a refusal', () => {
 });
 
 it('counts the filtered block sent to Slack, including a tail released without another model delta', async () => {
-  const { TextTrail } = await import('./text-source.js');
+  const { TextTrail, joined } = await import('./text-source.js');
   const { textSources } = await import('./surface-meter.js');
   const trail = new TextTrail();
   const { client, calls } = recorder();
@@ -251,7 +251,9 @@ it('counts the filtered block sent to Slack, including a tail released without a
   seg.text('the', first);
   await new Promise((resolve) => setTimeout(resolve, 20));
   const tail = ' quick brown';
-  seg.text(tail, trail.release(tail.length));
+  const suffix = trail.release(tail.length)!;
+  expect(suffix.made).toBeUndefined(); // no new delta to time
+  seg.text(tail, suffix);
   await seg.close();
   const shown = calls.flatMap(({ args }) => (args.chunks ?? []) as { type: string; text?: string }[]).filter((c) => c.type === 'markdown_text').map((c) => c.text).join('');
   expect(shown).toBe('the quick brown');
@@ -259,5 +261,7 @@ it('counts the filtered block sent to Slack, including a tail released without a
   expect(textSources.get(calls.at(-1)!.args)).toMatchObject({ first: { offset: 3 }, last: { offset: shown.length, at: 77 } });
   trail.began('b');
   trail.heard({ id: 'b', delta: '😀' }, 'next');
-  expect(trail.release(2)?.last.offset).toBe(2);
+  const next = trail.release(2)!;
+  expect(next.last.offset).toBe(2);
+  expect(joined(suffix, next)).toMatchObject({ made: next.made, first: { item: 'block', at: next.first.at }, last: next.last });
 });
