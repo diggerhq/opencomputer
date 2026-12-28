@@ -119,6 +119,10 @@ Both sides count a block as it is shown: blank lines that lead it and a `<no-rep
 and a block that shows nothing is named by no write.
 The two line breaks between adjacent text blocks count toward the write size but neither block’s offset.
 
+Known false `text differ`: when one side appends two blocks apart and the other recovers both whole in one
+append that spans them, the row reads two calls missing, one extra and `text differ` on equal text. It needs
+every delta of the first block lost.
+
 The 600 ms clock can split an append into two. For order and call counts, both A/A and shadow
 compare consecutive `chat.appendStream` calls ending in the same block as one run. The `appends`
 rows show the raw counts for runner and writer. A different block or intervening method starts another
