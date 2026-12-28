@@ -1,0 +1,8 @@
+{
+  "name": "devin-s5-files",
+  "main": "worker.js",
+  "compatibility_date": "2026-07-01",
+  "workers_dev": true,
+  "durable_objects": { "bindings": [{ "name": "ACTOR", "class_name": "Actor" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Actor"] }]
+}
