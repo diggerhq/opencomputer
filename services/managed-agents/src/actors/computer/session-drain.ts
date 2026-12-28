@@ -234,7 +234,7 @@ export interface SessionsApiDeps {
   live: () => LiveRpc;
   /** A Slack thread's writer, by id (actors/addresses.ts `threadWriterOf`). Absent: the `THREAD_WRITERS` binding. */
   threadWriter?: (id: string) => ThreadWriterRpc;
-  /** The Slack object's `threadWriter`: the id of the writer of a thread a session holds, bound if need be; null when it holds it not. Absent: no session without an id is fed. */
+  /** The claim of the writer of a thread a session holds (design 029, S6): its id, the same for everyone who asks; null when the session does not hold the thread. Absent: no session is fed. */
   threadWriterFor?: (key: string, sessionId: string) => Promise<string | null>;
   /** `start`: the session's harness, the spec's or its owner's (model access's `harnessFor`). */
   chooseHarness?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId">, harness?: CalvinHarness) => void;
@@ -652,7 +652,6 @@ export class ComputerSessionsApi {
       );
     }
     if (s.surfaces) this.setSurfaces(s.id, s.surfaces);
-    if (spec.threadWriter) this.deps.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ?", spec.threadWriter, s.id);
     const row = this.row(s.id)!;
     this.deps.chooseHarness?.(row, spec.harness === "claude" || spec.harness === "codex" ? spec.harness : undefined);
     // Made to be written to, perhaps never: the first entry's drain brings its runner up, as it does one that was stopped.

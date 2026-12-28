@@ -155,7 +155,9 @@ describe("the feed in the thread writer", () => {
     const methods = world.shadow.map((c) => c.method);
     expect(methods).toContain("chat.startStream");
     expect(methods).toContain("chat.stopStream");
-    for (const call of world.shadow) expect(call).toMatchObject({ generation: 0, requested_at: expect.any(Number) });
+    for (const call of world.shadow) expect(call).toMatchObject({ generation: 0, requested_at: expect.any(Number), session_key: "T1:C1:1700000000.000100" });
+    // The runner's own calls of the turn are found by its id (pipe `slack_shadow`).
+    expect(world.shadow.filter((c) => c.text_chars).every((c) => c.public_turn_id === "t1")).toBe(true);
     expect(JSON.stringify(world.emitted), "no text leaves the object").not.toMatch(/w\d/);
 
     // All of the block is covered, by where it lies: the calls' characters add up to it, and the last one ends at its end.

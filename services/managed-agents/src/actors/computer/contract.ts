@@ -21,11 +21,6 @@ export type StartSpec = {
   scheduledBy?: string;
   harness?: string;
   trace?: string;
-  /**
-   * The id of the writer of the session's own Slack thread (design 029, S6): bound by the Slack object before the
-   * session was created. The platform's alone: kept in the row, never in `surfaces` and never sent to a host.
-   */
-  threadWriter?: string;
   /** Write its row and start nothing: its runner comes up with the first entry that arrives (design 028 3.4, a bot's conversation). */
   idle?: true;
 };

@@ -84,8 +84,9 @@ export const CATALOG = {
   // The writer's alarm read the session's log and found events its feed was never told of (design 029 S4, catch-up).
   'thread.caught_up': gateway('events'),
   // A Slack call the fold asked for under a generation that does not hold the thread: not sent. What the runner's
-  // own call is compared with (pipe `slack_shadow`). The text is named by where it lies, never carried.
-  'shadow.call': gateway('method', 'requested_at', 'generation', 'text_chars', 'first_item', 'first_offset', 'last_item', 'last_offset'),
+  // own call is compared with (pipe `slack_shadow`), found by `session_key` and the turn (`public_turn_id`, absent
+  // outside one). The text is named by where it lies, never carried.
+  'shadow.call': gateway('public_turn_id', 'method', 'requested_at', 'generation', 'text_chars', 'first_item', 'first_offset', 'last_item', 'last_offset'),
   'host.connected': gateway('host_version'),
   'host.disconnected': gateway('host_version', 'close_code'),
   'interaction.received': gateway('kind'),

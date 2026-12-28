@@ -254,6 +254,11 @@ export class Feed {
     return this.stands;
   }
 
+  /** The turn the fold is in or was last in, as the log names it (the public `tn_` id); undefined before the first. */
+  get turn(): string | undefined {
+    return this.show.saved().fold.turn.id || undefined;
+  }
+
   /** The last seq folded, and whether a turn runs. */
   get stands(): { seq: number; busy: boolean } {
     return { seq: this.applied, busy: this.show.saved().fold.busy };

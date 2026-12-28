@@ -10,8 +10,10 @@
 //   lost, nothing would read the log.
 // - A session with no Slack surface costs one map read per frame.
 // - A writer is reached by its id alone (design 029, "a thread's writer is bound before anything can be said in it"):
-//   the session's row has it from `start`. A session from before that has none: the Slack object is asked at each
-//   dispatch (`bound`), and until its answer is in the row nothing is fed and the runner holds the thread.
+//   the Computer claims it at the session's first dispatch (`bound`) and keeps the answer in the session's row. The
+//   claim is asked beside the turn's start, never in front of it: until it answers nothing is fed. What the turn made
+//   meanwhile is in the log past the place `open` names (the log's end at dispatch), and `open` is followed by the
+//   last `committed` heard while the claim was out, so the writer reads it at once instead of at its alarm.
 // - Calls to one writer leave in the order they were said: one stub per id is kept, and calls on a stub arrive
 //   in order. A stub whose call failed is dropped, and the next call makes another.
 // - Only the session's own thread is told: the one its runner writes to (`kind: "thread"`, its channel and ts). A
@@ -40,7 +42,7 @@ export interface ThreadFeedDeps {
   writer(id: string): Writer;
   /** The session's surfaces (`CalvinApiSurface[]` as JSON), its own thread and its writer's id, as its row has them, for an object that woke in the middle of a turn. */
   row(sessionId: string): { surfaces: string | null; own: Own | undefined; writer: string | null } | undefined;
-  /** For a session whose row has no writer: the Slack object binds the thread's and answers its id, or null when another session holds the thread. */
+  /** For a session whose row has no writer: the claim of its thread's (first claim wins, everyone gets the stored id), or null when the session does not hold the thread. */
   bound(thread: SlackThread, sessionId: string): Promise<string | null>;
   /** The answered id, into the session's row. */
   keep(sessionId: string, writer: string): void;
@@ -83,6 +85,8 @@ function facts(spec: CalvinSessionSpec): SessionFacts {
 export class ThreadFeed {
   /** The writer each session's own thread has, and the surfaces that are that thread, as its last dispatch or its row said; null: none is fed. */
   private readonly shown = new Map<string, { writer: string; surfaces: Shown[] } | null>();
+  /** While a session's claim is out: the last place its log said it holds (null: none yet). In memory alone. */
+  private readonly claiming = new Map<string, { epoch: number; seq: number } | null>();
   /** One stub per writer id. */
   private readonly writers = new Map<string, Writer>();
 
@@ -90,7 +94,7 @@ export class ThreadFeed {
 
   /**
    * A turn is about to go to the host: the session's thread is told, before the turn has output. `writer`: the id in
-   * the session's row, or null for a session from before threads had one.
+   * the session's row, or null until its claim has answered.
    */
   open(sessionId: string, spec: CalvinSessionSpec, surfaces: CalvinApiSurface[] | undefined, at: { epoch: number; lastSeq: number }, writer: string | null): void {
     const own = spec.kind === "thread" && spec.channel && spec.threadTs ? { channel: spec.channel, ts: spec.threadTs, ...(spec.teamId ? { team: spec.teamId } : {}) } : undefined;
@@ -107,16 +111,22 @@ export class ThreadFeed {
       }
     };
     if (writer) return tell(writer);
-    // Until the id is in the row the runner holds the thread, and nothing is fed (design 029, S6 case 2).
+    // Until the claim answers nothing is fed (design 029, S6). A claim that fails or answers null is asked again at
+    // the next dispatch.
     this.shown.set(sessionId, null);
+    if (!this.claiming.has(sessionId)) this.claiming.set(sessionId, null);
     const asked = this.deps
       .bound(shown[0]!.thread, sessionId)
       .then((id) => {
         if (!id) return;
         this.deps.keep(sessionId, id);
         tell(id);
+        // What the turn made while the claim was out: the writer reads it from the log now.
+        const held = this.claiming.get(sessionId);
+        if (held && (held.epoch !== at.epoch || held.seq > at.lastSeq)) this.committed(sessionId, held.epoch, held.seq);
       })
-      .catch((error: unknown) => warn(sessionId, "bound", error));
+      .catch((error: unknown) => warn(sessionId, "bound", error))
+      .finally(() => this.claiming.delete(sessionId));
     this.deps.waitUntil(asked);
   }
 
@@ -134,6 +144,7 @@ export class ThreadFeed {
 
   /** The log answered: it holds the session's events of `epoch` up to `seq`. */
   committed(sessionId: string, epoch: number, seq: number): void {
+    if (this.claiming.has(sessionId)) this.claiming.set(sessionId, { epoch, seq });
     const told = this.threads(sessionId);
     if (told) this.say(sessionId, told.writer, "committed", (w) => w.committed({ session: sessionId, epoch, seq }));
   }
