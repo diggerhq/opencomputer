@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { KnownBlock } from '@slack/types';
 import { encodeActionId } from '../protocol.js';
+import type { Said } from './names.js';
 import type { Display } from './display.js';
 import type { GateAsk, GateDecision } from './harness/types.js';
 import type { Task } from './segment.js';
@@ -57,7 +58,7 @@ export interface Pending {
   session: PromptHost;
   onAction(value: string, user: string): Promise<void>;
   /** A message sent while the prompt is open. */
-  onText(text: string, user: string, reply?: Reply): Promise<void>;
+  onText(said: Said, user: string, reply?: Reply): Promise<void>;
   cancel(): Promise<void>;
   /** Its ask, where the API journals it. */
   askId?: string;
@@ -222,13 +223,13 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
           by,
         );
     };
-    const declined = (text: string, user?: string, by?: string, reply?: Reply) =>
+    const declined = (said: Said, user?: string, by?: string, reply?: Reply) =>
       finish(
-        { behavior: 'deny', message: reply?.quiet ? 'The user declined this and sent a message, given with another call.' : `The user declined and said: ${text}` },
+        { behavior: 'deny', message: reply?.quiet ? 'The user declined this and sent a message, given with another call.' : `The user declined and said: ${said.input}` },
         'declined',
         user,
         by ?? (reply?.by ? reply.by.name || reply.by.id : undefined),
-        text,
+        said.words,
         reply,
       );
     prompts.set(pid, {
@@ -236,8 +237,8 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
       onAction: (value, user) => (host.silence.joined(), act(value, user)),
       askId: tracked?.id,
       asked,
-      onText: async (text, user, reply) => {
-        await declined(text, user, undefined, reply);
+      onText: async (said, user, reply) => {
+        await declined(said, user, undefined, reply);
         host.rotate(); // the reply is now below; continue under it
       },
       cancel: () => finish({ behavior: 'deny', message: 'Interrupted by the user.', interrupt: true }, 'interrupted'),
@@ -248,7 +249,7 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
       if (!senderOf(r.actor)) host.silence.joined();
       if (r.how === 'dismissed') return void finish({ behavior: 'deny', message: r.message ? `The user dismissed this and said: ${r.message}` : 'The user denied this action.' }, 'dismissed', undefined, nameOf(r));
       const a = r.answer as Extract<AskAnswer, { decision: unknown }>;
-      if (a.decision === 'deny' && a.message) return void declined(a.message, undefined, nameOf(r));
+      if (a.decision === 'deny' && a.message) return void declined({ words: a.message, input: a.message }, undefined, nameOf(r));
       if (isPlan && a.mode) return void act(`mode:${a.mode}`, undefined, r);
       void act(a.decision === 'always' && isPlan ? 'accept' : a.decision, undefined, r);
     });
@@ -266,6 +267,8 @@ export async function questionPrompt(
   host.patchTask(toolUseID, { details: 'waiting for your answer ↓', waiting: true });
   const qs = input.questions ?? [];
   const answers: Record<string, string> = {};
+  /** Not answered yet; a reply that is only a file answers with no words. */
+  const unanswered = (q: { question: string }) => answers[q.question] === undefined;
   const render = (final = false): KnownBlock[] =>
     qs.flatMap((q, qi): KnownBlock[] => {
       const a = answers[q.question];
@@ -328,7 +331,7 @@ export async function questionPrompt(
     const answered = (q: { question: string; options?: { label?: unknown }[] }, i: number) => {
       const a = answers[q.question];
       const opt = q.options?.some((o) => o.label === a);
-      return { questionId: `q${i}`, choices: a && opt ? [a] : [], text: a && !opt ? a : null };
+      return { questionId: `q${i}`, choices: a && opt ? [a] : [], text: a !== undefined && !opt ? a : null };
     };
     const finish = async (res: GateDecision, note = 'cancelled', as?: AskStatus, reply?: Reply, said = '') => {
       if (done) return;
@@ -346,13 +349,14 @@ export async function questionPrompt(
       });
       await host.thread.delete(ts, 'delete question');
     };
-    const answer = async (qi: number, value: string, reply?: Reply) => {
+    /** `read`: a typed answer as the model reads it. */
+    const answer = async (qi: number, value: string, reply?: Reply, read = value) => {
       const q = qs[qi];
-      if (!q || answers[q.question]) return;
+      if (!q || !unanswered(q)) return;
       answers[q.question] = value;
-      if (qs.every((x) => answers[x.question])) await finish({ behavior: 'allow', updatedInput: { ...input, answers } }, undefined, undefined, reply);
+      if (!qs.some(unanswered)) await finish({ behavior: 'allow', updatedInput: { ...input, answers: { ...answers, [q.question]: read } } }, undefined, undefined, reply);
       else {
-        tracked?.update({ answers: qs.map(answered).filter((g) => g.choices.length || g.text) }, lastUser);
+        tracked?.update({ answers: qs.map(answered).filter((_, i) => !unanswered(qs[i])) }, lastUser);
         await redraw(false);
       }
     };
@@ -370,24 +374,24 @@ export async function questionPrompt(
       // never becomes an answer.
       askId: tracked?.id,
       asked,
-      answersText: () => qs.filter((q) => !answers[q.question]).length <= 1,
-      onText: async (text, user, reply) => {
+      answersText: () => qs.filter(unanswered).length <= 1,
+      onText: async (said, user, reply) => {
         lastUser = user;
-        const open = qs.filter((q) => !answers[q.question]);
-        if (open.length <= 1 && !reply?.by) await answer(qs.indexOf(open[0]), text, reply);
+        const open = qs.filter(unanswered);
+        if (open.length <= 1 && !reply?.by) await answer(qs.indexOf(open[0]), said.words, reply, said.input);
         else {
           const chosen = Object.entries(answers).map(([q, a]) => `"${q}" → ${a}`);
           await finish(
             {
               behavior: 'deny',
               message:
-                (reply?.quiet ? 'The user sent a message instead of answering, given with another call.' : `The user replied in text instead of answering the questions: ${text}`) +
+                (reply?.quiet ? 'The user sent a message instead of answering, given with another call.' : `The user replied in text instead of answering the questions: ${said.input}`) +
                 (chosen.length ? `\nAnswered with buttons before that: ${chosen.join('; ')}` : ''),
             },
             'replied in text',
             'declined',
             reply,
-            text,
+            said.words,
           );
         }
         host.rotate();

@@ -195,13 +195,13 @@ export class Session {
       await switchModel(this, tier, from?.actor ?? userId);
       if (!typed && !(await files).length) return;
     }
-    const named = mentioned === undefined ? typed : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned));
+    const named = mentioned === undefined ? { words: typed, input: typed } : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned));
     const start = this.hooks.start?.read(this.busy && !urgent);
-    const [text, atts] = await Promise.all([named, files]);
+    const [{ words, input: text }, atts] = await Promise.all([named, files]);
     // What the model reads; the log keeps the text as sent.
     const person = !senderOf(from?.actor);
     const input = () => (from?.sender ? fromOther(from.sender, text, this.hooks.start?.speaker(from.actor)) : text); // read once `start` is
-    if (await replyToPrompts(this, input(), userId ?? '', from, (closes) => this.hooks.api?.replied(text, userId, closes, from, mentioned) ?? 0)) return void (person && this.silence.joined());
+    if (await replyToPrompts(this, { words, input: input() }, userId ?? '', from, (closes) => this.hooks.api?.replied(text, userId, closes, from, mentioned) ?? 0)) return void (person && this.silence.joined());
     // `!! text` is Esc + type: stop what's running, then redirect. The API records the message before the harness stops.
     const stopping = urgent && this.busy;
     if (stopping) this.hooks.api?.sent(text, userId, false, from, mentioned);

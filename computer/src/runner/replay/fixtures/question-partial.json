@@ -1014,7 +1014,7 @@
         {
          "questionId": "q1",
          "choices": [],
-         "text": "[Slack: from name-U1 (<@U1>) in #eng, mentions you]\nthe one nearest to Lisbon"
+         "text": "the one nearest to Lisbon"
         }
        ]
       },
@@ -1111,7 +1111,7 @@
      {
       "type": "task_update",
       "id": "run#2",
-      "title": "Question · → SQLite · [Slack: from name-U1 (<@U1>) in #eng, mentions you]\nthe one nearest to Lisbon · 1 earlier: ✓ Bash",
+      "title": "Question · → SQLite · the one nearest to Lisbon · 1 earlier: ✓ Bash",
       "status": "in_progress"
      }
     ]
@@ -1212,7 +1212,7 @@
      {
       "type": "task_update",
       "id": "run#3",
-      "title": "Question · → SQLite · [Slack: from name-U1 (<@U1>) in #eng, mentions you]\nthe one nearest to Lisbon · SQLite, nearest to Lisbon",
+      "title": "Question · → SQLite · the one nearest to Lisbon · SQLite, nearest to Lisbon",
       "status": "complete"
      }
     ]
@@ -1363,7 +1363,7 @@
       "id": "run#3",
       "title": "Question",
       "status": "complete",
-      "details": "→ SQLite · [Slack: from name-U1 (<@U1>) in #eng, mentions you]\nthe one nearest to Lisbon",
+      "details": "→ SQLite · the one nearest to Lisbon",
       "output": "SQLite, nearest to Lisbon"
      },
      {

@@ -12,6 +12,7 @@
 
 import type { Actor } from '../api/schema-objects.js';
 import type { Closes } from './api/received.js';
+import type { Said } from './names.js';
 import { type PromptHost, prompts } from './prompts.js';
 
 /** A message sent while prompts were open, as the journal has it (work 084 A6). */
@@ -31,7 +32,7 @@ export interface Reply {
  */
 export async function replyToPrompts(
   host: PromptHost,
-  text: string,
+  said: Said,
   user: string,
   from: { actor: Actor } | undefined,
   record: (closes: Closes) => number,
@@ -43,6 +44,6 @@ export async function replyToPrompts(
   const answered = !from && latest?.answersText?.() ? latest : undefined;
   const declinedAskIds = targets.flatMap((p) => (p !== answered && p.askId ? [p.askId] : []));
   const messageSeq = record({ declinedAskIds, ...(answered?.askId ? { answeredAskId: answered.askId } : {}) });
-  for (const [i, p] of targets.entries()) await p.onText(text, user, { messageSeq, by: from?.actor, quiet: i > 0 });
+  for (const [i, p] of targets.entries()) await p.onText(said, user, { messageSeq, by: from?.actor, quiet: i > 0 });
   return true;
 }
