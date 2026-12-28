@@ -22,21 +22,43 @@ describe('deltaLink', () => {
     l.watch(S, Infinity);
     l.delta(S, text('early'), 0); // no writer attached: nobody's text
     l.attach(S, { epoch: 1, lastSeq: 4 });
+    l.delta(S, text('>'), 4); // the first goes at once
     l.delta(S, text('A'), 4);
     l.delta(S, text('B'), 6);
     vi.advanceTimersByTime(MERGE_MS);
-    expect(sent).toMatchObject([{ epoch: 1, deltas: [{ data: { text: 'AB' }, offset: 0, afterSeq: 6 }] }]);
+    expect(sent).toMatchObject([{ deltas: [{ data: { text: '>' }, offset: 0 }] }, { epoch: 1, deltas: [{ data: { text: 'AB' }, offset: 1, afterSeq: 6 }] }]);
 
     l.delta(S, text('C'), 6); // waits for its frame when the writer is replaced
     l.reset(S);
     l.attach(S, { epoch: 2, lastSeq: 7 });
     l.block(S, 'b1');
     vi.advanceTimersByTime(MERGE_MS);
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(2);
 
-    l.delta(S, text('ABC'), 7); // the new writer's catch-up
+    l.delta(S, text('>ABC'), 7); // the new writer's catch-up
     l.block(S, 'b1');
-    expect(sent[1]).toMatchObject({ epoch: 2, deltas: [{ data: { text: 'ABC' }, whole: true, afterSeq: 7 }] });
+    expect(sent.at(-1)).toMatchObject({ epoch: 2, deltas: [{ data: { text: '>ABC' }, whole: true, afterSeq: 7 }] });
+  });
+
+  it('sends a delta at once after a quiet window, and no two frames closer than the window', () => {
+    const t0 = Date.now();
+    const sent: { at: number; offset: number; text: unknown }[] = [];
+    const l = deltaLink({ send: (m) => (sent.push({ at: Date.now() - t0, offset: m.deltas[0]!.offset, text: (m.deltas[0]!.data as { text: string }).text }), true), buffered: () => 0, holdBytes: 1 });
+    l.watch(S, Infinity);
+    l.attach(S, { epoch: 1, lastSeq: 0 });
+    for (const [ms, t] of [[0, 'a'], [10, 'b'], [25, 'c'], [39, 'd'], [41, 'e'], [130, 'f'], [135, 'g'], [300, 'h']] as const) {
+      vi.advanceTimersByTime(t0 + ms - Date.now());
+      l.delta(S, text(t), 0);
+    }
+    vi.advanceTimersByTime(MERGE_MS);
+    expect(sent).toEqual([
+      { at: 0, offset: 0, text: 'a' },
+      { at: 40, offset: 1, text: 'bcd' },
+      { at: 80, offset: 4, text: 'e' },
+      { at: 130, offset: 5, text: 'f' },
+      { at: 170, offset: 6, text: 'g' },
+      { at: 300, offset: 7, text: 'h' },
+    ]);
   });
 
   it('tells every open block to a viewer that joined after the last fragment', () => {

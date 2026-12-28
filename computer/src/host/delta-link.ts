@@ -1,11 +1,15 @@
 // The deltas of watched sessions, up the gateway link (work 118, sections 36.3
 // and 40.5): what the mirror's subscription hears of open blocks, merged per
-// block for `mergeMs` (40 ms) and sent as `delta` frames with each delta's
-// `offset`, while someone watches.
+// block and sent as `delta` frames with each delta's `offset`, while someone
+// watches.
 //
 // Invariants:
 // - A watch is a lease: `watch(sessionId, until)` lets the session's deltas go
 //   until `until`, and nothing renews it here. Unwatched, nothing is sent.
+// - A session's frames are at least `mergeMs` (40 ms) apart, and the first
+//   after such a gap goes at once: a model's deltas mostly come further apart
+//   than that, so merging on the trailing edge held every one for the whole
+//   window. What comes inside the window is merged into the frame at its end.
 // - Never acknowledged, never resent, never ahead of the journal: a flush that
 //   finds the socket holding more than `holdBytes` (the journal's holding
 //   mark) drops what it had, as does a closed link.
@@ -90,6 +94,8 @@ interface Watched {
   /** The followed writer: its epoch, and its last seq when it was attached. Undefined: none is. */
   writer?: { epoch: number; lastSeq: number };
   blocks: Map<string, Block>;
+  /** When its last frame went, or was dropped. */
+  flushed: number;
   timer?: NodeJS.Timeout;
 }
 
@@ -108,7 +114,7 @@ export function deltaLink(d: DeltaLinkDeps) {
 
   const of = (sessionId: string): Watched => {
     let s = sessions.get(sessionId);
-    if (!s) sessions.set(sessionId, (s = { until: 0, blocks: new Map() }));
+    if (!s) sessions.set(sessionId, (s = { until: 0, blocks: new Map(), flushed: -Infinity }));
     return s;
   };
 
@@ -136,6 +142,7 @@ export function deltaLink(d: DeltaLinkDeps) {
       deltas.push(frame(b, b.pending.offset, b.pending.text, b.pending.at));
       b.pending = undefined;
     }
+    if (deltas.length) s.flushed = now();
     if (!deltas.length || !s.writer || now() >= s.until || d.buffered() > d.holdBytes) return; // dropped
     d.send({ t: 'delta', sessionId, epoch: s.writer.epoch, deltas });
   }
@@ -169,10 +176,11 @@ export function deltaLink(d: DeltaLinkDeps) {
         b.pending.text += text;
         if (delta.at !== undefined) b.pending.at = Math.min(delta.at, b.pending.at ?? delta.at);
       } else b.pending = { offset, text, ...(delta.at !== undefined ? { at: delta.at } : {}) };
-      if (!s.timer) {
-        s.timer = setTimeout(() => flush(sessionId), mergeMs);
-        s.timer.unref?.();
-      }
+      if (s.timer) return;
+      const wait = Math.min(s.flushed + mergeMs - now(), mergeMs); // a clock set back holds nothing longer
+      if (wait <= 0) return flush(sessionId);
+      s.timer = setTimeout(() => flush(sessionId), wait);
+      s.timer.unref?.();
     },
 
     /** An event of the session: a completed block (and a turn's text blocks, at its end) is forgotten, its unsent deltas with it. */
