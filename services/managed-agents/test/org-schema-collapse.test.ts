@@ -100,7 +100,7 @@ describe("storage steps collapsed before the first deploy", () => {
     // Eight, likewise: a step past the eighth that adds a column (`meta.slack_files`) runs by count before `completeFolded`'s.
     expect(unordered(whole.shape)).toEqual(unordered(now.shape));
   });
-  // The folded step alone: the `writer` table (design 029, S6) is a step of its own, after the fold.
+  // The folded step alone: `marks`, `called` and the `writer` table (design 029, S6) are steps of their own, after the fold.
   it("Slack: a fresh store has the schema the four steps gave it", () => same("collapse-slack", SLACK_STEPS, SLACK.slice(0, 1)));
   // The folded step alone: `events.call_id` (work 026, 6.4) is a step of its own, after the fold.
   it("SessionLog: on its production tables, the two steps and the one give the same schema", () =>

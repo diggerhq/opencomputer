@@ -12,6 +12,8 @@
 // - Nothing here times out: every holder bounds its own steps (podman.ts).
 // - In memory only: one host process owns its threads (containers.ts).
 
+import { safeKey } from '../../workspaces/clones.js';
+
 export interface ThreadLocks {
   /** Run `fn` once every turn asked for before it, for this thread, has ended. */
   run<T>(person: string, key: string, fn: () => Promise<T>): Promise<T>;
@@ -22,7 +24,8 @@ export interface ThreadLocks {
 export function threadLocks(): ThreadLocks {
   /** The end of the last turn asked for, by thread. */
   const tails = new Map<string, Promise<void>>();
-  const name = (person: string, key: string) => `${person}\n${key}`;
+  /** By the directory: a thread's record can hold the key it was made from, its spec the directory's name. */
+  const name = (person: string, key: string) => `${person}\n${safeKey(key)}`;
   return {
     run(person, key, fn) {
       const k = name(person, key);

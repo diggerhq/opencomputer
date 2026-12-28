@@ -12,14 +12,17 @@
 
 import type { Actor } from '../api/schema-objects.js';
 import type { Closes } from './api/received.js';
+import type { Said } from './names.js';
 import { type PromptHost, prompts } from './prompts.js';
 
 /** A message sent while prompts were open, as the journal has it (work 084 A6). */
 export interface Reply {
   /** Its `message.received` seq (0 when not journaled). */
   messageSeq: number;
-  /** An API sender: every open prompt is declined, a lone question included. Absent: a Slack typed reply. */
+  /** The gateway actor, including for a Slack reply. */
   by?: Actor;
+  /** This reply answers the last open question. */
+  answers?: boolean;
   /** Another declined prompt carries the text to the agent. */
   quiet?: boolean;
 }
@@ -31,18 +34,20 @@ export interface Reply {
  */
 export async function replyToPrompts(
   host: PromptHost,
-  text: string,
+  said: Said,
   user: string,
   from: { actor: Actor } | undefined,
   record: (closes: Closes) => number,
 ): Promise<boolean> {
   const mine = [...prompts.values()].filter((p) => p.session === host);
   const latest = host.openPrompt ? prompts.get(host.openPrompt) : undefined;
-  const targets = from ? mine : latest ? [latest] : [];
+  // Slack messages also have a gateway envelope. Keep it for the journal without treating the reply as an API steer.
+  const api = from?.actor?.via === 'slack' ? undefined : from?.actor;
+  const targets = api ? mine : latest ? [latest] : [];
   if (!targets.length) return false;
-  const answered = !from && latest?.answersText?.() ? latest : undefined;
+  const answered = !api && latest?.answersText?.() ? latest : undefined;
   const declinedAskIds = targets.flatMap((p) => (p !== answered && p.askId ? [p.askId] : []));
   const messageSeq = record({ declinedAskIds, ...(answered?.askId ? { answeredAskId: answered.askId } : {}) });
-  for (const [i, p] of targets.entries()) await p.onText(text, user, { messageSeq, by: from?.actor, quiet: i > 0 });
+  for (const [i, p] of targets.entries()) await p.onText(said, user, { messageSeq, by: from?.actor, answers: p === answered, quiet: i > 0 });
   return true;
 }

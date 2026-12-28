@@ -112,6 +112,60 @@ describe("a host at protocol 9", () => {
     expect((await heard("token"))[0]).toMatchObject({ id: "q1", error: expect.any(String) });
   });
 
+  // The bridge drops `params.slack` and vouches for it as `input` only beside the session's spec (host-bridge.ts `api`):
+  // a press delivered without the spec would reach the runner as nobody's. The drain sends the spec with every call.
+  it("delivers a Slack press with the session's spec, so what the gateway vouches for of it arrives", async () => {
+    const org = "nine-press";
+    const { stub, fakes } = await computer(org);
+    const from = (subject: string, id: string): InboxEntry =>
+      ({ id, kind: "answer", body: { askId: "ask_1", slack: { userId: subject, value: "allow" } }, by: `slack:${subject}`, actor: { subject, kind: "slack", via: "slack", admin: false }, trace: "req_1", at: Date.now(), surfaceId: null }) as never;
+    const { heard } = await host(org, 9);
+    await heard("welcome");
+    for (const [subject, id, authority] of [["U1", "in_owner", "owner"], ["U2", "in_other", "driver"]] as const) {
+      fakes.entries = [from(subject, id)];
+      await stub.drain(ID);
+      await until(() => fakes.delivered, (all) => all.some((d) => d.id === id), `${id} delivered`);
+      const api = (await heard("api")).find((frame) => frame.idempotencyKey === id);
+      expect(api).toMatchObject({ method: "asks.answer", session: { sessionId: ID, delivery: { mode: "slack" } }, input: { authority, as: "slack-press", press: { userId: subject, value: "allow" } } });
+      expect(api.params).toEqual({ askId: "ask_1", sessionId: ID });
+    }
+  });
+
+  it("types a Slack message by what the runner there is takes, known before anything follows the welcome", async () => {
+    const org = "nine-typed";
+    const { stub, fakes } = await computer(org);
+    const slack = { userId: "U1", ts: "1.2", files: [], mentioned: true, context: [], linked: [], named: { people: { U1: "Ada" }, where: "#eng" } };
+    const actor = { subject: `slack:T${org}:U1`, kind: "member" as const, via: "slack" as const, admin: false };
+    const write = (id: string) => (fakes.entries = [{ id, kind: "turn", body: { input: "go", slack }, by: `user:${actor.subject}`, actor, trace: null, at: Date.now(), surfaceId: null }] as never);
+    const features = () => inside(stub, (instance) => instance.api.row(ID).runnerFeatures as string | null);
+    const sent = async (id: string, from: { frames: any[] }) => {
+      write(id);
+      await stub.drain(ID);
+      return (await until(() => from.frames.filter((frame) => frame.t === "api" && frame.idempotencyKey === id), (all) => all.length > 0, id))[0].input.as as string;
+    };
+    const takes = { features: ["typed-input"] };
+
+    // The runner it kept is from before its update.
+    const first = await host(org, 9, { ...takes, sessions: [{ sessionId: ID, status: "idle" }] });
+    await first.heard("welcome");
+    expect(await features()).toBe("[]");
+    expect(await sent("in_1", first)).toBe("slack-turn");
+
+    // It stopped: the next is the host's own. Then that one reports.
+    first.say({ t: "session", report: { sessionId: ID, status: "stopped" } });
+    await until(features, (now) => now === null, "the stop");
+    expect(await sent("in_2", first)).toBe("typed");
+    first.say({ t: "session", report: { sessionId: ID, status: "idle", ...takes } });
+    await until(features, (now) => now === '["typed-input"]', "its report");
+    expect(await sent("in_3", first)).toBe("typed");
+
+    // A host back without it, itself older: what the last runner took is not kept.
+    const second = await host(org, 9);
+    await second.heard("welcome");
+    expect(await features()).toBeNull();
+    expect(await sent("in_4", second)).toBe("slack-turn");
+  });
+
   it("is refused above what this gateway speaks, before anything it says is taken, and leaves the host there is", async () => {
     const org = "nine-ahead";
     const { status } = await computer(org);

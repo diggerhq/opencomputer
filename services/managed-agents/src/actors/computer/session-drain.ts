@@ -127,6 +127,8 @@ export interface ApiRow {
   codexName: string | null;
   /** The person's folder its workspace is in (`owner.dir` on the spec), kept from its first row on, whoever owns it later. */
   ownerDir: string | null;
+  /** What its runner said it takes (`string[]` as JSON). Null: none is known to run, and the next one has the features of its host. */
+  runnerFeatures: string | null;
   /** The id of the writer of the session's own Slack thread, from `start` or the Slack object's answer; null: the runner holds the thread. */
   threadWriter: string | null;
 }
@@ -152,7 +154,7 @@ const ROW_SELECT = `SELECT runner_key AS key, session_id AS sessionId, team_id A
   owner_email AS ownerEmail, title, mode, model, effort, speed, status, origin_type AS originType,
   origin_client AS originClient, metadata, created_at AS createdAt, updated_at AS updatedAt,
   active_turn_id AS activeTurnId, role, sdk_session_id AS sdkSessionId, surfaces,
-  storage_dir AS storageDir, codex_name AS codexName, owner_dir AS ownerDir, thread_writer AS threadWriter FROM sessions`;
+  storage_dir AS storageDir, codex_name AS codexName, owner_dir AS ownerDir, runner_features AS runnerFeatures, thread_writer AS threadWriter FROM sessions`;
 
 /**
  * Columns work 084 adds to `sessions` (lifecycle.ts's pattern: added when missing). Objects from before
@@ -181,9 +183,17 @@ const COLUMNS: Array<[string, string]> = [
   ["codex_name", "TEXT"],
   // The person's folder they are in (design 029 3.2): the same, so a thread that gains a member keeps its workspace.
   ["owner_dir", "TEXT"],
+  // Of the runner there is now, and gone with it: what one took says nothing of the next (design 029, S5).
+  ["runner_features", "TEXT"],
   // The writer of the session's own Slack thread, by id (design 029, S6): the platform's alone, never sent to a host.
   ["thread_writer", "TEXT"],
 ];
+
+/** What a report says its runner takes, as `runner_features` keeps it: nothing said is nothing taken, and no runner is null. */
+function featuresOf(report: CalvinSessionReport): string | null {
+  if (report.status === "stopped" || report.status === "error") return null;
+  return JSON.stringify(Array.isArray(report.features) ? report.features.filter((f) => typeof f === "string").slice(0, 32) : []);
+}
 
 export interface SessionsApiDeps {
   sql: SqlStorage;
@@ -1197,12 +1207,24 @@ export class ComputerSessionsApi {
     this.deps.waitUntil(run);
   }
 
+  /** The runners a host has as it connects: known before its welcome, as input may follow that at once. Any other session has none. */
+  runnersAre(reports: CalvinSessionReport[]): void {
+    const of = Object.fromEntries(reports.map((report) => [report.key, featuresOf(report)]));
+    this.deps.sql.exec(
+      `WITH said AS (SELECT key, value FROM json_each(?))
+       UPDATE sessions SET runner_features = (SELECT value FROM said WHERE key = runner_key)
+       WHERE runner_features IS NOT (SELECT value FROM said WHERE key = runner_key)`,
+      JSON.stringify(of),
+    );
+  }
+
   /** A runner's report: subagents keep the computer busy; a runner that stopped mid-turn is looked at later. */
   reported(report: CalvinSessionReport): void {
     const subagents = typeof report.subagents === "number" && report.subagents > 0 ? Math.floor(report.subagents) : 0;
     this.deps.sql.exec(
-      "UPDATE sessions SET subagents = ? WHERE runner_key = ?",
+      "UPDATE sessions SET subagents = ?, runner_features = ? WHERE runner_key = ?",
       subagents,
+      featuresOf(report),
       report.key,
     );
     if (report.status === "stopped" || report.status === "error") {

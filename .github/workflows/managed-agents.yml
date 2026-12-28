@@ -23,7 +23,6 @@ on:
       - computer/src/api/list-cursor.ts
       - computer/src/runner/replay/fixtures/**
       - computer/src/protocol.ts
-      - computer/src/protocol-ci.ts
       - computer/src/codex-home.ts
       - computer/src/workspaces/clones.ts
       - computer/offload/ci-runner/**
@@ -44,7 +43,6 @@ on:
       - computer/src/api/list-cursor.ts
       - computer/src/runner/replay/fixtures/**
       - computer/src/protocol.ts
-      - computer/src/protocol-ci.ts
       - computer/src/codex-home.ts
       - computer/src/workspaces/clones.ts
       - computer/offload/ci-runner/**

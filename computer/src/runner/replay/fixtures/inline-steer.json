@@ -375,8 +375,9 @@
      "delivery": "steered",
      "interruptedTurnIds": [],
      "declinedAskIds": [],
+     "messageId": "tn#2",
      "attachments": [],
-     "surfaceId": null,
+     "surfaceId": "sf_cccccccccccccccc",
      "addressed": false,
      "inlineMention": true
     }

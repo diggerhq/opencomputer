@@ -70,6 +70,7 @@ import type net from 'node:net';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { RunnerSpec, SessionSpec } from '../../protocol.js';
+import { diskKey } from '../../workspaces/clones.js';
 import type { RunnerApi } from '../../protocol-api.js';
 import { type RunRoot, socketFor } from '../../ipc.js';
 import { log } from '../../log.js';
@@ -269,9 +270,9 @@ export function sandboxSpares(d: SpareDeps) {
   async function bind(id: string, spec: SessionSpec, f: Dimensions): Promise<Bound> {
     if (!mine.delete(id)) throw new Error(`${id} is not a spare of this host`);
     wake(); // the pool has one fewer: a refill that waited for the settle may not have to
-    const { sdkSessionId: _transcript, forkPath: _fork, ...session } = spec; // a new home has no transcript; the runner's fork is /workspace
+    const { sdkSessionId: _transcript, ...session } = spec; // a new home has no transcript; the runner's fork is /workspace
     const now = new Date().toISOString();
-    const record: SandboxRecord = { id, person: spec.owner.dir, key: spec.key, ...(spec.sessionId && { sessionId: spec.sessionId }), createdAt: now, usedAt: now, unclaimed: true };
+    const record: SandboxRecord = { id, person: spec.owner.dir, ...diskKey(spec), sessionId: spec.sessionId, createdAt: now, usedAt: now, unclaimed: true };
     const t00 = Date.now();
     d.records.write(record);
     const run = d.runRoot(id);
@@ -305,10 +306,10 @@ export function sandboxSpares(d: SpareDeps) {
     },
     during,
     /** `fn` in the thread's turn: a claim, from the look for its record to the spare claimed or discarded. */
-    turn: <T>(spec: SessionSpec, fn: () => Promise<T>): Promise<T> => d.locks.run(spec.owner.dir, spec.key, fn),
+    turn: <T>(spec: SessionSpec, fn: () => Promise<T>): Promise<T> => d.locks.run(spec.owner.dir, spec.storage.dir, fn),
     /** True when the thread has a record: it resumes, and never takes a spare. */
     // ONE-TIME systemd->podman migration (work 103): a `systemd` fork with no record is migrated by its start, never given a spare. Delete `there` in step 11.
-    known: (spec: SessionSpec) => !!d.records.find(spec.owner.dir, spec) || d.workspace.there(spec.owner.dir, spec.key) || !!d.saved?.(spec.owner.dir, spec.key),
+    known: (spec: SessionSpec) => !!d.records.find(spec) || d.workspace.there(spec.owner.dir, spec.storage.dir) || !!d.saved?.(spec.owner.dir, spec.storage.dir),
     /** A spare's connection closed (it exited, was evicted, the host told it to go): Remove. Nothing for a container that is a thread's. */
     gone: (id: string): Promise<void> => (mine.has(id) || leaving.has(id) ? drop(id) : Promise.resolve()),
     /** A spare that was taken and not claimed: Remove; its record, if written, stays. */

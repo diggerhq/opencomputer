@@ -80,7 +80,7 @@
      "interruptedTurnIds": [],
      "declinedAskIds": [],
      "attachments": [],
-     "surfaceId": null
+     "surfaceId": "sf_cccccccccccccccc"
     }
    }
   },
@@ -474,6 +474,16 @@
    "what": {
     "t": "compaction",
     "phase": "start"
+   }
+  },
+  {
+   "at": 1960,
+   "in": "delta",
+   "delta": {
+    "type": "session.compacting",
+    "turnId": "tn#1",
+    "data": {},
+    "sessionId": "cs#1"
    }
   },
   {
