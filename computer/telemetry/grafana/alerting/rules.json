@@ -24,7 +24,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(countIf(duration_ms IS NOT NULL AND 1) >= 20, quantileIf(0.95)(duration_ms, 1), 0) AS value FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 1 HOUR AND event_name IN ('ack.done') AND NOT synthetic LIMIT 1 BY event_id)"
+                "rawSql": "SELECT quantileIf(0.95)(duration_ms, 1) AS value FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 1 HOUR AND event_name IN ('ack.done') AND NOT synthetic LIMIT 1 BY event_id) HAVING countIf(duration_ms IS NOT NULL AND 1) >= 20"
               }
             },
             {
@@ -86,7 +86,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(countIf(first_visible_ms IS NOT NULL AND path = 'warm' AND outcome != 'silent') >= 20, quantileIf(0.95)(first_visible_ms, path = 'warm' AND outcome != 'silent'), 0) AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id)"
+                "rawSql": "SELECT quantileIf(0.95)(first_visible_ms, path = 'warm' AND outcome != 'silent') AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id) HAVING countIf(first_visible_ms IS NOT NULL AND path = 'warm' AND outcome != 'silent') >= 20"
               }
             },
             {
@@ -148,7 +148,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(countIf(first_visible_ms IS NOT NULL AND path = 'new' AND outcome != 'silent') >= 20, quantileIf(0.95)(first_visible_ms, path = 'new' AND outcome != 'silent'), 0) AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id)"
+                "rawSql": "SELECT quantileIf(0.95)(first_visible_ms, path = 'new' AND outcome != 'silent') AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id) HAVING countIf(first_visible_ms IS NOT NULL AND path = 'new' AND outcome != 'silent') >= 20"
               }
             },
             {
@@ -210,7 +210,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(countIf(first_visible_ms IS NOT NULL AND path = 'resume' AND outcome != 'silent') >= 20, quantileIf(0.95)(first_visible_ms, path = 'resume' AND outcome != 'silent'), 0) AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id)"
+                "rawSql": "SELECT quantileIf(0.95)(first_visible_ms, path = 'resume' AND outcome != 'silent') AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id) HAVING countIf(first_visible_ms IS NOT NULL AND path = 'resume' AND outcome != 'silent') >= 20"
               }
             },
             {
@@ -272,7 +272,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(countIf(overhead_ms IS NOT NULL AND path = 'warm' AND outcome != 'silent') >= 20, quantileIf(0.95)(overhead_ms, path = 'warm' AND outcome != 'silent'), 0) AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id)"
+                "rawSql": "SELECT quantileIf(0.95)(overhead_ms, path = 'warm' AND outcome != 'silent') AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id) HAVING countIf(overhead_ms IS NOT NULL AND path = 'warm' AND outcome != 'silent') >= 20"
               }
             },
             {
@@ -334,7 +334,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(countIf(overhead_ms IS NOT NULL AND path = 'new' AND outcome != 'silent') >= 20, quantileIf(0.95)(overhead_ms, path = 'new' AND outcome != 'silent'), 0) AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id)"
+                "rawSql": "SELECT quantileIf(0.95)(overhead_ms, path = 'new' AND outcome != 'silent') AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id) HAVING countIf(overhead_ms IS NOT NULL AND path = 'new' AND outcome != 'silent') >= 20"
               }
             },
             {
@@ -396,7 +396,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(countIf(overhead_ms IS NOT NULL AND path = 'resume' AND outcome != 'silent') >= 20, quantileIf(0.95)(overhead_ms, path = 'resume' AND outcome != 'silent'), 0) AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id)"
+                "rawSql": "SELECT quantileIf(0.95)(overhead_ms, path = 'resume' AND outcome != 'silent') AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id) HAVING countIf(overhead_ms IS NOT NULL AND path = 'resume' AND outcome != 'silent') >= 20"
               }
             },
             {
@@ -458,7 +458,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(countIf(latency_ms IS NOT NULL AND 1) >= 20, quantileIf(0.95)(latency_ms, 1), 0) AS value FROM (SELECT * FROM steers WHERE occurred_at > now() - INTERVAL 3 HOUR AND NOT synthetic)"
+                "rawSql": "SELECT quantileIf(0.95)(latency_ms, 1) AS value FROM (SELECT * FROM steers WHERE occurred_at > now() - INTERVAL 3 HOUR AND NOT synthetic) HAVING countIf(latency_ms IS NOT NULL AND 1) >= 20"
               }
             },
             {
@@ -520,7 +520,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(t.n + a.n >= 20, (t.failed + a.n) / (t.n + a.n), 0) AS value FROM\n  (SELECT count() AS n, countIf(outcome = 'failed') AS failed FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('turn.ended') AND NOT synthetic LIMIT 1 BY event_id)) AS t,\n  (SELECT count() AS n FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('turn.abandoned') AND NOT synthetic LIMIT 1 BY event_id)) AS a"
+                "rawSql": "SELECT (t.failed + a.n) / (t.n + a.n) AS value FROM\n  (SELECT count() AS n, countIf(outcome = 'failed') AS failed FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('turn.ended') AND NOT synthetic LIMIT 1 BY event_id)) AS t,\n  (SELECT count() AS n FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('turn.abandoned') AND NOT synthetic LIMIT 1 BY event_id)) AS a\nWHERE t.n + a.n >= 20"
               }
             },
             {
@@ -582,7 +582,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(count() >= 100 AND uniqExactIf(session_key, error) >= 2, countIf(error) / count(), 0) AS value FROM\n  (SELECT session_key, JSONExtractString(data, 'status') = 'error' AS error FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('surface.call') AND NOT synthetic LIMIT 1 BY event_id))"
+                "rawSql": "SELECT countIf(error) / count() AS value FROM\n  (SELECT session_key, JSONExtractString(data, 'status') = 'error' AS error FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('surface.call') AND NOT synthetic LIMIT 1 BY event_id))\nHAVING count() >= 100 AND uniqExactIf(session_key, error) >= 2"
               }
             },
             {
@@ -644,7 +644,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(count() >= 100, sumIf(JSONExtractUInt(data, 'count'), event_name = 'telemetry.dropped' AND JSONExtractString(data, 'reason') != 'duplicate_delivery') / count(), 0) AS value\nFROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE LIMIT 1 BY event_id)"
+                "rawSql": "SELECT sumIf(JSONExtractUInt(data, 'count'), event_name = 'telemetry.dropped' AND JSONExtractString(data, 'reason') != 'duplicate_delivery') / count() AS value\nFROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE LIMIT 1 BY event_id)\nHAVING count() >= 100"
               }
             },
             {
@@ -838,7 +838,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(countIf(max_silence_ms IS NOT NULL AND outcome != 'silent' AND first_visible_ms IS NOT NULL) >= 20, quantileIf(0.95)(max_silence_ms, outcome != 'silent' AND first_visible_ms IS NOT NULL), 0) AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id)"
+                "rawSql": "SELECT quantileIf(0.95)(max_silence_ms, outcome != 'silent' AND first_visible_ms IS NOT NULL) AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id) HAVING countIf(max_silence_ms IS NOT NULL AND outcome != 'silent' AND first_visible_ms IS NOT NULL) >= 20"
               }
             },
             {
@@ -900,7 +900,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(count() = 2 AND min(n) >= 30, argMax(p95, first_seen) / greatest(argMin(p95, first_seen), 1), 0) AS value FROM (\n  SELECT runner_version AS version, min(sent_at) AS first_seen, countIf(overhead_ms IS NOT NULL) AS n, quantile(0.95)(overhead_ms) AS p95\n  FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 14 DAY AND outcome != 'silent' AND path = 'warm' LIMIT 1 BY turn_id)\n  GROUP BY version ORDER BY first_seen DESC LIMIT 2)"
+                "rawSql": "SELECT argMax(p95, first_seen) / greatest(argMin(p95, first_seen), 1) AS value FROM (\n  SELECT runner_version AS version, min(sent_at) AS first_seen, countIf(overhead_ms IS NOT NULL) AS n, quantile(0.95)(overhead_ms) AS p95\n  FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 14 DAY AND outcome != 'silent' AND path = 'warm' LIMIT 1 BY turn_id)\n  GROUP BY version ORDER BY first_seen DESC LIMIT 2)\nHAVING count() = 2 AND min(n) >= 30"
               }
             },
             {
@@ -962,7 +962,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(count() = 2 AND min(n) >= 30, argMax(p95, first_seen) / greatest(argMin(p95, first_seen), 1), 0) AS value FROM (\n  SELECT gateway_version AS version, min(sent_at) AS first_seen, countIf(overhead_ms IS NOT NULL) AS n, quantile(0.95)(overhead_ms) AS p95\n  FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 14 DAY AND outcome != 'silent' AND path = 'warm' LIMIT 1 BY turn_id)\n  GROUP BY version ORDER BY first_seen DESC LIMIT 2)"
+                "rawSql": "SELECT argMax(p95, first_seen) / greatest(argMin(p95, first_seen), 1) AS value FROM (\n  SELECT gateway_version AS version, min(sent_at) AS first_seen, countIf(overhead_ms IS NOT NULL) AS n, quantile(0.95)(overhead_ms) AS p95\n  FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 14 DAY AND outcome != 'silent' AND path = 'warm' LIMIT 1 BY turn_id)\n  GROUP BY version ORDER BY first_seen DESC LIMIT 2)\nHAVING count() = 2 AND min(n) >= 30"
               }
             },
             {
@@ -1603,7 +1603,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(count() >= 20, countIf(JSONExtractInt(data, 'status') = 503) / count(), 0) AS value FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 900 SECOND AND event_name IN ('httpapi.request') AND NOT synthetic LIMIT 1 BY event_id)"
+                "rawSql": "SELECT countIf(JSONExtractInt(data, 'status') = 503) / count() AS value FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 900 SECOND AND event_name IN ('httpapi.request') AND NOT synthetic LIMIT 1 BY event_id) HAVING count() >= 20"
               }
             },
             {

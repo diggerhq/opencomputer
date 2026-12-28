@@ -4,8 +4,8 @@
 // (work 084) come from computer-api.mjs and thresholds.json `computer_api`.
 //
 // Invariants: every query returns one numeric `value` (or one per `host_id`);
-// percentile rules return 0 below their minimum sample count so low volume
-// never fires them; absence rules treat no data as firing and also notify by
+// percentile and ratio rules return no row below their minimum sample count
+// (no data, state OK: a gap that alerts nobody, not a healthy-looking 0); absence rules treat no data as firing and also notify by
 // email (label `email: "true"`), since the SRE bot they go to runs on the product.
 
 import { computerApiRules } from './computer-api.mjs';
@@ -69,9 +69,10 @@ const fixedRules = () => [
     title: 'K7 turn failures > 1%',
     // From `turn.ended` events, not the `turns` pipe: `turns` derives every turn ever before filtering (~9 vCPU-s and 4 GB per
     // evaluation, 2026-12-28); this reads one hour of events. Same firing hours as the `turns` form on 2026-12-14 to 12-28.
-    sql: `SELECT if(t.n + a.n >= 20, (t.failed + a.n) / (t.n + a.n), 0) AS value FROM
+    sql: `SELECT (t.failed + a.n) / (t.n + a.n) AS value FROM
   (SELECT count() AS n, countIf(outcome = 'failed') AS failed FROM ${EVENTS(['turn.ended'], recent(60))}) AS t,
-  (SELECT count() AS n FROM ${EVENTS(['turn.abandoned'], recent(60))}) AS a`,
+  (SELECT count() AS n FROM ${EVENTS(['turn.abandoned'], recent(60))}) AS a
+WHERE t.n + a.n >= 20`,
     value: 0.01,
     forDur: '1h',
     summary: 'More than 1% of turns failed or were abandoned in the last hour.',
@@ -112,8 +113,9 @@ WHERE parked > toDateTime64(0, 3) AND sent < parked AND parked < now() - INTERVA
     // Errors from at least two sessions: one session whose channel is gone (channel_not_found on every post) otherwise holds it
     // firing for hours (replay 2026-12-14 to 12-28: 8 episodes; 1 with this, two sessions of one org).
     // From `surface.call` events, not `turns` (see K7 failures).
-    sql: `SELECT if(count() >= 100 AND uniqExactIf(session_key, error) >= 2, countIf(error) / count(), 0) AS value FROM
-  (SELECT session_key, JSONExtractString(data, 'status') = 'error' AS error FROM ${EVENTS(['surface.call'], recent(60))})`,
+    sql: `SELECT countIf(error) / count() AS value FROM
+  (SELECT session_key, JSONExtractString(data, 'status') = 'error' AS error FROM ${EVENTS(['surface.call'], recent(60))})
+HAVING count() >= 100 AND uniqExactIf(session_key, error) >= 2`,
     value: 0.01,
     forDur: '30m',
     summary: 'More than 1% of frontend API calls failed in the last hour.',
@@ -140,8 +142,9 @@ WHERE parked > toDateTime64(0, 3) AND sent < parked AND parked < now() - INTERVA
   rule({
     uid: 'calvin-telemetry-drops',
     title: 'Telemetry loss > 1% of events',
-    sql: `SELECT if(count() >= 100, sumIf(JSONExtractUInt(data, 'count'), event_name = 'telemetry.dropped' AND JSONExtractString(data, 'reason') != 'duplicate_delivery') / count(), 0) AS value
-FROM (SELECT * FROM calvin_events WHERE ${recent(60)} LIMIT 1 BY event_id)`,
+    sql: `SELECT sumIf(JSONExtractUInt(data, 'count'), event_name = 'telemetry.dropped' AND JSONExtractString(data, 'reason') != 'duplicate_delivery') / count() AS value
+FROM (SELECT * FROM calvin_events WHERE ${recent(60)} LIMIT 1 BY event_id)
+HAVING count() >= 100`,
     value: 0.01,
     forDur: '15m',
     summary: 'Emitters, hosts or the collector dropped more than 1% of telemetry in the last hour (see telemetry.dropped by reason).',
@@ -203,10 +206,11 @@ FROM calvin_events WHERE ${recent(5)}`,
       // Synthetic turns included for volume; versions ordered by first appearance, since idle runners keep old code for hours.
       // Warm turns only, and 30 measured turns on both versions: a new version's first turns start runners cold, so over all
       // paths every rollout looked like a regression (replay 2026-11-12 to 11-26: 10 episodes; 0 with this).
-      sql: `SELECT if(count() = 2 AND min(n) >= 30, argMax(p95, first_seen) / greatest(argMin(p95, first_seen), 1), 0) AS value FROM (
+      sql: `SELECT argMax(p95, first_seen) / greatest(argMin(p95, first_seen), 1) AS value FROM (
   SELECT ${v} AS version, min(sent_at) AS first_seen, countIf(overhead_ms IS NOT NULL) AS n, quantile(0.95)(overhead_ms) AS p95
   FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 14 DAY AND outcome != 'silent' AND path = 'warm' LIMIT 1 BY turn_id)
-  GROUP BY version ORDER BY first_seen DESC LIMIT 2)`,
+  GROUP BY version ORDER BY first_seen DESC LIMIT 2)
+HAVING count() = 2 AND min(n) >= 30`,
       value: 1.3,
       window: H(24 * 14),
       summary: `Calvin overhead p95 on the newest ${v} is more than 1.3x the previous version's.`,
