@@ -620,6 +620,18 @@ describe("the Computer actor of tracks and threads", () => {
     expect(fakes.billing).toEqual([{ kind: "paywall", sessionId: SESSION(1), onPro: false, haltReason: "plan_limit" }]);
   });
 
+  it("a Codex session refused for credits keeps the plain paywall, whatever its owner's Claude seat (work 216)", async () => {
+    const { stub, fakes } = await computer("tt-planlimit-codex");
+    await stub.start(slackSpec("tt-planlimit-codex", SESSION(1)));
+    await inside(stub, (instance) => {
+      instance.access.models.seatLimited = () => true;
+      instance.access.models.harness = () => "codex";
+      return instance.outOfCredits("Ttt-planlimit-codex:C1:1.2");
+    });
+    await until(() => fakes.billing, (all) => all.length === 1, "paywall owed");
+    expect(fakes.billing).toEqual([{ kind: "paywall", sessionId: SESSION(1), onPro: false, haltReason: null }]);
+  });
+
   it("forwards deltas to Live only for a session with a runner row, and relays watch and block", async () => {
     const { stub, fakes } = await computer("tt-delta");
     const { frames, socket } = await host("tt-delta");

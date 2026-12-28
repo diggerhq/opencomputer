@@ -3703,7 +3703,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (!sessionId || !session) return;
     const why = await refusal(this.env, this.accountId());
     // Work 216: the owner's Claude plan hit its limit, so the turn fell back to our models, and there are no credits to run on.
-    const planLimit = (why.haltReason === null || why.haltReason === "credits_empty") && this.access.models.seatLimited?.(session.ownerId) === true;
+    // Only a Claude session: a Codex one is not on the Claude seat, whatever that seat's health.
+    const claude = this.access.models.harness(key) !== "codex";
+    const planLimit = claude && (why.haltReason === null || why.haltReason === "credits_empty") && this.access.models.seatLimited?.(session.ownerId) === true;
     console.log(JSON.stringify({ level: "info", event: "computer.turn_refused_credits", accountId: this.accountId(), ...(planLimit ? { planLimit } : {}) }));
     this.owePaywall(sessionId, planLimit ? { ...why, haltReason: PLAN_LIMIT } : why);
   }
