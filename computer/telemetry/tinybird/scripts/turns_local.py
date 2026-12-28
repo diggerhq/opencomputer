@@ -48,6 +48,9 @@ def load(events: str, legacy: str | None = None) -> session.Session:
             except Exception as e:
                 sys.exit(f"{pipe.name} NODE {name}: {str(e).split(' In scope')[0][:600]}")
         s.query(f"CREATE VIEW {pipe.stem} AS SELECT * FROM {name}") if name != pipe.stem else None
+        # A materialized pipe fills a datasource on insert; here the datasource is a view of it.
+        target = re.search(r"^TYPE materialized\s*\nDATASOURCE (\w+)", pipe.read_text(), flags=re.M | re.I)
+        s.query(f"CREATE VIEW {target.group(1)} AS SELECT * FROM {name}") if target else None
     return s
 
 
