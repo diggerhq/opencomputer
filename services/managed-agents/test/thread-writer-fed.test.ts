@@ -83,7 +83,7 @@ class World {
     this.sql.transaction(() => {
       const was = read(this.sql);
       bind(this.sql, input);
-      this.fed.opened(input.session, was?.session !== input.session);
+      this.fed.opened(input.session, was?.session !== input.session, input.seq);
     });
   }
 
@@ -366,6 +366,7 @@ describe("the feed in the thread writer", () => {
 
       expect(await world.alarm()).toBe(false);
       expect(world.text).toContain("w10");
+      expect(world.emitted.find((e) => e.event === "thread.caught_up")?.fields, "an eviction is told apart from a lost call").toMatchObject({ woke: true });
       expect((read(world.sql)!.fold as Kept | null)?.cursor ?? read(world.sql)!.cursor).toBe(3);
     });
 
@@ -407,6 +408,21 @@ describe("the feed in the thread writer", () => {
       expect(await stuck.alarm()).toBe(true);
       await tick(60_000);
       expect(await stuck.alarm()).toBe(false);
+    });
+
+    it("an `open` that finds the fold behind: reading the turn before does not end the wait for the one announced", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      await world.append([asked]);
+      world.lose([said("b1", 1, 3), done]);
+      world.open(open({ seq: 3 }));
+      await tick(REREAD_MS);
+      expect(await world.alarm(), "the turn before is read; the announced one is not in the log yet").toBe(true);
+      world.lose([asked, said("b2", 4, 6), done]);
+      await tick(REREAD_MS);
+      expect(await world.alarm()).toBe(false);
+      expect(world.text).toContain("w6");
     });
 
     it("a thread that shows no session reads nothing", async () => {

@@ -58,9 +58,11 @@ export class Fed {
    * The thread was bound to `session` (the object's `open`). `began`: by this call, so nothing can have been missed;
    * otherwise the Feed, if this object has none, is one that woke.
    */
-  opened(session: string, began: boolean): void {
+  opened(session: string, began: boolean, seq = 0): void {
     const feed = this.feed(session, !began);
-    if (feed) mark(this.o.sql, (this.o.now ?? Date.now)(), feed.stands.seq);
+    // The announced turn is past both: where the fold stands, and what the log held when `open` was said. A fold
+    // that is behind then passes its own place by reading the turn before, and would stop there.
+    if (feed) mark(this.o.sql, (this.o.now ?? Date.now)(), Math.max(feed.stands.seq, seq));
   }
 
   /**
@@ -71,13 +73,15 @@ export class Fed {
    */
   async reread(): Promise<boolean> {
     const row = read(this.o.sql);
+    const awake = this.now?.feed;
     const feed = row && this.feed(row.session);
     if (!feed) return false;
     const before = feed.stands.seq;
     const { seq, busy } = await feed.reread(REREAD_MS);
     // What the thread was not told and the log held: how often the feed's calls are lost. An upper bound: events said
-    // while the read was out count too.
-    if (seq > before) this.o.emit("thread.caught_up", { events: seq - before });
+    // while the read was out count too. `woke`: the alarm woke this object, which reads from the stored cursor whether
+    // or not a call was lost, so its count says nothing about loss.
+    if (seq > before) this.o.emit("thread.caught_up", { events: seq - before, woke: feed !== awake });
     const opened = marked(this.o.sql);
     if (!opened) return false;
     const age = (this.o.now ?? Date.now)() - opened.at;

@@ -66,7 +66,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
       bind(this.sql, input);
       this.org = input.org;
       // The fold is there before the turn's first event; one that begins now has missed nothing.
-      this.fed.opened(input.session, was?.session !== input.session);
+      this.fed.opened(input.session, was?.session !== input.session, input.seq);
       // What is said from here on may be lost: the log is read again while the turn runs (the outbox's alarm, shared).
       alarms.set(this.sql, REREAD_PURPOSE, Date.now() + REREAD_MS);
       if (read(this.sql)?.holder !== "platform") return false;

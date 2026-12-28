@@ -82,7 +82,8 @@ export const CATALOG = {
   // A Slack call of the fold failed for good. Until the machine appends S3's `delivery.failed`, this is its only trace.
   'thread.lost': gateway('key', 'what', 'code'),
   // The writer's alarm read the session's log and found events its feed was never told of (design 029 S4, catch-up).
-  'thread.caught_up': gateway('events'),
+  // `woke`: the alarm woke the object, which reads from its stored cursor either way: not a count of lost calls.
+  'thread.caught_up': gateway('events', 'woke'),
   // A Slack call the fold asked for under a generation that does not hold the thread: not sent. What the runner's
   // own call is compared with (pipe `slack_shadow`). The text is named by where it lies, never carried.
   'shadow.call': gateway('method', 'requested_at', 'generation', 'text_chars', 'first_item', 'first_offset', 'last_item', 'last_offset'),
