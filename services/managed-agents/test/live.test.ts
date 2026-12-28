@@ -234,7 +234,7 @@ describe("Live: a session", () => {
   it("retries a failed initial watch once and reconnects only the failed reader", async () => {
     const org = "org_watch_retry";
     const live = liveOf(org);
-    const computer = bindings.COMPUTERS.getByName(org);
+    const computer = bindings.COMPUTERS.getByName(`machine:${org}`);
     const first = await connect(org);
     const second = await connect(org);
     const stream = "deltas:cs_retry";
@@ -269,7 +269,7 @@ describe("Live: a session", () => {
     client.send({ t: "sub", stream: "deltas:cs_w" });
     await client.next("subd");
     // Indexed before the Computer hears the watch: a publish that follows the watch finds the reader.
-    await expect.poll(() => bindings.COMPUTERS.getByName(org).calls()).toHaveLength(1);
+    await expect.poll(() => bindings.COMPUTERS.getByName(`machine:${org}`).calls()).toHaveLength(1);
     expect(await live.publish("deltas:cs_w", push)).toEqual({ head: "", watched: true });
     expect(await live.publish("deltas:cs_other", push)).toEqual({ head: "", watched: false });
     client.send({ t: "unsub", stream: "deltas:cs_w" });
