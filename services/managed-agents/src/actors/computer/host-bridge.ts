@@ -11,6 +11,7 @@
 // It goes when CALVIN_PROTOCOL_MIN is 9 and the Computer itself speaks sessions.
 
 import { UNCHANGED_TO_GATEWAY, UNCHANGED_TO_HOST, type GatewayToHost9, type HostToGateway9, type ModelRoute9, type ModelRoutes9 } from "../../../../../computer/contracts/host/frames.js";
+import { requestHash } from "../../../../../computer/contracts/host/request.js";
 import type { ApiInput9 } from "../../../../../computer/contracts/host/input.js";
 import type { Home9, HostCredentials9, SessionReport9, SessionSpec9 } from "../../../../../computer/contracts/host/shapes.js";
 import type { CalvinGatewayToHost, CalvinHostToGateway, CalvinApiSurface } from "../../host-protocol/frames.js";
@@ -121,7 +122,7 @@ function slackInput(slack: unknown, params: Record<string, unknown>, actorId: st
   const turn = slackTurnOf({ slack });
   if (!turn) return undefined;
   const input = typed && typeof params.input === "string" ? typedForm(params.input, turn) : undefined;
-  return input ? { authority, as: "typed", input } : { authority, as: "slack-turn", turn: slackForm(turn) };
+  return input ? { authority, as: "typed", input, requestHash: requestHash("turns.send", params, slackForm(turn)) } : { authority, as: "slack-turn", turn: slackForm(turn) };
 }
 
 /** Why a session cannot be delivered to a host at 9, before anything is sent. Undefined: it can. */

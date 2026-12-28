@@ -44,9 +44,20 @@ describe("a frame to a host at 9", () => {
       const said = encode(sent, rowsOf({ ...slackRow, runnerFeatures }), host);
       return "refused" in said ? said.refused : ((said.frame as any).input as { as: string } | undefined);
     };
-    const typed = { authority: "owner", as: "typed", input: { kind: "message", original: "look", text: "[Slack: from Ana (<@U03ANA>) in #general, mentions you]\nlook", sender: { id: "U03ANA", name: "Ana", addressed: true } } };
+    const typed = { authority: "owner", as: "typed", requestHash: expect.stringMatching(/^[a-f0-9]{64}$/), input: { kind: "message", original: "look", text: "[Slack: from Ana (<@U03ANA>) in #general, mentions you]\nlook", sender: { id: "U03ANA", name: "Ana", addressed: true } } };
     expect(as('["typed-input"]')).toEqual(typed);
     expect(as(null, ["typed-input"])).toEqual(typed);
+    const identity = (text: string, name: string, ts: string) => {
+      const slack = { userId: "U03ANA", ts, files: [], mentioned: true, context: [], linked: [], named: { ...named, people: { U03ANA: name } } };
+      const sent = { ...slackApi, params: { sessionId: SLACK_ID, input: text, slack } } as CalvinGatewayToHost;
+      return (as('["typed-input"]', [], sent) as { requestHash?: string } | undefined)?.requestHash;
+    };
+    for (const text of ["look", "!status"]) {
+      const id = identity(text, "Ana", "1.2");
+      expect(id).toBeDefined();
+      expect(identity(text, "Ann", "1.2")).toBe(id);
+      expect(identity(text, "Ana", "1.3")).not.toBe(id);
+    }
     // One kept from before its host was updated does not take what its host's next runner would.
     for (const old of [as("[]", ["typed-input"]), as(null, []), as(null)]) {
       expect(old).toMatchObject({ as: "slack-turn" });

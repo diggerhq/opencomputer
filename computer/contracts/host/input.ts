@@ -42,7 +42,12 @@ export type ApiInput9 = {
   /** Whether who sent it has the owner's rights here (settings, prompt answers). Decided by the gateway: `driver` when the owner is not known. */
   authority: 'owner' | 'driver';
 } & (
-  | { as: 'typed'; input: TypedInput9 }
+  | {
+      as: 'typed';
+      input: TypedInput9;
+      /** Until 10, the original request's journal identity when a Slack turn goes typed. */
+      requestHash?: string;
+    }
   /** Until 10, and only for a session delivered to Slack: the message or the press as Slack has it. */
   | {
       as: 'slack-turn';
