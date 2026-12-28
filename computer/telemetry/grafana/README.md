@@ -33,6 +33,12 @@ notification policy:
 | `email: "true"` (absence rules and no-host: the product may be down, and the bot runs on it) | The bot and, by Grafana's own mail, `ALERT_EMAIL` |
 | `route: "person"` (`delivery.mjs`: a send to the bot failed, or rules cannot evaluate) | `ALERT_EMAIL` only |
 
+Without `SRE_BOT_API_KEY` there is no webhook: an existing `sre-bot` contact
+point is removed, every rule goes to `ALERT_EMAIL`, and `calvin-delivery-bot-failed`
+is paused. That is how it is loaded today (2026-12-28), until a key made for this
+exists: Grafana stores the key in plaintext, readable by its admins, so never pass
+a personal or broad key.
+
 The delivery rules read Grafana Cloud's usage metrics (`grafanacloud-usage`),
 so they work while Tinybird and the product are down.
 

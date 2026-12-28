@@ -4,13 +4,13 @@
 //
 //   GRAFANA_TOKEN=… ALERT_EMAIL=… [SRE_BOT_API_KEY=…] node telemetry/grafana/provision.mjs [--dry-run]
 //
-// Where alerts go:
+// Where alerts go, with SRE_BOT_API_KEY (a key made for this, sent by Grafana as `x-api-key`):
 // - every rule → the SRE bot, through the Computer API's `POST /bots/{bot}/tell`;
 // - rules labelled `email: "true"` (the product may be down, and the bot runs on it) → also email to ALERT_EMAIL;
 // - rules labelled `route: "person"` (delivery.mjs: the bot is not being reached) → email only.
-//
-// SRE_BOT_API_KEY is the API key Grafana sends as `x-api-key`; without it the
-// key already on the contact point is kept.
+// Without it: no webhook (an existing `sre-bot` contact point is removed, key and all), every rule → email,
+// and `calvin-delivery-bot-failed` is paused, since there is no route to the bot to fail. Grafana stores the
+// key in plaintext, readable by its admins: never use a personal or broad key.
 
 import { readFileSync } from 'node:fs';
 
@@ -27,40 +27,21 @@ const DRY = process.argv.includes('--dry-run');
 // - deploy-regression runner and gateway: `path` (#1744). dark-dispatch: #1696's version of the query.
 // - canary-missing and canary-failing: the canary is not built.
 // - api-slack-k2-v4-ratio and api-slack-k3-v4-ratio: never (every turn is protocol 4; they cannot fire).
-export const LIVE = new Set([
-  'calvin-k1-all',
-  'calvin-k5-all',
-  'calvin-k7-failures',
-  'calvin-k7-lost',
-  'calvin-k8-errors',
-  'calvin-k8-rate-limited',
-  'calvin-no-host',
-  'calvin-gateway-down',
-  'calvin-pipeline-silent',
-  'calvin-telemetry-drops',
-  'calvin-telemetry-gaps',
-  'calvin-api-api-gaps-1h',
-  'calvin-api-recover-alarms-1h',
-  'calvin-api-api-503-ratio',
-  'calvin-api-held-write-timeouts-15m',
-  'calvin-api-wire-refused-5m',
-  'calvin-api-freshness-p95',
-  'calvin-delivery-bot-failed',
-  'calvin-delivery-rules-failing',
-  'calvin-outside-telemetry-healthz',
-]);
+const names = (list) => new Set(list.trim().split(/\s+/).map((n) => `calvin-${n}`));
+
+export const LIVE = names(`
+  k1-all k5-all k7-failures k7-lost
+  k8-errors k8-rate-limited no-host gateway-down
+  pipeline-silent telemetry-drops telemetry-gaps api-api-gaps-1h
+  api-recover-alarms-1h api-api-503-ratio api-held-write-timeouts-15m api-wire-refused-5m
+  api-freshness-p95 delivery-bot-failed delivery-rules-failing outside-telemetry-healthz
+`);
 
 // What a firing rule asks of the bot: `now`, production is broken for someone; `later`, a trend to read in the day.
-const LATER = new Set([
-  'calvin-k1-all',
-  'calvin-k5-all',
-  'calvin-deploy-regression-runner',
-  'calvin-deploy-regression-gateway',
-  'calvin-telemetry-drops',
-  'calvin-telemetry-gaps',
-  'calvin-api-freshness-p95',
-  'calvin-api-wire-refused-5m',
-]);
+const LATER = names(`
+  k1-all k5-all deploy-regression-runner deploy-regression-gateway
+  telemetry-drops telemetry-gaps api-freshness-p95 api-wire-refused-5m
+`);
 
 const TEMPLATE = `{{ define "sre-bot.text" -}}
 Grafana alert for the SRE bot ({{ .Status }}, {{ len .Alerts.Firing }} firing, {{ len .Alerts.Resolved }} resolved). Stack ${GRAFANA}, folder Calvin. Rules and queries: opencomputer computer/telemetry/grafana/rules.mjs.
@@ -122,33 +103,42 @@ async function main() {
   await api('PUT', '/api/v1/provisioning/templates/sre-bot', { template: TEMPLATE });
 
   const existing = (await api('GET', '/api/v1/provisioning/contact-points')) ?? [];
-  const key = process.env.SRE_BOT_API_KEY ?? existing.find((e) => e.name === 'sre-bot')?.settings?.headers?.['x-api-key'];
-  if (!key) throw new Error('SRE_BOT_API_KEY is required the first time');
-  await contactPoint(existing, {
-    name: 'sre-bot',
-    type: 'webhook',
-    disableResolveMessage: false,
-    settings: { url: TELL, httpMethod: 'POST', headers: { 'x-api-key': key }, payload: { template: '{{ template "sre-bot.payload" . }}' } },
-  });
+  const key = process.env.SRE_BOT_API_KEY;
+  if (key)
+    await contactPoint(existing, {
+      name: 'sre-bot',
+      type: 'webhook',
+      disableResolveMessage: false,
+      settings: { url: TELL, httpMethod: 'POST', headers: { 'x-api-key': key }, payload: { template: '{{ template "sre-bot.payload" . }}' } },
+    });
   await contactPoint(existing, { name: 'person-email', type: 'email', disableResolveMessage: false, settings: { addresses: email, singleEmail: true } });
 
-  await api('PUT', '/api/v1/provisioning/policies', {
-    receiver: 'sre-bot',
-    group_by: ['grafana_folder', 'alertname'],
-    group_wait: '30s',
-    group_interval: '5m',
-    repeat_interval: '4h',
-    routes: [
-      { receiver: 'person-email', object_matchers: [['route', '=', 'person']] },
-      { receiver: 'sre-bot', object_matchers: [['email', '=', 'true']], continue: true },
-      { receiver: 'person-email', object_matchers: [['email', '=', 'true']] },
-    ],
-  });
-  console.log('notification policy: set');
+  const policy = { group_by: ['grafana_folder', 'alertname'], group_wait: '30s', group_interval: '5m', repeat_interval: '4h' };
+  await api(
+    'PUT',
+    '/api/v1/provisioning/policies',
+    key
+      ? {
+          ...policy,
+          receiver: 'sre-bot',
+          routes: [
+            { receiver: 'person-email', object_matchers: [['route', '=', 'person']] },
+            { receiver: 'sre-bot', object_matchers: [['email', '=', 'true']], continue: true },
+            { receiver: 'person-email', object_matchers: [['email', '=', 'true']] },
+          ],
+        }
+      : { ...policy, receiver: 'person-email', routes: [] },
+  );
+  console.log(`notification policy: ${key ? 'bot, and email for email/person rules' : 'email only (no SRE_BOT_API_KEY)'}`);
+  if (!key)
+    for (const cp of existing.filter((e) => e.name === 'sre-bot')) {
+      await api('DELETE', `/api/v1/provisioning/contact-points/${cp.uid}`);
+      console.log('contact point sre-bot: removed');
+    }
 
   const seconds = (d) => ({ '1m': 60, '5m': 300, '1h': 3600 })[d] ?? Number.parseInt(d, 10);
   for (const g of doc.groups) {
-    const rules = g.rules.filter((r) => LIVE.has(r.uid)).map((r) => ({ ...r, annotations: annotations(r), labels: { ...r.labels, rule: r.uid, urgency: LATER.has(r.uid) ? 'later' : 'now' }, folderUID: FOLDER_UID, ruleGroup: g.name, orgID: 1 }));
+    const rules = g.rules.filter((r) => LIVE.has(r.uid)).map((r) => ({ ...r, annotations: annotations(r), labels: { ...r.labels, rule: r.uid, urgency: LATER.has(r.uid) ? 'later' : 'now' }, isPaused: !key && r.uid === 'calvin-delivery-bot-failed', folderUID: FOLDER_UID, ruleGroup: g.name, orgID: 1 }));
     if (!rules.length) continue;
     await api('PUT', `/api/v1/provisioning/folder/${FOLDER_UID}/rule-groups/${g.name}`, { title: g.name, interval: seconds(g.interval), rules });
     console.log(`group ${g.name}: ${rules.map((r) => r.uid.replace(/^calvin-/, '')).join(', ')}`);
