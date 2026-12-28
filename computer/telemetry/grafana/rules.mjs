@@ -178,7 +178,7 @@ HAVING count() >= 20`,
     noData: 'Alerting',
     botOnly: true,
     summary:
-      "A copy `turns` reads (turn_runner_events, turn_trace_events, turn_dispatches, turn_origins, turn_prompts) is missing over 5% of the last hour's events: its view stopped copying, and `turns` looks quiet. Find it with the copies_fill endpoint.",
+      "A copy `turns` reads (turn_runner_events, turn_trace_events, turn_dispatches, turn_origins, turn_prompts, turn_starts) is missing over 5% of the last hour's events: its view stopped copying, and `turns` looks quiet. Find it with the copies_fill endpoint.",
   }),
   rule({
     uid: 'calvin-canary-missing',
