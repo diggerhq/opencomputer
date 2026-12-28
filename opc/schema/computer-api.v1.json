@@ -10658,6 +10658,9 @@
         "data": {
           "type": "object",
           "properties": {
+            "cwd": {
+              "type": "string"
+            },
             "model": {
               "anyOf": [
                 {

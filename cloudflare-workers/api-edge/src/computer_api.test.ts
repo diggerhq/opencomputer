@@ -38,7 +38,6 @@ class FakeStatement {
         org_id: ORG,
         created_by: USER,
         expires_at: row.expires_at,
-        session_key: null,
         key_id: row.id,
         key_hash: this.args[0],
         key_name: row.name,

@@ -62,7 +62,7 @@ Deltas reach clients subscribed to a session's `deltas:` stream on [Live](https:
 | `turn.queued` | A new turn waits behind others | `position`: 1 for next |
 | `turn.steered` | The agent took a steered message into the running turn, which is the event's `turnId`. Recorded when the agent reads it, not when it is accepted. | `messageSeq`: the `seq` of the message's `message.received` |
 | `message.withdrawn` | A steered message was taken back before the agent read it ([cancel](/api/http/turns#cancel-a-queued-turn) naming its `messageId`). It leaves the turn as if never sent. | `messageSeq`: the `seq` of the message's `message.received`, `messageId` |
-| `turn.started` | The agent began the turn | `model`, `effort`, `mode`, `trigger`, `subagentId`: as on the [Turn](/api/reference/objects#turn) |
+| `turn.started` | The agent began the turn | `model`, `effort`, `mode`, `trigger`, `subagentId`: as on the [Turn](/api/reference/objects#turn); `cwd`: the absolute path of the directory the agent works in. Turns recorded before the field existed do not have it. |
 | `turn.status_changed` | The turn moved to a status that has no event of its own, such as `cancelling` | `from`, `to` |
 | `turn.completed` | The turn finished | `text`: the agent's last message, `durationMs`, `silent`: `true` when the agent chose not to reply, and `text` is `null` |
 | `turn.failed` | The turn stopped with an error | `error`: a [turn failure](/api/reference/errors#turn-failures) |

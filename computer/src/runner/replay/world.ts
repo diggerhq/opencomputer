@@ -95,6 +95,11 @@ export async function world(o: WorldOptions = {}) {
       tl.source({ act: 'platform', text });
       pending.push(sess.send(text, undefined, [], undefined, { actor: { id: 'system', name: 'OpenComputer', via: 'api', client: null }, sender: 'OpenComputer' }));
     },
+    /** A message from the web, by someone who is not the owner (their words are quoted into the thread, with no lookup). */
+    web(text: string, ifBusy: 'steer' | 'queue' = 'steer') {
+      tl.source({ act: 'web', text, ifBusy });
+      pending.push(api.call('turns.send', { sessionId: tmp.sessionId, input: text, ifBusy }, { actor: { id: 'usr_bob', name: 'Bob', via: 'api', client: 'test/1' }, member: 'usr_bob' }));
+    },
     /** A person's Slack message, by the call the platform makes for one; settled by `done()`. */
     send(text: string, user = 'U1', mentioned: boolean | 'inline' = true) {
       tl.source({ act: 'send', text, user, mentioned });

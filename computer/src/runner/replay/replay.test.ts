@@ -116,7 +116,7 @@ async function replay(fx: Fixture): Promise<Call[]> {
   };
 
   // biome-ignore lint/suspicious/noExplicitAny: journal data is read by its event type here, as a client of the wire would
-  const fromJournal = (type: string, d: any, at: number, actor?: string) => {
+  const fromJournal = (type: string, d: any, at: number, actor?: { id?: string; via?: string }) => {
     const live = (kind: 'text' | 'thinking') => {
       if (!open[kind]) push({ t: 'block', phase: 'start', id: (open[kind] = d.blockId as string), kind });
       push({ t: 'live', kind, id: open[kind]!, delta: d.text });
@@ -128,8 +128,9 @@ async function replay(fx: Fixture): Promise<Call[]> {
     };
     switch (type) {
       case 'message.received': {
-        if (actor === 'system') return w.platform(d.input);
+        if (actor?.id === 'system') return w.platform(d.input);
         const m = /^\[Slack: from [^\n]*?\(<@(\w+)>\)[^\n]*\]\n([\s\S]*)$/.exec(d.input);
+        if (!m && actor?.via === 'api') return w.web(d.input, d.ifBusy);
         if (!m) throw new Error(`no sender in ${d.input}`);
         if (d.answeredAskId) typed.add(d.answeredAskId);
         return w.send(m[2], m[1], d.inlineMention ? 'inline' : (d.addressed ?? true));
@@ -193,7 +194,7 @@ async function replay(fx: Fixture): Promise<Call[]> {
       case 'ask.closed': {
         const a = d.ask;
         if (a.status === 'interrupted' || typed.has(a.id)) return;
-        const user = fact('press.user', at, (x): x is Extract<Act, { act: 'press' }> => 'act' in x && x.act === 'press')?.user ?? actor;
+        const user = fact('press.user', at, (x): x is Extract<Act, { act: 'press' }> => 'act' in x && x.act === 'press')?.user ?? actor?.id;
         if (a.approval) return w.press(a.answer.decision, user);
         // The one answer this event adds is the button just pressed.
         const given = (a.answer ?? a.given).answers;
@@ -217,7 +218,7 @@ async function replay(fx: Fixture): Promise<Call[]> {
     if (e.in === 'source') fromSource(e.what);
     else {
       const x: JournalEvent | JournalDelta = e.in === 'event' ? e.event : e.delta;
-      fromJournal(x.type, x.data, e.at, 'actor' in x ? x.actor?.id : undefined);
+      fromJournal(x.type, x.data, e.at, 'actor' in x ? (x.actor ?? undefined) : undefined);
     }
   }
   await w.pass(end + 1000 - w.tl.at());

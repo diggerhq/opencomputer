@@ -66,6 +66,7 @@ import { anchoredApi } from './anchor.js';
 import { redriveSent } from './sent-redrive.js';
 import { copyPersonFiles as copySlackFiles } from './slack-files.js';
 import { StartBlock } from './start-block.js';
+import { SlackTraces } from './slack-trace.js';
 import { renderTarget, sessionInfo, specView } from './spec-view.js';
 import { type Work, workSession } from './work.js';
 import { endDevices } from './device.js';
@@ -238,7 +239,7 @@ const previews = servedPreviews(env.SP_PREVIEW_SOCKET, {
 // The public API as this session's agent (section 41): the key is the token socket's, bound to the session. What a
 // tool call sends carries that call's anchor (design 026 5.1), from the tap of the session's API writer.
 const work: Work = {
-  api: anchoredApi(cloudApi({ key: () => askKey(env.SP_TOKEN_SOCKET!) }), () => api?.api.tap.anchors),
+  api: anchoredApi(cloudApi({ key: (refused) => askKey(env.SP_TOKEN_SOCKET!, refused) }), () => api?.api.tap.anchors),
   role: () => ss?.role,
   session: () => workSession(ss),
 };
@@ -319,11 +320,13 @@ async function codexFor(b: Bound): Promise<HarnessKind | undefined> {
   );
 }
 
+const slackTraces = new SlackTraces(); // a Slack turn's surface and path (slack-trace.ts)
 let s: Session | undefined;
 let files: ReturnType<typeof serveFiles> | undefined;
 /** This runner becomes the session's: from the start, or at its claim. `kind` absent: Claude. */
 function bind(b: Bound, kind?: HarnessKind) {
   ss = b;
+  slackTraces.bound({ spare: !!spare, resumes: !!(b.began || b.sdkSessionId) });
   telemetryBase.session_key = b.sessionId;
   secrets.base(sessionVars(b));
   s = new Session(
@@ -404,11 +407,12 @@ else if (ss) bind({ ...ss, began: !!ss.sdkSessionId, sdkSessionId: await resumab
 
 // What a person says in Slack (person-input.ts), of either form the gateway sends it in.
 const people = new PersonInput({
-  take(turnId) {
+  take(turnId, who) {
     // On the way out: the host waits for this process to go and starts a new one.
     if (quitting) throw new Error('runner gone');
     if (!s || !ss) throw new Error('this runner has no session yet');
-    turns.delivered(undefined, turnId);
+    const at = renderTarget(ss);
+    turns.delivered(at && slackTraces.next(who, { teamId: at.team, channel: at.channel }), turnId);
     exiting = false; // new work cancels a pending idle exit
     return s;
   },
