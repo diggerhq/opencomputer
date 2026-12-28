@@ -1361,15 +1361,19 @@ describe("the Slack actor: alert events and Slack's rate limit", () => {
     await settled(org);
     const ack = await sent(posted, "ack.done");
     expect(ack).toMatchObject({ org_id: org, surface: "slack", outcome: "completed" });
-    expect(ack.session_key).toMatch(/^T1:C1:/);
     expect(ack.duration_ms).toBeGreaterThanOrEqual(0);
     const data = JSON.parse(ack.data);
     expect(data).toMatchObject({ indicator: "status", by: "person", slack_sent_at: Math.round(Number(ts) * 1000) });
     // The id its turn runs under, and the message's times in order: `slack_chain` joins and subtracts these.
-    expect(ack.dispatch_id).toBe(await turnIdFor(ack.session_key, ts));
+    expect(ack.dispatch_id).toBe(await turnIdFor(`T1:C1:${ts}`, ts));
     expect(data.received_at).toBeGreaterThan(0);
     expect(data.requested_at).toBeGreaterThan(0);
     expect(Date.parse(ack.occurred_at)).toBeGreaterThanOrEqual(data.requested_at);
+    // The thread's session, once it has one: a first message may be acknowledged before, and then names none.
+    posted.length = 0;
+    await slackOf(org).accept(message({ text: "and", ts: `${Math.floor(Date.now() / 1000)}.000200`, thread: ts }));
+    await settled(org);
+    expect((await sent(posted, "ack.done")).session_key).toBe(await sessionIdFor(`T1:C1:${ts}`));
   });
 
   it("sends queue.failed (K7) and owed.dead when a message runs out of tries", async () => {
@@ -1388,7 +1392,7 @@ describe("the Slack actor: alert events and Slack's rate limit", () => {
     await runDurableObjectAlarm(slackOf(org));
     await settled(org);
     expect(await inSlack(org, (exec) => exec("SELECT grp, call, tries FROM _dead"))).toEqual([{ grp: "thread:C1:970.1", call: "process", tries: 5 }]);
-    expect(await sent(posted, "queue.failed")).toMatchObject({ session_key: "T1:C1:970.1", outcome: "failed", org_id: org });
+    expect(await sent(posted, "queue.failed")).toMatchObject({ session_key: sid, outcome: "failed", org_id: org });
     expect(await sent(posted, "message.handled")).toMatchObject({ outcome: "failed", org_id: org });
     expect(JSON.parse((await sent(posted, "message.handled")).data)).toEqual({ result: "failed", reason: "gave_up", addressed: "mention", surface_event_id: expect.stringMatching(/^Ev/) });
     const dead = await sent(posted, "owed.dead");
@@ -1421,13 +1425,13 @@ describe("the Slack actor: alert events and Slack's rate limit", () => {
     }
     const by = Object.fromEntries(handled.map((e) => [JSON.parse(e.data).surface_event_id, { ...JSON.parse(e.data), session_key: e.session_key }]));
     expect(by).toEqual({
-      EvH1: { result: "turn", addressed: "mention", surface_event_id: "EvH1", session_key: "T1:C1:1500.1" },
+      EvH1: { result: "turn", addressed: "mention", surface_event_id: "EvH1", session_key: await sessionIdFor("T1:C1:1500.1") },
       EvH1m: { result: "ignored", reason: "duplicate", addressed: "mention", surface_event_id: "EvH1m" },
-      EvH2: { result: "turn", addressed: "thread", surface_event_id: "EvH2", session_key: "T1:C1:1500.1" },
+      EvH2: { result: "turn", addressed: "thread", surface_event_id: "EvH2", session_key: await sessionIdFor("T1:C1:1500.1") },
       EvH3: { result: "ignored", reason: "not_addressed", addressed: "none", surface_event_id: "EvH3" },
       EvH4: { result: "refused", reason: "inbox_full", addressed: "mention", surface_event_id: "EvH4" },
       EvH5: { result: "refused", reason: "not_member", addressed: "mention", surface_event_id: "EvH5" },
-      EvH6: { result: "turn", addressed: "dm", surface_event_id: "EvH6", session_key: "T1:D9:1500.6" },
+      EvH6: { result: "turn", addressed: "dm", surface_event_id: "EvH6", session_key: await sessionIdFor("T1:D9:1500.6") },
       EvH7: { result: "command", reason: "link", addressed: "mention", surface_event_id: "EvH7" },
     });
     expect(handled).toHaveLength(8);

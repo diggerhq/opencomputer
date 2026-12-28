@@ -159,7 +159,7 @@ import { type CalvinPerson, personFor } from "../../host-protocol/person.js";
 import type { CalvinPreviewConfig } from "../../host-protocol/previews.js";
 import type { SecretRequest, SessionSecret } from "../../host-protocol/secrets.js";
 import { parseSessionKey } from "../../host-protocol/session-key.js";
-import type { CalvinMode, CalvinSessionReport, CalvinHarness } from "../../host-protocol/session.js";
+import type { CalvinMode, CalvinSessionReport, CalvinHarness, CalvinSessionSpec } from "../../host-protocol/session.js";
 import type { WorkspaceDefinition } from "../../host-protocol/workspace.js";
 import { type SubmittedView, parseSecretCommand } from "./held-for-org/secrets/secrets.js";
 import { parseVariableCommand } from "./held-for-org/secrets/variables.js";
@@ -203,7 +203,7 @@ import {
 } from "./held-for-org/model-access/model-access.js";
 import { createModelAccess } from "./held-for-org/model-access/model-access-impl.js";
 import { ConnectCodeIndex, connectCodeIndexName } from "../connect-codes/codes.js";
-import { ApiTelemetry, surfaceOfOrigin } from "./telemetry/api.js";
+import { type ApiSurface, ApiTelemetry, surfaceOfSession, surfaceOfSpec } from "./telemetry/api.js";
 import { TelemetryBatch } from "../../telemetry/batch.js";
 import { ComputerTelemetry, type HostAttachment } from "./telemetry/computer.js";
 import type { GatewayTelemetry } from "../../telemetry/gateway.js";
@@ -665,7 +665,6 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     });
     this.telemetry = new ComputerTelemetry({
       env,
-      sql,
       waitUntil: (promise) => ctx.waitUntil(promise),
       accountId: () => this.setting("accountId"),
       socket: () => this.socket(),
@@ -675,8 +674,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const batch = new TelemetryBatch({ open: () => this.telemetry.invocation(), waitUntil: (promise) => ctx.waitUntil(promise) });
     this.apiTelemetry = new ApiTelemetry({
       emit: (write) => batch.emit(write),
-      surfaceOf: (sessionId) =>
-        surfaceOfOrigin([...sql.exec<{ o: string | null }>("SELECT origin_type AS o FROM sessions WHERE session_id = ?", sessionId)][0]?.o),
+      surfaceOf: (sessionId) => this.surfaceOf(sessionId),
     });
     this.keys = new ComputerKeys({
       sql,
@@ -716,7 +714,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         if (old && stale) socket.close(HOST_AGAIN, "say hello again");
         if (old) return { session, error: old };
         const routed = await routeApiSession({ access: this.access, profiles: () => this.liveHost()?.profiles, send: (frame) => this.send(frame), userOf: this.userOf }, session, member, slackUser);
-        this.routeResolved(session.key, routed);
+        this.routeResolved(session, routed);
         return routed;
       },
       closeHost: (code, reason) => this.socket()?.close(code, reason),
@@ -3353,10 +3351,21 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (provider === "anthropic" && this.socket()) this.send({ t: "credentials", ...(await this.hostCredentials()) });
   }
 
+  /** A session's surface for telemetry, from its row here. */
+  private surfaceOf(sessionId: string): ApiSurface | undefined {
+    const row = [...this.ctx.storage.sql.exec<{ originType: string | null; channelId: string | null; threadTs: string | null }>(
+      "SELECT origin_type AS originType, channel_id AS channelId, thread_ts AS threadTs FROM sessions WHERE session_id = ?",
+      sessionId,
+    )][0];
+    return row && surfaceOfSession(row);
+  }
+
   /** `model.route_resolved`: which credential a session's turn runs on. Names the kind only, never a key or a fingerprint. */
-  private routeResolved(sessionKey: string, routed: { model?: ModelRoute; refused?: true; reason?: RouteReason; error?: unknown }): void {
+  private routeResolved(session: CalvinSessionSpec, routed: { model?: ModelRoute; refused?: true; reason?: RouteReason; error?: unknown }): void {
     if (routed.error && !routed.refused) return;
     const route = routed.refused ? { mode: "refuse" } : (routed.model ?? { mode: "managed" });
+    const sessionId = session.sessionId;
+    const surface = surfaceOfSpec(session);
     void this.telemetry.within(undefined, async (t) => {
       const orgServing = this.setting("accountId") ? await this.fallbacks.serving("anthropic") : undefined;
       let credential = routeCredential(route, routed.reason, orgServing?.kind);
@@ -3365,7 +3374,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       const codexKey = route.mode === "profile" && (route as { profile?: string }).profile === OPENAI_KEY_PROFILE;
       const position = credential === "org_api_key" || credential === "org_subscription" ? (codexKey ? (await this.fallbacks.serving("openai"))?.position : orgServing?.position) : undefined;
       t.emit("model.route_resolved", {
-        session_key: sessionKey,
+        ...(sessionId ? { session_key: sessionId } : {}),
+        surface,
         data: { credential, ...(routed.reason ? { reason: routed.reason } : {}), ...(position ? { fallback_position: position } : {}) },
       });
     });

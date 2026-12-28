@@ -29,9 +29,24 @@ export type EmitTelemetry = (write: (t: Telemetry) => void) => void;
 
 export type ApiSurface = "slack" | "api" | "cli";
 
-/** The surface of a session row's origin (`origin_type`): opc is the CLI. */
-export function surfaceOfOrigin(originType: string | null | undefined): ApiSurface {
-  return originType === "slack" ? "slack" : originType === "opc" ? "cli" : "api";
+/**
+ * Whether a session row is a Slack thread: it came from Slack and has the thread's address. The one test of it:
+ * the drain sends these rows to the host as `kind: "thread"`, and telemetry calls them `slack`. Not the origin
+ * alone (a session an agent in Slack started has it, and no thread), and never the shape of the runner key,
+ * which is the session id for new rows after design 029 W1.
+ */
+export function isSlackThread<R extends { originType: string | null; channelId: string | null; threadTs: string | null }>(row: R): row is R & { channelId: string; threadTs: string } {
+  return row.originType === "slack" && !!row.channelId && !!row.threadTs;
+}
+
+/** A session's surface: `slack` for a Slack thread (`isSlackThread`), `cli` for one opc started, `api` for the rest. */
+export function surfaceOfSession(row: { originType: string | null; channelId: string | null; threadTs: string | null }): ApiSurface {
+  return isSlackThread(row) ? "slack" : row.originType === "opc" ? "cli" : "api";
+}
+
+/** The same answer from the spec the drain made of the row (`spec`: a thread exactly when `isSlackThread`), for a caller that holds it: no row read. */
+export function surfaceOfSpec(session: { kind: string; origin?: { type: string } }): ApiSurface {
+  return session.kind === "thread" ? "slack" : session.origin?.type === "opc" ? "cli" : "api";
 }
 
 const TURN_ENDINGS = new Set(["turn.completed", "turn.failed", "turn.cancelled"]);
@@ -64,8 +79,8 @@ export type RecoveryKind = "gap_4010" | "stale_epoch" | "recover_alarm" | "sessi
 
 export interface ApiTelemetryOptions {
   emit: EmitTelemetry;
-  /** The session's surface (a row read). */
-  surfaceOf: (sessionId: string) => ApiSurface;
+  /** The session's surface (a row read); undefined for a session without a row. */
+  surfaceOf: (sessionId: string) => ApiSurface | undefined;
   now?: () => number;
 }
 
@@ -127,7 +142,7 @@ export class ApiTelemetry {
             const count = this.live.get(key);
             if (count) {
               this.live.delete(key);
-              this.one("live.turn", { session_key: batch.sessionId, turn_id: e.turnId, surface, data: { ...count } });
+              this.one("live.turn", { session_key: batch.sessionId, turn_id: e.turnId, ...(surface ? { surface } : {}), data: { ...count } });
             }
           }
         }
@@ -140,7 +155,7 @@ export class ApiTelemetry {
       const st = r.ok ? r.stats : undefined;
       const turnId = turns.size === 1 ? [...turns][0]! : undefined;
       this.one("sessionlog.append", {
-        surface,
+        ...(surface ? { surface } : {}),
         session_key: batch.sessionId,
         ...(turnId ? { turn_id: turnId } : {}),
         duration_ms: Math.round(batch.appendMs),
@@ -187,7 +202,7 @@ export class ApiTelemetry {
   /** One recovery-path occurrence (Q6). */
   recovery(kind: RecoveryKind, fields: { sessionId?: string; reason?: string; ms?: number; ok?: boolean; data?: Record<string, number | boolean | string> } = {}): void {
     this.one("sessionlog.recovery", {
-      ...(fields.sessionId ? { session_key: fields.sessionId } : {}),
+      ...(fields.sessionId ? { session_key: fields.sessionId, ...this.surface(fields.sessionId) } : {}),
       ...(fields.ms !== undefined ? { duration_ms: Math.round(fields.ms) } : {}),
       ...(fields.ok !== undefined ? { outcome: fields.ok ? "completed" : "failed" } : {}),
       data: { kind, ...(fields.reason ? { reason: fields.reason } : {}), ...fields.data },
@@ -242,6 +257,15 @@ export class ApiTelemetry {
       ...(fields.ok ? {} : { error_type: "unknown" }),
       data: { key_id: fields.keyId, known: fields.known, host_told: fields.hostTold },
     });
+  }
+
+  private surface(sessionId: string): { surface?: ApiSurface } {
+    try {
+      const surface = this.o.surfaceOf(sessionId);
+      return surface ? { surface } : {};
+    } catch {
+      return {};
+    }
   }
 
   private one<N extends EventName>(name: N, fields: EventFields<N>): void {

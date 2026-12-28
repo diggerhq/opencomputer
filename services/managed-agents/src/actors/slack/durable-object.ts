@@ -133,7 +133,8 @@ interface Handled {
   result: HandledResult;
   reason?: string;
   addressed?: Addressed;
-  sessionKey?: string;
+  /** The session a turn went to (`cs_…`): the key every gateway event of the session carries (design 029 0b). */
+  sessionId?: string;
 }
 
 /** How a message was addressed to the app: a direct message, a mention, a reply in a thread the app runs, or none. */
@@ -188,8 +189,9 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     }
     const where = /^thread:([^:]+):(.*)$/.exec(String(fields.group ?? ""));
     const team = settings.get(this.sql, "slackTeamId");
+    const sessionId = where && team ? threads.sessionOf(this.sql, sessionKey(team, where[1]!, where[2]!)) : undefined;
     this.emit("queue.failed", {
-      ...(where && team ? { session_key: sessionKey(team, where[1]!, where[2]!) } : {}),
+      ...(sessionId ? { session_key: sessionId } : {}),
       outcome: "failed",
       error_type: "unknown",
       attempt: fields.tries,
@@ -426,7 +428,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       ...(h.reason ? { reason: h.reason } : {}),
       addressed: h.addressed ?? addressedOf(job, false),
       ...(job.eventId ? { surface_event_id: job.eventId } : {}),
-      ...(h.sessionKey ? { session_key: h.sessionKey } : {}),
+      ...(h.sessionId ? { session_key: h.sessionId } : {}),
     }, h.result === "failed" ? "error" : "info");
   }
 
@@ -505,7 +507,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     };
     const result = await logOf(this.env, sid).accept(p, { id, kind: "turn", body, surfaceId: await surfaceIdFor(sid, "slack", key) });
     await this.afterTurn(job, key, result, upTo);
-    if (result.ok) return { result: "turn", addressed, sessionKey: key };
+    if (result.ok) return { result: "turn", addressed, sessionId: sid };
     return { result: "refused", reason: codeOf(result.code === "refused" ? result.reason : result.code), addressed };
   }
 
@@ -1022,8 +1024,10 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     // K1: Slack's time for the message → the indicator confirmed.
     const confirmed = Date.now();
     const sentAt = job.trace?.sentAt ?? slackTsMs(job.messageTs);
+    // A thread's first message may be acknowledged before its session exists: then without the id, never one worked out from the key.
+    const sessionId = threads.sessionOf(this.sql, key);
     this.emit("ack.done", {
-      session_key: key,
+      ...(sessionId ? { session_key: sessionId } : {}),
       // The message's turn id, which its runner's events carry too: a message's times join on it (tinybird `slack_chain`).
       dispatch_id: await turnIdFor(key, job.messageTs),
       ...(job.trace?.id ? { trace_id: job.trace.id } : {}),

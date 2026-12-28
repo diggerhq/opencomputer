@@ -47,6 +47,7 @@ import type { CalvinHarness, CalvinMode, CalvinRoleSpec, CalvinSessionReport, Ca
 import type { AppendResult, EpochTail, SessionLogRpc } from "../session-log/contract.js";
 import { isId, isMemberId, isSessionId, mintId } from "../../ids/session-ids.js";
 import { slackSessionIdNow } from "../../ids/slack-ids.js";
+import { isSlackThread, surfaceOfSession, surfaceOfSpec } from "./telemetry/api.js";
 import { TicketTooLongError, mintTicket, validateTicketRequest } from "./held-for-org/keys/tickets.js";
 
 /** A `start` frame's answer from the host: 15 s, then it is let go. */
@@ -286,9 +287,9 @@ const ALL_SAYABLE = "sessionsSayable";
  * Who started it does not say which: a child of a Slack thread has that origin and owner, and no thread of its own.
  */
 function addressOf(row: Pick<ApiRow, "key" | "sessionId" | "originType" | "teamId" | "channelId" | "threadTs">): SessionAddress {
-  const { key, sessionId, teamId, channelId: channel, threadTs } = row;
-  if (row.originType !== "slack" || !channel || !threadTs) return { key, sessionId, kind: "api" };
-  return { key, sessionId, kind: "thread", channel, threadTs, ...(teamId ? { teamId } : {}) };
+  const { key, sessionId, teamId } = row;
+  if (!isSlackThread(row)) return { key, sessionId, kind: "api" };
+  return { key, sessionId, kind: "thread", channel: row.channelId, threadTs: row.threadTs, ...(teamId ? { teamId } : {}) };
 }
 
 const drainKey = (sessionId: string) => `drain:${sessionId}`;
@@ -850,8 +851,8 @@ export class ComputerSessionsApi {
     if (current && current.token !== token) return;
     this.owe(sessionId, { start, at: Date.now() + (refused ? PLAN_AWAITED_MS : HOST_AWAITED_MS) });
     if (entries.length === 0 || refused) return;
-    const key = this.row(sessionId)?.key;
-    for (const entry of entries) this.emit("dispatch.parked", { ...dispatchOf(entry), session_key: key, method: DRAIN_METHODS[entry.kind] });
+    const row = this.row(sessionId);
+    for (const entry of entries) this.emit("dispatch.parked", { ...dispatchOf(entry), session_key: sessionId, ...(row ? { surface: surfaceOfSession(row) } : {}), method: DRAIN_METHODS[entry.kind] });
     this.wakeHost();
   }
 
@@ -869,7 +870,7 @@ export class ComputerSessionsApi {
     if (!reason) return;
     console.error(JSON.stringify({ level: "error", event: "computer.delivery_blocked", sessionId: spec.sessionId, reason }));
     if (entry) {
-      this.emit("dispatch.blocked", { ...dispatchOf(entry), session_key: spec.key, method: DRAIN_METHODS[entry.kind], reason }, "warn");
+      this.emit("dispatch.blocked", { ...dispatchOf(entry), session_key: spec.sessionId, surface: surfaceOfSpec(spec), method: DRAIN_METHODS[entry.kind], reason }, "warn");
       if (spec.sessionId) this.deps.tellHeld?.(spec.sessionId);
     }
     throw new Error(`the session cannot be delivered: ${reason}`);
@@ -903,7 +904,7 @@ export class ComputerSessionsApi {
     const { attachments, ...body } = entry.body && typeof entry.body === "object" ? (entry.body as Record<string, unknown>) : {};
     const method = DRAIN_METHODS[entry.kind];
     const surfaces = row.surfaces ? (JSON.parse(row.surfaces) as CalvinApiSurface[]) : undefined;
-    const dims = { ...dispatchOf(entry), session_key: row.key, method };
+    const dims = { ...dispatchOf(entry), session_key: row.sessionId, surface: surfaceOfSession(row), method };
     // The session's threads hear of the turn before the host does: their fold is there for its first text. Not waited for.
     const turnId = entry.kind === "turn" && isId("tn", entry.id) ? entry.id : undefined;
     this.threads.open(row.sessionId, session, surfaces, inbox, row.threadWriter ?? null, turnId);

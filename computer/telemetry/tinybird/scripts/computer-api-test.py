@@ -239,11 +239,26 @@ ms29 = lambda t: int(D29.replace(tzinfo=datetime.timezone.utc).timestamp() * 100
 
 
 def slack(name, t, data=None, **env):
-    """One event `t` ms after D29 of an org o029 Slack thread; `*_at` in `data` are ms after D29 too."""
-    ev(name, (D29 - T0).total_seconds() + t / 1000, {k: ms29(v) if k.endswith("_at") else v for k, v in (data or {}).items()}, org_id="o029", session_key="C1:1.1", **env)
+    """One event `t` ms after D29 of an org o029 Slack thread; `*_at` in `data` are ms after D29 too. The gateway's have the thread's key in the first minute, as before 0b, and its session id and surface after."""
+    env = {"service": "gateway", **env}
+    if t >= 60000 and env["service"] == "gateway":
+        env = {"surface": "slack", "session_key": "cs_29", **env}
+    ev(name, (D29 - T0).total_seconds() + t / 1000, {k: ms29(v) if k.endswith("_at") else v for k, v in (data or {}).items()}, **{"org_id": "o029", "session_key": "C1:1.1", **env})
 
 
-def message(t, tn, turn=None, status=600, ingress=300, wait=100, runner=500, steer=False, cold=False):
+def by_id(name, t, data=None, **env):
+    """The same of org o029w, where every row has the session id, as since the runner's key is it (design 029 W1): the gateway's say `slack`, the runner's say nothing of Slack."""
+    session = env.pop("session", "cs_29w")
+    slack(name, t, data, **{"org_id": "o029w", "session_key": session, **({} if env.get("service") == "runner" else {"surface": "slack"}), **env})
+
+
+def before_0b(name, t, data=None, **env):
+    """The same of org o029m, a gateway from before 0b under a runner keyed by the session id: only its acknowledgement says `slack`, under the thread's key; its send has the session id and no surface."""
+    ack = name == "ack.done"
+    slack(name, t, data, **{"org_id": "o029m", "session_key": "T1:C1:1.1" if ack else "cs_29m", **({"surface": "slack"} if ack else {}), **env})
+
+
+def message(t, tn, turn=None, status=600, ingress=300, wait=100, runner=500, steer=False, cold=False, slack=slack):
     """Slack's time `t`; then each hop."""
     slack("ack.done", t + status, dict(slack_sent_at=t, received_at=t + ingress, requested_at=t + status - 100, call_ms=100), dispatch_id=tn, duration_ms=status, outcome="completed")
     if cold:
@@ -255,7 +270,7 @@ def message(t, tn, turn=None, status=600, ingress=300, wait=100, runner=500, ste
     return sent + runner + 60
 
 
-def turn(t, tn, turn, seq, think):
+def turn(t, tn, turn, seq, think, slack=slack):
     slack("turn.started", t + 40, dict(turn_seq=seq, public_turn_id=tn), turn_id=turn, service="runner")
     slack("input.delivered", t + 240, dict(public_turn_id=tn), turn_id=turn, service="runner")
     heard = t + 240 + think
@@ -278,6 +293,7 @@ slack("input.delivered", 62700, dict(public_turn_id="tn_steer"), turn_id="t29-2"
 slack("ack.done", 120900, dict(slack_sent_at=120000, received_at=120300, requested_at=120400, call_ms=500), dispatch_id="tn_lost", duration_ms=900, outcome="failed")
 slack("dispatch.sent", 130000, dict(method="turns.send", wait_ms=5), dispatch_id="tn_agent")
 slack("prompt.pushed", 130400, dict(public_turn_id="tn_agent", steer=False, by="agent"), service="runner")
+slack("dispatch.sent", 131000, dict(method="turns.send", wait_ms=5), dispatch_id="tn_app", surface="api")
 slack("ack.done", 130500, dict(slack_sent_at=130000, received_at=130000, requested_at=130400, call_ms=100, by="agent"), dispatch_id="tn_agent", duration_ms=500, outcome="completed")
 # Held for its sender to be allowed, five minutes: acknowledged at once and again when it ran.
 slack("ack.done", 200600, dict(slack_sent_at=200000, received_at=200300, requested_at=200500, call_ms=100, by="person"), dispatch_id="tn_held", duration_ms=600, outcome="completed")
@@ -287,6 +303,19 @@ slack("prompt.pushed", 501200, dict(public_turn_id="tn_held", steer=False, by="p
 slack("input.delivered", 501500, dict(public_turn_id="tn_held"), service="runner")
 slack("file.posted", 140900, dict(kind="pdf", bytes=2000000, source="tool", called_at=140000, copied_at=140100, slack_shown_at=140900, store_ready_at=141200), turn_id="t29-2", duration_ms=900, service="runner")
 slack("card.posted", 150300, dict(called_at=150000), turn_id="t29-2", service="runner")
+# A Slack thread whose runner is keyed by the session id: a message and its turn, and a write outside any turn. Beside it a session that is no Slack thread, whose runner calls Slack all the same.
+end = turn(message(0, "tn_w", status=400, slack=by_id), "tn_w", "t29w-1", 2, 500, slack=by_id)
+by_id("turn.ended", end + 300, turn_id="t29w-1", outcome="completed", service="runner")
+by_id("surface.call", end + 500, dict(method="chat.stopStream", status="ok", requested_at=end + 350), turn_id="t29w-1", duration_ms=150, service="runner")
+by_id("turn.closed", end + 600, turn_id="t29w-1", service="runner")
+by_id("surface.call", 30000, dict(method="chat.postMessage", status="ok", requested_at=29800), duration_ms=200, service="runner")
+by_id("dispatch.sent", 40000, dict(method="turns.send", wait_ms=5), dispatch_id="tn_wapi", surface="api", session="cs_29api")
+by_id("turn.started", 40100, dict(turn_seq=1, public_turn_id="tn_wapi"), turn_id="t29w-api", service="runner", session="cs_29api")
+by_id("surface.call", 40500, dict(method="chat.postMessage", status="error", requested_at=40400), turn_id="t29w-api", duration_ms=100, service="runner", session="cs_29api")
+# A message sent by a gateway from before 0b to a runner keyed by the session id.
+end = turn(message(0, "tn_m", status=400, slack=before_0b), "tn_m", "t29m-1", 2, 500, slack=before_0b)
+before_0b("turn.ended", end + 300, turn_id="t29m-1", outcome="completed", service="runner")
+before_0b("turn.closed", end + 600, turn_id="t29m-1", service="runner")
 
 with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as out:
     out.write("\n".join(json.dumps(f) for f in base + v4 + events))
@@ -473,6 +502,13 @@ check("029: an agent's message is no Slack message", sum(r["n"] + r["missing"] +
 check("029: text lag, a refusal counted apart", scv("text_lag", "warm", "stream", "n", "p50", "failed", "rate_limited") == (2, 800, 1, 1), scr)
 check("029: a runner's clock ahead of the gateway's is counted, not measured", scv("hop_runner", "warm", "", "n", "negative") == (1, 1), scr)
 check("029: files by size, cards", (scv("file_shown", "all", "1 to 10 MB", "n", "p50"), scv("file_stored", "all", "", "p50"), scv("card_shown", "all", "", "p50")) == ((1, 900), (1200,), (300,)), scr)
+scw = rows("slack_chain", org_id="o029w", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
+scwv = lambda moment, start, split, *keys: tuple(one(scw, moment=moment, start=start, split=split).get(k) for k in keys)  # noqa: E731
+check("029: a runner keyed by the session id joins its message: every sent-to row, and no row unknown", ([scwv(m, "warm", s, "n", "p50") for m, s in (("send_to_status", ""), ("send_to_input", "turn"), ("send_to_first_text", ""), ("send_to_final", ""))], [r for r in scw if r["start"] == "unknown"])
+      == ([(1, 400), (1, 1300), (1, 2600), (1, 3100)], []), scw)
+check("029: its write outside a turn is counted, a write of a session that is no Slack thread is not", (scwv("call_edit", "all", "chat.postMessage", "n", "p50", "failed"), sum(r["n"] + r["missing"] for r in scw if r["moment"] == "start_to_first_text")) == ((1, 200, 0), 1), scw)
+scm = rows("slack_chain", org_id="o029m", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
+check("029: a send with no surface, from a gateway before 0b, belongs by its message", [(r.get("n"), r.get("p50")) for r in scm if r["moment"] in ("hop_accepted", "hop_sent") and r["start"] == "warm"] == [(1, 100), (1, 100)], scm)
 
 plr = rows("page_loads", org_id="o178", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
 plv = lambda metric, split, *keys: tuple(one(plr, metric=metric, split=split).get(k) for k in keys)  # noqa: E731

@@ -894,7 +894,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT count() AS value FROM (\n  SELECT trace_id FROM (SELECT * FROM calvin_events WHERE occurred_at BETWEEN now() - INTERVAL 60 MINUTE AND now() - INTERVAL 5 MINUTE AND event_name IN ('dispatch.sent') LIMIT 1 BY event_id)\n  WHERE trace_id NOT IN (SELECT trace_id FROM calvin_events WHERE occurred_at > now() - INTERVAL 70 MINUTE AND service_name = 'runner'))"
+                "rawSql": "SELECT count() AS value FROM (\n  SELECT session_key FROM (SELECT * FROM calvin_events WHERE occurred_at BETWEEN now() - INTERVAL 60 MINUTE AND now() - INTERVAL 5 MINUTE AND event_name IN ('dispatch.sent') LIMIT 1 BY event_id)\n  WHERE JSONExtractString(data, 'method') = 'turns.send'\n    AND session_key NOT IN (SELECT session_key FROM calvin_events WHERE occurred_at > now() - INTERVAL 70 MINUTE AND service_name = 'runner')\n  GROUP BY session_key\n  HAVING countIf(dispatch_id IN (SELECT JSONExtractString(data, 'public_turn_id') FROM calvin_events WHERE occurred_at > now() - INTERVAL 70 MINUTE AND service_name = 'runner')) = 0)"
               }
             },
             {
@@ -931,7 +931,7 @@
           "execErrState": "Error",
           "for": "15m",
           "annotations": {
-            "summary": "Messages reached a host (dispatch.sent) but no runner telemetry arrived for them.",
+            "summary": "Messages reached a host (dispatch.sent) but no runner telemetry arrived for their sessions.",
             "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
             "__dashboardUid__": "calvin-reliability"
           },

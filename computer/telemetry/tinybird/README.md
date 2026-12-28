@@ -35,7 +35,7 @@ tested over real runner facts in a local ClickHouse
 | endpoint | parameters | answers |
 |---|---|---|
 | `trace` | `trace_id` or `turn` (`tn_…`) | one message's waterfall: the turn's events from gateway, host and runner (`kind = 'event'`) and the session's rows that name no turn inside its window (`kind = 'session'`), with `start_ms`/`end_ms` from `sent_at`, then the turn row (`name = 'turn'`, offsets in `detail`). About 13 s, nearly all of it reading `turns` |
-| `session_timeline` | `session_key`, `since?`, `until?` | every event and turn of a thread |
+| `session_timeline` | `session_key`, `since?`, `until?` | every event and turn of a session, by either key of a Slack thread (its `cs_` id or `teamId:channel:threadTs`) |
 | `kpi_summary` | `since`, `until`, `path?`, `harness?`, `org_id?`, `include_synthetic?` | K1 to K8 per path: p50/p95/p99 and sample counts |
 | `compare` | `since`, `until`, `by` (harness, provider, model, surface, substrate, path, or `ctx`: `ctx_tokens` in 0-100k / 100-150k / 150-200k / 200-300k / 300k+ buckets), `include_synthetic?` | K2 to K5, cache hit ratio, tokens, cost and failure ratio by that dimension |
 | `slack_by_protocol` | `since`, `until`, `org_id?`, `include_synthetic?` | 084 Q1: Slack K1 to K6 per runner protocol (`v3`, `v4`, `v4+client`) and path, with the journal's cost per v4 turn |

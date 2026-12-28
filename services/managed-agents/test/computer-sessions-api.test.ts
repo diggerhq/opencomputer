@@ -626,6 +626,8 @@ describe("the drain's alert events (no-host, dark dispatch, held writes)", () =>
     await created(f);
     f.answers.set("sessions.suspend", () => ({ result: {} }));
     f.answers.set("turns.cancel", () => ({ error: { code: "turn_not_cancellable", message: "no", status: 409, retryable: false } }));
+    // A Slack thread's row: its origin and the thread's address. Its runner key is not the session's id.
+    f.sql.exec("UPDATE sessions SET runner_key = 'T1:C1:1.1', origin_type = 'slack', channel_id = 'C1', thread_ts = '1.1' WHERE session_id = ?", SID);
     // The start's drain is still in flight (it read an empty inbox) when the host goes and this drain is owed:
     // its re-owe must not push this one out, so the entries are reported parked now, not at the next hello.
     f.state.protocol = null;
@@ -637,10 +639,11 @@ describe("the drain's alert events (no-host, dark dispatch, held writes)", () =>
     const of = (name: string) => events.filter((e) => e.event_name === name);
     // The no-host rule's two sides, keyed by the inbox entry.
     expect(of("dispatch.parked").map((e) => e.dispatch_id)).toEqual(["ie_0000000000000001", "ie_0000000000000002"]);
-    expect(of("dispatch.parked")[0]).toMatchObject({ org_id: ORG, session_key: SID });
+    // Every one names the session by its id, and says it is a Slack thread's.
+    for (const e of events) expect(e).toMatchObject({ org_id: ORG, session_key: SID, surface: "slack", service_name: "gateway" });
     expect(of("dispatch.sent").map((e) => [e.dispatch_id, JSON.parse(e.data).method, JSON.parse(e.data).session_kind, JSON.parse(e.data).via])).toEqual([
-      ["ie_0000000000000001", "sessions.suspend", "api", "opc"],
-      ["ie_0000000000000002", "turns.cancel", "api", "opc"],
+      ["ie_0000000000000001", "sessions.suspend", "thread", "opc"],
+      ["ie_0000000000000002", "turns.cancel", "thread", "opc"],
     ]);
     expect(of("dispatch.replied").map((e) => [e.dispatch_id, e.outcome])).toEqual([
       ["ie_0000000000000001", "completed"],

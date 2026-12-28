@@ -243,12 +243,21 @@ HAVING count() >= 100`,
   rule({
     uid: 'calvin-telemetry-dark-dispatch',
     title: 'Telemetry: dispatches with no runner events',
+    // By session, not by message. An API or CLI session's runner writes the session id, so any row of it clears the session.
+    // A Slack thread's two sides have not always written one key (the runner the session id since protocol 9, the gateway
+    // since design 029 0b, the Slack key before), so across a rollout a message's public id is the only join:
+    // one message of the session named by a runner clears it. A runner from before `prompt.pushed` carried
+    // `public_turn_id` says nothing of a steer's id, so a Slack session whose only dispatch in the window is such a steer
+    // fires falsely (two such steers in production in the 72 h to 2026-12-27; none alone in its window).
     sql: `SELECT count() AS value FROM (
-  SELECT trace_id FROM ${EVENTS(['dispatch.sent'], 'occurred_at BETWEEN now() - INTERVAL 60 MINUTE AND now() - INTERVAL 5 MINUTE', true)}
-  WHERE trace_id NOT IN (SELECT trace_id FROM calvin_events WHERE ${recent(70)} AND service_name = 'runner'))`,
+  SELECT session_key FROM ${EVENTS(['dispatch.sent'], 'occurred_at BETWEEN now() - INTERVAL 60 MINUTE AND now() - INTERVAL 5 MINUTE', true)}
+  WHERE JSONExtractString(data, 'method') = 'turns.send'
+    AND session_key NOT IN (SELECT session_key FROM calvin_events WHERE ${recent(70)} AND service_name = 'runner')
+  GROUP BY session_key
+  HAVING countIf(dispatch_id IN (SELECT JSONExtractString(data, 'public_turn_id') FROM calvin_events WHERE ${recent(70)} AND service_name = 'runner')) = 0)`,
     value: 0,
     forDur: '15m',
-    summary: 'Messages reached a host (dispatch.sent) but no runner telemetry arrived for them.',
+    summary: 'Messages reached a host (dispatch.sent) but no runner telemetry arrived for their sessions.',
     panel: '/d/calvin-reliability',
   }),
   // No host-silent rule: hosts are per org and stop for good when an org goes (replay 2026-12-14 to 12-28: 6 hosts, each a
