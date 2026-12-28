@@ -3,6 +3,8 @@
 // typed answer: people see its words, the model also who sent it.
 
 import { describe, expect, it } from 'vitest';
+import { withLinked } from '../links.js';
+import { labelled } from './names.js';
 import { mayAnswer, type PromptHost, prompts, questionPrompt } from './prompts.js';
 
 describe('mayAnswer', () => {
@@ -17,7 +19,7 @@ describe('mayAnswer', () => {
 
 describe('a typed answer to a question', () => {
   const header = '[Slack: from Ann (<@U1>) in #eng, mentions you]\n';
-  it.each([['words', 'the one nearest'], ['only a file, so no words', '']])('closes it: %s', async (_, words) => {
+  it.each([['words', 'the one nearest', '→ the one nearest'], ['only a file, so no words', '', '→ a file']])('closes it: %s', async (_, words, shown) => {
     const details: unknown[] = [];
     const host = {
       info: { key: 'C1:1.1' },
@@ -32,6 +34,13 @@ describe('a typed answer to a question', () => {
     await prompts.get(host.openPrompt!)!.onText({ words, input: header + words }, 'U1');
     expect(host.openPrompt).toBeUndefined();
     expect(await decision).toMatchObject({ behavior: 'allow', updatedInput: { answers: { 'Which region?': header + words } } });
-    expect(details.at(-1)).toBe(`→ ${words}`);
+    expect(details.at(-1)).toBe(shown);
+  });
+
+  it('keeps the thread it links out of its words: only the model reads that', async () => {
+    const { own, linked } = withLinked('as @U2BBBBBB says', [{ url: 'u', ok: false, reason: 'ask @U3CCCCCC' }]);
+    const said = await labelled({ nameOf: async (id) => `name-${id}`, where: async () => '#eng' }, own, 'U1AAAAAA', true, linked);
+    expect(said.words).toBe('as @name-U2BBBBBB (<@U2BBBBBB>) says');
+    expect(said.input).toBe(`[Slack: from name-U1AAAAAA (<@U1AAAAAA>) in #eng, mentions you]\n${said.words}\n\n[Linked Slack message u is not shared with you: ask @name-U3CCCCCC (<@U3CCCCCC>).]`);
   });
 });

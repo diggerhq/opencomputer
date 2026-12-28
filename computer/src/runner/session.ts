@@ -24,6 +24,7 @@ import { gitDiff } from '../workspace.js';
 import { sessionNames } from './spec-view.js';
 import type { Attachment } from './attachments.js';
 import { addresses, labelled, type Mentioned } from './names.js';
+import type { WithLinked } from '../links.js';
 import { log } from '../log.js';
 import type { PermissionMode } from '../protocol.js';
 import { attends, fromOther, senderOf } from './not-the-persons.js';
@@ -178,14 +179,14 @@ export class Session {
   // ---------------------------------------------------------------- input
 
   /**
-   * A person's message. The intro, the names lookup and the attachments run
-   * side by side; the message goes to the model once names and attachments
-   * are in, and output waits for the intro only to be posted below it.
+   * A person's message. The intro, the names lookup and the attachments run side by side; the message goes to the
+   * model once names and attachments are in, and output waits for the intro only to be posted below it.
    */
-  async send(raw: string, userId: string | undefined, files: Attachment[] | Promise<Attachment[]> = [], mentioned?: Mentioned, from?: SentFrom, role?: 'owner' | 'driver' | 'participant') {
+  async send(message: string | WithLinked, userId: string | undefined, files: Attachment[] | Promise<Attachment[]> = [], mentioned?: Mentioned, from?: SentFrom, role?: 'owner' | 'driver' | 'participant') {
     this.shadow.cancel();
     this.info.userId = userId ?? this.info.userId;
     if (role !== 'participant') this.driver = role === 'driver' ? userId : undefined;
+    const { own: raw, linked } = typeof message === 'string' ? { own: message, linked: '' } : message;
     const bang = raw.startsWith('!!');
     const urgent = bang && !(this.busy && this.compaction.running); // a compaction is stopped by a stop only: the message steers
     const { tier, rest: typed } = takeTier(bang ? raw.slice(2).trim() : raw);
@@ -193,14 +194,13 @@ export class Session {
     if (tier) {
       await intro; // the model switch answers below the intro
       await switchModel(this, tier, from?.actor ?? userId);
-      if (!typed && !(await files).length) return;
+      if (!typed && !linked && !(await files).length) return;
     }
-    const named = mentioned === undefined ? { words: typed, input: typed } : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned));
+    const named = mentioned === undefined ? { words: typed, input: typed + linked } : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned, linked));
     const start = this.hooks.start?.read(this.busy && !urgent);
     const [{ words, input: text }, atts] = await Promise.all([named, files]);
-    // What the model reads; the log keeps the text as sent.
     const person = !senderOf(from?.actor);
-    const input = () => (from?.sender ? fromOther(from.sender, text, this.hooks.start?.speaker(from.actor)) : text); // read once `start` is
+    const input = () => (from?.sender ? fromOther(from.sender, text, this.hooks.start?.speaker(from.actor)) : text); // what the model reads, read once `start` is; the log keeps the text as sent
     if (await replyToPrompts(this, { words, input: input() }, userId ?? '', from, (closes) => this.hooks.api?.replied(text, userId, closes, from, mentioned) ?? 0)) return void (person && this.silence.joined());
     // `!! text` is Esc + type: stop what's running, then redirect. The API records the message before the harness stops.
     const stopping = urgent && this.busy;

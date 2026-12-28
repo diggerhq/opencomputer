@@ -342,7 +342,7 @@ export async function questionPrompt(
       const closing = status === 'answered' ? { answers: qs.map(answered) } : status === 'declined' ? { message: said, messageSeq: reply?.messageSeq ?? 0 } : null;
       tracked?.close(status, closing, reply?.by ?? lastUser);
       resolve(res);
-      const summary = Object.values(answers).join(' · ');
+      const summary = Object.values(answers).map((a) => a || 'a file').join(' · '); // no words: a file alone
       host.patchTask(toolUseID, {
         details: res.behavior === 'allow' ? `→ ${summary}` : [summary && `→ ${summary}`, note].filter(Boolean).join(' · '),
         waiting: false,

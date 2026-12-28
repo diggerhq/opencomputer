@@ -26,19 +26,20 @@ export const addresses = (mentioned?: Mentioned): boolean => mentioned === undef
 
 const MENTIONS: Record<string, string> = { true: 'mentions you', false: 'does not mention you', inline: 'mentions you mid-message' };
 
-/** A message's text: `words` is what its sender wrote, for people to read; `input` is the same as the model reads it, after who sent it. */
+/** A message's text: `words` is what its sender wrote, for people to read; `input` is what the model reads: who sent it, the words, and the threads they link. */
 export interface Said {
   words: string;
   input: string;
 }
 
-/** The text with mentions named; for the model, after `[Slack: from Sam (<@U…>) in #eng, mentions you]`. */
-export async function labelled(names: Names, text: string, from: string, mentioned: Mentioned): Promise<Said> {
-  const ids = [...new Set([from, ...[...text.matchAll(MENTION)].map((m) => m[1])])].slice(0, MAX_LOOKUPS);
+/** The text with mentions named; for the model, after `[Slack: from Sam (<@U…>) in #eng, mentions you]` and with the threads it links (`linked`) below. */
+export async function labelled(names: Names, text: string, from: string, mentioned: Mentioned, linked = ''): Promise<Said> {
+  const ids = [...new Set([from, ...[...(text + linked).matchAll(MENTION)].map((m) => m[1])])].slice(0, MAX_LOOKUPS);
   const [where, ...found] = await Promise.all([names.where(), ...ids.map((id) => names.nameOf(id))]);
   const known = new Map(ids.map((id, i) => [id, found[i]]));
-  const words = text.replace(MENTION, (_, id: string) => (known.get(id) ? `@${person(id, known.get(id))}` : `<@${id}>`));
-  return { words, input: `[Slack: from ${person(from, known.get(from))} in ${where}, ${MENTIONS[String(mentioned)]}]\n${words}` };
+  const named = (s: string) => s.replace(MENTION, (_, id: string) => (known.get(id) ? `@${person(id, known.get(id))}` : `<@${id}>`));
+  const words = named(text);
+  return { words, input: `[Slack: from ${person(from, known.get(from))} in ${where}, ${MENTIONS[String(mentioned)]}]\n${words}${named(linked)}` };
 }
 
 /** What `conversations.info` says about a conversation, as the model reads it. */
