@@ -20,6 +20,8 @@ import { accessButtonBlock } from '../access-views.js';
 
 /** A name lookup never holds a message longer than this; the id stands in (p90 is ~240 ms). */
 const LOOKUP_MS = 800;
+/** Slack's limit on a diff view, with room. */
+const DIFF_MAX = 990_000;
 const MISS_TTL_MS = 10 * 60_000;
 const within = async <T>(call: () => Promise<T>): Promise<T | undefined> =>
   Promise.race([call(), new Promise<undefined>((r) => setTimeout(r, LOOKUP_MS))]);
@@ -183,8 +185,10 @@ export class SlackThread implements Names {
   }
 
   async setDiffView(diff: string) {
+    // Cut at a line's end: the client filters what is sent, and a cut inside a line could fall inside a value.
+    const content = diff.length > DIFF_MAX ? diff.slice(0, diff.lastIndexOf('\n', DIFF_MAX) + 1 || DIFF_MAX) : diff;
     await this.client.agents.conversations
-      .setView({ channel_id: this.info.channel, type: 'diff', content: diff.slice(0, 990_000) })
+      .setView({ channel_id: this.info.channel, type: 'diff', content })
       .catch((e) => this.warn('agents.conversations.setView', e));
   }
 

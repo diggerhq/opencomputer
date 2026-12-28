@@ -18,17 +18,31 @@
 //   is news too (the turn began, the session is not idle);
 // - records that carry a whole string (`text`, `thinking`, a subagent's
 //   `doing`) pass the same filters at once;
-// - a call's input and its output pass the guard and the secrets, every string
-//   whole, before any reader shortens one (a title or an output cut through a
-//   value would show part of it). Their reminder spans stay: they may be a
-//   file's content. While an input is still being written, who shows a string
-//   of it uses `whole` (api/preparing.ts);
+// - what a call or a subagent carries passes whole, before any reader shortens
+//   it: a title, an output or an answer cut through a value would show part of
+//   it. A call's input and output pass the guard and the secrets and keep
+//   their reminder spans (they may be a file's content); a subagent's title,
+//   answer and error pass like text. While an input is still being written,
+//   who shows a string of it uses `whole` (api/preparing.ts);
+// - the one cut made here is made between the two filters: the secrets are
+//   taken out of the whole string (a millisecond a megabyte), then a string
+//   over KEPT_HEAD + KEPT_TAIL loses its middle, and the guard, which reads
+//   7 to 20 MB a second on the runner's one thread, reads only what is left.
+//   Nothing it would withhold shows at either edge: the beginning ends where
+//   the guard still waits for the next word, and the end is read from RUN_IN
+//   characters earlier, so a copy that runs into it is known for one;
 // - a copy of the prompt is counted once: a block's whole record repeats what
 //   its deltas were counted for.
 
 import type { HarnessEvent, Live } from './harness/types.js';
 import type { SessionHooks } from './session-types.js';
 import { ReminderFilter } from './stream.js';
+
+/** What a string of a call keeps of its beginning and of its end when it is longer than both: the journal's inline limit and more, and far more than Slack shows. */
+export const KEPT_HEAD = 96 * 1024;
+export const KEPT_TAIL = 16 * 1024;
+/** How far before the kept end the guard starts reading: the words a copy of the prompt must have run for to be known (prompt-guard.ts), many times over. */
+const RUN_IN = 2048;
 
 interface Open {
   kind: Live['kind'];
@@ -61,11 +75,14 @@ export class Display {
       case 'thinking':
         return [{ ...e, delta: this.whole(e.delta, !this.streamed.delete(e.t)) }];
       case 'tool':
-        return [{ ...e, input: strings(e.input, (s) => this.kept(s)) }];
+        return [{ ...e, input: this.input(e.input) }];
       case 'tool_result':
         return [{ ...e, output: this.kept(e.output) }];
-      case 'task':
-        return [e.doing ? { ...e, doing: this.whole(e.doing) } : e];
+      case 'task': {
+        const shown = { ...e };
+        for (const k of ['title', 'doing', 'result', 'error'] as const) if (e[k]) shown[k] = this.whole(e[k]);
+        return [shown];
+      }
       default:
         return [e];
     }
@@ -84,10 +101,23 @@ export class Display {
     return f.push(s) + f.flush();
   }
 
-  /** A string of a call's input, as the journal keeps it. */
-  private kept(s: string): string {
+  /** A call's input, every string of it as `kept` gives it: what a prompt shows of a call the model has not made yet. */
+  input<T>(v: T): T {
+    return strings(v, (s) => this.kept(s)) as T;
+  }
+
+  /** A string that is not the model's own writing (a call's input or output, a diff, a person's words), as it may be shown and cut. */
+  kept(s: string): string {
     const r = this.hooks.secrets?.redact(s) ?? s;
-    return this.hooks.guard?.redact(r) ?? r;
+    if (r.length <= KEPT_HEAD + KEPT_TAIL) return this.hooks.guard?.redact(r) ?? r;
+    const guard = () => this.hooks.guard?.stream() ?? ((t: string) => t);
+    // Never between the halves of one character.
+    const pair = (i: number) => (r.charCodeAt(i) & 0xfc00) === 0xdc00 && (r.charCodeAt(i - 1) & 0xfc00) === 0xd800;
+    const head = KEPT_HEAD - (pair(KEPT_HEAD) ? 1 : 0);
+    const from = r.length - KEPT_TAIL + (pair(r.length - KEPT_TAIL) ? 1 : 0);
+    const end = guard();
+    end(r.slice(from - RUN_IN, from), false);
+    return `${guard()(r.slice(0, head), false)}\n[… ${from - head} characters left out …]\n${end(r.slice(from), true)}`;
   }
 
   private delta(e: Live): Live {
