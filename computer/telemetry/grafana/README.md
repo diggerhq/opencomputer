@@ -17,6 +17,21 @@ node telemetry/grafana/render.mjs --check   # CI: fails when stale or a threshol
 3. Load `dashboards/*.json` with `load-dashboards.mjs` (a fresh stack: import them through Dashboards → Import and choose that data source for `$datasource`). Change dashboards in `dashboards.mjs` or `render.mjs`, not in Grafana: the loader refuses a dashboard changed there since its last load, until the change is carried here and it is loaded with `--take-over`.
 4. Load the rules and their delivery with `provision.mjs` (below), not by hand.
 
+## Reading Tinybird
+
+Rules, dashboards and every ad-hoc query share one Tinybird read budget,
+about 90 vCPU-seconds a minute, counted for the whole organization, not per
+token. Over it, Tinybird answers 429, and a rule that gets a 429 is blind:
+it cannot fire while it errors (2026-12-28 14:54–15:10, parallel replays).
+So, for any query you run by hand or from a script:
+
+- One query at a time, never in parallel; after each, pause at least as long as it took.
+- Stay away from :00 and :05 past the hour, when the rule groups evaluate together.
+- Select only the columns the query needs; a query over `turns` or a week of `calvin_events` costs seconds.
+- After a 429, wait a minute before the next query.
+
+`daily-look.mjs` already works this way. Dashboards refresh every 15 minutes at most.
+
 ## Alerts live (work 216)
 
 ```bash
