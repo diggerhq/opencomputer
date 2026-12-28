@@ -1,0 +1,66 @@
+{
+ "name": "notice-command",
+ "source": "fake-client",
+ "entries": [
+  {
+   "at": 0,
+   "in": "source",
+   "what": {
+    "act": "command",
+    "raw": "!mode plan",
+    "user": "U1"
+   }
+  },
+  {
+   "at": 0,
+   "out": "call",
+   "n": 1,
+   "method": "chat.postMessage",
+   "args": {
+    "channel": "C1",
+    "thread_ts": "1.0",
+    "text": "mode → `plan`"
+   }
+  },
+  {
+   "at": 40,
+   "out": "result",
+   "n": 1,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "ts": "1.1"
+   }
+  },
+  {
+   "at": 1000,
+   "in": "source",
+   "what": {
+    "act": "command",
+    "raw": "!nope",
+    "user": "U1"
+   }
+  },
+  {
+   "at": 1000,
+   "out": "call",
+   "n": 2,
+   "method": "chat.postMessage",
+   "args": {
+    "channel": "C1",
+    "thread_ts": "1.0",
+    "text": "unknown command `!nope`, try `!help`"
+   }
+  },
+  {
+   "at": 1040,
+   "out": "result",
+   "n": 2,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "ts": "1.2"
+   }
+  }
+ ]
+}
