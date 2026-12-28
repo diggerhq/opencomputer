@@ -35,8 +35,9 @@ import type { EventPush } from "../session-log/contract.js";
 import type { FeedPush } from "../org/contract.js";
 import type { Principal } from "../../auth/principal.js";
 import { cursor } from "../../durable/cursor.js";
+import { besideHosts, type HostRegionEnv } from "../../deployment-region.js";
 
-export interface LiveEnv {
+export interface LiveEnv extends HostRegionEnv {
   SESSION_LOG: { getByName(name: string): SessionLogWatch };
   COMPUTERS: { getByName(name: string): ComputerWatch };
   /** api-edge's `LiveCredentials` entrypoint, for the credential check. */
@@ -491,7 +492,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
 
   private computer(org: string, sessionId: string): ComputerWatch {
     // The organization's first machine is named by the organization's id (section 34.1).
-    return this.env.COMPUTERS.getByName(this.machines.get(sessionId) ?? org);
+    return besideHosts(this.env.COMPUTERS, this.machines.get(sessionId) ?? org, this.env);
   }
 
   /** The edge's credential check; null when it cannot be asked. */
