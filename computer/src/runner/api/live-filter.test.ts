@@ -190,6 +190,40 @@ it('a subagent\'s answer cut through a value shows none of it, in the log or in 
   }
 });
 
+it('why a turn failed is shown without them, cut after they are taken out', async () => {
+  // The harness's words for a failure (an exit with its command line, a provider's error) are kept to 1,000 characters.
+  const failed = (w: Awaited<ReturnType<typeof world>>) => (w.log.journal.read(0, 1000).find((e) => e.type === 'turn.failed')!.data as { error: { code: string; message: string; detail?: string } }).error;
+  const clean = (w: Awaited<ReturnType<typeof world>>, pad: string) => {
+    const all = JSON.stringify([w.got, w.log.journal.read(0, 1000), w.rec]);
+    for (const s of [VALUE, w.guarded.slice(20, 80)]) expect(all.includes(s)).toBe(false);
+    for (let n = 1; n < VALUE.length; n++) expect(all.includes(`${pad}${VALUE.slice(0, n)}"`)).toBe(false);
+  };
+  for (const k of [1, 12, VALUE.length - 1]) {
+    const cut = (pad: string) => `${pad.repeat(1000 - k)}${VALUE} and more`;
+    // The process ends under the turn: its last word is in the log and in the thread, the same text.
+    let w = await world();
+    w.t.h.fail(new Error(cut('z')));
+    await w.t.settle();
+    expect(failed(w)).toMatchObject({ code: 'runtime_failed', detail: expect.stringMatching(/^z{900,}\[/) });
+    expect(failed(w).detail!.length).toBeLessThanOrEqual(1000);
+    expect(JSON.stringify(w.rec)).toContain(`agent process ended: ${failed(w).detail}`);
+    clean(w, 'z');
+    // The model's provider refuses, and the harness ends the turn in its own word.
+    w = await world();
+    await w.t.feed({ t: 'error', kind: 'model', message: cut('y') }, { t: 'turn_ended', reason: 'error', detail: cut('z') });
+    expect(failed(w)).toMatchObject({ code: 'model_rejected', message: expect.stringMatching(/^y{900,}\[/), detail: expect.stringMatching(/^z{900,}\[/) });
+    expect(failed(w).message.length).toBeLessThanOrEqual(1000);
+    expect(JSON.stringify(w.rec)).toContain(`⏹ ${failed(w).detail}`);
+    clean(w, 'y'), clean(w, 'z');
+  }
+  const w = await world();
+  w.t.h.fail(new Error(`exit 1: env TOKEN=${VALUE} then ${w.guarded} and no more words than these few that follow it here.`));
+  await w.t.settle();
+  expect(failed(w).detail).toMatch(/^exit 1: env TOKEN=\[secret:DEMO\] then \[withheld: internal instructions\] .*follow it here\.$/);
+  expect(JSON.stringify(w.rec)).toContain(`agent process ended: ${failed(w).detail}`);
+  clean(w, 'z');
+});
+
 it('nothing of them is shown wherever a delta ends, and a copy of the prompt is counted once', async () => {
   const { Display } = await import('../display.js');
   const { SessionSecrets } = await import('../session-secrets.js');

@@ -338,18 +338,20 @@ export class Session {
       this.tell(this.display.shown(e));
     };
     let last = ''; // the process's last word
+    let died = false;
     try {
       await Effect.runPromise(Stream.runForEach(run.harness.events, (e) => Effect.sync(() => record(e))));
     } catch (e: any) {
       if (this.run !== run) return void log.info('replaced harness ended', e?.message ?? e); // prewarm(true) closed it
       log.error('harness died', e);
-      this.hooks.turns?.harnessDied(), (last = this.display.reason(String(e?.message ?? e)));
-      void this.say(`:warning: agent process ended: ${last}`); // not waited for: the turn ends now, and what is sent next finds no dead harness
+      this.hooks.turns?.harnessDied(), (last = this.display.reason(String(e?.message ?? e))), (died = true);
     } finally {
       if (this.run === run) { // one replaced before its first message (prewarm) leaves the turn to its successor
         this.run = undefined;
         this.hooks.turns?.harnessEnded();
         if (this.busy) this.endTurn('crashed', last); // a turn the harness took down: its card shows why
+        // Not waited for: the turn has ended, and what is sent next finds no dead harness. Below the turn's footer, never beside it.
+        if (died) this.closer.next(() => this.say(`:warning: agent process ended: ${last}`));
       }
     }
   }

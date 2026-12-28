@@ -580,17 +580,6 @@
   },
   {
    "at": 4440,
-   "out": "call",
-   "n": 8,
-   "method": "chat.postMessage",
-   "args": {
-    "channel": "C1",
-    "thread_ts": "1.0",
-    "text": ":warning: agent process ended: exit 137"
-   }
-  },
-  {
-   "at": 4440,
    "in": "event",
    "event": {
     "id": "ev#8",
@@ -653,7 +642,7 @@
   {
    "at": 4440,
    "out": "call",
-   "n": 9,
+   "n": 8,
    "method": "chat.stopStream",
    "args": {
     "channel": "C1",
@@ -687,17 +676,28 @@
    "n": 8,
    "ok": true,
    "value": {
-    "ok": true,
-    "ts": "1.2"
+    "ok": true
    }
   },
   {
    "at": 4480,
+   "out": "call",
+   "n": 9,
+   "method": "chat.postMessage",
+   "args": {
+    "channel": "C1",
+    "thread_ts": "1.0",
+    "text": ":warning: agent process ended: exit 137"
+   }
+  },
+  {
+   "at": 4520,
    "out": "result",
    "n": 9,
    "ok": true,
    "value": {
-    "ok": true
+    "ok": true,
+    "ts": "1.2"
    }
   }
  ]
