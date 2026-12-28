@@ -16,7 +16,8 @@
 //
 // Folded so far: reply text, step cards, thinking cards, a long turn's
 // history, the close and its footer, a message that rotates, the session's
-// status, asks, the agents panel, files, cards. Not yet: notes, a
+// status, asks, the agents panel, files, cards, a compaction's card, a code channel's
+// context bar. Not yet: notes, a
 // compaction's card, a turn no person is in (it is shown as it comes here,
 // never withheld).
 //
@@ -30,6 +31,7 @@
 // - a call's outcome is an input like any other: nothing here waits.
 
 import { type Agent, type AgentRecord, headline, heardOf, panelBlocks, started } from './agents-panel.js';
+import { type ContextBarItem, contextBar } from './context-bar.js';
 import { approvalPrompt, decidedPlan, MODE_LABEL, PLAN_TITLE, previewFor, type Question, questionPrompt } from './ask-prompts.js';
 import type { SlackFile } from './file-calls.js';
 import { historyBlocks, summarize } from './history.js';
@@ -37,7 +39,7 @@ import { taskKey } from './message-render.js';
 import { type Block, cards, endsWithText, type Input as WriterInput, type Intent, isEmpty, isFull, openTasks, step as write, type Task, type Writer, writer } from './message-writer.js';
 import { type Held, held, show, SILENT, unmarked } from './silent.js';
 import { fmtDuration, isThinking, OPENING, rollup, tail } from './step-cards.js';
-import { bashDetails, editStats, fmtStatus, HIDDEN_TOOLS, NOT_WORK, POST_CARD_TOOL, SEND_FILE_TOOL, summarizeOutput, todoDetails, toolTitle } from './tool-titles.js';
+import { bashDetails, COMPACTING, compactedTitle, editStats, fmtStatus, HIDDEN_TOOLS, NOT_WORK, POST_CARD_TOOL, SEND_FILE_TOOL, summarizeOutput, todoDetails, toolTitle } from './tool-titles.js';
 
 /** A thinking block shows its card after this long. */
 export const THINKING_CARD_MS = 1500;
@@ -77,6 +79,8 @@ export type Heard =
   | { t: 'file'; shared: Shared }
   /** The agent posted a card, as Slack shows it. */
   | { t: 'card'; text: string; blocks: Block[] }
+  /** The harness began compacting the conversation; `end`: it reached the boundary, with the context it compacted. */
+  | { t: 'compaction'; phase: 'start' | 'end'; before?: number }
   /** An ask was opened (the journal's `ask.opened`; the runner makes it itself): an approval of call `call`, or questions. `remembers`: what `Allow for this session` would allow. */
   | { t: 'ask'; id: string; approval?: { tool: string; call: string; input: unknown; title: string; remembers?: string | null }; questions?: Question[] }
   /** It was closed. `by`: who answered, as the thread names them; `typed`: by a message sent to the thread, which now sits below. */
@@ -95,6 +99,9 @@ export interface SessionFacts {
   effort?: string;
   speed?: string;
   mode: string;
+  /** A code channel, whose context bar shows the session; `branch`: its folder's git branch. */
+  channel?: boolean;
+  branch?: string;
 }
 
 export type Status = 'processing' | 'active';
@@ -105,12 +112,14 @@ export type Status = 'processing' | 'active';
  * message the session is answering (a message's is who it was opened for).
  * `to: 'file'`: `upload` asks Slack for an upload URL and puts the file's
  * bytes there, and its outcome carries Slack's id of the file; `share` shows
- * that file (`slack`) in the thread (file-calls.ts has both).
+ * that file (`slack`) in the thread (file-calls.ts has both). `to: 'channel'`:
+ * a code channel's context bar (context-bar.ts).
  */
 export type Call = { n: number; person?: string } & Body;
 type Body =
   | { to: 'message'; message: string; intent: Intent; status?: Status }
   | { to: 'session'; status: Status }
+  | { to: 'channel'; bar: ContextBarItem[] }
   | { to: 'file'; op: 'upload'; file: Shared }
   | { to: 'file'; op: 'share'; file: Shared; slack: string };
 
@@ -271,6 +280,8 @@ export interface Fold {
   /** The last takes new agents while any of its agents run. */
   panels: Panel[];
   below: Below[];
+  /** A compaction that is running: `paused`: it began in a turn, which shows its card; `before`: it reached the boundary. */
+  compacting?: { id: string; started: number; paused: boolean; before?: number };
 }
 
 export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: number; foldAt?: number }): Fold {
@@ -482,6 +493,9 @@ function heard(c: Ctx, e: Heard) {
   const f = c.f;
   const t = f.turn;
   judge(f, e);
+  // As the runner's Compaction, which sees each record before the session does.
+  if (e.t === 'request' && e.phase === 'first_token') compacted(c, (e.usage?.input ?? 0) + (e.usage?.cacheRead ?? 0) + (e.usage?.cacheWrite ?? 0));
+  if (e.t === 'turn_ended') compacted(c);
   switch (e.t) {
     case 'request':
       if (e.phase === 'start') {
@@ -534,6 +548,8 @@ function heard(c: Ctx, e: Heard) {
       return onToolResult(c, e);
     case 'task':
       return onAgent(c, e);
+    case 'compaction':
+      return compaction(c, e);
     case 'file':
       return onFile(c, e.shared);
     case 'card':
@@ -673,6 +689,7 @@ function finished(c: Ctx, j: Job) {
   const f = c.f;
   f.closer = f.closer.filter((x) => x.id !== j.id);
   for (const m of Object.values(f.msgs)) if (m.after === j.id) feed(c, m, { type: 'release', show: true });
+  if (j.kind === 'finish' && f.session.channel) call(c, { to: 'channel', bar: contextBar({ ...f.session, costUsd: f.costUsd, ctxTokens: f.ctxTokens }) });
   const next = f.closer[0];
   if (next) begin(c, next);
 }
@@ -696,6 +713,34 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' }>) {
   if (!m) return;
   feed(c, m, i.type === 'done' ? { type: 'done', ...(i.ts === undefined ? {} : { ts: i.ts }) } : { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }), ...(i.message === undefined ? {} : { message: i.message }) });
   if (head && head.msg === m.name && head.phase === 'deleting' && !m.w.call) status(c, head, false);
+}
+
+// ---- a compaction's card (the runner's compaction.ts) ----
+
+function compaction(c: Ctx, e: Extract<Heard, { t: 'compaction' }>) {
+  const f = c.f;
+  if (!f.compacting) {
+    // The start repeats while it runs; an end with no start began now, as far as is known.
+    const a = { id: `compact-${++f.jobs}`, started: c.at, paused: f.busy };
+    f.compacting = a;
+    if (a.paused) {
+      closeRun(c); // its own card, not a step of the tool calls before it
+      setTask(c, { id: a.id, title: COMPACTING, status: 'in_progress' });
+    }
+  }
+  if (e.phase === 'end') f.compacting.before = e.before ?? 0;
+}
+
+/** The next request started (`after`: its context), or the turn ended without one. */
+function compacted(c: Ctx, after?: number) {
+  const f = c.f;
+  const a = f.compacting;
+  if (!a) return;
+  delete f.compacting;
+  // One that never reached the boundary failed or was interrupted: the turn's end marks its card.
+  if (a.before === undefined || !a.paused) return;
+  setTask(c, { id: a.id, title: compactedTitle(a.before, after, c.at - a.started), status: 'complete' });
+  closeRun(c);
 }
 
 // ---- files and cards (the runner's Session.below) ----
