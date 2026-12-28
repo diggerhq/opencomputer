@@ -372,6 +372,32 @@ describe("a bot's conversations", () => {
     });
   });
 
+  it("leaves a conversation shared as its bot is when an Undo of an Undo replays an older sharing", async () => {
+    await withActor("conv-replay", async (org, _fakes, sql) => {
+      const a = member("usr_a", "conv-replay");
+      const run = async (name: string, args: Record<string, unknown>) => {
+        const r = await org.mutate(a, { name: name as never, args, idem: crypto.randomUUID() });
+        expect(r).not.toHaveProperty("error");
+        return (r as { opId: string }).opId;
+      };
+      const access = (id: string) => [row(sql, id).audience, row(sql, id).writers];
+      await org.createSession(a, { id: BOT, bot: true });
+      const mine = conversationId(BOT, personKey("usr_a"));
+      const alone = access(BOT);
+      // Un-made and shared with everyone, its keyed thread left its owner's; made a bot again, and that undone.
+      await run("thread.bot", { sid: BOT, bot: false });
+      expect(await org.patchSession(a, BOT, { access: { mode: "org", people: [] } })).not.toHaveProperty("error");
+      const remade = await run("thread.bot", { sid: BOT, bot: true });
+      const undone = await run("undo", { opId: remade });
+      expect(access(mine)).toEqual(alone);
+      // Its owner's alone again, and a bot again; then the Undo undone, which would replay the sharing with everyone.
+      expect(await org.patchSession(a, BOT, { access: { mode: "owner", people: [] } })).not.toHaveProperty("error");
+      await run("thread.bot", { sid: BOT, bot: true });
+      await org.mutate(a, { name: "undo", args: { opId: undone }, idem: crypto.randomUUID() });
+      expect([row(sql, BOT).bot, access(BOT), access(mine)]).toEqual([1, alone, alone]);
+    });
+  });
+
   it("puts back at Undo a conversation's writers and Done only by its bot's op, and by a bot's op only what is its conversation now", async () => {
     await withActor("conv-undo", async (org, _fakes, sql) => {
       const a = member("usr_a", "conv-undo");
