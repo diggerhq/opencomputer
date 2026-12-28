@@ -28,7 +28,7 @@ import path from 'node:path';
 import type { RunRoot } from '../../ipc.js';
 import { log } from '../../log.js';
 import type { SessionSpec } from '../../protocol.js';
-import { storageNames } from '../../workspaces/clones.js';
+import { diskKey } from '../../workspaces/clones.js';
 import type { Mounts } from '../sandbox/mounts.js';
 import { type AsRunner, PODMAN } from '../sandbox/podman.js';
 import { HELPER_SCOPE, helperArgs, homeArgs, volumeName } from '../sandbox/podman-args.js';
@@ -106,9 +106,10 @@ export function legacyMigration(d: LegacyDeps) {
    */
   return async function migrateLegacy(spec: SessionSpec): Promise<SandboxRecord | undefined> {
     const person = spec.owner.dir;
-    const { key } = spec;
-    const names = storageNames(spec);
-    if (!d.there(person, key)) return undefined;
+    const names = spec.storage;
+    const disk = diskKey(spec);
+    const { key } = disk;
+    if (!d.there(person, names.dir)) return undefined;
     const fork = d.mounts.workspace({ person, key });
     const id = newId();
     const t0 = Date.now();
@@ -127,7 +128,7 @@ export function legacyMigration(d: LegacyDeps) {
       await d.as.settled();
       const r = parseResult(await d.as.run(argv, { timeoutMs: (MIGRATE_SECONDS + 10) * 1000 }));
       const now = new Date().toISOString();
-      const record: SandboxRecord = { id, person, key, createdAt: now, usedAt: now, repos: r.repos };
+      const record: SandboxRecord = { id, person, ...disk, sessionId: spec.sessionId, createdAt: now, usedAt: now, repos: r.repos };
       d.records.write(record); // last: from here the thread is a sandboxed one
       for (const s of r.skipped) log.warn(`legacy migration: ${s.repo} left out of ${key}: ${s.why}`);
       log.info(`legacy migration: ${key} (${person}) is sandbox ${id} in ${Date.now() - t0} ms: ${Object.keys(r.repos).length} repos, transcript ${r.claude ? 'copied' : 'none'}, codex ${r.codex ? 'copied' : 'none'}`);

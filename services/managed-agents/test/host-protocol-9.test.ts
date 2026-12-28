@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { codexHome } from "../../../computer/src/codex-home.js";
+import { codexNameOf } from "../../../computer/src/codex-home.js";
 import { storageNames } from "../src/actors/computer/session-drain.js";
 import { only9, specs, toGateway, toHost } from "./fixtures/host-protocol-9.js";
 
@@ -26,10 +26,10 @@ function valuesOf(name: string, value: unknown): unknown[] {
 
 describe("protocol 9's fixtures", () => {
   it("name files as the computer does today, so a session keeps its workspace and its Codex home", () => {
-    for (const { eight, nine } of Object.values(specs)) expect(nine.storage).toEqual({ dir: safeKey(eight.key), codexName: codexHome("", eight.key) });
+    for (const { eight, nine } of Object.values(specs)) expect(nine.storage).toEqual({ dir: safeKey(eight.key), codexName: codexNameOf(eight.key) });
     // What a row is given, for every shape a key has had, and some it should not have.
     for (const key of [...Object.values(specs).map(({ eight }) => eight.key), "T1:D9:1791000000.1", "cs_8h3j6n2w7x4y9z5b", "cs_00000000000000000000000001", "--a__b--", "é:1"]) {
-      expect(storageNames(key), key).toEqual({ dir: safeKey(key), codexName: codexHome("", key) });
+      expect(storageNames(key), key).toEqual({ dir: safeKey(key), codexName: codexNameOf(key) });
     }
     for (const key of ["", "::"]) expect(storageNames(key), key).toBeUndefined();
   });

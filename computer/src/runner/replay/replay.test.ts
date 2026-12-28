@@ -33,32 +33,19 @@ type Source = HarnessEvent | Act;
  * FACTS='' the replay reads the journal alone; with one left out, the fixture
  * that needs it fails. Measured on these fixtures; a fact is here because a
  * fixture is not equal without it.
- * Not in the list because the journal has them, though only inside the text
- * written for the model: who sent a message (their Slack id) and whether it
- * addressed the agent, read here from the `[Slack: from …]` line of `input`.
+ * Not in the list because the journal has it, though only inside the text
+ * written for the model: who sent a message (their Slack id), read here from
+ * the `[Slack: from …]` line of `input`.
  */
 const FACTS: Record<string, (s: Source) => boolean> = {
-  /** Reasoning began: its card shows before the first word of it. The journal's first sign is the first `reasoning.delta`. */
-  'reasoning.began': (s) => 't' in s && s.t === 'block' && s.phase === 'start' && s.kind === 'thinking',
-  /** The harness's word for why a turn failed ("credits"): the footer shows it; `turn.failed` carries a sentence made from it. */
-  'turn.detail': (s) => 't' in s && s.t === 'turn_ended',
   /** The harness's id of a subagent, which the Stop and result buttons carry; the journal has its own id for it. */
   'task.id': (s) => 't' in s && s.t === 'task',
-  /** A card the agent posted: no journal event at all. */
-  'card.posted': (s) => 'act' in s && s.act === 'card',
   /** The agent asked to send a file: `attachment.shared` is written once the file is read, later by the read. */
   'file.asked': (s) => 'act' in s && s.act === 'file',
   /** Who pressed a button, as Slack knows them: `ask.closed` names the product's user, the card says the Slack name. */
   'press.user': (s) => 'act' in s && s.act === 'press',
   /** A `!command` and its answer in the thread: no journal event at all. */
   'command.given': (s) => 'act' in s && s.act === 'command',
-  /** The harness process ended, and its last word: the thread is told before `turn.failed` is written, which says only that it ended. */
-  'harness.died': (s) => 'act' in s && s.act === 'crash',
-  /**
-   * A model call began to answer, and the context it carried. A step still running then never ran (its call broke off and
-   * was retried) and leaves its card; a compaction's card closes with the context after it (`session.compacted` has `afterTokens` null).
-   */
-  'request.first_token': (s) => 't' in s && s.t === 'request' && s.phase === 'first_token',
 };
 const admitted = new Set(process.env.FACTS === undefined ? Object.keys(FACTS) : process.env.FACTS.split(',').filter(Boolean));
 const has = (fact: string, s: Source) => admitted.has(fact) && FACTS[fact](s);
@@ -116,22 +103,20 @@ async function replay(fx: Fixture): Promise<Call[]> {
   const prepared = new Set<string>();
   const tasks = new Map<string, string>();
   let cost: number | undefined;
-  let lastCall = '';
+  /** The asks a message answered: it was sent, so nobody pressed. */
+  const typed = new Set<string>();
+  /** The questions whose button was pressed, by ask and question id. */
+  const pressed = new Set<string>();
 
   const fromSource = (s: Source) => {
     if ('act' in s) {
-      if (has('card.posted', s) && s.act === 'card') w.card(s.spec);
       if (has('file.asked', s) && s.act === 'file') w.file(s.args, s.callId);
       if (has('command.given', s) && s.act === 'command') w.command(s.raw, s.user);
-      if (has('harness.died', s) && s.act === 'crash') w.crash(s.message);
-      return;
     }
-    if (has('request.first_token', s)) push(s);
-    if (has('reasoning.began', s) && s.t === 'block') (open.thinking = s.id), push(s);
   };
 
   // biome-ignore lint/suspicious/noExplicitAny: journal data is read by its event type here, as a client of the wire would
-  const fromJournal = (type: string, d: any, at: number, actor?: { via?: string }) => {
+  const fromJournal = (type: string, d: any, at: number, actor?: { id?: string; via?: string }) => {
     const live = (kind: 'text' | 'thinking') => {
       if (!open[kind]) push({ t: 'block', phase: 'start', id: (open[kind] = d.blockId as string), kind });
       push({ t: 'live', kind, id: open[kind]!, delta: d.text });
@@ -143,11 +128,17 @@ async function replay(fx: Fixture): Promise<Call[]> {
     };
     switch (type) {
       case 'message.received': {
-        const m = /^\[Slack: from [^\n]*?\(<@(\w+)>\)[^\n]*?, (mentions you|does not mention you)[^\n]*\]\n([\s\S]*)$/.exec(d.input);
+        if (actor?.id === 'system') return w.platform(d.input);
+        const m = /^\[Slack: from [^\n]*?\(<@(\w+)>\)[^\n]*\]\n([\s\S]*)$/.exec(d.input);
         if (!m && actor?.via === 'api') return w.web(d.input, d.ifBusy);
         if (!m) throw new Error(`no sender in ${d.input}`);
-        return w.send(m[3], m[1], m[2] === 'mentions you');
+        if (d.answeredAskId) typed.add(d.answeredAskId);
+        return w.send(m[2], m[1], d.inlineMention ? 'inline' : (d.addressed ?? true));
       }
+      case 'model.responding':
+        return push({ t: 'request', phase: 'first_token', ...(d.contextTokens === null ? {} : { usage: { input: d.contextTokens } }) });
+      case 'reasoning.started':
+        return push({ t: 'block', phase: 'start', id: (open.thinking = d.blockId as string), kind: 'thinking' });
       case 'reasoning.delta':
         return live('thinking');
       case 'reasoning.completed':
@@ -159,7 +150,6 @@ async function replay(fx: Fixture): Promise<Call[]> {
       case 'tool.preparing':
         return prepared.add(d.callId), push({ t: 'block', phase: 'start', id: d.callId, kind: 'tool', name: d.toolName });
       case 'tool.started':
-        lastCall = d.callId;
         if (prepared.delete(d.callId)) push({ t: 'block', phase: 'end', id: d.callId, kind: 'tool' }, { t: 'message' });
         return push({ t: 'tool', id: d.callId, name: d.toolName, input: d.input, ...(d.parentCallId ? { parent: d.parentCallId } : {}) });
       case 'tool.completed':
@@ -191,27 +181,30 @@ async function replay(fx: Fixture): Promise<Call[]> {
         return push({ t: 'compaction', phase: 'start' });
       case 'session.compacted':
         return push({ t: 'compaction', phase: 'end', trigger: d.auto ? 'auto' : 'manual', before: d.beforeTokens ?? undefined });
-      case 'turn.failed': {
-        if (d.error.code === 'runtime_failed') return admitted.has('harness.died') ? undefined : w.crash(d.error.message);
-        const told = fact('turn.detail', at, (x): x is Extract<HarnessEvent, { t: 'turn_ended' }> => 't' in x && x.t === 'turn_ended');
-        return push({ t: 'turn_ended', reason: 'error', detail: told ? told.detail : d.error.message });
-      }
+      case 'turn.failed':
+        return d.error.code === 'runtime_failed' ? w.crash(d.error.detail) : push({ t: 'turn_ended', reason: 'error', detail: d.error.detail });
       case 'ask.opened': {
         const a = d.ask;
-        if (a.approval) return w.gate(a.approval.toolName, a.approval.input, a.approval.callId, a.approval.toolName === 'Bash' ? 'command' : 'tool');
+        if (a.approval) return w.gate(a.approval.toolName, a.approval.input, a.approval.callId, a.approval.toolName === 'Bash' ? 'command' : 'tool', a.approval.description);
         // biome-ignore lint/suspicious/noExplicitAny: as above
         const questions = a.question.questions.map((q: any) => ({ question: q.text, header: q.header, multiSelect: q.multiSelect, options: q.options.map((o: any) => ({ label: o.label, ...(o.description ? { description: o.description } : {}) })) }));
-        return w.gate('AskUserQuestion', { questions }, lastCall, 'question');
+        return w.gate('AskUserQuestion', { questions }, a.question.callId, 'question');
       }
+      case 'ask.updated':
       case 'ask.closed': {
         const a = d.ask;
-        const told = fact('press.user', at, (x): x is Extract<Act, { act: 'press' }> => 'act' in x && x.act === 'press');
-        const user = told?.user ?? a.closedBy.id;
+        if (a.status === 'interrupted' || typed.has(a.id)) return;
+        const user = fact('press.user', at, (x): x is Extract<Act, { act: 'press' }> => 'act' in x && x.act === 'press')?.user ?? actor?.id;
         if (a.approval) return w.press(a.answer.decision, user);
-        const q = a.question.questions[0];
-        // biome-ignore lint/suspicious/noExplicitAny: as above
-        return w.press(`0.${q.options.findIndex((o: any) => o.label === a.answer.answers[0].choices[0])}`, user);
+        // The one answer this event adds is the button just pressed.
+        const given = (a.answer ?? a.given).answers;
+        const g = given.find((x: { questionId: string }) => !pressed.has(`${a.id} ${x.questionId}`));
+        pressed.add(`${a.id} ${g.questionId}`);
+        const q = a.question.questions.findIndex((x: { id: string }) => x.id === g.questionId);
+        return w.press(`${q}.${a.question.questions[q].options.findIndex((o: { label: string }) => o.label === g.choices[0])}`, user);
       }
+      case 'card.posted':
+        return w.card(d.card.spec, d.card.callId);
       case 'attachment.shared':
         return admitted.has('file.asked') ? undefined : w.file({ path: d.attachment.name, comment: d.caption ?? undefined, title: d.title ?? undefined }, d.callId);
     }

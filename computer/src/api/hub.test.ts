@@ -67,4 +67,42 @@ describe('Hub via SessionLog', () => {
     sub.pump();
     expect(c.events.map((e) => e.seq)).toEqual([1, 2, 3, 4]);
   });
+
+  it('replaces a state by the next one or the first text, each after what it followed', async () => {
+    const { log } = await fresh();
+    let open = true;
+    const c = collector({ writable: () => open });
+    const sub = log.subscribe(c.sink);
+    if ('error' in sub) throw new Error('subscribe failed');
+    await tick();
+    open = false;
+    const says = (type: string, data: object) => log.delta({ type, turnId: 'tn_1', data });
+    says('model.responding', { contextTokens: 10 });
+    says('reasoning.started', { blockId: 'b1' });
+    says('reasoning.delta', { blockId: 'b1', text: 'so' });
+    says('reasoning.delta', { blockId: 'b1', text: ' far' });
+    says('tool.preparing', { callId: 'c1', lines: 1 });
+    says('tool.preparing', { callId: 'c1', lines: 2 });
+    says('model.responding', { contextTokens: 20 });
+    const want = [
+      ['reasoning.delta', { blockId: 'b1', text: 'so far' }],
+      ['tool.preparing', { callId: 'c1', lines: 2 }],
+      ['model.responding', { contextTokens: 20 }],
+    ];
+    open = true;
+    sub.pump();
+    expect(c.deltas.map((d) => [d.type, d.data])).toEqual(want);
+
+    const late = collector();
+    log.subscribe(late.sink);
+    await tick();
+    expect(late.deltas.map((d) => [d.type, d.data])).toEqual(want);
+
+    log.append('turn.completed', {}, { turnId: 'tn_1' });
+    const after = collector();
+    log.subscribe(after.sink);
+    says('model.responding', { contextTokens: 30 }); // its turn is over
+    await tick();
+    expect(after.deltas).toEqual([]);
+  });
 });

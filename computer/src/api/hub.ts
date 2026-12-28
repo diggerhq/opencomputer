@@ -17,6 +17,10 @@
 // - Reaching live the first time, a subscriber with deltas gets one catch-up
 //   delta per open text block (the text so far), per open tool call (the
 //   last 4 KiB of its output) and per running subagent (its latest progress).
+// - A delta with `text` adds to its block. One without (`subagent.progress`,
+//   `tool.preparing`, `reasoning.started`, `model.responding`) is the latest
+//   state under its key: it, or the first text after it, replaces what was
+//   held and goes last, so it never overtakes what it followed.
 // - The host's mirror (`mirror`) gets every delta, as any subscriber does: it
 //   forwards those of a watched session (host/delta-link.ts, work 118).
 
@@ -39,13 +43,10 @@ export type HubSubscription = Subscription & {
   pump(): void;
 };
 
-interface OpenBlock {
-  delta: JournalDelta;
-}
+type Keyed = { blockId?: string; callId?: string; subagentId?: string; subagent?: { id?: string } };
 
-export type Keyed = { blockId?: string; callId?: string; subagentId?: string; subagent?: { id?: string } };
-
-export const blockKey = (type: string, data: Keyed): string | undefined => {
+export const blockKey = ({ type, turnId, data: d }: { type: string; turnId: string | null; data: unknown }): string | undefined => {
+  const data = (d ?? {}) as Keyed;
   if (type.startsWith('subagent.')) {
     const id = data.subagentId ?? data.subagent?.id;
     return id && `s:${id}`;
@@ -53,20 +54,38 @@ export const blockKey = (type: string, data: Keyed): string | undefined => {
   if (type.startsWith('message.')) return data.blockId && `m:${data.blockId}`;
   if (type.startsWith('reasoning.')) return data.blockId && `r:${data.blockId}`;
   if (type.startsWith('tool.')) return data.callId && `t:${data.callId}`;
+  if (type.startsWith('model.')) return turnId ? `c:${turnId}` : undefined;
   return undefined;
 };
 export const COMPLETES = new Set(['message.completed', 'reasoning.completed', 'tool.completed', 'tool.failed', 'subagent.ended']);
-export const ENDS_TURN = new Set(['turn.completed', 'turn.failed', 'turn.cancelled']);
+const ENDS_TURN = new Set(['turn.completed', 'turn.failed', 'turn.cancelled']);
+/**
+ * Whether `e` ends the turn that block `d` ends with. Tool calls end by their own events (a turn's ending settles its own
+ * calls with tool.failed first), and a background subagent's calls and progress outlive the turn that launched it.
+ */
+export const endsWithTurn = (e: JournalEvent, d: JournalDelta) =>
+  ENDS_TURN.has(e.type) && !!e.turnId && d.turnId === e.turnId && d.type !== 'tool.delta' && d.type !== 'subagent.progress';
+
+/** A delta's text; undefined for one that says a state. */
+export const textOf = (d: JournalDelta): string | undefined => {
+  const t = (d.data as { text?: unknown } | null)?.text;
+  return typeof t === 'string' ? t : undefined;
+};
 
 const tail = (s: string, n: number) => (Buffer.byteLength(s) <= n ? s : Buffer.from(s).subarray(-n).toString('utf8').replace(/^�+/, ''));
 
-/** Two deltas of one block as one: text appends (a tool's keeps its last 4 KiB); progress is its latest values. */
-function merge(into: JournalDelta, d: JournalDelta): JournalDelta {
-  if (d.type === 'subagent.progress') return d;
-  const a = into.data as { text: string };
-  const b = d.data as { text: string };
-  const text = a.text + b.text;
-  return { ...into, data: { ...a, text: d.type === 'tool.delta' ? tail(text, LIMITS.toolTailBytes) : text } };
+/** `d` after what `held` has under its key: text appends (a tool's keeps its last 4 KiB), a state replaces and goes last. */
+function put(held: Map<string, JournalDelta>, key: string, d: JournalDelta): void {
+  const into = held.get(key);
+  const before = into && textOf(into);
+  const more = textOf(d);
+  if (!into || before === undefined || more === undefined) {
+    held.delete(key);
+    held.set(key, d);
+    return;
+  }
+  const text = before + more;
+  held.set(key, { ...into, data: { ...(into.data as object), text: d.type === 'tool.delta' ? tail(text, LIMITS.toolTailBytes) : text } });
 }
 
 class Sub {
@@ -122,7 +141,7 @@ class Sub {
       if (!this.o.deltas || this.closed || this.sent < this.hub.lastSeq) return;
       if (!this.caughtUp) {
         this.caughtUp = true;
-        for (const [k, b] of this.hub.openBlocks()) this.pending.set(k, b.delta);
+        for (const [k, d] of this.hub.openBlocks()) this.pending.set(k, d);
       }
       for (const [k, d] of this.pending) {
         if (!this.writable()) break;
@@ -136,15 +155,14 @@ class Sub {
 
   delta(key: string, d: JournalDelta): void {
     if (!this.o.deltas || !this.caughtUp) return;
-    const p = this.pending.get(key);
-    this.pending.set(key, p ? merge(p, d) : d);
+    put(this.pending, key, d);
     if (this.sent === this.hub.lastSeq) this.pump();
   }
 }
 
 export class Hub {
   private subs = new Set<Sub>();
-  private blocks = new Map<string, OpenBlock>();
+  private blocks = new Map<string, JournalDelta>();
   /** Keys of blocks already completed (bounded): their late deltas are dropped. */
   private completed = new Set<string>();
 
@@ -179,7 +197,7 @@ export class Hub {
     return this.ring.bytesAfter(after);
   }
 
-  openBlocks(): IterableIterator<[string, OpenBlock]> {
+  openBlocks(): IterableIterator<[string, JournalDelta]> {
     return this.blocks.entries();
   }
 
@@ -211,15 +229,10 @@ export class Hub {
 
   /** An event was appended (the journal and the ring have it). */
   published(e: JournalEvent): void {
-    const data = (e.data ?? {}) as Keyed;
     if (COMPLETES.has(e.type)) {
-      const k = blockKey(e.type, data);
+      const k = blockKey(e);
       if (k) this.complete(k);
-    } else if (ENDS_TURN.has(e.type) && e.turnId) {
-      // Text blocks end with their turn. Tool calls end by their own events (a turn's ending settles its own calls with
-      // tool.failed first), and a background subagent's calls and progress outlive the turn that launched it.
-      for (const [k, b] of this.blocks) if (b.delta.turnId === e.turnId && (k.startsWith('m:') || k.startsWith('r:'))) this.complete(k);
-    }
+    } else for (const [k, d] of this.blocks) if (endsWithTurn(e, d)) this.complete(k);
     for (const s of this.subs) {
       const b = s.backlog(e.seq);
       if (b.events > LIMITS.backlogEvents || b.bytes > LIMITS.backlogBytes) this.detach(s, 'too_far_behind');
@@ -236,13 +249,11 @@ export class Hub {
 
   /** A transient delta: kept as catch-up for its open block, sent to caught-up subscribers. */
   delta(d: JournalDelta): void {
-    const k = blockKey(d.type, d.data as Keyed);
+    const k = blockKey(d);
     if (!k || this.completed.has(k)) return;
-    const b = this.blocks.get(k);
-    // The catch-up is the text so far, not new text: it carries no `at` (work 150, piece 1). A merge keeps the
-    // block's first delta's fields, already stripped, so only a new block (or a delta that replaces it) is copied.
-    const kept = b ? merge(b.delta, d) : d;
-    this.blocks.set(k, { delta: kept.at === undefined ? kept : (({ at: _at, ...rest }: JournalDelta) => rest)(kept) });
+    // The catch-up is the text so far, not new text: it carries no `at` (work 150, piece 1).
+    const { at: _at, ...kept } = d;
+    put(this.blocks, k, kept);
     for (const s of this.subs) s.delta(k, d);
   }
 

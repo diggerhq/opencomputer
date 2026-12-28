@@ -50,6 +50,7 @@ import type net from 'node:net';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { RunnerSpec, SessionSpec } from '../../protocol.js';
+import { diskKey } from '../../workspaces/clones.js';
 import type { RunnerApi } from '../../protocol-api.js';
 import { type RunRoot, socketFor } from '../../ipc.js';
 import { log } from '../../log.js';
@@ -133,22 +134,22 @@ export function sandboxStarts(d: SandboxStartDeps) {
   /** Start the runner of `spec`'s thread and connect to it, in the thread's turn. `f`: the delivery's trace. */
   const start = (spec: SessionSpec, f: Dimensions): Promise<Started> => {
     // By person and key, not by session id: the turn guards the thread's directories, which are named by them.
-    const go = () => d.locks.run(spec.owner.dir, spec.key, () => startNow(spec, f));
+    const go = () => d.locks.run(spec.owner.dir, spec.storage.dir, () => startNow(spec, f));
     return d.during ? d.during(go) : go();
   };
 
   async function startNow(spec: SessionSpec, f: Dimensions): Promise<Started> {
     const now = new Date().toISOString();
-    let found = d.records.find(spec.owner.dir, spec);
+    let found = d.records.find(spec);
     const unread = found ? [] : d.records.unread();
-    if (unread.length && d.workspace.there(spec.owner.dir, spec.key))
+    if (unread.length && d.workspace.there(spec.owner.dir, spec.storage.dir))
       throw new Error(`this thread has files but no sandbox record, and the record ${unread.map((id) => `${id}.json`).join(', ')} did not load; nothing was started. Repair that file in the host's state/sandboxes, or remove it for a new sandbox`);
     found ??= await d.legacy?.(spec); // ONE-TIME systemd->podman migration (work 103): delete in step 11
-    const { sdkSessionId, forkPath: _fork, ...fresh } = spec;
-    const writes = spec.sessionId ? { sessionId: spec.sessionId } : {}; // whose writer its runner is, for the host that finds it running
-    let record: SandboxRecord = found ? { ...found, ...writes, usedAt: now } : { id: randomBytes(8).toString('hex'), person: spec.owner.dir, key: spec.key, ...writes, createdAt: now, usedAt: now };
-    if (found?.sessionId && spec.sessionId && found.sessionId !== spec.sessionId) {
-      log.warn(`sandbox ${found.id}: its record says session ${found.sessionId}, this start ${spec.sessionId}; it is the new one's from now on`);
+    const { sdkSessionId, ...fresh } = spec;
+    const { sessionId } = spec; // whose writer its runner is, for the host that finds it running
+    let record: SandboxRecord = found ? { ...found, sessionId, usedAt: now } : { id: randomBytes(8).toString('hex'), person: spec.owner.dir, ...diskKey(spec), sessionId, createdAt: now, usedAt: now };
+    if (found?.sessionId && found.sessionId !== sessionId) {
+      log.warn(`sandbox ${found.id}: its record says session ${found.sessionId}, this start ${sessionId}; it is the new one's from now on`);
       tm.emit('sandbox.record_rebound', f);
     }
     d.records.write(record);

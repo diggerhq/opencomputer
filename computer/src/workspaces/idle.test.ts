@@ -69,6 +69,7 @@ describe('links a session left in a fork (work 103 step 7 review)', () => {
     const again = path.join(tmp, 'sessions', `link${++forks}`);
     symlinkSync(other, again);
     const old = new Date(Date.now() - 96 * 3600e3);
+    old.setMilliseconds(0); // lutimes converts via fractional seconds and can round a millisecond down by 1 µs.
     lutimesSync(again, old, old);
     expect(await lastUsed(again)).toBe(old.getTime()); // the link's own time
   });

@@ -150,6 +150,18 @@
    }
   },
   {
+   "at": 180,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
    "at": 260,
    "in": "source",
    "what": {
@@ -686,6 +698,18 @@
      "input": 1000,
      "cacheRead": 200
     }
+   }
+  },
+  {
+   "at": 3340,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
    }
   },
   {

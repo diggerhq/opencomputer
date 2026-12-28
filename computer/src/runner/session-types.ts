@@ -13,7 +13,8 @@ import type { TurnEvents } from './turn-events.js';
 import type { Work } from './work.js';
 
 export interface SessionInfo {
-  key: string;
+  key: string; // what its Slack buttons carry
+  dir?: string; // its thread name; absent: from the key
   kind: 'thread' | 'channel'; // a session created over the API (work 084) is a 'thread' with no channel
   channel?: string;
   threadTs?: string;

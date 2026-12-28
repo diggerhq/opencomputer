@@ -77,7 +77,6 @@ export type Registration = { port: number } | { sessionId: string } | { runnerKe
 /**
  * The best proof there is of an owed name's registration. Its number first: the host gave it to that sandbox alone, while a
  * session may have registered the name again since. `null`: nothing proves it, and the gateway keeps the name.
- * At protocol 8 nothing is sent of this (`unpreview` goes by name); the wire release sends it.
  */
 export function registration(x: Owed): Registration {
   if (x.virtual !== undefined) return { port: x.virtual };
