@@ -333,7 +333,7 @@ import type { ActorEnv } from "../actors/addresses.js";
 import { SlackDurableObject } from "../actors/slack/durable-object.js";
 import { CiQueueDurableObject } from "../actors/ci-queue/durable-object.js";
 import type { ComputerEdgeEnv } from "../actors/computer/config.js";
-import { computerOf, reservedName } from "../http/computer-objects.js";
+import { computerOf, movedName, reservedName } from "../http/computer-objects.js";
 import { isPoolId } from "../ids/computer-names.js";
 import {
   type Latency,
@@ -891,6 +891,38 @@ async function operatorComputer(
     return json({ ...woken.status, error: woken.reply.error ?? "wake failed" }, { status: woken.reply.status });
   }
   return json(woken.status, { status: woken.reply.status });
+}
+
+/**
+ * An operator moves an organization's Computer beside the hosts (design 029), or reads where a move
+ * stands. GET: both objects' move status and stored bytes. POST: the new object takes the old one's
+ * place; it refuses while a turn runs unless `force=1`, and `back=1` takes back a move that has not
+ * gone live. Each step is safe to ask for again.
+ */
+async function operatorComputerMove(
+  request: Request,
+  env: Env & PlatformEnv & ComputerEdgeEnv,
+): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "POST") return problem(405, "method_not_allowed", "Method not allowed");
+  const admin = await operatorAdminAccount(request, env);
+  if (admin instanceof Response) return admin;
+  if (!env.COMPUTERS) return problem(503, "not_configured", "Computers are not configured");
+  const url = new URL(request.url);
+  const to = movedName(admin.accountId);
+  const status = async () => ({ old: await computerOf(env, admin.accountId, true).moveStatus(), new: await computerOf(env, to, true).moveStatus() });
+  if (request.method === "GET") return json(await status());
+  // Either end aborts its instance once its state is stored, which fails the call that asked: asked again on a fresh stub, it answers what happened.
+  for (let tries = 1; ; tries++) {
+    try {
+      if (url.searchParams.get("back") === "1") await computerOf(env, to, true).moveBack();
+      else await computerOf(env, to, true).moveArrive(admin.accountId, url.searchParams.get("force") === "1");
+      return json(await status());
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes("move: ")) return json({ error: message.slice(message.indexOf("move: ")), ...(await status()) }, { status: 409 });
+      if (tries >= 3) throw error;
+    }
+  }
 }
 
 /**
@@ -10854,6 +10886,9 @@ export default {
       }
       if (url.pathname === "/v1/egress-ips" && request.method === "GET") {
         return withCors(egressIpsResponse());
+      }
+      if (url.pathname === "/internal/computer/move") {
+        return await operatorComputerMove(request, env as Env & PlatformEnv & ComputerEdgeEnv);
       }
       if (url.pathname === "/internal/computer/status" || url.pathname === "/internal/computer/wake") {
         return await operatorComputer(

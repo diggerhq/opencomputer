@@ -2,6 +2,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
+import { computerOf } from "../src/http/computer-objects.js";
 
 /**
  * Design 029, the move: a Computer's tables copied under the rule's name, the old object frozen.
@@ -109,6 +110,51 @@ describe("moving a Computer under the rule's name", () => {
     await seed("machine:org_move_a", "idle");
     expect(await failure(() => computer("machine:org_move_a").moveArrive("org_move_a"))).toContain("move: this object is in use");
     expect((await computer("org_move_a").moveStatus()).movedTo).toBeNull();
+  });
+
+  it("a caller's stub follows the move, a call and the host's upgrade alike, and waits out an arrival", async () => {
+    const org = "org_move_follow";
+    await seed(org, "idle");
+    const stub = computerOf(env as never, org);
+    expect(await stub.operatorStatus(org)).toBeNull();
+    await arrive(org);
+    // The stub made before the move, and one made after, both land on the new object.
+    expect(await stub.operatorStatus(org)).toBeNull();
+    expect((await computerOf(env as never, org).fetch("https://x/", { headers: { upgrade: "websocket" } })).status).not.toBe(409);
+
+    // An object still arriving is waited for, not reported.
+    const slow = "org_move_slow";
+    await seed(slow, "idle");
+    await inside(`machine:${slow}`, async (instance, state) => {
+      state.storage.sql.exec("INSERT OR REPLACE INTO _move (key, value) VALUES ('arrivingFrom', ?)", slow);
+      instance.move.arrivingFrom = slow;
+    });
+    await computer(slow).moveFreeze(`machine:${slow}`).catch(() => undefined);
+    const waiting = computerOf(env as never, slow).operatorStatus(slow);
+    await arrive(slow);
+    expect(await waiting).toBeNull();
+  });
+
+  it("a move taken back sends callers to the old object again, and can be asked for again", async () => {
+    const org = "org_move_back";
+    await seed(org, "idle");
+    const before = await dump(org);
+    await inside(`machine:${org}`, async (instance, state) => {
+      state.storage.sql.exec("INSERT OR REPLACE INTO _move (key, value) VALUES ('arrivingFrom', ?)", org);
+      instance.move.arrivingFrom = org;
+    });
+    await computer(org).moveFreeze(`machine:${org}`).catch(() => undefined);
+    await computer(`machine:${org}`).moveBack().catch(() => undefined);
+
+    expect(await computer(org).moveStatus()).toMatchObject({ movedTo: null });
+    expect(await computer(`machine:${org}`).moveStatus()).toMatchObject({ movedTo: org, arrivingFrom: null });
+    expect(await failure(() => computer(`machine:${org}`).operatorStatus(org))).toContain(`computer_moved:${org}`);
+    expect(await computerOf(env as never, org).operatorStatus(org)).toBeNull();
+
+    await arrive(org);
+    expect(await dump(`machine:${org}`)).toEqual(before);
+    expect(await computerOf(env as never, org).operatorStatus(org)).toBeNull();
+    expect(await computer(`machine:${org}`).moveStatus()).toMatchObject({ movedTo: null, arrival: { outcome: "live" } });
   });
 
   it("a freeze taken back puts the old object in use again", async () => {

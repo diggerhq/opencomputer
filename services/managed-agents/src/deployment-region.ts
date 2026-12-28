@@ -1,3 +1,4 @@
+import { following } from "./computer-moved.js";
 import { DEPLOYMENT_REGIONS, type DeploymentRegion } from "./protocol.js";
 
 /**
@@ -104,6 +105,8 @@ const HOST_REGION_HINTS: Record<string, DurableObjectLocationHint> = {
 export interface HostRegionEnv {
   /** The Azure region computers are created in; unset where the operator runs the hosts (self-hosted): no hint. */
   AZURE_COMPUTER_REGION?: string;
+  /** The Computer namespace, where the Worker binds it. */
+  COMPUTERS?: unknown;
 }
 
 /** A Durable Object namespace as a Worker here binds it: all of it, or the methods it calls. */
@@ -117,9 +120,12 @@ interface ByName<S> {
  * the hint counts once, at the first `get`, and an object made without it stays where it fell
  * (test/deployment-region.test.ts holds the rule).
  */
-export function besideHosts<S>(namespace: ByName<S>, name: string, env: HostRegionEnv): S {
+export function besideHosts<S>(namespace: ByName<S>, name: string, env: HostRegionEnv, exactly = false): S {
   const placement = hostPlacement(env);
-  return placement ? namespace.getByName(name, placement) : namespace.getByName(name);
+  const at = (name: string) => (placement ? namespace.getByName(name, placement) : namespace.getByName(name));
+  // A Computer may have moved under another name (computer-moved.ts): its stub follows it,
+  // unless the caller is the move itself and means the object of exactly this name.
+  return namespace === env.COMPUTERS && !exactly ? following(at, name) : at(name);
 }
 
 /** `getByName` options placing a new object beside the hosts. */

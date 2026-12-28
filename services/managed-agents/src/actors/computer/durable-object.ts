@@ -135,7 +135,7 @@ import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, un
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
 import { POOL_OBJECT, isPoolId } from "../../ids/computer-names.js";
 import { besideHosts } from "../../deployment-region.js";
-import { ARRIVING, behindTheDoor, MOVED, moveArrive, moveFreeze, movePage, moveState, moveTables, moveThaw, type Arrival, type MovePage, type MoveSource, type MoveState, type MoveTable } from "./move.js";
+import { ARRIVING, behindTheDoor, MOVED, moveArrive, moveBack, moveFreeze, movePage, moveState, moveTables, moveThaw, type Arrival, type MovePage, type MoveSource, type MoveState, type MoveTable } from "./move.js";
 import { ComputerPool, type PoolClaim, type PoolProbeResult, type PoolSlot, type PoolSlotStatus, SLOT_PROBE_TIMEOUT_MS, poolSize } from "../computer-pool/pool.js";
 import { ComputerPreviews } from "./previews.js";
 import { workspaceFile } from "./workspace-file.js";
@@ -801,10 +801,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (stored) return { ...(JSON.parse(stored.value) as Arrival), outcome: "already" };
     const self = this.ctx.id.name ?? "";
     if (!ComputerDurableObject.movable(from, self)) throw new Error("move: not this object's other name");
-    if (!state.arrivingFrom && (this.setting("accountId") || this.lifecycle.row())) throw new Error("move: this object is in use");
-    const namespace = this.env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>;
+    if (!state.arrivingFrom && state.movedTo !== from && (this.setting("accountId") || this.lifecycle.row())) throw new Error("move: this object is in use");
     const source = (): MoveSource => {
-      const stub = besideHosts(namespace, from, this.env);
+      const stub = this.exactly(from);
       return { moveFreeze: (to) => stub.moveFreeze(to, force), moveTables: () => stub.moveTables(), movePage: (table, after, max) => stub.movePage(table, after, max) };
     };
     const arrival = await moveArrive(this.ctx, state, from, self, source, async () => {
@@ -815,6 +814,27 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     await this.ctx.storage.sync();
     this.ctx.abort("computer arrived");
     return arrival;
+  }
+
+  /** The Computer of exactly this name, wherever its organization answers now. */
+  private exactly(name: string): DurableObjectStub<ComputerDurableObject> {
+    return besideHosts(this.env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>, name, this.env, true);
+  }
+
+  /** A move taken back before this object went live: the old one is in use again and this one points at it. */
+  async moveBack(): Promise<void> {
+    const from = this.move!.arrivingFrom;
+    await moveBack(this.ctx, this.move!, async () => {
+      // The thaw aborts the old instance, which fails the call that asked: asked again, it has nothing to do.
+      for (let tries = 1; ; tries++) {
+        try {
+          return await this.exactly(from!).moveThaw();
+        } catch (error) {
+          if (tries >= 3) throw error;
+        }
+      }
+    });
+    this.ctx.abort("computer move taken back");
   }
 
   /** Where this object stands in a move; open to a frozen and an arriving object. */
@@ -3929,5 +3949,5 @@ const MOVE_REFUSED_IN: ReadonlySet<string> = new Set(["provisioning", "resizing"
 behindTheDoor(
   ComputerDurableObject.prototype,
   (self) => (self as unknown as { move?: MoveState }).move,
-  ["moveFreeze", "moveTables", "movePage", "moveThaw", "moveArrive", "moveStatus", "alarm", "fetch", "webSocketMessage", "webSocketClose", "webSocketError", "setting"],
+  ["moveFreeze", "moveTables", "movePage", "moveThaw", "moveArrive", "moveBack", "moveStatus", "exactly", "alarm", "fetch", "webSocketMessage", "webSocketClose", "webSocketError", "setting"],
 );

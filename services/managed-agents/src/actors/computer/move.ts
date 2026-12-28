@@ -10,9 +10,9 @@
 // their instance once the state is stored, so nothing in memory outlives it: in-flight continuations
 // of the old object are dropped, and the new one is built again from the copied tables.
 
-/** What a refused call throws; a resolver reads the prefix and follows the name after it. */
-export const MOVED = "computer_moved:";
-export const ARRIVING = "computer_arriving";
+import { ARRIVING, MOVED } from "../../computer-moved.js";
+
+export { ARRIVING, MOVED };
 
 export interface MoveState {
   movedTo: string | null;
@@ -62,14 +62,6 @@ export function door(state: MoveState): void {
   if (state.movedTo) throw new Error(`${MOVED}${state.movedTo}`);
   if (state.arrivingFrom) throw new Error(ARRIVING);
 }
-
-/** The name a refusal points at; null when the error is not `moved`. Reads through the RPC layer's own prefixes. */
-export function movedTo(error: unknown): string | null {
-  const text = error instanceof Error ? error.message : String(error);
-  const at = text.indexOf(MOVED);
-  return at < 0 ? null : text.slice(at + MOVED.length).trim() || null;
-}
-export const isArriving = (error: unknown): boolean => (error instanceof Error ? error.message : String(error)).includes(ARRIVING);
 
 /**
  * Every method of the class passes the door first, the ones in `open` excepted: one place, so a
@@ -155,6 +147,25 @@ export async function moveThaw(ctx: DurableObjectState, state: MoveState): Promi
 }
 
 /**
+ * A move taken back before the new object went live. Callers that were already sent here must find
+ * their way back, so this object does not become empty and usable: it points at the old one, which
+ * is thawed first.
+ */
+export async function moveBack(ctx: DurableObjectState, state: MoveState, thaw: () => Promise<void>): Promise<void> {
+  const from = state.arrivingFrom;
+  if (!from) throw new Error("move: not arriving");
+  await thaw();
+  const sql = ctx.storage.sql;
+  ctx.storage.transactionSync(() => {
+    sql.exec("DELETE FROM _move WHERE key = 'arrivingFrom' OR key LIKE 'cursor:%' OR key LIKE 'done:%'");
+    write(sql, "movedTo", from);
+  });
+  state.arrivingFrom = null;
+  state.movedTo = from;
+  await ctx.storage.sync();
+}
+
+/**
  * The new object takes the old one's place. Safe to call again after any failure: the cursor is
  * stored with each page, and an object already live answers "already". `source` makes a fresh stub
  * each time, because the old object's abort breaks the stub that asked for it. `arm` runs inside
@@ -171,7 +182,12 @@ export async function moveArrive(
   const sql = ctx.storage.sql;
   const started = Date.now();
   if (read(sql, "arrivedFrom")) return { outcome: "already", pages: 0, rows: 0, ms: 0 };
-  if (state.movedTo) throw new Error(`${MOVED}${state.movedTo}`);
+  if (state.movedTo && state.movedTo !== from) throw new Error(`${MOVED}${state.movedTo}`);
+  if (state.movedTo) {
+    // A move taken back and asked for again: this object stops pointing at the old one and starts over.
+    sql.exec("DELETE FROM _move WHERE key IN ('movedTo', 'frozenAt')");
+    state.movedTo = null;
+  }
   if (!state.arrivingFrom) {
     // Marked, and stored, before the old object freezes: nothing may land on an empty new object.
     write(sql, "arrivingFrom", from);
@@ -185,11 +201,15 @@ export async function moveArrive(
       break;
     } catch (error) {
       // The old object's abort fails the call that asked for it: asked again, it answers "already".
-      // A refusal (`move: …`), or a freeze that never took, leaves the old object in use, so this one steps back.
+      // A refusal (`move: …`) leaves the old object in use and nobody was sent here, so this one steps back.
+      // Anything else leaves it unknown whether the freeze took: this one stays arriving, and the
+      // move is asked for again or taken back (`moveBack`).
       const refused = (error instanceof Error ? error.message : String(error)).includes("move: ");
       if (!refused && tries < FREEZE_TRIES) continue;
-      sql.exec("DELETE FROM _move WHERE key = 'arrivingFrom'");
-      state.arrivingFrom = null;
+      if (refused) {
+        sql.exec("DELETE FROM _move WHERE key = 'arrivingFrom'");
+        state.arrivingFrom = null;
+      }
       throw error;
     }
   }
