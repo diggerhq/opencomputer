@@ -804,6 +804,31 @@ describe("the feed: Slack ends holding what the log holds", () => {
     expect(world.feed.cursor).toEqual({ epoch: 2, seq: 4 });
   });
 
+  it("the fold begins again from what was kept, which does not know a message Slack has: that message is closed as it stands", async () => {
+    const world = new World();
+    await world.append([asked]);
+    // Begun and streaming, and not kept: a block is open.
+    await world.stream("b1", words(1, 5));
+    await world.append([ev("tool.started", { callId: "c1", toolName: "t1", input: {} })]);
+    await tick(2_000);
+    expect(world.feed.cursor.seq, "kept before the message was made").toBeLessThan(2);
+    expect(Object.keys((JSON.parse(world.kept) as Kept).saved.fold.msgs)).toEqual([]);
+    expect(world.slack.shown).toEqual([`${w(1, 5)} t1 (streaming)`]);
+    // Another generation takes the log from its start and runs another turn: nothing in the log makes that message.
+    world.turn(1);
+    const from = world.slack.calls.length;
+    const next = (e: Reported): Reported => ({ ...e, turnId: "t2" });
+    world.hold(world.number([asked, said("b3", 21, 25), done].map(next)));
+    await world.settle();
+    expect(world.restarts).toEqual(["reset"]);
+    expect(world.shortened, "nothing a person saw is taken back").toEqual([]);
+    const first = world.slack.messages[0]!;
+    expect(first.open, "not left streaming").toBe(false);
+    expect(world.slack.shown, "and no shorter").toEqual([`${w(1, 5)} t1`, w(21, 25)]);
+    const to = world.slack.calls.slice(from).flatMap((c) => (c.to === "message" && "ts" in c.intent && c.intent.ts === "1.1" ? [c.intent] : []));
+    expect(to, "one stop, which carries nothing").toMatchObject([{ op: "stop", chunks: [] }]);
+  });
+
   it("the log is past the place that was read, in a place the log lost: it begins at the log's end", async () => {
     const world = await begun2();
     world.log.splice(1);

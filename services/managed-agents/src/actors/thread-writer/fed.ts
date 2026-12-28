@@ -52,10 +52,27 @@ export class Fed {
   /** Where the text of the last shadow call that carried some ended. */
   private covered: { item: string; offset: number } | undefined;
   private made = 0;
+  /** Set by `leave`: until the closes it asked for are answered. No feed is given out after it. */
+  private leaving: Promise<void> | undefined;
   /** The turn of the call that is being handed to the dispatch, when the call names one. */
   private calling: string | undefined;
 
   constructor(private readonly o: FedOptions) {}
+
+  /**
+   * The session is being deleted (the object's `erase`, before it forgets): every message the feed has open is closed
+   * as it stands, and nothing said of the session is folded from here on. An object that woke has what it kept, and
+   * closes what is open in that; the log is not read for it. Resolves when the closes are answered, which is when
+   * the object may forget: a stop needs the row and the dispatch, and both go with the rest.
+   */
+  leave(): Promise<void> {
+    if (this.leaving) return this.leaving;
+    const row = read(this.o.sql);
+    // Nothing kept and no feed here: no message is open.
+    const feed = row && (this.now?.session === row.session || row.fold !== null) ? this.feed(row.session, false) : undefined;
+    this.leaving = feed ? feed.retire() : Promise.resolve();
+    return this.leaving;
+  }
 
   /** The session is deleted (the object's `erase`): the Feed sends and stores nothing more, and what it held goes. */
   end(): void {
@@ -96,8 +113,8 @@ export class Fed {
     if (!feed) return 0;
     const before = feed.stands.seq;
     const { seq, busy } = await feed.reread(REREAD_MS);
-    // Deleted while the log was read: nothing is said or armed for it.
-    if (retired(this.o.sql)) return 0;
+    // Deleted while the log was read, or being deleted: nothing is said or armed for it.
+    if (retired(this.o.sql) || this.leaving) return 0;
     // What the thread was not told and the log held: how often the feed's calls are lost. An upper bound: events said
     // while the read was out count too. `woke`: the alarm woke this object, which reads from the stored cursor whether
     // or not a call was lost, so its count says nothing about loss.
@@ -134,7 +151,7 @@ export class Fed {
    */
   private feed(session: string, woke = true): Feed | undefined {
     const row = read(this.o.sql);
-    if (!row || row.session !== session) return undefined;
+    if (!row || row.session !== session || this.leaving) return undefined;
     const mine = this.now?.session === session;
     if (mine && this.now!.generation === row.generation && this.now!.holder === row.holder) return this.now!.feed;
     // The thread shows another session by now, or another holder writes it: the one before sends nothing more.
