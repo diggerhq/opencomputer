@@ -19,7 +19,7 @@ import { computerOf, logOf, slackOf, type ActorEnv } from "../addresses.js";
 import { REREAD_MS, REREAD_PURPOSE, type ThreadFed, type ThreadOpen, type ThreadPost, type ThreadState, type ThreadWriterRpc } from "./contract.js";
 import { Fed } from "./fed.js";
 import type { At, FedDelta, FedEvent, FeedOptions } from "./feed.js";
-import { LOST, oweLost, reportLost, sendLost, type LostRecord } from "./lost.js";
+import { LOST, lostDue, oweLost, reportLost, sendLost, type LostRecord } from "./lost.js";
 import { owePost, sendPost, took } from "./posts.js";
 import { SlackPlace } from "./slack-thread.js";
 import { STEPS, bind, erase, holds, read, retired } from "./store.js";
@@ -84,6 +84,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
   async open(input: ThreadOpen): Promise<void> {
     this.stored();
     // One commit, before the turn has output: a message that text opens then waits for no write (`ahead`).
+    let lost = false;
     const platform = this.sql.transaction(() => {
       const was = read(this.sql);
       const refused = bind(this.sql, input);
@@ -95,6 +96,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
         return false;
       }
       this.org = input.org;
+      lost = lostDue(this.sql, input.session);
       // The fold is there before the turn's first event; one that begins now has missed nothing.
       const live = this.fed.opened(input.session, was === null, input.head);
       // What is said from here on may be lost: the log is read again while the turn runs (the outbox's alarm, shared).
@@ -106,6 +108,8 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     });
     // The token too is there before the first text needs it.
     if (platform) this.ctx.waitUntil(this.to(input.org, input.surface.thread).slack.ready().catch(() => undefined));
+    // Not waited for: the turn does not wait for what an earlier one could not show.
+    if (lost) this.ctx.waitUntil(this.sendOwed());
   }
 
   async events(input: ThreadFed & { events: FedEvent[] }): Promise<void> {

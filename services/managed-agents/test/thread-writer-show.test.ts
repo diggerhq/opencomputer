@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Heard } from "../../../computer/contracts/slack/thread-fold.js";
 import type { ThreadPost } from "../src/actors/thread-writer/contract.js";
 import { fresh, sender, Show, type Saved, type ShowInput } from "../src/actors/thread-writer/show.js";
-import { goneTable, LOST, LOST_FOR_MS, lostGroup, oweLost, reportLost, sendLost, type LostRecord } from "../src/actors/thread-writer/lost.js";
+import { goneTable, LOST, LOST_FOR_MS, lostDue, lostGroup, oweLost, reportLost, sendLost, type LostRecord } from "../src/actors/thread-writer/lost.js";
 import { owePost, sendPost } from "../src/actors/thread-writer/posts.js";
 import { named, SlackPlace } from "../src/actors/thread-writer/slack-thread.js";
 import { SlackApiError, type slackRequest } from "../src/channels/slack-api.js";
@@ -886,6 +886,35 @@ describe("the failure outbox", () => {
     expect(sent.at(-1)).toBeLessThan(LOST_FOR_MS);
     expect(events.filter((e) => e.event !== "thread.lost_owed")).toMatchObject([{ event: "thread.lost_dropped", reason: "late" }]);
     expect(owed.groups(sql)).toEqual([]);
+  });
+
+  it("a turn of the session has its records tried at once, however often, and begins the ten minutes of a missing session again", async () => {
+    const sql = sqlite();
+    migrate(sql, STEPS);
+    expect(lostDue(sql, to.session)).toBe(false);
+    oweLost(sql, to, "ses_a/one", { what: "reply" });
+    oweLost(sql, { ...to, session: "ses_b" }, "ses_b/one", { what: "reply" });
+    const tried: string[] = [];
+    let answer: string | undefined = "session_not_found";
+    const emit = vi.fn();
+    const run = () => owed.run(sql, (_, body) => sendLost(sql, body as LostRecord, async (r) => (tried.push(r.idempotencyKey), answer), emit), Date.now(), emit);
+    await run();
+    // A host with a rebuilt disk, asked just before the turn gives it the session: past the ten minutes, and not dropped.
+    await vi.advanceTimersByTimeAsync(11 * 60_000);
+    tried.length = 0;
+    for (let turn = 0; turn < 40; turn++) {
+      expect(lostDue(sql, to.session)).toBe(true);
+      await run();
+      answer = "invalid_request";
+    }
+    expect(tried.filter((key) => key === "ses_a/one")).toHaveLength(40);
+    expect(owed.groups(sql)).toContain(lostGroup(to.session));
+    expect(emit).not.toHaveBeenCalledWith("thread.lost_dropped", expect.objectContaining({ kind: "message", reason: "late" }), "warn");
+    expect(emit).not.toHaveBeenCalledWith("owed.dead", expect.anything(), "error");
+    answer = undefined;
+    lostDue(sql, to.session);
+    await run();
+    expect(owed.groups(sql)).not.toContain(lostGroup(to.session));
   });
 
   it("the object goes after the host took a record and before its answer: the same call is made again, and the log holds it once", async () => {

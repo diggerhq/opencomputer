@@ -5,7 +5,9 @@ import type { ActorEnv } from "../src/actors/addresses.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
 import { claimThreadWriter } from "../src/actors/thread-writer/contract.js";
 import type { ThreadWriterDurableObject } from "../src/actors/thread-writer/durable-object.js";
+import { oweLost, type LostRecord } from "../src/actors/thread-writer/lost.js";
 import { seal } from "../src/crypto/seal.js";
+import type { Sql } from "../src/durable/sql.js";
 import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../src/http/slack/webhooks.js";
 import { entryIdFor, sessionIdFor, turnIdFor } from "../src/ids/slack-ids.js";
 import { memberId } from "../src/ids/session-ids.js";
@@ -1325,6 +1327,29 @@ describe("a session's thread writer (design 029, S6)", () => {
       const tables = all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf%' ESCAPE '\\' AND name NOT LIKE 'sqlite%' AND name <> '_migrations'").map((t) => t.name as string);
       return { rows: tables.filter((t) => all(`SELECT * FROM "${t}"`).length > 0), alarm: await state.storage.getAlarm() };
     });
+  it("asks the machine for the session's owed failure record when a turn is announced, and the turn does not wait for the answer", async () => {
+    const key = await thread("org_lost", "5.1", "cs_a");
+    const { id } = await holding("org_lost", key, "cs_a");
+    const answer = Promise.withResolvers<undefined>();
+    const asked: string[] = [];
+    await runInDurableObject(writerOf(id), (o) => {
+      const writer = o as unknown as { sql: Sql; record(lost: LostRecord): Promise<string | undefined> };
+      writer.record = (lost) => (asked.push(lost.idempotencyKey), answer.promise);
+      oweLost(writer.sql, { org: "org_lost", session: "cs_a", surface: "sf_1" }, "cs_a/one", { what: "reply" });
+      // Tried while the machine was parked: the next try is an hour away.
+      writer.sql.exec("UPDATE _owed SET at = ?, tries = 4", Date.now() + 3_600_000);
+    });
+    const owes = () => writerSeam(id, (exec) => exec("SELECT key FROM _owed").length);
+    await writerOf(id).open({ ...opened("org_lost", key, "cs_a"), dispatched: 2 } as never);
+    expect(asked).toEqual(["cs_a/one"]);
+    expect(await owes()).toBe(1);
+    await writerSeam(id, () => answer.resolve(undefined));
+    await until(async () => (await owes()) === 0);
+    // Nothing owed: a turn asks for nothing.
+    await writerOf(id).open({ ...opened("org_lost", key, "cs_a"), dispatched: 3 } as never);
+    expect(asked).toHaveLength(1);
+  });
+
   const erased = { rows: ["retired"], alarm: null };
   const until = async (done: () => Promise<boolean>) => {
     for (let i = 0; i < 200; i++) {

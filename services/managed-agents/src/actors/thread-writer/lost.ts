@@ -15,8 +15,8 @@ export const lostGroup = (session: string) => `${LOST}:${session}`;
 const HOUR_MS = 60 * 60_000;
 /** The host knows a key for 24 h after it took it. Said again later the fact is recorded twice, so none is sent this long after it was owed. */
 export const LOST_FOR_MS = 23 * HOUR_MS;
-/** Waits between tries: the hours go past `LOST_FOR_MS`, which ends it before the dead list would. */
-const SCHEDULE = [60_000, 5 * 60_000, 15 * 60_000, ...Array.from({ length: 24 }, () => HOUR_MS)];
+/** Waits between tries. `LOST_FOR_MS` alone ends them, not their number: each turn of the session adds one (`lostDue`). */
+const SCHEDULE = { first: [60_000, 5 * 60_000, 15 * 60_000], every: HOUR_MS };
 /** The host's answer when it has neither the session nor its journal. A host with a rebuilt disk says so too until the session is given back to it. */
 const GONE = "session_not_found";
 /** Answered so for this long, the session does not come back. */
@@ -68,6 +68,19 @@ export async function sendLost(sql: Sql, lost: LostRecord, record: (lost: LostRe
   if (code !== undefined && (code !== GONE || goneFor(sql, key) < GONE_FOR_MS)) throw new Error(code);
   sql.exec("DELETE FROM lost_gone WHERE key = ?", key);
   if (expired || code === GONE) emit("thread.lost_dropped", { reason: expired ? "late" : "gone", kind: lost.params.data.item.kind, age_ms: age }, "warn");
+}
+
+/**
+ * A turn of the session goes to its host, so the host is there: what is owed the session is due now, not at its next
+ * hour. What the host answered before says nothing any more: with the turn it is given a session it did not have, so
+ * the ten minutes begin again. False when nothing is owed, and nothing is written. Run the outbox after.
+ */
+export function lostDue(tx: Sql, session: string): boolean {
+  const group = lostGroup(session);
+  if (!owed.pending(tx, group)) return false;
+  tx.exec("DELETE FROM lost_gone WHERE substr(key, 1, ?) = ?", group.length + 1, `${group}:`);
+  owed.due(tx, group);
+  return true;
 }
 
 /** How long ago this record was first answered `GONE`; the first time, now. */
