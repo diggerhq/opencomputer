@@ -5,6 +5,7 @@ import { fileCalls, type SlackFile } from "../../../../../computer/contracts/sla
 import { fixedLength } from "../../attachments/store.js";
 import { slackRequest, SlackApiError } from "../../channels/slack-api.js";
 import type { Call, Outside, Reply } from "../../durable/dispatch.js";
+import { RetryAfter } from "../../durable/outbox.js";
 import type { SlackThread } from "./contract.js";
 
 export interface Bot {
@@ -52,8 +53,8 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
     this.bot ??= (await this.o.bot()) ?? undefined;
   }
 
-  call(call: Call): Promise<Reply> {
-    return this.asBot((bot) => this.send(bot, call));
+  call(call: Call, current: () => boolean = () => true): Promise<Reply> {
+    return this.asBot((bot) => current() ? this.send(bot, call) : Promise.resolve({ did: "refused", code: "stale" }));
   }
 
   /**
@@ -67,7 +68,7 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
       this.asBot(async (bot) => {
         const bytes = await stored().catch(() => null);
         const waited = Date.now() - from;
-        if (!bytes) return waited < STORING_MS ? { did: "limited", ms: askAgain(waited) } : { did: "refused", code: "not_stored" };
+        if (!bytes) return waited < STORING_MS ? { did: "limited", ms: askAgain(waited), storing: true } : { did: "refused", code: "not_stored" };
         const reply = await this.put(bot, file, bytes);
         if (!bytes.locked) await bytes.cancel().catch(() => undefined);
         return reply;
@@ -102,7 +103,7 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
 
   private async asBot(attempt: (bot: Bot) => Promise<Reply>): Promise<Reply> {
     try {
-      await this.ready();
+      if (!this.bot) await this.ready();
     } catch {
       return { did: "limited", ms: 1_000 }; // nothing was sent
     }
@@ -126,22 +127,36 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
     await this.ready();
     if (!this.bot) throw new Error("not_connected");
     const { channel, ts } = this.o.thread;
-    const page = await this.request()(
-      this.bot.token,
-      "conversations.replies",
-      { channel, ts, oldest: ((since - SKEW_MS) / 1_000).toFixed(6), inclusive: true, include_all_metadata: true, limit: PAGE },
-      "GET",
-    );
-    const user = this.bot.user;
-    const ours = ((page.messages ?? []) as Read[]).filter((m) => m.ts !== ts && m.user === user);
-    const found =
-      call.method === SHARE
-        ? ours.flatMap((m) => m.files ?? []).find((f) => sameFile(f, call, (id) => this.o.taken(id)))?.id
-        : call.method === "chat.startStream"
-          ? ours.find((m) => m.metadata?.event_type !== EVENT && !m.files && !this.o.taken(m.ts) && begins(m, call))?.ts
-          : ours.find((m) => m.metadata?.event_type === EVENT && m.metadata.event_payload?.key === key)?.ts;
-    if (!found && page.has_more) throw new Error("the thread went on past one page");
-    return found;
+    const { token, user } = this.bot;
+    const ours: Read[] = [];
+    let cursor = "";
+    for (let n = 0; ; n++) {
+      const page = await this.request()(
+        token,
+        "conversations.replies",
+        { channel, ts, oldest: ((since - SKEW_MS) / 1_000).toFixed(6), inclusive: true, include_all_metadata: true, limit: PAGE, ...(cursor ? { cursor } : {}) },
+        "GET",
+      ).catch((error: unknown) => {
+        if (error instanceof SlackApiError && LIMITED.has(error.code)) throw new RetryAfter("replies limited", error.retryAfterMs || 1_000);
+        throw error;
+      });
+      if (!Array.isArray(page.messages)) throw new Error("missing replies");
+      ours.push(...(page.messages as Read[]).filter((m) => m.ts !== ts && m.user === user));
+      const next = (page.response_metadata as { next_cursor?: string } | undefined)?.next_cursor;
+      if (!next && !page.has_more) break;
+      if (!next || n >= 9) throw new Error("incomplete replies");
+      cursor = next;
+    }
+    if (call.method === SHARE) {
+      const files = ours.flatMap((m) => m.files ?? []);
+      const { id, title } = shared(call.args);
+      if (files.some((f) => f.id === id)) return id;
+      return unique(files.filter((f) => f.title === title && !this.o.taken(f.id)).map((f) => f.id));
+    }
+    if (call.method === "chat.startStream") {
+      return unique(ours.filter((m) => m.metadata?.event_type !== EVENT && !m.files && !this.o.taken(m.ts) && begins(m, call)).map((m) => m.ts));
+    }
+    return ours.find((m) => m.metadata?.event_type === EVENT && m.metadata.event_payload?.key === key)?.ts;
   }
 
   private request(): typeof slackRequest {
@@ -168,9 +183,9 @@ function ended(method: string, error: unknown): Reply {
 
 const shared = (args: Record<string, unknown>) => (args.files as [{ id: string; title: string }])[0];
 
-function sameFile(f: { id: string; title?: string }, call: Call, taken: (id: string) => boolean): boolean {
-  const { id, title } = shared(call.args);
-  return f.id === id || (f.title === title && !taken(f.id));
+function unique(ids: string[]): string | undefined {
+  if (ids.length > 1) throw new Error("ambiguous Slack create");
+  return ids[0];
 }
 
 /** The call with what `find` knows its message by. */
@@ -196,5 +211,6 @@ function begins(m: Read, call: Call): boolean {
   const all = plain(`${m.text ?? ""} ${JSON.stringify(m.blocks ?? "")}`);
   const said = plain(first.text ?? first.title ?? "");
   if (!said) return false;
-  return first.type === "markdown_text" ? plain(m.text ?? "").startsWith(said) : all.includes(said);
+  const text = plain(m.text ?? "");
+  return first.type === "markdown_text" ? text.length > 0 && (text.startsWith(said) || said.startsWith(text)) : all.includes(said);
 }

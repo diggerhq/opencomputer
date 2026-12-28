@@ -91,7 +91,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
       taken: (ts) => dispatch.made(ts),
     });
     const dispatch: Dispatch = new Dispatch(this.sql, {
-      call: (call) => slack.call(call),
+      call: (call, current) => slack.call(call, current),
       find: (key, call, since) => slack.find(key, call, since),
       holds: (generation) => holds(this.sql, generation),
       recovered: (found) => this.emit("thread.recovered", { found }),

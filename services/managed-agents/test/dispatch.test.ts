@@ -159,7 +159,7 @@ describe("dispatch", () => {
     });
   });
 
-  it("ahead, a create leaves before its row is written; an instance that finds the mark looks once before its first", async () => {
+  it("ahead, a create leaves before its row is written; a replay checks missing keys until level", async () => {
     await withThread("ahead", async (sql, thread) => {
       const order: string[] = [];
       const d = thread.dispatch({ ...sql, exec: (query, ...params) => (/^(INSERT|UPDATE)/.test(query) && order.push("write"), sql.exec(query, ...params)) });
@@ -178,19 +178,19 @@ describe("dispatch", () => {
       await next.owed(post("n", "notice"), "n");
       expect(await next.create("c", post("c", "three"), 1)).toEqual({ type: "done", id: "m3", earlier: true });
       expect(await next.create("d", post("d", "four"), 1)).toEqual({ type: "done", id: "m5" });
-      expect(thread.reads).toBe(1);
+      expect(thread.reads).toBe(2);
 
       // Ended in order: the next instance has nothing to look for.
       next.level();
       const later = thread.dispatch(sql);
       later.ahead();
       await later.create("e", post("e", "five"), 1);
-      expect(thread.reads).toBe(1);
+      expect(thread.reads).toBe(2);
 
       await thread.dispatch(sql).create("f", post("f", "six"), 1);
       thread.unreadable = true;
       await thread.dispatch(sql).create("g", post("g", "seven"), 1);
-      expect(thread.recovered).toEqual(["found", "absent", "unreadable"]);
+      expect(thread.recovered).toEqual(["found", "absent", "absent", "unreadable"]);
     });
   });
 
@@ -249,7 +249,7 @@ describe("dispatch", () => {
     });
   });
 
-  it("an owed post takes its turn in the queue; a limited or lost one waits in its row, not in the queue", async () => {
+  it("an owed post holds its place through a limit and recovery", async () => {
     await withThread("owed", async (sql, thread) => {
       const d = thread.dispatch(sql);
       const run = (now: number) => owed.run(sql, (_call, body) => d.owed((body as { call: Call }).call, (body as { key?: string }).key).then(() => {}), now, () => undefined);
@@ -260,10 +260,10 @@ describe("dispatch", () => {
       await running;
       expect(thread.texts).toEqual(["notice", "answer"]);
 
-      thread.faults = { post: ["lost"] };
+      thread.faults = { post: ["limit", "dropped", "lost"] };
       owe("n2", "second");
-      await run(Date.now());
-      await d.once(append("m2", " goes on"), 1);
+      await Promise.all([run(Date.now()), d.once(append("m2", " goes on"), 1)]);
+      expect(thread.calls.slice(-4)).toEqual(["post", "post", "post", "append"]);
       expect(thread.texts).toEqual(["notice", "answer goes on", "second"]);
       await run(Date.now() + 5_000);
       expect(thread.texts).toEqual(["notice", "answer goes on", "second"]);
@@ -272,5 +272,45 @@ describe("dispatch", () => {
       thread.faults = { post: ["refuse"] };
       expect(await d.owed(post("n3", "never"), "n3")).toBe("channel_not_found");
     });
+  });
+});
+
+it("releases the queue after persistent limits", async () => {
+  await withThread("persistent-limit", async (sql, thread) => {
+    thread.faults = { post: Array(20).fill("limit") };
+    const d = thread.dispatch(sql);
+    expect(await d.create("a", post("a", "one"), 1)).toMatchObject({ type: "failed" });
+    expect(await d.repeat(update("1", "two"), 1)).toEqual({ type: "done" });
+  });
+});
+
+it("searches from the send even when the timeout is longer than clock skew", async () => {
+  await withThread("long-timeout", async (sql, thread) => {
+    const sent = thread.clock;
+    let sends = 0;
+    const d = new Dispatch(sql, {
+      holds: () => true,
+      now: () => thread.clock,
+      sleep: async (ms) => void (thread.clock += ms),
+      call: async () => {
+        sends++;
+        thread.clock += 10_000;
+        return { did: "unknown", code: "timeout" };
+      },
+      find: async (_key, _call, since) => since <= sent ? "1" : undefined,
+    });
+    expect(await d.create("a", post("a", "once"), 1)).toEqual({ type: "done", id: "1" });
+    expect(sends).toBe(1);
+  });
+});
+
+it("does not spend the recovery lookup on a file that becomes ready first on replay", async () => {
+  await withThread("reordered", async (sql, thread) => {
+    thread.dispatch(sql).ahead();
+    thread.messages.push({ id: "m1", key: "a", text: "already there" });
+    const next = thread.dispatch(sql);
+    await next.create("file", post("file", "file"), 1);
+    await next.create("a", post("a", "already there"), 1);
+    expect(thread.texts).toEqual(["already there", "file"]);
   });
 });

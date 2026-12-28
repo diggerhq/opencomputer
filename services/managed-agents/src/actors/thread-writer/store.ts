@@ -60,8 +60,7 @@ export function bind(sql: Sql, o: ThreadOpen): void {
 
 /** Whether a call made under `generation` may be sent: the platform holds the thread, and it has not changed hands since. */
 export function holds(sql: Sql, generation: number): boolean {
-  const now = read(sql);
-  return now !== null && now.holder === "platform" && now.generation === generation;
+  return sql.exec("SELECT 1 FROM thread WHERE k = 1 AND holder = 'platform' AND generation = ?", generation).length > 0;
 }
 
 /** Move the cursor and the fold together, inside the caller's transaction with the calls they owe. */

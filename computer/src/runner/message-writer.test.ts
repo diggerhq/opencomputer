@@ -144,3 +144,14 @@ it('a driver that finds a stream open and does not know what it holds has the me
   expect(step(s, { type: 'unknown', at: 2 }).intent).toEqual({ op: 'stop', ts: '1', chunks: [] });
   expect(step(s, { type: 'done', at: 3 }).intent).toEqual({ op: 'update', ts: '1', blocks: [{ type: 'markdown', text: 'one' }] });
 });
+
+it('posts only the tail when Slack ends a stream and refuses its replacement', () => {
+  const s = writer({ streaming: true, flushMs: 0, gated: false });
+  step(s, { type: 'text', at: 0, delta: 'first ' });
+  expect(step(s, { type: 'wake', at: 0 }).intent?.op).toBe('start');
+  step(s, { type: 'done', at: 1, ts: '1' });
+  step(s, { type: 'text', at: 2, delta: 'tail' });
+  expect(step(s, { type: 'wake', at: 2 }).intent?.op).toBe('append');
+  expect(step(s, { type: 'failed', at: 3, code: 'message_not_in_streaming_state' }).intent?.op).toBe('start');
+  expect(step(s, { type: 'failed', at: 4, code: 'missing_scope' }).intent).toMatchObject({ op: 'post', blocks: [{ text: 'tail' }] });
+});

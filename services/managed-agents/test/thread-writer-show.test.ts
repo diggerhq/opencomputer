@@ -201,7 +201,7 @@ class Thread {
     const { request, fetch } = this.slack.reach(alive);
     const slack: SlackPlace = new SlackPlace({ thread, bot: async () => ({ token: "t", user: "UBOT" }), taken: (id) => dispatch.made(id), request: (...a) => (this.order.push(a[1]), request(...a)), fetch });
     const dispatch: Dispatch = new Dispatch(sql, {
-      call: (call) => slack.call(call),
+      call: (call, current) => slack.call(call, current),
       find: (key, call, since) => slack.find(key, call, since),
       holds: (g) => g === this.generation,
       recovered: (what) => void this.found.push(what),
@@ -377,10 +377,10 @@ describe("a thread, from the log to Slack", () => {
     t.slack.faults = { "chat.postMessage": ["lost"] };
     const call = named({ method: "chat.postMessage", args: { channel: "C1", thread_ts: thread.ts, blocks: ["notice"] } }, "post:n");
     const post = () => t.dispatch.owed(call, "post:n");
-    const first = expect(post()).rejects.toThrow("request_timeout");
+    const first = post();
     setTimeout(() => void post(), 10_000);
     expect(await t.play(turn())).toEqual(["notice", w(1, 20), "a.png", w(21, 40)]);
-    await first;
+    expect(await first).toBeUndefined();
   });
 
   it("any run of faults, seeded: the thread ends holding what the log holds, once", async () => {
@@ -410,4 +410,101 @@ describe("a thread, from the log to Slack", () => {
     }
     expect(wrong).toEqual([]);
   }, 30_000);
+});
+
+describe("Slack delivery boundaries", () => {
+  const bot = async () => ({ token: "t", user: "UBOT" });
+  const start = { method: "chat.startStream", args: { chunks: [{ type: "markdown_text", text: "Hello" }] } };
+
+  it("starts the request synchronously with a warm token, before the ahead row", async () => {
+    const request = vi.fn(async () => ({ ts: "1" }));
+    const place = new SlackPlace({ thread, bot, taken: () => false, request });
+    await place.ready();
+    const sent = place.call(start);
+    expect(request).toHaveBeenCalledTimes(1);
+    await sent;
+  });
+
+  it("never takes the first of two streams with the same opening", async () => {
+    const messages = ["Hello Alice", "Hello Bob"].map((text, i) => ({ user: "UBOT", text, ts: String(i) }));
+    const place = new SlackPlace({ thread, bot, taken: () => false, request: async () => ({ messages }) });
+    await expect(place.find("a", start, START)).rejects.toThrow();
+  });
+
+  it("looks beyond the first page for a post and respects its metadata", async () => {
+    const { metadata } = named({ method: "chat.postMessage", args: {} }, "a").args;
+    const place = new SlackPlace({
+      thread, bot, taken: () => false,
+      request: async (_token, _method, args) => args.cursor === "more"
+        ? { messages: [{ user: "UBOT", ts: "2", metadata }] }
+        : { messages: [], response_metadata: { next_cursor: "more" }, has_more: true },
+    });
+    expect(await place.find("a", { method: "chat.postMessage", args: {} }, START)).toBe("2");
+  });
+
+  it("recovers a lost update by repeating it after streaming is refused", async () => {
+    const t = new Thread();
+    t.slack.faults = { "chat.startStream": ["refuse"], "chat.update": ["lost"] };
+    expect(await t.play([asked, ...says(30), ended])).toEqual([w(1, 30)]);
+    expect(t.slack.faults["chat.update"]).toEqual([]);
+  });
+});
+
+it("counts a join even when another held note is already armed", () => {
+  const saved = fresh({ session: { cwd: "/w", mode: "default" } });
+  const show = new Show(saved, { send: () => new Promise(() => {}) });
+  const message = { type: "message", person: "U1", addressed: true } as const;
+  show.give({ ...message, turn: "one" });
+  show.give({ ...message, turn: "two" });
+  const before = saved.fold.jobs;
+  show.give({ ...message, turn: "three" });
+  expect(saved.fold.jobs).toBe(before + 1);
+  expect(saved.fold.timers.filter((timer) => timer.kind === "held")).toHaveLength(1);
+  show.end();
+});
+
+it("finds a card by metadata after losing its answer", async () => {
+  const t = new Thread();
+  t.slack.faults = { "chat.postMessage": ["lost"] };
+  const block = { type: "markdown", text: "notice" };
+  const card = { log: record({ t: "card", text: "notice", blocks: [block] }) };
+  expect(await t.play([asked, ...says(5), card, ended])).toEqual([w(1, 5), "notice"]);
+  expect(t.slack.calls).toContain("conversations.replies");
+});
+
+it("checks authority again after refreshing a revoked token", async () => {
+  let current = true;
+  let reads = 0;
+  const request = vi.fn(async () => {
+    throw new SlackApiError("chat.postMessage", "rejected", "token_revoked");
+  });
+  const place = new SlackPlace({
+    thread,
+    bot: async () => {
+      if (++reads === 2) current = false;
+      return { token: String(reads), user: "UBOT" };
+    },
+    taken: () => false,
+    request,
+  });
+  expect(await place.call({ method: "chat.postMessage", args: {} }, () => current)).toEqual({ did: "refused", code: "stale" });
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["chat.delete", "message_not_found", "done"],
+  ["chat.update", "message_not_found", "refused"],
+  ["chat.postMessage", "is_archived", "refused"],
+  ["chat.startStream", "token_revoked", "refused"],
+  ["chat.appendStream", "request_timeout", "unknown"],
+])("classifies %s after %s", async (method, code, did) => {
+  const place = new SlackPlace({
+    thread,
+    bot: async () => ({ token: "t", user: "UBOT" }),
+    taken: () => false,
+    request: async () => {
+      throw new SlackApiError(method, code === "request_timeout" ? "uncertain" : "rejected", code);
+    },
+  });
+  expect(await place.call({ method, args: {} })).toMatchObject({ did });
 });
