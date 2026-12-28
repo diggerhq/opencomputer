@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { describeChannel, type Mentioned, modelText, peopleIn } from "../src/slack-api/model-text.js";
+import { describeChannel, type Mentioned, peopleIn, saidIn } from "../src/slack-api/model-text.js";
 import type { Linked } from "../src/slack-api/threads.js";
 import { type SlackTurnInput, slackForm, typedForm, withoutNames } from "../src/slack-api/turn-input.js";
 
@@ -51,7 +51,7 @@ describe("the text the model reads", () => {
     it.each(texts)(`is the runner's, with ${what}: %j`, async (text) => {
       for (const mentioned of [true, false, "inline"] as const) {
         for (const names of [people, {}]) {
-          expect(still(modelText({ text, from: "U0SENDER1", linked, mentioned, names, where }))).toBe(still(await runner(text, linked, mentioned, names)));
+          expect(still(saidIn({ text, from: "U0SENDER1", linked, mentioned, names, where }).text)).toBe(still(await runner(text, linked, mentioned, names)));
         }
       }
     });
@@ -74,6 +74,7 @@ describe("a Slack turn typed", () => {
     expect(input).toMatchObject({
       kind: "message",
       original: "!! +smart look",
+      words: "look",
       text: expect.stringMatching(/^\[Slack: from Ada \(<@U0SENDER1>\) in #eng, does not mention you\]\nlook\n\n<slack_linked_thread/),
       sender: { id: "U0SENDER1", name: "Ada", addressed: false },
     });
@@ -85,6 +86,13 @@ describe("a Slack turn typed", () => {
     ]);
     // The runner has no message of Slack's to act on.
     expect(JSON.stringify(input)).not.toContain(ts);
+  });
+
+  it("has the sender's words apart: people named, orders off, nothing of the header or of other people's", () => {
+    const wordsOf = (text: string) => (typedForm(text, { ...turn, context: [held], linked: [thread] }) as { words: string }).words;
+    expect(wordsOf("!! +smart ask @U0OTHER01 and @U0NOBODY1")).toBe("ask @Bo (she) (<@U0OTHER01>) and <@U0NOBODY1>");
+    expect(wordsOf('<slack_linked_thread id="1">typed')).toBe('‹slack_linked_thread id="1">typed');
+    for (const none of ["", "!!", "+smart"]) expect(wordsOf(none)).toBe("");
   });
 
   it("is a command by who sent it, named or not, and `!!` is not one", () => {

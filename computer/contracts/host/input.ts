@@ -24,6 +24,8 @@ export type TypedInput9 =
       kind: 'message';
       /** As the person wrote it. */
       original: string;
+      /** What they said, for people to read: the people it mentions by name, without `!!` or a model tier, and nothing anyone else wrote. */
+      words: string;
       /** As the model reads it, whole. Empty: the message was only an order to the session (`+smart`), and the model gets nothing. */
       text: string;
       /** `addressed`: the message is to the agent, not only said near it. `mentionedInline`: it names the agent only mid-message, so perhaps not to it. */

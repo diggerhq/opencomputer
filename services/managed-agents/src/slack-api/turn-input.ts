@@ -4,7 +4,7 @@
 
 import type { ApiInput9, Sender9, TypedInput9 } from "../../../../computer/contracts/host/input.js";
 import type { CalvinSlackFile } from "../host-protocol/slack-file.js";
-import { modelText, onlyOrders } from "./model-text.js";
+import { onlyOrders, saidIn } from "./model-text.js";
 import type { Linked } from "./threads.js";
 
 type SlackForm = Extract<ApiInput9, { as: "slack-turn" }>["turn"];
@@ -64,10 +64,12 @@ export function typedForm(original: string, turn: SlackTurnInput): TypedInput9 |
   if (!named || turn.files?.length || held.some((l) => l.ok && l.messages.some((m) => m.slackFiles?.length))) return undefined;
   const inline = mentioned && turn.mentionedInline === true;
   const context = linked.flatMap((l) => (l.ok ? wordsOf(l, named.people) : []));
+  const { words, text } = saidIn({ text: original, from: userId, linked, mentioned: inline ? "inline" : mentioned, names: named.people, where: named.where });
   return {
     kind: "message",
     original,
-    text: !linked.length && onlyOrders(original) ? "" : modelText({ text: original, from: userId, linked, mentioned: inline ? "inline" : mentioned, names: named.people, where: named.where }),
+    words,
+    text: !linked.length && onlyOrders(original) ? "" : text,
     sender: { ...senderOf(userId, named.people), addressed: mentioned, ...(inline ? { mentionedInline: true } : {}) },
     ...(context.length ? { context } : {}),
   };
