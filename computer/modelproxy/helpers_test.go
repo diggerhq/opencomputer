@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -194,7 +195,7 @@ func (h *harness) client(caller string) *http.Client {
 
 // messagesReq is a /v1/messages request that passes claude-oauth's `require`.
 func (h *harness) messagesReq(ctx context.Context) *http.Request {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, h.apiURL+"/v1/messages?beta=true", stringsReader(`{"model":"x"}`))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, h.apiURL+"/v1/messages?beta=true", strings.NewReader(`{"model":"x"}`))
 	req.Host = "api.anthropic.com"
 	req.Header.Set("User-Agent", "claude-cli/2.1.301 (external, sdk-cli)")
 	req.Header.Set("X-App", "cli")
@@ -279,25 +280,6 @@ func isEvent(name string) func(map[string]any) bool {
 	return func(m map[string]any) bool { return m["t"] == "event" && m["name"] == name }
 }
 
-// noMessage asserts no matching message arrives within d.
-func (k *ctl) noMessage(pred func(map[string]any) bool, d time.Duration) {
-	k.t.Helper()
-	deadline := time.After(d)
-	for {
-		select {
-		case m, ok := <-k.msgs:
-			if !ok {
-				return
-			}
-			if pred(m) {
-				k.t.Fatalf("unexpected message %v", m)
-			}
-		case <-deadline:
-			return
-		}
-	}
-}
-
 func isBound(caller, key string) func(map[string]any) bool {
 	return func(m map[string]any) bool { return m["t"] == "bound" && m["caller"] == caller && m["key"] == key }
 }
@@ -317,7 +299,7 @@ func (h *harness) bindAltReady(k *ctl, caller, session, token, key, account stri
 
 // responsesReq is a /v1/responses request that passes alt's `require`.
 func (h *harness) responsesReq(ctx context.Context) *http.Request {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, h.apiURL+"/v1/responses", stringsReader(`{"model":"m","stream":true,"input":[]}`))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, h.apiURL+"/v1/responses", strings.NewReader(`{"model":"m","stream":true,"input":[]}`))
 	req.Header.Set("Authorization", placeholderAuth)
 	req.Header.Set("User-Agent", "test-client/1.0")
 	req.Header.Set("Accept", "text/event-stream")

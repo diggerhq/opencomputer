@@ -12,7 +12,7 @@
     "test:offload": "node --test offload/builder/agent.test.mjs",
     "test:ci-runner": "node --test offload/ci-runner/agent.test.mjs",
     "perf-check": "tsx src/dev/perf-check.ts",
-    "mutations": "cp ../services/managed-agents/src/actors/org/mutations/table.ts src/runner/mutation-table.ts"
+    "mutations": "cp ../sdks/typescript/src/computer/mutation-table.ts src/runner/mutation-table.ts"
   },
   "license": "Apache-2.0",
   "dependencies": {
@@ -27,6 +27,7 @@
     "@slack/web-api": "^8.2.0",
     "chat": "4.44.0",
     "effect": "4.0.6",
+    "undici": "^8.11.2",
     "ws": "^8.22.0",
     "zod": "^4.6.5"
   },
@@ -35,7 +36,6 @@
     "@jridgewell/sourcemap-codec": "1.6.0",
     "@types/node": "^26.6.4",
     "@types/ws": "^8.18.2",
-    "aws-sdk-client-mock": "^4.1.0",
     "esbuild": "0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

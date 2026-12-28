@@ -4,28 +4,14 @@ import type { CreateSession, MutateReply, OrgRpc } from "../../actors/org/contra
 import { CORE_KINDS, LIVE_PROTOCOL } from "../../actors/live/contract.js";
 import type { Principal } from "../../auth/principal.js";
 import { cursor } from "../../durable/cursor.js";
+import { anchorOf } from "./anchor.js";
 import { refusalOf, statusOf, type Reply } from "./reply.js";
 import { asObject, bodyOf, intParam } from "./request-body.js";
 import { repositoriesQuery, repositoryChoice } from "./repository-request.js";
 import { PATH_ID, type Route } from "./route-table.js";
+import { answerWork, type QueryOf } from "./work-operations.js";
 
 const reset = (out: Reply, message: string) => out.error(409, "reset", message, { cursor: null });
-
-/** Where the agent's tool call is in its log (design 026 5.1): the runner's headers. Org believes them only of an agent, about its own session. */
-function anchorOf(request: Request): { anchor: { turn?: string; call?: string; seq?: number } } | null {
-  const text = (name: string) => {
-    const v = request.headers.get(name)?.trim();
-    return v && v.length <= 128 ? v : undefined;
-  };
-  const turn = text("x-oc-turn");
-  const call = text("x-oc-call");
-  // An empty header is an absent one: Number("") is 0, and seq 0 is a place in the log.
-  const raw = request.headers.get("x-oc-seq")?.trim();
-  const n = raw && /^\d+$/.test(raw) ? Number(raw) : NaN;
-  const seq = Number.isSafeInteger(n) && n >= 0 ? n : undefined;
-  if (turn === undefined && call === undefined && seq === undefined) return null;
-  return { anchor: { ...(turn !== undefined ? { turn } : {}), ...(call !== undefined ? { call } : {}), ...(seq !== undefined ? { seq } : {}) } };
-}
 
 /** A mutation's reply (spec 37.3): 200 with `protocol`, or its error with the status of spec 34.2. */
 export function mutateReplyOf(out: Reply, r: MutateReply): Response {
@@ -59,7 +45,8 @@ export async function orgRoute(
       return name === "sid" ? out.error(404, "session_not_found", "No such session.") : out.error(404, "not_found", `No such ${name}.`);
     }
   }
-  if (route.sub !== undefined && route.op !== "work.review" && !PATH_ID.tid!(route.sub)) return out.error(404, "not_found", "No such thread.");
+  // A Doc is named by a thread, or by the track one was (an older client).
+  if (route.sub !== undefined && route.op !== "work.review" && !PATH_ID.sid!(route.sub) && !PATH_ID.tid!(route.sub)) return out.error(404, "not_found", "No such thread.");
   if (route.op === "work.review" && !PATH_ID.resultId!(route.sub!)) return out.error(404, "not_found", "No such result.");
 
   switch (route.op) {
@@ -104,15 +91,16 @@ export async function orgRoute(
       return mutateReplyOf(out, r);
     }
     case "work.threads": {
-      const limit = intParam(query, "limit", 1, 200);
+      const q: QueryOf<"work.threads"> = query;
+      const limit = intParam(q, "limit", 1, 200);
       if (limit === null) return out.error(400, "invalid_request", "limit is 1 to 200.", { field: "limit" });
-      const earlier = query.get("earlier");
+      const earlier = q.get("earlier");
       if (earlier !== null && earlier !== "1" && earlier !== "true" && earlier !== "0" && earlier !== "false") return out.error(400, "invalid_request", "earlier is true or false.", { field: "earlier" });
-      const done = query.get("done");
+      const done = q.get("done");
       if (done !== null && done !== "1" && done !== "0") return out.error(400, "invalid_request", "done is 1 or 0.", { field: "done" });
-      const track = query.get("track") ?? undefined;
+      const track = q.get("track") ?? undefined;
       if (track !== undefined && !PATH_ID.tid!(track)) return out.error(400, "invalid_request", "track is a track id.", { field: "track" });
-      const before = query.get("before") ?? undefined;
+      const before = q.get("before") ?? undefined;
       if (before !== undefined && !cursor.read("p", before)) return reset(out, "before is not a page cursor.");
       const r = await org().threads(p, {
         ...(earlier === "1" || earlier === "true" ? { earlier: true } : {}),
@@ -122,47 +110,60 @@ export async function orgRoute(
         ...(limit !== undefined ? { limit } : {}),
         ...(legacy ? { legacy } : {}),
       });
-      return out.send(200, { protocol: LIVE_PROTOCOL, rows: r.rows, next: r.next });
+      return answerWork(out, "work.threads", { protocol: LIVE_PROTOCOL, rows: r.rows, next: r.next });
     }
     case "work.thread": {
       // One thread, by id, whatever its age (a deep link to one no page has loaded): the rows a page holds for it.
       const r = await org().thread(p, route.args!.sid!, legacy);
-      return r ? out.send(200, { protocol: LIVE_PROTOCOL, rows: r.rows }) : out.error(404, "session_not_found", "No such session.");
+      return r ? answerWork(out, "work.thread", { protocol: LIVE_PROTOCOL, rows: r.rows }) : out.error(404, "session_not_found", "No such session.");
     }
     case "work.overview":
-      return out.send(200, { protocol: LIVE_PROTOCOL, ...(await org().overview(p)) });
+      return answerWork(out, "work.overview", { protocol: LIVE_PROTOCOL, ...(await org().overview(p)) });
+    case "work.links": {
+      const links = await org().links(p, route.args!.sid!);
+      return links ? answerWork(out, "work.links", { protocol: LIVE_PROTOCOL, links }) : out.error(404, "session_not_found", "No such session.");
+    }
+    case "work.start": {
+      const start = await org().start(p, route.args!.sid!);
+      return start ? answerWork(out, "work.start", { protocol: LIVE_PROTOCOL, start }) : out.error(404, "session_not_found", "No such session.");
+    }
+    case "work.page": {
+      const page = await org().page(p, route.args!.sid!);
+      return page ? answerWork(out, "work.page", { protocol: LIVE_PROTOCOL, page }) : out.error(404, "session_not_found", "No such session.");
+    }
     case "work.doc": {
       const doc = await org().doc(p, route.sub!);
-      return doc ? out.send(200, { protocol: LIVE_PROTOCOL, doc }) : out.error(404, "not_found", "No such thread.");
+      return doc ? answerWork(out, "work.doc", { protocol: LIVE_PROTOCOL, doc }) : out.error(404, "not_found", "No such thread.");
     }
     case "work.doc.revisions": {
       const rev = route.args?.rev;
       const revisions = await org().docRevisions(p, route.sub!, rev !== undefined ? Number(rev) : undefined);
       if (rev !== undefined) {
         const one = revisions.find((r) => r.rev === Number(rev));
-        return one ? out.send(200, { protocol: LIVE_PROTOCOL, revision: one }) : out.error(404, "not_found", "No such revision.");
+        return one ? answerWork(out, "work.doc.revisions", { protocol: LIVE_PROTOCOL, revision: one }) : out.error(404, "not_found", "No such revision.");
       }
-      return out.send(200, { protocol: LIVE_PROTOCOL, revisions });
+      return answerWork(out, "work.doc.revisions", { protocol: LIVE_PROTOCOL, revisions });
     }
     case "work.review": {
       const review = await org().review(p, route.sub!);
-      return review ? out.send(200, { protocol: LIVE_PROTOCOL, review }) : out.error(404, "not_found", "No such review.");
+      return review ? answerWork(out, "work.review", { protocol: LIVE_PROTOCOL, review }) : out.error(404, "not_found", "No such review.");
     }
     case "work.search": {
-      const q = query.get("q") ?? "";
+      const asked: QueryOf<"work.search"> = query;
+      const q = asked.get("q") ?? "";
       if (!q.trim() || q.length > 200) return out.error(400, "invalid_request", "q is 1 to 200 characters.", { field: "q" });
-      const limit = intParam(query, "limit", 1, 50);
+      const limit = intParam(asked, "limit", 1, 50);
       if (limit === null) return out.error(400, "invalid_request", "limit is 1 to 50.", { field: "limit" });
       const r = await org().search(p, { q, ...(limit !== undefined ? { limit } : {}), ...(legacy ? { legacy } : {}) });
-      return out.send(200, { protocol: LIVE_PROTOCOL, rows: r.rows });
+      return answerWork(out, "work.search", { protocol: LIVE_PROTOCOL, rows: r.rows });
     }
     case "work.repository.get":
-      return out.send(200, { repository: await org().repository(p) });
+      return answerWork(out, "work.repository.get", { repository: await org().repository(p) });
     case "work.repositories": {
       const q = repositoriesQuery(query);
       if ("error" in q) return out.of(q.error);
       const r = await org().repositories(p, q.value);
-      return r.ok ? out.send(200, { installations: r.installations }) : refusalOf(out, r);
+      return r.ok ? answerWork(out, "work.repositories", { installations: r.installations }) : refusalOf(out, r);
     }
     case "work.repository.put": {
       // Only people change the Work setting (3.9, 3.10): a session's own key is refused.
@@ -173,7 +174,7 @@ export async function orgRoute(
       if ("error" in choice) return out.of(choice.error);
       const r = await org().setRepository(p, choice.value);
       if (!r.ok) return refusalOf(out, r);
-      return out.send(200, { repository: r.repository });
+      return answerWork(out, "work.repository.put", { repository: r.repository });
     }
     default:
       return out.error(404, "not_found", "No such route.");

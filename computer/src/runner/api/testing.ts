@@ -1,6 +1,5 @@
 // Test helpers for the runner's API (work 084): a Session over a scripted
-// harness and a Slack client that logs every call, as the Slack golden and the
-// API tests drive it. Imported by *.test.ts only, after their mocks
+// harness and a Slack client that logs every call. Imported by *.test.ts only, after their mocks
 // (vi.resetModules gives each scenario fresh module state).
 
 import { mkdirSync } from 'node:fs';
@@ -20,6 +19,8 @@ export interface SetupOptions {
   fresh?: boolean;
   /** The bot token's scopes, as `auth.test` reports them. */
   scopes?: string[];
+  /** The Slack client, instead of the one that logs into `rec`. */
+  slack?: WebClient;
 }
 
 /** A Slack client that logs every call and answers like Slack does, with counter timestamps. */
@@ -47,6 +48,8 @@ export class FakeHarness {
   private wake?: () => void;
   private err?: Error;
   onInterrupt?: () => void;
+  /** What withdrawing an unread steer answers (Claude Code's cancel_async_message). */
+  withdrawable = true;
   /** While set, the harness's interrupt resolves only when it does (a slow stop). */
   stall?: Promise<void>;
   push(...es: HarnessEvent[]) {
@@ -86,6 +89,7 @@ export function fakeSession(rec: Rec, o: SetupOptions = {}) {
           events: Stream.fromAsyncIterable(h, (e) => new HarnessFailed({ reason: 'exit', message: (e as Error).message })),
           ready: Effect.void,
           send: (input, how) => log('send', { text: input.text, how }),
+          withdraw: (id) => Effect.sync(() => (rec.push({ harness: 'withdraw', v: id }), h.withdrawable)),
           interrupt: Effect.sync(() => (rec.push({ harness: 'interrupt' }), h.onInterrupt?.())).pipe(
             Effect.andThen(Effect.suspend(() => (h.stall ? Effect.promise(() => h.stall!) : Effect.void))),
           ),
@@ -111,7 +115,7 @@ export function fakeSession(rec: Rec, o: SetupOptions = {}) {
     mode: 'default' as const,
     ...(o.fresh ? {} : { sdkSessionId: 'sdk-0' }),
   };
-  const sess = new Session(info, slack(rec, o.scopes), () => rec.push({ persist: { mode: sess.info.mode, sdk: sess.info.sdkSessionId ?? null } }), {
+  const sess = new Session(info, o.slack ?? slack(rec, o.scopes), () => rec.push({ persist: { mode: sess.info.mode, sdk: sess.info.sdkSessionId ?? null } }), {
     busy: (b) => void rec.push({ busy: b }),
   }, kind);
   /** Let the session run: fake time forward in steps, real immediates (Effect's scheduler) in between. */
@@ -143,9 +147,9 @@ export function fakeSession(rec: Rec, o: SetupOptions = {}) {
       await settle();
     },
     /** A gated call: its decision lands in the log when it is made. */
-    gate(name: string, input: Record<string, unknown>, id: string, kind: GateKind, canRemember = true) {
+    gate(name: string, input: Record<string, unknown>, id: string, kind: GateKind, canRemember = true, description?: string) {
       step(`gate ${name}`);
-      const ask: GateAsk = { id, kind, signal: new AbortController().signal, canRemember };
+      const ask: GateAsk = { id, kind, signal: new AbortController().signal, canRemember, description };
       void st.gate!(name, input, ask).then((d) => rec.push({ decision: id, d }));
     },
     /** A button on the newest open prompt. */
@@ -182,4 +186,3 @@ export const tool = (id: string, name: string, input: unknown, parent?: string):
 export const result = (id: string, output: string, ok = true): HarnessEvent => ({ t: 'tool_result', id, ok, output });
 export const done = (cost = 0.0123): HarnessEvent => ({ t: 'turn_ended', reason: 'done', usage: { input: 1200, output: 80 }, costTotalUsd: cost });
 
-export type FakeSession = ReturnType<typeof fakeSession>;

@@ -57,7 +57,7 @@ export class ThinkingCards {
 
   delta(key: string, text: string) {
     const b = this.blocks.get(key);
-    if (!b) return;
+    if (!b || !text) return;
     b.notes += text;
     if (!b.timer) this.sink.patchTask(b.id, { details: tail(b.notes) });
   }

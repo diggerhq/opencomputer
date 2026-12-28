@@ -15,8 +15,9 @@ import { execFile } from 'node:child_process';
 import { existsSync, lstatSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { codexNameOf } from '../codex-home.js';
 import { log } from '../log.js';
-import { HOST_DATA, type Person } from '../protocol.js';
+import { HOST_DATA, type Person, type SessionSpec, type SessionStorage } from '../protocol.js';
 import { type Definition, isLazy, loadDefinition, type RepoDef } from './definition.js';
 import { command, copyFile, mkdir, writeFile } from './as-runner.js';
 import { Freshness, keyedQueue } from './fetch-schedule.js';
@@ -52,13 +53,40 @@ export function safeKey(key: string) {
   return key.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '');
 }
 
+/** What a record on disk (a sandbox's, a fork's) names its session's files by: `diskKey`. */
+export interface DiskKey {
+  key: string;
+  codexName?: string;
+}
+
+const derived = (key: string): SessionStorage => ({ dir: safeKey(key), codexName: codexNameOf(key) });
+
+/** The names of a session's files, from its record: what its spec said (`storage`) when the record was made. */
+export function storageNames(r: DiskKey): SessionStorage {
+  return { dir: safeKey(r.key), codexName: r.codexName ?? derived(r.key).codexName };
+}
+
+/**
+ * What a record says of a session's files. `key` is the seed its names were made from when the spec still has it, as the
+ * release before protocol 9 finds a thread by it after a rollback; else the directory's own name, and the Codex name beside it.
+ */
+export function diskKey({ sessionId, storage, delivery }: Pick<SessionSpec, 'sessionId' | 'storage' | 'delivery'>): DiskKey {
+  const seeds = [...(delivery.mode === 'slack' ? [delivery.buttonAddress] : []), sessionId];
+  const key = seeds.find((k) => derived(k).dir === storage.dir && derived(k).codexName === storage.codexName);
+  if (key) return { key };
+  // Never a path from the wire unchecked: a name that is not one component would leave the person's directory.
+  if (!storage.dir || safeKey(storage.dir) !== storage.dir || !/^[0-9a-f]{24}$/.test(storage.codexName)) throw new Error(`bad storage names for ${sessionId}`);
+  return { key: storage.dir, codexName: storage.codexName };
+}
+
 /** Root of a person's area on the host: <SP_DATA>/people/<dir>. */
 export function personRoot(person: Owner): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(person.dir)) throw new Error(`bad person dir: ${person.dir}`);
   return path.join(HOST_DATA, 'people', person.dir);
 }
 export const workspaceDir = (person: Owner) => path.join(personRoot(person), 'ws');
-export const forkDir = (person: Owner, sessionKey: string) => path.join(personRoot(person), 'sessions', safeKey(sessionKey));
+/** `name`: a storage directory, or the key it was made from. */
+export const forkDir = (person: Owner, name: string) => path.join(personRoot(person), 'sessions', safeKey(name));
 
 // ---------------------------------------------------------------- git
 

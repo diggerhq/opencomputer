@@ -1,7 +1,7 @@
 // X-Wire-Auth (work 084): how the relay on a computer knows a `/connect` or
 // `/files` request came through the wire Worker and not straight to the
 // tunnel hostname. The format is calvin's src/signed-header.ts, reproduced
-// byte for byte (test/fixtures/calvin/wire-auth-vectors.json):
+// byte for byte (computer/schema/wire-auth-vectors.json):
 //
 //   X-Wire-Member  usr_…
 //   X-Wire-Key     the API key's id

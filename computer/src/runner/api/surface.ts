@@ -7,8 +7,7 @@
 //
 // Invariants:
 // - SlackSurface adds no awaits and no calls: what Slack sees is exactly what
-//   the session posted before the surface existed (runner/api/golden/, the
-//   Slack golden, holds it to that byte for byte);
+//   the session posted before the surface existed;
 // - NullSurface never throws on a render and never reaches Slack. Its Segment,
 //   History and AgentsPanel are real (the timeline keeps its card state in
 //   them) and write into a client that answers every call and goes nowhere;
@@ -30,14 +29,16 @@ export interface Surface extends Names {
   /** The Slack client; the runner replaces it when the bot token rotates. */
   client: WebClient;
   readonly target: Target;
-  /** A new live message, streaming only once `after` settles. */
+  /** A new live message, streaming only once `after` settles; never when it says false. */
   segment(after: Promise<unknown>): Segment;
   history(): History;
-  /** A subagents panel; `stop` stops one subagent. */
-  panel(stop: (taskId: string) => Promise<void>): AgentsPanel;
+  /** A subagents panel; `stop` stops one subagent; `after` as for `segment`. */
+  panel(stop: (taskId: string) => Promise<void>, after?: Promise<unknown>): AgentsPanel;
   say(text: string): Promise<void>;
-  /** `text` under Slack user `id`'s name and photo; false (nothing posted) when Slack won't. */
-  sayAs(id: string, text: string): Promise<boolean>;
+  /** A message sent from outside Slack, shown under Slack user `as.id`'s name and photo when Slack allows it, else `quoted`; never throws. */
+  echo(quoted: string, as?: { id: string; text: string }): Promise<void>;
+  /** Set while what the session shows waits for an echo, to go below it; a few seconds at most. */
+  readonly echoed?: Promise<void>;
   post(text: string, blocks: KnownBlock[]): Promise<string>;
   update(ts: string, text: string, blocks: KnownBlock[], what?: string): Promise<void>;
   delete(ts: string, what?: string): Promise<void>;
@@ -50,6 +51,8 @@ export interface Surface extends Names {
   /** `sessionKey`: for the Access button (work 112). */
   intro(threadId: string, sessionKey: string): Promise<void>;
   userName(id: string): Promise<string>;
+  /** What the platform calls a person. */
+  called(id: string, name: string | undefined): void;
 }
 
 /** The Slack conversation a session renders into: SlackThread, and what streams into it. */
@@ -64,8 +67,8 @@ export class SlackSurface extends SlackThread implements Surface {
     return new History(this.client, this.target);
   }
 
-  panel(stop: (taskId: string) => Promise<void>) {
-    return new AgentsPanel(this.client, this.target, stop);
+  panel(stop: (taskId: string) => Promise<void>, after?: Promise<unknown>) {
+    return new AgentsPanel(this.client, this.target, stop, after);
   }
 }
 
@@ -92,13 +95,11 @@ export class NullSurface implements Surface {
   history() {
     return new History(this.client, this.target);
   }
-  panel(stop: (taskId: string) => Promise<void>) {
-    return new AgentsPanel(this.client, this.target, stop);
+  panel(stop: (taskId: string) => Promise<void>, after?: Promise<unknown>) {
+    return new AgentsPanel(this.client, this.target, stop, after);
   }
   async say() {}
-  async sayAs() {
-    return false;
-  }
+  async echo() {}
   async post() {
     return '';
   }
@@ -111,6 +112,7 @@ export class NullSurface implements Surface {
   async setDiffView() {}
   async archive() {}
   async intro() {}
+  called() {}
   async userName(id: string) {
     return id;
   }

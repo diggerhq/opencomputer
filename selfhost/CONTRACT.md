@@ -53,6 +53,7 @@ The token is never printed, logged, committed or passed as an argument. The log 
 | `SP_HOST_ID` | yes | hostname | `GATEWAY_ORG` (`org_selfhost`); written by `--link-gateway` |
 | `SP_RUNNER_MEMORY_MAX`, `SP_IDLE_MS`, `SP_POOL_SIZE`, `SP_ARTIFACTS_IDLE_HOURS`, `SP_SWEEP_AGE_MS`, `SP_FETCH_INTERVAL`, `SP_FETCH_TIMEOUT`, `SP_FORK_FETCH_TIMEOUT`, `SP_FORK_FETCH_FRESH`, `SP_FORK_RETENTION_DAYS` | no | code defaults | tuning (`src/host/host-config.ts`, `src/workspaces/clones.ts`) |
 | `SP_TELEMETRY_URL`, `SP_TELEMETRY_CREDENTIAL`, `SP_REGION`, `SP_SUBSTRATE` | no | unset: nothing leaves | leave unset |
+| `SP_SLACK_API_URL` | no | unset: Slack (`https://slack.com/api/`) | leave unset. A stand-in for Slack's Web API, for a test; the gateway takes the same name, and both are set or neither |
 
 ### Host: set by the units (written by `host-install.sh` and the fleet scripts it calls; not the operator's)
 
@@ -85,9 +86,11 @@ Reads no configuration from the environment and never talks to the gateway. Mode
 | `SP_SETUP_REMOTE` | no | | `1`: `/setup` answers requests that are not loopback (through `PUBLIC_URL`); otherwise only loopback |
 | `ANTHROPIC_API_KEY` | no | yes | the sessions' shared key; `/setup` can store one instead (encrypted in `/data`) |
 | `ATTACHMENTS_S3_ENDPOINT`, `ATTACHMENTS_S3_BUCKET`, `ATTACHMENTS_S3_ACCESS_KEY_ID`, `ATTACHMENTS_S3_SECRET_ACCESS_KEY` | no | the key pair | an S3-compatible store (R2, S3, MinIO) for attachments, used when all four are set; `ATTACHMENTS_S3_REGION` is optional (default `auto`). Unset: attachments are in the volume (`r2/`), see below |
+| `SP_SLACK_API_URL` | no | | leave unset. Where the gateway's calls to Slack's Web API go instead of `https://slack.com/api/`, a stand-in for a test. The host's variable of the same name moves the runner; set both or neither, or half the stack still talks to Slack |
+| `TINYBIRD_API_URL`, `TINYBIRD_APPEND_TOKEN` | no | the token | leave unset: nothing leaves. The gateway's performance telemetry, as the hosted deploy sets it; both or neither (one alone stops the gateway at start) |
 | `CLOUDFLARE_TUNNEL_TOKEN`, `NGROK_*` | for a tunnel profile | yes | |
 
-None of the gateway's variables are needed on the host, and none of the host's on the gateway. The host's three values come from the running container (§2).
+None of the gateway's variables are needed on the host, and none of the host's on the gateway. One name is on both sides, `SP_SLACK_API_URL`: each process reads its own file. The host's three values come from the running container (§2).
 
 Attachments without `ATTACHMENTS_S3_*`: the gateway keeps the bytes in its `ATTACHMENTS` bucket (Miniflare's R2, in the volume) and serves them itself. The API hands a client a URL of the gateway's own, `<origin>/v1/computer/attachment-objects/<org>/<session>/<id>?…&sig=…`, signed with `ATTACHMENTS_URL_KEY` (generated into `/data/keys.json`); the router sends `/v1/*` to managed-agents, so the URL needs no sign-in, only its signature. `<origin>` is the one the caller reached the API at: api-edge passes it on (`x-opencomputer-public-origin`), a direct `/v1/computer` caller's request has it, and `PUBLIC_URL` is the fallback. Sessions fetch attachments at `PUBLIC_URL`, as they reach the rest of the API (`services/managed-agents/src/http/api/attachment-objects.ts`, `src/attachments/store.ts`).
 
@@ -136,15 +139,17 @@ The compose stack runs as the dedicated `oc-gateway` user (or the one `GATEWAY_U
 | | |
 |---|---|
 | Compose | `podman-compose` 1.6.0 (`PODMAN_COMPOSE_VERSION`, refused below 1.1.0) in a venv at `/opt/podman-compose`, linked at `/usr/local/bin/podman-compose`, ahead of Ubuntu's 1.0.6 on PATH (1.0.6 ignores `profiles:`, so the tunnel services would not start). `podman compose` runs it. Docker Compose v2 reads the same file, but this script installs no Docker. |
-| Reboot and crashes | #1253's `selfhost/systemd/opencomputer-gateway.service`, a user unit of `oc-gateway` (lingering) that runs `podman-compose up --abort-on-container-exit` with `Restart=always`. `restart: always` alone is not enough: rootless Podman leaves a `podman kill`ed container `Exited (137)`. `podman-restart.service` stays enabled for the `restart: always` services. Lingering also gives Podman the user session it needs for healthchecks. |
+| Reboot and crashes | `selfhost/systemd/opencomputer-gateway.service`, a user unit of `oc-gateway` (lingering) that `host-install.sh` installs on every run (the operator's changes go in a drop-in). It runs `podman-compose up --abort-on-container-exit` with `Restart=always`. `restart: always` alone is not enough: rootless Podman leaves a `podman kill`ed container `Exited (137)`. `podman-restart.service` stays enabled for the `restart: always` services. Lingering also gives Podman the user session it needs for healthchecks. |
 | Where compose runs | as `oc-gateway`, from `/var/lib/oc-gateway/selfhost`. `host-install.sh` copies `selfhost/` there from its checkout's HEAD, owned by `oc-gateway`, on every install. It pins the gateway image in that `compose.yaml` (`ghcr.io/diggerhq/computer-gateway:src-<hash>`, `selfhost/gateway/source-tag.sh`) and pulls it as `oc-gateway`. With `--build-gateway`, it builds the image as `oc-gateway` instead, from a copy of the build context in `/var/lib/oc-gateway/gateway-src` that it removes after the build. compose never builds. `.env` there is `oc-gateway`'s, mode 0600, and an install keeps it. |
 
 ## 8. Order of start
 
-1. `host-install.sh` installs everything. Without a token the host is installed but stopped.
-2. The gateway starts as `oc-gateway`, from `/var/lib/oc-gateway/selfhost` (`podman compose up -d`, or the user unit). On first start it generates its keys and writes `/data/host-token`.
+1. `host-install.sh` installs everything. Without a `SETUP_TOKEN` in `.env` the gateway is installed but stopped, and without a token so is the host.
+2. The gateway starts as `oc-gateway`, from `/var/lib/oc-gateway/selfhost` (`systemctl --user enable --now opencomputer-gateway`). On first start it generates its keys and writes `/data/host-token`.
 3. `sudo selfhost/host-install.sh --link-gateway` writes the host's URL, id and token (§2) and starts the host. Until the gateway answers, the host retries on its own (`Restart=always`, and the link reconnects).
 4. Check: `journalctl -u slack-presence-host | grep 'connected to'`, or `/setup`'s Host step.
+
+**Upgrade**: `host-install.sh` from the newer checkout, nothing else. It pulls both images and builds the release, then restarts the gateway on the new image and waits until it answers, and only then switches the host's release and restarts the host. A gateway serves older hosts; a host newer than its gateway is refused and redials forever. A gateway that does not come up within 3 minutes stops the install: the host keeps its release and keeps running.
 
 ## 9. Verified
 
@@ -154,3 +159,9 @@ On an Azure test VM (Ubuntu 24.04, Podman 4.9.3, podman-compose 1.6.0), driven o
 - The host connected to `ws://127.0.0.1:8080/v1/computer/host?organizationId=org_selfhost` as `org_selfhost` with the token from `/data/host-token`; sessions ran turns in rootless Podman containers (runners up in about 600 ms).
 - `--link-gateway` rewrote `selfhost.env` (root:root 0600, the three values identical to the ones tested by hand, the other 51 lines kept), restarted the host, which took back its live session container in 3 ms and reconnected. Run from the checkout under a directory `oc-gateway` cannot enter, it works too (it changes to `/` first).
 - The host reconnected on its own after a `podman kill` of the gateway (6.3 s), a gateway restart and a VM reboot (13 s after boot).
+
+An unattended upgrade across a release (work 211, piece H), on an Azure test VM (Ubuntu 24.04), one run of `host-install.sh` with both the gateway and the host changed:
+
+- The new gateway was healthy 6 s after the old one stopped; only then did the host restart, and it reconnected 1 s later.
+- A gateway that never answers: the script exits 1 with "The host was not changed", and the host keeps its process and its release. The same command, once the gateway is fixed, completes the upgrade.
+- A stack started by hand, without `opencomputer-gateway.service`: the script installs and enables the unit, and the host reconnects.

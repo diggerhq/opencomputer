@@ -28,6 +28,8 @@ export type DemoTurn = {
   // Steers sent, by the seq of their `message.received`, not yet taken.
   steers: number[]
   steer(id: string, input: string): void
+  // Takes back a steer not yet read: false once it was.
+  withdraw(id: string): boolean
   stop(): void
 }
 
@@ -41,6 +43,8 @@ export function playTurn(o: {
   emit: Emit
   // The step that runs long, so a message sent meanwhile waits on it.
   slow?: boolean
+  // Its conversation is compacted first, so a message sent meanwhile waits for that.
+  compact?: boolean
   // A turn started by steers its predecessor left: their messages are already recorded.
   held?: boolean
   // Sends this file after its steps, as `send_file` does: the event first, the bytes after.
@@ -103,6 +107,13 @@ export function playTurn(o: {
       send({ type: 'message.received', turnId: o.turnId, actor: { id: o.me, name: null, via: null, client: null }, data: { input, ifBusy: 'steer', delivery: 'steered', messageId: id } } as never)
       held.push({ id, input, seq: o.log.seq })
     },
+    withdraw(id) {
+      const i = held.findIndex((h) => h.id === id)
+      if (i < 0) return false
+      const [h] = held.splice(i, 1)
+      send(ev('message.withdrawn', { messageSeq: h.seq, messageId: id }))
+      return true
+    },
     stop() {
       if (stopped) return
       stopped = true
@@ -123,6 +134,12 @@ export function playTurn(o: {
     send(ev('reasoning.completed', { text: '', redacted: true, durationMs: 700 }))
     await stream(NOTE)
     await sleep(80)
+    if (o.compact && !stopped) {
+      send(ev('session.compaction_started'))
+      for (let t = 0; t < 30_000 && !stopped; t += 50) await sleep(50)
+      if (stopped) return
+      send(ev('session.compacted', { beforeTokens: 151_000, afterTokens: null, auto: true }))
+    }
     await step(`${o.turnId}_1`, 'Read `.github/workflows/ci.yml`', 600)
     await step(`${o.turnId}_2`, 'Run `act -j build --dryrun`', o.slow ? 30_000 : 900)
     if (stopped) return

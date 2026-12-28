@@ -37,7 +37,7 @@ export function ToPicker({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" onKeyDown={keep} className="text-muted-foreground h-7 px-2 text-xs font-normal">
+        <Button variant="ghost" size="xs" onKeyDown={keep}>
           {label}
         </Button>
       </PopoverTrigger>
@@ -79,7 +79,7 @@ export function ToPicker({
               <CommandGroup heading="Another thread">
                 {surface.places(from).map((t) => (
                   <CommandItem key={t.id} value={t.id} keywords={[t.title]} onSelect={() => pick({ kind: 'thread', id: t.id, title: t.title })}>
-                    <span className={cn('flex w-2.5 flex-none justify-center', t.depth > 1 && 'ml-4')}>
+                    <span className={cn('flex w-2.5 flex-none justify-center', t.nested && 'ml-4')}>
                       <Mk mark={t.mark} small />
                     </span>
                     <span className="min-w-0 truncate">{t.title}</span>

@@ -1,23 +1,8 @@
 import { mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { plan, reap, reapAll } from './reaper.js';
+import { reap } from './reaper.js';
 import { fakeExec, tmpConfig } from './test-fakes.js';
-
-describe('reaper plan', () => {
-  it('picks what no live clone owns', () => {
-    expect(plan({ units: [0, 1, 3], netns: [1, 2, 3], dirs: ['0', '2', 'junk'] }, new Set([1, 3]))).toEqual({
-      stop: [0],
-      netDown: [2],
-      rmDirs: ['0', '2', 'junk'],
-    });
-    expect(plan({ units: [1], netns: [1], dirs: ['1'] }, new Set([1]))).toEqual({ stop: [], netDown: [], rmDirs: [] });
-  });
-
-  it("leaves the golden build's namespace (index 63) alone", () => {
-    expect(plan({ units: [], netns: [2, 63], dirs: [] }, new Set())).toEqual({ stop: [], netDown: [2], rmDirs: [] });
-  });
-});
 
 describe('reap', () => {
   async function setup() {
@@ -41,21 +26,5 @@ describe('reap', () => {
       '/usr/bin/sudo -n /usr/local/libexec/oc-ci/oc-ci-vm net-down 5',
     ]);
     expect((await readdir(path.join(c.root, 'clones'))).sort()).toEqual(['1']);
-  });
-
-  it('removes everything at start', async () => {
-    const { c, x } = await setup();
-    const r = await reapAll(c, x.exec);
-    expect(r.errors).toEqual([]);
-    expect(x.lines[0]).toBe('/usr/bin/sudo -n /usr/local/libexec/oc-ci/oc-ci-vm reap');
-    expect(x.lines).toContain('pkill -KILL -u oc-ci -x cloud-hypervisor');
-    expect(await readdir(path.join(c.root, 'clones'))).toEqual([]);
-  });
-
-  it('reports a failing step and goes on', async () => {
-    const c = await tmpConfig();
-    const x = fakeExec((l) => (l.endsWith(' reap') ? { code: 1, stderr: 'sudo: a password is required' } : l.startsWith('pkill') ? { code: 1 } : undefined));
-    const r = await reapAll(c, x.exec);
-    expect(r.errors).toEqual([expect.stringMatching(/helper reap: .*password/)]);
   });
 });

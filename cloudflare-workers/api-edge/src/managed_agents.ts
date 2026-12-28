@@ -3913,6 +3913,9 @@ export async function proxyManagedAgents(
     ((family.dashboardOnly &&
       publicPrefix !== DASHBOARD_MANAGED_AGENTS_PREFIX) ||
       (family.apiOnly && publicPrefix === DASHBOARD_MANAGED_AGENTS_PREFIX) ||
+      // The API has one door, `/api/managed-agents/computer` (index.ts
+      // handleComputerApi, with its rate limit); not the generic `/v1` mount.
+      (family.apiOnly && requestedSuffix !== suffix) ||
       family.enabledFor?.(env, caller.orgID) === false)
   ) {
     return Response.json({ error: "route not found" }, { status: 404 });

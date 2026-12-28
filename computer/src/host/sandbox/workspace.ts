@@ -26,7 +26,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { log } from '../../log.js';
 import type { CheckoutResult } from '../../protocol.js';
 import {
-  cloneRepo, errText, fetchSucceeded, holding, isClone, prepareInBackground, safeKey, serial, workspacePrepared,
+  cloneRepo, errText, fetchSucceeded, holding, isClone, prepareInBackground, serial, storageNames, workspacePrepared,
 } from '../../workspaces/clones.js';
 import { type Definition, isLazy, loadDefinition, workspacesEnabled } from '../../workspaces/definition.js';
 import { findRepo, type ForkInfo } from '../../workspaces/fork.js';
@@ -69,6 +69,8 @@ export interface WorkspaceDeps {
   scripts(id: string): ScriptRunner;
   /** `containers.pid`: the running container's first process. */
   pid(id: string): Promise<number>;
+  /** `snapshots.restore` (work 183): the last snapshot of the thread laid back into the worktrees just added. Never rejects. */
+  restore?(id: string, r: SandboxRecord, names: string[]): Promise<Map<string, string>>;
 }
 
 export type SandboxWorkspace = ReturnType<typeof sandboxWorkspaces>;
@@ -95,7 +97,7 @@ function rootFiles(def: Definition, checkedOut: string[]): TarFile[] {
 
 export function sandboxWorkspaces(d: WorkspaceDeps) {
   const { mounts: m } = d;
-  const branchOf = (r: SandboxRecord) => `sp/${safeKey(r.key)}`;
+  const branchOf = (r: SandboxRecord) => `sp/${storageNames(r).dir}`;
   const need = (id: string) => {
     const r = d.records.get(id);
     if (!r) throw new Error(`no sandbox record ${id}`);
@@ -177,7 +179,7 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
 
   /** The session's copy of the record, in the shape a fork's record has always had. */
   const forkFile = (r: SandboxRecord, all: Repos, ms: number): TarFile => {
-    const info: ForkInfo = { key: r.key, owner: r.person, createdAt: r.createdAt, ms, repos: all };
+    const info: ForkInfo = { key: r.key, ...(r.codexName && { codexName: r.codexName }), owner: r.person, createdAt: r.createdAt, ms, repos: all };
     return { name: FORK_FILE, text: JSON.stringify(info, null, 2) + '\n' };
   };
   /** Files into the workspace's root: unpacked in the thread's container, as the session's user. */
@@ -200,6 +202,8 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
       const { added, failed, refs } = await add(r, id, names, def);
       const addMs = Date.now() - t0;
       for (const [name, why] of failed) log.warn(`workspaces: ${name} left out of ${r.key}: ${why}`);
+      // A thread whose workspace was pruned (work 183): its worktrees as they were after its last turn.
+      if (d.restore && Object.keys(added).length) await d.restore(id, r, Object.keys(added));
       await unpack(id, r, [forkFile(r, added, addMs), ...rootFiles(def, Object.keys(added))]);
       const record = { ...need(id), repos: added };
       d.records.write(record);

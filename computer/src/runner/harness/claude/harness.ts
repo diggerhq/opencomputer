@@ -12,6 +12,7 @@
 //   the assertions below keep true; Codex's `ultra` reaches Claude Code as `max`.
 
 import type { EffortLevel as SdkEffort, PermissionMode as SdkMode, Query, SDKUserMessage, SpareProcess } from '@anthropic-ai/claude-agent-sdk';
+import { randomUUID } from 'node:crypto';
 import { Effect, Scope, Stream } from 'effect';
 import { log } from '../../../log.js';
 import { userContent } from '../../attachments.js';
@@ -37,7 +38,8 @@ import {
   type StartSpec,
 } from '../types.js';
 import { claudeGate } from './gate.js';
-import { harnessHooks } from './hooks.js';
+import type { DocTurn } from '../../doc-turn.js';
+import { harnessHooks, onlyTools } from './hooks.js';
 import { Inbox } from './inbox.js';
 import { type ClaimSpec, claimHarness, type HarnessSpec, prewarmHarness, startHarness } from './process.js';
 import { ShadowCompaction, type ShadowHost } from './shadow.js';
@@ -72,11 +74,13 @@ class ClaudeHarness implements Harness {
   readonly ready: Effect.Effect<void, HarnessFailed>;
   readonly interrupt: Effect.Effect<void>;
   readonly models: Effect.Effect<ModelInfo[], Error>;
+  /** Each steer's uuid in Claude Code's queue, by its message id: what `withdraw` names. */
+  private steerUuids = new Map<string, string>();
 
   constructor(
     private q: Query,
     private inbox: Inbox,
-    t: Translator,
+    private t: Translator,
   ) {
     this.events = Stream.fromAsyncIterable(q, (e) => new HarnessFailed({ reason: 'exit', message: (e as Error)?.message ?? String(e) })).pipe(
       Stream.map((m) => t.translate(m)),
@@ -92,15 +96,39 @@ class ClaudeHarness implements Harness {
     );
   }
 
-  send(input: Input, how: Admission): Effect.Effect<void> {
-    return Effect.sync(() =>
+  get background() {
+    return this.t.background;
+  }
+
+  send(input: Input, how: Admission, id?: string): Effect.Effect<void> {
+    return Effect.sync(() => {
+      const uuid = how === 'steer' && id ? randomUUID() : undefined;
+      if (uuid) this.steerUuids.set(id!, uuid);
+      if (this.steerUuids.size > 256) this.steerUuids.delete(this.steerUuids.keys().next().value!); // read long ago
       this.inbox.push({
         type: 'user',
         message: { role: 'user', content: userContent(input.text, input.attachments) },
         parent_tool_use_id: null,
         // A steer lands at the next tool boundary, like Claude Code's queue.
         ...(how === 'steer' ? { priority: 'next' as const } : {}),
-      } as SDKUserMessage),
+        ...(uuid ? { uuid } : {}),
+      } as SDKUserMessage);
+    });
+  }
+
+  // Claude Code drops a queued message by uuid (`cancel_async_message`), answering false once it
+  // has been read. The SDK has the method but does not type it (0.3.356).
+  withdraw(id: string): Effect.Effect<boolean> {
+    const uuid = this.steerUuids.get(id);
+    if (!uuid) return Effect.succeed(false);
+    this.steerUuids.delete(id);
+    const q = this.q as Query & { cancelAsyncMessage?(uuid: string): Promise<boolean> };
+    if (typeof q.cancelAsyncMessage !== 'function') return Effect.succeed(false);
+    return Effect.promise(() =>
+      q.cancelAsyncMessage!(uuid).then(
+        (gone) => gone === true,
+        (e) => (log.warn('withdraw steer', e), false),
+      ),
     );
   }
 
@@ -133,7 +161,7 @@ function running(q: Query, inbox: Inbox, t: Translator): Running {
 }
 
 /** What a turn that is about to end is asked (page.ts); read then, as a spare has no session yet. */
-const reminder = (tools: CalvinTools) => async (last?: string) => tools.hooks.page?.reminder(last);
+const reminder = (tools: CalvinTools) => (last?: string) => tools.remind(last);
 
 /** The process options for `spec`, with the hooks reporting through `t`. */
 function processSpec(spec: StartSpec, t: Translator): HarnessSpec {
@@ -153,9 +181,19 @@ function processSpec(spec: StartSpec, t: Translator): HarnessSpec {
   };
 }
 
+/**
+ * The tools and hooks of a fork that may only write the Doc; nothing is asked at its end. Claude Code's own tools are
+ * refused in the hook alone, whatever the mode: a list without them would cost the fork its prompt cache.
+ */
+function limited(tools: CalvinTools, only: DocTurn): Pick<HarnessSpec, 'calvin' | 'hooks'> {
+  return { calvin: calvinServer(tools, only.limit), hooks: { PreToolUse: [onlyTools(only)] } };
+}
+
 /** The fork compaction's view of a session: forks start with the session's options and are adopted as running harnesses. */
 function shadowHost(host: CompactorHost): ShadowHost {
   const forks = new WeakMap<Query, Translator>();
+  /** The harness a renewal's new conversation started in. */
+  let anewIn: { run: Running; t: Translator } | undefined;
   return {
     get info() {
       return host.info;
@@ -166,19 +204,28 @@ function shadowHost(host: CompactorHost): ShadowHost {
     get openPrompt() {
       return host.openPrompt;
     },
+    get background() {
+      return host.run?.harness.background ?? false;
+    },
+    get startedAt() {
+      return anewIn && host.run === anewIn.run ? anewIn.t.startedAt : undefined;
+    },
     get hooks() {
       return host.hooks;
     },
-    harness(inbox, extra) {
+    harness(inbox, extra, only) {
       const t = new Translator();
-      const q = startHarness(inbox, { ...processSpec(host.spec(), t), ...extra });
+      const spec = processSpec(host.spec(), t);
+      const q = startHarness(inbox, { ...spec, ...(only ? limited(host.spec().tools, only) : {}), ...extra });
       forks.set(q, t);
       return q;
     },
-    adopt: (q, inbox, id, ctx) => {
+    adopt: (q, inbox, id, ctx, anew) => {
       const t = forks.get(q) ?? new Translator();
       t.dropHeld();
-      host.adopt(running(q, inbox, t), id, ctx);
+      const run = running(q, inbox, t);
+      anewIn = anew ? { run, t } : undefined;
+      host.adopt(run, id, ctx, anew);
     },
     setStatus: (s) => host.setStatus(s),
   };

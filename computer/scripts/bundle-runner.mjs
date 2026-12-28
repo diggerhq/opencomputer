@@ -28,7 +28,14 @@
 // slack-presence-wire.service. It is not optional like the runner's: the unit
 // runs only the bundle, so a failed build fails the release.
 //
-//   node scripts/bundle-runner.mjs        builds dist/runner.mjs and dist/wire.js; run by provision.sh per release
+// A third, dist/host.mjs, is the host agent (src/host/main.ts), built the same
+// way. Under tsx the host takes ~3 s to load on an idle machine and far longer
+// on a loaded one (80 s on 2026-12-27, load 32 on 16 cores), and every thread
+// waits for it after a restart; bundled it loads in ~0.2 s.
+// slack-presence-host.service runs it when the release has it and tsx when it
+// does not (provision.sh), so a failed build costs speed, never the host.
+//
+//   node scripts/bundle-runner.mjs        builds dist/runner.mjs, dist/wire.js and dist/host.mjs; run by provision.sh per release
 
 import path from 'node:path';
 import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -95,8 +102,22 @@ await build({
   logLevel: 'warning',
 });
 
+await build({
+  entryPoints: [path.join(ROOT, 'src/host/main.ts')],
+  outfile: path.join(ROOT, 'dist/host.mjs'),
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node24',
+  plugins: [externals, sourceDirs],
+  banner: { js: "import __spPath from 'node:path'; const __spRoot = __spPath.resolve(import.meta.dirname, '..');" },
+  sourcemap: 'linked',
+  sourcesContent: false,
+  logLevel: 'warning',
+});
+
 // Map src/ only (see above): segments into node_modules go, in every output.
-const maps = [path.join(ROOT, 'dist/runner.mjs.map'), path.join(ROOT, 'dist/wire.js.map')];
+const maps = [path.join(ROOT, 'dist/runner.mjs.map'), path.join(ROOT, 'dist/wire.js.map'), path.join(ROOT, 'dist/host.mjs.map')];
 for (const f of await readdir(path.join(ROOT, 'dist/chunks')).catch(() => [])) if (f.endsWith('.map')) maps.push(path.join(ROOT, 'dist/chunks', f));
 for (const MAP of maps) {
   const map = JSON.parse(await readFile(MAP, 'utf8'));

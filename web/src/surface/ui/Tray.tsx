@@ -1,27 +1,40 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
+import { useIsPhone } from '../phone/context'
+import { useAnswerNeed, useMerge } from '../held'
 import { agedSummary, summaryBehind, summaryWaits, type NextStep } from '../store/next-step'
 import { pullAt, pullNumber, refusalOf } from '../store/pulls'
 import { threadView, type ThreadView } from '../store/views'
 import { ago } from './day-label'
 import { I } from './icons'
 import { resultState, threadState, type Tone } from './live-state'
+import { TRAY } from './pane-classes'
+import { keepFocus, once, usePress } from './press'
 import { Rich } from './Rich'
+import { headline } from '../store/approval'
+import { ApprovalBrief } from './ApprovalDetail'
+import { ApprovalActs } from './AskBlock'
 import { inline, linked, parseSummary, plain, type Block, type Row, type Span } from './summary'
 import { Tip } from './Tip'
 
 // Above the text box, in its frame (design 026 4.3, work 189): where the thread stands, so that
 // someone who comes back need not ask, and the one next step. The agent writes the summary and the
-// replies; questions, Merge, Done and the state of what is linked come from the records.
+// replies; questions, Merge and the state of what is linked come from the records.
 //
 // It shares the input's left edge, and stays whole while the person types: it is what they answer.
 // Once they send, the suggested replies go, and the summary waits out of sight until the agent writes
 // or confirms it. If the turn ends without that, or they leave and come back, the old one shows, marked
-// as from before their message. Questions, Merge and Done stay, from records.
+// as from before their message. Questions and Merge stay, from records. Done is not here
+// but under the box, with the thread's other actions (ThreadLine).
+//
+// Two ways to need less of it, kept apart: collapse, which only takes it to one line and loses nothing
+// (it stays current, and shows a question if one waits), and dismiss, which is on a question,
+// the only thing that asks for something.
 
 // ---- text ----
 
@@ -48,9 +61,9 @@ function Link({ href, children, className }: { href: string; children: ReactNode
   const { open } = useLinked(href)
   if (!open) return <>{children}</>
   return (
-    <button type="button" className={cn(LINK, className)} onClick={open}>
+    <Pressable type="button" className={cn(LINK, className)} onClick={open}>
       {children}
-    </button>
+    </Pressable>
   )
 }
 
@@ -97,7 +110,8 @@ function SummaryRow({ row, states, last }: { row: Row; states: boolean; last: bo
   const state = thread ? threadState(thread) : result ? resultState(result, refused) : null
   return (
     <li className="contents">
-      <span className={cn('text-foreground min-w-0 break-words', !state && '@max-[480px]:col-span-2')}>
+      {/* Pinned to the first column: a row without a state leaves its third cell empty, and dense flow would pull the next row's name into it. */}
+      <span className={cn('text-foreground min-w-0 break-words @min-[481px]:col-start-1', !state && '@max-[480px]:col-span-2')}>
         {row.href ? (
           <Link href={row.href} className="decoration-transparent">
             {plain(row.name ?? '')}
@@ -168,32 +182,127 @@ function BlockView({ block }: { block: Block }) {
   )
 }
 
+// A summary alone, where the tray is another thread's: a bot's, beside the conversation (design 028 8.3).
+export function Summary({ text }: { text: string }) {
+  const blocks = useMemo(() => parseSummary(text), [text])
+  return (
+    <div className="@container grid gap-3 select-text">
+      {blocks.map((b, i) => (
+        <BlockView key={i} block={b} />
+      ))}
+    </div>
+  )
+}
+
 // ---- the next step ----
 
-// A choice can be a sentence: it wraps rather than run out of the frame.
-const CHOICE = 'h-auto min-h-8 max-w-full px-3 py-1 text-left whitespace-normal pointer-coarse:min-h-11'
-const KEY = 'pointer-coarse:hidden'
-const KEY_ON = cn(KEY, 'bg-primary-foreground/15 text-primary-foreground')
+const KEY = 'phone:hidden pointer-coarse:hidden'
 
 function MergeAct({ pull }: { pull: ResultRow }) {
-  const surface = useSurface()
+  const merge = useMerge()
+  const press = usePress()
   return (
-    <Button className={CHOICE} onClick={() => surface.merge(pull.id)}>
+    <Button size="choice" variant="secondary" onClick={() => press(() => merge(pull))}>
       Merge #{pullNumber(pull)}
-      <Kbd className={KEY_ON}>⌘⇧M</Kbd>
+      <Kbd className={KEY}>⌘⇧M</Kbd>
     </Button>
   )
 }
 
 function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadView; onTurn: (needId: string) => void; inset: boolean }) {
   const surface = useSurface()
-  const pull = step.kind === 'merge' || step.kind === 'proposal' ? step.pull : null
+  const phone = useIsPhone()
+  // A phone's answer waits a moment for its Undo.
+  const answer = useAnswerNeed()
+  const press = usePress()
+  const mine = useS((s) => s.me === thread.session.owner.id)
+  const dismiss = (needId: string) => {
+    const go = (e: React.MouseEvent) => {
+      surface.dismissStep(thread.id, { needId })
+      // From the keyboard, on to the box; a tap must not raise a phone's keyboard.
+      if (e.detail === 0) (e.currentTarget.closest('[data-composer]')?.querySelector('[data-draft]') as HTMLElement | null)?.focus()
+    }
+    return mine && (
+      <Button
+        variant="ghost"
+        size="meta"
+        tone="faint"
+        aria-label="Dismiss question"
+        onClick={phone ? (e) => once(() => go(e)) : go}
+      >
+        Dismiss
+      </Button>
+    )
+  }
+  const pull = step.kind === 'merge' ? step.pull : null
   const refused = useS((s) => (pull ? refusalOf(pull, s.unmerged) : null))
   let ask: ReactNode = null
   let more: ReactNode = null
   let acts: ReactNode = null
 
-  if (step.kind === 'need') {
+  if (step.kind === 'approval') {
+    ask = <ApprovalBrief key={step.ask.id} ask={step.ask} />
+    acts = <ApprovalActs ask={step.ask} />
+  } else if (step.kind === 'unsent') {
+    const { refused } = step
+    const n = refused.length
+    const billing = refused.some((r) => r.fix === 'credits') ? surface.host.billing : undefined
+    // The newest says why; they were refused for the same reason, as a rule.
+    ask = (
+      <span className="flex items-center gap-2">
+        <span aria-hidden className={cn('size-1.5 flex-none rounded-full', DOT.bad)} />
+        {n === 1 ? 'Your message was not sent' : `${n} messages were not sent`}
+      </span>
+    )
+    more = (
+      <>
+        <span className="block">{refused[n - 1].reason}</span>
+        <span className="border-border text-muted-foreground mt-2 grid gap-1.5 border-l-2 pl-3 text-reading">
+          {refused.map((r) => (
+            <span key={r.id} className="line-clamp-2 whitespace-pre-wrap">
+              {r.text}
+            </span>
+          ))}
+        </span>
+      </>
+    )
+    acts = (
+      <>
+        {billing && (
+          <Button size="choice" variant="secondary" onClick={() => press(() => surface.openExternal(billing))}>
+            Add credits
+          </Button>
+        )}
+        <Button size="choice" variant={billing ? 'outline' : 'secondary'} onClick={() => press(() => surface.sendAgain(thread.id, refused))}>
+          Send again
+        </Button>
+        <Button
+          size="choice"
+          variant="outline"
+          onClick={(e) => {
+            press(() => surface.editUnsent(thread.id, refused))
+            const box = e.currentTarget.closest('[data-composer]')?.querySelector('[data-draft]') as HTMLElement | null
+            box?.focus()
+          }}
+        >
+          Edit
+        </Button>
+        {mine && (
+          <Button
+            size="choice"
+            variant="ghost"
+            onClick={() =>
+              press(() => {
+                for (const r of refused) surface.dismissUnsent(thread.id, r.id)
+              })
+            }
+          >
+            Dismiss
+          </Button>
+        )}
+      </>
+    )
+  } else if (step.kind === 'need') {
     const { need, at, of } = step
     ask = <Rich text={need.what} />
     if (need.holds) more = `Waiting on this: ${need.holds}`
@@ -202,69 +311,59 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
         {(need.options ?? []).map((o, i) => (
           <Button
             key={`${need.id}:${i}`}
-            className={CHOICE}
-            variant={need.recommend === i ? 'default' : 'outline'}
+            size="choice"
+            variant={need.recommend === i ? 'secondary' : 'outline'}
             title={o.then ?? undefined}
-            onClick={() => surface.answerNeed(need.id, { option: i })}
+            onClick={() => press(() => (phone ? answer(need, { option: i }) : surface.answerNeed(need.id, { option: i })))}
           >
             {o.label}
           </Button>
         ))}
-        {of > 1 && (
-          <Tip label="Next question">
-            <Button
-              variant="ghost"
-              className="text-faint text-meta -mr-1 h-8 gap-0.5 px-2 font-normal tabular-nums pointer-coarse:min-h-11"
-              aria-label={`Question ${at + 1} of ${of}. Show the next`}
-              onClick={() => onTurn(thread.needs[(at + 1) % of].id)}
-            >
-              {at + 1} of {of}
-              {I.chevR}
-            </Button>
-          </Tip>
-        )}
+        <div className="flex items-center empty:hidden">
+          {of > 1 && (
+            <Tip label="Next question">
+              <Button
+                variant="ghost"
+                size="meta"
+                tone="faint"
+                className="gap-0.5 tabular-nums"
+                aria-label={`Question ${at + 1} of ${of}. Show the next`}
+                onClick={() => onTurn(thread.needs[(at + 1) % of].id)}
+              >
+                {at + 1} of {of}
+                {I.chevR}
+              </Button>
+            </Tip>
+          )}
+          {dismiss(need.id)}
+        </div>
       </>
     )
   } else if (step.kind === 'proposal') {
     const p = step.proposal
-    const change = thread.results.find((r) => r.type === 'pr' || r.type === 'changes')
-    ask = <Rich text={p.what ?? (p.type === 'done' ? 'This looks finished.' : p.type === 'move' ? 'This belongs with other work.' : 'A suggestion.')} />
-    acts =
-      p.type === 'done' ? (
-        <>
-          {pull && <MergeAct pull={pull} />}
-          <Button className={CHOICE} variant={pull ? 'outline' : 'default'} onClick={() => surface.accept(p.id)}>
-            Done
-            <Kbd className={pull ? KEY : KEY_ON}>⌘E</Kbd>
-          </Button>
-          {change && (
-            <Button className={CHOICE} variant="outline" onClick={() => surface.openResult(change)}>
-              Review changes<Kbd className={KEY}>Space</Kbd>
-            </Button>
-          )}
-        </>
-      ) : (
-        <>
-          <Button className={CHOICE} onClick={() => surface.accept(p.id)}>
-            {p.type === 'move' ? 'Move' : 'Accept'}
-          </Button>
-          <Button className={CHOICE} variant="outline" onClick={() => surface.dismissProposal(p.id)}>
-            {p.type === 'move' ? 'Leave it' : 'Dismiss'}
-          </Button>
-        </>
-      )
+    ask = <Rich text={p.what ?? (p.type === 'move' ? 'This belongs with other work.' : 'A suggestion.')} />
+    acts = (
+      <>
+        <Button size="choice" variant="secondary" onClick={() => press(() => surface.accept(p.id))}>
+          {p.type === 'move' ? 'Move' : 'Accept'}
+        </Button>
+        <Button size="choice" variant="outline" onClick={() => press(() => surface.dismissProposal(p.id))}>
+          {p.type === 'move' ? 'Leave it' : 'Dismiss'}
+        </Button>
+      </>
+    )
   } else if (step.kind === 'merge') {
     acts = (
       <>
         <MergeAct pull={step.pull} />
-        <Button className={CHOICE} variant="outline" onClick={() => surface.openResult(step.pull)}>
+        <Button size="choice" variant="outline" onClick={() => press(() => surface.openResult(step.pull))}>
           Review changes<Kbd className={KEY}>Space</Kbd>
         </Button>
       </>
     )
   } else {
     acts = step.replies.map((r) => (
-      <Button key={r} className={CHOICE} variant="outline" onClick={() => surface.send(thread.id, r)}>
+      <Button size="choice" variant="outline" key={r} onClick={() => press(() => surface.send(thread.id, r))}>
         {r}
       </Button>
     ))
@@ -272,12 +371,12 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
   if (refused) more = `Not merged: ${refused}`
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3" data-next={step.kind} data-need={step.kind === 'need' ? step.need.id : undefined}>
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-3" data-next={step.kind} data-need={step.kind === 'need' ? step.need.id : undefined}>
       {(ask || more) && (
         // Said when it changes: a question can come while the person is in the box.
-        <div aria-live="polite" className={cn('min-w-0 break-words', inset && 'pr-8')}>
-          {ask && <div className="text-reading font-medium text-pretty">{ask}</div>}
-          {more && <p className="text-muted-foreground text-meta mt-0.5">{more}</p>}
+        <div aria-live="polite" className={cn('min-w-0 break-words', step.kind === 'approval' && 'w-full', inset && 'pr-8')}>
+          {ask && <div className={cn(step.kind !== 'approval' && 'text-reading font-medium text-pretty')}>{ask}</div>}
+          {more && <div className="text-muted-foreground text-meta mt-0.5">{more}</div>}
         </div>
       )}
       {acts && <div className="flex max-w-full flex-wrap items-center gap-2 empty:hidden">{acts}</div>}
@@ -300,49 +399,101 @@ function useHereSince(): number {
   return here
 }
 
-// The composer's frame is padded for the input; the tray fills it to the edges.
-const FRAME = 'bg-[color-mix(in_oklab,var(--card),var(--foreground)_2.5%)] text-reading @container relative -mx-1.5 -mt-1.5 rounded-t-[11px] border-b'
-
-export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step: NextStep | null; onTurn: (needId: string) => void }) {
+export function Tray({ thread, step: next, onTurn, onDone }: {
+  thread: ThreadView
+  step: NextStep | null
+  onTurn: (needId: string) => void
+  // On a phone, whose line under the box is at its head: Done, once the agent thinks it is finished.
+  onDone?: () => void
+}) {
   const surface = useSurface()
   const page = thread.session.page
-  const mine = useS((s) => s.me === thread.session.owner.id)
+  // On a phone a question, or a call to allow, stands alone and whole: it is what the person is here to answer.
+  const phone = useIsPhone()
+  const press = usePress()
+  const alone = phone ? (next?.kind === 'need' ? next.need.id : next?.kind === 'approval' ? next.ask.id : null) : null
+  // Collapsed there, it is that question only: the next one, or coming back, shows whole again.
+  const [putAway, setPutAway] = useState<string | null>(null)
+  const chosen = useS((s) => !!s.summaryFolded[thread.id])
+  const [asked, setAsked] = useState(false)
+  // The control is another element once pressed; the keyboard stays on it.
+  const control = useRef<HTMLButtonElement>(null)
+  const pressed = useRef(false)
+  const fold = (to: boolean) => (e: React.MouseEvent) => {
+    pressed.current = e.detail === 0
+    if (alone) return setPutAway(to ? alone : null)
+    setAsked(!to)
+    surface.foldSummary(thread.id, to)
+  }
   const events = useS((s) => (s.convos[thread.id]?.loaded && s.convos[thread.id]?.events) || NO_EVENTS)
   const pending = useS((s) => s.pending)
   const behind = summaryBehind(thread.session, events, pending)
   const waits = summaryWaits(thread.session, events, behind, useHereSince())
   const step = behind !== null && next?.kind === 'replies' ? null : next
+  // One from before the last message gives a phone's room to the reply, until asked.
+  const folded = alone ? putAway === alone : chosen || (phone && behind !== null && !step && !asked)
+  useEffect(() => {
+    if (pressed.current) control.current?.focus({ preventScroll: true })
+    pressed.current = false
+  }, [folded])
   // With little room a long one shows its opening until asked.
   const [all, setAll] = useState(false)
   const id = useId()
 
-  const summary = page && !page.hiddenAt && !waits ? page.summary : null
+  const summary = page && !waits && !alone ? page.summary : null
   const blocks = useMemo(() => (summary ? parseSummary(summary) : []), [summary])
-  if (!blocks.length && !step) return null
+  if (!blocks.length && !step && !onDone) return null
 
-  const putAway = (e: React.MouseEvent) => {
-    surface.dismissPage(thread.id, {
-      ...(step?.kind === 'need' ? { needId: step.need.id } : {}),
-      ...(step?.kind === 'proposal' ? { proposalId: step.proposal.id } : {}),
-    })
-    // From the keyboard, on to the box; a tap must not raise a phone's keyboard.
-    if (e.detail === 0) (e.currentTarget.closest('[data-composer]')?.querySelector('[data-draft]') as HTMLElement | null)?.focus()
-  }
+  const first = blocks[0]?.kind === 'text' ? blocks[0].text : null
+  const unsent = step?.kind === 'unsent' ? step.refused : null
+  const asks =
+    step?.kind === 'need'
+      ? step.need.what
+      : step?.kind === 'approval'
+        ? headline(step.ask)
+        : unsent
+          ? `Not sent: ${unsent[unsent.length - 1].text}`
+          : null
+  const line = asks ?? first ?? (step?.kind === 'proposal' ? step.proposal.what : null)
+  // The keyboard leaves room for what is written and what it answers.
+  const frame = cn(TRAY, phone && 'flex min-h-0 flex-col rounded-t-[calc(var(--radius-2xl)-1px)]', step?.kind !== 'need' && 'in-data-[keyboard]:hidden')
+  if (folded && line)
+    return (
+      <section aria-label="Where it stands" className={frame} data-tray="folded">
+        <Pressable
+          ref={control}
+          type="button"
+          aria-expanded={false}
+          title="Expand"
+          className="text-muted-foreground hover:text-foreground focus-visible:focus-ring flex w-full flex-none items-center gap-2 rounded-t-[inherit] py-2 pr-4 pl-4 text-left leading-6 outline-none pointer-coarse:min-h-11"
+          onMouseDown={phone ? keepFocus : undefined}
+          onClick={fold(false)}
+        >
+          {asks && <span role="img" aria-label="Needs you" className={cn("size-1.5 flex-none rounded-full", unsent ? DOT.bad : DOT.need)} />}
+          <span className={cn('min-w-0 flex-1 truncate', asks && 'text-foreground', !asks && behind !== null && 'opacity-70')}>
+            {plain(line.replace(/\s*\n\s*/g, ' '))}
+          </span>
+          <span aria-hidden className="text-faint rotate-180">{I.chev}</span>
+        </Pressable>
+      </section>
+    )
 
   return (
-    <section aria-label="Where it stands" className={FRAME} data-tray="open">
-      <div className="grid gap-5 px-4 py-4">
+    <section aria-label="Where it stands" className={frame} data-tray={alone ? 'asks' : 'open'}>
+      {/* On a phone it scrolls when the keyboard and what is written leave it less than its height. */}
+      <div className={phone ? 'grid min-h-0 gap-3.5 overflow-y-auto overscroll-contain px-3.5 py-3' : 'grid gap-5 px-4 py-4'}>
         {blocks.length > 0 && (
-          <div className="-m-1 max-h-[45dvh] overflow-y-auto overscroll-contain p-1">
-            <div id={id} className={cn('grid gap-4 select-text', behind !== null && 'opacity-70')}>
+          // Its padding holds what reaches past the words: the focus ring, and on a phone what is pressed of Show all.
+          <div className={cn('-m-1 max-h-[45dvh] overflow-y-auto overscroll-contain p-1', phone && '-my-2 py-2')}>
+            <div id={id} className={cn('grid gap-4 select-text', behind !== null ? 'opacity-70' : asks && 'text-muted-foreground')}>
               {blocks.map((b, i) => (
-                <div key={i} className={cn('min-w-0', i === 0 && mine && 'pr-8', i > 0 && !all && '@max-[480px]:hidden')}>
+                <div key={i} className={cn('min-w-0', i === 0 && 'pr-8', i > 0 && !all && '@max-[480px]:hidden')}>
                   <BlockView block={b} />
                 </div>
               ))}
             </div>
             {blocks.length > 1 && (
-              <button
+              <Pressable
                 type="button"
                 aria-expanded={all}
                 aria-controls={id}
@@ -350,7 +501,7 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
                 onClick={() => setAll(!all)}
               >
                 {all ? 'Show less' : 'Show all'}
-              </button>
+              </Pressable>
             )}
             {(behind !== null || agedSummary(thread.session)) && (
               <p className="text-faint text-meta mt-2">
@@ -359,18 +510,30 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
             )}
           </div>
         )}
-        {step && <Step step={step} thread={thread} onTurn={onTurn} inset={mine && !blocks.length} />}
+        {step && <Step step={step} thread={thread} onTurn={onTurn} inset={!blocks.length} />}
+        {!step && onDone && (
+          <div className="flex items-center gap-2.5">
+            <Button size="choice" variant="secondary" onClick={() => press(onDone)}>
+              Done
+            </Button>
+            <span className="text-faint text-meta">Looks finished</span>
+          </div>
+        )}
       </div>
-      {mine && (
-        <Tip label="Put away">
+      {line && (
+        <Tip label="Collapse">
           <Button
+            ref={control}
             variant="ghost"
             size="icon-sm"
-            className="text-faint hover:text-foreground absolute top-3.5 right-2 after:absolute pointer-coarse:after:-inset-2"
-            aria-label="Put away"
-            onClick={putAway}
+            tone="faint"
+            className="absolute top-3.5 right-2 after:absolute pointer-coarse:after:-inset-2"
+            aria-label="Collapse"
+            aria-expanded
+            onMouseDown={phone ? keepFocus : undefined}
+            onClick={fold(true)}
           >
-            {I.x}
+            {I.chev}
           </Button>
         </Tip>
       )}

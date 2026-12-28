@@ -30,7 +30,9 @@ export const CATALOG = {
   'queue.retried': gateway('attempt'),
   'queue.failed': gateway('attempt'),
   'command.handled': gateway('command'),
-  'ack.done': gateway('indicator', 'call_ms'),
+  // Raw times, epoch ms: Slack's own of the message, the event received, the status asked for; `occurred_at`: confirmed. `dispatch_id`: the message's `tn_` id.
+  // `by`: `person`, or `agent` for a post into the thread from another one, which no person waits on.
+  'ack.done': gateway('indicator', 'by', 'call_ms', 'slack_sent_at', 'received_at', 'requested_at'),
   'links.resolved': gateway('count', 'timed_out', 'forwarded'),
   'dispatch.created': gateway('attempt'),
   'dispatch.sent': gateway('attempt'),
@@ -83,11 +85,13 @@ export const CATALOG = {
   // The person's clones fetched while they typed (work 184; workspaces/refresh.ts). `result` ran|fresh|joined|empty|failed.
   // `slowest_ms`: the slowest repository's fetch; `queued_ms`: waited for other people's; `missing`: clones not made yet.
   'workspace.refreshed': host('result', 'repos', 'fresh', 'fetched', 'failed', 'slowest_ms', 'queued_ms', 'missing'),
-  'runner.launched': host('launch_mode', 'attempt', 'image', 'container.create_ms', 'container.start_ms', 'container.recreated', 'container.mount_ms', 'container.add_ms'),
+  'runner.launched': host('launch_mode', 'attempt', 'image', 'container.create_ms', 'container.start_ms', 'container.recreated', 'container.mount_ms', 'container.add_ms', 'step'),
   // One script in a helper container (work 103): `script` is a workspace script's file name, or `files` for a `/files` script on a stopped thread.
   'sandbox.helper': host('script'),
   // What one sweep of a `podman` host removed, by kind (work 103); emitted only when it removed something.
   'sandbox.swept': host('containers', 'volumes', 'run_dirs', 'units'),
+  // One per start that found its thread's sandbox under another session's id, as the thread's row got a new one, and took it over (work 211).
+  'sandbox.record_rebound': host(),
   'runner.ready': host('polls'),
   'deliver.forwarded': host('credentials_sent', 'secrets_count'),
   'runner.exited': host('busy', 'exit_reason', 'last_status'),
@@ -111,7 +115,8 @@ export const CATALOG = {
   'model.denied': host('reason', 'route', 'suppressed'),
   'model.proxy_started': host('version', 'bindings'),
   // A caller's credential bound, released or refused (`code`); `key` names the credential, never its value.
-  'model.binding': host('action', 'caller', 'mode', 'key', 'code'),
+  // `spare`: the caller is a spare runner, which has no session, so the event carries no `session_key`.
+  'model.binding': host('action', 'caller', 'mode', 'key', 'code', 'spare'),
   // Work 097: the proxy refused a session's bind (`code`); the host bound the caller as refuse instead. `provider` is the profile.
   'model.profile_refused': host('caller', 'code'),
   // Upstream pool gauges every minute, counters since the previous one.
@@ -167,6 +172,12 @@ export const CATALOG = {
   ),
   // One per `epoch` frame adopted (or failed): from the frame to the commit (Q6).
   'api.epoch_adopted': host('epoch', 'start_seq', 'tail_events', 'torn', 'held_frames', 'retired_runner', 'attempt'),
+  // One per runner found running at a host start that is not the API writer of its session as the host knows it, and is
+  // stopped for it; `said`: it named a session (another than the host's, or one the host has none for).
+  'runner.unattached': host('said'),
+  // One per call that needed the agent and found a runner that is not its session's writer: a broken invariant (2026-12-25).
+  // `stopped`: the runners stopped for a new start; 0 and `failed`: none was found, and the call was refused.
+  'api.runner_unattached': host('method', 'stopped'),
   // One per frame held behind an adoption, when it goes; duration_ms is the wait (Q6).
   'api.held': host('asked'),
   // One per session and stale epoch: a runner's frame below the host's epoch, dropped (Q6).
@@ -196,16 +207,25 @@ export const CATALOG = {
   'cli.render': host('client_version', 'os', 'arch', 'lag_ms', 'draw_ms'),
   'cli.connection': host('client_version', 'os', 'arch', 'up_ms', 'frames', 'bytes', 'close_code', 'reconnect'),
   'cli.overflow': host('client_version', 'os', 'arch', 'dropped'),
-  // Emitted by every process's emitter; listed once, any service may send it.
-  'telemetry.dropped': host('reason', 'count'),
+  // Emitted by every process's emitter; listed once, any service may send it. A refused record (`invalid`) also says
+  // which: `event` (its name, `turn` for a turn row) and `field` (the one that refused it, e.g. `data.script`), never a value.
+  'telemetry.dropped': host('reason', 'count', 'event', 'field'),
   // ---------------------------------------------------------------- runner
   // Facts only (runner/turn-events.ts); every interval is SQL in telemetry/tinybird `turns`.
-  'delivery.received': runner(),
-  'prompt.pushed': runner('steer', 'by'),
+  // `public_turn_id` on these three: the message's own `tn_` id, a steer's too. It is the gateway's `dispatch_id`, so a Slack
+  // message's chain joins on it from the event to what Slack showed (design 029, 0c; tinybird `slack_chain`).
+  'delivery.received': runner('public_turn_id'),
+  'prompt.pushed': runner('steer', 'by', 'public_turn_id'),
+  // The first request to the model that carries the message started. Absent for a steer into a Codex turn, which reports no such request,
+  // and for a message the harness died holding.
+  'input.delivered': runner('public_turn_id'),
   // host_protocol 4: this runner writes the session's journal (work 084); api_clients: non-mirror API subscribers then (Q1).
   // public_turn_id: the API's `tn_` id when the sender named one, which `app.turn` carries (work 184).
   'turn.started': runner('turn_seq', 'host_protocol', 'api', 'api_clients', 'public_turn_id'),
   'names.resolved': runner('count', 'timed_out'),
+  // The runner asked Org what the turn starts from. Raw times, epoch ms: asked, answered (or given up: `result` read|missed), and
+  // `waited_at`, when the turn began to wait on the answer; later than `answered_at` when it never waited. None when nothing was asked.
+  'start.read': runner('asked_at', 'answered_at', 'waited_at', 'result', 'role'),
   'attachments.fetched': runner('count', 'bytes'),
   'intro.posted': runner(),
   // `claimed`: a spare's harness (work 069), up before the session was known; `parked_ms`: how long it waited.
@@ -227,12 +247,20 @@ export const CATALOG = {
   // `command_kinds`: a Bash call's kinds, comma-joined (runner/command-kinds.ts); never the command.
   'tool.completed': runner('is_error', 'command_kinds'),
   // A file in the thread (work 063): `kind` image/video/pdf/text/other, `source` tool/script; `tool_call_id` names the running call when there is one.
-  'file.posted': runner('kind', 'bytes', 'source'),
+  // `*_at` here and below are raw times, epoch ms: when it was asked for, copied, shown in Slack, readable from the store.
+  'file.posted': runner('kind', 'bytes', 'source', 'called_at', 'copied_at', 'slack_shown_at', 'store_ready_at'),
+  // Slack took a card (post_card).
+  'card.posted': runner('called_at'),
   // prompt-guard.ts withheld a copy of Calvin's prompt: `words` withheld, `where` stream or slack (a Slack call's strings).
   'prompt.withheld': runner('words', 'where'),
   // `queued_ms`: how long the oldest content in the write waited before the call (work 082, `client.lag` = queued_ms + duration_ms);
   // absent on a write that carries no new content (a timer tick, a footer). `placeholder`: only the opening card (work 068).
-  'surface.call': runner('method', 'status', 'rate_limited', 'retry_after_s', 'placeholder', 'queued_ms', 'text_queued_ms'),
+  // `requested_at`: the call was made. Of the model text in a write (runner/text-source.ts): when its first and last deltas were
+  // heard, their blocks' ids in the session's log and offsets, when the first left the filters, and when withholding it ended.
+  'surface.call': runner(
+    'method', 'status', 'rate_limited', 'retry_after_s', 'placeholder', 'queued_ms', 'text_queued_ms',
+    'requested_at', 'first_text_at', 'first_item', 'first_offset', 'last_text_at', 'last_item', 'last_offset', 'released_at', 'withheld_until',
+  ),
   // The runner's event-loop delay over one window while a turn is open or closing (work 082, `loop.lag`): `max_ms` and `mean_ms` of
   // node's delay histogram, `window_ms` its length. Windows, not ticks: a fact per tick would outweigh the turn it measures.
   'loop.lag': runner('max_ms', 'mean_ms', 'window_ms'),
@@ -243,7 +271,8 @@ export const CATALOG = {
   // Claude Code compacted the conversation (runner/compaction.ts, work 068): `trigger` auto/manual as it reports it;
   // `before_tokens` its count, `after_tokens` the next request's context; `paused_turn` a turn waited on it;
   // `duration_ms` (the envelope's) from the start to the next request, or to the turn's end without one.
-  // Fork compaction (runner/harness/claude/shadow.ts): `trigger` shadow, `outcome` swapped/discarded/failed, `reason` turn/idle,
+  // Fork compaction (runner/harness/claude/shadow.ts): `trigger` shadow, or renewal (a bot's: a new conversation from its Doc; failed is followed by a shadow), `outcome` swapped/discarded/failed (`error_type`, `error_code`: why), `reason` turn/idle;
+  // or `outcome` skipped, `reason` background: work still running held it, once per turn end;
   // `post_tokens` Claude Code's count of the compacted conversation (no system prompt or tools).
   'context.compacted': runner('trigger', 'before_tokens', 'after_tokens', 'summary_chars', 'paused_turn', 'outcome', 'reason', 'post_tokens'),
   // Legacy: emitted by runners before calvin#49, accepted while they roll over (≤ 2 h idle exit).

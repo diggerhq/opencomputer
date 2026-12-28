@@ -1,24 +1,14 @@
-import { ArrowLeft } from 'lucide-react'
+import { ChevronLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { useS, useSurface } from '../hooks'
+import { useSurface } from '../hooks'
+import { goBack } from '../phone/nav'
 
-// On a phone, opening a thread steps the list aside. This brings it back,
-// at a thumb-sized target. Hidden while the list is already on screen, so
-// it never sits on the composer.
+// A phone's way back, at a thumb-sized target.
 export function BackToList() {
   const surface = useSurface()
-  const listHidden = useS((s) => s.listHidden)
-  if (!listHidden) return null
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      data-phone-only=""
-      className="inline-flex size-11 shrink-0"
-      aria-label="Back to threads"
-      onClick={() => surface.toggleList()}
-    >
-      <ArrowLeft className="size-5" />
+    <Button type="button" variant="ghost" size="icon-touch" className="-mr-1 -ml-3 inline-flex shrink-0" aria-label="Back" onClick={() => goBack(surface)}>
+      <ChevronLeft className="size-5" />
     </Button>
   )
 }

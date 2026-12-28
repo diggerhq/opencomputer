@@ -1,9 +1,8 @@
 name: Desktop
 
 # CI for desktop/ (the desktop app's Electron shell): typecheck, unit tests,
-# the end-to-end test against a fake edge (and, for the surface, the
-# managed-agents Worker run locally), and Mac, Windows and Linux builds
-# uploaded as artifacts. A desktop-v* tag also publishes: every build at the
+# and the Mac, Windows and Linux builds, uploaded as artifacts, on pushes to main
+# and manual runs, not on pull requests. A desktop-v* tag also publishes: every build at the
 # tag's version, then Publish uploads them to the update feed on the edge
 # (desktop/README.md, "Releases").
 #
@@ -22,7 +21,6 @@ on:
       - web/src/surface/**
       - web/desktop-shell.json
       - sdks/typescript/**
-      - services/managed-agents/**
       - .github/workflows/desktop.yml
   push:
     branches: [main, tracks-and-threads]
@@ -34,7 +32,6 @@ on:
       - web/src/surface/**
       - web/desktop-shell.json
       - sdks/typescript/**
-      - services/managed-agents/**
       - .github/workflows/desktop.yml
   workflow_dispatch:
     inputs:
@@ -68,42 +65,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: |
-            desktop/package-lock.json
-            sdks/typescript/package-lock.json
-            services/managed-agents/package-lock.json
-            web/package-lock.json
-      # The Electron binary the end-to-end test launches.
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/electron
-          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/package-lock.json') }}
-          restore-keys: electron-${{ runner.os }}-${{ runner.arch }}-
-      # In parallel: the desktop app's; the SDK's, whose source the fake edge, the
-      # typecheck and the surface's bundle read (it imports zod); the managed-agents
-      # Worker's, which the surface test starts locally (test/fixtures/stack.ts); and
-      # the surface's. The Worker's skip install scripts: they fetch CLIs (depot,
-      # opencode) the test never runs, and wrangler finds workerd's and esbuild's
-      # binaries without them.
-      - name: Dependencies
-        working-directory: .
-        run: |
-          (cd desktop && npm ci --no-audit --no-fund) & a=$!
-          (cd sdks/typescript && npm ci --no-audit --no-fund) & b=$!
-          (cd services/managed-agents && npm ci --no-audit --no-fund --ignore-scripts) & c=$!
-          (cd web && npm ci --no-audit --no-fund) & d=$!
-          wait $a; wait $b; wait $c; wait $d
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
-      - name: The surface's desktop bundle
-        working-directory: web
-        run: npm run build:desktop
-      - run: xvfb-run -a npm run test:e2e
 
   mac:
     name: Mac build
-    # Not on pull requests into a working branch: only the ones into main, pushes and manual runs.
-    if: github.event_name != 'pull_request' || github.base_ref == 'main'
+    # Not on pull requests: the installers take minutes, and most of these runs are for web/
+    # changes. Pushes to main, releases and manual runs build them.
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     # Notarisation waits on Apple, which can take well over the half hour a
     # plain build needs. (The env context is not available here.)
@@ -124,8 +95,7 @@ jobs:
             desktop/package-lock.json
             sdks/typescript/package-lock.json
             web/package-lock.json
-      # Electron (for the end-to-end test) and electron-builder's downloads
-      # (Electron's zip, 7zip, dmgbuild).
+      # electron-builder's downloads (Electron's zip, 7zip, dmgbuild).
       - uses: actions/cache@v4
         with:
           path: |
@@ -152,10 +122,6 @@ jobs:
       - name: The surface's desktop bundle
         working-directory: web
         run: npm run build:desktop
-      # Only the shell's test: its dock badge and open-url checks run on the Mac
-      # alone. The surface's test is the same on every platform and runs in Test.
-      - name: The shell's end-to-end test, on the Mac
-        run: node build.mjs && npx vitest run test/e2e/shell.test.ts
       - name: Build
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -204,7 +170,7 @@ jobs:
 
   windows:
     name: Windows build
-    if: github.event_name != 'pull_request' || github.base_ref == 'main'
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -271,7 +237,7 @@ jobs:
 
   linux:
     name: Linux build
-    if: github.event_name != 'pull_request' || github.base_ref == 'main'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

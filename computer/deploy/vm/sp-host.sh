@@ -33,6 +33,8 @@
 #     the host's with group agent and no group write, once every runner writes its journal into
 #     the directory the host made for its session (`journals_dir` below)
 #   - the metadata service blocked for sp-host and modelproxy too
+#   - this computer's name in /etc/hosts (`own_name` below): sudo asks for it before every
+#     command, and no command of the host may wait for DNS; `revert` leaves the line
 #   - the client relay (work 084): sp-host joins group sp-wire (provision.sh makes
 #     it), so the host's wire socket ($SP_RUN/wire/wire.sock) can be sp-wire's and
 #     no session's; slack-presence-wire.service runs only while the marker is there,
@@ -144,6 +146,31 @@ journals_dir() {
   fi
 }
 
+# Give the host what in <dir>... is not its own yet. Not `chown -R`: under provision.sh the host is running and
+# renames its telemetry spool's open file every 2 s, and a file that goes between chown's listing and its change
+# fails the whole update. What the host wrote is already its own, so on a running host chown is given nothing.
+# "Another id" is said as above or below it, never as `! -user`: that is also true of a file that is gone.
+own_state() {
+  local u g
+  u="$(id -u "$HOST_USER")" g="$(id -g "$HOST_USER")"
+  find "$@" -ignore_readdir_race \( -uid "+$u" -o -uid "-$u" -o -gid "+$g" -o -gid "-$g" \) -exec chown -h "$u:$g" {} +
+}
+
+# This computer's name, answered from /etc/hosts. sudo looks it up before every command, and the host
+# runs every Podman, mkdir and systemctl call through sudo: with the name only in DNS (a 10 s TTL on
+# Azure, so asked upstream all day), a resolver that goes quiet holds each call 5 s per attempt, past
+# the call's own bound, and a start waits minutes (work 211). Only when files do not answer already.
+own_name() {
+  local name
+  name=$(hostname)
+  [[ -n $name ]] || die "this computer has no name"
+  if ! getent -s files hosts "$name" >/dev/null; then
+    [[ -z $(tail -c1 /etc/hosts) ]] || echo >> /etc/hosts # a last line without its end would take the name as its own
+    echo "127.0.1.1 $name" >> /etc/hosts
+  fi
+  getent -s files hosts "$name" >/dev/null || die "/etc/hosts does not answer for $name"
+}
+
 # Everything but the switch itself; safe to repeat, and run by provision.sh on a migrated computer.
 # Metadata first (users, sudoers, units: harmless to a host still running as agent), then what
 # takes $SP_RUN and the state from the old host (stopped by migrate; under provision.sh the
@@ -174,6 +201,7 @@ EOF
   chmod 0440 "$SUDOERS.tmp"
   visudo -cqf "$SUDOERS.tmp" || die "sudoers did not validate"
   mv "$SUDOERS.tmp" "$SUDOERS"
+  own_name
 
   # The metadata service (cloud credentials): blocked for agent by provision.sh, for these here.
   local rules=() u
@@ -205,8 +233,8 @@ EOF
   run_dirs "$HOST_USER"
   install -d -m 0755 -o "$HOST_USER" -g "$HOST_USER" "$DATA/state"
   # Symlinks a session planted there while the state was agent's would be followed by the host's writes.
-  find "$DATA/state" -type l -delete
-  chown -R "$HOST_USER:$HOST_USER" "$DATA/state" "$SP_RUN/traces"
+  find "$DATA/state" -ignore_readdir_race -type l -delete
+  own_state "$DATA/state" "$SP_RUN/traces"
   # The sandbox records (work 103): what the host knows about each session's container.
   install -d -m 0700 -o "$HOST_USER" -g "$HOST_USER" "$DATA/state/sandboxes"
   journals_dir "$HOST_USER"
@@ -293,6 +321,7 @@ status() {
   ls -l "$SP_RUN"/token.sock "$SP_RUN"/runners/*.sock 2>/dev/null || true
   [[ -f $MARK ]] && sudo -n -u "$HOST_USER" sudo -n -u "$AGENT_USER" true && echo "sudo: $HOST_USER -> $AGENT_USER ok"
   iptables -S OUTPUT | grep -c 169.254.169.254 | sed 's/^/metadata rules: /'
+  echo "own name from /etc/hosts: $(getent -s files hosts "$(hostname)" >/dev/null && echo yes || echo "no (sudo asks DNS before every command)")"
 }
 
 # ---- ONE-TIME systemd->podman migration (work 103). Delete in step 11 (with the `launch` verb in opencomputer-deploy).

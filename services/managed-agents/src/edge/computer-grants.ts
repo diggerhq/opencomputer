@@ -3,13 +3,19 @@
  * connections people granted to the organization's computer, never anyone's
  * personal connections. A grant is for one thread (the session the key was
  * minted for), for the person who owns that thread, or for everyone; the
- * narrowest that has a match wins, as for secrets.
+ * narrowest that has a match wins, as for secrets. A scheduled run's thread
+ * also reaches what was granted for the thread its schedule is on (design 027
+ * 5.6), after its own and before its owner's.
+ *
+ * A thread's grant names it by its runner key, or by its `cs_` id (design 029
+ * 4.2: read both before any writer says the id). Both are the same thread.
  */
 
 import type { ComputerServiceAttachment, Connection } from "../protocol.js";
 import type { RequestIdentity } from "./auth.js";
 import type { AccountDurableObject } from "./account-do.js";
 import type { ComputerDurableObject } from "../actors/computer/durable-object.js";
+import { besideHosts } from "../deployment-region.js";
 
 /**
  * Whom a computer key acts for: its live session and that session's owner, as the gateway has them.
@@ -18,6 +24,12 @@ import type { ComputerDurableObject } from "../actors/computer/durable-object.js
  */
 export interface ComputerGrantAudience {
   sessionKey: string;
+  /** The same session's `cs_` id. */
+  sessionId?: string;
+  /** For a scheduled run's thread: the runner key of the thread its schedule is on, live or not. */
+  scheduleKey?: string;
+  /** The same schedule's thread, by its `cs_` id. */
+  scheduleId?: string;
   ownerId: string;
   ownerIds?: string[];
 }
@@ -25,6 +37,26 @@ export interface ComputerGrantAudience {
 interface Env {
   ACCOUNTS: DurableObjectNamespace<AccountDurableObject>;
   COMPUTERS?: unknown;
+  AZURE_COMPUTER_REGION?: string;
+}
+
+/**
+ * One thread's grants, whichever way each names it. A label it has under both names is one grant when they agree;
+ * when they name different connections neither is used, and no wider grant takes its place: which one the person
+ * meant is not known.
+ */
+function agreed(grants: ComputerServiceAttachment[], sessionId?: string): ComputerServiceAttachment[] {
+  const byLabel = new Map<string, ComputerServiceAttachment | null>();
+  for (const grant of grants) {
+    const label = `${grant.service}\n${grant.label}`;
+    const have = byLabel.get(label);
+    if (have === undefined) byLabel.set(label, grant);
+    else if (have && have.connectionId !== grant.connectionId) {
+      byLabel.set(label, null);
+      console.warn(JSON.stringify({ level: "warn", event: "computer.grant_conflict", service: grant.service, sessionId }));
+    }
+  }
+  return [...byLabel.values()].filter((grant): grant is ComputerServiceAttachment => grant !== null);
 }
 
 /** The granted connections for a service, from the narrowest audience that has any (optionally only one label). */
@@ -33,15 +65,18 @@ export function narrowestGrantedConnections(
   audience: ComputerGrantAudience | null,
   label?: string,
 ): Connection[] {
+  const thread = (key?: string, id?: string) => (a: ComputerServiceAttachment) =>
+    a.scope === "session" && a.subject !== "" && (a.subject === key || a.subject === id);
   const tiers: Array<(a: ComputerServiceAttachment) => boolean> = [
-    (a) => !!audience && a.scope === "session" && a.subject === audience.sessionKey,
+    thread(audience?.sessionKey, audience?.sessionId),
+    thread(audience?.scheduleKey, audience?.scheduleId),
     (a) => !!audience && a.scope === "user" && (a.subject === audience.ownerId || !!audience.ownerIds?.includes(a.subject)),
     (a) => a.scope === "everyone",
   ];
   const candidates = label ? attachments.filter((a) => a.label === label) : attachments;
   for (const inTier of tiers) {
     const matched = candidates.filter(inTier);
-    if (matched.length > 0) return matched.map((a) => a.connection);
+    if (matched.length > 0) return (matched[0]!.scope === "session" ? agreed(matched, audience?.sessionId) : matched).map((a) => a.connection);
   }
   return [];
 }
@@ -75,9 +110,8 @@ export function reachableGrantedConnections(
  * everyone.
  */
 async function grantAudience(env: Env, identity: RequestIdentity): Promise<ComputerGrantAudience | null> {
-  const computers = env.COMPUTERS as DurableObjectNamespace<ComputerDurableObject> | undefined;
-  return identity.sessionKey && computers
-    ? await computers.getByName(identity.accountId).grantAudience(identity.sessionKey)
+  return identity.sessionKey && env.COMPUTERS
+    ? await besideHosts(env.COMPUTERS as DurableObjectNamespace<ComputerDurableObject>, identity.accountId, env).grantAudience(identity.sessionKey)
     : null;
 }
 

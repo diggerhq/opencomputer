@@ -40,8 +40,9 @@ Computer 👀 …  ✓ Edit src/auth/refresh.ts · ✓ Bash(npm test)
   agent streaming APIs. Tool calls appear as timeline cards with running
   timers and output tails.
 - **Steering.** Messages you send while it works are picked up at the next
-  tool step. `!! <text>` interrupts and starts over with your text; Slack's
-  stop button works like Esc.
+  tool step. `!! <text>` interrupts and starts over with your text, except
+  while the conversation is compacted, which only a stop stops; Slack's stop
+  button works like Esc.
 - **Knows when to stay quiet.** Others can talk in the thread too. Each message
   reaches the agent with who sent it (Slack name and id), the channel's name, and whether it @mentions the bot; when a
   message isn't for it (people talking to each other, a reply that @mentions
@@ -133,10 +134,10 @@ it happens and can steer at any moment.
 | todo list | the `TodoWrite` step shows `☑ ◐ ☐` items |
 | permission dialog | buttons: Allow / Allow for session / Deny. The prompt message is deleted after the click, like a dialog closing, and the step shows `allowed by <name>`. Replying in the thread instead declines and passes your text to the agent as instructions |
 | `AskUserQuestion` | one button per option. A typed reply counts as the "Other" answer when one question is left; otherwise it closes the prompt and goes to the agent as your words |
-| plan mode → `ExitPlanMode` | the plan stays posted, with Approve (auto-accept edits) / Approve (keep asking) / Keep planning |
+| plan mode → `ExitPlanMode` | the plan stays posted, with Approve (back to bypass) or, in a thread that asks, Approve (auto-accept edits) / Approve (ask before edits); and Keep planning. Only `!mode plan` starts it, never the agent |
 | typing while it works | the message is queued into the running turn and picked up at the next tool boundary. Your message gets 👀 and the output continues in a new message below it, so the thread reads in order |
 | Esc | Slack's native stop button (`agent_session_stopped`) or `!stop` |
-| Esc + type | `!! <text>` interrupts within about 1 s and starts a new turn with your text |
+| Esc + type | `!! <text>` interrupts within about 1 s and starts a new turn with your text; while the conversation is compacted it waits like any message |
 | status line | a footer on each turn: `opus-5-5 · default · 34s · ctx 21.3k · $0.12` |
 | shift-tab modes | `!mode default\|accept\|plan\|auto\|bypass` |
 | (no terminal equivalent) | `start_thread` starts another thread for the same person ([details](#start_thread)) |
@@ -184,8 +185,9 @@ Every thread gets the same work tools. On itself (`src/runner/work-tools.ts`):
 `withdraw_need`, `mark_ready`, `propose_done`, `add_result` and
 `review_summary`. On the threads around it (`src/runner/reach-tools.ts`):
 `list_work`, `place_thread` and `rename` (itself or a thread under it),
-`tell_thread` (steers a thread under it, or queues to its parent) and
-`stop_thread`. `doc_read` and `doc_edit` (`src/runner/doc-tools.ts`) read and
+`tell_thread` (steers a thread under it, or queues to its parent),
+`stop_thread`, `set_bot` (makes itself, or a top-level thread it started, a
+bot) and `mark_done` (a bot ends a thread it started). `doc_read` and `doc_edit` (`src/runner/doc-tools.ts`) read and
 edit the Doc of its top-level thread. Each is one call to the backend, which
 decides what it may touch; every call made from inside a tool call carries
 that call's anchor (`src/runner/anchor.ts`).
@@ -224,8 +226,9 @@ work 049.
 Two tools reach other sessions without a link in the message (split
 deployment only), both answered by the backend. `read_thread` takes a session
 id, its web app link or a Slack thread link and returns that session's last 20 turns (60,000
-characters at most) as data; it reads this session, the ones it started and
-the ones around it, and never prompts. `post_thread` posts a reply into a Slack
+characters at most) as data, or the messages around the one a web app link
+leads to; it reads this session, the ones it started, the ones around it and
+the ones a person linked to in a message to it, and never prompts. `post_thread` posts a reply into a Slack
 thread whose session it could read: in the thread, never at the top level,
 with `<!channel>`-style mentions neutralized; the target session is told it
 was posted for its owner from another thread. Only a session started in Slack
@@ -607,7 +610,7 @@ of them need a real Slack workspace.
 | `npx tsx src/dev/workspaces-check.ts [--real]` | Clones, forks, housekeeping and git auth against local bare repositories. |
 | `npx tsx src/dev/links-check.ts` | Linked threads against a fake workspace: public, private, DM, guest and Slack Connect cases, other workspaces, caps, and injected instructions in linked text. |
 | `npx tsx src/dev/secrets-check.ts` | Secrets on the machine: the env file as bash sources it (changes, removal, files, quoting), redaction of streamed and posted text, and a real runner process given secrets and variables over its socket. |
-| `npx tsx src/dev/silent-check.ts` | Silent turns from scripted model streams: a `<no-reply/>` reply posts nothing and is never shown. |
+| `npx tsx src/dev/silent-check.ts` | Silent turns from scripted model streams: a `<no-reply/>` reply posts nothing and is never shown. The rule itself is `src/runner/silence.ts`, tested in `silence.test.ts`. |
 | `npx tsx src/dev/model-check.ts` | `!model` and `+smart`/`+fast` against the real Agent SDK with a local stand-in for the Anthropic API (no credentials): switching while idle, mid-turn, an unknown id (clear error, nothing changes) and across a runner restart, asserting the model each API request actually used. |
 | `npx tsx src/dev/names-check.ts` | What the model reads about who is speaking and where, against the real Agent SDK with a stand-in Anthropic API (no credentials): the sender's and mentioned people's Slack names, the channel name, one lookup per person and per session, and ids standing in (within ~0.8 s) when Slack fails or hangs. |
 | `npx tsx src/dev/telemetry-check.ts` | Runner telemetry (work 054) against the real Agent SDK with a stand-in Anthropic API (no credentials): the event sequence and turn row of a turn that thinks, runs a tool and answers, then a warm turn; thinking counted as model time, not overhead. |
@@ -636,12 +639,15 @@ src/
                       prompts, steering, interrupts
     system-prompt.ts  what is appended to Claude Code's system prompt; SILENT
     help.ts           the !help text
-    segment.ts        one live Slack message (native stream or chat.update fallback), timed batching
+    segment.ts        one live Slack message: makes the calls and keeps the timer for the message
+                      writer in contracts/slack/ (message-writer.ts: what to send Slack next, as a
+                      function without calls or a clock; message-render.ts: a card as a stream
+                      chunk, a message as markdown), which the platform's writer runs too
     format.ts         terminal-style tool titles and output tails
     agents.ts         the subagents panel
     attachments.ts    Slack uploads → model input
     spawn.ts          the start_thread tool
-    threads.ts        the read_thread and post_thread tools
+    threads.ts        the read_thread, links and post_thread tools
     work.ts, work-tools.ts  the work tools on the thread itself (needs, notes, results, done)
     reach-tools.ts, doc-tools.ts  the tools on the threads around it, and on its Doc
     role-notes.ts     the one note every thread is told about the work
@@ -651,6 +657,7 @@ src/
     preview-socket.ts the socket that lets the host's preview proxy into a container's previewed ports
     send-file.ts      the send_file tool: workspace files → the thread
     post-card.ts      the post_card tool: json-render specs → Block Kit cards
+    display.ts        the one filter between the model and its readers: reminders, the prompt guard, secrets
     session-secrets.ts  a session's secrets: env file, redaction, the request_secret tool
   workspaces/       definitions, clones, worktree forks, housekeeping
   main.ts           the one-machine bot (Bolt, HTTP + OAuth install)

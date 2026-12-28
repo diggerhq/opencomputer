@@ -1,12 +1,26 @@
 import { describe, expect, it } from "vitest";
 
-import { AGENT_TURNS_MAX, INBOX_KEEP_MS, INBOX_MAX_WAITING } from "../src/actors/session-log/durable-object.js";
+import { HANDUP_CAUSE, INBOX_MAX_WAITING } from "../src/actors/session-log/contract.js";
+import { INBOX_KEEP_MS } from "../src/actors/session-log/durable-object.js";
 import { surfaceIdFor } from "../src/ids/surface-ids.js";
 import { accessOf, agent, MACHINE, MATE_ID, member, openLog, OWNER_ID, platform } from "./session-log-kit.js";
+import type { Actor } from "../src/api-objects/objects.js";
 
 /** Tracks and threads, spec 36.2 and 40.2: the log's access, its inbox, and the drain it owes its machine. */
 
 const turn = (id: string, input = "hello") => ({ id, kind: "turn" as const, body: { input } });
+
+describe("a Slack message delivered twice", () => {
+  const slack = member(OWNER_ID, { via: "slack" });
+  const said = (input: string, named?: object) => ({ id: "tn_s", kind: "turn" as const, body: { input, slack: { userId: "U1", ts: "1.2", files: [], mentioned: true, context: [], linked: [], ...(named ? { named } : {}) } } });
+
+  it("is one turn whatever Slack called its people each time, and another message is not it", async () => {
+    const log = await openLog();
+    expect(await log.stub.accept(slack, said("hello"))).toMatchObject({ ok: true });
+    expect(await log.stub.accept(slack, said("hello", { people: { U1: "Ada" }, where: "#eng" }))).toMatchObject({ ok: true, duplicate: true });
+    expect(await log.stub.accept(slack, said("other", { people: {}, where: "#eng" }))).toEqual({ ok: false, code: "idempotency_conflict" });
+  });
+});
 
 describe("access", () => {
   it("reads Org once when it holds none, and answers not_found when Org has none", async () => {
@@ -39,6 +53,61 @@ describe("access", () => {
     await log.stub.setAccess(accessOf({ revision: 6, writers: "members" }));
     expect(await log.stub.accept(member(), turn("tn_b"))).toMatchObject({ ok: true });
   });
+
+  it("refuses a person's turn at a bot's own thread from the access it stores, and not one it already took (design 028 4.1)", async () => {
+    const log = await openLog();
+    expect(await log.stub.accept(member(), turn("tn_before"))).toMatchObject({ ok: true });
+    await log.stub.setAccess(accessOf({ revision: 2, bot: true }));
+    // Read back from the table, as after the object slept: what it stored is what it judges by.
+    const stored = await log.inside((_instance, state) => state.storage.sql.exec("SELECT bot FROM access").toArray());
+    expect(stored).toEqual([{ bot: 1 }]);
+    const refused = { ok: false, code: "refused", reason: "use_conversation" };
+    expect(await log.stub.accept(member(), turn("tn_a"))).toEqual(refused);
+    expect(await log.stub.accept(member(MATE_ID), turn("tn_b"))).toEqual(refused);
+    // A resend of the turn taken before it was a bot is answered as taken.
+    expect(await log.stub.accept(member(), turn("tn_before"))).toMatchObject({ ok: true, duplicate: true });
+    // Its own agent and the platform still write there; a person's answer to an ask is not a turn.
+    expect(await log.stub.accept(platform, turn("tn_p"))).toMatchObject({ ok: true });
+    expect(log.fakes.accessReads).toBe(1);
+    // A thread again: a newer access without the mark, and it takes a person's turn.
+    await log.stub.setAccess(accessOf({ revision: 3 }));
+    expect(await log.stub.accept(member(), turn("tn_a"))).toMatchObject({ ok: true });
+    // An access held before it became a bot is replaced by the one that says so.
+    await log.stub.setAccess(accessOf({ revision: 4, bot: true }));
+    expect(await log.stub.accept(member(), turn("tn_c"))).toEqual(refused);
+  });
+
+  it("judges a turn by the access it holds when it takes it, not the one it read before (design 028 4.1)", async () => {
+    const log = await openLog();
+    await log.stub.append(log.identity, 1, []);
+    // Org says it is a bot while the turn is between its first check and its write.
+    const during = (id: string, access: ReturnType<typeof accessOf>) =>
+      log.inside(async (instance) => {
+        const taken = instance.accept(member(), turn(id));
+        await instance.setAccess(access);
+        return taken;
+      });
+    const late = await during("tn_a", accessOf({ revision: 2, bot: true }));
+    expect(late).toEqual({ ok: false, code: "refused", reason: "use_conversation" });
+    // And that this person no longer writes here.
+    await log.stub.setAccess(accessOf({ revision: 3 }));
+    const shut = await during("tn_b", accessOf({ revision: 4, writers: [`user:${MATE_ID}`] }));
+    expect(shut).toEqual({ ok: false, code: "forbidden" });
+  });
+
+  it("refuses a person at a thread that was a bot until Org's word that it is none lands, then takes the turn", async () => {
+    const log = await openLog({ access: accessOf({ bot: true }) });
+    expect(await log.stub.accept(member(), turn("tn_a"))).toEqual({ ok: false, code: "refused", reason: "use_conversation" });
+    await log.stub.setAccess(accessOf({ revision: 2 }));
+    expect(await log.stub.accept(member(), turn("tn_a"))).toMatchObject({ ok: true });
+  });
+
+  it("holds a bot's mark learned from Org's access read", async () => {
+    const log = await openLog({ access: accessOf({ bot: true }) });
+    expect(await log.stub.accept(member(), turn("tn_a"))).toEqual({ ok: false, code: "refused", reason: "use_conversation" });
+    expect(await log.stub.accept(member(), turn("tn_a"))).toEqual({ ok: false, code: "refused", reason: "use_conversation" });
+    expect(log.fakes.accessReads).toBe(1);
+  });
 });
 
 describe("accept", () => {
@@ -62,6 +131,26 @@ describe("accept", () => {
     expect(await log.stub.accept(mate, { id: "m_set", kind: "settings", body: { model: "x" } })).toMatchObject({ ok: true });
     expect(await log.stub.accept(agent("cs_parent"), { id: "a_set", kind: "settings", body: { model: "x" } })).toEqual({ ok: false, code: "forbidden" });
     expect(await log.stub.accept(platform, { id: "p_set", kind: "settings", body: { model: "x" } })).toEqual({ ok: false, code: "forbidden" });
+  });
+
+  it("takes the turn a thread was started with from an agent that may not write to it, and nothing else", async () => {
+    const access = accessOf({ writers: [`user:${MATE_ID}`] });
+    const starter = agent("cs_stranger");
+    const forbidden = { ok: false, code: "forbidden" };
+    const log = await openLog({ access });
+    for (const kind of ["answer", "dismiss", "interrupt", "settings"] as const) {
+      expect(await log.stub.accept(starter, { id: `s_${kind}`, kind, body: {} }, { starts: true })).toEqual(forbidden);
+    }
+    expect(await log.stub.accept(starter, turn("tn_first"), { starts: true })).toMatchObject({ ok: true, duplicate: false });
+    // Org sends it again when it did not hear the answer.
+    expect(await log.stub.accept(starter, turn("tn_first"), { starts: true })).toMatchObject({ ok: true, duplicate: true });
+    expect(await log.stub.accept(starter, turn("tn_second"))).toEqual(forbidden);
+    expect(await log.stub.accept(starter, turn("tn_second"), { starts: true })).toEqual(forbidden);
+
+    // Events and no entry: a log that was used, whose entries are swept.
+    const used = await openLog({ access });
+    await used.stub.append(used.identity, 1, [used.ev(1, "x.y", null, {})]);
+    expect(await used.stub.accept(starter, turn("tn_first"), { starts: true })).toEqual(forbidden);
   });
 
   it("answers not_found to a person who may neither read nor write it, as the session API does", async () => {
@@ -121,6 +210,71 @@ describe("accept", () => {
     expect(log.fakes.accessReads).toBe(reads + 1);
   });
 
+  it("answers a hand-up sent again under its id with other words as the one it holds, and no other entry so", async () => {
+    const log = await openLog();
+    const handUp = (input: string, cause: string = HANDUP_CAUSE) => ({ id: "hu_a", kind: "turn" as const, cause, body: { input } });
+    await log.stub.accept(platform, handUp("first words"));
+    await log.stub.delivered("hu_a", { ok: false, code: "queue_full", message: "full" });
+    // The feed's text changed before the next try (a message withdrawn): the same hand-up, still refused, not a conflict.
+    expect(await log.stub.accept(platform, handUp("other words"))).toMatchObject({ ok: true, id: "hu_a", duplicate: true, outcome: { state: "refused", error: { code: "queue_full" } } });
+    const held = await log.inside((_, state) => state.storage.sql.exec<{ body: string }>("SELECT body FROM inbox WHERE id = 'hu_a'").one().body);
+    expect(held).toContain("first words");
+    // Another cause under the same id is another entry's words.
+    expect(await log.stub.accept(platform, handUp("other words", "platform:system"))).toEqual({ ok: false, code: "idempotency_conflict" });
+    expect(await log.stub.accept(member(), { id: "hu_a", kind: "turn", body: { input: "other words" } })).toEqual({ ok: false, code: "idempotency_conflict" });
+  });
+
+  it("names the admission a hand-up was refused under, another when the id is taken anew", async () => {
+    const log = await openLog();
+    const handUp = { id: "hu_n", kind: "turn" as const, cause: HANDUP_CAUSE, body: { input: "words" } };
+    const refusal = async () => {
+      await log.stub.accept(platform, handUp);
+      await log.stub.delivered("hu_n", { ok: false, code: "queue_full", message: "full" });
+      const again = await log.stub.accept(platform, handUp);
+      return again.ok && again.outcome.state === "refused" ? again.outcome.n : undefined;
+    };
+    const first = await refusal();
+    expect(first).toEqual(expect.any(Number));
+    expect(await log.stub.accept(platform, { id: "ds_1", kind: "dismiss", body: { entryId: "hu_n" } })).toMatchObject({ ok: true, outcome: { state: "delivered" } });
+    expect(await refusal()).toBeGreaterThan(first!);
+  });
+
+  it("removes by the platform's dismiss the admission it names, and no later one of the same id", async () => {
+    const log = await openLog();
+    const handUp = { id: "hu_m", kind: "turn" as const, cause: HANDUP_CAUSE, body: { input: "words" } };
+    const refused = async (code: string) => {
+      await log.stub.accept(platform, handUp);
+      await log.stub.delivered("hu_m", { ok: false, code, message: "" });
+      const again = await log.stub.accept(platform, handUp);
+      return again.ok && again.outcome.state === "refused" ? again.outcome.n! : -1;
+    };
+    const first = await refused("queue_full");
+    // A later turn taken on clears it; the range is taken anew and refused for good, before the first's dismiss arrives.
+    await log.stub.accept(platform, turn("tn_between"));
+    await log.stub.delivered("tn_between", { ok: true });
+    const second = await refused("invalid_request");
+    expect(second).toBeGreaterThan(first);
+    expect(await log.stub.accept(platform, { id: "ds_first", kind: "dismiss", body: { entryId: "hu_m", admission: first } })).toMatchObject({ ok: true, outcome: { state: "delivered" } });
+    expect(await log.stub.accept(platform, handUp)).toMatchObject({ outcome: { state: "refused", error: { code: "invalid_request" }, n: second } });
+    expect((await log.stub.inbox()).entries).toEqual([]);
+    // The one it names goes.
+    await log.stub.accept(platform, { id: "ds_second", kind: "dismiss", body: { entryId: "hu_m", admission: second } });
+    expect(await log.stub.accept(platform, handUp)).toMatchObject({ duplicate: false, outcome: { state: "waiting" } });
+  });
+
+  it("takes the platform's dismiss of an entry that is gone as done, and sends the host nothing", async () => {
+    const log = await openLog();
+    await log.stub.accept(platform, { id: "hu_g", kind: "turn", cause: HANDUP_CAUSE, body: { input: "words" } });
+    await log.stub.delivered("hu_g", { ok: false, code: "queue_full", message: "full" });
+    // A later turn taken on clears the refused one (work 207), before Org's dismiss of it arrives.
+    await log.stub.accept(platform, turn("tn_later"));
+    await log.stub.delivered("tn_later", { ok: true });
+    expect(await log.stub.accept(platform, { id: "ds_g", kind: "dismiss", body: { entryId: "hu_g" } })).toEqual({ ok: true, id: "ds_g", duplicate: false, outcome: { state: "delivered", result: null } });
+    expect((await log.stub.inbox()).entries).toEqual([]);
+    // A person's dismiss that names nothing held is the host's to answer, as before.
+    expect(await log.stub.accept(member(), { id: "ds_p", kind: "dismiss", body: { entryId: "hu_g" } })).toMatchObject({ ok: true, outcome: { state: "waiting" } });
+  });
+
   it("is idempotent on the id: duplicate with the entry's outcome, conflict on another body", async () => {
     const log = await openLog();
     expect(await log.stub.accept(member(), turn("tn_a"))).toEqual({ ok: true, id: "tn_a", duplicate: false, outcome: { state: "waiting" } });
@@ -175,21 +329,59 @@ describe("accept", () => {
     expect(await log.stub.accept(member(), turn("tn_more"))).toMatchObject({ ok: true, duplicate: false });
   });
 
-  it(`refuses an agent's turn after ${AGENT_TURNS_MAX} since a person's`, async () => {
-    const log = await openLog({ access: accessOf({ writers: ["agent:cs_parent", `user:${MATE_ID}`] }) });
-    const send = async (p: Parameters<typeof log.stub.accept>[0], id: string) => {
-      const answer = await log.stub.accept(p, turn(id));
-      if (answer.ok) await log.stub.delivered(id, { ok: true });
-      return answer;
+  describe("turns no person is in", () => {
+    const PARENT = { id: "cs_parent", name: null, via: "agent", client: null } as unknown as Actor;
+    const PERSON = { id: MATE_ID, name: "Mate", via: "app", client: null } as unknown as Actor;
+    const open = async () => {
+      const log = await openLog({ access: accessOf({ writers: ["agent:cs_parent", `user:${MATE_ID}`] }) });
+      let seq = 0;
+      let ids = 0;
+      const append = (...events: [type: string, turnId: string, data?: unknown, actor?: Actor][]) => log.stub.append(log.identity, 1, events.map(([type, id, data = {}, actor]) => log.ev(++seq, type, id, data, actor ?? null)));
+      return {
+        log,
+        append,
+        /** A turn runs to its end. */
+        run: async (end: [type: string, data?: unknown], actor = PARENT) => {
+          const id = `tn_run${++ids}`;
+          await append(["message.received", id, { text: "go" }, actor], ["turn.started", id], [end[0], id, end[1]]);
+        },
+        send: (p: Parameters<typeof log.stub.accept>[0]) => log.stub.accept(p, turn(`tn_send${++ids}`)),
+        unread: async () => ((await log.stub.summary(undefined, member())) as unknown as { summary: { lastAgentSeq: number } }).summary.lastAgentSeq,
+      };
     };
-    for (let i = 0; i < AGENT_TURNS_MAX; i++) expect(await send(i % 2 ? platform : agent("cs_parent"), `tn_${i}`)).toMatchObject({ ok: true });
-    expect(await send(agent("cs_parent"), "tn_over")).toEqual({ ok: false, code: "agent_turns" });
-    expect(await send(platform, "tn_over2")).toEqual({ ok: false, code: "agent_turns" });
-    // Not a turn: not counted.
-    expect(await log.stub.accept(agent("cs_parent"), { id: "ak_1", kind: "answer", body: {} })).toMatchObject({ ok: true });
-    // A person's turn starts the count again.
-    expect(await send(member(MATE_ID), "tn_person")).toMatchObject({ ok: true });
-    expect(await send(agent("cs_parent"), "tn_again")).toMatchObject({ ok: true });
+    const spoke: [string, unknown] = ["turn.completed", { text: "News." }];
+
+    it("are not news when they are cut short", async () => {
+      const t = await open();
+      const read = await t.unread();
+      await t.run(["turn.cancelled", {}]);
+      expect(await t.unread()).toBe(read);
+    });
+
+    it("have a person in them once one answers what they ask, which is news", async () => {
+      const t = await open();
+      const ask = { id: "ak_1", type: "approval", turnId: "tn_a", status: "open" };
+      await t.append(["message.received", "tn_a", { text: "go" }, PARENT], ["turn.started", "tn_a"], ["ask.opened", "tn_a", { ask }]);
+      expect(await t.unread()).toBe(3);
+      await t.append(["message.completed", "tn_a", { text: "Waiting." }]);
+      expect(await t.unread()).toBe(3);
+      await t.append(["ask.closed", "tn_a", { ask: { ...ask, status: "answered" } }, PERSON], ["message.completed", "tn_a", { text: "Thanks." }]);
+      expect(await t.unread()).toBe(6);
+    });
+
+    it("are news only at their end, and not when it was silent", async () => {
+      const t = await open();
+      await t.append(["message.received", "tn_a", { text: "hi" }, PERSON], ["turn.started", "tn_a"], ["message.completed", "tn_a", { text: "Hello." }]);
+      expect(await t.unread()).toBe(3);
+      await t.append(["turn.completed", "tn_a", { text: "Hello." }]);
+      await t.append(["message.received", "tn_b", { text: "report" }, PARENT], ["turn.started", "tn_b"], ["message.completed", "tn_b", { text: "Noted." }]);
+      expect(await t.unread()).toBe(4);
+      await t.append(["turn.completed", "tn_b", { text: "<no-reply/>", silent: true }]);
+      expect(await t.unread()).toBe(4);
+      expect(await t.log.stub.summary(undefined, member())).toMatchObject({ summary: { lastTurn: { id: "tn_b", silent: true } } });
+      await t.run(spoke);
+      expect(await t.unread()).toBe(11);
+    });
   });
 });
 
@@ -217,7 +409,7 @@ describe("inbox", () => {
     expect(inbox.entries[1]).toMatchObject({ by: `user:${MATE_ID}`, actor: { via: "slack" }, trace: null });
   });
 
-  it("drops a refused entry when a dismiss names it, and done entries after 24 h", async () => {
+  it("clears a refused entry when a dismiss names it, and drops done entries after 24 h", async () => {
     const log = await openLog();
     await log.stub.accept(member(), turn("tn_a"));
     await log.stub.accept(member(), turn("tn_b"));
@@ -227,7 +419,10 @@ describe("inbox", () => {
     expect(await states()).toEqual([{ id: "tn_a", state: "refused" }, { id: "tn_b", state: "delivered" }]);
     // The dismiss is done at once: nothing of it goes to the host.
     expect(await log.stub.accept(member(), { id: "ds_1", kind: "dismiss", body: { entryId: "tn_a" } })).toMatchObject({ ok: true, duplicate: false });
-    expect(await states()).toEqual([{ id: "tn_b", state: "delivered" }, { id: "ds_1", state: "delivered" }]);
+    expect(await states()).toEqual([{ id: "tn_a", state: "cleared" }, { id: "tn_b", state: "delivered" }, { id: "ds_1", state: "delivered" }]);
+    expect((await log.stub.inbox()).entries).toEqual([]);
+    // Sent again under its id, it is still the message that was refused, and is not taken a second time.
+    expect(await log.stub.accept(member(), turn("tn_a"))).toMatchObject({ ok: true, duplicate: true, outcome: { state: "refused", error: { code: "queue_full" } } });
     expect((await log.stub.inbox()).entries).toEqual([]);
     // 24 h on, the sweep removes what is done.
     await log.inside(async (instance, state) => {
@@ -238,7 +433,7 @@ describe("inbox", () => {
     expect(await states()).toEqual([]);
   });
 
-  it("drops a person's refused turns when a later turn of theirs is taken on, and no one else's", async () => {
+  it("clears a person's refused turns when a later turn of theirs is taken on, and no one else's", async () => {
     const log = await openLog();
     await log.stub.accept(member(), turn("tn_a"));
     await log.stub.accept(member(MATE_ID), turn("tn_m"));
@@ -249,7 +444,22 @@ describe("inbox", () => {
     await log.stub.accept(member(), turn("tn_c"));
     await log.stub.delivered("tn_c", { ok: true });
     const states = () => log.inside((_, state) => state.storage.sql.exec<{ id: string; state: string }>("SELECT id, state FROM inbox ORDER BY n").toArray());
-    expect(await states()).toEqual([{ id: "tn_m", state: "refused" }, { id: "tn_c", state: "delivered" }]);
+    expect(await states()).toEqual([{ id: "tn_a", state: "cleared" }, { id: "tn_m", state: "refused" }, { id: "tn_b", state: "cleared" }, { id: "tn_c", state: "delivered" }]);
+  });
+
+  it("clears the refused turns of agents and the platform when any later turn is taken on (work 207)", async () => {
+    const log = await openLog({ access: accessOf({ writers: ["agent:cs_parent", `user:${MATE_ID}`] }) });
+    await log.stub.accept(agent("cs_parent"), turn("tn_a"));
+    await log.stub.accept(platform, turn("tn_p"));
+    await log.stub.accept(member(MATE_ID), turn("tn_m"));
+    await log.stub.delivered("tn_a", { ok: false, code: "unavailable", message: "The agent could not be started." });
+    await log.stub.delivered("tn_p", { ok: false, code: "unavailable", message: "The agent could not be started." });
+    await log.stub.delivered("tn_m", { ok: false, code: "unavailable", message: "The agent could not be started." });
+    await log.stub.accept(agent("cs_parent"), turn("tn_b"));
+    await log.stub.delivered("tn_b", { ok: true });
+    const states = () => log.inside((_, state) => state.storage.sql.exec<{ id: string; state: string }>("SELECT id, state FROM inbox ORDER BY n").toArray());
+    // The person's own refused message stays until they send again.
+    expect(await states()).toEqual([{ id: "tn_a", state: "cleared" }, { id: "tn_p", state: "cleared" }, { id: "tn_m", state: "refused" }, { id: "tn_b", state: "delivered" }]);
   });
 });
 
@@ -283,5 +493,73 @@ describe("the owed drain", () => {
     await log.flush();
     expect(log.fakes.drains.length).toBe(sent);
     expect(await log.inside((_, state) => state.storage.sql.exec("SELECT 1 FROM _owed WHERE key = 'drain'").toArray().length)).toBe(0);
+  });
+});
+
+describe("message progress, told to the Slack actor", () => {
+  const slack = (over = {}) => member("slack:T1:U1", { via: "slack", ...over });
+  const said = (log: Awaited<ReturnType<typeof openLog>>) => log.fakes.progress.map((p) => p.said);
+
+  it("returns a turn start while its Slack progress call is still outstanding", async () => {
+    const log = await openLog();
+    await log.stub.accept(slack(), turn("tn_a"));
+    let finish: (() => void) | undefined;
+    await log.inside((instance) => {
+      instance.peers.slack = () => ({ progress: () => new Promise<void>((resolve) => { finish = resolve; }) });
+    });
+    await log.stub.append(log.identity, 1, [log.ev(1, "turn.started", "tn_a", {})]);
+    await log.inside(() => {
+      expect(finish).toBeDefined();
+      finish!();
+    });
+    await log.flush();
+  });
+
+  it("says once an append, in order, what became of the messages", async () => {
+    const log = await openLog();
+    await log.stub.accept(slack(), turn("tn_a"));
+    const first = [
+      log.ev(1, "message.received", "tn_a", { text: "go", delivery: "now" }),
+      log.ev(2, "turn.started", "tn_a", {}),
+      log.ev(3, "message.received", "tn_a", { text: "also", delivery: "steered", messageId: "tn_b" }),
+      log.ev(4, "message.received", "tn_c", { text: "then", delivery: "queued" }),
+    ];
+    await log.stub.append(log.identity, 1, first);
+    // The host sends what it has no answer for again.
+    await log.stub.append(log.identity, 1, first);
+    await log.stub.append(log.identity, 1, [log.ev(5, "turn.steered", "tn_a", { messageSeq: 3 }), log.ev(6, "message.withdrawn", "tn_c", { messageSeq: 4, messageId: "tn_c" })]);
+    await log.stub.append(log.identity, 1, [log.ev(7, "message.completed", "tn_a", { text: "Done." })]);
+    await log.flush();
+    expect(said(log)).toEqual([
+      [{ is: "began", turnId: "tn_a", seq: 2 }, { is: "steered", id: "tn_b", messageSeq: 3, turnId: "tn_a" }, { is: "queued", id: "tn_c" }],
+      [{ is: "read", messageSeq: 3 }, { is: "over", id: "tn_c" }],
+    ]);
+    expect(log.fakes.progress[0]!.sessionId).toBe(log.sessionId);
+  });
+
+  it("says that a message which answered a prompt starts no turn", async () => {
+    const log = await openLog();
+    await log.stub.append(log.identity, 1, []);
+    await log.stub.accept(slack(), turn("tn_a", "2"));
+    await log.stub.delivered("tn_a", { ok: true, result: { delivery: "none" } });
+    await log.flush();
+    expect(said(log)).toEqual([[{ is: "over", id: "tn_a" }]]);
+  });
+
+  it("retires a queued turn cancelled before start and a refused entry exactly once", async () => {
+    const log = await openLog();
+    await log.stub.accept(slack(), turn("tn_a"));
+    await log.stub.append(log.identity, 1, [log.ev(1, "turn.cancelled", "tn_q", { reason: "withdrawn", forced: false, input: "later", text: null })]);
+    for (let i = 0; i < 2; i++) await log.stub.delivered("tn_a", { ok: false, code: "computer_unavailable", message: "Unavailable" });
+    await log.flush();
+    expect(said(log).flat()).toEqual([{ is: "ended", turnId: "tn_q" }, { is: "over", id: "tn_a" }]);
+  });
+
+  it("says nothing of a session nobody wrote to from Slack", async () => {
+    const log = await openLog();
+    await log.stub.accept(member(), turn("tn_a"));
+    await log.stub.append(log.identity, 1, [log.ev(1, "message.received", "tn_a", { text: "go" }), log.ev(2, "turn.started", "tn_a", {})]);
+    await log.flush();
+    expect(said(log)).toEqual([]);
   });
 });

@@ -15,6 +15,7 @@
 // and closed at once with the code, because a browser sees only 1006 for a
 // failed one.
 
+import { besideHosts } from "../deployment-region.js";
 import { gatewayTelemetry } from "../telemetry/gateway.js";
 import { WIRE_CLIENT, WIRE_SIGNATURE_TTL_MS, type WireScope, computerKey, signWireAuth } from "./auth.js";
 import { sha256Hex } from "./crypto.js";
@@ -55,6 +56,8 @@ export interface WireEnv {
   WIRE_TUNNEL_DOMAIN?: string;
   /** The organizations' computers (managed-agents' ComputerDurableObject): asked only on a 530. */
   COMPUTERS?: { getByName(organizationId: string): { wireWake(): Promise<WireComputerState> } };
+  /** Where the hosts are (deployment-region.ts `besideHosts`). */
+  AZURE_COMPUTER_REGION?: string;
   /** Telemetry (work 084): both set turns on one `wireworker.request` per request; the gateway's append token. */
   TINYBIRD_API_URL?: string;
   TINYBIRD_APPEND_TOKEN?: string;
@@ -203,7 +206,7 @@ export function createWireHandler(options: WireHandlerOptions = {}) {
     const cached = wakes.get(org);
     if (cached && cached.until > now()) return cached.value;
     const value = env.COMPUTERS
-      ? env.COMPUTERS.getByName(org).wireWake().catch((error: unknown) => {
+      ? besideHosts(env.COMPUTERS, org, env).wireWake().catch((error: unknown) => {
           log("wire.wake_failed", { org, error: String(error) });
           return null;
         })

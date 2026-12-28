@@ -37,6 +37,7 @@ export function routeFamily(op: string): string {
   if (op.startsWith("work.") || op === "mutate") return "work";
   if (op === "feed" || op === "occurrences" || op === "live") return "feed";
   if (op.startsWith("attachments.")) return "attachments";
+  if (op.startsWith("schedules.")) return "schedules";
   return "other";
 }
 
@@ -47,8 +48,9 @@ const OPS = new Set([
   "turns.send", "turns.list", "turns.get", "turns.cancel", "events.list",
   "asks.list", "asks.get", "asks.answer", "asks.dismiss", "subagents.list", "subagents.get", "subagents.stop",
   "work.repository.get", "work.repository.put", "work.repositories",
-  "feed", "occurrences", "telemetry", "mutate", "work.threads", "work.thread", "work.overview", "work.doc", "work.doc.revisions", "work.review", "work.search",
+  "feed", "occurrences", "telemetry", "mutate", "work.threads", "work.thread", "work.overview", "work.page", "work.start", "work.links", "work.doc", "work.doc.revisions", "work.review", "work.search",
   "attachments.list", "attachments.get", "attachments.delete", "attachments.put", "attachments.complete", "attachments.fail", "attachments.url",
+  "schedules.create", "schedules.list", "schedules.listAll", "schedules.get", "schedules.update", "schedules.end", "schedules.runs.create", "schedules.runs.list", "schedules.runs.get",
 ]);
 
 /** The request's one `httpapi.request`; never throws, never awaited. */
@@ -98,7 +100,8 @@ export function timedActors<E extends object, C extends object>(bindings: E, com
   const env = { ...bindings } as Record<string, unknown>;
   for (const [key, clock] of [["ORGS", actor], ["COMPUTERS", actor], ["SLACK", actor], ["ACCOUNTS", actor], ["CI_QUEUE", actor], ["SESSION_LOG", log]] as const) {
     const namespace = env[key] as DurableObjectNamespace | undefined;
-    if (namespace) env[key] = { getByName: (name: string) => timedStub(namespace.getByName(name), clock) };
+    // The options go through: a location hint counts at an object's first `get` (deployment-region.ts `hostPlacement`).
+    if (namespace) env[key] = { getByName: (name: string, options?: DurableObjectNamespaceGetDurableObjectOptions) => timedStub(options ? namespace.getByName(name, options) : namespace.getByName(name), clock) };
   }
   return { env: env as E, computer: timedStub(computer, actor) };
 }

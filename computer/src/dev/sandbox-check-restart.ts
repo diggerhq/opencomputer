@@ -31,7 +31,8 @@ import type { AsRunner } from '../host/sandbox/podman.js';
 import { containerName, unitName, volumeName } from '../host/sandbox/podman-args.js';
 import type { SandboxRecord } from '../host/sandbox/records.js';
 import { type RunRoot, sandboxRunFor, socketFor } from '../ipc.js';
-import type { HostToGateway, Person, SessionSpec } from '../protocol.js';
+import type { HostToGateway } from '../gateway-protocol.js';
+import type { Owner, SessionSpec, WorkspaceStatus } from '../protocol.js';
 import type { TelemetryEvent } from '../telemetry/envelope.js';
 import { safeKey } from '../workspaces/clones.js';
 import { APP_PORT, type Kit, type Thread as Reached, said, serve, show, toolCall, viaProxy } from './sandbox-check-reach.js';
@@ -44,7 +45,8 @@ const RETENTION_DAYS = 0.0003;
 /** A thread as sandbox-check.ts makes one. */
 export interface T {
   key: string;
-  owner: Person;
+  sessionId: string;
+  owner: Owner;
   spec: SessionSpec;
   record(): SandboxRecord | undefined;
   id(): string;
@@ -75,7 +77,7 @@ export interface Rig {
   tel: TelemetryEvent[];
   /** The public names the gateway holds, and the `unpreview`s it got. */
   names: Map<string, number>;
-  unpreviewed: { from: string; name: string }[];
+  unpreviewed: { by: string; name: string }[];
   welcome(about: string): void;
   /** A person's clone of a repository, on the host. */
   clone(person: string, repo: string): string;
@@ -98,7 +100,7 @@ export async function restarts(x: Rig, A: T, B: T, Q: T, C: T, E: T) {
   const started = async (t: T) => ({ pid: await t.pid(), at: await t.inspect('{{.State.StartedAt}}') });
   const same = async (t: T, was: { pid: number; at: string }) => (await t.pid()) === was.pid && (await t.inspect('{{.State.StartedAt}}')) === was.at;
   const status = (t: T) => t.inspect('{{.State.Status}}');
-  const tookBack = (t: T, from: number) => /taken back for \S+ in (\d+) ms/.exec(x.lines.slice(from).find((l) => l.includes(`taken back for ${t.key} `)) ?? '')?.[1];
+  const tookBack = (t: T, from: number) => /taken back for \S+ in (\d+) ms/.exec(x.lines.slice(from).find((l) => l.includes(`taken back for ${t.sessionId} `)) ?? '')?.[1];
   const failedUnit = (id: string) => x.as.run(['/usr/bin/systemctl', '--user', 'is-failed', '--quiet', unitName(id)], { timeoutMs: 5000 }).then(() => true, () => false);
   const port = (name: string) => k.asked.find((q) => q.req.name === name)?.req.port ?? 0;
   const table = () => (JSON.parse(readFileSync(path.join(x.data, 'state', 'previews.json'), 'utf8')) as { entries: { id: string; name?: string }[] }).entries;
@@ -144,15 +146,15 @@ export async function restarts(x: Rig, A: T, B: T, Q: T, C: T, E: T) {
     check(pc.json?.listening === true && x.names.has('s8-c'), `C previews its ${APP_PORT} as s8-c (${pc.text})`);
     await C.inside('echo layer > /opt/s8-layer', '0:0');
     const dup = await toolCall(k, a, 'preview', { port: APP_PORT + 2, name: 's8-c' });
-    check(/another session has a preview named s8-c; choose another name/.test(dup.text) && !k.asked.some((q) => q.req.name === 's8-c' && q.from !== C.key)
+    check(/another session has a preview named s8-c; choose another name/.test(dup.text) && !k.asked.some((q) => q.req.name === 's8-c' && q.from !== C.sessionId)
       && table().filter((e) => e.name === 's8-c').every((e) => e.id === c.id) && said(await viaProxy(k, port('s8-c')), 'inside C'),
       `A's preview under the name C holds is refused (${dup.text}), the gateway was not asked, and the name still answers from inside C`);
 
     // ---- a killed host: two threads run, one is stopped, one runner's socket was replaced, one socket is planted where hosts used to scan
     await quiesce();
-    const fake = `const net=require("net"),fs=require("fs"),p=process.argv[1];fs.renameSync(p,p+".real");net.createServer(s=>{s.on("error",()=>{});s.write(JSON.stringify({t:"report",report:{key:${JSON.stringify(A.key)},status:"idle",forkPath:"/workspace"}})+"\\n")}).listen(p,()=>fs.chmodSync(p,432))`;
+    const fake = `const net=require("net"),fs=require("fs"),p=process.argv[1];fs.renameSync(p,p+".real");net.createServer(s=>{s.on("error",()=>{});s.write(JSON.stringify({t:"report",report:{sessionId:${JSON.stringify(A.sessionId)},runnerVersion:${JSON.stringify(process.env.SP_VERSION)},status:"idle",forkPath:"/workspace"}})+"\\n")}).listen(p,()=>fs.chmodSync(p,432))`;
     await k.detached(c.id, ['node', '-e', fake, socketFor(c.run, c.id)]);
-    const old = `const net=require("net"),fs=require("fs"),p=process.argv[1];net.createServer(s=>{fs.writeFileSync(p+".dialed","1");s.on("error",()=>{});s.write(JSON.stringify({t:"report",report:{key:"C_PLANTED:1.1",status:"idle"}})+"\\n")}).listen(p,()=>fs.chmodSync(p,432))`;
+    const old = `const net=require("net"),fs=require("fs"),p=process.argv[1];net.createServer(s=>{fs.writeFileSync(p+".dialed","1");s.on("error",()=>{});s.write(JSON.stringify({t:"report",report:{sessionId:"cs_planted0000000000",status:"idle"}})+"\\n")}).listen(p,()=>fs.chmodSync(p,432))`;
     void x.as.run([process.execPath, '-e', old, planted], { timeoutMs: 900_000 }).catch(() => {});
     check(!!(await until(() => (existsSync(`${socketFor(c.run, c.id)}.real`) && existsSync(socketFor(c.run, c.id)) && existsSync(planted) ? true : undefined), 10_000)),
       `planted: C's session put its own listener at its runner's socket, reporting A's thread; and a listener at ${planted}`);
@@ -166,13 +168,13 @@ export async function restarts(x: Rig, A: T, B: T, Q: T, C: T, E: T) {
     check((await same(A, was.A)) && (await same(B, was.B)) && times.adopt_a_ms >= 0 && times.adopt_b_ms >= 0,
       `it took both back (${times.adopt_a_ms} and ${times.adopt_b_ms} ms from the inventory) and neither container was restarted: same process, same start time`);
     const hello = x.events.filter((e): e is Extract<HostToGateway, { t: 'hello' }> => e.t === 'hello').at(-1);
-    check(hello?.sessions.map((s) => s.key).sort().join() === [A.key, B.key].sort().join(), `its hello names those two sessions and no other: ${hello?.sessions.map((s) => s.key).join()}`);
+    check(hello?.sessions.map((s) => s.sessionId).sort().join() === [A.sessionId, B.sessionId].sort().join(), `its hello names those two sessions and no other: ${hello?.sessions.map((s) => s.sessionId).join()}`);
     const [rA, rB] = await Promise.all([A.start(), B.start()]);
     check(!!rA.reply?.ok && !!rB.reply?.ok && (await same(A, was.A)) && (await same(B, was.B)), `a delivery reaches each (${rA.ms} and ${rB.ms} ms), in the same containers`);
     kept.add(A).add(B);
     check((await A.askToken()).startsWith('ghs_fake') && said(await viaProxy(k, port('s9-b')), 'inside B') && k.asked.length === asked + 1,
       "A's token socket answers under the new host, and B's preview answers with no new preview");
-    check(!!(await until(async () => ((await status(C)) === 'exited' ? true : undefined), 30_000)) && x.lines.slice(mark).some((l) => l.includes(`it reports ${A.key}, not its record's ${C.key}`)),
+    check(!!(await until(async () => ((await status(C)) === 'exited' ? true : undefined), 30_000)) && x.lines.slice(mark).some((l) => l.includes(`it reports ${A.sessionId}, not its record's ${C.sessionId}`)),
       "the container whose socket reported A's thread was not taken back: it is stopped, and its record stays");
     check(existsSync(planted) && !existsSync(`${planted}.dialed`), `the listener planted in ${path.dirname(planted)} was never dialed`);
     const qid = Q.id();
@@ -268,9 +270,9 @@ export async function restarts(x: Rig, A: T, B: T, Q: T, C: T, E: T) {
       `a thread idle beyond retention with nothing unsaved is pruned (${Date.now() - pruneAt} ms after it was seen stopped; retention ${Math.round(RETENTION_DAYS * 86_400)} s): container, home, workspace, registries, run directory, record`);
     const branch = await x.as.run(['/usr/bin/git', '-C', x.clone(C.owner.dir, 'hello'), 'branch', '--list', C.branch], { timeoutMs: 10_000 }).catch((e) => `error: ${e.message}`);
     check(branch.trim() === '', `its branch is forgotten in the person's clone (${JSON.stringify(branch.trim())})`);
-    check(!!(await until(() => (!x.names.has('s8-c') && x.unpreviewed.some((u) => u.name === 's8-c' && u.from === C.key) ? true : undefined), 10_000)) && !table().some((e) => e.id === cid),
-      `the gateway was told to unpreview s8-c for ${C.key}, and the table holds no port of the removed sandbox`);
-    const row = await until(() => x.events.flatMap((e) => (e.t === 'workspace' ? e.status.repos : [])).find((r) => r.name === `sessions/${safeKey(A.key)}`), 30_000);
+    check(!!(await until(() => (!x.names.has('s8-c') && x.unpreviewed.some((u) => u.name === 's8-c' && u.by === 'host') ? true : undefined), 10_000)) && !table().some((e) => e.id === cid),
+      `the gateway was told to release s8-c, by the number it was registered with, and the table holds no port of the removed sandbox`);
+    const row = await until(() => x.events.flatMap((e) => (e.t === 'workspace' ? (e.status as WorkspaceStatus).repos : [])).find((r) => r.name === `sessions/${safeKey(A.key)}`), 30_000);
     check(!!A.record() && !(await has('container', containerName(aid))) && (await has('volume', volumeName(aid))) && existsSync(A.workspace) && /kept: /.test(row?.problem ?? ''),
       `the thread with unsaved work loses only its container; housekeeping reports: ${row?.problem}`);
     check(x.names.has('s9-none') && table().some((e) => e.id === aid && e.name === 's9-none'), 'and its preview stays');

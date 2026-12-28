@@ -14,3 +14,34 @@
   description: no rows for an unknown trace
   parameters: trace_id=00000000-0000-7000-8000-000000000000
   expected_result: |
+
+- name: by_turn
+  description: by the public turn id, the gateway's and host's rows by tn_, the runner's by the trace found from turn.started, and the session's unattached row inside the turn's window (not the one after it ended)
+  parameters: turn=tn_fixture0001
+  expected_result: |
+    {"kind":"event","name":"dispatch.sent","service":"gateway","start_ms":100,"end_ms":100,"duration_ms":null,"outcome":"","error_type":"","tool_name":"","detail":"{\"wait_ms\": 50}"}
+    {"kind":"event","name":"turn.started","service":"runner","start_ms":200,"end_ms":200,"duration_ms":null,"outcome":"","error_type":"","tool_name":"","detail":"{\"public_turn_id\": \"tn_fixture0001\", \"turn_seq\": 1}"}
+    {"kind":"session","name":"model.request","service":"host","start_ms":300,"end_ms":400,"duration_ms":100,"outcome":"","error_type":"","tool_name":"","detail":"{}"}
+    {"kind":"event","name":"mirror.batch","service":"host","start_ms":500,"end_ms":500,"duration_ms":null,"outcome":"","error_type":"","tool_name":"","detail":"{}"}
+    {"kind":"turn","name":"turn","service":"runner","start_ms":0,"end_ms":1000,"duration_ms":1000,"outcome":"completed","error_type":"","tool_name":"","detail":"{\"received_ms\":null,\"dispatched_ms\":null,\"host_received_ms\":null,\"runner_ready_ms\":null,\"harness_ready_ms\":null,\"model_requested_ms\":200,\"first_token_ms\":null,\"renderable_ms\":null,\"first_visible_ms\":null,\"ended_ms\":1000,\"overhead_ms\":null,\"ttft_ms\":null,\"max_silence_ms\":0}"}
+    {"kind":"event","name":"turn.ended","service":"runner","start_ms":200,"end_ms":1000,"duration_ms":800,"outcome":"completed","error_type":"","tool_name":"","detail":"{}"}
+
+- name: by_trace_finds_turn
+  description: by the trace, the same rows, the public turn id found from turn.started
+  parameters: trace_id=01930003-0000-7000-8000-000000000009
+  expected_result: |
+    {"kind":"event","name":"dispatch.sent","service":"gateway","start_ms":100,"end_ms":100,"duration_ms":null,"outcome":"","error_type":"","tool_name":"","detail":"{\"wait_ms\": 50}"}
+    {"kind":"event","name":"turn.started","service":"runner","start_ms":200,"end_ms":200,"duration_ms":null,"outcome":"","error_type":"","tool_name":"","detail":"{\"public_turn_id\": \"tn_fixture0001\", \"turn_seq\": 1}"}
+    {"kind":"session","name":"model.request","service":"host","start_ms":300,"end_ms":400,"duration_ms":100,"outcome":"","error_type":"","tool_name":"","detail":"{}"}
+    {"kind":"event","name":"mirror.batch","service":"host","start_ms":500,"end_ms":500,"duration_ms":null,"outcome":"","error_type":"","tool_name":"","detail":"{}"}
+    {"kind":"turn","name":"turn","service":"runner","start_ms":0,"end_ms":1000,"duration_ms":1000,"outcome":"completed","error_type":"","tool_name":"","detail":"{\"received_ms\":null,\"dispatched_ms\":null,\"host_received_ms\":null,\"runner_ready_ms\":null,\"harness_ready_ms\":null,\"model_requested_ms\":200,\"first_token_ms\":null,\"renderable_ms\":null,\"first_visible_ms\":null,\"ended_ms\":1000,\"overhead_ms\":null,\"ttft_ms\":null,\"max_silence_ms\":0}"}
+    {"kind":"event","name":"turn.ended","service":"runner","start_ms":200,"end_ms":1000,"duration_ms":800,"outcome":"completed","error_type":"","tool_name":"","detail":"{}"}
+
+- name: harness_opened_turn
+  description: a turn the harness opened itself (first token at turn.started) has ttft_ms blank, not 0
+  parameters: trace_id=01930003-0000-7000-8000-00000000000b
+  expected_result: |
+    {"kind":"event","name":"model.response_started","service":"runner","start_ms":0,"end_ms":0,"duration_ms":null,"outcome":"","error_type":"","tool_name":"","detail":"{}"}
+    {"kind":"event","name":"turn.started","service":"runner","start_ms":0,"end_ms":0,"duration_ms":null,"outcome":"","error_type":"","tool_name":"","detail":"{\"turn_seq\": 2}"}
+    {"kind":"turn","name":"turn","service":"runner","start_ms":0,"end_ms":2000,"duration_ms":2000,"outcome":"completed","error_type":"","tool_name":"","detail":"{\"received_ms\":null,\"dispatched_ms\":null,\"host_received_ms\":null,\"runner_ready_ms\":null,\"harness_ready_ms\":null,\"model_requested_ms\":0,\"first_token_ms\":0,\"renderable_ms\":null,\"first_visible_ms\":null,\"ended_ms\":2000,\"overhead_ms\":null,\"ttft_ms\":null,\"max_silence_ms\":0}"}
+    {"kind":"event","name":"turn.ended","service":"runner","start_ms":0,"end_ms":2000,"duration_ms":2000,"outcome":"completed","error_type":"","tool_name":"","detail":"{}"}

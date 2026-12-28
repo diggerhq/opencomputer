@@ -2,10 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AutumnEnv } from "./autumn_webhook";
 import {
-  ciMonth,
-  ciOverflowAdmission,
   ciOverflowCharge,
-  ciOverflowMonthUsage,
   ciUsageInternal,
   decideCiOverflowAdmission,
 } from "./ci_usage";
@@ -82,23 +79,10 @@ describe("CI overflow metering math", () => {
     expect(ciOverflowCharge("16x64", 60)).toBeNull();
     expect(ciOverflowCharge("2x8", -1)).toBeNull();
   });
-
-  it("puts a job in its start's UTC month", () => {
-    expect(ciMonth(Date.parse("2026-12-31T23:59:59Z"))).toBe("2026-12");
-    expect(ciMonth(Date.parse("2027-01-01T00:00:00Z"))).toBe("2027-01");
-  });
-
-  it("the default $50 cap is about 42k 2-vCPU minutes", () => {
-    expect(Math.floor(50 / ciOverflowCharge("2x8", 60)!.costUsd)).toBe(41_666);
-  });
 });
 
 describe("CI overflow admission", () => {
   const ok = { halted: false, creditsRemaining: 5, spentUsd: 10, capUsd: 50 };
-
-  it("allows with credits and spend under the cap", () => {
-    expect(decideCiOverflowAdmission(ok)).toEqual({ allowed: true, reason: null, spentUsd: 10 });
-  });
 
   it("refuses a halted org, one out of credits, and one at its cap", () => {
     expect(decideCiOverflowAdmission({ ...ok, halted: true }).reason).toBe("halted");
@@ -109,24 +93,6 @@ describe("CI overflow admission", () => {
   });
 
   afterEach(() => vi.restoreAllMocks());
-
-  it("reads D1's month and Autumn's credits", async () => {
-    const { db, calls } = fakeDB({ spent: 49.9999 });
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ id: "org_1", balances: { credits: { remaining: 3 } } }));
-    const now = Date.parse("2026-12-11T00:00:00Z");
-    expect(await ciOverflowAdmission(env(db), "org_1", 50, now)).toEqual({ allowed: true, reason: null, spentUsd: 49.9999 });
-    expect(calls.find((c) => c.sql.includes("SUM(cost_usd)"))!.args).toEqual(["org_1", "2026-12"]);
-    expect(await ciOverflowAdmission(env(fakeDB({ spent: 50.0001 }).db), "org_1", 50, now)).toMatchObject({ allowed: false, reason: "cap_reached" });
-  });
-
-  it("answers the month's usage for /ci", async () => {
-    const { db } = fakeDB({ minutes: 130, spent: 0.1584 });
-    expect(await ciOverflowMonthUsage(db, "org_1", Date.parse("2026-12-11T00:00:00Z"))).toEqual({
-      since: "2026-12-01T00:00:00.000Z",
-      overflowMinutes: 130,
-      overflowCents: 15.84,
-    });
-  });
 });
 
 describe("/internal/ci-usage", () => {

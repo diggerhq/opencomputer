@@ -7,7 +7,7 @@ import { cursor } from "../src/durable/cursor.js";
 import { type Emitter } from "../src/telemetry/log-emitter.js";
 import { idem } from "../src/durable/idempotency.js";
 import { migrate } from "../src/durable/migrations.js";
-import { owed } from "../src/durable/outbox.js";
+import { owed, RetryAfter } from "../src/durable/outbox.js";
 import { crockfordId } from "../src/ids/crockford.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 
@@ -61,6 +61,21 @@ describe("alarms", () => {
       expect(alarms.due(sql, t + 6_000)).toEqual([]);
       alarms.clear(sql, "b");
       expect(await state.storage.getAlarm()).toBeNull();
+    });
+  });
+  it("`sooner` moves a set purpose nearer, and arms nothing for one that is not set or is firing", async () => {
+    await withSql("alarms-sooner", async (sql, state) => {
+      const t = Date.now() + 3_600_000;
+      alarms.sooner(sql, "a", t);
+      expect(await state.storage.getAlarm()).toBeNull();
+      alarms.set(sql, "a", t + 300_000);
+      alarms.sooner(sql, "a", t + 310_000);
+      expect(await state.storage.getAlarm()).toBe(t + 300_000);
+      alarms.sooner(sql, "a", t + 10_000);
+      expect(await state.storage.getAlarm()).toBe(t + 10_000);
+      expect(alarms.due(sql, t + 10_000)).toEqual(["a"]);
+      alarms.sooner(sql, "a", t + 20_000);
+      expect(await state.storage.getAlarm(), "its handler sets it again itself").toBeNull();
     });
   });
   it("runs each handler on its own; one that throws is due again", async () => {
@@ -201,6 +216,70 @@ describe("owed", () => {
       await Promise.all([first, again]);
       expect(sent).toEqual(["slow", "fast", "slow"]);
       expect(owed.groups(sql)).toEqual([]);
+    });
+  });
+  it("a send that asks for a run before its first await is sent once, with one more round after it", async () => {
+    await withSql("owed-reenter", async (sql) => {
+      owed.add(sql, { group: "g", call: "first", at: 0 });
+      const sent: string[] = [];
+      let inner: Promise<void> | null = null;
+      const send = async (call: string): Promise<void> => {
+        sent.push(call);
+        if (sent.length > 3) return; // a second sender of the same row would recurse without end
+        if (call === "first") {
+          // What a send does when it settles its own work at once: it owes the next call and asks for a run.
+          owed.add(sql, { group: "g", call: "second", at: 0 });
+          inner = owed.run(sql, send, Date.now(), quiet, "g");
+        }
+      };
+      const outer = owed.run(sql, send, Date.now(), quiet, "g");
+      expect(sent).toEqual(["first"]);
+      await inner; // the run it asked for is the one under way: it ends after the round that sends what it owed
+      expect(sent).toEqual(["first", "second"]);
+      await outer;
+      expect(owed.groups(sql)).toEqual([]);
+    });
+  });
+  it("a send whose other group's send asks for a run of the first is sent once, also after its first await", async () => {
+    await withSql("owed-reenter-nested", async (sql) => {
+      owed.add(sql, { group: "a", call: "a1", at: 0 });
+      const sent: string[] = [];
+      const asked: Promise<void>[] = [];
+      const send = async (call: string): Promise<void> => {
+        sent.push(call);
+        if (sent.length > 6) return; // a second sender of the same row would recurse without end
+        if (call === "a1") {
+          // Delayed: the run of `a` is well under way when its send reaches into another group.
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          owed.add(sql, { group: "b", call: "b1", at: 0 });
+          await owed.run(sql, send, Date.now(), quiet, "b");
+        }
+        if (call === "b1") {
+          // And that group's send owes the first group a call and asks for its run, while `a1` is still in flight.
+          owed.add(sql, { group: "a", call: "a2", at: 0 });
+          asked.push(owed.run(sql, send, Date.now(), quiet, "a"));
+        }
+      };
+      await owed.run(sql, send, Date.now(), quiet, "a");
+      await Promise.all(asked);
+      expect(sent).toEqual(["a1", "b1", "a2"]);
+      expect(owed.groups(sql)).toEqual([]);
+    });
+  });
+  it("a group made due mid-send still respects finite schedules and Retry-After", async () => {
+    await withSql("owed-due-in-flight", async (sql) => {
+      const before = Date.now();
+      owed.add(sql, { group: "finite", call: "finite", schedule: [60_000] });
+      owed.add(sql, { group: "limited", call: "limited", schedule: { every: 1_000 } });
+      const send = async (call: string) => {
+        owed.due(sql, call);
+        if (call === "limited") throw new RetryAfter("limited", 60_000);
+        throw new Error("failed");
+      };
+      await owed.run(sql, send, Date.now(), quiet);
+      const rows = sql.exec<{ at: number }>("SELECT at FROM _owed");
+      expect(rows).toHaveLength(2);
+      for (const row of rows) expect(row.at).toBeGreaterThanOrEqual(before + 60_000);
     });
   });
   it("due: a call that waited for an event goes now", async () => {

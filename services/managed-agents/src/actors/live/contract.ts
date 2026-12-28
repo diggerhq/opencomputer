@@ -17,9 +17,11 @@ export const LEASE_RENEW_MS = 20_000;
 export const MAX_WATCHED_SESSIONS = 32;
 export const MAX_ATTACHMENT_BYTES = 2_048;
 export const MAX_FRAME_BYTES = 64_000;
+/** What Live may hold unsent for one socket before it is sent no more deltas. The network ahead of it takes several MB first. */
+export const DELTA_BACKLOG_BYTES = 1024 * 1024;
 export const REVALIDATE_MS = 5 * 60_000;
 /** Feed kinds a principal without `work:read` may subscribe to (section 18.4). */
-export const CORE_KINDS = ["session", "machine"];
+export const CORE_KINDS = ["session", "machine", "schedule"];
 
 export const CLOSE_UNAUTHENTICATED = 4001;
 export const CLOSE_FORBIDDEN = 4003;
@@ -183,7 +185,10 @@ export interface DeltaHops {
 }
 
 export interface LiveRpc {
-  /** Streams: `feed`, `events:<cs_…>`, `deltas:<cs_…>`. The reply is the head Live now holds. */
-  publish(stream: string, frame: FeedPush | EventPush | DeltaPush | { head: string }): Promise<{ head: string }>;
+  /**
+   * Streams: `feed`, `events:<cs_…>`, `deltas:<cs_…>`. The reply is the head Live now holds; for `deltas`, also
+   * whether a socket reads the stream (`watched`), so the Computer stops publishing live text nobody reads.
+   */
+  publish(stream: string, frame: FeedPush | EventPush | DeltaPush | { head: string }): Promise<{ head: string; watched?: boolean }>;
   revoke(credentialId: string): Promise<void>;
 }

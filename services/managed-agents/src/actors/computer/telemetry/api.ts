@@ -2,8 +2,8 @@
 // /tmp/build084/instrumentation-catalog.md, "blue and edge"). ComputerSessionsApi and
 // ComputerKeys call one-line hooks here; this class keeps the event shapes out of them.
 //
-// Dumb dump (2026-10-26): one event per real unit of work, no in-memory sums, histograms or
-// windows; Tinybird aggregates.
+// Dumb dump (2026-10-26): one event per real unit of work, Tinybird aggregates. For live text the unit
+// is a turn, with frame counts since the last wake.
 //
 //   sessionlog.append    per journal batch appended to a SessionLog (Q2, Q3 commit lag)
 //   sessionlog.recovery  per 4010 gap close, stale-epoch resend, recover-alarm decision,
@@ -14,11 +14,11 @@
 //   keys.synced, keys.revoked  per key write to KV and per revoke (Q9)
 //
 // Invariants:
-// - The batch is the unit, never the journal event: `journaled` is one event whatever the batch holds.
+// - One sessionlog.append per batch. A batch can also finish several turns of live text.
 // - No hook throws, awaits or delays the work it measures: `emit` writes into the DO's open
 //   telemetry batch (batch.ts: one POST per window, via `waitUntil`), and every hook catches its own failure.
 // - Ids only (org, cs_, turn, key id); never content, a key's secret or hash, or a ticket.
-// - The only state: when the current outage's first 503 went (a timestamp, not a counter).
+// - State lasts only until eviction: the first 503 of an outage and counts for unfinished turns.
 
 import type { AppendResult } from "../../session-log/contract.js";
 import type { EventName } from "../../../telemetry/catalog.js";
@@ -84,6 +84,27 @@ export class ApiTelemetry {
     this.now = o.now ?? Date.now;
   }
 
+  // Bound turns whose end was never heard. A mixed frame counts once for each turn in it.
+  private readonly live = new Map<string, { published: number; skipped: number; watched: boolean }>();
+
+  liveFrame(session: string, deltas: readonly { turnId: string | null }[], skipped: boolean) {
+    const turns = new Set<string>();
+    for (const delta of deltas) if (typeof delta?.turnId === "string" && delta.turnId) turns.add(delta.turnId);
+    const counts = [];
+    for (const turn of turns) {
+      const key = session + "/" + turn;
+      let count = this.live.get(key);
+      if (!count) {
+        if (this.live.size >= 1024) this.live.delete(this.live.keys().next().value!);
+        this.live.set(key, (count = { published: 0, skipped: 0, watched: false }));
+      }
+      if (skipped) count.skipped++;
+      else count.published++;
+      counts.push(count);
+    }
+    return counts;
+  }
+
   /**
    * One journal batch's append (Q2, Q3): `sessionlog.append`. Commit lag is the runner's
    * `createdAt` → now (after the SessionLog answered), so it carries the two clocks' skew.
@@ -92,13 +113,24 @@ export class ApiTelemetry {
     try {
       const now = this.now();
       const r = batch.result;
+      const surface = this.o.surfaceOf(batch.sessionId);
       let lagMax = 0;
       let lagMin = Number.POSITIVE_INFINITY;
       let ended = false;
       const turns = new Set<string>();
       for (const e of batch.events) {
         if (e.turnId) turns.add(e.turnId);
-        if (TURN_ENDINGS.has(e.type)) ended = true;
+        if (TURN_ENDINGS.has(e.type)) {
+          ended = true;
+          if (r.ok && e.turnId) {
+            const key = batch.sessionId + "/" + e.turnId;
+            const count = this.live.get(key);
+            if (count) {
+              this.live.delete(key);
+              this.one("live.turn", { session_key: batch.sessionId, turn_id: e.turnId, surface, data: { ...count } });
+            }
+          }
+        }
         const at = Date.parse(e.createdAt);
         if (Number.isFinite(at)) {
           lagMax = Math.max(lagMax, now - at);
@@ -108,7 +140,7 @@ export class ApiTelemetry {
       const st = r.ok ? r.stats : undefined;
       const turnId = turns.size === 1 ? [...turns][0]! : undefined;
       this.one("sessionlog.append", {
-        surface: this.o.surfaceOf(batch.sessionId),
+        surface,
         session_key: batch.sessionId,
         ...(turnId ? { turn_id: turnId } : {}),
         duration_ms: Math.round(batch.appendMs),

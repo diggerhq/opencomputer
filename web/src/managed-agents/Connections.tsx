@@ -1,7 +1,8 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Cpu, ExternalLink, Loader2, Plus } from 'lucide-react'
+import { Cpu, ExternalLink, Plus } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
+import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { PageHeader } from '@/components/page-header'
 import { Panel } from '@/components/panel'
@@ -15,11 +16,8 @@ import { notifyError } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import {
   addManagedGitHubConnection,
-  claimManagedAgentChannelIdentity,
   disconnectManagedAgentConnection,
-  displayManagedAgentName,
   getManagedAgentConnections,
-  getManagedAgents,
   linkManagedAgentConnection,
   type ManagedAgentConnection,
 } from './api'
@@ -38,9 +36,8 @@ import { slackLinks } from './computer-state'
 // The organization's connections: the Slack app the computer answers in and
 // the GitHub accounts it works in, each person's model subscriptions (and
 // the Slack user they belong to, work 083), then, less prominently, the Google and
-// Linear accounts agents call through callService(). Serverless agents also
-// send people here to link a channel identity or connect an account
-// (`?channel_link=…`, `?connect=1&service=…`).
+// Linear accounts the computer calls through. A link can also ask to connect
+// an account (`?connect=1&service=…`).
 
 function displayResourceName(value: string) {
   return value
@@ -92,12 +89,8 @@ function connectionServiceId(
 export default function ManagedAgentConnections() {
   const computerEnabled =
     useContext(AuthContext)?.user?.computerEnabled ?? false
-  const [searchParams, setSearchParams] = useSearchParams()
-  const channelLinkStarted = useRef(false)
+  const [searchParams] = useSearchParams()
   const connectionStarted = useRef(false)
-  const [channelLinkState, setChannelLinkState] = useState<
-    'idle' | 'linking' | 'linked' | 'failed'
-  >('idle')
   const [connectionRequestState, setConnectionRequestState] = useState<
     'idle' | 'connecting' | 'connected' | 'failed'
   >('idle')
@@ -105,26 +98,10 @@ export default function ManagedAgentConnections() {
   const requestedAlias = searchParams.get('alias') || 'default'
 
   useEffect(() => {
-    const token = searchParams.get('channel_link')
-    if (!token || channelLinkStarted.current) return
-    channelLinkStarted.current = true
-    setChannelLinkState('linking')
-    void claimManagedAgentChannelIdentity(token)
-      .then(() => {
-        setChannelLinkState('linked')
-        const next = new URLSearchParams(searchParams)
-        next.delete('channel_link')
-        setSearchParams(next, { replace: true })
-      })
-      .catch(() => setChannelLinkState('failed'))
-  }, [searchParams, setSearchParams])
-
-  useEffect(() => {
     if (
       searchParams.get('connect') !== '1' ||
       !requestedService ||
-      connectionStarted.current ||
-      channelLinkState === 'linking'
+      connectionStarted.current
     ) {
       return
     }
@@ -145,7 +122,7 @@ export default function ManagedAgentConnections() {
         setConnectionRequestState('connected')
       })
       .catch(() => setConnectionRequestState('failed'))
-  }, [channelLinkState, requestedAlias, requestedService, searchParams])
+  }, [requestedAlias, requestedService, searchParams])
 
   return (
     <div className="max-w-3xl">
@@ -155,16 +132,6 @@ export default function ManagedAgentConnections() {
       />
 
       <div className="space-y-4">
-        {channelLinkState !== 'idle' && (
-          <Notice>
-            {channelLinkState === 'linking' && 'Linking your channel identity…'}
-            {channelLinkState === 'linked' &&
-              'Channel identity linked. This agent can now use your connections when you message it.'}
-            {channelLinkState === 'failed' &&
-              'This channel link is invalid or expired. Ask the agent for a new link.'}
-          </Notice>
-        )}
-
         {requestedService && (
           <Notice>
             <p className="font-medium">
@@ -248,12 +215,7 @@ function SlackConnection() {
             trailing={
               <>
                 {web ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-muted-foreground"
-                    asChild
-                  >
+                  <Button variant="ghost" size="sm" asChild>
                     <a href={web} target="_blank" rel="noreferrer">
                       Open
                       <ExternalLink className="size-3.5" aria-hidden />
@@ -263,7 +225,7 @@ function SlackConnection() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="text-muted-foreground hover:text-destructive"
+                  tone="danger"
                   onClick={() => setConfirmUnlink(true)}
                 >
                   Unlink
@@ -342,16 +304,6 @@ function OtherConnections() {
     // Authorization finishes in another window; pick it up on return.
     refetchOnWindowFocus: 'always',
   })
-  const agents = useQuery({
-    queryKey: ['managed-agents'],
-    queryFn: getManagedAgents,
-  })
-  const agentNames = new Map(
-    (agents.data ?? []).map((agent) => [
-      agent.id,
-      displayManagedAgentName(agent),
-    ]),
-  )
   const [connecting, setConnecting] = useState<string>()
   const [toRemove, setToRemove] = useState<ManagedAgentConnection>()
   const [removing, setRemoving] = useState(false)
@@ -418,7 +370,6 @@ function OtherConnections() {
         detail={[
           nested ? undefined : connectionService(connection),
           `Alias ${connection.label}`,
-          agentNames.get(connection.agentId),
         ]
           .filter(Boolean)
           .join(' · ')}
@@ -431,7 +382,7 @@ function OtherConnections() {
               <Button
                 variant="ghost"
                 size="sm"
-                className="text-muted-foreground hover:text-destructive"
+                tone="danger"
                 onClick={() => {
                   setRemoveError(undefined)
                   setToRemove(connection)
@@ -453,7 +404,7 @@ function OtherConnections() {
           Other accounts
         </h2>
         <p className="text-muted-foreground text-xs">
-          Google and Linear accounts your agents use.
+          Google and Linear accounts your computer uses.
         </p>
       </div>
       <Panel>
@@ -494,15 +445,11 @@ function OtherConnections() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="text-muted-foreground"
                         disabled={connections.isLoading || Boolean(connecting)}
                         onClick={() => connect(service)}
                       >
                         {connecting === service.id ? (
-                          <Loader2
-                            className="size-3.5 animate-spin"
-                            aria-hidden
-                          />
+                          <Spinner />
                         ) : (
                           <Plus className="size-3.5" aria-hidden />
                         )}

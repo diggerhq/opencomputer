@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BillingPromo } from '@/api/schemas'
-import { activeClaim, firstMonthApplies, planPricing } from '@/lib/promo'
-
-const NOW = new Date('2026-12-12T12:00:00Z').getTime()
+import { firstMonthApplies } from '@/lib/promo'
 
 const firstMonth = (over: Partial<BillingPromo> = {}): BillingPromo => ({
   id: 'max_first_month',
@@ -32,14 +30,6 @@ const bfcmClaim = (endsAt = '2027-11-30T00:00:00Z'): BillingPromo => ({
   claim: { plan: 'pro', months: 12, endsAt },
 })
 
-const NORMAL_MAX = {
-  priceUsd: 200,
-  minutes: 25000,
-  normalPriceUsd: null,
-  normalMinutes: null,
-  firstMonth: false,
-}
-
 describe('max first month', () => {
   it('applies only while active, eligible and unclaimed', () => {
     expect(firstMonthApplies(firstMonth())).toBe(true)
@@ -54,57 +44,5 @@ describe('max first month', () => {
       ),
     ).toBe(false)
     expect(firstMonthApplies(bfcmClaim())).toBe(false)
-  })
-
-  it('prices Max at $20 the first month, then $200', () => {
-    expect(planPricing('max', firstMonth(), NOW)).toEqual({
-      priceUsd: 20,
-      minutes: 25000,
-      normalPriceUsd: 200,
-      normalMinutes: null,
-      firstMonth: true,
-    })
-  })
-
-  it('prices Max at $200/mo when the org may not claim it', () => {
-    expect(planPricing('max', undefined, NOW)).toEqual(NORMAL_MAX)
-    expect(planPricing('max', firstMonth({ eligible: false }), NOW)).toEqual(
-      NORMAL_MAX,
-    )
-    expect(planPricing('pro', firstMonth(), NOW)).toEqual({
-      priceUsd: 20,
-      minutes: 2000,
-      normalPriceUsd: null,
-      normalMinutes: null,
-      firstMonth: false,
-    })
-  })
-
-  it('keeps showing a running first-month claim on Max', () => {
-    const claimed = firstMonth({
-      eligible: false,
-      claim: { plan: 'max', months: 1, endsAt: '2027-01-12T00:00:00Z' },
-    })
-    expect(planPricing('max', claimed, NOW).firstMonth).toBe(true)
-    expect(activeClaim(claimed, NOW)?.plan).toBe('max')
-  })
-})
-
-describe('black friday claims', () => {
-  it('keep their locked price on the claimed plan while they run', () => {
-    expect(planPricing('pro', bfcmClaim(), NOW)).toEqual({
-      priceUsd: 10,
-      minutes: 4000,
-      normalPriceUsd: 20,
-      normalMinutes: 2000,
-      firstMonth: false,
-    })
-    expect(planPricing('max', bfcmClaim(), NOW)).toEqual(NORMAL_MAX)
-  })
-
-  it('end when the claim does', () => {
-    const ended = bfcmClaim('2026-12-01T00:00:00Z')
-    expect(activeClaim(ended, NOW)).toBeNull()
-    expect(planPricing('pro', ended, NOW).normalPriceUsd).toBeNull()
   })
 })

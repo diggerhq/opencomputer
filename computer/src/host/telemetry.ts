@@ -1,10 +1,12 @@
 // The host's telemetry (work 054, "Pipeline"): its own emitter, the runners'
 // batches relayed after re-validation, and the disk spool shipped to the
-// collector. Off unless SP_TELEMETRY_URL is set: then everything is still
-// validated and discarded.
+// collector. Off until it has the collector's URL (SP_TELEMETRY_URL, or a
+// `welcome`'s): then everything is still validated and discarded.
 //
 //   <SP_DATA>/state/telemetry/spool/        the spool (telemetry-spool.ts), on the data volume so it outlives a reboot
 //   <SP_DATA>/state/telemetry/credential    the latest credential from a `welcome`, which wins over host.env's
+//   <SP_DATA>/state/telemetry/url           the collector URL a `welcome` brought, for a host.env without one: the next start spools
+//                                           from its first event, not from its `welcome` (a busy host lost `host.release_runners`)
 //
 // Invariants: nothing here throws into the host; every record that will not
 // leave is counted and reported as `telemetry.dropped`. Only runner events
@@ -12,11 +14,11 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { type Batch, createTelemetry, type Telemetry } from '../telemetry/emitter.js';
+import { type Batch, createTelemetry, Drops, type Refused, type Telemetry } from '../telemetry/emitter.js';
 import type { Dimensions, DropReason } from '../telemetry/envelope.js';
 import { type Shipper, startShipper } from './telemetry-ship.js';
 import { Spool } from './telemetry-spool.js';
-import { checkEvent, checkTurn } from '../telemetry/validate.js';
+import { checkEvent, checkTurn, refusal } from '../telemetry/validate.js';
 import type { WorkspaceObserver } from '../workspaces/index.js';
 import type { SandboxRecord } from './sandbox/records.js';
 import type { AddTimes } from './sandbox/workspace.js';
@@ -54,24 +56,34 @@ export function startHostTelemetry(o: HostTelemetryOptions): HostTelemetry {
   // Under state/, which the host user owns (identity.json lives there); <SP_DATA> itself may be root's.
   const dir = path.join(o.dataDir, 'state', 'telemetry');
   const credentialFile = path.join(dir, 'credential');
-  let credential = readCredential(credentialFile) ?? (o.credential || undefined);
-  const pending: Partial<Record<DropReason, number>> = {};
+  const urlFile = path.join(dir, 'url');
+  let credential = readState(credentialFile) ?? (o.credential || undefined);
+  const pending = new Drops();
   let extra = 0;
-  const drop = (reason: DropReason, n: number) => {
+  const drop = (reason: DropReason, n: number, what?: Refused) => {
     if (n <= 0) return;
-    pending[reason] = (pending[reason] ?? 0) + n;
+    pending.add(reason, n, what);
     extra += n;
   };
 
   let shipper: Shipper | undefined;
   let spool: Spool | undefined;
-  // Sending starts with host.env's URL, or later with the one a `welcome` brings.
-  const enable = (url: string) => {
+  const isUrl = (v: string | undefined): v is string => !!v && /^https?:\/\//.test(v);
+  // Sending starts with host.env's URL, else the saved one, else later with the one a `welcome` brings.
+  // host.env's is fixed for the process; without it the latest `welcome`'s wins, so a moved collector
+  // (or a damaged file) costs no restart.
+  let savedUrl = readState(urlFile);
+  let url = o.url || (isUrl(savedUrl) ? savedUrl : undefined);
+  const enable = () => {
     if (spool) return;
     spool = new Spool({ dir: path.join(dir, 'spool'), onDrop: drop, onFull: () => shipper?.kick() });
-    shipper = startShipper({ spool, url, credential: () => credential, intervalMs: o.intervalMs });
+    shipper = startShipper({ spool, url: () => url ?? '', credential: () => credential, intervalMs: o.intervalMs });
   };
-  if (o.url) enable(o.url);
+  try {
+    if (url) enable();
+  } catch {
+    // Stays off until a `welcome`.
+  }
 
   const t = createTelemetry({
     service: 'host',
@@ -81,14 +93,21 @@ export function startHostTelemetry(o: HostTelemetryOptions): HostTelemetry {
     send: (b: Batch) => spool?.append(b),
   });
   const flush = () => {
-    for (const [reason, count] of Object.entries(pending) as [DropReason, number][]) {
-      delete pending[reason];
-      t.emit('telemetry.dropped', { data: { reason, count } });
-    }
+    for (const data of pending.take()) t.emit('telemetry.dropped', { data });
     return t.flush();
   };
   const timer = setInterval(() => void flush(), o.intervalMs ?? 2000);
   timer.unref();
+
+  /** Keep `value` for the next start. A failed write costs only that: this process has it in memory. */
+  const save = (file: string, value: string) => {
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(file, `${value}\n`, { mode: 0o600 });
+    } catch {
+      // The next `welcome` brings it again.
+    }
+  };
 
   return {
     t,
@@ -100,35 +119,32 @@ export function startHostTelemetry(o: HostTelemetryOptions): HostTelemetry {
         for (const e of raw.events) {
           const c = checkEvent(e);
           if (c.ok && c.value.service_name === 'runner') out.events.push(c.value);
-          else drop('invalid', 1);
+          else drop('invalid', 1, refusal(e, c.ok ? 'service_name' : c.why));
         }
         for (const r of raw.turns) {
           const c = checkTurn(r);
           // The runner can't know the host's version; the row carries it from here.
           if (c.ok) out.turns.push({ ...c.value, host_version: c.value.host_version || o.version });
-          else drop('invalid', 1);
+          else drop('invalid', 1, refusal(r, c.why));
         }
         spool?.append(out);
       } catch {
         drop('invalid', 1);
       }
     },
-    renew(next, url) {
-      if (url && /^https?:\/\//.test(url)) {
+    renew(next, fromWelcome) {
+      if (isUrl(fromWelcome)) {
+        if (!o.url) url = fromWelcome;
         try {
-          enable(url);
+          enable();
         } catch {
           // Stays off until a restart.
         }
+        if (fromWelcome !== savedUrl) save(urlFile, (savedUrl = fromWelcome));
       }
       if (!next || next === credential) return;
       credential = next;
-      try {
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(credentialFile, `${next}\n`, { mode: 0o600 });
-      } catch {
-        // Kept in memory; host.env's applies again after a restart until the next welcome.
-      }
+      save(credentialFile, next);
     },
     get spooledBytes() {
       return spool?.spooledBytes ?? 0;
@@ -168,7 +184,7 @@ export function workspaceTelemetry(tm: Telemetry, context: () => Dimensions | un
   };
 }
 
-function readCredential(file: string): string | undefined {
+function readState(file: string): string | undefined {
   try {
     return readFileSync(file, 'utf8').trim() || undefined;
   } catch {

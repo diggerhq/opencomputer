@@ -1,15 +1,9 @@
+import { Spinner } from '@/components/ui/spinner'
 import { SELFHOST } from '@/lib/selfhost'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Check,
-  Copy,
-  Loader2,
-  Mail,
-  MoreHorizontal,
-  UserPlus,
-} from 'lucide-react'
+import { Check, Copy, Mail, MoreHorizontal, UserPlus } from 'lucide-react'
 import { notifyError } from '@/lib/errors'
 import { useTransientFlag } from '@/lib/use-transient-flag'
 import { useAuth } from '@/hooks/useAuth'
@@ -43,16 +37,6 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Input } from '@/components/form'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { getManagedRuntimeProfile } from '@/managed-agents/api'
 import { KnowledgeRepositorySection } from '@/managed-agents/work/KnowledgeRepository'
 
 // The organization's settings, one calm column of sections in the settings
@@ -77,7 +61,6 @@ export default function Settings() {
           <KnowledgeRepositorySection id="work-repository" />
         ) : null}
         {user?.capabilities?.manageMembers !== false ? <Members /> : null}
-        <AgentEnvironment />
       </div>
     </div>
   )
@@ -169,9 +152,7 @@ function Organization() {
                     size="sm"
                     disabled={saveMutation.isPending}
                   >
-                    {saveMutation.isPending ? (
-                      <Loader2 className="animate-spin" aria-hidden />
-                    ) : null}
+                    {saveMutation.isPending ? <Spinner /> : null}
                     Save
                   </Button>
                 </>
@@ -218,7 +199,7 @@ function Organization() {
             label="Organization ID"
             action={org?.id ? <CopyButton value={org.id} /> : null}
           >
-            <code className="block truncate font-mono text-[13px] [font-variant-ligatures:none]">
+            <code className="text-mono block truncate font-mono [font-variant-ligatures:none]">
               {org?.id ?? '—'}
             </code>
           </SettingsRow>
@@ -446,7 +427,7 @@ function InviteRow({
             size="sm"
             disabled={sending || !email.trim()}
           >
-            {sending ? <Loader2 className="animate-spin" aria-hidden /> : null}
+            {sending ? <Spinner /> : null}
             Send invite
           </Button>
         </>
@@ -594,75 +575,5 @@ function PersonSkeleton() {
         </div>
       </div>
     </SettingsRow>
-  )
-}
-
-/** The VM package image agents start with (custom images are Enterprise). */
-function AgentEnvironment() {
-  const [showInfo, setShowInfo] = useState(false)
-  const profile = useQuery({
-    queryKey: ['managed-runtime-profile'],
-    queryFn: getManagedRuntimeProfile,
-    retry: false,
-  })
-
-  return (
-    <SettingsSection
-      title="Agent environment"
-      description="The tools available to agents when they start a VM."
-    >
-      <SettingsRow
-        label="Package image"
-        action={
-          <SettingsAction onClick={() => setShowInfo(true)}>
-            Edit
-          </SettingsAction>
-        }
-      >
-        {profile.isLoading ? (
-          <Skeleton className="h-3.5 w-40" />
-        ) : (
-          <>
-            <div className="font-medium">
-              {profile.isError
-                ? 'Unavailable'
-                : (profile.data?.displayName ?? 'OpenComputer default')}
-            </div>
-            {profile.data?.customized ? (
-              <div className="text-muted-foreground text-xs">
-                A dedicated image is assigned to this organization.
-              </div>
-            ) : null}
-          </>
-        )}
-      </SettingsRow>
-
-      <Dialog open={showInfo} onOpenChange={setShowInfo}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Custom VM packages</DialogTitle>
-            <DialogDescription>
-              Custom package images are an Enterprise feature. The OpenComputer
-              team builds and validates a dedicated image, then assigns it to
-              your organization. Book a call with the team to get it set up.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="outline">Got it</Button>
-            </DialogClose>
-            <Button asChild>
-              <a
-                href="https://cal.com/team/digger/opencomputer-founder-chat"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Book a call
-              </a>
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </SettingsSection>
   )
 }

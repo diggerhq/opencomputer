@@ -1,11 +1,14 @@
-import type { ApiEvent, AttachmentRef, Channel, ServerFrame, UploadRequest } from '@opencomputer/sdk/computer'
+import type { ApiEvent, AttachmentRef, Channel, Row, ServerFrame, SessionRow, UploadRequest } from '@opencomputer/sdk/computer'
 import type { Host } from './host'
 import { browserParts, urlLink, urlLocation } from './host-web'
 import { openInspect } from './inspect/route'
 import recording from './demo-data.json'
 import { demoLog, readLog, type DemoShape } from './demo-log'
 import { demoActor } from './demo-actor'
+import { demoBot, type DemoBot } from './demo-bot'
+import { demoSchedules, type DemoSchedules } from './demo-schedules'
 import { playTurn, type DemoTurn } from './demo-turn'
+import { rank, wordsOf } from './ui/find-text'
 import { inspectReply, withToolIO } from './demo-inspect'
 
 // The surface over recorded data, to look at without a backend: `?fake` in
@@ -17,7 +20,9 @@ import { inspectReply, withToolIO } from './demo-inspect'
 // turn (demo-turn.ts) over the socket, so sending and streaming can be watched.
 // `?fake=empty` is the same organization with nothing in it. `?fake=long` and
 // `?fake=tools` make one thread (LONG) a long one (demo-log.ts), read in pages
-// the way the server answers them, each after a network's delay.
+// the way the server answers them, each after a network's delay. `?fake=schedules` adds threads with
+// schedules, whose times are taken from now (demo-schedules.ts). `?fake=bot` adds bots whose pages read two
+// logs (demo-bot.ts).
 //
 // Attachments (work 126) are the one thing the fake plays: a message of the
 // recording carries files so their chips can be seen, their bytes are drawn
@@ -144,7 +149,7 @@ function silentTurn(last: Recorded): Recorded[] {
     { ...base, id: 'ev_demo_silent_1', seq: last.seq + 1, turnId, type: 'message.received', actor: slack, data: { input: 'the old invoice mock, for whoever picks this up', ifBusy: 'queue', delivery: 'started', attachments: [SILENT_FILE], surfaceId: SLACK_SURFACE } },
     { ...base, id: 'ev_demo_silent_2', seq: last.seq + 2, turnId: null, type: 'session.status_changed', data: { from: 'idle', to: 'running' } },
     { ...base, id: 'ev_demo_silent_3', seq: last.seq + 3, turnId, type: 'turn.started', data: { turn: { trigger: 'message' } } },
-    { ...base, id: 'ev_demo_silent_4', seq: last.seq + 4, turnId, type: 'turn.completed', data: {} },
+    { ...base, id: 'ev_demo_silent_4', seq: last.seq + 4, turnId, type: 'turn.completed', data: { silent: true } },
     { ...base, id: 'ev_demo_silent_5', seq: last.seq + 5, turnId: null, type: 'session.status_changed', data: { from: 'running', to: 'idle' } },
   ]
 }
@@ -165,6 +170,11 @@ function withFiles(recorded: unknown): unknown {
   return { ...r, events: [...events, ...more], lastSeq, cursor: `e1.1.${lastSeq}` }
 }
 
+// What `?fake=schedules` adds to the recording.
+let schedules: DemoSchedules | null = null
+// What `?fake=bot` adds.
+let bots: DemoBot | null = null
+
 function reply(path: string, empty: boolean): Response {
   const url = new URL(path, 'http://demo')
   const after = url.searchParams.get('after')
@@ -173,15 +183,18 @@ function reply(path: string, empty: boolean): Response {
     to: string
     version: number
   }
+  if (url.pathname === '/work/search') return empty ? json(200, { rows: [] }) : json(200, demoSearch(url.searchParams.get('q') ?? ''))
   if (url.pathname === '/feed') {
-    if (empty) return json(200, { ...feed, rows: [], counts: {} })
+    if (empty) return json(200, { ...feed, rows: [], counts: { earlier: 0 } })
     return json(
       200,
       after === null
-        ? feed
+        ? { ...feed, rows: [...feed.rows, ...(schedules?.rows ?? []), ...(bots?.rows ?? [])] }
         : { ...feed, from: after, to: after, rows: [], gone: [] },
     )
   }
+  const added = (after === null ? schedules?.read(url.pathname) : undefined) ?? bots?.read(url)
+  if (added) return json(200, added)
   // Inspect's reads (demo-inspect.ts).
   if (empty && url.pathname === '/sessions') return json(200, { sessions: [], nextCursor: null })
   const inspected = empty ? undefined : inspectReply(url, replies)
@@ -195,6 +208,18 @@ function reply(path: string, empty: boolean): Response {
   return recorded === undefined
     ? json(404, { error: { code: 'not_found', message: 'Not recorded.' } })
     : json(200, withToolIO(withFiles(recorded)))
+}
+
+// Search over the recording (work 193): thread names and results' titles, best match first.
+function demoSearch(q: string) {
+  const all = new Map<string, { row: Row; by: number }>()
+  for (const from of ['/work/threads', '/feed'])
+    for (const r of (replies[from] as { rows?: Row[] })?.rows ?? []) {
+      if (r.kind !== 'session' && r.kind !== 'result') continue
+      const by = rank(wordsOf(q), r.title ?? '', r.kind === 'result' ? r.ref.replace(/.*\/([^/]+)\/pull\/(\d+)$/, '$1 #$2') : '')
+      if (by !== null) all.set(r.id, { row: r, by })
+    }
+  return { rows: [...all.values()].sort((a, b) => a.by - b.by).map((x) => x.row) }
 }
 
 // "Why is the build slow?", by id: the recording's order may change.
@@ -262,6 +287,7 @@ const play = (sid: string, turnId: string, input: string, held = false) => {
     log: logOf(sid),
     emit: (f) => toSocket(f),
     slow: /wait|slow/i.test(input),
+    compact: /compact/i.test(input),
     file: /chart/i.test(input) ? share(turnId) : undefined,
     held,
     // Steers a turn did not take start the next one, as the runner's harness does.
@@ -274,13 +300,20 @@ const play = (sid: string, turnId: string, input: string, held = false) => {
   playing.set(sid, t)
 }
 
-const actor = demoActor({ feed: replies['/feed'] as { to: string; rows: unknown[] }, emit: (f) => toSocket(f), play })
+const actor = demoActor({ feed: replies['/feed'] as { to: string; rows: unknown[] }, emit: (f) => toSocket(f), play, schedules: () => schedules })
 
 function write(path: string, init?: RequestInit): Promise<Response> {
   const heard = actor.write(init?.method ?? 'POST', path, JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>)
   if (heard) return Promise.resolve(json(200, heard))
   const turn = /^\/sessions\/([^/]+)\/turns$/.exec(path)
   const interrupt = /^\/sessions\/([^/]+)\/interrupt$/.exec(path)
+  const cancel = /^\/sessions\/([^/]+)\/turns\/([^/]+)\/cancel$/.exec(path)
+  if (cancel)
+    return Promise.resolve(
+      playing.get(cancel[1])?.withdraw(cancel[2])
+        ? json(200, {})
+        : json(409, { error: { code: 'turn_not_cancellable', message: 'The agent has already read the message.' } }),
+    )
   const file = attachment(path, init)
   if (file) return Promise.resolve(file)
   if (interrupt) playing.get(interrupt[1])?.stop()
@@ -336,13 +369,27 @@ export function demoHost(o: {
   base: string
   empty?: boolean
   long?: DemoShape
+  schedules?: boolean
+  bots?: boolean
   platform?: Host['platform']
 }): Host {
   long = o.long
     ? { sid: LONG, events: demoLog(LONG, o.long, recording.principal.subject) }
     : null
+  const recorded = (replies['/feed'] as { rows: Row[]; version: number })
+  const pull = recorded.rows.find((r) => r.kind === 'result')!
+  const like = recorded.rows.find((r): r is SessionRow => r.kind === 'session' && r.id === 'cs_demo0nodeup0000')!
+  bots = o.bots ? demoBot({ like, version: recorded.version }) : null
+  schedules = o.schedules
+    ? demoSchedules({
+        like,
+        pull: { sessionId: pull.sessionId, resultId: pull.id },
+        version: recorded.version,
+      })
+    : null
   return {
     platform: o.platform ?? 'web',
+    demo: true,
     principal: recording.principal,
     name: 'Igor',
     api: {

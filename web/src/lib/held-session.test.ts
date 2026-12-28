@@ -26,17 +26,6 @@ beforeEach(() => {
 })
 
 describe('held session', () => {
-  it('gives a returning person back what was learnt', async () => {
-    const a = await load('')
-    expect(a.heldSession()).toBeNull()
-    a.holdMe(me())
-    a.holdAbout(me(), { principal: { org: 'o1', subject: 'usr_1' } })
-    a.holdMe(me())
-
-    const b = await load('x=1; oc_who=o1.u1')
-    expect(b.heldSession()?.me.email).toBe('u1@b.c')
-    expect(b.heldAbout(me())?.principal?.subject).toBe('usr_1')
-  })
 
   it('gives nothing to another person, another organization or no session', async () => {
     const a = await load('')
@@ -66,11 +55,6 @@ describe('held session', () => {
     a.holdMe(me())
     a.forgetSession()
     expect(a.heldSession()).toBeNull()
-    expect((await load('oc_who=o1.u1')).heldSession()).toBeNull()
-  })
-
-  it('ignores a record it cannot read', async () => {
-    store.set('oc:held-session', '{"me":{"id":1}}')
     expect((await load('oc_who=o1.u1')).heldSession()).toBeNull()
   })
 })

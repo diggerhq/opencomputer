@@ -1,12 +1,14 @@
 // The Slack actor's contract (tracks and threads, spec 36.6): its RPC methods and their values.
 // Types only; nothing here runs.
 
+import type { ThreadWriterBinder } from "../thread-writer/contract.js";
 import type { Principal } from "../../auth/principal.js";
 import type { Reply } from "../../durable/rpc-reply.js";
 import type { CalvinPerson } from "../../host-protocol/person.js";
 import type { SlackResult } from "../../slack-api/web-api.js";
 import type { SlackModalReply } from "../computer/contract.js";
 import type { SlackEcho } from "../org/contract.js";
+import type { MessageProgress } from "../session-log/contract.js";
 
 // ------------------------------------------------------------------ Slack (36.6)
 
@@ -31,7 +33,7 @@ export type BillingNotice =
 /** `shown`: posted now; `known`: already told, or nobody to tell; `missed`: Slack did not take it, so it may be owed again. */
 export type BillingNoticeResult = "shown" | "known" | "missed";
 
-export interface SlackRpc {
+export interface SlackRpc extends ThreadWriterBinder {
   /**
    * Deduplicated, queued; the edge acknowledges Slack after it. `unlinked`: an event for a workspace
    * this organization is not linked to (any more), nothing kept; the edge's remembered link was stale.
@@ -57,12 +59,20 @@ export interface SlackRpc {
   }>;
   /** Computer only, owed: a billing notice, told once (billing-notices.ts). */
   billing(n: BillingNotice): Promise<BillingNoticeResult>;
-  /** Org only. Idempotent on `sessionId`. */
-  announce(child: { sessionId: string; parent: string; brief: string }): Promise<{ threadKey: string }>;
+  /** Computer only, owed once a session: its messages cannot be delivered. Told in its thread; nothing where it has none. */
+  held(sessionId: string): Promise<void>;
+  /** Org only. Idempotent on `sessionId`. Null when another session has the thread under the brief. */
+  announce(child: { sessionId: string; parent: string; brief: string }): Promise<{ threadKey: string | null }>;
+  /** Org only, owed once a deleted session, in Slack or not: its thread's writer is erased, and none is claimed for it later. */
+  sessionGone(sessionId: string): Promise<void>;
   /** Org only, the echo of an occurrence (spec 40.6). */
   notify(e: SlackEcho): Promise<void>;
+  /** SessionLog only, owed: what became of messages sent to the session, in order; 👀 goes on and off them. */
+  progress(sessionId: string, said: MessageProgress[]): Promise<void>;
   /** post_thread. */
   post(p: Principal, threadKey: string, text: string): Promise<Reply<{ ts: string }>>;
+  /** post_thread to a channel: a new top-level message, for the session's person. */
+  postChannel(p: Principal, channelId: string, text: string): Promise<Reply<{ ts: string }>>;
 
   // The install's edges, moved from Computer with the install (the edge's Slack routes call them).
   /** A nonce for the install's OAuth state, bound to the person starting it; ten minutes. */

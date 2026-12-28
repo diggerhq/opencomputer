@@ -110,10 +110,11 @@ The short form of a turn that ended, as a session's `lastTurn`. Read the full [T
 | `sessionId` | string | The session |
 | `status` | string | `queued`, `running`, `cancelling`, `completed`, `failed` or `cancelled`. `cancelling` is a running turn that has been [interrupted](/api/http/control#interrupt) and has not stopped yet. |
 | `ifBusy` | string | How it was sent: `queue`, `steer` or `interrupt` |
-| `trigger` | string | What started it: `message`, a message someone sent, or `subagent`, a background [subagent](#subagent) that ended. Claude Code starts a turn on its own to read the result. |
+| `trigger` | string | What started it: `message`, a message someone sent, `subagent`, a background [subagent](#subagent) that ended (Claude Code starts a turn on its own to read the result), or `schedule`, a run of a schedule on the session. |
+| `runId` | string | The schedule's run, when `trigger` is `schedule`. Absent otherwise |
 | `subagentId` | string or null | The subagent, when `trigger` is `subagent` |
-| `input` | string or null | The message, exactly as sent. `null` when `trigger` is not `message`. |
-| `author` | [Actor](#actor) or null | Who sent it. `null` when `trigger` is `subagent`. |
+| `input` | string or null | The message, exactly as sent. The instruction when `trigger` is `schedule`; `null` when it is `subagent`. |
+| `author` | [Actor](#actor) or null | Who sent it. `null` when `trigger` is not `message`. |
 | `steering` | array | Messages steered into this turn while it ran: `{ input, author, createdAt }` |
 | `createdAt` | string | When its message was accepted |
 | `startedAt` | string or null | When the agent began it. `null` while `queued`, and for a queued turn that was cancelled. |
@@ -158,6 +159,7 @@ A message sent with `steer` while an ask is open joins the running turn the same
 | `closedAt` | string or null | |
 | `closedBy` | [Actor](#actor) or null | Who answered, dismissed or declined it. `null` when `interrupted`. |
 | `answer` | object or null | The answer, in the shape for its kind. When `declined`: `{ message, messageSeq }`, the message that declined it and the `seq` of its `message.received`. |
+| `given` | object, optional | The questions answered one at a time while the ask was open, in the shape of a question's answer. Absent until the first. Once `answer` is set, read that. |
 | `approval` | object or null | When `kind` is `approval`. See [Approval](#approval). |
 | `question` | object or null | When `kind` is `question`. See [Question](#question). |
 | `secret` | object or null | When `kind` is `secret`. See [Secret request](#secret-request). |
@@ -182,6 +184,7 @@ An ask closes as `interrupted` when its turn is interrupted, including by an exp
 | --- | --- |
 | `toolName`, `callId`, `input` | The call waiting for approval, with its full input |
 | `title` | One line for display |
+| `description` | What the call does or why it needs approval, in the agent's words. Absent when it gave none. |
 | `alwaysAllows` | The rule answering `always` adds for the rest of the session, or `null` when this call cannot be allowed for the session. A `Bash` rule covers the command and its first subcommand, such as `Bash(terraform plan *)` or `Bash(npm test *)`. |
 
 For a plan in `plan` mode, `toolName` is `ExitPlanMode` and `input.plan` is the plan.
@@ -192,6 +195,7 @@ Answer: `{ "decision": "allow" | "deny" | "always", "message": "optional, read b
 
 ```json
 "question": {
+  "callId": "toolu_01DeF",
   "questions": [
     {
       "id": "q1",
@@ -206,6 +210,8 @@ Answer: `{ "decision": "allow" | "deny" | "always", "message": "optional, read b
   ]
 }
 ```
+
+`callId` is the tool call that asks. It is absent on asks from before it was recorded.
 
 Answer: `{ "answers": [{ "questionId": "q1", "choices": ["Make the test wait for the debounce"], "text": null }] }`. `choices` are option labels. `text` is a free-text answer, with or without choices. Every question needs an answer with at least one choice or a text.
 

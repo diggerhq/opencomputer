@@ -1,0 +1,160 @@
+"""Check of the `slack_shadow` endpoint (design 029 S4) over synthetic facts of
+one thread. Turns: `tn_same` (both sides make the same calls, the writer 40 ms
+later, 10 ms earlier with the text); `tn_diff` (the writer makes one
+appendStream fewer and one chat.update more, stops the stream before its last
+text, and ends a block 5 characters short); `tn_runner` (the writer made no
+call); `tn_writer` (no runner names it); `tn_before` (started before the
+window); a command's answer outside any turn; a refused runner call; `tn_other`, in a
+thread no writer folds, which is missing from the writer's first fact on and
+left out before it. Needs chdb and tornado.
+
+  python -I slack-shadow-test.py
+"""
+import json
+import pathlib
+import sys
+import tempfile
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from turns_local import endpoint, load  # noqa: E402
+
+KEY = "T1:C1:1.2"
+BASE = 1791979200000  # 2026-10-14 12:00:00 UTC
+n = 0
+
+
+def at(ms):
+    s, ms = divmod(ms, 1000)
+    return f"2026-10-14 12:{s // 60:02d}:{s % 60:02d}.{ms:03d}"
+
+
+def ev(name, ms, service="runner", key=KEY, turn="", data=None, **kw):
+    global n
+    n += 1
+    return {"schema_version": 1, "event_id": f"e{n}", "event_name": name, "occurred_at": at(ms), "service_name": service,
+            "turn_id": turn, "session_key": key, "synthetic": False, "data": json.dumps(data or {}), **kw}
+
+
+def started(turn, ms, seq=2, key=KEY):
+    return ev("turn.started", ms, turn=f"r_{turn}", key=key, data={"public_turn_id": turn, "turn_seq": seq})
+
+
+def runner(turn, ms, method, item=None, offset=0, status="ok", key=KEY):
+    text = {"last_item": item, "last_offset": offset, "first_item": item, "first_offset": 0} if item else {}
+    return ev("surface.call", ms + 80, turn=f"r_{turn}" if turn else "", key=key, data={"method": method, "status": status, "requested_at": BASE + ms, **text})
+
+
+def shadow(turn, ms, method, item=None, offset=0):
+    text = {"last_item": item, "last_offset": offset, "first_item": item, "first_offset": 0, "text_chars": offset} if item else {}
+    return ev("shadow.call", ms, service="gateway", data={"method": method, "requested_at": BASE + ms, "generation": 0, **({"public_turn_id": turn} if turn else {}), **text})
+
+
+events = [
+    # tn_same, cold: the same calls; the text 10 ms earlier at the writer, the rest 40 ms later.
+    ev("dispatch.parked", 900, service="gateway", dispatch_id="tn_same", data={"method": "turns.send"}),
+    started("tn_same", 1000, seq=1),
+    runner("tn_same", 1100, "agents.sessions.setStatus"), shadow("tn_same", 1140, "agents.sessions.setStatus"),
+    runner("tn_same", 1200, "chat.startStream", "b1", 10), shadow("tn_same", 1190, "chat.startStream", "b1", 12),
+    runner("tn_same", 1500, "chat.appendStream", "b1", 30), shadow("tn_same", 1490, "chat.appendStream", "b1", 30),
+    runner("tn_same", 1900, "chat.stopStream"), shadow("tn_same", 1940, "chat.stopStream"),
+    runner("tn_same", 1300, "chat.appendStream", status="error"),  # refused: the retry above is the call
+    # tn_diff, warm.
+    started("tn_diff", 10000),
+    runner("tn_diff", 10100, "chat.startStream", "b2", 10), shadow("tn_diff", 10100, "chat.startStream", "b2", 10),
+    runner("tn_diff", 10300, "chat.appendStream", "b2", 20), shadow("tn_diff", 10400, "chat.appendStream", "b2", 35),
+    runner("tn_diff", 10500, "chat.appendStream", "b2", 40),
+    runner("tn_diff", 10700, "chat.stopStream"), shadow("tn_diff", 10350, "chat.stopStream"),
+    shadow("tn_diff", 10800, "chat.update"),
+    # tn_runner: the writer was never told. tn_writer: no runner turn of that name.
+    started("tn_runner", 20000),
+    runner("tn_runner", 20100, "chat.postMessage", "b3", 5),
+    shadow("tn_writer", 30000, "chat.postMessage", "b4", 5),
+    # Left out: a turn from before the window, a command's answer (the runner's; the writer's call that names no turn
+    # is extra, and one made outside the window is not). A thread no writer folds is not left out: its turn is missing.
+    ev("turn.started", 0, turn="r_tn_before", data={"public_turn_id": "tn_before", "turn_seq": 2}) | {"occurred_at": "2026-10-14 11:59:00.000"},
+    runner("tn_before", 100, "chat.postMessage"), shadow("tn_before", 100, "chat.postMessage"),
+    runner("", 40000, "chat.postMessage"), shadow("", 40000, "chat.postMessage"),
+    shadow("", 40000, "chat.update") | {"occurred_at": "2026-10-14 11:59:30.000"},
+    started("tn_other", 1000, key="T1:C2:3.4"), runner("tn_other", 1100, "chat.postMessage", key="T1:C2:3.4"),
+]
+with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as f:
+    f.write("\n".join(json.dumps(e) for e in events))
+WINDOW = {"since": "2026-10-14 12:00:00", "until": "2026-10-14 13:00:00"}
+db = load(f.name)
+rows = endpoint(db, "slack_shadow", WINDOW)
+by = {(r["measure"], r["start"], r["split"]): r for r in rows}
+failed = 0
+
+
+def measures(events, **params):
+    """`turns` rows by start, as (n, missing, extra), over `events` alone."""
+    with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as g:
+        g.write("\n".join(json.dumps(e) for e in events))
+    return endpoint(load(g.name), "slack_shadow", WINDOW | params)
+
+
+def turns(events, **params):
+    return {r["start"]: (r["n"], r["missing"], r["extra"]) for r in measures(events, **params) if r["measure"] == "turns"}
+
+
+def same(name, got, want):
+    global failed
+    failed += got != want
+    print("PASS" if got == want else "FAIL", name, "" if got == want else f"{got}, not {want}")
+
+
+def check(name, key, **want):
+    global failed
+    got = by.get(key)
+    ok = got is None if want == {"n": None} else got is not None and all(got[k] == v for k, v in want.items())
+    failed += not ok
+    print("PASS" if ok else "FAIL", name, "" if ok else f"{key}: {got}")
+
+
+check("a turn both made is neither missing nor extra", ("turns", "cold", ""), n=1, missing=0, extra=0)
+check("a turn the writer never made is missing, in a thread it folds and in one it never did", ("turns", "warm", ""), n=3, missing=2, extra=0)
+check("a turn no runner names is extra, start unknown", ("turns", "unknown", ""), n=1, missing=0, extra=1)
+check("a refused runner call is not a call", ("calls", "cold", "chat.appendStream"), n=1, missing=0, extra=0)
+check("one appendStream fewer", ("calls", "warm", "chat.appendStream"), n=2, missing=1, extra=0)
+check("one chat.update more", ("calls", "warm", "chat.update"), n=0, missing=0, extra=1)
+check("a writer call that names no turn is extra, not dropped", ("calls", "unknown", "chat.postMessage"), n=0, missing=0, extra=1)
+check("but not one made outside the window", ("calls", "unknown", "chat.update"), n=None)
+check("the same order", ("order", "cold", ""), n=4, differ=0)
+check("the stream stopped before text the runner sent first", ("order", "warm", ""), n=3, differ=1)
+check("text to the same place (the first offsets of a block may differ)", ("text", "cold", ""), n=1, missing=0, extra=0, differ=0)
+check("a block that ends short differs", ("text", "warm", ""), n=1, differ=1)
+check("text lag: the writer's first call that reached the place", ("ready_lag", "cold", "text"), n=2, missing=0, p50=-10, p95=-10, max=-10)
+check("text the writer never reached is missing", ("ready_lag", "warm", "text"), n=3, missing=1, p50=100, max=100)
+check("a call without text against the k-th of its method", ("ready_lag", "cold", "stream"), n=1, p50=40)
+check("status lag", ("ready_lag", "cold", "status"), n=1, p50=40)
+check("a stop that came early is a negative lag", ("ready_lag", "warm", "stream"), n=1, p50=-350)
+# A turn one side never made is counted once, in `turns`; a call outside a turn and a turn from before the window are
+# in no row: every chat.postMessage here is one of those or a one-sided turn's, but the writer's that names no turn.
+quiet = [r["start"] for r in rows if r["split"] == "chat.postMessage"] == ["unknown"] and not [k for k in by if k[1] not in ("cold", "warm", "unknown")]
+failed += not quiet
+print("PASS" if quiet else "FAIL", "nothing else is counted", "" if quiet else rows)
+# Where the writer began. Here its first fact is from before the window, so every turn counts. Given a later start,
+# a turn it made no call in counts from then on (`tn_runner`, not `tn_other`), and one it did make calls in always.
+later = {r["start"]: (r["n"], r["missing"], r["extra"]) for r in endpoint(db, "slack_shadow", WINDOW | {"writer_since": "2026-10-14 12:00:05"}) if r["measure"] == "turns"}
+same("a turn from before the writer's start is not missing", later, {"cold": (1, 0, 0), "warm": (2, 1, 0), "unknown": (1, 0, 1)})
+# A writer that never says a call: its claim alone is the start, and every turn after it is missing.
+silent = [started("tn_a", 1000), runner("tn_a", 1100, "chat.postMessage"), started("tn_b", 20000, seq=1), runner("tn_b", 20100, "chat.postMessage"),
+          ev("thread.writer_claimed", 10000, service="gateway", data={"kept": "claimed"})]
+same("a claim with no call after it: the turns after it are missing", turns(silent), {"new": (1, 1, 0)})
+# Keep the traffic visible even when there is no start to judge it against.
+unknown = measures(silent[:4])
+same("unknown start is traffic but no verdict", sorted((r["measure"], r["n"], r["missing"], r["extra"]) for r in unknown),
+     [("writer_start_unknown", 1, 0, 0)] * 2)
+begin = {"writer_since": WINDOW["since"]}
+same("a colon does not make an API session a Slack thread", turns([e | {"session_key": "api:foo"} for e in silent[:2]], **begin), {})
+same("explicit surface wins over a thread-shaped key", turns([e | {"surface": "api"} for e in silent[:2]], **begin), {})
+same("explicit Slack rows need no legacy key", turns([e | {"surface": "slack", "session_key": "cs_1"} for e in silent[:2]], **begin),
+     {"warm": (1, 1, 0)})
+same("another session's matching runner id supplies no call", turns([silent[0], silent[1] | {"session_key": "T1:C2:3.4"}], **begin), {})
+same("a call from another surface in the same thread is not a Slack call", turns([silent[0], silent[1] | {"surface": "api"}], **begin), {})
+late = [started("boundary", 59000), runner("boundary", 59100, "chat.startStream"), shadow("boundary", 61000, "chat.startStream")]
+same("writer in the next window joins the original turn", turns(late, until="2026-10-14 12:01:00"), {"warm": (1, 0, 0)})
+same("no duplicate in the next window", turns(late, since="2026-10-14 12:01:00"), {})
+same("no writer fact, the start given: every turn is missing", turns(silent[:4], writer_since="2026-10-14 12:00:00"), {"warm": (1, 1, 0), "new": (1, 1, 0)})
+print(f"{failed} FAILED" if failed else "all passed")
+sys.exit(1 if failed else 0)
