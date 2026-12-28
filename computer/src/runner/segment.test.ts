@@ -113,3 +113,82 @@ describe('Segment: startStream refused', () => {
     expect(calls).not.toContain('postMessage');
   });
 });
+
+describe('Slack calls across a close', () => {
+  it('extends the same final card even when the id names an Object property', async () => {
+    const { calls, client } = recorder();
+    const seg = new Segment(client, target);
+    const task = { id: '__proto__', title: 'Build', final: true, status: 'complete' as const };
+    seg.task({ ...task, details: 'one' });
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    seg.task({ ...task, details: 'one two' });
+    await seg.close();
+    expect(calls.map(({ args }) => args.chunks)).toEqual([
+      [{ type: 'task_update', id: task.id, title: task.title, status: task.status, details: 'one' }],
+      [{ type: 'task_update', id: task.id, title: task.title, status: task.status, details: ' two' }],
+    ]);
+  });
+
+  it('discards only after the outstanding start and the final stop, even with a late wake', async () => {
+    vi.useFakeTimers();
+    try {
+      let release!: (v: { ts: string }) => void;
+      const start = new Promise<{ ts: string }>((resolve) => (release = resolve));
+      const calls: string[] = [];
+      const client = { chat: {
+        startStream: () => (calls.push('start'), start),
+        stopStream: async () => (calls.push('stop'), { ok: true }),
+        delete: async () => (calls.push('delete'), { ok: true }),
+      } } as unknown as WebClient;
+      const seg = new Segment(client, target);
+      seg.text('one');
+      await vi.advanceTimersByTimeAsync(1);
+      seg.text(' two');
+      const discarded = seg.discard();
+      await vi.advanceTimersByTimeAsync(1201);
+      expect(calls).toEqual(['start']);
+      release({ ts: '1.1' });
+      await discarded;
+      await vi.advanceTimersByTimeAsync(1201);
+      expect(calls).toEqual(['start', 'stop', 'delete']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+it('restores the writer between inputs, including while a refused append is outstanding', async () => {
+  const { writer, step, isFull } = await import('./message-writer.js');
+  let state = writer({ streaming: true, flushMs: 600, gated: false });
+  const send = (input: Parameters<typeof step>[1]) => {
+    const out = step(state, input);
+    state = JSON.parse(JSON.stringify(state));
+    return out;
+  };
+  expect(send({ type: 'text', delta: 'x'.repeat(9000), at: 0 }).wake).toBe(0);
+  expect(isFull(state)).toBe(false);
+  expect(send({ type: 'wake', at: 1 }).intent?.op).toBe('start');
+  send({ type: 'done', ts: '1', at: 2 });
+  expect(send({ type: 'text', delta: '\n', at: 3 }).wake).toBe(598);
+  expect(isFull(state)).toBe(true);
+  expect(send({ type: 'wake', at: 601 }).intent?.op).toBe('append');
+  expect(send({ type: 'close', at: 602 }).intent).toBeUndefined();
+  expect(send({ type: 'failed', code: 'message_not_in_streaming_state', at: 603 }).intent).toEqual({
+    op: 'start', placeholder: false, chunks: [{ type: 'markdown_text', text: '\n' }],
+  });
+  expect(send({ type: 'done', ts: '2', at: 604 }).intent).toEqual({ op: 'stop', ts: '2', chunks: [] });
+  expect(send({ type: 'done', at: 605 }).settled).toBe(true);
+  expect(send({ type: 'wake', at: 606 })).toEqual({});
+});
+
+it('keeps the 1200 ms edit interval and cancels the wake on close', async () => {
+  const { writer, step } = await import('./message-writer.js');
+  const state = writer({ streaming: false, flushMs: 600, gated: false });
+  step(state, { type: 'text', delta: 'one', at: 0 });
+  expect(step(state, { type: 'wake', at: 1 }).intent?.op).toBe('post');
+  step(state, { type: 'done', ts: '1', at: 2 });
+  step(state, { type: 'text', delta: ' two', at: 2 });
+  expect(state.due).toBe(1202);
+  expect(step(state, { type: 'close', at: 1201 }).intent?.op).toBe('update');
+  expect(step(state, { type: 'wake', at: 1202 })).toEqual({});
+});

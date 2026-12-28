@@ -19,6 +19,8 @@ export interface SetupOptions {
   fresh?: boolean;
   /** The bot token's scopes, as `auth.test` reports them. */
   scopes?: string[];
+  /** The Slack client, instead of the one that logs into `rec`. */
+  slack?: WebClient;
 }
 
 /** A Slack client that logs every call and answers like Slack does, with counter timestamps. */
@@ -113,7 +115,7 @@ export function fakeSession(rec: Rec, o: SetupOptions = {}) {
     mode: 'default' as const,
     ...(o.fresh ? {} : { sdkSessionId: 'sdk-0' }),
   };
-  const sess = new Session(info, slack(rec, o.scopes), () => rec.push({ persist: { mode: sess.info.mode, sdk: sess.info.sdkSessionId ?? null } }), {
+  const sess = new Session(info, o.slack ?? slack(rec, o.scopes), () => rec.push({ persist: { mode: sess.info.mode, sdk: sess.info.sdkSessionId ?? null } }), {
     busy: (b) => void rec.push({ busy: b }),
   }, kind);
   /** Let the session run: fake time forward in steps, real immediates (Effect's scheduler) in between. */
