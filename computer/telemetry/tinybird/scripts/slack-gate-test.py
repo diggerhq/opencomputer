@@ -184,11 +184,13 @@ strict = file(second(turns(20, more=True, name="strict"), stop=10))
 code, text = run(f"slow={slow}", "--aa", f"slow={repeat1}", "--aa", f"slow={strict}")
 check("one noisy run cannot override a stricter repeat", code == 1 and "p95 +30 over +10" in text, text)
 
-# The old ack row lacked both the public id and the send timestamp. Its mere presence is no evidence.
+# The old ack row lacked both the public id and the send timestamp. Its duration still measures status.
 old_ack = file([e | {"dispatch_id": "", "data": json.dumps({"by": "person"})} if e["event_name"] == "ack.done" else e
                 for e in turns(20, (-20, -5), more=True)])
 code, text = run(f"legacy={old_ack}")
-check("legacy acknowledgments cannot supply the four sent moments", code == 1 and "4 of 9 felt moments" in text, text)
+check("legacy acknowledgments measure status alone", code == 1 and "3 of 9 felt moments" in text
+      and "`send_to_status` | no writer call | 20 |" in text
+      and all(any(f"`{moment}`" in line and "**evidence gap**" in line for line in text.splitlines()) for moment in ("send_to_input", "send_to_first_text", "send_to_final")), text)
 empty = file([])
 code, text = run(f"empty={empty}")
 check("an empty file cannot pass", code == 1 and "hold:" in text and "9 of 9 felt moments" in text, text)
