@@ -46,19 +46,77 @@ describe('deltaLink', () => {
     const l = deltaLink({ send: (m) => (sent.push({ at: Date.now() - t0, offset: m.deltas[0]!.offset, text: (m.deltas[0]!.data as { text: string }).text }), true), buffered: () => 0, holdBytes: 1 });
     l.watch(S, Infinity);
     l.attach(S, { epoch: 1, lastSeq: 0 });
-    for (const [ms, t] of [[0, 'a'], [10, 'b'], [25, 'c'], [39, 'd'], [41, 'e'], [130, 'f'], [135, 'g'], [300, 'h']] as const) {
+    for (const [ms, t] of [[0, 'a'], [1, 'b'], [5, 'c'], [9, 'd'], [11, 'e'], [130, 'f'], [135, 'g'], [300, 'h']] as const) {
       vi.advanceTimersByTime(t0 + ms - Date.now());
       l.delta(S, text(t), 0);
     }
     vi.advanceTimersByTime(MERGE_MS);
     expect(sent).toEqual([
       { at: 0, offset: 0, text: 'a' },
-      { at: 40, offset: 1, text: 'bcd' },
-      { at: 80, offset: 4, text: 'e' },
+      { at: 10, offset: 1, text: 'bcd' },
+      { at: 20, offset: 4, text: 'e' },
       { at: 130, offset: 5, text: 'f' },
-      { at: 170, offset: 6, text: 'g' },
+      { at: 140, offset: 6, text: 'g' },
       { at: 300, offset: 7, text: 'h' },
     ]);
+  });
+
+  it.each([1, 5, 9, 10, 26])('caps bursts and passes normal streaming through at %i ms gaps', (gap) => {
+    const { l, sent } = link();
+    l.watch(S, Infinity);
+    l.attach(S, { epoch: 1, lastSeq: 0 });
+    const count = 120;
+    for (let i = 0; i < count; i++) {
+      if (i) vi.advanceTimersByTime(gap);
+      l.delta(S, text('🙂'), i);
+      if (!i) expect(sent).toHaveLength(1);
+    }
+    vi.advanceTimersByTime(MERGE_MS);
+    // A 26 ms stream (~38/s on the rig) no longer waits for another delta.
+    expect(sent).toHaveLength(Math.min(count, 1 + Math.ceil(((count - 1) * gap) / 10)));
+    let replay = '';
+    for (const { deltas: [d] } of sent) {
+      expect(d.offset).toBe(replay.length);
+      replay += (d.data as { text: string }).text;
+      expect(d.afterSeq).toBe(replay.length / 2 - 1);
+    }
+    expect(replay).toBe('🙂'.repeat(count));
+  });
+
+  it('keeps the boundary delta when it beats the timer, and retires the timer with the last block', () => {
+    const { l, sent } = link();
+    l.watch(S, Infinity);
+    l.attach(S, { epoch: 1, lastSeq: 0 });
+    l.delta(S, text('a'), 0);
+    setTimeout(() => l.delta(S, text('c'), 2), MERGE_MS);
+    l.delta(S, text('b'), 1);
+    vi.advanceTimersByTime(MERGE_MS);
+    expect(sent.map((f) => f.deltas[0].data)).toEqual([{ blockId: 'b1', text: 'a' }, { blockId: 'b1', text: 'bc' }]);
+    l.delta(S, text('d'), 3);
+    l.event(S, event('message.completed', { blockId: 'b1' }));
+    expect(vi.getTimerCount()).toBe(0);
+    expect(l.openBlocks(S, 4)).toMatchObject({ blocks: [] });
+  });
+
+  it('recovers a missed frame with a whole block and never repeats its pending tail', () => {
+    const sent: DeltaFrame[] = [];
+    let connected = true;
+    const l = deltaLink({ send: (m) => connected && !!sent.push(m), buffered: () => 0, holdBytes: 1 });
+    l.attach(S, { epoch: 1, lastSeq: 0 });
+    l.watch(S, Infinity);
+    l.delta(S, text('a'), 0);
+    l.delta(S, text('b'), 1);
+    connected = false;
+    vi.advanceTimersByTime(MERGE_MS);
+    connected = true;
+    l.delta(S, text('c'), 2);
+    vi.advanceTimersByTime(MERGE_MS);
+    expect(sent[1].deltas[0]).toMatchObject({ offset: 2, data: { text: 'c' } });
+    l.delta(S, text('d'), 3);
+    l.block(S, 'b1');
+    vi.advanceTimersByTime(MERGE_MS);
+    expect(sent).toHaveLength(3);
+    expect(sent[2].deltas[0]).toMatchObject({ whole: true, offset: 0, afterSeq: 3, data: { text: 'abcd' } });
   });
 
   it('tells every open block to a viewer that joined after the last fragment', () => {
