@@ -1178,6 +1178,54 @@ describe("the edge's Slack routes", () => {
       expect(d!.data).toEqual({ route: "interactions", result: "failed", reason: "team_lookup", kind: "block_actions", error: "router unavailable" });
     });
 
+    /** tbEnv, but the organization's actor first throws these errors from `accept`, before the real call. */
+    const flaky = (org: string, errors: object[]) => {
+      const namespace = tbEnv.SLACK as unknown as DurableObjectNamespace;
+      return {
+        ...tbEnv,
+        SLACK: new Proxy(namespace, {
+          get: (target, key) => {
+            if (key !== "getByName") return Reflect.get(target, key).bind?.(target) ?? Reflect.get(target, key);
+            return (name: string) => {
+              const real = target.getByName(name) as unknown as Record<string, unknown>;
+              if (name !== org) return real;
+              return new Proxy(real, { get: (t, k) => (k === "accept" ? (...args: unknown[]) => (errors.length ? Promise.reject(Object.assign(new Error("Network connection lost."), errors.shift())) : (t.accept as (...a: unknown[]) => unknown)(...args)) : Reflect.get(t, k)) });
+            };
+          },
+        }),
+      } as unknown as SlackRouteEnv;
+    };
+
+    it("accepts an event again after a retryable failure, counting both tries, and runs it once", async () => {
+      const org = "org_flaky";
+      await linked(org, "TF");
+      await slackOf("slack-team:TF").claimTeam("TF", org);
+      const e = message({ text: "lost once", ts: "1304.1", team: "TF" });
+      await route(await signed(JSON.stringify(e.body), "shh"), flaky(org, [{ retryable: true }]));
+      const [d] = await deliveries(1);
+      expect(d).toMatchObject({ org_id: org, outcome: "completed" });
+      expect(d!.data).toMatchObject({ route: "events", result: "accepted", tries: 2 });
+      expect(await received(org)).toEqual(["C1:1304.1"]);
+      await settled(org);
+      await slackOf("slack-team:TF").releaseTeam(org);
+    });
+
+    it("gives up on an accept that is not retryable, is overloaded, or keeps failing, and counts the tries", async () => {
+      const org = "org_flaky2";
+      await linked(org, "TG");
+      await slackOf("slack-team:TG").claimTeam("TG", org);
+      const cases: [object[], number][] = [[[{}], 1], [[{ retryable: true, overloaded: true }], 1], [[{ retryable: true }, { retryable: true }, { retryable: true }], 3]];
+      for (const [i, [errors, tries]] of cases.entries()) {
+        posted = [];
+        await route(await signed(JSON.stringify(message({ text: "lost", ts: `1305.${i}`, team: "TG" }).body), "shh"), flaky(org, errors));
+        const [d] = await deliveries(1);
+        expect(d).toMatchObject({ org_id: org, outcome: "failed" });
+        expect(d!.data).toMatchObject({ route: "events", result: "failed", tries, error: "Network connection lost." });
+      }
+      expect(await received(org)).toEqual([]);
+      await slackOf("slack-team:TG").releaseTeam(org);
+    });
+
     it("reports a failed actor call once, with its error, and never throws", async () => {
       const context = createExecutionContext();
       const d = slackDelivery(tbEnv, new Request("https://edge.test/"), "events", context);
