@@ -268,8 +268,8 @@ export function decode(raw: { t: string }, rows: BridgeRows): Decoded {
       return namesOne(frame.sessionId, frame.events) ? { frame } : { refused: "an event names another session" };
     case "delta":
       if (!namesOne(frame.sessionId, frame.deltas)) return { refused: "a delta names another session" };
-      // `afterSeq` waits for a reader of it (design 029, 4.3.1): Live's subscribers do not have it yet.
-      return { frame: { ...frame, deltas: frame.deltas.map(({ afterSeq: _, ...delta }) => delta) } };
+      // `afterSeq` stays on: the thread writer reads it, and it is taken off where Live is told (session-drain.ts).
+      return { frame };
     default:
       return includes(UNCHANGED_TO_GATEWAY, frame.t) ? { frame: frame as CalvinHostToGateway } : { refused: "not a frame this gateway takes at 9" };
   }

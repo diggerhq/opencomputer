@@ -1,0 +1,100 @@
+// What the Computer tells a session's thread writers (src/actors/computer/thread-feed.ts): each of its Slack threads,
+// with what the writer's fold needs, and never in the way of the frame that caused it.
+
+import { describe, expect, it } from "vitest";
+import { ThreadFeed, slackThreads } from "../src/actors/computer/thread-feed.js";
+import type { CalvinApiSurface } from "../src/host-protocol/frames.js";
+import type { CalvinSessionSpec } from "../src/host-protocol/session.js";
+import type { SlackThread } from "../src/actors/thread-writer/contract.js";
+
+const thread: SlackThread = { team: "T1", channel: "C1", ts: "1700000000.000100" };
+const slack: CalvinApiSurface = { id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: "2026-12-28T00:00:00Z" };
+const web: CalvinApiSurface = { id: "sf_2", kind: "web", link: { slack: null, client: "app" }, since: "2026-12-28T00:00:00Z" };
+const spec = { key: "T1:C1:1700000000.000100", sessionId: "cs_1", kind: "thread", title: "A thread", mode: "default", model: "claude-opus-5-6", owner: { slackUserId: "U1" } } as unknown as CalvinSessionSpec;
+
+function world(o: { row?: string | null; fail?: boolean } = {}) {
+  const said: { thread: SlackThread; what: string; input: unknown }[] = [];
+  const waited: Promise<unknown>[] = [];
+  let reads = 0;
+  const say = (thread: SlackThread, what: string) => async (input: unknown) => {
+    if (o.fail) throw new Error("the writer is not reached");
+    said.push({ thread, what, input });
+  };
+  const feed = new ThreadFeed({
+    organizationId: () => "org_1",
+    writer: (thread) => ({ open: say(thread, "open"), events: say(thread, "events"), deltas: say(thread, "deltas"), committed: say(thread, "committed") }),
+    surfaces: () => (reads++, o.row),
+    waitUntil: (promise) => void waited.push(promise),
+  });
+  return { feed, said, settle: () => Promise.all(waited), reads: () => reads };
+}
+
+const event = { id: "ev_1", seq: 5, createdAt: "2026-12-28T00:00:00Z", sessionId: "cs_1", turnId: "tn_1", type: "message.completed", actor: null, data: { blockId: "b1", text: "hello" } };
+
+describe("the Computer's thread feed", () => {
+  it("tells the session's Slack thread of a turn before it goes to the host, with what its fold needs to know", async () => {
+    const w = world();
+    w.feed.open("cs_1", spec, [web, slack], { epoch: 2, lastSeq: 7 });
+    await w.settle();
+    expect(w.said).toEqual([
+      {
+        thread,
+        what: "open",
+        input: {
+          org: "org_1",
+          session: "cs_1",
+          surface: { id: "sf_1", thread },
+          epoch: 2,
+          seq: 7,
+          about: { facts: { cwd: "/workspace", key: spec.key, mode: "default", model: "claude-opus-5-6" }, title: "A thread", starter: "U1" },
+        },
+      },
+    ]);
+  });
+
+  it("passes events, the log's acknowledgement and live text on, a delta with its `afterSeq`", async () => {
+    const w = world();
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 });
+    w.feed.events("cs_1", 2, [event]);
+    w.feed.deltas("cs_1", 2, [{ type: "message.delta", sessionId: "cs_1", turnId: "tn_1", data: { blockId: "b2", text: "he" }, offset: 0, afterSeq: 5, at: 1000, hops: { h: 1010 } }, null as never]);
+    w.feed.committed("cs_1", 2, 5);
+    await w.settle();
+    expect(w.said.slice(1).map((s) => [s.what, s.input])).toEqual([
+      ["events", { session: "cs_1", epoch: 2, events: [{ id: "ev_1", seq: 5, type: "message.completed", turnId: "tn_1", actor: null, data: event.data }] }],
+      ["deltas", { session: "cs_1", epoch: 2, deltas: [{ type: "message.delta", turnId: "tn_1", data: { blockId: "b2", text: "he" }, offset: 0, afterSeq: 5 }] }],
+      ["committed", { session: "cs_1", epoch: 2, seq: 5 }],
+    ]);
+    expect(w.reads(), "the row is not read for a session that was opened here").toBe(0);
+  });
+
+  it("a session with no Slack thread tells nobody, and its row is read once", async () => {
+    const w = world({ row: JSON.stringify([web]) });
+    w.feed.events("cs_2", 1, [event]);
+    w.feed.deltas("cs_2", 1, [{ type: "message.delta", turnId: "tn_1", data: {}, offset: 0 }]);
+    w.feed.committed("cs_2", 1, 5);
+    await w.settle();
+    expect(w.said).toEqual([]);
+    expect(w.reads()).toBe(1);
+  });
+
+  it("an object that woke in the middle of a turn finds the thread in the session's row", async () => {
+    const w = world({ row: JSON.stringify([slack]) });
+    w.feed.committed("cs_1", 2, 5);
+    await w.settle();
+    expect(w.said).toEqual([{ thread, what: "committed", input: { session: "cs_1", epoch: 2, seq: 5 } }]);
+  });
+
+  it("a writer that is not reached holds nothing up and throws nothing", async () => {
+    const w = world({ fail: true });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 });
+    w.feed.events("cs_1", 2, [event]);
+    await expect(w.settle()).resolves.toBeDefined();
+  });
+
+  it("a row whose surfaces do not parse names no thread", () => {
+    expect(slackThreads(undefined)).toEqual([]);
+    const w = world({ row: "{" });
+    w.feed.committed("cs_1", 2, 5);
+    expect(w.said).toEqual([]);
+  });
+});

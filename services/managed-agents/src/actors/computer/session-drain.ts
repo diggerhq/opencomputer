@@ -27,7 +27,9 @@ import type { ApiOp, ApiReply, ApiRequest, StartSpec } from "./contract.js";
 import type { ApiTelemetry, Prepared } from "./telemetry/api.js";
 import type { RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { type SessionAddress, deliveryRefusal } from "./host-bridge.js";
-import { logOf } from "../addresses.js";
+import { logOf, threadWriterOf } from "../addresses.js";
+import { ThreadFeed } from "./thread-feed.js";
+import type { SlackThread, ThreadWriterRpc } from "../thread-writer/contract.js";
 import { emitter } from "../../telemetry/log-emitter.js";
 import type { Sql } from "../../durable/sql.js";
 import { owed } from "../../durable/outbox.js";
@@ -223,6 +225,8 @@ export interface SessionsApiDeps {
   log?: (sessionId: string) => SessionLogRpc;
   /** The organization's Live (actors/addresses.ts `liveOf`). */
   live: () => LiveRpc;
+  /** A Slack thread's writer (actors/addresses.ts `threadWriterOf`). Absent: the `THREAD_WRITERS` binding. */
+  threadWriter?: (thread: SlackThread) => ThreadWriterRpc;
   /** `start`: the session's harness, the spec's or its owner's (model access's `harnessFor`). */
   chooseHarness?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId">, harness?: CalvinHarness) => void;
   /** The Slack user a member linked, for a Slack thread started by one. */
@@ -275,6 +279,13 @@ interface Pending {
 export class ComputerSessionsApi {
   private readonly now: () => number;
   private readonly pending = new Map<string, Pending>();
+  /** What the session's Slack threads are told (thread-feed.ts). */
+  private readonly threads = new ThreadFeed({
+    organizationId: () => this.deps.organizationId(),
+    writer: (thread) => (this.deps.threadWriter ? this.deps.threadWriter(thread) : threadWriterOf(this.deps.env, this.deps.organizationId(), thread)),
+    surfaces: (sessionId) => ([...this.deps.sql.exec("SELECT surfaces FROM sessions WHERE session_id = ?", sessionId)][0] as { surfaces: string | null } | undefined)?.surfaces,
+    waitUntil: (promise) => this.deps.waitUntil(promise),
+  });
   private readonly chains = new Map<string, Promise<void>>();
   private readonly tickets = new Map<string, number[]>();
   private gapClosedAt = 0;
@@ -796,6 +807,8 @@ export class ComputerSessionsApi {
     const method = DRAIN_METHODS[entry.kind];
     const surfaces = row.surfaces ? (JSON.parse(row.surfaces) as CalvinApiSurface[]) : undefined;
     const dims = { ...dispatchOf(entry), session_key: row.key, method };
+    // The session's threads hear of the turn before the host does: their fold is there for its first text. Not waited for.
+    this.threads.open(row.sessionId, session, surfaces, inbox);
     let sentAt: number | undefined;
     const sent = () => {
       sentAt = Date.now();
@@ -960,7 +973,9 @@ export class ComputerSessionsApi {
           // Each stamped delta notes when it got here (design 022, 8.2).
           const c = Date.now();
           const deltas = frame.deltas.map((d) => (d && typeof d.at === "number" ? { ...d, hops: { ...d.hops, c } } : d));
-          const push = { epoch: frame.epoch, deltas } as unknown as DeltaPush;
+          this.threads.deltas(frame.sessionId, frame.epoch, frame.deltas);
+          // `afterSeq` is the thread writer's: Live's subscribers do not have it yet (design 029, 4.3.1).
+          const push = { epoch: frame.epoch, deltas: deltas.map((d) => (d && typeof d === "object" && "afterSeq" in d ? (({ afterSeq: _, ...delta }) => delta)(d) : d)) } as unknown as DeltaPush;
           this.deps.waitUntil(live.publish(`deltas:${frame.sessionId}`, push).then(() => undefined, () => undefined));
         }
         return true;
@@ -1001,8 +1016,11 @@ export class ComputerSessionsApi {
       }
       // A writer of an older epoch is fenced by the log itself (`stale_epoch`, in `appended`).
       const began = performance.now();
+      // Said beside the append, not after it: what extends a reply that exists is shown without waiting for the log.
+      this.threads.events(sessionId, epoch, events);
       const result = await this.log(sessionId).append({ sessionId, organizationId: this.deps.organizationId() }, epoch, events);
       const answered = performance.now();
+      if (result.ok) this.threads.committed(sessionId, epoch, result.ack);
       this.appended(sessionId, epoch, result);
       const acked = performance.now();
       this.deps.telemetry?.journaled({
