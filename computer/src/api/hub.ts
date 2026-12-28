@@ -54,17 +54,39 @@ export const blockKey = ({ type, turnId, data: d }: { type: string; turnId: stri
   if (type.startsWith('message.')) return data.blockId && `m:${data.blockId}`;
   if (type.startsWith('reasoning.')) return data.blockId && `r:${data.blockId}`;
   if (type.startsWith('tool.')) return data.callId && `t:${data.callId}`;
+  if (type === 'session.compacting' || type === 'session.compacted') return 'compacting';
   if (type.startsWith('model.')) return turnId ? `c:${turnId}` : undefined;
   return undefined;
 };
-export const COMPLETES = new Set(['message.completed', 'reasoning.completed', 'tool.completed', 'tool.failed', 'subagent.ended']);
-const ENDS_TURN = new Set(['turn.completed', 'turn.failed', 'turn.cancelled']);
+const COMPLETES = new Set(['message.completed', 'reasoning.completed', 'tool.completed', 'tool.failed', 'subagent.ended']);
+export const ENDS_TURN = new Set(['turn.completed', 'turn.failed', 'turn.cancelled']);
 /**
  * Whether `e` ends the turn that block `d` ends with. Tool calls end by their own events (a turn's ending settles its own
  * calls with tool.failed first), and a background subagent's calls and progress outlive the turn that launched it.
  */
 export const endsWithTurn = (e: JournalEvent, d: JournalDelta) =>
-  ENDS_TURN.has(e.type) && !!e.turnId && d.turnId === e.turnId && d.type !== 'tool.delta' && d.type !== 'subagent.progress';
+  !!e.turnId && d.turnId === e.turnId && d.type !== 'tool.delta' && d.type !== 'subagent.progress';
+
+// Tool output reuses the preparing key. A session can compact repeatedly,
+// even between turns. Retire these previews without closing their key.
+export const retiresBlock = (e: JournalEvent) => COMPLETES.has(e.type) || e.type === 'tool.started' || e.type === 'session.compacted';
+
+// Older runners can replay tool.preparing after tool.started. Keep at most
+// one marker per recent key, never its payload. Only output may follow start.
+export class ClosedBlocks {
+  private recent = new Map<string, 'started' | 'done'>();
+
+  retire(key: string, type: string) {
+    if (key === 'compacting') return;
+    this.recent.set(key, type === 'tool.started' ? 'started' : 'done');
+    if (this.recent.size > LIMITS.completedKept) this.recent.delete(this.recent.keys().next().value!);
+  }
+
+  rejects(key: string, d: JournalDelta) {
+    const state = this.recent.get(key);
+    return state === 'done' || (state === 'started' && d.type === 'tool.preparing');
+  }
+}
 
 /** A delta's text; undefined for one that says a state. */
 export const textOf = (d: JournalDelta): string | undefined => {
@@ -75,13 +97,18 @@ export const textOf = (d: JournalDelta): string | undefined => {
 const tail = (s: string, n: number) => (Buffer.byteLength(s) <= n ? s : Buffer.from(s).subarray(-n).toString('utf8').replace(/^�+/, ''));
 
 /** `d` after what `held` has under its key: text appends (a tool's keeps its last 4 KiB), a state replaces and goes last. */
-function put(held: Map<string, JournalDelta>, key: string, d: JournalDelta): void {
+function put(held: Map<string, JournalDelta>, key: string, d: JournalDelta, catchUp = false): void {
   const into = held.get(key);
   const before = into && textOf(into);
-  const more = textOf(d);
+  const more = before === undefined ? undefined : textOf(d);
   if (!into || before === undefined || more === undefined) {
-    held.delete(key);
-    held.set(key, d);
+    if (into) held.delete(key);
+    // Strip timing only when keeping a fresh snapshot. Merged text already
+    // inherits the first snapshot's fields, never the new delta's timestamp.
+    if (catchUp && d.at !== undefined) {
+      const { at: _at, ...kept } = d;
+      held.set(key, kept);
+    } else held.set(key, d);
     return;
   }
   const text = before + more;
@@ -119,11 +146,18 @@ class Sub {
     return { events: lastSeq - base, bytes: this.hub.bytesAfter(base) };
   }
 
-  pump(): void {
+  pump(live?: JournalDelta, event?: JournalEvent): void {
     if (this.pumping || this.closed) return;
     this.pumping = true;
     try {
-      while (this.eventsGo() && this.sent < this.hub.lastSeq) {
+      if (live) this.o.onDelta(live);
+      // Subscribers at the head can take the published event itself, without
+      // reading a one-element batch back out of the ring.
+      if (event && this.sent + 1 === event.seq && this.eventsGo()) {
+        this.sent = event.seq;
+        this.o.onEvent(event);
+      }
+      while (this.sent < this.hub.lastSeq && this.eventsGo()) {
         const batch = this.hub.since(this.sent, BATCH);
         if (!batch.length) {
           // Nothing on file up to lastSeq (the DO's, past a new epoch's local tail): nothing to wait for.
@@ -143,6 +177,7 @@ class Sub {
         this.caughtUp = true;
         for (const [k, d] of this.hub.openBlocks()) this.pending.set(k, d);
       }
+      if (!this.pending.size) return;
       for (const [k, d] of this.pending) {
         if (!this.writable()) break;
         this.pending.delete(k);
@@ -155,6 +190,9 @@ class Sub {
 
   delta(key: string, d: JournalDelta): void {
     if (!this.o.deltas || !this.caughtUp) return;
+    // The common case has no backlog. Stay inside the pump for reentrant
+    // callbacks, without allocating and immediately removing a queue entry.
+    if (!this.pumping && !this.pending.size && this.sent === this.hub.lastSeq && this.writable()) return void this.pump(d);
     put(this.pending, key, d);
     if (this.sent === this.hub.lastSeq) this.pump();
   }
@@ -164,7 +202,7 @@ export class Hub {
   private subs = new Set<Sub>();
   private blocks = new Map<string, JournalDelta>();
   /** Keys of blocks already completed (bounded): their late deltas are dropped. */
-  private completed = new Set<string>();
+  private completed = new ClosedBlocks();
 
   constructor(
     private journal: Journal,
@@ -229,31 +267,32 @@ export class Hub {
 
   /** An event was appended (the journal and the ring have it). */
   published(e: JournalEvent): void {
-    if (COMPLETES.has(e.type)) {
+    if (retiresBlock(e)) {
       const k = blockKey(e);
-      if (k) this.complete(k);
-    } else for (const [k, d] of this.blocks) if (endsWithTurn(e, d)) this.complete(k);
+      if (k) this.complete(k, e.type);
+    } else if (ENDS_TURN.has(e.type)) {
+      for (const [k, d] of this.blocks) if (endsWithTurn(e, d)) this.complete(k, e.type);
+    }
     for (const s of this.subs) {
       const b = s.backlog(e.seq);
       if (b.events > LIMITS.backlogEvents || b.bytes > LIMITS.backlogBytes) this.detach(s, 'too_far_behind');
-      else s.pump();
+      else s.pump(undefined, e);
     }
   }
 
-  private complete(k: string) {
+  private complete(k: string, type: string) {
     this.blocks.delete(k);
-    this.completed.add(k);
-    if (this.completed.size > LIMITS.completedKept) this.completed.delete(this.completed.values().next().value!);
+    this.completed.retire(k, type);
     for (const s of this.subs) s.pending.delete(k);
   }
 
   /** A transient delta: kept as catch-up for its open block, sent to caught-up subscribers. */
   delta(d: JournalDelta): void {
     const k = blockKey(d);
-    if (!k || this.completed.has(k)) return;
+    if (!k || this.completed.rejects(k, d)) return;
     // The catch-up is the text so far, not new text: it carries no `at` (work 150, piece 1).
-    const { at: _at, ...kept } = d;
-    put(this.blocks, k, kept);
+    if (d.type === 'model.responding' && this.blocks.has('compacting')) this.complete('compacting', d.type);
+    put(this.blocks, k, d, true);
     for (const s of this.subs) s.delta(k, d);
   }
 

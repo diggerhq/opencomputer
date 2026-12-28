@@ -106,3 +106,53 @@ describe('Hub via SessionLog', () => {
     expect(after.deltas).toEqual([]);
   });
 });
+
+it('a slow mirror and a reconnect see only open blocks, even with a late start or a repeated compaction', async () => {
+  const { log } = await fresh();
+  let open = true;
+  const mirror = collector({ mirror: true, writable: () => open });
+  const sub = log.subscribe(mirror.sink);
+  if ('error' in sub) throw new Error('subscribe failed');
+  await tick();
+  open = false;
+  const turnId = 'tn_1';
+  const started = { type: 'reasoning.started', turnId, data: { blockId: 'r' } };
+  log.delta(started);
+  log.append('reasoning.completed', { blockId: 'r', text: 'done' }, { turnId });
+  log.delta(started);
+  log.append('message.completed', { blockId: 'm', text: 'done' }, { turnId });
+  log.delta({ type: 'message.delta', turnId, data: { blockId: 'm', text: 'late' } });
+  log.delta({ type: 'tool.preparing', turnId, data: { callId: 'c' } });
+  log.append('tool.started', { callId: 'c', toolName: 'Read' }, { turnId });
+  log.delta({ type: 'session.compacting', turnId: null, data: {} });
+  log.append('session.compacted', {});
+  open = true;
+  sub.pump();
+  expect(mirror.deltas).toEqual([]);
+  log.delta({ type: 'tool.delta', turnId, data: { callId: 'c', text: 'out' } });
+  log.delta({ type: 'session.compacting', turnId, data: {} });
+  const again = collector({ mirror: true });
+  log.subscribe(again.sink);
+  await tick();
+  expect(again.deltas.map((d) => d.type)).toEqual(['tool.delta', 'session.compacting']);
+});
+
+it('keeps a reentrant completion ahead of queued previews on a writable mirror', async () => {
+  const { log } = await fresh();
+  const c = collector({ mirror: true });
+  const turnId = 'tn_1';
+  const start = { type: 'reasoning.started', turnId, data: { blockId: 'r' } };
+  log.subscribe({
+    ...c.sink,
+    onDelta(d) {
+      c.deltas.push(d);
+      if (d.type !== 'reasoning.started') return;
+      log.delta({ ...start, type: 'reasoning.delta', data: { blockId: 'r', text: 'one' } });
+      log.append('reasoning.completed', { blockId: 'r', text: 'one' }, { turnId });
+    },
+  });
+  await tick();
+  log.delta(start);
+  expect(c.events.map((e) => e.type)).toEqual(['reasoning.completed']);
+  expect(c.deltas.map((d) => d.type)).toEqual(['reasoning.started']);
+});
