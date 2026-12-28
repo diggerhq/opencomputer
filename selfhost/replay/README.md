@@ -32,7 +32,7 @@ after `sudo selfhost/host-install.sh --build-gateway`:
 
 ```sh
 selfhost/replay/up.sh                                   # stand-ins up, gateway and host pointed at them, Slack installed
-selfhost/replay/all.sh > ~/replay/all.log 2>&1          # every cohort, three runs each; about two hours
+selfhost/replay/all.sh > ~/replay/all.log 2>&1          # every cohort, three runs each; two and a quarter hours
 SIGNING_SECRET=standin-signing-secret node run.mjs ~/replay/rows warm    # or one cohort
 ```
 
