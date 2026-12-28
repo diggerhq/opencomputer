@@ -253,9 +253,8 @@ def by_id(name, t, data=None, **env):
 
 
 def before_0b(name, t, data=None, **env):
-    """The same of org o029m, a gateway from before 0b under a runner keyed by the session id: only its acknowledgement says `slack`, under the thread's key; its send has the session id and no surface."""
-    ack = name == "ack.done"
-    slack(name, t, data, **{"org_id": "o029m", "session_key": "T1:C1:1.1" if ack else "cs_29m", **({"surface": "slack"} if ack else {}), **env})
+    """The same of org o029m, whose gateway says `slack` on the acknowledgement alone: its send, like one from before 0b, has the session id and no surface."""
+    slack(name, t, data, **{"org_id": "o029m", "session_key": "cs_29m", **({"surface": "slack"} if name == "ack.done" else {}), **env})
 
 
 def message(t, tn, turn=None, status=600, ingress=300, wait=100, runner=500, steer=False, cold=False, slack=slack):
@@ -508,7 +507,10 @@ check("029: a runner keyed by the session id joins its message: every sent-to ro
       == ([(1, 400), (1, 1300), (1, 2600), (1, 3100)], []), scw)
 check("029: its write outside a turn is counted, a write of a session that is no Slack thread is not", (scwv("call_edit", "all", "chat.postMessage", "n", "p50", "failed"), sum(r["n"] + r["missing"] for r in scw if r["moment"] == "start_to_first_text")) == ((1, 200, 0), 1), scw)
 scm = rows("slack_chain", org_id="o029m", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
-check("029: a send with no surface, from a gateway before 0b, belongs by its message", [(r.get("n"), r.get("p50")) for r in scm if r["moment"] in ("hop_accepted", "hop_sent") and r["start"] == "warm"] == [(1, 100), (1, 100)], scm)
+check("029: a send with no surface belongs by its session", [(r.get("n"), r.get("p50")) for r in scm if r["moment"] in ("hop_accepted", "hop_sent") and r["start"] == "warm"] == [(1, 100), (1, 100)], scm)
+# Seven days of production took over 20 s when what lets a row in read `data` (a message's `tn_` id): `session_key` is what the table is sorted by.
+sc_nodes = dict(re.findall(r"NODE (\w+)\n.*?SQL >\n(.*?)(?=\nNODE |\Z)", (ROOT / "endpoints" / "slack_chain.pipe").read_text(), re.S))
+check("029: what lets a row into slack_chain reads no `data`", [n for n in ("sc_slack", "sc_events") if "data" in sc_nodes[n].split("WHERE", 1)[1]] == [])
 
 plr = rows("page_loads", org_id="o178", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
 plv = lambda metric, split, *keys: tuple(one(plr, metric=metric, split=split).get(k) for k in keys)  # noqa: E731
