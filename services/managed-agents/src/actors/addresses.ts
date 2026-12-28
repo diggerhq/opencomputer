@@ -42,7 +42,7 @@ export const computerOf = (env: ActorEnv, machine: string) => besideHosts(env.CO
 export const slackOf = (env: ActorEnv, org: string) => stub<SlackRpc>(env.SLACK, org);
 /** The writer of one Slack thread. Beside the hosts, wherever the organization's Computer is: it sits next to Slack either way. */
 export const threadWriterOf = (env: ActorEnv, org: string, thread: SlackThread) =>
-  stub<ThreadWriterRpc>(env.THREAD_WRITERS, threadWriterName(org, thread), hostPlacement(env));
+  besideHosts(env.THREAD_WRITERS, threadWriterName(org, thread), env) as unknown as ThreadWriterRpc;
 /** The organization's CI queue; null where CI_QUEUE is not bound. */
 export const ciQueueOf = (env: ActorEnv, org: string) => (env.CI_QUEUE ? stub<CiQueueRpc>(env.CI_QUEUE, org) : null);
 /** The organization's Live, in the `opencomputer-live` script: its methods, and the socket upgrade (`LiveUpgrade`). */

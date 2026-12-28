@@ -19,7 +19,9 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv> implement
   }
 
   async open(input: ThreadOpen): Promise<void> {
-    bind(this.sql, input);
+    // One commit. The reserved row for a turn's first create joins it here (S6's executor), so a message that
+    // text opens pays no commit at first text.
+    this.sql.transaction(() => bind(this.sql, input));
   }
 
   async state(): Promise<ThreadState | null> {

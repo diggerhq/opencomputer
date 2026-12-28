@@ -40,21 +40,20 @@ export function read(sql: Sql): ThreadState | null {
  *   where the new epoch starts when the log says so.
  * - An earlier epoch: a late call, ignored.
  * - Another session: the thread shows that one from its start. The generation does not change: who may write did not.
+ * Runs inside the caller's transaction: `open` commits the binding together with whatever else it owes.
  */
 export function bind(sql: Sql, o: ThreadOpen): void {
-  sql.transaction(() => {
-    const now = read(sql);
-    const { team, channel, ts } = o.surface.thread;
-    if (!now) {
-      sql.exec("INSERT INTO thread (k, org, team, channel, ts, surface, session, epoch) VALUES (1, ?, ?, ?, ?, ?, ?, ?)", o.org, team, channel, ts, o.surface.id, o.session, o.epoch);
-      return;
-    }
-    if (now.org !== o.org || now.thread.team !== team || now.thread.channel !== channel || now.thread.ts !== ts) {
-      throw new Error(`this thread writer is ${now.org}'s ${now.thread.channel}/${now.thread.ts}, not ${o.org}'s ${channel}/${ts}`);
-    }
-    if (now.session !== o.session) sql.exec("UPDATE thread SET session = ?, surface = ?, epoch = ?, cursor = 0, fold = NULL WHERE k = 1", o.session, o.surface.id, o.epoch);
-    else if (o.epoch > now.epoch) sql.exec("UPDATE thread SET epoch = ? WHERE k = 1", o.epoch);
-  });
+  const now = read(sql);
+  const { team, channel, ts } = o.surface.thread;
+  if (!now) {
+    sql.exec("INSERT INTO thread (k, org, team, channel, ts, surface, session, epoch) VALUES (1, ?, ?, ?, ?, ?, ?, ?)", o.org, team, channel, ts, o.surface.id, o.session, o.epoch);
+    return;
+  }
+  if (now.org !== o.org || now.thread.team !== team || now.thread.channel !== channel || now.thread.ts !== ts) {
+    throw new Error(`this thread writer is ${now.org}'s ${now.thread.channel}/${now.thread.ts}, not ${o.org}'s ${channel}/${ts}`);
+  }
+  if (now.session !== o.session) sql.exec("UPDATE thread SET session = ?, surface = ?, epoch = ?, cursor = 0, fold = NULL WHERE k = 1", o.session, o.surface.id, o.epoch);
+  else if (o.epoch > now.epoch) sql.exec("UPDATE thread SET epoch = ? WHERE k = 1", o.epoch);
 }
 
 /** Whether a call made under `generation` may be sent: the platform holds the thread, and it has not changed hands since. */

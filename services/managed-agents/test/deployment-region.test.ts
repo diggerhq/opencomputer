@@ -80,7 +80,7 @@ describe("session objects beside the hosts (design 029, S4)", () => {
     for (const file of binders.filter((file) => file !== "wrangler.jsonc")) expect([file, region(file)]).toEqual([file, platform]);
   });
 
-  it("makes no stub of a Computer or a Live except through besideHosts", () => {
+  it("makes no stub of a Computer, a Live or a thread writer except through besideHosts", () => {
     // A stub made by a bare `getByName` places a new object wherever its first caller is, for good.
     const bare: string[] = [];
     const walk = (dir: string) => {
@@ -90,7 +90,7 @@ describe("session objects beside the hosts (design 029, S4)", () => {
         else if (entry.name.endsWith(".ts") && !path.endsWith("src/deployment-region.ts")) {
           readFileSync(path, "utf8").split("\n").forEach((line, index) => {
             // A call, not the declaration of a binding's shape (`getByName(name: string)`).
-            if (/\bgetByName\((?!\w+: )/.test(line) && /COMPUTERS|LIVE\b|computers|namespace\.getByName/.test(line) && !/timedStub\(/.test(line)) bare.push(`${path.slice(service.length)}:${index + 1}`);
+            if (/\bgetByName\((?!\w+: )/.test(line) && /COMPUTERS|LIVE\b|THREAD_WRITERS|computers|namespace\.getByName/.test(line) && !/timedStub\(/.test(line)) bare.push(`${path.slice(service.length)}:${index + 1}`);
           });
         }
       }
