@@ -31,6 +31,19 @@ const MS_SERIES = [
   color('.* new', 'blue'),
   color('.* resume', 'orange'),
   { matcher: { id: 'byRegexp', options: 'p50.*' }, properties: [{ id: 'custom.lineStyle', value: { dash: [6, 4], fill: 'dash' } }] },
+  // The sample count beside a percentile: its own axis, linear, a plain number.
+  {
+    matcher: { id: 'byName', options: 'n' },
+    properties: [
+      { id: 'unit', value: 'none' },
+      { id: 'decimals', value: 0 },
+      { id: 'custom.axisPlacement', value: 'right' },
+      { id: 'custom.axisLabel', value: 'n' },
+      { id: 'custom.scaleDistribution', value: { type: 'linear' } },
+      { id: 'custom.lineWidth', value: 1 },
+      { id: 'color', value: { fixedColor: 'text', mode: 'fixed' } },
+    ],
+  },
 ];
 
 function panel(p, i, x, y) {

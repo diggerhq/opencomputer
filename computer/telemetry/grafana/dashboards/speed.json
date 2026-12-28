@@ -61,7 +61,7 @@
     {
       "id": 1,
       "type": "timeseries",
-      "title": "K2 first visible output p95 · warm",
+      "title": "K2 first visible output · warm",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "${datasource}"
@@ -82,7 +82,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT $__timeInterval(sent_at) AS time, path, quantileIf(0.95)(first_visible_ms, outcome != 'silent') AS p95 FROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) WHERE path IN ('warm') GROUP BY time, path ORDER BY time"
+          "rawSql": "SELECT $__timeInterval(sent_at) AS time, quantileIf(0.5)(first_visible_ms, outcome != 'silent' AND path = 'warm') AS `p50 warm`, quantileIf(0.95)(first_visible_ms, outcome != 'silent' AND path = 'warm') AS `p95 warm` FROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) GROUP BY time ORDER BY time"
         }
       ],
       "interval": "1h",
@@ -196,6 +196,47 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
           }
         ]
       }
@@ -203,7 +244,7 @@
     {
       "id": 2,
       "type": "timeseries",
-      "title": "K2 first visible output p95 · new, resume",
+      "title": "K2 first visible output · new, resume",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "${datasource}"
@@ -224,7 +265,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT $__timeInterval(sent_at) AS time, path, quantileIf(0.95)(first_visible_ms, outcome != 'silent') AS p95 FROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) WHERE path IN ('new', 'resume') GROUP BY time, path ORDER BY time"
+          "rawSql": "SELECT $__timeInterval(sent_at) AS time, quantileIf(0.5)(first_visible_ms, outcome != 'silent' AND path = 'new') AS `p50 new`, quantileIf(0.95)(first_visible_ms, outcome != 'silent' AND path = 'new') AS `p95 new`, quantileIf(0.5)(first_visible_ms, outcome != 'silent' AND path = 'resume') AS `p50 resume`, quantileIf(0.95)(first_visible_ms, outcome != 'silent' AND path = 'resume') AS `p95 resume` FROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) GROUP BY time ORDER BY time"
         }
       ],
       "interval": "1h",
@@ -338,6 +379,47 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
           }
         ]
       }
@@ -345,7 +427,7 @@
     {
       "id": 3,
       "type": "timeseries",
-      "title": "K3 Calvin overhead p95 · warm",
+      "title": "K3 Calvin overhead · warm",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "${datasource}"
@@ -366,7 +448,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT $__timeInterval(sent_at) AS time, path, quantileIf(0.95)(overhead_ms, outcome != 'silent') AS p95 FROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) WHERE path IN ('warm') GROUP BY time, path ORDER BY time"
+          "rawSql": "SELECT $__timeInterval(sent_at) AS time, quantileIf(0.5)(overhead_ms, outcome != 'silent' AND path = 'warm') AS `p50 warm`, quantileIf(0.95)(overhead_ms, outcome != 'silent' AND path = 'warm') AS `p95 warm` FROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) GROUP BY time ORDER BY time"
         }
       ],
       "interval": "1h",
@@ -480,6 +562,47 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
           }
         ]
       }
@@ -487,7 +610,7 @@
     {
       "id": 4,
       "type": "timeseries",
-      "title": "K3 Calvin overhead p95 · new, resume",
+      "title": "K3 Calvin overhead · new, resume",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "${datasource}"
@@ -508,7 +631,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT $__timeInterval(sent_at) AS time, path, quantileIf(0.95)(overhead_ms, outcome != 'silent') AS p95 FROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) WHERE path IN ('new', 'resume') GROUP BY time, path ORDER BY time"
+          "rawSql": "SELECT $__timeInterval(sent_at) AS time, quantileIf(0.5)(overhead_ms, outcome != 'silent' AND path = 'new') AS `p50 new`, quantileIf(0.95)(overhead_ms, outcome != 'silent' AND path = 'new') AS `p95 new`, quantileIf(0.5)(overhead_ms, outcome != 'silent' AND path = 'resume') AS `p50 resume`, quantileIf(0.95)(overhead_ms, outcome != 'silent' AND path = 'resume') AS `p95 resume` FROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) GROUP BY time ORDER BY time"
         }
       ],
       "interval": "1h",
@@ -622,6 +745,47 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
           }
         ]
       }
@@ -629,7 +793,7 @@
     {
       "id": 5,
       "type": "timeseries",
-      "title": "K1 time to acknowledgement p95",
+      "title": "K1 time to acknowledgement",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "${datasource}"
@@ -650,7 +814,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT $__timeInterval(occurred_at) AS time, quantileIf(0.95)(duration_ms, 1) AS p95, countIf(duration_ms IS NOT NULL AND 1) AS n FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('ack.done') AND NOT synthetic LIMIT 1 BY event_id) GROUP BY time ORDER BY time"
+          "rawSql": "SELECT $__timeInterval(occurred_at) AS time, quantileIf(0.5)(duration_ms, 1) AS `p50`, quantileIf(0.95)(duration_ms, 1) AS `p95`, countIf(duration_ms IS NOT NULL AND 1) AS n FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('ack.done') AND NOT synthetic LIMIT 1 BY event_id) GROUP BY time ORDER BY time"
         }
       ],
       "interval": "1h",
@@ -764,6 +928,47 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
           }
         ]
       }
@@ -771,7 +976,7 @@
     {
       "id": 6,
       "type": "timeseries",
-      "title": "K4 model time to first token p95",
+      "title": "K4 model time to first token",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "${datasource}"
@@ -792,7 +997,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT $__timeInterval(sent_at) AS time, path, quantileIf(0.95)(ttft_ms, 1) AS p95 FROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) GROUP BY time, path ORDER BY time"
+          "rawSql": "SELECT $__timeInterval(sent_at) AS time, quantileIf(0.5)(ttft_ms, 1) AS `p50`, quantileIf(0.95)(ttft_ms, 1) AS `p95` FROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) GROUP BY time ORDER BY time"
         }
       ],
       "interval": "1h",
@@ -890,6 +1095,47 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
           }
         ]
       }
@@ -897,7 +1143,7 @@
     {
       "id": 7,
       "type": "timeseries",
-      "title": "K5 longest silence p95",
+      "title": "K5 longest silence",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "${datasource}"
@@ -918,7 +1164,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT $__timeInterval(sent_at) AS time, path, quantileIf(0.95)(max_silence_ms, outcome != 'silent' AND first_visible_ms IS NOT NULL) AS p95 FROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) GROUP BY time, path ORDER BY time"
+          "rawSql": "SELECT $__timeInterval(sent_at) AS time, quantileIf(0.5)(max_silence_ms, outcome != 'silent' AND first_visible_ms IS NOT NULL) AS `p50`, quantileIf(0.95)(max_silence_ms, outcome != 'silent' AND first_visible_ms IS NOT NULL) AS `p95` FROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) GROUP BY time ORDER BY time"
         }
       ],
       "interval": "1h",
@@ -1032,6 +1278,47 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
           }
         ]
       }
@@ -1039,7 +1326,7 @@
     {
       "id": 8,
       "type": "timeseries",
-      "title": "K6 steer latency p95",
+      "title": "K6 steer latency",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "${datasource}"
@@ -1060,7 +1347,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT $__timeInterval(occurred_at) AS time, quantileIf(0.95)(latency_ms, by = 'person') AS p95, countIf(latency_ms IS NOT NULL AND by = 'person') AS n FROM (SELECT * FROM steers WHERE $__timeFilter(occurred_at) AND NOT synthetic) GROUP BY time ORDER BY time"
+          "rawSql": "SELECT $__timeInterval(occurred_at) AS time, quantileIf(0.5)(latency_ms, by = 'person') AS `p50`, quantileIf(0.95)(latency_ms, by = 'person') AS `p95`, countIf(latency_ms IS NOT NULL AND by = 'person') AS n FROM (SELECT * FROM steers WHERE $__timeFilter(occurred_at) AND NOT synthetic) GROUP BY time ORDER BY time"
         }
       ],
       "interval": "1h",
@@ -1171,6 +1458,47 @@
                     4
                   ],
                   "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
                 }
               }
             ]
@@ -1410,6 +1738,47 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
           }
         ]
       },
@@ -1553,6 +1922,47 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
           }
         ]
       },
@@ -1693,6 +2103,47 @@
                     4
                   ],
                   "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
                 }
               }
             ]
