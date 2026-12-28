@@ -15,12 +15,10 @@ import { cursor } from "../../durable/cursor.js";
 import type { Sql } from "../../durable/sql.js";
 import { conversationId, personKey } from "./conversations.js";
 import { iso } from "./iso.js";
+import { USE_FRESH_MS } from "./limits.js";
 import { botOf, readSession, type SessionRec } from "./records.js";
 
 export type UsedEntry = Pick<BotUse, "kind" | "id" | "label" | "operation">;
-
-/** How far behind `last_at` may be. */
-export const USE_FRESH_MS = 5 * 60_000;
 
 export function recordUses(sql: Sql, now: number, sessionId: string, uses: UsedEntry[]): void {
   const session = readSession(sql, sessionId);

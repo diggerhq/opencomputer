@@ -17,6 +17,7 @@ export type { Attachment, AttachmentExternal, AttachmentFailure, AttachmentMeta,
 export { AGENT_FIELDS, completeRefused, notCreator, urlRefused } from "./attachments.js";
 // The object store the API handler signs URLs of (work 126, section 5): Org's, so the route reaches it here.
 export { ATTACHMENT_BYTES_MAX } from "./limits.js";
+export { USE_FRESH_MS } from "./limits.js";
 export { attachmentKey, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
 
 /** Who a caller is and the keys conversations go by, which the bots routes check before they ask Org. */

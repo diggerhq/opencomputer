@@ -1,6 +1,6 @@
 import { orgOf, type ActorEnv } from "../actors/addresses.js";
-import { serviceName } from "../actors/computer/held-for-org/connections.js";
-import { USE_FRESH_MS } from "../actors/org/bot-uses.js";
+import { USE_FRESH_MS } from "../actors/org/contract.js";
+import { serviceName } from "../connections/service-name.js";
 import type { Connection } from "../protocol.js";
 import type { RequestIdentity } from "./auth.js";
 

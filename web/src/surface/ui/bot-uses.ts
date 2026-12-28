@@ -25,7 +25,8 @@ export function usedOf(uses: readonly BotUse[]): Used[] {
 export function usedLine(u: Used, now = Date.now()): string {
   const a = ago(u.last, now)
   const last = /^\d+[mhd]$/.test(a) ? `${a} ago` : a
-  return u.kind === 'connection' ? `Last used ${last}` : `${u.checkedOut ? 'Checked out' : 'Given a token'} · ${last}`
+  if (u.kind === 'connection') return `Last used ${last}`
+  return u.checkedOut ? `Checked out · last used ${last}` : `Given a token ${last}`
 }
 
 export function useBotUses(bot: string, own: boolean) {

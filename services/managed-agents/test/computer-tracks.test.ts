@@ -1033,3 +1033,42 @@ describe("the Computer actor of tracks and threads", () => {
     expect(await stub.accessCarry()).toEqual({ accessDefault: "owner", apiAccessDefault: "org" });
   });
 });
+
+describe("what a session does with repositories", () => {
+  const joined = async (org: string, recordUses: (sessionId: string, uses: unknown[]) => Promise<void>) => {
+    const { stub } = await computer(org);
+    await inside(stub, (instance) => {
+      const had = instance.actors.org();
+      instance.actors.org = () => ({ ...had, recordUses });
+      instance.account = () => ({
+        listGitHubInstallations: async () => [{ id: 1, accountLogin: "acme", state: "active" }],
+        mintGitHubInstallationToken: async () => ({ outcome: "minted", token: "ghs_x", expiresAt: "2027-01-01T00:00:00Z", repositories: [{ id: 101, fullName: "acme/api" }] }),
+      });
+    });
+    const h = await host(org, 9);
+    await inside(stub, (instance, state) => {
+      instance.put("repositories", JSON.stringify([{ id: 101, fullName: "acme/api", installationId: 1 }]));
+      state.storage.sql.exec("INSERT INTO sessions (runner_key, session_id, team_id, channel_id, thread_ts, title, status, created_at, updated_at) VALUES ('api:one', ?, '', '', '', 'One', 'idle', 1, 1)", SID);
+    });
+    return h;
+  };
+  const SID = "cs_uses000000000one";
+
+  it("is told to Org for its bot: a checkout and a token apart, each by the repository's id", async () => {
+    const told: unknown[] = [];
+    const { socket, frames } = await joined("org_uses", async (session, uses) => void told.push([session, ...uses]));
+    socket.send(JSON.stringify({ t: "token", id: "k1", sessionId: SID, repos: ["acme/api"] }));
+    await until(() => frames, (all) => all.some((f) => f.t === "token" && f.id === "k1"), "token");
+    socket.send(JSON.stringify({ t: "checked-out", sessionId: SID, repos: ["Acme/API"] }));
+    await until(() => told, (all) => all.length === 2, "uses");
+    const entry = { kind: "repository", id: "101", label: "acme/api" };
+    expect(told).toEqual([[SID, { ...entry, operation: "mint" }], [SID, { ...entry, operation: "checkout" }]]);
+  });
+
+  it("does not hold up or fail the token when it cannot be recorded", async () => {
+    const { socket, frames } = await joined("org_uses_down", () => Promise.reject(new Error("Org is away")));
+    socket.send(JSON.stringify({ t: "token", id: "k1", sessionId: SID, repos: ["acme/api"] }));
+    await until(() => frames, (all) => all.some((f) => f.t === "token" && f.id === "k1"), "token");
+    expect(frames.find((f) => f.t === "token")).toMatchObject({ result: { token: "ghs_x" } });
+  });
+});

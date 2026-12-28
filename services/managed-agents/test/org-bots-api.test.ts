@@ -2,12 +2,15 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import type { Principal } from "../src/auth/principal.js";
 import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
-import { recordUses, USE_FRESH_MS, type UsedEntry } from "../src/actors/org/bot-uses.js";
+import { recordUses, type UsedEntry } from "../src/actors/org/bot-uses.js";
+import { USE_FRESH_MS } from "../src/actors/org/limits.js";
 import { conversationId } from "../src/actors/org/conversations.js";
 import { authored } from "../src/actors/org/mutations/doc.js";
 import type { SessionLogDurableObject as SessionLog } from "../src/actors/session-log/durable-object.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
+import { connectionCallSucceeded } from "../src/edge/connection-use.js";
+import type { Connection } from "../src/protocol.js";
 import { routeComputerApi } from "../src/http/api/dispatch.js";
 
 /** The bots API (design 028 7), from the request to the stored rows: the real route, Org and SessionLog. */
@@ -510,6 +513,18 @@ describe("what a bot has used", () => {
       observedSince: expect.any(String),
     } });
     expect(await w.store((sql) => sql.exec("SELECT COUNT(*) AS n FROM bot_use"))).toEqual([{ n: 3 }]);
+  });
+
+  it("has a connection's successful calls from the edge, written once for a session that calls in a loop", async () => {
+    const w = world();
+    const { id } = await w.made();
+    const connection = { id: "conn_9", label: "linear", displayName: "Dana" } as Connection;
+    const as = { accountId: w.org, sessionKey: id } as RequestIdentity;
+    const told = vi.spyOn(bindings.ORGS, "getByName");
+    for (let i = 0; i < 5; i++) await connectionCallSucceeded(env, as, { service: "linear", connection });
+    expect(told.mock.calls.length).toBeLessThanOrEqual(1);
+    told.mockRestore();
+    expect((await w.call("GET", `/bots/${id}/uses`)).body.uses).toMatchObject([{ kind: "connection", id: "conn_9", operation: "call", label: "Linear as Dana" }]);
   });
 
   it("is read in pages, whole when several were last used at once", async () => {
