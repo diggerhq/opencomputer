@@ -284,6 +284,26 @@ const REPLACED: Record<string, [column: string, when: string]> = {
   settings: ["value", "(OLD.key GLOB '*Sealed' OR OLD.key GLOB '*Token')"],
 };
 
+/**
+ * A store can await another service between its write and the RPC returning. Check the
+ * trigger before that await, while the alarm can still commit with the write. Only the
+ * stores watched below use this, and only while the old copy exists.
+ */
+export function watchedStore(sql: SqlStorage, changed: () => void): SqlStorage {
+  const exec = (query: string, ...values: unknown[]) => {
+    const rows = sql.exec(query, ...values);
+    if (rows.rowsWritten) changed();
+    return rows;
+  };
+  return new Proxy(sql, {
+    get(target, key) {
+      if (key === "exec") return exec;
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 /** At go-live: from here a deletion or a replacement the two lists name leaves a mark, which the door's wrapper acts on. */
 function forgetWatch(sql: SqlStorage): void {
   const tables = new Set(moveTables(sql).map((table) => table.name));
@@ -331,6 +351,7 @@ export async function moveForgetOld(ctx: DurableObjectState, state: MoveState, e
   ctx.storage.transactionSync(() => {
     for (const trigger of [...sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'trigger' AND substr(name, 1, 13) = '_move_forget_'")]) sql.exec(`DROP TRIGGER ${quoted(trigger.name)}`);
     sql.exec("DELETE FROM _move WHERE key IN ('forget', 'forgetTries')");
+    sql.exec("DELETE FROM alarms WHERE purpose = 'forget'");
     write(sql, "oldEmptied", String(at));
   });
   state.holdsOld = null;

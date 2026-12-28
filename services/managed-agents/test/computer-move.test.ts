@@ -539,3 +539,71 @@ describe("a turn at the freeze boundary", () => {
     expect(await failure(() => computer(org).runtimeSegments())).toContain("computer_moved:");
   });
 });
+
+describe("a move sharing the Computer alarm", () => {
+  it("preserves the earlier purpose and the next purge before either RPC can be interrupted", async () => {
+    const org = "org_move_forget_interrupt";
+    const target = `machine:${org}`;
+    await seed(org, "idle");
+    await inside(org, (_, state) => {
+      state.storage.sql.exec("INSERT INTO wire_keys (key_id, hash, member, scopes, kind) VALUES ('example','h','m','[]','api')");
+    });
+    await arrive(org);
+    const at = Date.now() + 20_000;
+    // The key store has issued its deletion but is still waiting on an external service.
+    const beforeReturn = await inside(target, async (instance, state) => {
+      state.storage.sql.exec("UPDATE alarms SET at = ? WHERE purpose = 'lifecycle'", at);
+      await state.storage.setAlarm(at);
+      instance.moveForgetOld = async () => { throw new Error("old unavailable"); };
+      instance.keys.deps.sql.exec("DELETE FROM wire_keys WHERE key_id = 'example'");
+      return { wake: await state.storage.getAlarm(), retry: [...state.storage.sql.exec("SELECT at FROM alarms WHERE purpose = 'forget'")].length };
+    });
+    expect(beforeReturn).toEqual({ wake: at, retry: 1 });
+    await inside(target, async (_, state) => {
+      await state.storage.sync();
+      state.abort("evicted");
+    }).catch(() => undefined);
+    const retry = await inside(target, async (instance, state) => {
+      const sql = state.storage.sql;
+      sql.exec("UPDATE alarms SET at = 0 WHERE purpose = 'forget'");
+      let calls = 0;
+      let armed = false;
+      instance.moveForgetOld = async () => {
+        calls++;
+        armed = [...sql.exec("SELECT 1 FROM alarms WHERE purpose = 'forget' AND at > ?", Date.now())].length === 1;
+        throw new Error("old unavailable");
+      };
+      await instance.alarm();
+      await state.storage.sync();
+      return { calls, armed, wake: await state.storage.getAlarm() };
+    });
+    expect(retry).toEqual({ calls: 1, armed: true, wake: at });
+  });
+
+  it("a running copy survives a third look, but a begun take-back wins even with a pending page", async () => {
+    const org = "org_move_slow_alive";
+    const target = `machine:${org}`;
+    await seed(org, "idle");
+    await inside(target, (instance, state) => {
+      state.storage.sql.exec("DELETE FROM _move WHERE key = 'movedTo'");
+      state.storage.sql.exec("INSERT OR REPLACE INTO _move (key,value) VALUES ('arrivingFrom',?),('attempt','1'),('watched','2')", org);
+      instance.move.movedTo = null;
+      instance.move.arrivingFrom = org;
+    });
+    await computer(org).moveFreeze(target, 1).catch(() => undefined);
+    await inside(target, async (instance, state) => {
+      instance.copying = new Promise(() => {});
+      await instance.alarm();
+      expect([...state.storage.sql.exec("SELECT value FROM _move WHERE key = 'watched'")]).toEqual([{ value: "2" }]);
+      expect(await state.storage.getAlarm()).not.toBeNull();
+      instance.move.back = true;
+      state.storage.sql.exec("INSERT INTO _move (key,value) VALUES ('takingBack','1')");
+    });
+    expect((await computer(org).moveStatus()).movedTo).toBe(target);
+    await runDurableObjectAlarm(computer(target)).catch((error) => {
+      if (!String(error).includes("move: taken back")) throw error;
+    });
+    expect((await computer(org).moveStatus()).movedTo).toBeNull();
+    expect((await computer(target).moveStatus()).movedTo).toBe(org);
+  });
+});

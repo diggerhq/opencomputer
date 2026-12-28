@@ -135,7 +135,7 @@ import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, un
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
 import { POOL_OBJECT, isPoolId, ruleName } from "../../ids/computer-names.js";
 import { besideHosts } from "../../deployment-region.js";
-import { ARRIVING, behindTheDoor, MOVED, moveArrive, moveBack, moveEmpty, moveForgetOld, moveForgetRetry, moveForgot, moveFreeze, moveInUse, movePage, movePointBack, moveState, moveTables, moveThaw, moveWatch, WATCH_MS, type Arrival, type MovePage, type MoveSource, type MoveState, type MoveStatus, type MoveTable } from "./move.js";
+import { ARRIVING, behindTheDoor, MOVED, moveArrive, moveBack, moveEmpty, moveForgetOld, moveForgetRetry, moveForgot, moveFreeze, moveInUse, movePage, movePointBack, moveState, moveTables, moveThaw, moveWatch, watchedStore, WATCH_MS, type Arrival, type MovePage, type MoveSource, type MoveState, type MoveStatus, type MoveTable } from "./move.js";
 import { ComputerPool, type PoolClaim, type PoolProbeResult, type PoolSlot, type PoolSlotStatus, SLOT_PROBE_TIMEOUT_MS, poolSize } from "../computer-pool/pool.js";
 import { ComputerPreviews } from "./previews.js";
 import { workspaceFile } from "./workspace-file.js";
@@ -540,8 +540,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         this.noteActivity();
       },
     });
+    const held = move.holdsOld ? watchedStore(sql, () => this.moveForgotCheck()) : sql;
     this.secrets = new SecretsStore({
-      sql,
+      sql: held,
       encryptionKey: () => env.BLUE_CHANNEL_ENCRYPTION_KEY,
       member: async (userId) => (await this.actors.slack().principal(userId)) !== null,
       instructs: (key, userId) => this.instructs(key, userId),
@@ -555,7 +556,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       wake: (session, userId, text, ts) => this.wakeSession(session, userId, text, ts),
     });
     this.fallbacks = new OrgFallbacks({
-      sql,
+      sql: held,
       encryptionKey: () => env.BLUE_CHANNEL_ENCRYPTION_KEY,
       accountId: () => this.setting("accountId"),
       legacy: (provider) => this.legacyOrgKey(provider),
@@ -566,7 +567,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       verify: (provider, kind, value) => this.verifyFallback(provider, kind, value),
     });
     this.access = createModelAccess({
-      sql,
+      sql: held,
       encryptionKey: () => env.BLUE_CHANNEL_ENCRYPTION_KEY,
       accountId: () => this.accountId(),
       teamId: () => this.setting("slackTeamId") ?? "",
@@ -621,7 +622,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       grant: (input) => this.account().grantOwnComputerServiceConnection(input),
       wake: (session, userId, text, ts) => this.wakeSession(session, userId, text, ts),
       origin: () => publicOrigin(this.env),
-      links: new ConnectionLinks(sql),
+      links: new ConnectionLinks(held),
       connectUrl: (token) =>
         `${publicOrigin(this.env)}/api/managed-agents/computer/connect#org=${encodeURIComponent(this.accountId())}&link=${encodeURIComponent(token)}`,
       slackEmail: (slackUserId) =>
@@ -681,7 +682,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         surfaceOfOrigin([...sql.exec<{ o: string | null }>("SELECT origin_type AS o FROM sessions WHERE session_id = ?", sessionId)][0]?.o),
     });
     this.keys = new ComputerKeys({
-      sql,
+      sql: held,
       kv: env.WIRE_KEYS,
       organizationId: () => this.setting("accountId"),
       tunnelId: () => this.previews.tunnelId(),
@@ -836,37 +837,32 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return moveForgetOld(this.ctx, this.move!, (old) => this.exactly(old).moveEmpty(atOnce));
   }
 
-  /** After every call on an object whose old one still holds its rows (the door's wrapper, move.ts). */
-  moveForgotCheck(): void {
-    const state = this.move!;
-    const old = state.holdsOld;
-    if (!old || !moveForgot(this.ctx.storage.sql)) return;
-    state.holdsOld = null;
-    // Not emptied (the old object unreachable): the alarm tries again (`forgetRetry`), traffic or none. Its
-    // entry is stored before the first try, so an instance that dies during the try leaves it behind.
+  /** Start one purge and keep the next alarm durable until success, even during a retry. */
+  moveForgotCheck(retry = false): void {
+    const state = this.move;
+    if (!state || (!state.holdsOld && !retry)) return;
     const sql = this.ctx.storage.sql;
-    if (![...sql.exec("SELECT 1 FROM alarms WHERE purpose = 'forget'")].length) sql.exec("INSERT INTO alarms (purpose, at) VALUES ('forget', ?)", Date.now() + moveForgetRetry(sql));
-    this.ctx.waitUntil(
-      this.armAlarm()
-        .then(() => this.moveForgetOld(true))
-        .then(() => void sql.exec("DELETE FROM alarms WHERE purpose = 'forget'"))
-        .catch((error) => {
-          state.holdsOld = old;
-          console.error(JSON.stringify({ level: "error", event: "computer.move_forget_failed", old, message: errorText(error) }));
-        }),
-    );
-  }
-
-  /** The alarm's try at emptying the old copy after a deletion, when the try at once failed: until it is empty. */
-  private async forgetRetry(): Promise<void> {
-    const sql = this.ctx.storage.sql;
-    if (!moveForgot(sql)) return;
-    try {
-      await this.moveForgetOld(true);
-    } catch (error) {
-      await this.schedule("forget", Date.now() + moveForgetRetry(sql));
-      throw error;
+    if (!moveForgot(sql)) {
+      if (retry) sql.exec("DELETE FROM alarms WHERE purpose = 'forget'");
+      return;
     }
+    // The stored retry also keeps unrelated calls from bypassing the backoff.
+    if (!retry && [...sql.exec("SELECT 1 FROM alarms WHERE purpose = 'forget'")].length) return;
+    sql.exec("INSERT OR REPLACE INTO alarms (purpose, at) VALUES ('forget', ?)", Date.now() + moveForgetRetry(sql));
+    // Issue the physical write before yielding. Respect an earlier purpose in the shared slot.
+    const next = [...sql.exec<{ at: number }>("SELECT MIN(at) AS at FROM alarms")][0]!.at;
+    const old = state.holdsOld;
+    state.holdsOld = null; // No second sender while an earlier try is still in flight.
+    this.ctx.waitUntil(
+      this.setAlarmAt(next).then(async () => {
+        // The transaction which triggered the purge may have rolled back.
+        if (old && moveForgot(sql)) await this.moveForgetOld(true);
+      }).catch((error) => {
+        console.error(JSON.stringify({ level: "error", event: "computer.move_forget_failed", old, message: errorText(error) }));
+      }).finally(() => {
+        if (old && ![...sql.exec("SELECT 1 FROM _move WHERE key = 'oldEmptied'")].length) state.holdsOld = old;
+      }),
+    );
   }
 
   /**
@@ -877,12 +873,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private async moveWatched(): Promise<void> {
     const state = this.move!;
     const from = state.arrivingFrom!;
-    if (this.copying) return void (await this.ctx.storage.setAlarm(Date.now() + WATCH_MS));
+    if (this.copying && !state.back) return void (await this.ctx.storage.setAlarm(Date.now() + WATCH_MS));
     const { act, tries, again } = moveWatch(this.ctx.storage.sql, state);
     await this.ctx.storage.setAlarm(Date.now() + again);
+    // An operator can have resumed the copy while the alarm was being stored.
+    if (state.arrivingFrom !== from || (this.copying && !state.back)) return;
     console.log(JSON.stringify({ level: "warn", event: "computer.move_watched", from, to: this.ctx.id.name, act, tries }));
     try {
-      if (act === "back") await this.moveBack();
+      if (state.back || act === "back") await this.moveBack();
       else await this.moveArrive(from, false, true);
     } catch (error) {
       // Both end by aborting this instance, which fails them here: what is stored says how it went.
@@ -1384,10 +1382,19 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   private async armAlarm(): Promise<void> {
+    // Another purpose can become due while the physical alarm is being read.
+    const current = await this.ctx.storage.getAlarm();
     const next = [...this.ctx.storage.sql.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM alarms")][0]?.at;
     if (next === null || next === undefined) return;
-    const current = await this.ctx.storage.getAlarm();
-    if (current === null || next < current) await this.ctx.storage.setAlarm(next);
+    if (current === null || next < current) await this.setAlarmAt(next);
+  }
+
+  /**
+   * The one place the platform's alarm is set. A stored time that is due, or is zero or less (which
+   * the platform refuses, failing whoever asked), means "now": the alarm runs a moment from here.
+   */
+  private async setAlarmAt(at: number): Promise<void> {
+    await this.ctx.storage.setAlarm(Math.max(at, Date.now() + 1));
   }
 
   override async alarm(): Promise<void> {
@@ -1403,7 +1410,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const due = [...this.ctx.storage.sql.exec<{ purpose: AlarmPurpose }>("SELECT purpose FROM alarms WHERE at <= ?", now)].map(
       (row) => row.purpose,
     );
-    for (const purpose of due) this.ctx.storage.sql.exec("DELETE FROM alarms WHERE purpose = ?", purpose);
+    // An eviction during any other purpose must not swallow the pending purge.
+    if (due.includes("forget")) this.moveForgotCheck(true);
+    for (const purpose of due) if (purpose !== "forget") this.ctx.storage.sql.exec("DELETE FROM alarms WHERE purpose = ?", purpose);
     const failed = (purpose: AlarmPurpose) => (error: unknown) =>
       console.error(JSON.stringify({ level: "error", event: "computer.alarm_failed", purpose, message: errorText(error) }));
     for (const purpose of due) {
@@ -1427,7 +1436,6 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         else if (purpose === "dial") await this.dialCheck();
         else if (purpose === "fallback") await this.fallbackRecovered();
         else if (purpose === "org-codex") await this.access.orgCodex?.expire();
-        else if (purpose === "forget") await this.forgetRetry();
       } catch (error) {
         failed(purpose)(error);
       }
@@ -1452,7 +1460,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       this.hostDialed();
     }
     const next = [...this.ctx.storage.sql.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM alarms")][0]?.at;
-    if (next !== null && next !== undefined) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1));
+    if (next !== null && next !== undefined) await this.setAlarmAt(next);
   }
 
   /**
