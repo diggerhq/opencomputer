@@ -1,0 +1,16 @@
+DESCRIPTION >
+    Fills `turn_trace_events` with the trace events `turns` reads. The list is `trace_facts`' in `turns`; an event added there must be added here.
+
+NODE trace_event
+SQL >
+    SELECT trace_id, event_id, event_name, occurred_at, service_name, service_version, outcome, duration_ms
+    FROM calvin_events
+    WHERE
+        trace_id != ''
+        AND event_name IN (
+            'message.received', 'dispatch.sent', 'deliver.received', 'runner.ready', 'delivery.received',
+        'fork.done', 'names.resolved', 'intro.posted', 'attachments.fetched'
+        )
+
+TYPE materialized
+DATASOURCE turn_trace_events
