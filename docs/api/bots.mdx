@@ -65,21 +65,21 @@ A message also closes every open [need](#needs) of its conversation, and decline
 | `before` | A cursor, or `latest`. Returns the events up to that place, newest first, with the last one you had read; `latest` starts at the feed's end. The answer's `cursor` continues backward. Not with `after` |
 | `limit` | 1 to 500, default 100 |
 | `conversation` | A key, or `me` |
-| `types` | Event types with commas between them. `*` at the end matches any ending: `message.*` is the transcript. Up to 20 |
+| `types` | Event types with commas between them. `*` after a dot matches any ending: `message.*` is the transcript, and `mess*` is refused. Up to 20 |
 
 An event has `id`, `type`, `createdAt`, `conversation`, `sessionId`, `turnId`, `seq`, `actor` and `data`. `conversation` is `null` for work outside one. `actor` is `user:<id>` on what a person did, otherwise `null`.
 
 | `type` | When | `data` |
 | --- | --- | --- |
 | `message.received` | The bot took a person's message | `messageId`, `text`, `truncated` |
-| `message.withdrawn` | A waiting message was taken back | `messageId` |
+| `message.withdrawn` | A waiting message was taken back | `messageId`; `untold: true` when that was before the bot had looked at it for its memory, else absent |
 | `message.refused` | An accepted message could not be run | `messageId`, `reason`: `queue_full` when too much was waiting |
 | `message.sent` | A turn ended and the bot had said something | `text`, everything it said in the turn; `truncated`; `unasked` |
 | `turn.silent` | A turn a person was in ended with nothing said | empty |
 | `turn.failed` | A turn failed | `error` (`code`, `message`); `text`, what was said before, or `null`; `truncated`; `unasked` |
 | `turn.cancelled` | Someone stopped a turn | `text` or `null`, `truncated`, `unasked` |
 | `need.opened`, `need.closed` | The bot asked a person for something; that was answered, withdrawn or void | `need`, as it was then |
-| `ask.opened`, `ask.closed` | A session opened or closed an [ask](/api/asks): a permission or a question | `ask`. Answer it with `asks.answer` on the event's `sessionId` |
+| `ask.opened`, `ask.closed` | A session opened or closed an [ask](/api/asks): a permission or a question | `ask`; `truncated`, `true` when it was too long to carry and what it asks was left out: read it in the session. Answer it with `asks.answer` on the event's `sessionId` |
 
 Every turn a person was in ends as exactly one of `message.sent`, `turn.silent`, `turn.failed` and `turn.cancelled`. Show "typing" until one of them comes.
 
@@ -174,7 +174,7 @@ A conversation belongs to its bot. Archiving or deleting it, moving it, starting
 
 Reads take the scope `sessions:read`, writes `sessions:write`. Every field of an answer is there, `null` when empty. Times are RFC 3339 in UTC. Ids and cursors are opaque.
 
-Send an `Idempotency-Key` with every write. A repeat within a day gets the first answer, and the same key with another body is `409 idempotency_conflict`. Without a key, a message you send again is a second message.
+Send an `Idempotency-Key` with every write. A repeat within a day gets the first answer, and the same key with another body is `409 idempotency_conflict`. A repeated message is refused if you can no longer send it, as when the bot has ended meanwhile, even if the first one arrived. Without a key, a message you send again is a second message.
 
 Lists take `limit`, 1 to 100, default 20, and `cursor`. Pass `nextCursor` back until it is `null`.
 

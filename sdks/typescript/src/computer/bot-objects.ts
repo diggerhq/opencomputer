@@ -55,7 +55,8 @@ export interface Conversation {
 /** What each type of event says. A reader skips a type it does not know. */
 export interface BotEventData {
   "message.received": { messageId: string; text: string; truncated: boolean };
-  "message.withdrawn": { messageId: string };
+  /** `untold`: taken back before the bot had looked at it for its memory. */
+  "message.withdrawn": { messageId: string; untold?: true };
   /** Not taken, though its send was accepted: this can come later. */
   "message.refused": { messageId: string; reason: string };
   /** `unasked`: no person took part in this turn. */
@@ -65,8 +66,9 @@ export interface BotEventData {
   "turn.cancelled": { text: string | null; truncated: boolean; unasked: boolean };
   "need.opened": { need: BotNeed };
   "need.closed": { need: BotNeed };
-  "ask.opened": { ask: Ask };
-  "ask.closed": { ask: Ask };
+  /** `truncated`: the ask was too long to carry, so what it asks was left out. Read it in the session. */
+  "ask.opened": { ask: Ask; truncated: boolean };
+  "ask.closed": { ask: Ask; truncated: boolean };
 }
 
 interface BotEventOf<T extends string, D> {

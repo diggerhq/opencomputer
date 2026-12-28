@@ -2,7 +2,7 @@
 // message goes from here to its conversation's log before it is answered, so a refusal is heard.
 
 import { logOf, type ActorEnv } from "../../actors/addresses.js";
-import { isClientKey, isMember, personKey, type BotWrite, type CreateSession, type OrgRpc } from "../../actors/org/contract.js";
+import { areFeedTypes, isClientKey, isMember, personKey, type BotWrite, type CreateSession, type OrgRpc } from "../../actors/org/contract.js";
 import { checkSettings } from "../../api-objects/capabilities.js";
 import type { Principal } from "../../auth/principal.js";
 import { hostErrorOf, refusalOf, type Reply } from "./reply.js";
@@ -218,8 +218,7 @@ async function read(p: Principal, op: string, bot: string, args: Record<string, 
     const before = query.get("before");
     if (after !== null && before !== null) return out.error(400, "invalid_request", "Send after or before, not both.", { field: "before" });
     const types = query.get("types")?.split(",").filter(Boolean);
-    const bad = types?.find((t) => !/^[a-z_.]*\*?$/.test(t));
-    if (bad !== undefined || (types?.length ?? 0) > 20) return out.error(400, "invalid_request", "types is at most 20 event types with commas between them, each whole or a beginning and *.", { field: "types" });
+    if (types && !areFeedTypes(types)) return out.error(400, "invalid_request", "types is at most 20 event types with commas between them, each whole, or its beginning up to a dot and *, as message.*.", { field: "types" });
     const r = await org().botEvents(p, bot, { ...size, ...(after !== null ? { after } : {}), ...(before !== null ? { before } : {}), ...(types?.length ? { types } : {}), ...(key ? { conversation: key.key } : {}) });
     return r.ok ? out.send(200, { events: r.events, cursor: r.cursor, hasMore: r.hasMore }) : refusalOf(out, r);
   }

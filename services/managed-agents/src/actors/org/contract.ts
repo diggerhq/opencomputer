@@ -19,6 +19,7 @@ export { ATTACHMENT_BYTES_MAX } from "./limits.js";
 export { attachmentKey, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
 
 /** Who a caller is and the keys conversations go by, which the bots routes check before they ask Org. */
+export { areFeedTypes } from "./bot-feed.js";
 export { isClientKey, personKey } from "./conversations.js";
 export { isMember } from "./who-may.js";
 
