@@ -14,12 +14,19 @@
 //   current state) and `duplicate: true` where the result has that field; a
 //   different body is `409 idempotency_conflict`; a concurrent repeat waits for
 //   the first. Errors are not recorded: a retry of a failed write runs again.
+// - The request hashed is the params and the Slack message or press the gateway
+//   says the input is (`ctx.input`), under `slack`, where the release before
+//   protocol 9 had it in the params: one hash on both sides of that release, so
+//   a message, a command or a press taken on one and redelivered to the other
+//   (its answer lost as the host changed release) is the same request.
 // - A `turns.send` naming a turn already in the log answers that turn,
 //   `duplicate: true`, with or without a key: the log, not the idempotency
 //   record, says a turn was taken, so a redelivery after a crash (or onto a
 //   disk rebuilt from SessionLog) is not a second message.
 
 import { createHash } from 'node:crypto';
+import { requestHash } from '../../contracts/host/request.js';
+import type { ApiInput9 } from '../../contracts/host/input.js';
 import type { JournalEvent } from '../protocol.js';
 import { decodeParams, isMethod, type Method, type ParamsOf, WRITER_METHODS, WRITES } from './schema-methods.js';
 import type { IdemRecord } from './journal.js';
@@ -219,25 +226,12 @@ const inflight = new WeakMap<SessionLog, Map<string, Promise<CallOutcome>>>();
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
-/** JSON with sorted keys, so equal params hash equally. */
-function stable(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
-  if (v && typeof v === 'object') {
-    const o = v as Record<string, unknown>;
-    return `{${Object.keys(o)
-      .filter((k) => o[k] !== undefined)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${stable(o[k])}`)
-      .join(',')}}`;
-  }
-  return JSON.stringify(v);
-}
-
-/** The params as one request: no key, defaults filled in (an omitted ifBusy is `queue`). */
-function normalised(method: string, params: Record<string, unknown>): Record<string, unknown> {
-  const { idempotencyKey: _, ...rest } = params;
-  if (method === 'turns.send') rest.ifBusy ??= 'queue';
-  return rest;
+function bodyHash(method: string, params: Record<string, unknown>, input: unknown): string {
+  const i = input as ApiInput9 | undefined;
+  if (i?.as === 'typed' && method === 'turns.send' && i.requestHash) return i.requestHash;
+  const slack = i?.as === 'slack-turn' ? i.turn : i?.as === 'slack-press' ? i.press
+    : i?.as === 'typed' && i.input.kind === 'answer' ? { userId: i.input.sender.id, value: i.input.value } : undefined;
+  return requestHash(method, params, slack);
 }
 
 /** The stored result as of now: its turn, ask or session re-read from the fold. */
@@ -268,7 +262,7 @@ export async function idempotent(
   const key = ctx.idempotencyKey;
   if (!key) return run();
   const id = sha256(`${ctx.member}|${method}|${key}`);
-  const hash = sha256(stable(normalised(method, params)));
+  const hash = bodyHash(method, params, ctx.input);
   let mine = inflight.get(log);
   if (!mine) inflight.set(log, (mine = new Map()));
   const pending = mine.get(id);

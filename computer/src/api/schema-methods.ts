@@ -41,17 +41,6 @@ export const AskResult = Schema.Struct({ ask: Ask, seq: Seq }).annotate({ identi
 
 /** The body of `POST /sessions/{id}/asks/{askId}/answer`: the answer itself. */
 export const ApprovalOrQuestion = Schema.Union([ApprovalAnswer, QuestionAnswer]);
-/** Work 118, section 40.11: the Slack message a turn's input is, and the Slack button an answer is. Honoured only from the Slack actor (`via: 'slack'`). */
-const SlackTurn = Schema.Struct({
-  userId: Schema.String,
-  ts: Schema.String,
-  files: Schema.optionalKey(Schema.Array(Schema.Unknown)),
-  mentioned: Schema.optionalKey(Schema.Boolean),
-  mentionedInline: Schema.optionalKey(Schema.Boolean),
-  context: Schema.optionalKey(Schema.Array(Schema.Unknown)),
-  linked: Schema.optionalKey(Schema.Array(Schema.Unknown)),
-});
-const SlackButton = Schema.Struct({ userId: Schema.String, value: Schema.String });
 
 /** Params and result of every method. Its HTTP route is the row of its name in managed-agents' route table; `socketOnly` ones have none. */
 export const METHODS = {
@@ -73,7 +62,7 @@ export const METHODS = {
   'sessions.compact': { params: Schema.Struct({ ...sid, ...idem, instructions: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(10_000))) }), result: SendResult },
   'sessions.suspend': { params: Schema.Struct({ ...sid, ...idem, ifIdle: Schema.optionalKey(Schema.Boolean) }), result: SessionResult },
   'sessions.resume': { params: Schema.Struct({ ...sid, ...idem }), result: SessionResult },
-  'turns.send': { params: Schema.Struct({ ...sid, ...idem, input: Input, ifBusy: Schema.optionalKey(IfBusy), turnId: Schema.optionalKey(TurnId), slack: Schema.optionalKey(SlackTurn) }), result: SendResult },
+  'turns.send': { params: Schema.Struct({ ...sid, ...idem, input: Input, ifBusy: Schema.optionalKey(IfBusy), turnId: Schema.optionalKey(TurnId) }), result: SendResult },
   'turns.get': {
     params: Schema.Struct({ ...sid, turnId: TurnId, minSeq: Schema.optionalKey(Seq) }),
     result: Schema.Struct({ turn: Turn }),
@@ -85,7 +74,7 @@ export const METHODS = {
   },
   'asks.get': { params: Schema.Struct({ ...sid, askId: AskId }), result: Schema.Struct({ ask: Ask }) },
   'asks.answer': {
-    params: Schema.Struct({ ...sid, ...idem, askId: AskId, answer: Schema.optionalKey(ApprovalOrQuestion), slack: Schema.optionalKey(SlackButton) }),
+    params: Schema.Struct({ ...sid, ...idem, askId: AskId, answer: Schema.optionalKey(ApprovalOrQuestion) }),
     result: AskResult,
   },
   'asks.dismiss': { params: Schema.Struct({ ...sid, ...idem, askId: AskId, message: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))) }), result: AskResult },

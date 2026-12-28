@@ -12,22 +12,30 @@ export interface FileRef9 {
   bytes: number;
 }
 
+/** Who sent it, by the id their surface has of them; who they are on the platform is the frame's `actor`. */
+export interface Sender9 {
+  id: string;
+  name?: string;
+}
+
 /** A message, a command or an answer from any surface, said the same way whichever it was. */
 export type TypedInput9 =
   | {
       kind: 'message';
       /** As the person wrote it. */
       original: string;
-      /** As the model reads it. May be empty when there are files. */
+      /** What they said, for people to read: the people it mentions by name, without `!!` or a model tier, and nothing anyone else wrote. */
+      words: string;
+      /** As the model reads it, whole. Empty: the message was only an order to the session (`+smart`), and the model gets nothing. */
       text: string;
-      /** `addressed`: the message is to the agent, not only said near it. */
-      sender: { id: string; name?: string; addressed: boolean };
+      /** `addressed`: the message is to the agent, not only said near it. `mentionedInline`: it names the agent only mid-message, so perhaps not to it. */
+      sender: Sender9 & { addressed: boolean; mentionedInline?: boolean };
       /** Messages held since the last turn, and ones linked in this one, as other people's words. */
       context?: Array<{ kind: 'held' | 'linked'; author: string | null; text: string; at?: string; files?: FileRef9[] }>;
       files?: FileRef9[];
     }
-  | { kind: 'command'; original: string; name: string; args: string }
-  | { kind: 'answer'; askId: string; value: string };
+  | { kind: 'command'; original: string; name: string; args: string; sender: Sender9 }
+  | { kind: 'answer'; askId: string; value: string; sender: Sender9 };
 
 /** A file of a Slack message, as Slack gives it. */
 type SlackFile9 = Record<string, unknown>;
@@ -36,7 +44,12 @@ export type ApiInput9 = {
   /** Whether who sent it has the owner's rights here (settings, prompt answers). Decided by the gateway: `driver` when the owner is not known. */
   authority: 'owner' | 'driver';
 } & (
-  | { as: 'typed'; input: TypedInput9 }
+  | {
+      as: 'typed';
+      input: TypedInput9;
+      /** Until 10, the original request's journal identity when a Slack turn goes typed. */
+      requestHash?: string;
+    }
   /** Until 10, and only for a session delivered to Slack: the message or the press as Slack has it. */
   | {
       as: 'slack-turn';

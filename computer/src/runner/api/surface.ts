@@ -49,6 +49,8 @@ export interface Surface extends Names {
   /** `sessionKey`: for the Access button (work 112). */
   intro(threadId: string, sessionKey: string): Promise<void>;
   userName(id: string): Promise<string>;
+  /** What the platform calls a person. */
+  called(id: string, name: string | undefined): void;
 }
 
 /** The Slack conversation a session renders into: SlackThread, and what streams into it. */
@@ -110,6 +112,7 @@ export class NullSurface implements Surface {
   async setDiffView() {}
   async archive() {}
   async intro() {}
+  called() {}
   async userName(id: string) {
     return id;
   }

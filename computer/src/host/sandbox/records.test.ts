@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { storageNames } from '../../workspaces/clones.js';
 import { type SandboxRecord, sandboxRecords } from './records.js';
 
 let dir: string;
@@ -10,6 +11,8 @@ afterEach(() => rmSync(path.dirname(dir), { recursive: true, force: true }));
 
 const rec = (id: string, over: Partial<SandboxRecord> = {}): SandboxRecord =>
   ({ id, person: 'U1', key: 'slack:C1:1.2', createdAt: '2026-11-12T00:00:00.000Z', usedAt: '2026-11-12T00:00:00.000Z', ...over });
+/** What a start looks its record up by. */
+const thread = (dir: string, key: string, sessionId = 'cs_0000000000000009') => ({ sessionId, storage: storageNames({ key }), owner: { id: null, dir, gitName: 'A', gitEmail: 'a@x' } });
 const A = '00000000000000aa';
 const B = '00000000000000bb';
 
@@ -18,9 +21,9 @@ describe('sandbox records', () => {
     const r = sandboxRecords(dir);
     r.write(rec(A));
     r.write(rec(B, { person: 'U2' }));
-    expect(r.find('U1', { key: 'slack:C1:1.2' })?.id).toBe(A);
-    expect(r.find('U2', { key: 'slack:C1:1.2' })?.id).toBe(B);
-    expect(r.find('U1', { key: 'other' })).toBeUndefined();
+    expect(r.find(thread('U1', 'slack:C1:1.2'))?.id).toBe(A);
+    expect(r.find(thread('U2', 'slack:C1:1.2'))?.id).toBe(B);
+    expect(r.find(thread('U1', 'other'))).toBeUndefined();
     const again = sandboxRecords(dir);
     expect(again.all().map((x) => x.id).sort()).toEqual([A, B]);
     expect(again.get(A)).toEqual(rec(A));
@@ -31,7 +34,7 @@ describe('sandbox records', () => {
     const find = (...rs: SandboxRecord[]) => {
       const r = sandboxRecords(path.join(dir, String(Math.random())));
       for (const x of rs) r.write(x);
-      return r.find('U1', { key: 'slack:C1:1.2', sessionId: now })?.id;
+      return r.find(thread('U1', 'slack:C1:1.2', now))?.id;
     };
     expect(find(rec(A), rec(B, { sessionId: now }))).toBe(B);
     expect(find(rec(A, { sessionId: old }), rec(B))).toBe(B);

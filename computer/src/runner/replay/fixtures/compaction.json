@@ -479,6 +479,16 @@
   },
   {
    "at": 1960,
+   "in": "delta",
+   "delta": {
+    "type": "session.compacting",
+    "turnId": "tn#1",
+    "data": {},
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1960,
    "in": "event",
    "event": {
     "id": "ev#9",

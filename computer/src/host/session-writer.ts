@@ -261,11 +261,12 @@ const LOST = { code: 'runtime_lost', message: 'The agent process ended unexpecte
  * Boot: for every journal in `dir` (one directory per session, journal-dir.ts) no writer holds, close what a dead runner left open, under the
  * file's epoch: per unended turn, `tool.failed` (settledBy `turn.failed`) for each open call, then
  * `turn.failed runtime_lost`; every open ask `ask.closed` as `interrupted`; then, if anything
- * was open or the session was not suspended, `runtime.suspended {reason: 'lost'}` and the status.
+ * was open or the session was not suspended, `runtime.suspended {reason: 'lost'}` and the status. `only`: that session's journal alone.
  */
-export async function scanJournals(dir: string, o: { owner?: SessionSeed['owner'] } = {}): Promise<ScanResult[]> {
+export async function scanJournals(dir: string, o: { owner?: SessionSeed['owner']; only?: string } = {}): Promise<ScanResult[]> {
   const out: ScanResult[] = [];
   for (const { sessionId, file } of listJournals(dir)) {
+    if (o.only && sessionId !== o.only) continue;
     const { epoch, through, lastSeq } = readJournalFile(file, Number.MAX_SAFE_INTEGER, 0);
     if (!epoch) continue;
     const r: ScanResult = { sessionId, file, epoch, lastSeq: 0, closedTurns: [] };

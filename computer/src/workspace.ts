@@ -2,6 +2,7 @@
 // otherwise each session gets its own scratch git repo under ./workspaces.
 
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -19,9 +20,18 @@ async function git(cwd: string, ...args: string[]) {
   }
 }
 
+const workdirOf = (key: string) =>
+  process.env.WORKDIR ? path.resolve(process.env.WORKDIR) : path.join(ROOT, key.replace(/[^a-zA-Z0-9]+/g, '-'));
+
+/** The session's directory, if it was ever made. */
+export function madeWorkdir(key: string): string | undefined {
+  const dir = workdirOf(key);
+  return existsSync(dir) ? dir : undefined;
+}
+
 export async function ensureWorkdir(key: string): Promise<string> {
-  if (process.env.WORKDIR) return path.resolve(process.env.WORKDIR);
-  const dir = path.join(ROOT, key.replace(/[^a-zA-Z0-9]+/g, '-'));
+  const dir = workdirOf(key);
+  if (process.env.WORKDIR) return dir;
   await mkdir(dir, { recursive: true });
   await git(dir, 'rev-parse', '--git-dir').catch(async () => {
     await git(dir, 'init', '-q');

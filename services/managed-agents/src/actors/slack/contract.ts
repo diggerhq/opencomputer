@@ -7,6 +7,7 @@ import type { CalvinPerson } from "../../host-protocol/person.js";
 import type { SlackResult } from "../../slack-api/web-api.js";
 import type { SlackModalReply } from "../computer/contract.js";
 import type { SlackEcho } from "../org/contract.js";
+import type { MessageProgress } from "../session-log/contract.js";
 
 // ------------------------------------------------------------------ Slack (36.6)
 
@@ -63,6 +64,8 @@ export interface SlackRpc {
   announce(child: { sessionId: string; parent: string; brief: string }): Promise<{ threadKey: string }>;
   /** Org only, the echo of an occurrence (spec 40.6). */
   notify(e: SlackEcho): Promise<void>;
+  /** SessionLog only, owed: what became of messages sent to the session, in order; 👀 goes on and off them. */
+  progress(sessionId: string, said: MessageProgress[]): Promise<void>;
   /** post_thread. */
   post(p: Principal, threadKey: string, text: string): Promise<Reply<{ ts: string }>>;
   /** post_thread to a channel: a new top-level message, for the session's person. */

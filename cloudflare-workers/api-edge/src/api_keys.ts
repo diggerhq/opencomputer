@@ -19,18 +19,6 @@ export async function hashAPIKey(key: string): Promise<string> {
 }
 
 /**
- * Creates an ordinary OpenComputer org key. The caller owns the one-time
- * plaintext response; only its SHA-256 hash is persisted. `expiresAt` (epoch
- * seconds) is optional; key validation refuses the key after it.
- */
-export async function createAPIKey(
-  env: APIKeyEnv,
-  input: CreateAPIKeyInput,
-): Promise<CreatedAPIKey> {
-  return (await createAPIKeyWithHash(env, input)).created;
-}
-
-/**
  * The scopes a new key names (work 095). The computer API reads them; a key
  * made before scopes carries `sandbox:*`, which it reads as all of these.
  * `secrets:write` is deliberately absent: no key gets it without naming it,
@@ -44,7 +32,7 @@ export const KEY_SCOPES: readonly string[] = [
 ];
 
 /**
- * The scopes of the one-hour key a computer session mints. Listed apart from
+ * The scopes of a computer session's one-hour key (session_key.ts). Listed apart from
  * KEY_SCOPES so that widening people's keys never widens a session's. No
  * `terminals`: an agent's key carries none (spec 34.3), at rest as well.
  */
@@ -60,14 +48,15 @@ export interface CreateAPIKeyInput {
   name: string;
   /** Every minter names its scopes; there is no default. */
   scopes: readonly string[];
+  /** Epoch seconds; key validation refuses the key after it. */
   expiresAt?: number;
-  sessionKey?: string;
 }
 
 /**
- * createAPIKey plus the stored SHA-256 hex, for callers that tell the
- * computer API about the new key (work 084). The hash never goes in the
- * one-time response.
+ * Creates an ordinary OpenComputer org key. The caller owns the one-time
+ * plaintext response; only its SHA-256 hash is persisted. The hash is for
+ * callers that tell the computer API about the new key (work 084), and never
+ * goes in the one-time response.
  */
 export async function createAPIKeyWithHash(
   env: APIKeyEnv,
@@ -87,10 +76,10 @@ export async function createAPIKeyWithHash(
   }
 
   await env.OPENCOMPUTER_DB.prepare(
-    `INSERT INTO api_keys (id, org_id, created_by, key_hash, key_prefix, name, scopes, created_at, expires_at, session_key)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?10, ?7, ?8, ?9)`,
+    `INSERT INTO api_keys (id, org_id, created_by, key_hash, key_prefix, name, scopes, created_at, expires_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?9, ?7, ?8)`,
   )
-    .bind(id, input.orgID, input.userID, hash, prefix, input.name, now, input.expiresAt ?? null, input.sessionKey ?? null, scopes.join(","))
+    .bind(id, input.orgID, input.userID, hash, prefix, input.name, now, input.expiresAt ?? null, scopes.join(","))
     .run();
 
   const created: CreatedAPIKey = {

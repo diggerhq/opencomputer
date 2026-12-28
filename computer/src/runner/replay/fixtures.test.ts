@@ -204,6 +204,19 @@ const scenarios: Record<string, Scenario> = {
       await pass(3000);
     },
   },
+  // An edited message that waits is written once, and again only when it changed; a refused edit is made again at the next flush.
+  'edit-idle': {
+    script: (m, _a, nth) => (m === 'chat.startStream' ? { error: 'missing_scope' } : m === 'chat.update' && nth === 1 ? { error: 'ratelimited' } : undefined),
+    async run({ T, stream, pass, send }) {
+      send('why is the build red?'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', ...words(12)));
+      await pass(10000);
+      await stream(80, ...T.text('1', ...words(6, 'more')));
+      await pass(10000);
+      await stream(80, ...T.text('2', ...words(6, 'last')), T.done());
+      await pass(3000);
+    },
+  },
   'stream-refused-once': {
     script: (m, _a, nth) => (m === 'chat.startStream' && nth === 1 ? { error: 'internal_error' } : undefined),
     async run({ T, stream, pass, send }) {
@@ -324,6 +337,32 @@ describe('what Slack is sent, beside what the machine reports', () => {
         return;
       }
       expect(got).toEqual(JSON.parse(readFileSync(file, 'utf8')));
+    });
+  }
+});
+
+/** A timeline without the lookups of names, its calls numbered as if there were none. */
+function withoutLookups(entries: Record<string, unknown>[]) {
+  const lookups = new Set(entries.filter((e) => e.out === 'call' && /^(users|conversations)\.info$/.test(String(e.method))).map((e) => e.n));
+  const n = new Map<unknown, number>();
+  const left = entries.filter((e) => !(e.out && lookups.has(e.n)));
+  for (const e of left) if (e.out === 'call') n.set(e.n, n.size + 1);
+  return { asked: lookups.size, entries: left.map((e) => (e.out ? { ...e, n: n.get(e.n) } : e)) };
+}
+
+// The names are asked by the platform before the message reaches the machine (design 029, S5): the wait moves, and
+// nothing else changes.
+describe('the same turns with their messages typed', () => {
+  for (const [name, s] of Object.entries(scenarios)) {
+    if (process.env.RECORD === '1') break;
+    it(name, async () => {
+      const w = await world({ ...s, typed: true });
+      cleanups.push(w.close);
+      await s.run(w);
+      await w.done();
+      const got = withoutLookups(w.R.stable(name, w.tl.entries, s.kind).entries as never);
+      expect(got.asked).toBe(0);
+      expect(got.entries).toEqual(withoutLookups(JSON.parse(readFileSync(path.join(DIR, `${name}.json`), 'utf8')).entries).entries);
     });
   }
 });
