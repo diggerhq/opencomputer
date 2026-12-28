@@ -2,14 +2,14 @@
 // the assertion, the allowlist, principal_mismatch, the /live upgrade, Live's
 // credential check and the Mac app's sign-in, against the real D1 schema.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { base64url } from "jose";
+import { base64url, SignJWT } from "jose";
 
 import worker, { type Env, LiveCredentials } from "./index";
 import { hashAPIKey } from "./api_keys";
 import { memberId } from "./principal";
 import { mintSessionKey } from "./session_key";
 import { mintSessionJWT, signJWT, verifySessionJWT } from "./jwt";
-import { verifyAppToken } from "./app_auth";
+import { mintAppToken, verifyAppToken } from "./app_auth";
 import { d1Of, schemaDB, type DatabaseSync } from "./test_sqlite_d1";
 
 const ORIGIN = "https://app.opencomputer.dev";
@@ -207,6 +207,10 @@ describe("a session's signed key", () => {
       `osb_s1_${await mintSessionJWT(SECRET, ORG, "user_1", "pro")}`,
       await ours({ iss: "opensandbox-app" }),
       await ours({ exp: undefined }),
+      await ours({ exp: claims.iat + 3601 }),
+      await ours({ iat: undefined }),
+      `osb_s1_${await new SignJWT(claims).setProtectedHeader({ alg: "HS512", typ: "JWT" }).sign(new TextEncoder().encode(SECRET))}`,
+      `osb_s1_${await mintAppToken(SECRET, ORG, "user_1", "dev_1")}`,
       await ours({ sub: "usr_1" }),
       await ours({ sub: undefined }),
       await ours({ org_id: "" }),
