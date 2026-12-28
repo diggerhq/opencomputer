@@ -1,7 +1,8 @@
+import { execFileSync } from 'node:child_process';
 import http from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cloudApi, KEPT_IDLE_MS, keptFetch, keptPool } from './cloud.js';
+import { cloudApi, keptFetch } from './cloud.js';
 
 function rig(replies: Array<{ status: number; body?: unknown }>, expiresIn = 3_600_000) {
   const asked: Array<{ url: string; init: any }> = [];
@@ -152,8 +153,10 @@ describe('keptFetch', () => {
   });
 
   // The pool is Node's own, reached by a name Node does not document (cloud.ts): a Node without it would silently keep 4 s.
-  it('finds the pool of this Node\'s fetch', () => {
-    expect(keptPool(KEPT_IDLE_MS)).toBeDefined();
+  // In a process of its own, where nothing has used `fetch` before: the handle is not there until something has.
+  it('finds the pool of this Node\'s fetch in a process that has fetched nothing', () => {
+    const src = "import('./src/runner/cloud.ts').then(async (m) => console.log(typeof (await m.keptPool(1000))?.dispatch))";
+    expect(execFileSync(process.execPath, ['--import', 'tsx', '-e', src], { encoding: 'utf8' }).trim()).toBe('function');
   });
 
   it('gives up at the time limit, a resent call within the same one', async () => {

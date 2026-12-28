@@ -90,16 +90,16 @@ const GONE = new Set(['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET']);
 
 /**
  * The connection pool of Node's own `fetch`, made again with another idle time. Node bundles undici and gives no
- * documented name for its `Agent`; the one `fetch` uses is on this symbol once `fetch` has been read. The package
- * from npm is no substitute: its `Agent` is refused by Node's `fetch` when their versions differ, and loading its
- * own `fetch` costs each runner about 30 ms. Undefined when a Node has no such handle: `fetch` then keeps its 4 s
- * (cloud.test.ts fails on that Node).
+ * documented name for its `Agent`; the one `fetch` uses is on this symbol once a `fetch` has been made (of anything:
+ * here of an empty `data:` URL, which touches no network). The package from npm is no substitute: its `Agent` is
+ * refused by Node's `fetch` when their versions differ, and loading its own `fetch` costs each runner about 30 ms.
+ * Undefined when a Node has no such handle: `fetch` then keeps its 4 s (cloud.test.ts fails on that Node).
  */
-export function keptPool(idleMs: number): object | undefined {
-  void globalThis.fetch;
-  const Agent = (globalThis as Record<symbol, any>)[Symbol.for('undici.globalDispatcher.1')]?.constructor;
-  if (typeof Agent !== 'function' || Agent === Object) return undefined;
+export async function keptPool(idleMs: number): Promise<object | undefined> {
   try {
+    await fetch('data:,');
+    const Agent = (globalThis as Record<symbol, any>)[Symbol.for('undici.globalDispatcher.1')]?.constructor;
+    if (typeof Agent !== 'function' || Agent === Object) return undefined;
     // `keepAliveMaxTimeout`: a server that names its own idle time is believed only up to ours.
     return new Agent({ keepAliveTimeout: idleMs, keepAliveMaxTimeout: idleMs });
   } catch {
@@ -109,9 +109,9 @@ export function keptPool(idleMs: number): object | undefined {
 
 /** Node's `fetch` on a pool that keeps an unused connection `idleMs`, with the one resend described at the top. */
 export function keptFetch(idleMs = KEPT_IDLE_MS): typeof fetch {
-  let pool: { dispatcher?: object } | undefined; // made at the first call: a runner that calls nothing makes none
+  let pool: Promise<object | undefined> | undefined; // made at the first call: a runner that calls nothing makes none
   return (async (url: URL, init: RequestInit = {}) => {
-    const o = { ...init, ...(pool ??= { dispatcher: keptPool(idleMs) }) } as RequestInit;
+    const o = { ...init, dispatcher: await (pool ??= keptPool(idleMs)) } as RequestInit;
     try {
       return await fetch(url, o);
     } catch (e: any) {
