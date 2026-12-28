@@ -25,7 +25,7 @@ if (!input) throw new Error("usage: node scripts/move-computers.mjs <org-ids.txt
 
 const accountIds = [...new Set((await readFile(input, "utf8")).split(/\r?\n/).map((value) => value.trim()).filter(Boolean))];
 for (const [position, accountId] of accountIds.entries()) {
-  if (!/^[A-Za-z0-9_-]+$/.test(accountId)) throw new Error(`invalid account ID at line ${position + 1}`);
+  if (accountId.startsWith("computer-") || /^pool-[a-z0-9]{6,40}$/.test(accountId) || !/^[A-Za-z0-9_-]+$/.test(accountId)) throw new Error(`invalid account ID at line ${position + 1}`);
 }
 if (accountIds.length > 1 && !flags.has("--batch") && !flags.has("--dry")) {
   throw new Error(`${accountIds.length} organizations: pass --batch to move or empty more than one`);
@@ -61,7 +61,8 @@ for (const [position, accountId] of accountIds.entries()) {
     continue;
   }
 
-  if (live(before)) {
+  if (live(before) || before.new.settled) {
+    if (before.old.movedTo !== `machine:${accountId}`) throw new Error(`${accountId}: old name still active`);
     counts.already++;
     say("already moved");
     continue;
@@ -78,7 +79,12 @@ for (const [position, accountId] of accountIds.entries()) {
     continue;
   }
   // The answer is read back, not trusted: the old object frozen towards the new one, the new one live.
-  if (!live(answer) || answer.old.movedTo !== `machine:${accountId}`) throw new Error(`${accountId}: moved, but its status does not say so: ${JSON.stringify(answer)}`);
+  if ((!live(answer) && !answer.new.settled) || answer.old.movedTo !== `machine:${accountId}`) throw new Error(`${accountId}: moved, but its status does not say so: ${JSON.stringify(answer)}`);
+  if (answer.new.settled) {
+    counts.already++;
+    say("already under the new name");
+    continue;
+  }
   counts.moved++;
   say(`moved in ${answer.new.arrival.ms} ms, ${answer.new.arrival.rows} rows, ${answer.new.storedBytes} stored bytes`);
 }

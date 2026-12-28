@@ -48,6 +48,8 @@ export interface Arrival {
 /** What an object says of itself in a move. `asked`: a move to that name was asked for on this, the old, object. */
 export interface MoveStatus extends MoveState {
   asked: string | null;
+  /** Born under the new name. No old rows need copying or purging. */
+  settled: boolean;
   /** When this frozen object's copied rows were deleted (`moveEmpty`); after it there is no way back. */
   emptiedAt: number | null;
   arrival: Arrival | null;
@@ -106,12 +108,14 @@ export async function moveInUse(ctx: DurableObjectState, state: MoveState, to: s
   const sql = ctx.storage.sql;
   if (state.movedTo) return state.movedTo !== to;
   if (state.arrivingFrom || !read(sql, "madeEmpty") || !unused()) return true;
-  write(sql, "movedTo", to);
-  write(sql, "frozenAt", String(Date.now()));
-  state.movedTo = to;
-  await ctx.storage.deleteAlarm();
-  await ctx.storage.sync();
-  ctx.abort("computer moved");
+  await ctx.blockConcurrencyWhile(async () => {
+    write(sql, "movedTo", to);
+    write(sql, "frozenAt", String(Date.now()));
+    state.movedTo = to;
+    await ctx.storage.deleteAlarm();
+    await ctx.storage.sync();
+    ctx.abort("computer moved");
+  });
   return false;
 }
 
@@ -368,7 +372,7 @@ export async function moveThaw(ctx: DurableObjectState, state: MoveState, attemp
   if (attempt > Number(read(sql, "thawedThrough") ?? 0)) write(sql, "thawedThrough", String(attempt));
   if (!state.movedTo) return;
   sql.exec("DELETE FROM _move WHERE key IN ('movedTo', 'frozenAt', 'frozenAttempt')");
-  state.movedTo = null;
+  // Keep refusing in memory until the abort. A call admitted during sync could be lost.
   // Freezing cancelled the physical alarm. Reconcile the host and all stored due times on restart.
   await ctx.storage.setAlarm(Date.now() + 200);
   await ctx.storage.sync();

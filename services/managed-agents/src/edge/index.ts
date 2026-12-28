@@ -913,7 +913,7 @@ async function operatorComputerMove(
   if (refused) return refused;
   const url = new URL(request.url);
   const accountId = url.searchParams.get("account_id");
-  if (!accountId || accountId.length > 200 || !/^[A-Za-z0-9_-]+$/.test(accountId)) {
+  if (!accountId || accountId.startsWith("computer-") || isPoolId(accountId) || accountId.length > 200 || !/^[A-Za-z0-9_-]+$/.test(accountId)) {
     return problem(400, "invalid_account_id", "A valid account_id is required");
   }
   const admin = { accountId };

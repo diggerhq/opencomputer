@@ -628,3 +628,59 @@ describe("a move sharing the Computer alarm", () => {
     expect((await computer(target).moveStatus()).movedTo).toBe(org);
   });
 });
+
+describe("handoff while the machine is changing", () => {
+  it("defers even a forced move between a pool claim and the host's acknowledgement", async () => {
+    const org = "org_move_assign";
+    await seed(org, "idle");
+    await inside(org, (instance) => instance.put("assignPendingSince", String(Date.now())));
+    expect(await failure(() => arrive(org, true))).toContain("move: busy (assignment)");
+    expect((await computer(org).moveStatus()).movedTo).toBeNull();
+  });
+
+  it("cannot freeze after the alarm consumed a purpose but before it ran the rest", async () => {
+    const org = "org_move_running_alarm";
+    await seed(org, "idle");
+    const error = await inside(org, async (instance, state) => {
+      const sql = state.storage.sql;
+      sql.exec("INSERT OR REPLACE INTO alarms (purpose, at) VALUES ('idle', 0)");
+      let refusal = "";
+      instance.idleCheck = async () => {
+        refusal = await failure(() => instance.moveFreeze(`machine:${org}`, 1));
+      };
+      await instance.alarm();
+      return refusal;
+    });
+    expect(error).toContain("move: busy (alarm)");
+    await arrive(org);
+  });
+
+  it("binds an unbound Computer by the organization id after a move", async () => {
+    const org = "org_move_first_act";
+    await computer(org).moveStatus();
+    await arrive(org);
+    await computerOf(env as never, org).changed("slack");
+    expect(await inside(`machine:${org}`, (instance) => instance.setting("accountId"))).toBe(org);
+  });
+
+  it("does not copy an empty old object over a new organization listed for the batch", async () => {
+    const org = "org_move_born_here";
+    const target = `machine:${org}`;
+    await computer(target).moveStatus();
+    await inside(target, (instance) => instance.put("kept", "yes"));
+    expect((await arrive(org)).outcome).toBe("already");
+    expect(await inside(target, (instance) => instance.setting("kept"))).toBe("yes");
+    expect(await computer(target).moveStatus()).toMatchObject({ settled: true, arrival: null });
+  });
+
+  it("respects the new name's ownership even after rolling back the rule-first deploy", async () => {
+    const org = "org_move_settled";
+    const target = `machine:${org}`;
+    await inside(target, (instance, state) => {
+      state.storage.sql.exec("INSERT OR REPLACE INTO _move (key, value) VALUES ('settled', '1')");
+      instance.put("kept", "yes");
+    });
+    expect((await arrive(org)).outcome).toBe("already");
+    expect(await inside(target, (instance) => instance.setting("kept"))).toBe("yes");
+  });
+});
