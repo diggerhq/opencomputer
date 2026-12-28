@@ -131,6 +131,7 @@ Envelope:
 | `ask.opened` | `ask` |
 | `ask.updated` | `ask` |
 | `ask.closed` | `ask` |
+| `delivery.failed` | `surfaceId`, `item` (`kind` of `message`, `file`, `card`, `ask` or `notice`, `id \| null`), `code \| null` |
 | `usage.recorded` | `model`, `inputTokens`, `outputTokens`, `reasoningTokens`, `cachedTokens`, `cacheWriteTokens`, `costUsd`, `firstTokenMs`, `durationMs`, `usedTokens`, `windowTokens` |
 | `model.rate_limited` | `model`, `retryAfterMs`, `attempt` |
 | `runtime.starting` | `phase` (`computer`, `agent`) |

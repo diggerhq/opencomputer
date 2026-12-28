@@ -125,6 +125,14 @@ A file, on `attachment.shared` or in a message's `attachments`, is metadata only
 
 The event is recorded before the file's bytes are stored, and is never changed. Whether they can be read yet is the file's state in the session's attachments, not the event. A client that cannot draw a card shows its `fallback`. `callId` and `subagentId` may be `null`. Both events come before the `tool.completed` of their `callId`.
 
+## What could not be shown
+
+| Type | When | `data` |
+| --- | --- | --- |
+| `delivery.failed` | A surface, such as a Slack thread, could not show something of the session's, for good. A failure that was made up for is not recorded | `surfaceId`; `item`: its `kind` (`message`, `file`, `card`, `ask` or `notice`) and its `id`, that of the turn, the attachment, the card or the ask, or `null`; `code`: the surface's own error, or `null` |
+
+The agent is told of a file or a card in its running turn, and of a part of its reply with the next message. An ask nobody saw closes as `dismissed`, and the agent goes on without an answer.
+
 ## Asks
 
 | Type | When | `data` |

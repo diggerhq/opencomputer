@@ -41,13 +41,15 @@ const fail = (code: string, message: string, status: number, extra: Record<strin
   error: apiError(code, message, status, { retryable: status >= 500 || status === 429, ...extra }),
 });
 
-/** `Writer.call` for the session of `log`: reads from the log, writes through `writes`. */
+/** `Writer.call` for the session of `log`: reads from the log, writes through `writes`; `recorded`: told of each event `host.record` appended. */
 export function dispatch(
   log: SessionLog,
   writes: WriteHandlers,
+  recorded?: (e: JournalEvent) => void,
 ): (method: string, params: unknown, ctx: CallContext) => Promise<CallOutcome> {
   return async (method, params, ctx) => {
-    if (method === RECORD_METHOD) return record(log, params, ctx);
+    if (method === RECORD_METHOD)
+      return idempotent(log, method, (params ?? {}) as Record<string, unknown>, ctx, async () => record(log, params, ctx, recorded)).catch((e) => fail('internal', (e as Error).message ?? String(e), 500));
     if (!isMethod(method) || !WRITER_METHODS.has(method)) return fail('invalid_request', `unknown method ${method}`, 400, { field: 'method' });
     const p = decodeParams(method, params);
     if (!p.ok) return fail('invalid_request', p.message, 400, { field: p.field });
@@ -80,17 +82,20 @@ function repeat(log: SessionLog, method: Method, v: ParamsOf<Method>): CallOutco
 }
 
 /** `host.record`: append one of RECORDABLE with its data decoded strictly, as `ctx.actor`; answers `{seq}`. */
-function record(log: SessionLog, params: unknown, ctx: CallContext): CallOutcome {
+function record(log: SessionLog, params: unknown, ctx: CallContext, recorded?: (e: JournalEvent) => void): CallOutcome {
   const p = (params ?? {}) as { sessionId?: unknown; type?: unknown; data?: unknown };
   if (p.sessionId !== log.sessionId) return fail('session_not_found', `no session ${String(p.sessionId)} here`, 404);
   const type = RECORDABLE.find((t) => t === p.type);
   if (!type) return fail('invalid_request', `cannot record ${String(p.type)}`, 400, { field: 'type' });
+  let data: unknown;
   try {
-    const data = Schema.decodeUnknownSync(EVENT_DATA[type] as Schema.Codec<unknown>)(p.data, { onExcessProperty: 'error' });
-    return ok({ seq: log.append(type, data, { actor: ctx.actor }).seq });
+    data = Schema.decodeUnknownSync(EVENT_DATA[type] as Schema.Codec<unknown>)(p.data, { onExcessProperty: 'error' });
   } catch (e) {
     return fail('invalid_request', (e as Error).message ?? String(e), 400, { field: 'data' });
   }
+  const e = log.append(type, data, { actor: ctx.actor });
+  recorded?.(e);
+  return ok({ seq: e.seq });
 }
 
 // ---------------------------------------------------------------- reads
@@ -223,7 +228,7 @@ function stable(v: unknown): string {
 }
 
 /** The params as one request: no key, defaults filled in (an omitted ifBusy is `queue`). */
-function normalised(method: Method, params: Record<string, unknown>): Record<string, unknown> {
+function normalised(method: string, params: Record<string, unknown>): Record<string, unknown> {
   const { idempotencyKey: _, ...rest } = params;
   if (method === 'turns.send') rest.ifBusy ??= 'queue';
   return rest;
@@ -246,7 +251,7 @@ function current(log: SessionLog, result: unknown): unknown {
 /** Run `run` once per (member, method, key); see the header. */
 export async function idempotent(
   log: SessionLog,
-  method: Method,
+  method: string,
   params: Record<string, unknown>,
   ctx: CallContext,
   run: () => Promise<CallOutcome>,

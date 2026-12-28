@@ -51,6 +51,7 @@ import type { AskAnswer } from './asks.js';
 import { mayAnswer, prompts } from '../prompts.js';
 import { senderOf } from '../not-the-persons.js';
 import { messageOrigin } from './received.js';
+import { type Failure, noteOf, requestNote, untold } from './undelivered.js';
 import { type IfBusy, type SentFrom, Tap } from './tap.js';
 import type { ApiWrite } from './write-events.js';
 import { WRITES } from '../../api/schema-methods.js';
@@ -161,7 +162,7 @@ export class SessionApi implements Writer {
       copyPersonFiles: o.copyPersonFiles,
     });
     session.hooks.api = this.tap;
-    const call = dispatch(log, this.handlers());
+    const call = dispatch(log, this.handlers(), (e) => e.type === 'delivery.failed' && this.undelivered(e.data as Failure, e.actor));
     const onWrite = o.onWrite;
     this.call = async (method, params, ctx) => {
       if (ctx.surfaces) this.surfaces = ctx.surfaces;
@@ -242,6 +243,7 @@ export class SessionApi implements Writer {
    * here in order, and the first starts when the session is idle.
    */
   resume() {
+    for (const note of untold(this.log)) this.session.notes.hold(note);
     for (const t of this.log.fold.liveTurns()) {
       // A turn without an author was started by the harness (a subagent ended), not by a message to resend.
       if (t.status !== 'queued' || this.taken.has(t.id) || !t.author) continue;
@@ -249,6 +251,14 @@ export class SessionApi implements Writer {
       this.queue.push({ turnId: t.id, text: t.input ?? '', actor: t.author, ...this.receivedOf(t.id) });
     }
     this.idle();
+  }
+
+  /** Something of the agent's could not be shown (undelivered.ts): it hears of it, and an ask nobody saw closes. */
+  private undelivered(f: Failure, by: ApiActor | null) {
+    const { kind, id } = f.item;
+    const ask = kind === 'ask' && id && by ? this.tap.asks.unshown(id, f.code, actorOf(by)) : undefined;
+    const note = ask ? requestNote(ask, f.code) : noteOf(this.log, f);
+    if (note) kind === 'message' ? this.session.notes.hold(note) : this.session.notes.add(note);
   }
 
   private sent(turnId: string, delivery: string): CallOutcome {
