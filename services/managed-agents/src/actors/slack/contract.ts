@@ -24,6 +24,9 @@ export interface SlackGrant {
   installerUserId: string;
 }
 
+/** A paywall's `haltReason` of the gateway's own (work 216): the owner's Claude plan hit its limit, the turn fell back to our models, and there are no credits. */
+export const PLAN_LIMIT = "plan_limit";
+
 /**
  * What Computer owes Slack about billing (Slack.billing): a refused session's paywall, by plan and
  * halt reason; the warning before the stop (`since`: when its run of warnings began; `sessionId`:
