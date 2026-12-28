@@ -95,6 +95,8 @@ SQL >
         JSONExtractUInt(anyIf(data, event_name = 'turn.started'), 'turn_seq') AS turn_seq,
         any(org_id) AS org_id,
         any(surface) AS surface,
+        -- The runner says a turn came from Slack (#1744: a Slack message to a session rendered there); blank says nothing.
+        max(runner_events.surface = 'slack') AS slack_surface,
         any(surface_workspace_id) AS surface_workspace_id,
         any(conversation_id) AS conversation_id,
         any(person_id) AS person_id,
@@ -243,6 +245,15 @@ SQL >
     FROM (SELECT public_turn_id, pushed_at, by FROM turn_prompts LIMIT 1 BY event_id)
     GROUP BY public_turn_id
 
+NODE origin_facts
+DESCRIPTION >
+    Where each turn's session was rendered (`thread`: Slack, `api`: not) and where its message came from (`via`), as the gateway sent it (`turn_origins`).
+
+SQL >
+    SELECT dispatch_id, argMin(session_kind, at) AS session_kind, argMin(via, at) AS via
+    FROM (SELECT dispatch_id, dispatched_at AS at, session_kind, via FROM turn_origins LIMIT 1 BY event_id)
+    GROUP BY dispatch_id
+
 NODE derived
 SQL >
     SELECT
@@ -280,10 +291,19 @@ SQL >
             NULL,
             least(assumeNotNull(queue_ms), greatest(0, ifNull(dateDiff('millisecond', received_at, prev_ended_at), 0)))
         ) AS queue_busy_ms,
-        -- Where the person sees the answer, chosen by where the turn came from (the session key proves it):
-        -- the Slack actor's sessions (`team:channel:thread`, a colon) by Slack's writes, a session's own clients (`cs_…`) by the first shown block.
-        -- Anything else stays blank, so it can be counted.
-        multiIf(position(tf.session_key, ':') > 0, 'slack', startsWith(tf.session_key, 'cs_'), 'session', '') AS shown_source,
+        -- Where the sender waits for the answer, from what proves it: a message from Slack (`via`) waits in Slack;
+        -- else where the gateway rendered the session (`session_kind`: thread → Slack, so one written in the app to a
+        -- Slack session is timed by Slack's first write too; api → the session's first shown block); else the runner's
+        -- `surface`; else a Slack key (runners before host protocol 9). Since protocol 9 every runner key is `cs_…`,
+        -- which proves nothing: left blank, so it can be counted.
+        multiIf(
+            og.via = 'slack', 'slack',
+            og.session_kind = 'thread', 'slack',
+            og.session_kind = 'api', 'session',
+            tf.slack_surface, 'slack',
+            position(tf.session_key, ':') > 0, 'slack',
+            ''
+        ) AS shown_source,
         multiIf(shown_source = 'slack', first_visible_at, shown_source = 'session', tf.shown_at, NULL) AS answer_shown_at,
         -- From the gateway's receipt: what the sender waited, queue included.
         dateDiff('millisecond', received_at, answer_shown_at) AS shown_ms,
@@ -409,6 +429,7 @@ SQL >
     LEFT JOIN trace_facts AS tr ON tr.trace_id = tf.trace_id
     LEFT JOIN dispatch_facts AS dp ON dp.dispatch_id = tf.public_turn_id
     LEFT JOIN prompt_facts AS pf ON pf.public_turn_id = tf.public_turn_id
+    LEFT JOIN origin_facts AS og ON og.dispatch_id = tf.public_turn_id
     LEFT JOIN turn_activity AS ta ON ta.turn_id = tf.turn_id
 
 NODE turns_all

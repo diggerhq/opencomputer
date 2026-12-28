@@ -1,0 +1,16 @@
+DESCRIPTION >
+    Fills `turn_origins` from each `dispatch.sent` with a public turn id and a `session_kind`, and where its message came from (`via`).
+
+NODE dispatch_origin
+SQL >
+    SELECT
+        dispatch_id,
+        event_id,
+        occurred_at AS dispatched_at,
+        JSONExtractString(data, 'session_kind') AS session_kind,
+        JSONExtractString(data, 'via') AS via
+    FROM calvin_events
+    WHERE event_name = 'dispatch.sent' AND startsWith(dispatch_id, 'tn_') AND session_kind != ''
+
+TYPE materialized
+DATASOURCE turn_origins
