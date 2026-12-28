@@ -289,6 +289,31 @@ describe('a message begun again from kept state never gets shorter', () => {
     expect(text(written[1]!)).toContain(SEEN + LATER + REST);
   });
 
+  it('what a woken state reads back from the log is old: it does not end the hold, and the first record that is new does', () => {
+    const d = begun(true);
+    const start = toReply(d.calls).at(-1)!;
+    const kept = keep(d, [start]);
+    // What the first driver went on to do, which the kept state does not know: b1 ended, and LATER of a block b2
+    // went out in the same message. The log has b1's end; the taker reads it first, from its kept cursor.
+    const t = taken(kept);
+    t.give({ type: 'done', call: start.n, ts: '5.0', earlier: true });
+    const before = t.calls.length;
+    t.heard({ t: 'live', kind: 'text', id: 'b1', delta: LATER });
+    t.give({ type: 'record', turn: 'tn_1', record: { t: 'block', phase: 'end', id: 'b1', kind: 'text' }, old: true });
+    t.pass(5_000);
+    expect(settle(t, before), 'the message may show a block after b1: written whole now, it could get shorter').toEqual([]);
+    expect(t.f.held, 'still held').toBeDefined();
+    // The block that is heard as it happens: the fold has all the message shows.
+    t.heard({ t: 'block', phase: 'start', id: 'b2', kind: 'text' });
+    t.heard({ t: 'live', kind: 'text', id: 'b2', delta: REST });
+    t.heard({ t: 'block', phase: 'end', id: 'b2', kind: 'text' });
+    expect(t.f.held).toBeUndefined();
+    const written = settle(t, before);
+    expect(written.map((c) => c.to === 'message' && c.intent.op)).toEqual(['stop', 'update']);
+    expect(text(written[1]!)).toContain(SEEN + LATER);
+    expect(text(written[1]!)).toContain(REST);
+  });
+
   it('a post that was out, in a workspace that does not stream', () => {
     const d = begun(false);
     const post = toReply(d.calls).at(-1)!;
