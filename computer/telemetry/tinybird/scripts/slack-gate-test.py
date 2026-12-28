@@ -221,6 +221,18 @@ code, text = run("--turns", "all=21", f"all={full}")
 check("one turn sent and not compared is a hold, though 20 are enough", code == 1 and "**all: hold: 21 turns sent, 20 with calls on both sides. 20 turns compared" in text, text)
 
 # A replay with no network between host and platform can fail the writer, not pass the gate.
+# Invalid flags must not silently turn a lower bound or a dropped turn into a pass.
+for args in [("--lower-bound", ""), ("--lower-bound", "  "), ("--turns", "all=21", "--turns", "all=20"),
+             ("--turns", "all=-1"), ("--turns", "all=oops")]:
+    with contextlib.redirect_stderr(io.StringIO()):
+        try:
+            code, _ = run(*args, f"all={full}")
+        except SystemExit as error:
+            code = error.code
+        except ValueError:
+            code = None
+    check(f"reject invalid gate flags {args}", code == 2)
+
 code, text = run("--lower-bound", "no network between host and platform", f"all={full}")
 check("a lower bound never passes: its heading says why, and a cohort without a rise says so", code == 1 and text.startswith("## Lower bound, no network between host and platform")
       and "**all: no rise (lower bound): 20 turns compared" in text and "**Lower bound, no network between host and platform: the gate is not passed by these rows.**" in text, text)

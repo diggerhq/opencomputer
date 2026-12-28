@@ -357,7 +357,16 @@ def main(argv: list[str]) -> int:
     cohorts = [spec(x) for x in a.cohorts]
     if unknown := set(seconds) - {name for name, *_ in cohorts}:
         p.error(f"--aa names no cohort: {', '.join(sorted(unknown))}")
-    sent = {name: int(n) for name, _, n in (x.partition("=") for x in a.turns)}
+    if a.lower_bound is not None and not a.lower_bound.strip():
+        p.error("--lower-bound needs a reason")
+    sent = {}
+    for value in a.turns:
+        name, _, n = value.partition("=")
+        if not name or not n.isdecimal():
+            p.error("--turns needs NAME=N with a nonnegative count")
+        if name in sent:
+            p.error(f"--turns repeated for {name}")
+        sent[name] = int(n)
     if unknown := set(sent) - {name for name, *_ in cohorts}:
         p.error(f"--turns names no cohort: {', '.join(sorted(unknown))}")
     ok, seen = True, []
