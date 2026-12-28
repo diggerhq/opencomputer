@@ -654,6 +654,7 @@ src/
     preview-socket.ts the socket that lets the host's preview proxy into a container's previewed ports
     send-file.ts      the send_file tool: workspace files → the thread
     post-card.ts      the post_card tool: json-render specs → Block Kit cards
+    display.ts        the one filter between the model and its readers: reminders, the prompt guard, secrets
     session-secrets.ts  a session's secrets: env file, redaction, the request_secret tool
   workspaces/       definitions, clones, worktree forks, housekeeping
   main.ts           the one-machine bot (Bolt, HTTP + OAuth install)
