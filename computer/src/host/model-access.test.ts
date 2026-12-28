@@ -7,6 +7,7 @@
 
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +17,13 @@ import type { Telemetry } from '../telemetry/emitter.js';
 import { lines } from '../ipc.js';
 import { spareKind } from '../model-key.js';
 import { hostModelAccess, type HostModelAccessDeps } from './model-access.js';
+
+/** `byId`: the build under test names sessions at the proxy by id, as the wire release will. */
+const wire = vi.hoisted(() => ({ byId: false }));
+vi.mock('./model-proxy.js', async (actual) => {
+  const m = await actual<typeof import('./model-proxy.js')>();
+  return { ...m, proxyName: (s: { key: string; sessionId?: string }) => (wire.byId ? (s.sessionId ?? s.key) : m.proxyName(s)) };
+});
 
 const PROXY_SRC = path.resolve(import.meta.dirname, '../../modelproxy');
 const GO = ['go', '/usr/local/go/bin/go'].find((g) => {
@@ -45,11 +53,11 @@ let proxy: ChildProcess | undefined;
 let cleanup: (() => unknown)[] = [];
 
 /** `bindingsFile`: the table a restart restores, every entry known and not credentialed (computer/modelproxy/persist.go). */
-async function startProxy(bindingsFile = '') {
+async function startProxy(bindingsFile = '', identity = 'cgroup') {
   const control = path.join(dir, 'control.sock');
   rmSync(control, { force: true });
   proxy = spawn(bin, ['-profiles', path.join(dir, 'profiles'), '-api-socket', path.join(dir, 'api.sock'), '-control-socket', control,
-    '-bindings-file', bindingsFile, '-hold-timeout', '1s', '-drain-timeout', '1s'], { stdio: 'ignore' });
+    '-identity', identity, '-bindings-file', bindingsFile, '-hold-timeout', '1s', '-drain-timeout', '1s'], { stdio: 'ignore' });
   await vi.waitFor(() => expect(existsSync(control)).toBe(true), { timeout: 5000 });
 }
 async function stopProxy() {
@@ -77,6 +85,31 @@ async function peek(): Promise<{ caller: string; sessionKey: string; mode: strin
   return bindings;
 }
 
+/** Bind callers as another host did before this one, over the control socket. */
+async function seed(binds: { caller: string; sessionKey: string; route: ModelRoute }[], release: string[] = []) {
+  const s = net.createConnection(path.join(dir, 'control.sock'));
+  let bound = 0;
+  await new Promise<void>((resolve, reject) => {
+    s.on('error', reject);
+    lines(s, (m) => {
+      if (m.t === 'refused') reject(new Error(m.code));
+      if (m.t === 'bound' && ++bound === binds.length) resolve();
+      if (m.t !== 'hello') return;
+      for (const caller of release) s.write(`${JSON.stringify({ t: 'release', caller })}\n`);
+      for (const { caller, sessionKey, route: { mode: _, ...r } } of binds as { caller: string; sessionKey: string; route: Extract<ModelRoute, { mode: 'profile' }> }[])
+        s.write(`${JSON.stringify({ t: 'bind', id: caller, caller, sessionKey, profile: r.profile, vars: r.vars, key: r.key })}\n`);
+    });
+  });
+  s.destroy();
+}
+
+/** A model request as a runner makes it: 401 when refused, 502 when it got as far as the upstream, which is not there. */
+const request = () =>
+  new Promise<number>((resolve, reject) => {
+    const r = http.get({ socketPath: path.join(dir, 'api.sock'), path: '/v1/models', headers: { 'x-api-key': 'ssh-placeholder' }, agent: false }, (res) => (res.resume(), resolve(res.statusCode!)));
+    r.on('error', reject);
+  });
+
 interface FakeRunner { id: string; sock: net.Socket; harness?: HarnessName; sent: HostToRunner[] }
 function fakeRunner(id: string, harness?: HarnessName): FakeRunner {
   const sent: HostToRunner[] = [];
@@ -93,7 +126,7 @@ function setup(o: Partial<HostModelAccessDeps> = {}) {
     controlSocket: path.join(dir, 'control.sock'),
     modelSocket: '/run/test/api.sock',
     toGateway: (m: HostToGateway) => out.push(m),
-    runner: (key: string) => runners.get(key),
+    runner: (s: { key: string }) => runners.get(s.key),
     creds: () => creds,
     exit: vi.fn(),
     unitExists: vi.fn(async () => true),
@@ -108,11 +141,11 @@ function setup(o: Partial<HostModelAccessDeps> = {}) {
   a.stop = () => (hosts.delete(host), stop());
   cleanup.push(() => a.stop());
   /** A runner `id` on `harness` serves `key` and is bound. */
-  const register = async (key: string, id: string, harness: HarnessName = 'claude') => {
+  const register = async (key: string, id: string, harness: HarnessName = 'claude', sessionId?: string) => {
     const r = fakeRunner(id, harness);
     runners.set(key, r);
-    a.registered(key, id, harness);
-    await a.ready(key);
+    a.registered({ key, sessionId }, id, harness);
+    await a.ready({ key });
     return r;
   };
   const up = () => vi.waitFor(() => expect(a.up).toBe(true), { timeout: 8000 });
@@ -131,6 +164,7 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     await startProxy();
   }, 180_000);
   afterEach(async () => {
+    wire.byId = false;
     for (const c of cleanup.reverse()) await c();
     cleanup = [];
     if (!proxy) await startProxy();
@@ -147,7 +181,7 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     await t.register('s1', 'r1');
     expect(t.out).toContainEqual({ t: 'model-bound', sessionKey: 's1', mode: 'profile', profile: 'claude-a', key: 'claude-a-key' });
     expect(await held('r1')).toEqual({ caller: 'r1', sessionKey: 's1', mode: 'profile', profile: 'claude-a', key: 'claude-a-key' });
-    const c = t.a.forRunner('s1', creds)!;
+    const c = t.a.forRunner({ key: 's1' }, creds)!;
     expect(c).toEqual({ slackBotToken: 'xoxb', slackBotUserId: 'B', model: { profile: 'claude-a', key: 'claude-a-key', harness: claudeKey,
       endpoint: { unixSocket: '/run/test/api.sock' }, placeholder: 'ssh-placeholder' } });
     expect(JSON.stringify(c)).not.toMatch(/sk-test|never-forwarded/);
@@ -159,28 +193,28 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     await t.up();
     t.a.onGateway(welcome({ claude: route('claude-a') }));
     const r = await t.register('s3', 'r3');
-    await t.a.delivered('s3', creds, undefined, 'claude');
+    await t.a.delivered({ key: 's3' }, creds, undefined, 'claude');
     t.a.onGateway({ t: 'model', sessionKey: 's3', model: route('claude-b', 'sk-test-2') });
-    await t.a.ready('s3');
+    await t.a.ready({ key: 's3' });
     expect(await held('r3')).toMatchObject({ sessionKey: 's3', profile: 'claude-b', key: 'claude-b-key' });
     expect(r.sent.at(-1)).toMatchObject({ t: 'credentials', credentials: { model: { profile: 'claude-b' } } });
     expect(t.deps.exit).not.toHaveBeenCalled();
 
     // The same route again changes nothing. (held() reconnects, and the host binds again: wait for that first.)
-    await t.a.ready('s3');
+    await t.a.ready({ key: 's3' });
     const n = r.sent.length;
-    await t.a.delivered('s3', creds, route('claude-b', 'sk-test-2'), 'claude');
+    await t.a.delivered({ key: 's3' }, creds, route('claude-b', 'sk-test-2'), 'claude');
     expect(r.sent.length).toBe(n);
 
     await t.up();
     t.a.onGateway({ t: 'model', sessionKey: 's3', model: route('claude-c') });
-    await t.a.ready('s3');
-    expect(t.deps.exit).toHaveBeenCalledWith('s3');
+    await t.a.ready({ key: 's3' });
+    expect(t.deps.exit).toHaveBeenCalledWith(expect.objectContaining({ key: 's3' }));
     expect(await held('r3')).toMatchObject({ profile: 'claude-c' });
 
     await t.up();
     t.a.onGateway({ t: 'model', sessionKey: 's3', model: { mode: 'refuse', reason: 'limit' } });
-    await t.a.ready('s3');
+    await t.a.ready({ key: 's3' });
     expect(t.deps.exit).toHaveBeenCalledTimes(1);
     expect((await held('r3'))?.mode).toBe('refuse');
   });
@@ -193,7 +227,7 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     t.a.onGateway({ t: 'model', sessionKey: 'own', model: route('claude-a', 'sk-own', 'own-key') });
     await t.register('own', 'r-o');
     t.a.onGateway({ t: 'credentials', credentials: creds, models: { claude: route('claude-b') } });
-    await t.a.ready('on-models');
+    await t.a.ready({ key: 'on-models' });
     const b = await peek();
     expect(b.find((x) => x.caller === 'r-m')).toMatchObject({ profile: 'claude-b' });
     expect(b.find((x) => x.caller === 'r-o')).toMatchObject({ profile: 'claude-a', key: 'own-key' });
@@ -216,25 +250,126 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
 
     const u = setup();
     const runners = [['s8', fakeRunner('r8')], ['api', fakeRunner('r9')]] as const;
-    for (const [k, r] of runners) u.runners.set(k, r), u.a.registered(k, r.id, 'claude', true); // found before the proxy and the gateway say hello
+    for (const [k, r] of runners) u.runners.set(k, r), u.a.registered({ key: k }, r.id, 'claude', true); // found before the proxy and the gateway say hello
     await u.up();
     expect(u.out).toEqual([]);
     u.a.onGateway(welcome({ claude: route('claude-a') }));
-    await u.a.ready('s8');
+    await u.a.ready({ key: 's8' });
     expect(u.out).toEqual([{ t: 'model-bound', sessionKey: 's8', mode: 'profile', profile: 'claude-a', key: 'claude-a-key' }]);
-    expect(u.a.forRunner('s8', creds)?.model).toMatchObject({ profile: 'claude-a' });
-    expect(u.a.forRunner('api', creds)?.model).toBeUndefined(); // on another credential: kept until its own route comes
+    expect(u.a.forRunner({ key: 's8' }, creds)?.model).toMatchObject({ profile: 'claude-a' });
+    expect(u.a.forRunner({ key: 'api' }, creds)?.model).toBeUndefined(); // on another credential: kept until its own route comes
 
     // An opc turn reaches its runner over the session API, with no delivery (api-host.ts `routed`): it is bound before the call goes on.
-    await u.a.called('api');
+    await u.a.called({ key: 'api' });
     expect(u.out.at(-1)).toEqual({ t: 'model-bound', sessionKey: 'api', mode: 'profile', profile: 'claude-a', key: 'claude-a-key' });
-    expect(u.a.forRunner('api', creds)?.model).toMatchObject({ profile: 'claude-a' });
+    expect(u.a.forRunner({ key: 'api' }, creds)?.model).toMatchObject({ profile: 'claude-a' });
     const n = u.out.length;
-    await u.a.called('api'); // a runner already settled: nothing again
+    await u.a.called({ key: 'api' }); // a runner already settled: nothing again
     expect(u.out.length).toBe(n);
     await stopProxy();
     rmSync(file, { force: true });
   }, 30_000);
+
+  // Two sessions, on `models` and on its own route, as the host before this one bound them; then the host restarts.
+  const A = { key: 'C1:1.1', sessionId: 'cs_aaaaaaaaaaaaaaaa' };
+  const B = { key: 'C1:2.2', sessionId: 'cs_bbbbbbbbbbbbbbbb' };
+  const ownRoute = route('claude-a', 'sk-own', 'own-key');
+  const boundBy = (name: 'key' | 'sessionId') => [
+    { caller: 'ra', sessionKey: A[name], route: route('claude-a') },
+    { caller: 'rb', sessionKey: B[name], route: ownRoute },
+  ];
+  const listed = async () => (await peek()).filter((b) => b.caller === 'ra' || b.caller === 'rb').sort((x, y) => (x.caller < y.caller ? -1 : 1));
+  const asListed = (name: 'key' | 'sessionId') => boundBy(name).map((b) => ({ caller: b.caller, sessionKey: b.sessionKey, mode: 'profile', profile: 'claude-a', key: b.route.mode === 'profile' ? b.route.key : '' }));
+  /** This host, started with both runners there. */
+  function restarted() {
+    const t = setup();
+    for (const [s, id] of [[A, 'ra'], [B, 'rb']] as const) t.runners.set(s.key, fakeRunner(id)), t.a.registered(s, id, 'claude', true);
+    return t;
+  }
+
+  it('a host restart keeps every binding: the same names and credentials, before a delivery and after it', async () => {
+    await seed(boundBy('key'));
+    const t = restarted();
+    await t.up();
+    t.a.onGateway(welcome({ claude: route('claude-a') }));
+    await t.a.ready(A);
+    expect(await listed()).toEqual(asListed('key'));
+    await t.up();
+    expect((await t.a.delivered(B, creds, ownRoute))?.model).toMatchObject({ profile: 'claude-a', key: 'own-key' });
+    expect((await t.a.delivered(A, creds, undefined))?.model).toMatchObject({ profile: 'claude-a', key: 'claude-a-key' });
+    expect(await listed()).toEqual(asListed('key'));
+    expect(t.emit.mock.calls.filter(([n, f]) => n === 'model.profile_refused' || (f as { data?: { action?: string } }).data?.action === 'release')).toEqual([]);
+  });
+
+  it.each([
+    ['the wire release, over callers bound by key', 'key', 'sessionId'],
+    ['a host rolled back from it, over callers bound by id', 'sessionId', 'key'],
+  ] as const)('%s: each is released and bound again under the new name, on its own credential', async (_, before, after) => {
+    wire.byId = after === 'sessionId';
+    await seed(boundBy(before));
+    const t = restarted();
+    await t.up();
+    t.a.onGateway(welcome({ claude: route('claude-a') }));
+    await t.a.ready(A); // on `models`: at once
+    expect(await listed()).toEqual([asListed(after)[0], asListed(before)[1]]); // on its own route: kept until that arrives
+    await t.up();
+    expect((await t.a.delivered(B, creds, ownRoute))?.model).toMatchObject({ profile: 'claude-a', key: 'own-key' });
+    expect(await listed()).toEqual(asListed(after));
+    expect(t.emit).not.toHaveBeenCalledWith('model.profile_refused', expect.anything());
+    expect(t.out.filter((m) => m.t === 'model-bound').every((m) => m.sessionKey === A.key || m.sessionKey === B.key)).toBe(true); // protocol 8 to the gateway, either way
+  });
+
+  it("a thread whose row got a new id keeps its route, and is bound by the id its last delivery said", async () => {
+    wire.byId = true;
+    const t = setup();
+    await t.up();
+    await t.a.delivered(B, creds, ownRoute);
+    await t.register(B.key, 'rb', 'claude', B.sessionId);
+    const next = { key: B.key, sessionId: 'cs_cccccccccccccccc' };
+    expect((await t.a.delivered(next, creds, undefined))?.model).toMatchObject({ key: 'own-key' });
+    await vi.waitFor(async () => expect(await held('rb')).toMatchObject({ sessionKey: next.sessionId, key: 'own-key' }), { timeout: 8000 }); // from the next hello on
+  });
+
+  it.each(['key', 'sessionId'] as const)('a turn after a restart is not refused (its caller bound by %s before)', async (before) => {
+    await stopProxy();
+    await startProxy('', 'single');
+    await seed([{ caller: 'single', sessionKey: A[before], route: route('claude-a') }]);
+    expect(await request()).toBe(502);
+    const t = setup({ single: true });
+    t.runners.set(A.key, fakeRunner('ra'));
+    t.a.registered(A, 'ra', 'claude', true);
+    await t.up();
+    expect(await request()).toBe(502); // before the gateway's welcome, on the binding it had
+    t.a.onGateway(welcome({ claude: route('claude-a') }));
+    const [status] = await Promise.all([request(), t.a.delivered(A, creds, undefined)]); // as it is bound again
+    expect([status, await request()]).toEqual([502, 502]);
+    t.a.onGateway({ t: 'model', sessionKey: A.key, model: { mode: 'refuse', reason: 'limit' } });
+    await t.a.ready(A);
+    expect(await request()).toBe(401); // what a refused one gets
+    await stopProxy();
+  }, 30_000);
+
+  it("a found runner that says another session is its own never gets that session's credential: the proxy refuses the bind, and its binding stays", async () => {
+    await seed([boundBy('key')[0]]); // `ra` serves A
+    const t = setup();
+    t.runners.set(B.key, fakeRunner('ra'));
+    t.a.registered(B, 'ra', 'claude', true); // and says B
+    await t.up();
+    t.a.onGateway(welcome({ claude: route('claude-a') }));
+    await t.a.delivered(B, creds, ownRoute);
+    await vi.waitFor(() => expect(t.emit).toHaveBeenCalledWith('model.profile_refused', expect.objectContaining({ session_key: B.key, data: { caller: 'ra', code: 'caller_in_use' } })));
+    expect(await held('ra')).toEqual(asListed('key')[0]);
+    expect(t.out.filter((m) => m.t === 'model-bound')).toEqual([]);
+  });
+
+  it('a caller this host bound itself is taken back on the next hello, whatever name the proxy lists (a release lost with its connection)', async () => {
+    const t = setup();
+    await t.up();
+    t.a.onGateway(welcome({ claude: route('claude-a') }));
+    await t.register(A.key, 'ra', 'claude', A.sessionId);
+    await seed([{ caller: 'ra', sessionKey: 'spare/ra', route: route('claude-a') }], ['ra']);
+    await vi.waitFor(async () => expect(await held('ra')).toMatchObject({ sessionKey: A.key }), { timeout: 8000 });
+  });
 
   it('re-hello: a proxy that restarts empty gets every held bind again; while down the host advertises no profiles', async () => {
     const t = setup();
@@ -266,12 +401,12 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     await t.a.spare('sp1');
     expect(await held('sp1')).toEqual({ caller: 'sp1', sessionKey: 'spare/sp1', mode: 'profile', profile: 'claude-a', key: 'claude-a-key' });
     expect(t.out.filter((m) => m.t === 'model-bound')).toEqual([]); // a spare is no session
-    expect(t.a.forRunner('', creds)?.model).toMatchObject({ harness: claudeKey });
-    expect(t.a.kind('s7', 'claude')).toBe(spareKind('claude', claudeKey));
+    expect(t.a.forRunner({ key: '' }, creds)?.model).toMatchObject({ harness: claudeKey });
+    expect(t.a.kind({ key: 's7' }, 'claude')).toBe(spareKind('claude', claudeKey));
     t.a.onGateway({ t: 'model', sessionKey: 's8', model: route('claude-c') });
-    expect(t.a.kind('s8', 'claude')).not.toBe(t.a.kind('s7', 'claude'));
+    expect(t.a.kind({ key: 's8' }, 'claude')).not.toBe(t.a.kind({ key: 's7' }, 'claude'));
     await t.up();
-    await t.a.claim('sp1', 's7', 'claude');
+    await t.a.claim('sp1', { key: 's7' }, 'claude');
     expect(await held('sp1')).toMatchObject({ sessionKey: 's7', profile: 'claude-a' });
 
     await t.up();

@@ -94,7 +94,7 @@ export interface SpareDeps {
   saved?(person: string, key: string): boolean;
   runRoot(id: string): RunRoot;
   /** The model proxy's binding of a spare (model-access.ts): `spare` before it is made, rejecting when it was not bound; `closed` when it did not come up. */
-  models: { spare(id: string): Promise<void>; closed(key: string, id: string): void };
+  models: { spare(id: string): Promise<void>; closed(id: string): void };
   version: string;
   /** The session's journal, socket (below `run`) and token for this runner; undefined off the API. */
   mint(spec: SessionSpec, runnerId: string, run: RunRoot): Promise<RunnerApi | undefined>;
@@ -246,7 +246,7 @@ export function sandboxSpares(d: SpareDeps) {
         throw e;
       }
     } catch (e) {
-      if (bound) d.models.closed('', id); // never adopted: no closing connection releases it
+      if (bound) d.models.closed(id); // never adopted: no closing connection releases it
       await drop(id);
       throw e;
     } finally {

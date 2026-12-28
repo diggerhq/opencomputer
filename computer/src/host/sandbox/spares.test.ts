@@ -37,7 +37,7 @@ function rig(o: { settleMs?: number; deferMs?: number; fail?: Partial<Record<'cr
         proxy.push(`spare ${id} after ${log.length}`);
         if (o.unbound) throw new Error('not bound');
       },
-      closed: (key, id) => void proxy.push(`closed '${key}' ${id}`),
+      closed: (id) => void proxy.push(`closed ${id}`),
     },
     deleteRun: async (id) => (rmSync(runRoot(id), { recursive: true, force: true }), step(`deleteRun ${id}`, true)),
     containers: {

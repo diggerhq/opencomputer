@@ -189,7 +189,7 @@ export function runnerStarts(d: StartDeps) {
           d.pool.changed(r);
         }
         sock.on('close', () => d.closed(r));
-        const c = o.first ?? d.models.forRunner(r.key, d.creds(), r.harness);
+        const c = o.first ?? d.models.forRunner(r, d.creds(), r.harness);
         if (c) send(sock, { t: 'credentials', credentials: c } satisfies HostToRunner);
         resolve(r);
       };
@@ -245,7 +245,7 @@ export function runnerStarts(d: StartDeps) {
     let bound: Bound | undefined;
     const got = await claimSpare<Runner>({
       take: () => {
-        const t = d.pool.take(d.models.kind(spec.key, 'claude'), codex); // of its route's spare kind (C6); Codex any
+        const t = d.pool.take(d.models.kind(spec, 'claude'), codex); // of its route's spare kind (C6); Codex any
         if (typeof t !== 'string') taken = t;
         return t;
       },
@@ -261,8 +261,8 @@ export function runnerStarts(d: StartDeps) {
       },
       claim: async (r, forkPath) => {
         // As a claim outside a container: bound to the session at the model proxy first (C6), then Claude's credentials before the claim, Codex's after.
-        await d.models.claim(r.id, spec.key, spec.harness ?? 'claude');
-        const c = first ?? d.models.forRunner(spec.key, d.creds(), spec.harness ?? 'claude');
+        await d.models.claim(r.id, spec, spec.harness ?? 'claude');
+        const c = first ?? d.models.forRunner(spec, d.creds(), spec.harness ?? 'claude');
         if (c && !codex) send(r.sock, { t: 'credentials', credentials: c } satisfies HostToRunner);
         const t1 = Date.now();
         await call(r, { t: 'claim', session: { ...bound!.session, forkPath }, api: bound!.api }, 5000);
@@ -336,12 +336,12 @@ export function runnerStarts(d: StartDeps) {
       const t0 = Date.now();
       const got = await claimSpare<Runner>({
         // Refill as soon as the spare is ours: the fork and the claim take seconds, in which another session may arrive.
-        take: () => { const t = d.pool.take(d.models.kind(spec.key, 'claude'), codex); d.fillPool(); return t; },
+        take: () => { const t = d.pool.take(d.models.kind(spec, 'claude'), codex); d.fillPool(); return t; },
         fork: async () => existing ?? d.inFork(f, () => forkFor(tm, spec, f)),
         claim: async (r, forkPath) => {
           // Bound to the session first (C6); Claude's credentials go before the claim, Codex's after (its claim drops the spare's).
-          await d.models.claim(r.id, spec.key, spec.harness ?? 'claude');
-          const c = first ?? d.models.forRunner(spec.key, d.creds(), spec.harness ?? 'claude');
+          await d.models.claim(r.id, spec, spec.harness ?? 'claude');
+          const c = first ?? d.models.forRunner(spec, d.creds(), spec.harness ?? 'claude');
           if (c && !codex) send(r.sock, { t: 'credentials', credentials: c } satisfies HostToRunner);
           await call(r, { t: 'claim', session: { ...spec, forkPath }, api: await d.mint(spec, r.id) }, 5000);
           if (c && codex) send(r.sock, { t: 'credentials', credentials: c } satisfies HostToRunner);
@@ -411,7 +411,7 @@ export function runnerStarts(d: StartDeps) {
     const id = newRunnerId();
     await d.models.spare(id);
     await launchRunner({ id, socket: socketFor(d.run, id), version: d.version }, d.launch).then((sock) => adopt(id, sock))
-      .catch((e) => (d.models.closed('', id), Promise.reject(e)));
+      .catch((e) => (d.models.closed(id), Promise.reject(e)));
     tm.emit('pool.spare_started', { data: { launch_mode: d.launch.mode } });
   }
 

@@ -139,10 +139,10 @@ const forkContext = new AsyncLocalStorage<Fields>();
 observeWorkspaces(workspaceTelemetry(tm, () => forkContext.getStore()));
 
 /** The organization's credentials and people, as the gateway last sent them. */
-const org = gatewayUpdates({ runners: () => runners.values(), spares: () => pool.spares, forRunner: (key, c) => subs.forRunner(key, c),
+const org = gatewayUpdates({ runners: () => runners.values(), spares: () => pool.spares, forRunner: (s, c) => subs.forRunner(s, c),
   fillPool: () => fillPool(), prepare: (p) => workspacesEnabled() && prepareInBackground(p) });
 const subs = hostModelAccess({ controlSocket: config.modelProxy, modelSocket: config.modelSocket, single: LAUNCH !== 'systemd' && LAUNCH !== 'podman',
-  toGateway, tm, runner: (key) => runners.named(key), creds: () => org.creds, exit: switchRunner, unitExists: (id) => unitExists(id, LAUNCH, env),
+  toGateway, tm, runner: (s) => runners.find(s), creds: () => org.creds, exit: switchRunner, unitExists: (id) => unitExists(id, LAUNCH, env),
   rehello: () => link.redial(), codexBin: codexBin(env) });
 
 // ---------------------------------------------------------------- runners
@@ -170,7 +170,7 @@ function exitRunner(sock: net.Socket) {
   sock.end();
 }
 /** A busy one is only told to go (its turn ends at its next model call); an idle one is closed as well. */
-function switchRunner(key: string, r = runners.named(key)) {
+function switchRunner(s: SessionNames, r = runners.find(s)) {
   if (r) (r.switching = true), r.report?.status === 'busy' ? send(r.sock, { t: 'exit' } satisfies HostToRunner) : exitRunner(r.sock);
 }
 /** Its session's epoch moved on (api-host `epoch`): end its turn now, then exit; killed after 10 s (a container: stopped with no grace). */
@@ -236,14 +236,14 @@ function register(r: Runner, found?: { writes?: string }) {
     return `it is not the API writer of its session as the host knows it (it says ${found?.writes ?? 'none'})`;
   }
   for (const old of runners.add(r)) exitRunner(old.sock);
-  subs.registered(r.key, r.id, r.harness, !!found);
+  subs.registered(r, r.id, r.harness, !!found);
   if (!found) api.up(r.id);
 }
 
 function runnerClosed(r: Runner) {
   keptIdleMs.delete(r.id);
   for (const c of r.calls.values()) c({ ok: false, error: 'runner gone' });
-  if (!stopping) api.down(r.id), subs.closed(r.key, r.id);
+  if (!stopping) api.down(r.id), subs.closed(r.id);
   if (!r.key) {
     pool.gone(r);
     // A spare that leaves a `podman` host is Removed (sandbox/spares.ts), whatever made it go; the next host removes what this one leaves.
@@ -371,7 +371,7 @@ const api = apiHost({ dataDir: HOST_DATA, stateDir: path.join(HOST_DATA, 'state'
   },
   dial: LAUNCH === 'podman' ? checkedDial({ uid: runnerUser(RUNNER_USER)?.uid }) : undefined, // a container's sockets are its user's (checked-socket.ts)
   forkPath: (spec) => runners.find(spec)?.report?.forkPath,
-  routed: async (id) => { const r = [...runners.values()].find((x) => x.id === id); if (r) await subs.called(r.key); }, // model-access.ts `called`
+  routed: async (id) => { const r = [...runners.values()].find((x) => x.id === id); if (r) await subs.called(r); }, // model-access.ts `called`
   wire: wireFor({ launch: LAUNCH, user: runnerUser(RUNNER_USER), systemdRun: config.systemdRun, path: config.runnerPath,
     stateDir: path.join(HOST_DATA, 'state', 'uploads'), files: sandbox?.files, terminal: sandbox?.terminal }), sandbox: sandbox?.place, telemetry: tm });
 setInterval(() => {
@@ -446,13 +446,13 @@ async function onGateway(m: GatewayToHost) {
 /** Work 084: start the session's runner for the API (`start`, an `api` call that needs the agent), or find it running; tell it the credentials, secrets and preview ports; its status. */
 async function startSession(spec: SessionSpec, o: StartOptions) {
   const f = traceFields(spec);
-  const credentials = await subs.delivered(spec.key, o.credentials, o.model, spec.harness);
+  const credentials = await subs.delivered(spec, o.credentials, o.model, spec.harness);
   for (let attempt = 0; ; attempt++) {
     let r = await ensureRunner(spec, f, credentials);
     if (r.switching || (r.harness ?? 'claude') !== (spec.harness ?? 'claude')) {
       // On the other harness or route still (busy past the switch's wait, or started before it): not told this start.
       if (attempt) throw new Error(`session ${spec.key}: its runner is still on its previous agent or model; try again when its turn ends`);
-      switchRunner(spec.key, r);
+      switchRunner(spec, r);
       await closed(r.sock); // at most 5 s
       continue;
     }
@@ -461,7 +461,7 @@ async function startSession(spec: SessionSpec, o: StartOptions) {
       await closed(r.sock);
       r = await ensureRunner(spec, f, credentials);
     }
-    await subs.ready(r.key); // its bind answered: its first model request finds it
+    await subs.ready(r); // its bind answered: its first model request finds it
     const cold = r.cold;
     r.cold = undefined;
     // The gateway supplies the Slack installation for this workspace with each start; absent, the runner keeps the welcome's.
