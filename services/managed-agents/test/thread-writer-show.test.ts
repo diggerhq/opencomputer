@@ -8,6 +8,8 @@ import { owePost, sendPost } from "../src/actors/thread-writer/posts.js";
 import { named, SlackPlace } from "../src/actors/thread-writer/slack-thread.js";
 import { SlackApiError, type slackRequest } from "../src/channels/slack-api.js";
 import { Dispatch, dispatchTable } from "../src/durable/dispatch.js";
+import { STEPS } from "../src/actors/thread-writer/store.js";
+import { alarms as clock } from "../src/durable/alarms.js";
 import { migrate } from "../src/durable/migrations.js";
 import { owed } from "../src/durable/outbox.js";
 import type { Sql } from "../src/durable/sql.js";
@@ -777,6 +779,69 @@ describe("the failure outbox", () => {
     }
     return events;
   };
+
+  it("keeps the first missing answer across cold alarms and delivers a session restored at minute nine", async () => {
+    const db = sqlite();
+    migrate(db, STEPS);
+    const from = Date.now();
+    const minute = 60_000;
+    const delivered: string[] = [];
+    const dropped: unknown[] = [];
+    const emit = (event: string, fields = {}) => {
+      if (event === "thread.lost_dropped") dropped.push(fields);
+    };
+    for (const session of ["gone", "rebuilt", "live"]) oweLost(db, { ...to, session }, session, { what: "reply" });
+    const wake = async (at: number) => {
+      vi.setSystemTime(from + at * minute);
+      // Fresh outbox instance over the same storage. No in-memory state survives.
+      const sql: Sql = { ...db };
+      migrate(sql, STEPS);
+      const record = async (r: LostRecord) => {
+        const id = r.params.sessionId;
+        if (id === "gone" || (id === "rebuilt" && at < 9)) return "session_not_found";
+        delivered.push(id);
+        return undefined;
+      };
+      await clock.run(sql, Date.now(), { owed: () => owed.run(sql, (_, body) => sendLost(sql, body as LostRecord, record, emit), Date.now(), emit) });
+    };
+    for (const at of [0, 1, 6, 9]) await wake(at);
+    expect(delivered).toEqual(["live"]);
+    expect(dropped).toEqual([]);
+    expect(db.exec("SELECT at FROM lost_gone")).toEqual([{ at: from }, { at: from }]);
+    await wake(21);
+    expect(delivered).toEqual(["live", "rebuilt"]);
+    expect(dropped).toEqual([{ reason: "gone", kind: "message", age_ms: 21 * minute }]);
+    expect(owed.groups(db)).toEqual([]);
+    expect(db.exec("SELECT key FROM lost_gone")).toEqual([]);
+  });
+
+  it("counts ten minutes from the first missing answer, even if that answer came hours after enqueue", async () => {
+    const sql = sqlite();
+    migrate(sql, STEPS);
+    oweLost(sql, to, "ses_a/one", { what: "reply" });
+    const r = owed.waiting(sql, LOST).first as LostRecord;
+    const record = async () => "session_not_found";
+    const emit = vi.fn();
+    const first = Date.now() + 2 * 3_600_000;
+    for (const elapsed of [0, 599_999]) {
+      vi.setSystemTime(first + elapsed);
+      await expect(sendLost({ ...sql }, r, record, emit)).rejects.toThrow("session_not_found");
+    }
+    expect(emit).not.toHaveBeenCalled();
+    vi.setSystemTime(first + 600_000);
+    await sendLost({ ...sql }, r, record, emit);
+    expect(emit).toHaveBeenCalledExactlyOnceWith("thread.lost_dropped", expect.objectContaining({ reason: "gone" }), "warn");
+  });
+
+  it("only the local deadline can expire a record, even if the host answers late", async () => {
+    const sql = sqlite();
+    migrate(sql, STEPS);
+    oweLost(sql, to, "ses_a/one", { what: "reply" });
+    const r = owed.waiting(sql, LOST).first as LostRecord;
+    const emit = vi.fn();
+    await expect(sendLost(sql, r, async () => "late", emit)).rejects.toThrow("late");
+    expect(emit).not.toHaveBeenCalled();
+  });
 
   it("drops the records of a session the host has not had for ten minutes, each with one event, and no other session's", async () => {
     const sql = sqlite();
