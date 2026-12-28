@@ -1,7 +1,37 @@
 DESCRIPTION >
-    Design 029 4.8, step 0c: what a person in Slack waits for, `[since, until)`, from raw timestamps. One row per `moment`, `start` and `split`: `n`, p50, p95, p99 and max in ms, and what is not in them: `missing` (a time that should be there is not), `negative` (the clocks disagree: left out of the percentiles), `failed` and `rate_limited` calls. `start` is what the message found: `cold` (no machine to take it: `dispatch.parked`), `new` (the runner's first turn), `warm`, `unknown` (it never reached a runner that says which message it has), `held` (acknowledged twice: it waited for someone to allow its sender, so its times hold that person's wait and stay out of the other rows). The join: a message's `tn_` id is `dispatch_id` on `ack.done` and `dispatch.*` and `public_turn_id` on the runner's `delivery.received`, `prompt.pushed`, `input.delivered` and `turn.started`; `turn_id` joins the turn's writes, files and cards. A steer has the first three alone and starts no turn, so it is in `send_to_input` (`split = steer`) and in no reply moment. Only Slack threads (the gateway's rows by `surface`, the runner's by a `session_key` with a colon, which is its key until design 029 W1), and for messages only people's: agents and schedules send no Slack message, and an agent's post into another thread (`ack.done` with `by = agent`) is nobody's wait. Felt moments: `send_to_status`, `send_to_input`, `send_to_first_text`, `send_to_final`, `start_to_first_text`, `text_lag` (oldest text in a write heard → confirmed), `end_to_final`, `file_shown` (`split`: size), `card_shown`. Hops, in order: `hop_received`, `hop_accepted`, `hop_sent`, `hop_runner`, `hop_pushed`, `hop_started`, `hop_input`, `hop_first_heard`, `hop_filters`, `hop_flush`, `hop_slack`. `call_*` is every Slack call by kind, whose `event_id` is the operation's id. `one_clock` is false where the two times come from two machines, so the difference carries their clocks' error. Never add percentiles: a longer moment has its own row. Read a window that ended some hours ago, or running turns count as missing. Slack's answer stands for what was shown; when a client painted it is not known. Rows from before the stamps shipped count as missing where they lack one. Synthetic traffic is excluded unless `include_synthetic`.
+    Design 029 4.8, step 0c: what a person in Slack waits for, `[since, until)`, from raw timestamps. One row per `moment`, `start` and `split`: `n`, p50, p95, p99 and max in ms, and what is not in them: `missing` (a time that should be there is not), `negative` (the clocks disagree: left out of the percentiles), `failed` and `rate_limited` calls. `start` is what the message found: `cold` (no machine to take it: `dispatch.parked`), `new` (the runner's first turn), `warm`, `unknown` (it never reached a runner that says which message it has), `held` (acknowledged twice: it waited for someone to allow its sender, so its times hold that person's wait and stay out of the other rows). The join: a message's `tn_` id is `dispatch_id` on `ack.done` and `dispatch.*` and `public_turn_id` on the runner's `delivery.received`, `prompt.pushed`, `input.delivered` and `turn.started`; `turn_id` joins the turn's writes, files and cards. A steer has the first three alone and starts no turn, so it is in `send_to_input` (`split = steer`) and in no reply moment. Only Slack threads: the gateway's rows by `surface`, the runner's by belonging to one of those (its message's `tn_` id, that message's turn, or the same `session_key`), whatever its key looks like; rows from before 0b by the Slack key all of them had. And for messages only people's: agents and schedules send no Slack message, and an agent's post into another thread (`ack.done` with `by = agent`) is nobody's wait. Felt moments: `send_to_status`, `send_to_input`, `send_to_first_text`, `send_to_final`, `start_to_first_text`, `text_lag` (oldest text in a write heard → confirmed), `end_to_final`, `file_shown` (`split`: size), `card_shown`. Hops, in order: `hop_received`, `hop_accepted`, `hop_sent`, `hop_runner`, `hop_pushed`, `hop_started`, `hop_input`, `hop_first_heard`, `hop_filters`, `hop_flush`, `hop_slack`. `call_*` is every Slack call by kind, whose `event_id` is the operation's id. `one_clock` is false where the two times come from two machines, so the difference carries their clocks' error. Never add percentiles: a longer moment has its own row. Read a window that ended some hours ago, or running turns count as missing. Slack's answer stands for what was shown; when a client painted it is not known. Rows from before the stamps shipped count as missing where they lack one. Synthetic traffic is excluded unless `include_synthetic`.
 
 TOKEN "calvin_read" READ
+
+NODE sc_slack
+DESCRIPTION >
+    What the gateway says is Slack's: the `tn_` id and the session of each of its rows with `surface = 'slack'`. The runner's rows are let in by these, not by what their key looks like: its key is the session id after design 029 W1, and it does not know Slack.
+SQL >
+    %
+    SELECT DISTINCT dispatch_id AS tn, session_key AS session
+    FROM calvin_events
+    WHERE
+        service_name = 'gateway'
+        AND surface = 'slack'
+        AND event_name IN ('ack.done', 'dispatch.parked', 'dispatch.sent')
+        AND occurred_at >= {{ DateTime(since, required=True) }}
+        AND occurred_at < {{ DateTime(until, required=True) }} + INTERVAL 6 HOUR
+        {% if defined(org_id) %} AND org_id = {{ String(org_id) }} {% end %}
+
+NODE sc_slack_turns
+DESCRIPTION >
+    The runner's turns of those messages: `turn_id` is all a turn's writes, files and cards carry.
+SQL >
+    %
+    SELECT DISTINCT turn_id
+    FROM calvin_events
+    WHERE
+        event_name = 'turn.started'
+        AND turn_id != ''
+        AND JSONExtractString(data, 'public_turn_id') IN (SELECT tn FROM sc_slack WHERE tn != '')
+        AND occurred_at >= {{ DateTime(since, required=True) }}
+        AND occurred_at < {{ DateTime(until, required=True) }} + INTERVAL 6 HOUR
+        {% if defined(org_id) %} AND org_id = {{ String(org_id) }} {% end %}
 
 NODE sc_events
 DESCRIPTION >
@@ -12,8 +42,18 @@ SQL >
     FROM calvin_events
     WHERE
         event_name IN ('ack.done', 'dispatch.parked', 'dispatch.sent', 'delivery.received', 'prompt.pushed', 'input.delivered', 'turn.started', 'turn.ended', 'turn.closed', 'surface.call', 'file.posted', 'card.posted')
-        -- The runner's rows, and the gateway's from before 0b, have the Slack key; the gateway's since have the session id and the session's surface.
-        AND (position(session_key, ':') > 0 OR (service_name = 'gateway' AND surface = 'slack'))
+        AND (
+            -- The gateway's rows say it themselves.
+            (service_name = 'gateway' AND surface = 'slack')
+            -- The others belong to a message, a turn or a session the gateway named (`sc_slack`). The last is what lets in a write outside any turn.
+            OR (service_name != 'gateway' AND (
+                JSONExtractString(data, 'public_turn_id') IN (SELECT tn FROM sc_slack WHERE tn != '')
+                OR turn_id IN (SELECT turn_id FROM sc_slack_turns)
+                OR session_key IN (SELECT session FROM sc_slack WHERE session != '')
+            ))
+            -- Rows from before 0b: every service had the Slack key, and the acknowledgement no `tn_` id to belong by. No new row has such a key once the runner's is the session id.
+            OR position(session_key, ':') > 0
+        )
         AND occurred_at >= {{ DateTime(since, required=True) }}
         AND occurred_at < {{ DateTime(until, required=True) }} + INTERVAL 6 HOUR
         {% if defined(org_id) %} AND org_id = {{ String(org_id) }} {% end %}
