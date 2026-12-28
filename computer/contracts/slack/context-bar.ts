@@ -11,10 +11,10 @@ export interface ContextBarItem {
   icon: string;
 }
 
-/** `branch`: the folder's git branch, when it has one. */
-export function contextBar(s: { cwd: string; branch?: string; model?: string; mode: string; costUsd: number; ctxTokens: number }): ContextBarItem[] {
+/** `branch`: the folder's git branch, when it has one. `cwd` unset: the folder is not known, and is not shown. */
+export function contextBar(s: { cwd?: string; branch?: string; model?: string; mode: string; costUsd: number; ctxTokens: number }): ContextBarItem[] {
   return [
-    { key: 'cwd', label: s.cwd.split('/').filter(Boolean).pop() ?? '', icon: 'folder' },
+    ...(s.cwd === undefined ? [] : [{ key: 'cwd', label: s.cwd.split('/').filter(Boolean).pop() ?? '', icon: 'folder' }]),
     ...(s.branch ? [{ key: 'branch', label: s.branch, icon: 'branch' }] : []),
     { key: 'model', label: (s.model ?? 'default').replace(/^claude-/, ''), icon: 'code' },
     // Bypass is the default and not something users need to see; other modes change behavior, so they show.
