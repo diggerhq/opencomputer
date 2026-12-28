@@ -115,17 +115,19 @@ export type Status = 'processing' | 'active';
  * message's calls, as the writer decided it, with the session's status a stop
  * carries; `to: 'session'`: the session's status alone. `person`: whose
  * message the session is answering (a message's is who it was opened for).
+ * `key`, on a call that makes a message: the message's name, and past the
+ * first its count (Slack ends a long stream, and the rest goes in another).
  * `to: 'file'`: `upload` asks Slack for an upload URL and puts the file's
  * bytes there, and its outcome carries Slack's id of the file; `share` shows
  * that file (`slack`) in the thread (file-calls.ts has both). `to: 'channel'`:
  * a code channel's context bar (context-bar.ts). `to: 'thread'`: a note, as
- * plain text in the thread.
+ * plain text in the thread; it has a `key` too.
  */
 export type Call = { n: number; person?: string } & Body;
 type Body =
-  | { to: 'message'; message: string; intent: Intent; status?: Status }
+  | { to: 'message'; message: string; key?: string; intent: Intent; status?: Status }
   | { to: 'session'; status: Status }
-  | { to: 'thread'; text: string }
+  | { to: 'thread'; key: string; text: string }
   | { to: 'channel'; bar: ContextBarItem[] }
   | { to: 'file'; op: 'upload'; file: Shared }
   | { to: 'file'; op: 'share'; file: Shared; slack: string };
@@ -140,9 +142,16 @@ export type FoldInput = { at: number } & (
   | { type: 'record'; turn?: string; record: Heard }
   /** The time `wake` named has come. */
   | { type: 'wake' }
-  /** Call `call` succeeded; `ts`: the message it made; `file`: Slack's id of the file it uploaded. */
-  | { type: 'done'; call: number; ts?: string; file?: string }
+  /** Call `call` succeeded; `ts`: the message it made; `file`: Slack's id of the file it uploaded. `earlier`: made by an earlier try, so it may hold something else. */
+  | { type: 'done'; call: number; ts?: string; file?: string; earlier?: true }
   | { type: 'failed'; call: number; code?: string; message?: string }
+  /** No answer says whether call `call`, an append or a stop, took. */
+  | { type: 'unknown'; call: number }
+  /**
+   * This state was kept, and whoever drove it is gone: appends and stops may have gone out that it does not know of.
+   * The driver sends the other calls that were out again; their outcomes come as they would have.
+   */
+  | { type: 'woken' }
 );
 
 export interface FoldOut {
@@ -155,6 +164,8 @@ interface Msg {
   name: string;
   person?: string;
   w: Writer;
+  /** Slack messages made for it so far. */
+  made?: number;
   /** The close it is posted after (a job of `closer`). */
   after?: number;
   /** Of a turn no person is in: not shown before one is, or the turn ends having said something. `behind`: nor before that message's close. */
@@ -370,7 +381,11 @@ export function step(f: Fold, i: FoldInput): FoldOut {
       break;
     case 'done':
     case 'failed':
+    case 'unknown':
       landed(c, i);
+      break;
+    case 'woken':
+      woken(c);
       break;
   }
   sweep(f);
@@ -408,7 +423,7 @@ function wake(c: Ctx) {
       const m = f.msgs[t.ref];
       if (m) feed(c, m, { type: 'wake' });
     } else if (t.kind === 'think') showThinking(c, t.ref);
-    else if (t.kind === 'held') heldSteer(c);
+    else if (t.kind === 'held') heldSteer(c, t.ref);
     else if (t.kind === 'panel') panelSend(c, t.ref);
     else if (t.kind === 'panel-tick') panelTick(c, t.ref, t.due);
     else {
@@ -437,7 +452,8 @@ function feed(c: Ctx, m: Msg, input: In) {
       m.decided ??= { status: m.status === 'turn' ? (f.busy ? undefined : 'active') : m.status };
       status = m.decided.status;
     }
-    call(c, { to: 'message', message: m.name, intent: o.intent, ...(status ? { status } : {}) }, { message: m.name });
+    const key = o.intent.op === 'start' || o.intent.op === 'post' ? { key: m.made ? `${m.name}/${m.made + 1}` : m.name } : {};
+    call(c, { to: 'message', message: m.name, ...key, intent: o.intent, ...(status ? { status } : {}) }, { message: m.name });
   }
   if (o.settled !== undefined) closed(c, m, o.settled);
 }
@@ -487,13 +503,13 @@ function join(c: Ctx) {
 }
 
 /** A message still waits behind a running step: the thread says what it waits on (the runner's held-steer.ts). */
-function heldSteer(c: Ctx) {
+function heldSteer(c: Ctx, key: string) {
   const f = c.f;
   for (const [id, t0] of f.started) {
     const t = f.tasks[taskKey(id)];
     if (t?.status !== 'in_progress' || t.waiting || isThinking(t)) continue;
     f.steerNoted = true;
-    return call(c, { to: 'thread', text: stillIn(t.title, c.at - t0) });
+    return call(c, { to: 'thread', key, text: stillIn(t.title, c.at - t0) });
   }
 }
 
@@ -555,7 +571,9 @@ function received(c: Ctx, i: Extract<FoldInput, { type: 'message' }>) {
     f.turn.pending = true;
     f.unread = person || f.unread || false;
     if (person && !i.aside) join(c);
-    if (person && !f.steerNoted && !f.timers.some((t) => t.kind === 'held')) arm(f, c.at + HELD_STEER_MS, 'held', '');
+    // Counted whether or not one is due: what is named after it has the same name when the log is read again.
+    const note = `note.${++f.jobs}`;
+    if (person && !f.steerNoted && !f.timers.some((t) => t.kind === 'held')) arm(f, c.at + HELD_STEER_MS, 'held', note);
     return;
   }
   beginTurn(c, person);
@@ -747,7 +765,7 @@ function begin(c: Ctx, j: Job) {
   const f = c.f;
   const m = j.msg === undefined ? undefined : f.msgs[j.msg];
   j.phase = 'closing';
-  if (j.kind === 'say') return call(c, { to: 'thread', text: j.text ?? '' }, { job: j.id });
+  if (j.kind === 'say') return call(c, { to: 'thread', key: `note.${j.id}`, text: j.text ?? '' }, { job: j.id });
   if (j.kind === 'discard') {
     // A silent turn: what made it out (a card) goes away; no footer.
     if (!m || isEmpty(m.w)) return m && drop(f, m.name), status(c, j, false);
@@ -800,7 +818,7 @@ function finished(c: Ctx, j: Job) {
 }
 
 /** The outcome of a call. */
-function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' }>) {
+function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' | 'unknown' }>) {
   const f = c.f;
   const who = f.out[`c${i.call}`];
   if (!who) return;
@@ -817,8 +835,21 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' }>) {
   }
   const m = who.message === undefined ? undefined : f.msgs[who.message];
   if (!m) return;
-  feed(c, m, i.type === 'done' ? { type: 'done', ...(i.ts === undefined ? {} : { ts: i.ts }) } : { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }), ...(i.message === undefined ? {} : { message: i.message }) });
+  if (i.type === 'done' && (m.w.call?.op === 'start' || m.w.call?.op === 'post')) m.made = (m.made ?? 0) + 1;
+  if (i.type === 'unknown') feed(c, m, { type: 'unknown' });
+  else feed(c, m, i.type === 'done' ? { type: 'done', ...(i.ts === undefined ? {} : { ts: i.ts }), ...(i.earlier ? { earlier: true } : {}) } : { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }), ...(i.message === undefined ? {} : { message: i.message }) });
   if (head && head.msg === m.name && head.phase === 'deleting' && !m.w.call) status(c, head, false);
+}
+
+/** What an open stream shows is in doubt: each is ended and its message written whole. */
+function woken(c: Ctx) {
+  const f = c.f;
+  for (const m of Object.values(f.msgs)) {
+    const op = m.w.call?.op;
+    if (op !== undefined && op !== 'append' && op !== 'stop') continue; // sent again by the driver
+    for (const [n, who] of Object.entries(f.out)) if (who.message === m.name) delete f.out[n];
+    feed(c, m, { type: 'unknown' });
+  }
 }
 
 // ---- a compaction's card (the runner's compaction.ts) ----
@@ -1047,8 +1078,8 @@ function maybeFold(c: Ctx) {
   if (!m || endsWithText(m.w) || openTasks(m.w).length || cards(m.w) < f.foldAt) return;
   f.seg = undefined;
   f.run = undefined; // the run's card belongs to a message that is going away
-  if (f.past === undefined) f.pasts[(f.past = ++f.jobs)] = { lines: [], queue: [] };
-  const p = f.pasts[f.past];
+  if (f.past === undefined) f.past = ++f.jobs;
+  const p = (f.pasts[f.past] ??= { lines: [], queue: [] });
   p.lines.push(...summarize(m.w.items));
   p.queue.push({ msg: m.name, phase: 'closing' });
   feed(c, m, { type: 'close' });

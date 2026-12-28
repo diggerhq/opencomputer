@@ -49,7 +49,7 @@ export class Unmarking {
 
 /** Where the SILENT that may yet end `s` begins, with the space before it: that space alone, when only it is there yet. */
 function mayEnd(s: string): number {
-  const at = s.lastIndexOf(SILENT[0]);
+  const at = s.lastIndexOf(SILENT.charAt(0));
   const last = at < 0 ? '' : s.slice(at);
   return (last && (SILENT.startsWith(last) || last.trimEnd() === SILENT) ? s.slice(0, at) : s).trimEnd().length;
 }

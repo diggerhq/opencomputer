@@ -50,9 +50,10 @@ export function historyBlocks(lines: readonly string[]): Block[] {
   const kept: string[] = [];
   let len = 0;
   for (let i = lines.length - 1; i >= 0 && kept.length < HISTORY_LINES; i--) {
-    if (len + lines[i].length + 1 > HISTORY_CHARS) break;
-    kept.unshift(lines[i]);
-    len += lines[i].length + 1;
+    const line = lines[i]!;
+    if (len + line.length + 1 > HISTORY_CHARS) break;
+    kept.unshift(line);
+    len += line.length + 1;
   }
   const dropped = lines.length - kept.length;
   if (dropped) kept.unshift(`_… ${dropped} earlier_`);

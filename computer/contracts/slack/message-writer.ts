@@ -85,10 +85,15 @@ export type Input = { at: number } & (
   | { type: 'close'; blocks?: Block[] }
   /** Remove the message, if one was posted. After the close has settled. */
   | { type: 'discard' }
-  /** The intent out succeeded; `ts`: the message it made. */
-  | { type: 'done'; ts?: string }
+  /** The intent out succeeded; `ts`: the message it made. `earlier`: made by an earlier try, so it may hold less than was asked. */
+  | { type: 'done'; ts?: string; earlier?: true }
   /** It failed. `code`: Slack's error; `message`: the exception's, when Slack gave none. */
   | { type: 'failed'; code?: string; message?: string }
+  /**
+   * No answer says whether an append or a stop took; the other calls can be repeated or looked for, so their driver
+   * settles them. Also with none out, from a driver that finds a stream open and does not know what it holds.
+   */
+  | { type: 'unknown' }
 );
 
 export interface Out {
@@ -101,8 +106,8 @@ export interface Out {
   streaming?: false;
 }
 
-/** Why a call is out: a timed flush, the flush that opens a closing message, the one after a refused stop, or the close's last call. */
-type Ctx = 'timed' | 'pre' | 're' | 'final';
+/** Why a call is out: a timed flush, the flush that opens a closing message, the one after a refused stop, or the close's last call. Then two for a stream whose content is in doubt: `rewrite` ends it so that it can be written whole, `restop` repeats a lost stop. */
+type Ctx = 'timed' | 'pre' | 're' | 'final' | 'rewrite' | 'restop';
 export type Shown = Record<string, { details: string; output: string }>;
 
 export interface Writer {
@@ -117,6 +122,8 @@ export interface Writer {
   sent: Shown;
   /** Pending cards with a change beyond their timer. */
   real: Record<string, true>;
+  /** What an earlier message of this writer shows, its stream ended by Slack: this many characters of text, and these cards. */
+  before?: { text: number; tasks: Record<string, true> };
   /** Slack ended the stream; a new one opens only for a real change. */
   ended: boolean;
   started: boolean;
@@ -173,6 +180,7 @@ export function step(s: Writer, i: Input): Out {
       if (s.closed) break;
       const t = i.task;
       if (!i.tick) s.real[taskKey(t.id)] = true;
+      if (s.before && !(i.tick && s.ended)) delete s.before.tasks[taskKey(t.id)];
       const item = find(s, t.id);
       // A card is updated many times (rolling runs, timers); count its current size once.
       s.size += taskSize(t) - (item ? taskSize(item.task) : 0);
@@ -207,6 +215,7 @@ export function step(s: Writer, i: Input): Out {
       break;
     case 'done':
     case 'failed':
+    case 'unknown':
       landed(s, i, out);
       break;
   }
@@ -299,9 +308,12 @@ function flushed(s: Writer, ctx: Ctx, ok: boolean, at: number, out: Out) {
 }
 
 /** The outcome of the intent out. */
-function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' }>, out: Out) {
+function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' | 'unknown' }>, out: Out) {
   const c = s.call;
-  if (!c) return;
+  if (!c) {
+    if (i.type === 'unknown' && s.ts && s.mode === 'native' && s.settled === undefined) rewrite(s, out);
+    return;
+  }
   s.call = undefined;
   const ok = i.type === 'done';
   const back = () => {
@@ -313,15 +325,16 @@ function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' }>, out: 
       if (i.type === 'done') {
         s.ts = i.ts;
         s.ended = false;
-        return flushed(s, c.ctx, true, i.at, out);
+        return i.earlier ? rewrite(s, out) : flushed(s, c.ctx, true, i.at, out);
       }
       // Refused: this message is edited from here; what was taken shows in the render.
       s.mode = 'edit';
-      if (i.code && STREAMING_UNAVAILABLE.has(i.code)) out.streaming = false;
+      if (i.type === 'failed' && i.code && STREAMING_UNAVAILABLE.has(i.code)) out.streaming = false;
       if (!render(s, c.ctx, undefined, out)) flushed(s, c.ctx, true, i.at, out);
       return;
     case 'append':
       if (i.type === 'done') return flushed(s, c.ctx, true, i.at, out);
+      if (i.type === 'unknown') return rewrite(s, out);
       // Typically the stream was closed on Slack's side. What was appended
       // before stays in that message; continue in a new one with only the
       // chunks that didn't land (replaying everything duplicated the turn).
@@ -330,13 +343,30 @@ function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' }>, out: 
       s.sent = {};
       s.ended = (i.code ?? i.message) === 'message_not_in_streaming_state';
       back();
+      s.before = shown(s);
       if (!flush(s, c.ctx, out)) flushed(s, c.ctx, true, i.at, out);
       return;
     case 'post':
     case 'update':
-      if (c.op === 'post' && i.type === 'done') s.ts = i.ts;
+      if (c.op === 'post' && i.type === 'done') {
+        s.ts = i.ts;
+        if (i.earlier && render(s, c.ctx, c.ctx === 'final' ? s.blocks : undefined, out)) return;
+      }
+      if (c.ctx === 'restop') return settle(s, true, out);
       return c.ctx === 'final' ? settle(s, false, out) : flushed(s, c.ctx, ok, i.at, out);
     case 'stop':
+      // It carries nothing, so it can be repeated; the message cannot be edited while the stream may still run.
+      if (i.type === 'unknown' && (c.ctx === 'rewrite' || c.ctx === 'restop')) return emit(s, out, { op: 'stop', ts: s.ts!, chunks: [] }, c);
+      // Ended by this stop or before it: either way the message can be written whole now.
+      if (c.ctx === 'rewrite') return whole(s, i.at, out);
+      if (c.ctx === 'restop') {
+        if ((c.queued?.length || s.blocks) && render(s, 'restop', s.blocks, out)) return;
+        return settle(s, true, out);
+      }
+      if (i.type === 'unknown') {
+        s.mode = 'edit';
+        return emit(s, out, { op: 'stop', ts: s.ts!, chunks: [] }, { ctx: 'restop', queued: c.queued });
+      }
       if (ok) return settle(s, true, out);
       if (!c.queued?.length) return settle(s, false, out);
       // The chunks did not go with the stop: append them (or open a new stream), then stop as before.
@@ -347,6 +377,42 @@ function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' }>, out: 
     case 'delete':
       return;
   }
+}
+
+/**
+ * What the stream shows is in doubt, and text cannot be appended twice: end it, then write the message whole.
+ * It is edited from here, as after a refused start.
+ */
+function rewrite(s: Writer, out: Out) {
+  s.mode = 'edit';
+  s.sent = {};
+  emit(s, out, { op: 'stop', ts: s.ts!, chunks: [] }, { ctx: 'rewrite' });
+}
+
+function whole(s: Writer, at: number, out: Out) {
+  s.flushing = false;
+  if (s.closed) return close(s, out);
+  if (!render(s, 'timed', undefined, out)) flushed(s, 'timed', true, at, out);
+}
+
+/** What of this writer is not pending: it stays in the message whose stream just ended. */
+function shown(s: Writer): NonNullable<Writer['before']> {
+  const next = new Set(s.pending.flatMap((c) => (c.type === 'task' && (!s.ended || s.real[taskKey(c.id)]) ? [c.id] : [])));
+  const text = s.items.reduce((n, i) => n + (i.kind === 'text' ? i.text.length : 0), 0) - s.pending.reduce((n, c) => n + (c.type === 'task' ? 0 : c.text.length), 0);
+  return { text, tasks: Object.fromEntries(s.items.flatMap((i) => (i.kind === 'task' && !next.has(i.task.id) ? [[taskKey(i.task.id), true as const]] : []))) };
+}
+
+/** The items the open message holds: all but those an earlier one shows. */
+function here(s: Writer): Item[] {
+  if (!s.before) return s.items;
+  const { tasks } = s.before;
+  let skip = s.before.text;
+  return s.items.flatMap((i): Item[] => {
+    if (i.kind === 'task') return tasks[taskKey(i.task.id)] ? [] : [i];
+    const text = i.text.slice(skip);
+    skip = Math.max(0, skip - i.text.length);
+    return text ? [{ kind: 'text', text }] : [];
+  });
 }
 
 /** The pending chunks, built now from each card's latest state. */
@@ -383,7 +449,7 @@ const taskSize = (t: Task) => t.title.length + (t.details?.length ?? 0) + (t.out
 
 /** The whole message as one markdown block, posted or updated. False when there is nothing to show. */
 function render(s: Writer, ctx: Ctx, extra: Block[] | undefined, out: Out): boolean {
-  const md = renderMarkdown(s.items).slice(-11500);
+  const md = renderMarkdown(here(s)).slice(-11500);
   if (!md && !extra?.length) return false;
   const blocks = [...(md ? [{ type: 'markdown', text: md } as Block] : []), ...(extra ?? [])];
   if (s.ts) emit(s, out, { op: 'update', ts: s.ts, blocks }, { ctx });

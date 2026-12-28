@@ -32,9 +32,10 @@ export function fitTail(items: string[], budget: number, sep = ' · ') {
   const out: string[] = [];
   let len = 0;
   for (let i = items.length - 1; i >= 0; i--) {
-    const add = items[i].length + (out.length ? sep.length : 0);
+    const item = items[i]!;
+    const add = item.length + (out.length ? sep.length : 0);
     if (len + add > budget - 2) return ['…', ...out].join(sep);
-    out.unshift(items[i]);
+    out.unshift(item);
     len += add;
   }
   return out.join(sep);
