@@ -11,6 +11,9 @@
 // - A session with no Slack surface costs one map read per frame.
 // - Calls to one writer leave in the order they were said: one stub per thread is kept, and calls on a stub arrive
 //   in order. A stub whose call failed is dropped, and the next call makes another.
+// - Only the session's own thread is told: the one its runner writes to (`kind: "thread"`, its channel and ts). A
+//   Slack surface that is another thread (a child announced in its parent's channel) shows nothing of the session
+//   today, and its writer hears nothing.
 // - `committed` is said only with what the log answered (its ack), never with what was sent to it.
 
 import type { SessionFacts } from "../../../../../computer/contracts/slack/thread-fold.js";
@@ -34,15 +37,26 @@ const nameOf = (t: SlackThread) => `${t.team}/${t.channel}/${t.ts}`;
 export interface ThreadFeedDeps {
   organizationId(): string;
   writer(thread: SlackThread): Writer;
-  /** The session's surfaces as its row has them (`CalvinApiSurface[]` as JSON), for an object that woke in the middle of a turn. */
-  surfaces(sessionId: string): string | null | undefined;
+  /** The session's surfaces (`CalvinApiSurface[]` as JSON) and its own thread, as its row has them, for an object that woke in the middle of a turn. */
+  row(sessionId: string): { surfaces: string | null; own: Own | undefined } | undefined;
   waitUntil(promise: Promise<unknown>): void;
   sleep?: (ms: number) => Promise<void>;
 }
 
-/** The Slack threads among a session's surfaces. */
-export function slackThreads(surfaces: CalvinApiSurface[] | undefined): Shown[] {
-  return (surfaces ?? []).flatMap((s) => (s.link?.slack ? [{ id: s.id, thread: s.link.slack }] : []));
+/** The thread a session's runner writes to; `team` when the row knows it. */
+export interface Own {
+  team?: string;
+  channel: string;
+  ts: string;
+}
+
+/** The session's own thread among its surfaces: none for a session that has no thread of its own. */
+export function slackThreads(surfaces: CalvinApiSurface[] | undefined, own: Own | undefined): Shown[] {
+  if (!own) return [];
+  return (surfaces ?? []).flatMap((s) => {
+    const t = s.link?.slack;
+    return t && t.channel === own.channel && t.ts === own.ts && (!own.team || t.team === own.team) ? [{ id: s.id, thread: t }] : [];
+  });
 }
 
 /**
@@ -72,7 +86,8 @@ export class ThreadFeed {
 
   /** A turn is about to go to the host: each of the session's threads is told, before the turn has output. */
   open(sessionId: string, spec: CalvinSessionSpec, surfaces: CalvinApiSurface[] | undefined, at: { epoch: number; lastSeq: number }): void {
-    const shown = slackThreads(surfaces);
+    const own = spec.kind === "thread" && spec.channel && spec.threadTs ? { channel: spec.channel, ts: spec.threadTs, ...(spec.teamId ? { team: spec.teamId } : {}) } : undefined;
+    const shown = slackThreads(surfaces, own);
     this.shown.set(sessionId, shown);
     const about = { facts: facts(spec), title: spec.title, starter: spec.owner.slackUserId ?? "" };
     const org = this.deps.organizationId();
@@ -117,7 +132,8 @@ export class ThreadFeed {
   private threads(sessionId: string): Shown[] {
     let shown = this.shown.get(sessionId);
     if (!shown) {
-      shown = slackThreads(parse(this.deps.surfaces(sessionId)));
+      const row = this.deps.row(sessionId);
+      shown = slackThreads(parse(row?.surfaces), row?.own);
       this.shown.set(sessionId, shown);
     }
     return shown;
