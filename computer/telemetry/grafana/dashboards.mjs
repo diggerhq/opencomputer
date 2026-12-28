@@ -37,7 +37,7 @@ export const dashboards = (t) => [
         width: 24,
         links: { trace_id: TRACE_LINK },
         sql: `SELECT sent_at, trace_id, session_key, path, harness, model, first_visible_ms, overhead_ms, ttft_ms, max_silence_ms, outcome
-FROM ${TURNS()} WHERE ${VISIBLE} ORDER BY first_visible_ms DESC NULLS LAST LIMIT 50`,
+FROM ${TURNS()} WHERE ${KPI.K2.cond} ORDER BY first_visible_ms DESC NULLS LAST LIMIT 50`,
       },
       ...speedProtocolPanels(t),
     ],
@@ -72,7 +72,7 @@ FROM ${EVENTS(['fork.repo'])} GROUP BY repo ORDER BY p95_ms DESC`,
         title: 'Compare by harness and model',
         type: 'table',
         width: 24,
-        sql: `SELECT harness, model, count() AS turns, quantileIf(0.95)(first_visible_ms, ${VISIBLE}) AS k2_p95, quantileIf(0.95)(overhead_ms, ${VISIBLE}) AS k3_p95,
+        sql: `SELECT harness, model, count() AS turns, quantileIf(0.95)(first_visible_ms, ${KPI.K2.cond}) AS k2_p95, quantileIf(0.95)(overhead_ms, ${VISIBLE}) AS k3_p95,
   quantile(0.95)(ttft_ms) AS k4_p95, sum(cache_read_tokens) / greatest(sum(input_tokens + cache_read_tokens + cache_creation_tokens), 1) AS cache_hit_ratio,
   avg(input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens) AS tokens_per_turn, avg(cost_usd) AS cost_per_turn_usd,
   countIf(outcome = 'failed') / count() AS failed_ratio

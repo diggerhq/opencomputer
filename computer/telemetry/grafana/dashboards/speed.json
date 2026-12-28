@@ -1572,7 +1572,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT sent_at, trace_id, session_key, path, harness, model, first_visible_ms, overhead_ms, ttft_ms, max_silence_ms, outcome\nFROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) WHERE outcome != 'silent' ORDER BY first_visible_ms DESC NULLS LAST LIMIT 50"
+          "rawSql": "SELECT sent_at, trace_id, session_key, path, harness, model, first_visible_ms, overhead_ms, ttft_ms, max_silence_ms, outcome\nFROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) WHERE outcome != 'silent' AND NOT self_opened ORDER BY first_visible_ms DESC NULLS LAST LIMIT 50"
         }
       ],
       "fieldConfig": {
@@ -1624,7 +1624,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT $__timeInterval(t.sent_at) AS time, if(p.protocol = '', 'v3', p.protocol) AS protocol, quantileIf(0.95)(t.first_visible_ms, t.outcome != 'silent') AS p95\nFROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND surface = 'slack' AND path = 'warm' AND NOT synthetic LIMIT 1 BY turn_id) AS t LEFT JOIN (SELECT turn_id, trace_id, multiIf(JSONExtractUInt(data, 'host_protocol') = 4 AND JSONExtractUInt(data, 'api_clients') > 0, 'v4+client', JSONExtractUInt(data, 'host_protocol') = 4, 'v4', 'v3') AS protocol FROM calvin_events WHERE event_name = 'turn.started' AND turn_id != '' AND occurred_at >= $__fromTime - INTERVAL 1 DAY AND occurred_at < $__toTime + INTERVAL 1 HOUR LIMIT 1 BY turn_id) AS p ON p.turn_id = t.turn_id GROUP BY time, protocol ORDER BY time"
+          "rawSql": "SELECT $__timeInterval(t.sent_at) AS time, if(p.protocol = '', 'v3', p.protocol) AS protocol, quantileIf(0.95)(t.first_visible_ms, t.outcome != 'silent' AND NOT t.self_opened) AS p95\nFROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND surface = 'slack' AND path = 'warm' AND NOT synthetic LIMIT 1 BY turn_id) AS t LEFT JOIN (SELECT turn_id, trace_id, multiIf(JSONExtractUInt(data, 'host_protocol') = 4 AND JSONExtractUInt(data, 'api_clients') > 0, 'v4+client', JSONExtractUInt(data, 'host_protocol') = 4, 'v4', 'v3') AS protocol FROM calvin_events WHERE event_name = 'turn.started' AND turn_id != '' AND occurred_at >= $__fromTime - INTERVAL 1 DAY AND occurred_at < $__toTime + INTERVAL 1 HOUR LIMIT 1 BY turn_id) AS p ON p.turn_id = t.turn_id GROUP BY time, protocol ORDER BY time"
         }
       ],
       "interval": "1h",
