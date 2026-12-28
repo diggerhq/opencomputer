@@ -2,11 +2,12 @@
 // (selfhost/replay/README.md). Test tooling: nothing of the product is copied
 // here, it only answers what the product asks.
 //
-//   node standin.mjs <port> <dir> [slack-ms=0]
+//   node standin.mjs <port> <dir>
 //
 // - Slack's Web API under /slack: `POST /slack/<method>` (the address the host
 //   and the gateway take as SP_SLACK_API_URL) is answered `ok` with what the
-//   caller reads from that method, after `slack-ms`. A file's bytes go to
+//   caller reads from that method, at once (a delay here would slow the
+//   runner's calls alone: the shadow writer sends nothing). A file's bytes go to
 //   `/upload/<id>`. Every call is a line of `<dir>/slack.ndjson`:
 //   `{ at, method, channel, thread_ts, ts, bytes }` (no text, no token).
 // - Tinybird's Events API under /tinybird: `POST /tinybird/v0/events?name=<datasource>`
@@ -22,9 +23,9 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 
-const [port, dir, slackMs = "0"] = process.argv.slice(2);
+const [port, dir] = process.argv.slice(2);
 if (!Number(port) || !dir) {
-  console.error("usage: standin.mjs <port> <dir> [slack-ms=0]");
+  console.error("usage: standin.mjs <port> <dir>");
   process.exit(2);
 }
 mkdirSync(dir, { recursive: true });
@@ -70,7 +71,7 @@ http.createServer(async (req, res) => {
     const text = raw.toString("utf8");
     try { body = JSON.parse(text); } catch { body = Object.fromEntries(new URLSearchParams(text)); }
     appendFileSync(path.join(dir, "slack.ndjson"), JSON.stringify({ at: Date.now(), method, channel: body.channel, thread_ts: body.thread_ts, ts: body.ts }) + "\n");
-    return setTimeout(() => json(200, { ok: true, ...answer(method, body, req) }), Number(slackMs));
+    return json(200, { ok: true, ...answer(method, body, req) });
   }
   if (url.pathname.startsWith("/upload/")) {
     appendFileSync(path.join(dir, "slack.ndjson"), JSON.stringify({ at: Date.now(), method: "upload", bytes: raw.length }) + "\n");

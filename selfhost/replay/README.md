@@ -13,7 +13,7 @@ product's own.
 |---|---|---|
 | Slack Web API | `standin.mjs`, `/slack/<method>` | `SP_SLACK_API_URL` on the gateway and the host |
 | Tinybird Events API | `standin.mjs`, `/tinybird/v0/events` | `TINYBIRD_API_URL` and `TINYBIRD_APPEND_TOKEN` on the gateway; the host posts to the collector (`computer/telemetry/collector`, under `wrangler dev`), which forwards there |
-| Model | `computer/src/dev/fake-model.mjs` | `api.anthropic.com` resolves to it on the machine (`/etc/hosts`, a locally trusted certificate), so the product's model profile is unchanged |
+| Model | `model.mjs` | `api.anthropic.com` resolves to it on the machine (`/etc/hosts`, a locally trusted certificate), so the product's model profile is unchanged |
 | Slack's events to us | `send.mjs` | a signed `app_mention` to the gateway's webhook |
 
 The stand-in writes one file per datasource, `<rows-dir>/calvin_events.ndjson`
@@ -32,12 +32,19 @@ after `sudo selfhost/host-install.sh --build-gateway`:
 
 ```sh
 selfhost/replay/up.sh                                   # stand-ins up, gateway and host pointed at them, Slack installed
-selfhost/replay/all.sh > ~/replay/all.log 2>&1          # every cohort three times; about 2.5 hours
-SIGNING_SECRET=standin-signing-secret node run.mjs ~/replay/rows warm 21 1   # or one run of one cohort
+selfhost/replay/all.sh > ~/replay/all.log 2>&1          # every cohort; about 75 minutes
+SIGNING_SECRET=standin-signing-secret node run.mjs ~/replay/rows warm    # or one cohort
 ```
 
-Three runs of a cohort, labels 1 to 3: the one judged, and the two extra
-replays its A/A rows come from.
+`run.mjs` and `all.sh` take one input, `GATEWAY`: the address messages are
+sent to (this machine's gateway unless set). The same scripts drive a platform
+elsewhere, with this machine as its linked host.
+
+A cohort is three runs, labels 1 to 3, taking turns message by message: the
+one judged, and the two extra replays its A/A rows come from. What drifts
+over a cohort's minutes falls on the three alike. `all.sh` removes the
+runners a cohort left before the next one starts. A turn that does not close
+ends the cohort and `all.sh` with an error; nothing of that cohort is written.
 
 What `up.sh` has to arrange, beyond settings:
 
@@ -55,25 +62,39 @@ What `up.sh` has to arrange, beyond settings:
   differ.
 - **No spare runners** (`SP_POOL_SIZE=0`), so `new` and `cold` start one.
 
-`run.mjs` appends each run's window to `<rows-dir>/runs.ndjson`. The table:
+`run.mjs` writes each run's rows to `<rows-dir>/<cohort>-<label>.ndjson` and
+appends its window and its count of turns to `<rows-dir>/runs.ndjson`. The table:
 
 ```sh
-E=~/replay/rows/calvin_events.ndjson
+D=~/replay/rows
 python computer/telemetry/tinybird/scripts/slack_gate.py \
-  "warm=$E@<since 1>/<until 1>" --aa "warm=$E@<since 2>/<until 2>" --aa "warm=$E@<since 3>/<until 3>"
+  "warm=$D/warm-1.ndjson@<since>/<until>" --aa "warm=$D/warm-2.ndjson@<since>/<until>" --aa "warm=$D/warm-3.ndjson@<since>/<until>"
 ```
 
 Each run of a cohort sends the same messages in the same order, in a thread
 of its own, so turn numbers, call order and block order match across the
 three files; turn and block ids differ.
 
-Cohorts: `warm`, `new`, `cold`, `long`, `tools`, `card`, `file-small`,
-`file-mid`, `file-large`. Fewer than 20 paired turns in a cohort is a hold, so
-a run is 21 turns or more. The first production turns go into the same table
-as one more cohort (`production=production`).
+Cohorts: `warm`, `new`, `cold`, `long`, `tools`, `card`, `file`. Fewer than
+20 paired turns in a cohort is a hold, so a run is 21 turns or more. The
+first production turns go into the same table as one more cohort
+(`production=production`).
 
 ## What it does not show
 
-Slack's own time: the stand-in answers at once (or after a fixed delay, its
-third argument), so "shown in Slack" here is "the call was answered". Rate
+**A lower bound, no network between host and platform.** On one machine the
+gateway and the host are a loopback apart, so the hop the platform-side
+writer adds (host to platform, platform to Slack) costs nothing here. A rise
+in this table fails the writer; no rise does not pass the gate. The gate's
+evidence is the same replay against a deployed platform (`GATEWAY`), and then
+production.
+
+**The file's own moment.** The shadow writer uploads nothing, and the
+runner's `files.completeUploadExternal` comes after it has posted the bytes,
+so the two are not the same moment. The `file` cohort is judged on the other
+moments of a turn that uploads; "file shown" is not compared.
+
+Slack's own time: the stand-in answers at once, so "shown in Slack" here is
+"the call was answered" (a delay in the stand-in would slow the runner's
+calls alone, since the shadow sends nothing). Rate
 limits, retries after Slack errors and files Slack rejects are not replayed.

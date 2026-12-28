@@ -16,7 +16,7 @@ G="sudo -u oc-gateway env XDG_RUNTIME_DIR=/run/user/$U"
 
 # 1. Slack and Tinybird stand-in
 pkill -f standin.mjs || true
-(setsid nohup node $OC/selfhost/replay/standin.mjs $PORT $R/rows ${SLACK_MS:-0} > $R/standin.log 2>&1 < /dev/null &)
+(setsid nohup node $OC/selfhost/replay/standin.mjs $PORT $R/rows > $R/standin.log 2>&1 < /dev/null &)
 
 # 2. the model: api.anthropic.com is the stand-in on this machine, with a certificate this machine trusts
 if [ ! -f $R/tls/model.crt ]; then
@@ -24,8 +24,8 @@ if [ ! -f $R/tls/model.crt ]; then
   sudo cp $R/tls/model.crt /usr/local/share/ca-certificates/replay-model.crt && sudo update-ca-certificates >/dev/null
 fi
 grep -q api.anthropic.com /etc/hosts || echo "127.0.0.1 api.anthropic.com" | sudo tee -a /etc/hosts >/dev/null
-sudo pkill -f fake-model.mjs || true
-(sudo setsid nohup $(command -v node) $OC/computer/src/dev/fake-model.mjs 443 $R/tls/model.key $R/tls/model.crt > $R/model.log 2>&1 < /dev/null &)
+sudo pkill -f replay/model.mjs || true
+(sudo setsid nohup $(command -v node) $OC/selfhost/replay/model.mjs 443 $R/tls/model.key $R/tls/model.crt > $R/model.log 2>&1 < /dev/null &)
 sudo systemctl restart oc-modelproxy 2>/dev/null || sudo systemctl list-units --all | grep -i modelproxy
 
 # 3. the collector, in front of the stand-in, and a credential for this host
