@@ -1,0 +1,60 @@
+// Remote MCP servers and the DNS resolver, faked for the connectors' tests. Each host is one server;
+// `POST https://control.example/<host>` sets what it does, `GET` reads the requests it had.
+//   tools: its definitions   era: "modern" | "session"   down: answers 503   answer: how a call goes
+const servers = new Map();
+const server = (host) => {
+  if (!servers.has(host)) servers.set(host, { era: "modern", tools: [], calls: [], sessions: new Set() });
+  return servers.get(host);
+};
+const PRIVATE = { "private.example": "10.0.0.7" };
+
+export async function fakeMcpOutbound(request) {
+  const url = new URL(request.url);
+  if (url.hostname === "cloudflare-dns.com") {
+    const data = PRIVATE[url.searchParams.get("name")] ?? "93.184.216.34";
+    return Response.json({ Answer: url.searchParams.get("type") === "A" ? [{ type: 1, data }] : [] });
+  }
+  if (url.hostname === "control.example") {
+    const state = server(url.pathname.slice(1));
+    if (request.method === "GET") return Response.json(state.calls);
+    Object.assign(state, await request.json());
+    if (state.endSessions) state.sessions.clear();
+    state.endSessions = false;
+    return new Response(null, { status: 204 });
+  }
+  const state = server(url.hostname);
+  if (state.redirectTo) return new Response(null, { status: 307, headers: { location: state.redirectTo } });
+  const message = await request.json();
+  state.calls.push({ headers: Object.fromEntries(request.headers), message });
+  if (state.down) return new Response("down", { status: 503 });
+  const reply = (body, init) => Response.json({ jsonrpc: "2.0", id: message.id, ...body }, init);
+  const session = request.headers.get("mcp-session-id");
+  if (state.era === "session") {
+    if (message.method === "initialize") {
+      const id = crypto.randomUUID();
+      state.sessions.add(id);
+      return reply({ result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } } }, { headers: { "mcp-session-id": id } });
+    }
+    if (!session) return reply({ error: { code: -32000, message: "Bad Request: Server not initialized" } }, { status: 400 });
+    if (!state.sessions.has(session)) return reply({ error: { code: -32001, message: "Session not found" } }, { status: 404 });
+    if (message.id === undefined) return new Response(null, { status: 202 });
+  }
+  if (message.method === "server/discover") return reply({ result: { supportedVersions: ["2026-07-28"], capabilities: { tools: {} }, resultType: "complete" } });
+  if (message.method === "tools/list") return reply({ result: { tools: state.tools } });
+  if (message.method !== "tools/call") return reply({ error: { code: -32601, message: "Method not found" } }, { status: 404 });
+  const said = { content: [{ type: "text", text: `called ${message.params.name} with ${JSON.stringify(message.params.arguments)}` }] };
+  const event = (body) => `event: message\r\ndata: ${JSON.stringify({ jsonrpc: "2.0", ...body })}\r\n\r\n`;
+  const stream = (text) => new Response(text, { headers: { "content-type": "text/event-stream" } });
+  switch (state.answer) {
+    case "stream":
+      return stream(event({ method: "notifications/progress", params: { progressToken: message.params._meta.progressToken, progress: 1 } }) + event({ id: message.id, result: said }));
+    case "cut":
+      return stream(event({ method: "notifications/progress", params: { progress: 1 } }));
+    case "asks":
+      return reply({ result: { resultType: "input_required", inputRequests: {} } });
+    case "large":
+      return stream(event({ id: message.id, result: { content: [{ type: "text", text: "x".repeat(9 * 1024 * 1024) }] } }));
+    default:
+      return reply({ result: said });
+  }
+}

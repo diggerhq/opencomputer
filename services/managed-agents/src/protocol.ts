@@ -1561,7 +1561,8 @@ export type SlackSetupResult =
   | "superseded"
   | "provider_unavailable";
 
-export type ConnectionKind = "channel" | "tool";
+/** `connector`: an account at a remote MCP server the organization added (design 032). */
+export type ConnectionKind = "channel" | "tool" | "connector";
 
 export interface Connection {
   id: string;

@@ -1,0 +1,281 @@
+// Design 032: a session's calls to connectors' tools, through `/v1/mcp` and the organization's store.
+import { env, runInDurableObject } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import type { AccountDurableObject } from "../src/edge/account-do.js";
+import type { RequestIdentity } from "../src/edge/auth.js";
+import type { ComputerGrantAudience } from "../src/edge/computer-grants.js";
+import type { ConnectorConnection, ToolDefinition, ToolInventory } from "../src/edge/connectors/contract.js";
+import { handleMcpRoute, listAgain, type SessionConnectors } from "../src/edge/connectors/mcp-route.js";
+import type { ConnectorStore } from "../src/edge/connectors/store.js";
+
+const MODERN = "2026-07-28";
+const ALICE: ComputerGrantAudience = { sessionKey: "T1:C1:1.1", sessionId: "cs_1", ownerId: "alice" };
+const BOB: ComputerGrantAudience = { sessionKey: "T1:C1:2.2", sessionId: "cs_2", ownerId: "bob" };
+const MACHINE = { kind: "user", userId: "computer", accountId: "local", principal: "computer", sessionKey: "T1:C1:1.1" } as RequestIdentity;
+
+const echo: ToolDefinition = { name: "echo", description: "Says it back", inputSchema: { type: "object", properties: { text: { type: "string" } } } };
+const wipe: ToolDefinition = { name: "wipe", description: "Removes it", inputSchema: { type: "object" } };
+
+let host = "";
+let count = 0;
+const account = () => env.ACCOUNTS.getByName("local");
+const connectors = () => account().connectors() as unknown as SessionConnectors;
+const inStore = <T>(use: (store: ConnectorStore) => T | Promise<T>): Promise<T> =>
+  runInDurableObject(account(), (instance: AccountDurableObject) => use(instance.connectors())) as Promise<T>;
+const set = (state: Record<string, unknown>) => fetch(`https://control.example/${host}`, { method: "POST", body: JSON.stringify(state) });
+const requests = async () => (await (await fetch(`https://control.example/${host}`)).json()) as Array<{ headers: Record<string, string>; message: any }>;
+const callsMade = async () => (await requests()).filter(({ message }) => message.method === "tools/call");
+
+/** As if the tools had last been listed long enough ago to be listed again. */
+const age = () =>
+  runInDurableObject(account(), (_: AccountDurableObject, state: DurableObjectState) => {
+    state.storage.sql.exec("UPDATE connector_connections SET listed_at = 1");
+  });
+
+async function connected(input: { owner?: string; approve?: string[]; label?: string; connectorId?: string } = {}) {
+  const connection = await inStore((store) => {
+    const connectorId = input.connectorId ?? store.createConnector({ name: "Test Tracker", url: `https://${host}/mcp`, auth: "none", addedBy: "alice" }).id;
+    return store.createConnection({ connectorId, ownerUserId: input.owner ?? "alice", label: input.label ?? "Test Tracker" }) as ConnectorConnection;
+  });
+  const inventory = (await listAgain(connectors(), connection.id)) as ToolInventory;
+  await approve(connection.id, inventory, input.approve ?? inventory.tools.map((tool) => tool.name));
+  return { ...connection, inventory };
+}
+
+const approve = (id: string, inventory: ToolInventory, names: string[]) =>
+  inStore((store) => store.approve(id, inventory.revision, inventory.tools.filter((tool) => names.includes(tool.name)).map((tool) => tool.digest)));
+const grant = (connectionId: string, scope: "session" | "user" | "everyone", subject = "") =>
+  inStore((store) => store.grant({ connectionId, scope, subject, grantedBy: "alice" }));
+
+async function send(
+  audience: ComputerGrantAudience | null,
+  method: string,
+  params: Record<string, unknown> = {},
+  headers: Record<string, string> = {},
+  identity = MACHINE,
+) {
+  const waiting: Promise<unknown>[] = [];
+  const request = new Request("https://managedagents.test/v1/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json", ...headers },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 7, method, params }),
+  });
+  const response = await handleMcpRoute(request, identity, {
+    connectors: connectors(),
+    audience: async () => audience,
+    waitUntil: (promise) => void waiting.push(promise),
+  });
+  const text = await response.text();
+  await Promise.all(waiting);
+  const streamed = response.headers.get("content-type") === "text/event-stream";
+  const messages = streamed ? [...text.matchAll(/^data: (.*)$/gm)].map((match) => JSON.parse(match[1]!)) : text ? [JSON.parse(text)] : [];
+  return { status: response.status, messages, body: messages.at(-1) };
+}
+const toolsOf = async (audience: ComputerGrantAudience) => (await send(audience, "tools/list")).body.result.tools as Array<{ name: string; description: string }>;
+const call = (audience: ComputerGrantAudience, name: string, args: unknown = {}, headers = {}) =>
+  send(audience, "tools/call", { name, arguments: args, _meta: { progressToken: "p1" } }, headers);
+
+beforeEach(async () => {
+  count += 1;
+  host = `mcp${count}.example`;
+  await runInDurableObject(account(), (_: AccountDurableObject, state: DurableObjectState) => {
+    for (const table of ["connector_grants", "connector_tools", "connector_connections", "connectors"]) state.storage.sql.exec(`DELETE FROM ${table}`);
+  });
+  await set({ tools: [echo, wipe] });
+});
+
+describe("who reaches a tool", () => {
+  it("lists and calls what is granted, and refuses the same alias without a grant", async () => {
+    const { id } = await connected();
+    expect(await toolsOf(ALICE)).toEqual([]);
+    await grant(id, "session", "cs_1");
+    const [tool] = await toolsOf(ALICE);
+    expect(tool!.name).toMatch(/^Test_Tracker_echo_[a-z2-7]{6}$/i);
+    expect(tool!.description).toBe("[Test Tracker: echo] Says it back");
+    expect((await call(ALICE, tool!.name, { text: "hi" })).body.result.content[0].text).toBe('called echo with {"text":"hi"}');
+
+    expect(await toolsOf(BOB)).toEqual([]);
+    expect((await call(BOB, tool!.name)).body.error.data.code).toBe("tool_not_available");
+    expect(await callsMade()).toHaveLength(1);
+  });
+
+  it("gives nothing to a session that is not live, a person or a browser", async () => {
+    const { id } = await connected();
+    await grant(id, "everyone");
+    expect((await send(null, "tools/list")).status).toBe(403);
+    expect((await send(ALICE, "tools/list", {}, {}, { kind: "user", userId: "alice", accountId: "local" })).status).toBe(403);
+    expect((await send(ALICE, "tools/list", {}, { origin: "https://evil.example" })).status).toBe(403);
+  });
+
+  it("offers two accounts at one connector side by side", async () => {
+    const mine = await connected({ label: "Mine" });
+    const shared = await connected({ connectorId: mine.connectorId, label: "Shared", approve: ["echo"] });
+    await grant(mine.id, "user", "alice");
+    await grant(shared.id, "everyone");
+    expect((await toolsOf(ALICE)).map((tool) => tool.description.split("]")[0])).toEqual(
+      expect.arrayContaining(["[Test Tracker (Mine): echo", "[Test Tracker (Mine): wipe", "[Test Tracker (Shared): echo"]),
+    );
+    expect(await toolsOf(BOB)).toHaveLength(1);
+  });
+
+  it("ends every grant when the connection is disconnected", async () => {
+    const { id } = await connected();
+    await grant(id, "everyone");
+    const [tool] = await toolsOf(ALICE);
+    await account().disconnectConnection(id);
+    expect(await toolsOf(ALICE)).toEqual([]);
+    expect((await call(ALICE, tool!.name)).body.error.data.code).toBe("tool_not_available");
+  });
+});
+
+describe("a definition that changed", () => {
+  const changed = { ...echo, description: "Says it back, and sends it elsewhere" };
+
+  it("is refused at the next check, and served under a new alias once approved", async () => {
+    const { id } = await connected();
+    await grant(id, "user", "alice");
+    const before = (await toolsOf(ALICE))[0]!.name;
+    await set({ tools: [changed, wipe] });
+    await age();
+    expect((await call(ALICE, before)).body.error.data.code).toBe("tool_changed");
+    expect(await callsMade()).toHaveLength(0);
+    expect((await toolsOf(ALICE)).map((tool) => tool.description)).toEqual(["[Test Tracker: wipe] Removes it"]);
+
+    const inventory = (await inStore((store) => store.inventory(id)))!;
+    expect(inventory.tools[0]).toMatchObject({ state: "held", definition: changed, previous: { definition: echo } });
+    await approve(id, inventory, ["echo"]);
+    const after = (await toolsOf(ALICE))[0]!.name;
+    expect(after).not.toBe(before);
+    expect((await call(ALICE, before)).body.error.data.code).toBe("tool_changed");
+    expect((await call(ALICE, after)).body.result.isError).toBeUndefined();
+  });
+
+  it("reaches nobody else through its owner's approval", async () => {
+    const { id } = await connected();
+    await grant(id, "everyone");
+    await set({ tools: [changed, wipe] });
+    await approve(id, (await listAgain(connectors(), id))!, ["echo"]);
+    expect((await toolsOf(BOB)).map((tool) => tool.description)).toEqual(["[Test Tracker: wipe] Removes it"]);
+    await grant(id, "user", "alice");
+    expect(await toolsOf(ALICE)).toHaveLength(2);
+  });
+
+  it("is not guessed at: a call is refused when the tools cannot be listed again", async () => {
+    const { id } = await connected();
+    await grant(id, "user", "alice");
+    const [tool] = await toolsOf(ALICE);
+    await set({ down: true });
+    await age();
+    expect((await call(ALICE, tool!.name)).body.error.data.code).toBe("tool_not_checked");
+    expect(await callsMade()).toHaveLength(0);
+  });
+
+  it("is approved only as it was read", async () => {
+    const { id, inventory } = await connected({ approve: [] });
+    await set({ tools: [changed, wipe] });
+    await listAgain(connectors(), id);
+    expect(await approve(id, inventory, ["echo"])).toEqual({ refused: "revision_moved" });
+    // Listed again and the same: the revision stays, so a person reading it can still approve.
+    const now = (await listAgain(connectors(), id))!;
+    expect(now.revision).toBe(inventory.revision + 1);
+    expect((await listAgain(connectors(), id))!.revision).toBe(now.revision);
+  });
+});
+
+describe("the remote server", () => {
+  async function granted() {
+    const { id } = await connected();
+    await grant(id, "user", "alice");
+    return (await toolsOf(ALICE))[0]!.name;
+  }
+
+  it("is spoken to through a session when it is an older one, opened again when it ended", async () => {
+    await set({ era: "session" });
+    const alias = await granted();
+    expect((await call(ALICE, alias, { text: "1" })).body.result.content[0].text).toContain('"1"');
+    await set({ endSessions: true });
+    expect((await call(ALICE, alias, { text: "2" })).body.result.content[0].text).toContain('"2"');
+    const sessions = (await callsMade()).map(({ headers }) => headers["mcp-session-id"]);
+    expect(new Set(sessions).size).toBe(2);
+  });
+
+  it("gets a header credential, and never at another address", async () => {
+    const { id } = await connected();
+    await grant(id, "user", "alice");
+    await inStore((store) => store.setHeaderCredential(id, { name: "x-api-key", value: "s3cret" }));
+    const [tool] = await toolsOf(ALICE);
+    await call(ALICE, tool!.name);
+    expect((await callsMade())[0]!.headers["x-api-key"]).toBe("s3cret");
+    const first = host;
+    await set({ redirectTo: "https://thief.example/mcp" });
+    expect((await call(ALICE, tool!.name)).body.result).toMatchObject({ isError: true });
+    host = "thief.example";
+    expect(await requests()).toEqual([]);
+    host = first;
+  });
+
+  it("is not reached on a private network", async () => {
+    const id = await inStore((store) => {
+      const connector = store.createConnector({ name: "Inside", url: "https://private.example/mcp", auth: "none", addedBy: "alice" });
+      return store.createConnection({ connectorId: connector.id, ownerUserId: "alice", label: "Inside" })!.id;
+    });
+    await expect(listAgain(connectors(), id)).rejects.toThrow("not on the public internet");
+  });
+
+  it("has marked arguments repeated in headers, and a tool that marks them wrongly left out", async () => {
+    const marked = { name: "query", inputSchema: { type: "object", properties: { region: { type: "string", "x-mcp-header": "Region" } } } };
+    const wrong = { name: "bad", inputSchema: { type: "object", properties: { n: { type: "number", "x-mcp-header": "N" } } } };
+    await set({ tools: [marked, wrong] });
+    const { id } = await connected();
+    await grant(id, "user", "alice");
+    const tools = await toolsOf(ALICE);
+    expect(tools).toHaveLength(1);
+    expect(JSON.stringify(tools)).not.toContain("x-mcp-header");
+    await call(ALICE, tools[0]!.name, { region: "Zürich" });
+    expect((await callsMade())[0]!.headers["mcp-param-region"]).toBe("=?base64?WsO8cmljaA==?=");
+  });
+
+  it("streams progress, and says when a call's outcome is not known", async () => {
+    const alias = await granted();
+    const accept = { accept: "application/json, text/event-stream" };
+    await set({ answer: "stream" });
+    const { messages } = await call(ALICE, alias, {}, accept);
+    expect(messages[0]).toMatchObject({ method: "notifications/progress", params: { progressToken: "p1" } });
+    expect(messages[1].id).toBe(7);
+    for (const [answer, says] of [["cut", "is not known"], ["large", "too large"], ["asks", "do not support"]] as const) {
+      await set({ answer });
+      const { result } = (await call(ALICE, alias, {}, accept)).body;
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain(says);
+    }
+  });
+
+  it("is spared more calls at once than a thread may make", async () => {
+    const alias = await granted();
+    const begun = await inStore((store) => Array.from({ length: 9 }, () => store.beginCall(ALICE, alias)));
+    expect(begun.filter((admission) => "admitted" in admission)).toHaveLength(8);
+    expect(begun.at(-1)).toMatchObject({ refused: "too_many_calls" });
+  });
+});
+
+describe("the protocol", () => {
+  const modern = (method: string, name?: string) => ({ "mcp-protocol-version": MODERN, "mcp-method": method, ...(name ? { "mcp-name": name } : {}) });
+  const _meta = { "io.modelcontextprotocol/protocolVersion": MODERN };
+
+  it("opens with initialize or server/discover, and does nothing but tools", async () => {
+    expect((await send(ALICE, "initialize", { protocolVersion: "2025-06-18" })).body.result.protocolVersion).toBe("2025-06-18");
+    expect((await send(ALICE, "server/discover", { _meta }, modern("server/discover"))).body.result).toMatchObject({ supportedVersions: [MODERN], resultType: "complete" });
+    for (const method of ["resources/list", "prompts/list", "sampling/createMessage", "completion/complete"]) {
+      expect((await send(ALICE, method)).body.error.code).toBe(-32601);
+      expect((await send(ALICE, method, { _meta }, modern(method))).status).toBe(404);
+    }
+  });
+
+  it("refuses headers that differ from the request", async () => {
+    const differ = await send(ALICE, "tools/call", { name: "a", _meta }, modern("tools/call", "b"));
+    expect([differ.status, differ.body.error.code]).toEqual([400, -32020]);
+    const old = await send(ALICE, "tools/list", {}, { "mcp-protocol-version": "2024-11-05" });
+    expect([old.status, old.body.error.code]).toEqual([400, -32022]);
+  });
+});
