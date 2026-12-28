@@ -696,6 +696,30 @@ describe("the Computer actor of tracks and threads", () => {
     expect(said.slice(5).map(([what]) => what)).toEqual(["events", "committed"]);
   });
 
+  it("a child announced in its parent's channel has no thread of its own: no writer hears of it", async () => {
+    const org = "tt-thread-feed-child";
+    const { stub, fakes } = await computer(org);
+    const { frames, socket } = await host(org);
+    const child = slackSpec(org, SESSION(2)) as any;
+    child.session.origin.slack = null;
+    child.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: { team: `T${org}`, channel: "C1", ts: "9.9" }, client: null }, since: new Date().toISOString() }];
+    await stub.start(child);
+    let asked = 0;
+    await inside(stub, (instance) => {
+      const log = instance.actors.log();
+      instance.actors.log = () => ({ ...log, append: async () => ({ ok: false, reason: "stale_epoch", logEpoch: 3, ack: 0 }) });
+      instance.actors.threadWriter = () => (asked++, {});
+    });
+    fakes.entries.push(entry("in_1"));
+    await stub.drain(SESSION(2));
+    await until(() => frames, (all) => all.some((frame) => frame.t === "api"), "the turn at the host");
+    socket.send(JSON.stringify({ t: "journal", sessionId: SESSION(2), epoch: 3, events: [{ id: "ev_1", seq: 1, createdAt: new Date().toISOString(), sessionId: SESSION(2), turnId: "turn_1", type: "message.completed", actor: null, data: { blockId: "b1", text: "hello" } }] }));
+    socket.send(JSON.stringify({ t: "delta", sessionId: SESSION(2), epoch: 3, deltas: [{ type: "message.delta", turnId: "turn_1", data: { blockId: "b2", text: "he" }, offset: 0 }] }));
+    await until(() => fakes.published, (all) => all.length > 0, "delta published");
+    await sleep(60);
+    expect(asked).toBe(0);
+  });
+
   it("takes the Slack actor's interactions as the presser, and forgets a person who left", async () => {
     const { stub } = await computer("tt-interact");
     await inside(stub, (instance) => {

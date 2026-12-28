@@ -12,8 +12,9 @@
 // - The mirror is at least once and in seq order per session: a subscription
 //   to the live writer from the last seq seen, a spool (api-spool.ts) of what
 //   the DO has not acked, resent from the ack after every reconnect; never
-//   dropped. Flushed at once on turn ends, `ask.opened` and
-//   `session.status_changed`, else within `flushMs` (100 ms).
+//   dropped. Flushed at once on turn ends, `ask.opened`,
+//   `session.status_changed`, `attachment.shared` and `card.posted`, else
+//   within `flushMs` (100 ms).
 // - Never ahead of the socket (084 perf fix 2): while the gateway socket holds
 //   more than `holdBytes` (1 MiB) unwritten, a flush sends nothing and tries
 //   again in `flushMs`; the spool keeps the events. Frames sent around the
@@ -95,7 +96,9 @@ type ApiFrame = Extract<GatewayToHost, { t: 'api' }>;
 type AckFrame = Extract<GatewayToHost, { t: 'journal-ack' }>;
 
 /** Events that end a wait somewhere (a turn, an ask, a status): the DO gets them at once. */
-const URGENT = new Set(['turn.completed', 'turn.failed', 'turn.cancelled', 'ask.opened', 'session.status_changed']);
+// A file or a card somebody asked for leaves at once too (design 029, S4): the thread's writer shows it from the
+// journal, and it must not come later than the runner showed it.
+const URGENT = new Set(['turn.completed', 'turn.failed', 'turn.cancelled', 'ask.opened', 'session.status_changed', 'attachment.shared', 'card.posted']);
 
 export function apiBridge(d: BridgeDeps) {
   const spool = new Spool(d.disk, d.spoolBytes ?? SPOOL_BYTES);

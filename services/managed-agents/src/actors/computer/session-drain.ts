@@ -283,7 +283,12 @@ export class ComputerSessionsApi {
   private readonly threads = new ThreadFeed({
     organizationId: () => this.deps.organizationId(),
     writer: (thread) => (this.deps.threadWriter ? this.deps.threadWriter(thread) : threadWriterOf(this.deps.env, this.deps.organizationId(), thread)),
-    surfaces: (sessionId) => ([...this.deps.sql.exec("SELECT surfaces FROM sessions WHERE session_id = ?", sessionId)][0] as { surfaces: string | null } | undefined)?.surfaces,
+    row: (sessionId) => {
+      const row = [...this.deps.sql.exec(`${ROW_SELECT} WHERE session_id = ?`, sessionId)][0] as unknown as ApiRow | undefined;
+      if (!row) return undefined;
+      const at = addressOf(row);
+      return { surfaces: row.surfaces ?? null, own: at.kind === "thread" && at.channel && at.threadTs ? { channel: at.channel, ts: at.threadTs, ...(at.teamId ? { team: at.teamId } : {}) } : undefined };
+    },
     waitUntil: (promise) => this.deps.waitUntil(promise),
   });
   private readonly chains = new Map<string, Promise<void>>();

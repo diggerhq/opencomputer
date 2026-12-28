@@ -10,9 +10,11 @@ import type { SlackThread } from "../src/actors/thread-writer/contract.js";
 const thread: SlackThread = { team: "T1", channel: "C1", ts: "1700000000.000100" };
 const slack: CalvinApiSurface = { id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: "2026-12-28T00:00:00Z" };
 const web: CalvinApiSurface = { id: "sf_2", kind: "web", link: { slack: null, client: "app" }, since: "2026-12-28T00:00:00Z" };
-const spec = { key: "T1:C1:1700000000.000100", sessionId: "cs_1", kind: "thread", title: "A thread", mode: "default", model: "claude-opus-5-6", owner: { slackUserId: "U1" } } as unknown as CalvinSessionSpec;
+const child: CalvinApiSurface = { id: "sf_3", kind: "slack", link: { slack: { team: "T1", channel: "C1", ts: "1700000009.000900" }, client: null }, since: "2026-12-28T00:00:00Z" };
+const own = { team: "T1", channel: "C1", ts: thread.ts };
+const spec = { channel: "C1", threadTs: thread.ts, teamId: "T1", key: "T1:C1:1700000000.000100", sessionId: "cs_1", kind: "thread", title: "A thread", mode: "default", model: "claude-opus-5-6", owner: { slackUserId: "U1" } } as unknown as CalvinSessionSpec;
 
-function world(o: { row?: string | null; fail?: boolean } = {}) {
+function world(o: { row?: string | null; own?: typeof own | null; fail?: boolean } = {}) {
   const said: { thread: SlackThread; what: string; input: unknown }[] = [];
   const waited: Promise<unknown>[] = [];
   let reads = 0;
@@ -24,7 +26,7 @@ function world(o: { row?: string | null; fail?: boolean } = {}) {
   const feed = new ThreadFeed({
     organizationId: () => "org_1",
     writer: (thread) => (made++, { open: say(thread, "open"), events: say(thread, "events"), deltas: say(thread, "deltas"), committed: say(thread, "committed") }),
-    surfaces: () => (reads++, o.row),
+    row: () => (reads++, o.row === undefined ? undefined : { surfaces: o.row, own: o.own === null ? undefined : (o.own ?? own) }),
     waitUntil: (promise) => void waited.push(promise),
   });
   return { feed, said, settle: () => Promise.all(waited), reads: () => reads, made: () => made };
@@ -86,6 +88,23 @@ describe("the Computer's thread feed", () => {
     expect(w.said).toEqual([{ thread, what: "committed", input: { session: "cs_1", epoch: 2, seq: 5 } }]);
   });
 
+  it("only the session's own thread is told: not another thread among its surfaces, and none for a session with no thread of its own", async () => {
+    const w = world();
+    w.feed.open("cs_1", spec, [child, slack], { epoch: 2, lastSeq: 4 });
+    w.feed.open("cs_3", { ...spec, kind: "api", channel: undefined, threadTs: undefined, sessionId: "cs_3" } as unknown as CalvinSessionSpec, [child], { epoch: 1, lastSeq: 0 });
+    w.feed.events("cs_3", 1, [event]);
+    await w.settle();
+    expect(w.said.map((s) => [s.what, s.thread])).toEqual([["open", thread]]);
+    // The same from the row, for an object that woke.
+    const woke = world({ row: JSON.stringify([child, slack]) });
+    woke.feed.committed("cs_1", 2, 5);
+    const announced = world({ row: JSON.stringify([child]), own: null });
+    announced.feed.committed("cs_3", 1, 5);
+    await Promise.all([woke.settle(), announced.settle()]);
+    expect(woke.said.map((s) => s.thread)).toEqual([thread]);
+    expect(announced.said).toEqual([]);
+  });
+
   it("a writer that is not reached holds nothing up and throws nothing", async () => {
     const w = world({ fail: true });
     w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 });
@@ -98,7 +117,7 @@ describe("the Computer's thread feed", () => {
   });
 
   it("a row whose surfaces do not parse names no thread", () => {
-    expect(slackThreads(undefined)).toEqual([]);
+    expect(slackThreads(undefined, own)).toEqual([]);
     const w = world({ row: "{" });
     w.feed.committed("cs_1", 2, 5);
     expect(w.said).toEqual([]);
