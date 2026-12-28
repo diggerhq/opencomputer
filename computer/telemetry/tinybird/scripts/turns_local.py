@@ -1,6 +1,6 @@
 """Run Tinybird pipes over NDJSON events in a local ClickHouse (chdb), to check
 the SQL that derives turns before `tb build` (work 054). Each datasource is a
-table from its .datasource schema; each pipe node becomes a view, in order.
+table from its .datasource schema; each pipe is a view with its own local nodes.
 `endpoint()` renders an endpoint's template nodes with given parameters
 (Tornado, as Tinybird does) and returns its rows (work 084).
 
@@ -53,17 +53,17 @@ def load(events: str, legacy: str | None = None) -> session.Session:
 
 
 def views(s: session.Session, pipe: pathlib.Path) -> str | None:
-    """Each node of `pipe` as a view, and the pipe and its datasource by name. The error, if a node could not be made."""
-    name = None
-    for name, sql in nodes(pipe):
-        try:
-            s.query(f"CREATE OR REPLACE VIEW {name} AS {sql}")
-        except Exception as e:
-            return f"{pipe.name} NODE {name}: {str(e).split(' In scope')[0][:600]}"
-    s.query(f"CREATE VIEW {pipe.stem} AS SELECT * FROM {name}") if name != pipe.stem else None
+    """Keep node names local to the pipe. turns and turns_from_copies use the same names."""
+    *prior, (_, sql) = nodes(pipe)
+    if prior:
+        sql = "WITH " + ", ".join(f"{node} AS (\n{body}\n)" for node, body in prior) + "\n" + sql
+    try:
+        s.query(f"CREATE VIEW {pipe.stem} AS {sql}")
+    except Exception as e:
+        return f"{pipe.name}: {str(e).split(' In scope')[0][:600]}"
     # A materialized pipe fills a datasource on insert; here the datasource is a view of it.
     target = re.search(r"^TYPE materialized\s*\nDATASOURCE (\w+)", pipe.read_text(), flags=re.M | re.I)
-    s.query(f"CREATE VIEW {target.group(1)} AS SELECT * FROM {name}") if target else None
+    s.query(f"CREATE VIEW {target.group(1)} AS SELECT * FROM {pipe.stem}") if target else None
     return None
 
 

@@ -24,8 +24,9 @@ const MUTED = 'calvin-always-muted';
 
 // Rules that are on. The dry run (2026-12-28, two weeks of production data) found these quiet on normal operation.
 // Waiting, with what they wait for:
-// - k2/k3 warm, new, resume and k6-all: runner `path`, `surface` and steers (opencomputer#1744); k2/k3 limits to be reset
-//   from fresh numbers, and their queries read `turns` (hourly group only).
+// - k2/k3 warm, new, resume: runner `path` and `surface` (opencomputer#1744); limits to be reset from fresh numbers, and
+//   their queries read `turns` (hourly group only).
+// - k6-all: steers have values again (#1804), but people send 1 to 3 a day, too few for a latency rule.
 // - deploy-regression runner and gateway: `path` (#1744). dark-dispatch: #1696's version of the query.
 // - canary-missing and canary-failing: the canary is not built.
 // - api-slack-k2-v4-ratio and api-slack-k3-v4-ratio: never (every turn is protocol 4; they cannot fire).

@@ -37,13 +37,14 @@ export function kpiRuleSql(t) {
   return `SELECT quantileIf(0.95)(${k.col}, ${filters}) AS value FROM ${src} HAVING countIf(${k.col} IS NOT NULL AND ${filters}) >= ${t.min_n}`;
 }
 
-/** A per-path p95 time series for a dashboard panel. */
+/** A KPI's p50 and p95 over time for a dashboard panel: per named path (`p50 warm`, `p95 warm`, ...), else overall; events and steers also return `n`, the sample count. */
 export const kpiSeriesSql = (kpi, paths) => {
   const k = KPI[kpi];
+  const q = (cond, suffix = '') => [0.5, 0.95].map((x) => `quantileIf(${x})(${k.col}, ${cond}) AS \`p${x * 100}${suffix}\``).join(', ');
   if (k.events || k.table)
-    return `SELECT $__timeInterval(occurred_at) AS time, quantileIf(0.95)(${k.col}, ${k.cond}) AS p95, countIf(${k.col} IS NOT NULL AND ${k.cond}) AS n FROM ${sourceOf(k)} GROUP BY time ORDER BY time`;
-  const inPaths = paths ? ` WHERE path IN (${paths.map((p) => `'${p}'`).join(', ')})` : '';
-  return `SELECT $__timeInterval(sent_at) AS time, path, quantileIf(0.95)(${k.col}, ${k.cond}) AS p95 FROM ${TURNS()}${inPaths} GROUP BY time, path ORDER BY time`;
+    return `SELECT $__timeInterval(occurred_at) AS time, ${q(k.cond)}, countIf(${k.col} IS NOT NULL AND ${k.cond}) AS n FROM ${sourceOf(k)} GROUP BY time ORDER BY time`;
+  const cols = paths ? paths.map((p) => q(`${k.cond} AND path = '${p}'`, ` ${p}`)).join(', ') : q(k.cond);
+  return `SELECT $__timeInterval(sent_at) AS time, ${cols} FROM ${TURNS()} GROUP BY time ORDER BY time`;
 };
 
 /** One message's waterfall, as the `trace` endpoint computes it. */
