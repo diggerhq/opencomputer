@@ -33,19 +33,19 @@ const MUTED = 'calvin-always-muted';
 const names = (list) => new Set(list.trim().split(/\s+/).map((n) => `calvin-${n}`));
 
 export const LIVE = names(`
-  k1-all k5-all k7-failures k7-lost
-  k8-errors k8-rate-limited no-host gateway-down
-  pipeline-silent telemetry-drops telemetry-gaps api-api-gaps-1h
-  api-recover-alarms-1h api-api-503-ratio api-held-write-timeouts-15m api-wire-refused-5m
-  api-freshness-p95 delivery-bot-failed delivery-rules-failing outside-telemetry-healthz
-  coverage-blank-fields coverage-dispatch-join coverage-public-turn-id copies-fill
+  k7-failures k7-lost k8-errors k8-rate-limited
+  no-host gateway-down pipeline-silent telemetry-gaps
+  api-recover-alarms-1h api-api-503-ratio api-held-write-timeouts-15m api-freshness-p95
+  delivery-bot-failed delivery-rules-failing outside-telemetry-healthz
 `);
+
+// Checks moved to the daily look (review of 2026-12-28, work 216) are listed in daily-look.mjs.
 
 // What a firing rule asks of the bot: `now`, production is broken for someone; `later`, a trend to read in the day.
 const LATER = names(`
   k1-all k5-all deploy-regression-runner deploy-regression-gateway
   telemetry-drops telemetry-gaps api-freshness-p95 api-wire-refused-5m
-  coverage-blank-fields coverage-dispatch-join coverage-public-turn-id
+  coverage-blank-fields coverage-dispatch-join
 `);
 
 const TEMPLATE = `{{ define "sre-bot.text" -}}

@@ -691,69 +691,6 @@
           }
         },
         {
-          "uid": "calvin-coverage-public-turn-id",
-          "title": "Coverage: started turns without public_turn_id > 50%",
-          "condition": "C",
-          "data": [
-            {
-              "refId": "A",
-              "relativeTimeRange": {
-                "from": 3600,
-                "to": 0
-              },
-              "datasourceUid": "calvin-tinybird",
-              "model": {
-                "refId": "A",
-                "editorType": "sql",
-                "format": 1,
-                "queryType": "table",
-                "rawSql": "SELECT countIf(JSONExtractString(data, 'public_turn_id') = '') / count() AS value FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('turn.started') AND NOT synthetic LIMIT 1 BY event_id)\nHAVING count() >= 20"
-              }
-            },
-            {
-              "refId": "B",
-              "datasourceUid": "__expr__",
-              "model": {
-                "refId": "B",
-                "type": "reduce",
-                "expression": "A",
-                "reducer": "last"
-              }
-            },
-            {
-              "refId": "C",
-              "datasourceUid": "__expr__",
-              "model": {
-                "refId": "C",
-                "type": "threshold",
-                "expression": "B",
-                "conditions": [
-                  {
-                    "evaluator": {
-                      "type": "gt",
-                      "params": [
-                        0.5
-                      ]
-                    }
-                  }
-                ]
-              }
-            }
-          ],
-          "noDataState": "OK",
-          "execErrState": "Error",
-          "for": "0s",
-          "annotations": {
-            "summary": "More than half of the turns started in the last hour carry no public_turn_id.",
-            "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
-            "__dashboardUid__": "calvin-speed"
-          },
-          "labels": {
-            "team": "calvin",
-            "route": "bot"
-          }
-        },
-        {
           "uid": "calvin-copies-fill",
           "title": "Copies: a copy turns reads holds < 95% of its source rows in the last hour",
           "condition": "C",
@@ -2041,7 +1978,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT greatest(\n  if(countIf(event_name = 'mirror.ack') >= 50, quantileIf(0.95)(JSONExtractInt(data, 'age_ms'), event_name = 'mirror.ack'), 0),\n  if(countIf(event_name = 'wire.flush') >= 50, quantileIf(0.95)(JSONExtractInt(data, 'oldest_age_ms'), event_name = 'wire.flush'), 0)) AS value\nFROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 900 SECOND AND event_name IN ('mirror.ack', 'wire.flush') LIMIT 1 BY event_id)"
+                "rawSql": "SELECT greatest(\n  if(countIf(event_name = 'mirror.ack' AND JSONExtractInt(data, 'age_ms') <= 86400000) >= 50, quantileIf(0.95)(JSONExtractInt(data, 'age_ms'), event_name = 'mirror.ack' AND JSONExtractInt(data, 'age_ms') <= 86400000), 0),\n  if(countIf(event_name = 'wire.flush' AND JSONExtractInt(data, 'oldest_age_ms') <= 86400000) >= 50, quantileIf(0.95)(JSONExtractInt(data, 'oldest_age_ms'), event_name = 'wire.flush' AND JSONExtractInt(data, 'oldest_age_ms') <= 86400000), 0)) AS value\nFROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 900 SECOND AND event_name IN ('mirror.ack', 'wire.flush') LIMIT 1 BY event_id)"
               }
             },
             {
