@@ -462,7 +462,7 @@ FROM ${EVENTS(['sessionlog.recovery', 'sessionlog.append'], recent(gaps), true)}
     R(
       'api_503_ratio',
       'Computer API: 503 computer_unavailable ratio',
-      `SELECT if(count() >= ${r503.min_n}, countIf(${int('status')} = 503) / count(), 0) AS value FROM ${EVENTS(['httpapi.request'], recent(r503))}`,
+      `SELECT countIf(${int('status')} = 503) / count() AS value FROM ${EVENTS(['httpapi.request'], recent(r503))} HAVING count() >= ${r503.min_n}`,
       `More than ${r503.threshold * 100}% of computer API requests answered 503 computer_unavailable over 15 min (n >= ${r503.min_n}): the host is not connected.`,
     ),
     R(

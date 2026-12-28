@@ -26,7 +26,7 @@ const timeOf = (k) => (k.events || k.table ? 'occurred_at' : 'sent_at');
 const sourceOf = (k, where = `$__timeFilter(${timeOf(k)})`) =>
   k.events ? EVENTS(k.events, where) : k.table ? `(SELECT * FROM ${k.table} WHERE ${where} AND NOT synthetic)` : TURNS(where);
 
-/** p95 of a KPI over the trailing window, 0 below the minimum sample count, for an alert rule. */
+/** p95 of a KPI over the trailing window, for an alert rule; no row below the minimum sample count (a gap, not a healthy 0). */
 export function kpiRuleSql(t) {
   const k = KPI[t.kpi];
   const where = `${timeOf(k)} > now() - INTERVAL ${t.window_h} HOUR`;
@@ -34,7 +34,7 @@ export function kpiRuleSql(t) {
     .filter(Boolean)
     .join(' AND ');
   const src = sourceOf(k, where);
-  return `SELECT if(countIf(${k.col} IS NOT NULL AND ${filters}) >= ${t.min_n}, quantileIf(0.95)(${k.col}, ${filters}), 0) AS value FROM ${src}`;
+  return `SELECT quantileIf(0.95)(${k.col}, ${filters}) AS value FROM ${src} HAVING countIf(${k.col} IS NOT NULL AND ${filters}) >= ${t.min_n}`;
 }
 
 /** A per-path p95 time series for a dashboard panel. */
