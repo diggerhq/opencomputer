@@ -1,5 +1,5 @@
 import { createExecutionContext, env, evictDurableObject, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ActorEnv } from "../src/actors/addresses.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
@@ -8,6 +8,7 @@ import type { ThreadWriterDurableObject } from "../src/actors/thread-writer/dura
 import { oweLost, type LostRecord } from "../src/actors/thread-writer/lost.js";
 import { seal } from "../src/crypto/seal.js";
 import type { Sql } from "../src/durable/sql.js";
+import { forgetUntrusted, slackDelivery } from "../src/http/slack/delivery.js";
 import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../src/http/slack/webhooks.js";
 import { entryIdFor, sessionIdFor, turnIdFor } from "../src/ids/slack-ids.js";
 import { memberId } from "../src/ids/session-ids.js";
@@ -1050,6 +1051,114 @@ describe("the edge's Slack routes", () => {
     expect(await received(c)).toEqual(["C1:1210.2"]);
     await slackOf("slack-team:TC").releaseTeam(c);
   });
+  describe("slack.delivery: one result per request Slack sends", () => {
+    const tbEnv = { ...configuredEnv, TINYBIRD_API_URL: "https://tb.test", TINYBIRD_APPEND_TOKEN: "p.append" } as unknown as SlackRouteEnv;
+    let posted: Record<string, any>[] = [];
+    const real = globalThis.fetch;
+    beforeEach(() => {
+      posted = [];
+      forgetUntrusted();
+      vi.stubGlobal("fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).startsWith("https://tb.test/")) {
+          for (const line of String(init?.body).split("\n")) posted.push(JSON.parse(line));
+          return new Response(null, { status: 202 });
+        }
+        return real(input, init);
+      }) as typeof fetch);
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    /** The deliveries sent so far, once `count` of them are. */
+    async function deliveries(count: number): Promise<Record<string, any>[]> {
+      for (let i = 0; i < 300; i++) {
+        const found = posted.filter((e) => e.event_name === "slack.delivery");
+        if (found.length >= count) return found.map((e) => ({ ...e, data: JSON.parse(e.data) }));
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      throw new Error(`fewer than ${count} slack.delivery sent; got ${JSON.stringify(posted.map((e) => e.event_name))}`);
+    }
+    const route = async (request: Request, routeEnv = tbEnv) => {
+      const context = createExecutionContext();
+      const response = await routeSlackPublic(request, routeEnv, context);
+      await waitOnExecutionContext(context);
+      return response!;
+    };
+    const withHeaders = (request: Request, headers: Record<string, string>) => {
+      const h = new Headers(request.headers);
+      for (const [k, v] of Object.entries(headers)) h.set(k, v);
+      return new Request(request, { headers: h });
+    };
+
+    it("counts an accepted event with its organization, tries and Slack's redelivery", async () => {
+      const org = "org_delivery";
+      await linked(org, "TD");
+      await slackOf("slack-team:TD").claimTeam("TD", org);
+      const e = message({ text: "counted", ts: "1300.1", team: "TD" });
+      const response = await route(withHeaders(await signed(JSON.stringify(e.body), "shh"), { "x-slack-retry-num": "1", "x-slack-retry-reason": "http_timeout" }));
+      expect(response.status).toBe(200);
+      const [d] = await deliveries(1);
+      expect(d).toMatchObject({ service_name: "gateway", org_id: org, surface: "slack", surface_workspace_id: "TD", outcome: "completed" });
+      expect(d!.data).toEqual({ route: "events", result: "accepted", kind: "mention", surface_event_id: e.id, tries: 1, redelivery: 1, redelivery_reason: "http_timeout" });
+      await settled(org);
+    });
+
+    it("counts what never reaches an organization: unlinked, ignored, a bad body", async () => {
+      await route(await signed(JSON.stringify(message({ text: "nobody", ts: "1301.1", team: "TNONE" }).body), "shh"));
+      const bot = message({ text: "a bot", ts: "1301.2", team: "TD" });
+      (bot.body.event as Record<string, unknown>).bot_id = "B1";
+      await route(await signed(JSON.stringify(bot.body), "shh"));
+      expect((await route(await signed("{", "shh"))).status).toBe(400);
+      const ds = await deliveries(3);
+      expect(ds.map((d) => [d.data.result, d.data.reason])).toEqual(
+        expect.arrayContaining([["unlinked", undefined], ["ignored", "not_for_computer"], ["rejected", "invalid_json"]]),
+      );
+      expect(ds.find((d) => d.data.result === "unlinked")).toMatchObject({ surface_workspace_id: "TNONE" });
+    });
+
+    it("keeps nothing of an unverified request but the reason, at most once in ten seconds", async () => {
+      const forged = withHeaders(await signed(JSON.stringify(message({ text: "forged", ts: "1302.1", team: "TD" }).body), "wrong"), { "x-slack-retry-num": "3" });
+      expect((await route(forged)).status).toBe(401);
+      expect((await route(await signed("{}", "wrong"))).status).toBe(401);
+      expect((await route(await signed("{}", "shh"), { ...tbEnv, SLACK_COMPUTER_SIGNING_SECRET: "" } as unknown as SlackRouteEnv)).status).toBe(503);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const ds = await deliveries(1);
+      expect(ds).toHaveLength(1);
+      expect(ds[0]!.data).toEqual({ route: "events", result: "rejected", reason: "invalid_signature" });
+      expect(ds[0]).not.toHaveProperty("surface_workspace_id");
+      expect(ds[0]).not.toHaveProperty("org_id");
+    });
+
+    it("counts an interaction and what the actor answered", async () => {
+      const org = "org_delivery_modal";
+      await linked(org, "TM");
+      await slackOf("slack-team:TM").claimTeam("TM", org);
+      const payload = { team: { id: "TM" }, user: { id: "U1" }, type: "view_submission", view: { callback_id: "secret", state: { values: {} } } };
+      const body = `payload=${encodeURIComponent(JSON.stringify(payload))}`;
+      const request = await signed(body, "shh");
+      const response = await route(new Request("https://edge.test/v1/webhooks/computer/slack/interactivity", { method: "POST", body, headers: request.headers }));
+      expect(response.status).toBe(200);
+      const [d] = await deliveries(1);
+      expect(d).toMatchObject({ org_id: org, surface_workspace_id: "TM" });
+      expect(d!.data).toMatchObject({ route: "interactions", result: "accepted", kind: "view_submission", tries: 1 });
+      expect(["done", "errors", "view"]).toContain(d!.data.reason);
+    });
+
+    it("reports a failed actor call once, with its error, and never throws", async () => {
+      const context = createExecutionContext();
+      const d = slackDelivery(tbEnv, new Request("https://edge.test/"), "events", context);
+      d.set({ org: "org_x", tries: 1 });
+      d.end("failed", {}, new Error("Network connection lost."));
+      d.end("accepted");
+      await waitOnExecutionContext(context);
+      const [one, ...rest] = await deliveries(1);
+      expect(rest).toEqual([]);
+      expect(one).toMatchObject({ org_id: "org_x", outcome: "failed", error_type: "unknown" });
+      expect(one!.data).toEqual({ route: "events", result: "failed", tries: 1, error: "Network connection lost." });
+      // Off (no Tinybird settings): nothing sent, nothing thrown.
+      slackDelivery(configuredEnv, new Request("https://edge.test/"), "events", createExecutionContext()).end("accepted");
+    });
+  });
+
 });
 
 describe("the Slack actor: Computer's interactions and people who leave", () => {
@@ -1120,6 +1229,7 @@ describe("the Slack actor: Computer's interactions and people who leave", () => 
     expect(response?.status).toBe(200);
     expect(await response!.json()).toEqual({ response_action: "errors", errors: { value: "Enter a value" } });
   });
+
 });
 
 /** The catalog events the object sends to Tinybird, switched on for this object only (the test env has no Tinybird settings). */

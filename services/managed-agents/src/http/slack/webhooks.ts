@@ -11,6 +11,7 @@ import { randomToken, sha256Hex } from "../../crypto/seal.js";
 import type { Principal } from "../../auth/principal.js";
 import { slackOf, type ActorEnv } from "../../actors/addresses.js";
 import { besideHosts } from "../../deployment-region.js";
+import { type Delivery, slackDelivery, UNVERIFIED } from "./delivery.js";
 import { coloTeamOrgs, TEAM_ORG_TTL_MS, TeamOrgCache } from "./team-orgs.js";
 import { decodeInstallState, encodeInstallState, parseInteraction, parseSlackEnvelope, slackAuthorizeUrl, slackTeamLinkName } from "../../slack-api/web-api.js";
 
@@ -57,7 +58,7 @@ function configured(env: SlackRouteEnv): boolean {
 export async function routeSlackPublic(request: Request, env: SlackRouteEnv, context: ExecutionContext): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname === "/v1/webhooks/computer/slack/events" && request.method === "POST") return events(request, env, context);
-  if (url.pathname === "/v1/webhooks/computer/slack/interactivity" && request.method === "POST") return interactions(request, env);
+  if (url.pathname === "/v1/webhooks/computer/slack/interactivity" && request.method === "POST") return interactions(request, env, context);
   if (url.pathname === "/v1/computer/slack/callback" && request.method === "GET") return callback(env, url);
   return null;
 }
@@ -90,61 +91,102 @@ export async function routeSlackDashboard(request: Request, env: SlackRouteEnv, 
   return new Response(null, { status: 204 });
 }
 
-/** The verified raw body, or the Response that ends the request. */
-async function verified(request: Request, env: SlackRouteEnv): Promise<string | Response> {
-  if (!env.SLACK_COMPUTER_SIGNING_SECRET) return problem(503, "computer_slack_not_configured", "The Slack app is not available yet");
+/** The verified raw body, or the Response that ends the request (and the delivery). */
+async function verified(request: Request, env: SlackRouteEnv, delivery: Delivery): Promise<string | Response> {
+  if (!env.SLACK_COMPUTER_SIGNING_SECRET) {
+    delivery.end("unconfigured", { reason: "no_signing_secret" });
+    return problem(503, "computer_slack_not_configured", "The Slack app is not available yet");
+  }
   const raw = await request.text();
-  if (!(await verifySlackSignature(raw, request.headers, env.SLACK_COMPUTER_SIGNING_SECRET))) return problem(401, "invalid_signature", "Invalid Slack signature");
+  if (!(await verifySlackSignature(raw, request.headers, env.SLACK_COMPUTER_SIGNING_SECRET))) {
+    delivery.end("rejected", { reason: UNVERIFIED });
+    return problem(401, "invalid_signature", "Invalid Slack signature");
+  }
   return raw;
 }
 
 async function events(request: Request, env: SlackRouteEnv, context: ExecutionContext): Promise<Response> {
-  const raw = await verified(request, env);
+  const delivery = slackDelivery(env, request, "events", context);
+  const raw = await verified(request, env, delivery);
   if (raw instanceof Response) return raw;
   let payload: { event_id?: unknown; team_id?: unknown };
   try {
     payload = JSON.parse(raw) as typeof payload;
   } catch {
+    delivery.end("rejected", { reason: "invalid_json" });
     return problem(400, "invalid_json", "Invalid JSON");
   }
   const parsed = parseSlackEnvelope(payload);
-  if (parsed.kind === "challenge") return json({ challenge: parsed.challenge });
+  if (parsed.kind === "challenge") {
+    delivery.end("ignored", { kind: "challenge" });
+    return json({ challenge: parsed.challenge });
+  }
   const teamId = typeof payload.team_id === "string" ? payload.team_id : undefined;
   const eventId = typeof payload.event_id === "string" ? payload.event_id : undefined;
-  if (!teamId || (parsed.kind !== "revoked" && (!eventId || parsed.kind === "ignored"))) return json({ ok: true });
+  delivery.set({
+    kind: parsed.kind === "message" && parsed.job.mentioned ? "mention" : parsed.kind,
+    ...(teamId ? { team: teamId } : {}),
+    ...(eventId ? { eventId } : {}),
+  });
+  if (!teamId || (parsed.kind !== "revoked" && (!eventId || parsed.kind === "ignored"))) {
+    delivery.end("ignored", { reason: !teamId ? "no_team" : !eventId ? "no_event_id" : "not_for_computer" });
+    return json({ ok: true });
+  }
   // Slack wants an answer within three seconds: the actor accepts after it.
   context.waitUntil(
     (async () => {
       const org = await teamOrg(env, teamId);
-      if (!org) return console.warn(JSON.stringify({ level: "warn", event: "slack.team_unlinked", teamId }));
-      if (parsed.kind === "revoked") return void (await releaseRevoked(env, teamId, org));
+      if (!org) {
+        delivery.end("unlinked");
+        return console.warn(JSON.stringify({ level: "warn", event: "slack.team_unlinked", teamId }));
+      }
+      delivery.set({ org });
+      if (parsed.kind === "revoked") return void delivery.end("revoked", { reason: (await releaseRevoked(env, teamId, org)) ? "released" : "kept" });
       const e = { kind: "event" as const, id: eventId!, body: payload };
-      if (!(await slackOf(env, org).accept(e)).unlinked) return;
+      delivery.set({ tries: 1 });
+      if (!(await slackOf(env, org).accept(e)).unlinked) return void delivery.end("accepted");
       // A remembered link was stale (the workspace was released or relinked): forgotten, and the routers asked again.
       await teamOrgs.forget(teamId);
       const now = await teamOrg(env, teamId);
-      if (now && now !== org) await slackOf(env, now).accept(e);
-    })().catch((error) => console.error(JSON.stringify({ level: "error", event: "slack.event_failed", message: errorText(error) }))),
+      if (!now || now === org) return void delivery.end("unlinked", { reason: "stale_link" });
+      delivery.set({ org: now, tries: 2 });
+      await slackOf(env, now).accept(e);
+      delivery.end("accepted", { reason: "relinked" });
+    })().catch((error) => {
+      delivery.end("failed", {}, error);
+      console.error(JSON.stringify({ level: "error", event: "slack.event_failed", message: errorText(error) }));
+    }),
   );
   return json({ ok: true });
 }
 
-async function interactions(request: Request, env: SlackRouteEnv): Promise<Response> {
-  const raw = await verified(request, env);
+async function interactions(request: Request, env: SlackRouteEnv, context: ExecutionContext): Promise<Response> {
+  const delivery = slackDelivery(env, request, "interactions", context);
+  const raw = await verified(request, env, delivery);
   if (raw instanceof Response) return raw;
   const interaction = parseInteraction(raw);
-  if (!interaction) return problem(400, "invalid_payload", "Missing Slack interaction payload");
+  if (!interaction) {
+    delivery.end("rejected", { reason: "invalid_payload" });
+    return problem(400, "invalid_payload", "Missing Slack interaction payload");
+  }
   const teamId = interaction.team?.id;
+  delivery.set({ ...(typeof interaction.type === "string" ? { kind: interaction.type } : {}), ...(teamId ? { team: teamId } : {}) });
   const org = teamId ? await teamOrg(env, teamId) : null;
-  if (!org) return new Response(null, { status: 200 });
+  if (!org) {
+    delivery.end(teamId ? "unlinked" : "ignored", teamId ? {} : { reason: "no_team" });
+    return new Response(null, { status: 200 });
+  }
+  delivery.set({ org, tries: 1 });
   // Slack gives an interaction no id of its own: its trigger, else the hash of what was sent.
   const id = interaction.trigger_id ?? (await sha256Hex(raw));
   // A modal's answer goes back to Slack: errors keep it open, a view replaces it.
   try {
     const reply = await slackOf(env, org).interact(id, interaction);
+    delivery.end("accepted", { reason: reply.errors ? "errors" : reply.view ? "view" : "done" });
     if (reply.errors) return json({ response_action: "errors", errors: reply.errors });
     if (reply.view) return json({ response_action: "update", view: reply.view });
   } catch (error) {
+    delivery.end("failed", {}, error);
     console.error(JSON.stringify({ level: "error", event: "slack.interaction_failed", message: errorText(error) }));
   }
   return new Response(null, { status: 200 });
