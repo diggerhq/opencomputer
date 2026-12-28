@@ -157,6 +157,19 @@ describe("moving a Computer under the rule's name", () => {
     expect(await computer(`machine:${org}`).moveStatus()).toMatchObject({ movedTo: null, arrival: { outcome: "live" } });
   });
 
+  it("a copy still running when the move is taken back does not go live", async () => {
+    const org = "org_move_race";
+    await seed(org, "idle");
+    await inside(`machine:${org}`, async (instance, state) => {
+      state.storage.sql.exec("INSERT OR REPLACE INTO _move (key, value) VALUES ('arrivingFrom', ?)", org);
+      instance.move.arrivingFrom = org;
+      // What `moveBack` sets before it thaws the old object.
+      instance.move.back = true;
+    });
+    expect(await failure(() => computer(`machine:${org}`).moveArrive(org))).toContain("move: taken back");
+    expect(await computer(`machine:${org}`).moveStatus()).toMatchObject({ arrivingFrom: org, arrival: null });
+  });
+
   it("reading a move's status makes no object under the new name", async () => {
     const org = "org_move_read";
     await seed(org, "idle");

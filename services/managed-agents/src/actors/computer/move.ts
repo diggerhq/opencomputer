@@ -17,6 +17,8 @@ export { ARRIVING, MOVED };
 export interface MoveState {
   movedTo: string | null;
   arrivingFrom: string | null;
+  /** In memory only: this arriving object is being taken back, so a copy still running in it must not go live. */
+  back?: boolean;
 }
 
 /** The copy's read side, as the new object calls it on the old. */
@@ -161,6 +163,9 @@ export async function moveThaw(ctx: DurableObjectState, state: MoveState): Promi
 export async function moveBack(ctx: DurableObjectState, state: MoveState, thaw: () => Promise<void>): Promise<void> {
   const from = state.arrivingFrom;
   if (!from) throw new Error("move: not arriving");
+  // Before the old object is thawed: a copy running in this same instance stops at its next step instead of
+  // going live beside an old object that is in use again. The caller aborts the instance when this returns.
+  state.back = true;
   await thaw();
   const sql = ctx.storage.sql;
   ctx.storage.transactionSync(() => {
@@ -203,6 +208,9 @@ export async function moveArrive(
   } else if (state.arrivingFrom !== from) throw new Error(ARRIVING);
 
   for (let tries = 1; ; tries++) {
+    // A freeze already on its way when a take-back thaws the old object can land after the thaw: the two
+    // then point at each other, and asking for the move again (or taking it back again) settles it.
+    if (state.back) throw new Error("move: taken back");
     try {
       await source().moveFreeze(self);
       break;
@@ -213,7 +221,7 @@ export async function moveArrive(
       // move is asked for again or taken back (`moveBack`).
       const refused = (error instanceof Error ? error.message : String(error)).includes("move: ");
       if (!refused && tries < FREEZE_TRIES) continue;
-      if (refused) {
+      if (refused && !state.back) {
         sql.exec("DELETE FROM _move WHERE key = 'arrivingFrom'");
         state.arrivingFrom = null;
       }
@@ -236,6 +244,7 @@ export async function moveArrive(
     for (;;) {
       const page = await source().movePage(table.name, cursor, PAGE_BYTES);
       pages++;
+      if (state.back) throw new Error("move: taken back");
       ctx.storage.transactionSync(() => {
         for (const [rowid, ...values] of page.rows) {
           if (table.name === "sqlite_sequence") sql.exec(insert, ...values);
@@ -251,6 +260,7 @@ export async function moveArrive(
     after = null;
   }
 
+  if (state.back) throw new Error("move: taken back");
   ctx.storage.transactionSync(() => {
     sql.exec("DELETE FROM _move WHERE key = 'arrivingFrom' OR key LIKE 'cursor:%' OR key LIKE 'done:%'");
     write(sql, "arrivedFrom", from);
