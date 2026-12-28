@@ -13,13 +13,15 @@ import type { WebClient } from '@slack/web-api';
 import type { JournalDelta, JournalEvent } from '../../protocol.js';
 import type { GateKind, HarnessEvent } from '../harness/types.js';
 
-/** What a scenario did to the session that is not a harness record: a person's message or press, a gated call, a file or a card the agent sent. */
+/** What a scenario did to the session that is not a harness record: a person's message, command or press, a gated call, a file or a card the agent sent, the harness process ending. */
 export type Act =
   | { act: 'send'; text: string; user: string; mentioned: boolean }
   | { act: 'gate'; name: string; input: Record<string, unknown>; id: string; kind: GateKind }
   | { act: 'press'; value: string; user: string }
   | { act: 'file'; args: { path: string; comment?: string; title?: string }; callId: string }
-  | { act: 'card'; spec: unknown };
+  | { act: 'card'; spec: unknown }
+  | { act: 'command'; raw: string; user: string }
+  | { act: 'crash'; message: string };
 
 /**
  * `source`: what the session was told, where it was told (every harness record
@@ -39,6 +41,8 @@ export interface Fixture {
   name: string;
   /** Where it was recorded. */
   source: 'fake-client';
+  /** The session it was recorded in, where not a thread's: given to a replay, as all a session holds of its place in Slack is. */
+  kind?: 'channel';
   entries: Entry[];
 }
 
@@ -97,7 +101,7 @@ export function recordingSlack(tl: Timeline, script: Script = () => undefined, s
 const ID = /\b(?:(cs|tn|ev|ak|ask|sa|at|msg|run|think|compact)[_-][0-9A-Za-z-]{8,}|(?<=\b[a-z]:)[0-9a-f]{8}(?=:)|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/g;
 
 /** The fixture with every minted id replaced by its kind and order of first appearance, so two recordings of one scenario are equal. */
-export function stable(name: string, entries: Entry[]): Fixture {
+export function stable(name: string, entries: Entry[], kind?: 'thread' | 'channel'): Fixture {
   const seen = new Map<string, string>();
   const count = new Map<string, number>();
   const text = JSON.stringify(entries).replace(ID, (id, kind?: string) => {
@@ -110,5 +114,5 @@ export function stable(name: string, entries: Entry[]): Fixture {
     }
     return to;
   });
-  return { name, source: 'fake-client', entries: JSON.parse(text) };
+  return { name, source: 'fake-client', ...(kind === 'channel' ? { kind } : {}), entries: JSON.parse(text) };
 }

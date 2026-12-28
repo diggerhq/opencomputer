@@ -125,7 +125,7 @@ const scenarios: Record<string, Scenario> = {
       send('show me the chart'), await pass(1000);
       await stream(80, start, T.first(), ...T.text('0', 'Here is the chart.'), ...T.tool('tu_f', 'mcp__calvin__send_file', { path: 'chart.png' }));
       file({ path: 'chart.png', comment: 'Usage by day', title: 'Usage' }, 'tu_f');
-      await pass(4000, true);
+      await pass(4000);
       await stream(80, T.result('tu_f', 'Sent chart.png'), start, T.first(), ...T.text('0', 'That is the week.'), T.done());
       await pass(3000);
     },
@@ -185,6 +185,92 @@ const scenarios: Record<string, Scenario> = {
       await pass(3000);
     },
   },
+  'steer-taken': {
+    async run({ T, stream, pass, send }) {
+      send('run the tests'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', 'Running them.'), ...T.tool('tu_1', 'Bash', { command: 'npm test' }));
+      await pass(2000);
+      send('and the linter too'), await pass(1000);
+      await stream(80, T.result('tu_1', '12 passed'), start, T.first(), ...T.text('0', 'Tests pass; now the linter.'), ...T.tool('tu_2', 'Bash', { command: 'npm run lint' }), T.result('tu_2', 'clean'));
+      await stream(80, start, T.first(), ...T.text('0', 'Both are green.'), T.done());
+      await pass(3000);
+    },
+  },
+  'steer-held': {
+    async run({ T, stream, pass, send }) {
+      send('watch the deploy'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', 'Watching.'), ...T.tool('tu_1', 'Bash', { command: 'gh run watch' }));
+      await pass(1000);
+      send('is it done yet?'), await pass(12000);
+      await stream(80, T.result('tu_1', 'completed'), start, T.first(), ...T.text('0', 'It is done.'), T.done());
+      await pass(3000);
+    },
+  },
+  'notice-command': {
+    async run({ pass, command }) {
+      command('!mode plan'), await pass(1000);
+      command('!nope'), await pass(1000);
+    },
+  },
+  'notice-failure': {
+    async run({ T, stream, pass, send, crash }) {
+      send('why is the build red?'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', ...words(8)), ...T.tool('tu_1', 'Bash', { command: 'npm test' }));
+      await pass(2000);
+      crash('exit 137'), await pass(3000);
+    },
+  },
+  'tool-across-request': {
+    async run({ T, stream, pass, send }) {
+      send('build and test'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', 'Both at once.'), ...T.tool('tu_1', 'Bash', { command: 'make' }), ...T.tool('tu_2', 'Bash', { command: 'npm test' }));
+      await stream(80, T.result('tu_1', 'built'), start, T.first(), ...T.text('0', 'Built; the tests still run.'));
+      await pass(4000);
+      await stream(80, T.result('tu_2', '12 passed'), start, T.first(), ...T.text('0', 'And they pass.'), T.done());
+      await pass(3000);
+    },
+  },
+  'subagent-tools': {
+    async run({ T, stream, pass, send }) {
+      send('find where the port is set'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', 'An agent looks.'), ...T.tool('tu_a', 'Task', { description: 'find the port', prompt: 'find it' }));
+      await stream(80, task('tk_1', { state: 'started', title: 'find the port', agentType: 'Explore', background: false }));
+      await stream(400, ...T.tool('tu_s1', 'Grep', { pattern: 'PORT' }, 'tu_a'), T.result('tu_s1', 'src/server.ts:4'), ...T.tool('tu_s2', 'Read', { file_path: `${T.CWD}/src/server.ts` }, 'tu_a'), T.result('tu_s2', 'x'.repeat(200)));
+      await stream(80, task('tk_1', { state: 'done', result: 'In src/server.ts.' }), T.result('tu_a', 'In src/server.ts.'));
+      await stream(80, start, T.first(), ...T.text('0', 'It is set in src/server.ts.'), T.done());
+      await pass(3000);
+    },
+  },
+  compaction: {
+    async run({ T, stream, pass, send }) {
+      send('carry on with the migration'), await pass(1000);
+      await stream(80, start, T.first(180000), ...T.text('0', 'Next table.'), ...T.tool('tu_1', 'Bash', { command: 'migrate users' }), T.result('tu_1', 'ok'));
+      await stream(80, { t: 'compaction', phase: 'start' });
+      await pass(20000);
+      await stream(80, { t: 'compaction', phase: 'summary', summaryChars: 4000 }, { t: 'compaction', phase: 'end', trigger: 'auto', before: 180000, durationMs: 20000 });
+      await stream(80, start, T.first(30000), ...T.text('0', 'Users are migrated.'), T.done());
+      await pass(3000);
+    },
+  },
+  // What the runner writes of a request for a secret or a connection: the call's step. The button is the gateway's message, not written here.
+  requests: {
+    async run({ T, stream, pass, send }) {
+      send('file the bug in Linear'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', 'I need two things.'), ...T.tool('tu_s', 'mcp__calvin__request_secret', { name: 'SENTRY_TOKEN', reason: 'to read the trace' }), T.result('tu_s', 'Asked for SENTRY_TOKEN.'));
+      await stream(80, start, T.first(), ...T.tool('tu_c', 'mcp__calvin__request_connection', { service: 'linear', reason: 'to file the bug' }), T.result('tu_c', 'Asked for linear in the thread.'));
+      await stream(80, start, T.first(), ...T.text('0', 'I asked for both; I go on when they are set.'), T.done());
+      await pass(3000);
+    },
+  },
+  channel: {
+    kind: 'channel',
+    async run({ T, stream, pass, send }) {
+      send('why is the build red?'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', ...words(12)), ...T.tool('tu_1', 'Bash', { command: 'npm test' }), T.result('tu_1', '12 passed'));
+      await stream(80, start, T.first(1500), ...T.text('0', ...words(20, 'more')), T.done());
+      await pass(3000);
+    },
+  },
 };
 
 describe('what Slack is sent, beside what the machine reports', () => {
@@ -194,7 +280,7 @@ describe('what Slack is sent, beside what the machine reports', () => {
       cleanups.push(w.close);
       await s.run(w);
       await w.done();
-      const got = w.R.stable(name, w.tl.entries);
+      const got = w.R.stable(name, w.tl.entries, s.kind);
       const file = path.join(DIR, `${name}.json`);
       if (process.env.RECORD === '1' || !existsSync(file)) {
         if (process.env.RECORD !== '1') throw new Error(`no fixture ${name}: record it with RECORD=1`);

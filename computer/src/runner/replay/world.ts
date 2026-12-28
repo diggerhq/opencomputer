@@ -17,7 +17,7 @@ const OWNER = { slackUserId: 'U1', userId: 'usr_ann', name: 'Ann', dir: 'u1', gi
 const realTimeout = setTimeout;
 /** Lets what does not run on fake time run: Effect's scheduler (immediates), and with `disk` the file system. */
 export async function spin(disk = false) {
-  if (disk) await new Promise((r) => realTimeout(r, 4));
+  if (disk) await new Promise((r) => realTimeout(r, 20));
   for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
 }
 
@@ -48,11 +48,13 @@ export async function world(o: WorldOptions = {}) {
   const pending: Promise<unknown>[] = [];
   const close = async () => (sub.close(), sess.end(), await log.release(), tmp.cleanup());
 
+  /** A file is being read until then: the disk answers in real time, so fake time waits for it. */
+  let reading = 0;
   /** Time passes: fake time in steps, with what runs off it in between. */
-  const pass = async (ms: number, disk = false) => {
+  const pass = async (ms: number) => {
     for (let left = ms; left > 0; left -= 20) {
       await vi.advanceTimersByTimeAsync(Math.min(20, left));
-      await spin(disk);
+      await spin(Date.now() < reading);
     }
   };
   /** One harness record, as the model's stream delivers it. */
@@ -94,11 +96,22 @@ export async function world(o: WorldOptions = {}) {
     },
     file(args: { path: string; comment?: string; title?: string }, callId: string) {
       tl.source({ act: 'file', args, callId });
+      reading = Date.now() + 300;
       pending.push(sess.sendFile(args, T.CWD, 'tool', callId));
     },
     card(spec: unknown) {
       tl.source({ act: 'card', spec });
       pending.push(sess.postCard(spec as never));
+    },
+    /** A `!command`, which the edge sends apart from messages. */
+    command(raw: string, user = 'U1') {
+      tl.source({ act: 'command', raw, user });
+      pending.push(sess.command(raw, user));
+    },
+    /** The harness process ends under the session. */
+    crash(message: string) {
+      tl.source({ act: 'crash', message });
+      t.h.fail(new Error(message));
     },
     /** Everything started has finished. */
     done: () => Promise.all(pending.splice(0)),

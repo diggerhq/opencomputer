@@ -50,6 +50,15 @@ const FACTS: Record<string, (s: Source) => boolean> = {
   'file.asked': (s) => 'act' in s && s.act === 'file',
   /** Who pressed a button, as Slack knows them: `ask.closed` names the product's user, the card says the Slack name. */
   'press.user': (s) => 'act' in s && s.act === 'press',
+  /** A `!command` and its answer in the thread: no journal event at all. */
+  'command.given': (s) => 'act' in s && s.act === 'command',
+  /** The harness process ended, and its last word: the thread is told before `turn.failed` is written, which says only that it ended. */
+  'harness.died': (s) => 'act' in s && s.act === 'crash',
+  /**
+   * A model call began to answer, and the context it carried. A step still running then never ran (its call broke off and
+   * was retried) and leaves its card; a compaction's card closes with the context after it (`session.compacted` has `afterTokens` null).
+   */
+  'request.first_token': (s) => 't' in s && s.t === 'request' && s.phase === 'first_token',
 };
 const admitted = new Set(process.env.FACTS === undefined ? Object.keys(FACTS) : process.env.FACTS.split(',').filter(Boolean));
 const has = (fact: string, s: Source) => admitted.has(fact) && FACTS[fact](s);
@@ -84,14 +93,13 @@ async function replay(fx: Fixture): Promise<Call[]> {
     answers.set(e.method, list);
     list.push({ ms: (r?.at ?? e.at) - e.at, error: r && !r.ok ? r.error : undefined });
   }
-  const w = await world({ script: (m, _a, nth) => (READS.has(m) ? { ms: 0 } : answers.get(m)?.[nth - 1]) });
+  const w = await world({ kind: fx.kind, script: (m, _a, nth) => (READS.has(m) ? { ms: 0 } : answers.get(m)?.[nth - 1]) });
   cleanups.push(w.close);
   const { SILENT } = await import('../system-prompt.js');
   const src = fx.entries.flatMap((e) => ('in' in e && e.in === 'source' ? [e] : []));
   /** The source record that carries a fact, nearest in time to `at`. */
   const fact = <T extends Source>(name: string, at: number, pick: (s: Source) => s is T): T | undefined =>
     src.filter((e) => has(name, e.what) && pick(e.what)).sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0]?.what as T | undefined;
-  const disk = src.some((e) => 'act' in e.what && e.what.act === 'file');
   const push = (...es: HarnessEvent[]) => w.t.h.push(...es);
   const open: { text?: string; thinking?: string } = {};
   const prepared = new Set<string>();
@@ -103,8 +111,11 @@ async function replay(fx: Fixture): Promise<Call[]> {
     if ('act' in s) {
       if (has('card.posted', s) && s.act === 'card') w.card(s.spec);
       if (has('file.asked', s) && s.act === 'file') w.file(s.args, s.callId);
+      if (has('command.given', s) && s.act === 'command') w.command(s.raw, s.user);
+      if (has('harness.died', s) && s.act === 'crash') w.crash(s.message);
       return;
     }
+    if (has('request.first_token', s)) push(s);
     if (has('reasoning.began', s) && s.t === 'block') (open.thinking = s.id), push(s);
   };
 
@@ -163,7 +174,12 @@ async function replay(fx: Fixture): Promise<Call[]> {
         return push({ t: 'turn_ended', reason: 'done', costTotalUsd: cost });
       case 'turn.cancelled':
         return push({ t: 'turn_ended', reason: 'interrupted' });
+      case 'session.compaction_started':
+        return push({ t: 'compaction', phase: 'start' });
+      case 'session.compacted':
+        return push({ t: 'compaction', phase: 'end', trigger: d.auto ? 'auto' : 'manual', before: d.beforeTokens ?? undefined });
       case 'turn.failed': {
+        if (d.error.code === 'runtime_failed') return admitted.has('harness.died') ? undefined : w.crash(d.error.message);
         const told = fact('turn.detail', at, (x): x is Extract<HarnessEvent, { t: 'turn_ended' }> => 't' in x && x.t === 'turn_ended');
         return push({ t: 'turn_ended', reason: 'error', detail: told ? told.detail : d.error.message });
       }
@@ -192,14 +208,14 @@ async function replay(fx: Fixture): Promise<Call[]> {
   for (const e of fx.entries) {
     end = Math.max(end, e.at);
     if (!('in' in e)) continue;
-    await w.pass(e.at - w.tl.at(), disk);
+    await w.pass(e.at - w.tl.at());
     if (e.in === 'source') fromSource(e.what);
     else {
       const x: JournalEvent | JournalDelta = e.in === 'event' ? e.event : e.delta;
       fromJournal(x.type, x.data, e.at);
     }
   }
-  await w.pass(end + 1000 - w.tl.at(), disk);
+  await w.pass(end + 1000 - w.tl.at());
   await w.done();
   return writes(w.R.stable(fx.name, w.tl.entries).entries);
 }

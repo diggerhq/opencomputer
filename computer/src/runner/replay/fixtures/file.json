@@ -463,7 +463,7 @@
    }
   },
   {
-   "at": 1920,
+   "at": 1900,
    "out": "call",
    "n": 7,
    "method": "files.getUploadURLExternal",
@@ -473,7 +473,7 @@
    }
   },
   {
-   "at": 1920,
+   "at": 1900,
    "out": "call",
    "n": 8,
    "method": "chat.stopStream",
@@ -492,7 +492,7 @@
    }
   },
   {
-   "at": 1960,
+   "at": 1940,
    "out": "result",
    "n": 7,
    "ok": true,
@@ -503,7 +503,7 @@
    }
   },
   {
-   "at": 1960,
+   "at": 1940,
    "out": "result",
    "n": 8,
    "ok": true,
@@ -512,7 +512,7 @@
    }
   },
   {
-   "at": 1960,
+   "at": 1940,
    "out": "call",
    "n": 9,
    "method": "files.completeUploadExternal",
@@ -529,7 +529,7 @@
    }
   },
   {
-   "at": 2000,
+   "at": 1980,
    "out": "result",
    "n": 9,
    "ok": true,
