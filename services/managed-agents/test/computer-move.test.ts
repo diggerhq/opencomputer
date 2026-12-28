@@ -92,12 +92,13 @@ describe("moving a Computer under the rule's name", () => {
     expect((await computer(`machine:${org}`).moveArrive(org)).outcome).toBe("already");
   });
 
-  it("refuses while a turn runs and leaves both objects as they were, unless forced", async () => {
+  it("refuses while a turn runs and points callers back to the serving object, unless forced", async () => {
     const org = "org_move_busy";
     await seed(org, "busy");
     expect(await failure(() => arrive(org))).toContain("move: busy");
     expect(await computer(org).moveStatus()).toMatchObject({ movedTo: null });
-    expect(await computer(`machine:${org}`).moveStatus()).toMatchObject({ arrivingFrom: null, arrival: null });
+    expect(await computer(`machine:${org}`).moveStatus()).toMatchObject({ movedTo: org, arrivingFrom: null, arrival: null });
+    expect(await failure(() => computer(`machine:${org}`).operatorStatus(org))).toContain(`computer_moved:${org}`);
 
     await arrive(org, true);
     expect((await computer(org).moveStatus()).movedTo).toBe(`machine:${org}`);
@@ -120,13 +121,16 @@ describe("moving a Computer under the rule's name", () => {
     await arrive(org);
     // The stub made before the move, and one made after, both land on the new object.
     expect(await stub.operatorStatus(org)).toBeNull();
-    expect((await computerOf(env as never, org).fetch("https://x/", { headers: { upgrade: "websocket" } })).status).not.toBe(409);
+    const upgrade = await computerOf(env as never, org).fetch(`https://x/?organizationId=${org}`, { headers: { upgrade: "websocket" } });
+    expect(upgrade.status).toBe(101);
+    upgrade.webSocket!.accept();
+    upgrade.webSocket!.close(1000, "done");
 
     // An object still arriving is waited for, not reported.
     const slow = "org_move_slow";
     await seed(slow, "idle");
     await inside(`machine:${slow}`, async (instance, state) => {
-      state.storage.sql.exec("INSERT OR REPLACE INTO _move (key, value) VALUES ('arrivingFrom', ?)", slow);
+      state.storage.sql.exec("INSERT OR REPLACE INTO _move (key, value) VALUES ('arrivingFrom', ?), ('attempt', '1')", slow);
       instance.move.arrivingFrom = slow;
     });
     await computer(slow).moveFreeze(`machine:${slow}`, 1).catch(() => undefined);
@@ -140,7 +144,7 @@ describe("moving a Computer under the rule's name", () => {
     await seed(org, "idle");
     const before = await dump(org);
     await inside(`machine:${org}`, async (instance, state) => {
-      state.storage.sql.exec("INSERT OR REPLACE INTO _move (key, value) VALUES ('arrivingFrom', ?)", org);
+      state.storage.sql.exec("INSERT OR REPLACE INTO _move (key, value) VALUES ('arrivingFrom', ?), ('attempt', '1')", org);
       instance.move.arrivingFrom = org;
     });
     await computer(org).moveFreeze(`machine:${org}`, 1).catch(() => undefined);
@@ -165,7 +169,7 @@ describe("moving a Computer under the rule's name", () => {
     const org = "org_move_race";
     await seed(org, "idle");
     await inside(`machine:${org}`, async (instance, state) => {
-      state.storage.sql.exec("INSERT OR REPLACE INTO _move (key, value) VALUES ('arrivingFrom', ?)", org);
+      state.storage.sql.exec("INSERT OR REPLACE INTO _move (key, value) VALUES ('arrivingFrom', ?), ('attempt', '1')", org);
       instance.move.arrivingFrom = org;
       // What `moveBack` sets before it thaws the old object.
       instance.move.back = true;
@@ -262,5 +266,118 @@ describe("moving a Computer under the rule's name", () => {
     // Asked for again, the move is a later attempt and goes through.
     await arrive(org);
     expect((await computer(org).moveStatus()).movedTo).toBe(`machine:${org}`);
+  });
+});
+
+describe("interrupted moves", () => {
+  it("a delayed thaw never unfreezes a newer attempt", async () => {
+    const org = "org_move_old_thaw";
+    await seed(org, "idle");
+    await computer(org).moveThaw(5);
+    await computer(org).moveFreeze(`machine:${org}`, 6).catch(() => undefined);
+    await computer(org).moveThaw(5).catch(() => undefined);
+    expect((await computer(org).moveStatus()).movedTo).toBe(`machine:${org}`);
+  });
+
+  it("restores the alarm when a freeze is taken back", async () => {
+    const org = "org_move_alarm";
+    await seed(org, "idle");
+    await computer(org).moveFreeze(`machine:${org}`, 1).catch(() => undefined);
+    await computer(org).moveThaw(1).catch(() => undefined);
+    expect(await inside(org, (_, state) => state.storage.getAlarm())).not.toBeNull();
+  });
+
+  it("cannot take back an arrival committed in storage while the instance is still shutting down", async () => {
+    const org = "org_move_commit";
+    const target = `machine:${org}`;
+    await seed(org, "idle");
+    await computer(org).moveFreeze(target, 1).catch(() => undefined);
+    await inside(target, (instance, state) => {
+      state.storage.sql.exec("INSERT INTO _move (key, value) VALUES ('arrivedFrom', ?)", org);
+      instance.move.arrivingFrom = org;
+    });
+    expect(await failure(() => computer(target).moveBack())).toContain("move: not arriving");
+    expect((await computer(org).moveStatus()).movedTo).toBe(target);
+  });
+
+  it("taking back a partial copy clears copied rows even when it never moves again", async () => {
+    const org = "org_move_partial";
+    const target = `machine:${org}`;
+    await seed(org, "idle");
+    await computer(org).moveFreeze(target, 1).catch(() => undefined);
+    await inside(target, (instance, state) => {
+      state.storage.sql.exec("INSERT INTO _move (key, value) VALUES ('arrivingFrom', ?), ('attempt', '1')", org);
+      state.storage.sql.exec("INSERT INTO settings (key, value) VALUES ('sample', 'copied')");
+      instance.move.arrivingFrom = org;
+    });
+    await computer(target).moveBack().catch(() => undefined);
+    await computer(target).moveBack();
+    expect((await dump(target)).settings).not.toContain("copied");
+    expect((await computer(org).moveStatus()).movedTo).toBeNull();
+  });
+});
+
+describe("move recovery after a storage failure", () => {
+  it("an interrupted cleanup can be retried without claiming the rows are already gone", async () => {
+    const org = "org_move_empty_retry";
+    await seed(org, "idle");
+    await arrive(org);
+    await inside(org, (_, state) => {
+      state.storage.sql.exec("CREATE TRIGGER stop_cleanup BEFORE DELETE ON settings BEGIN SELECT RAISE(ABORT, 'stop cleanup'); END");
+    });
+    expect(await failure(() => computer(org).moveEmpty(true))).toContain("stop cleanup");
+    expect((await computer(org).moveStatus()).emptiedAt).toBeNull();
+    await inside(org, (_, state) => {
+      state.storage.sql.exec("DROP TRIGGER stop_cleanup");
+    });
+    await computer(org).moveEmpty(true);
+    expect(Object.values(await dump(org)).every((rows) => rows === "[]")).toBe(true);
+  });
+
+  it("an eviction during take-back leaves the destination unable to resume copying", async () => {
+    const org = "org_move_back_eviction";
+    const target = `machine:${org}`;
+    await seed(org, "idle");
+    await inside(target, async (_, state) => {
+      state.storage.sql.exec("INSERT INTO _move (key, value) VALUES ('arrivingFrom', ?), ('takingBack', '1'), ('attempt', '1')", org);
+      await state.storage.sync();
+      state.abort("evicted");
+    }).catch(() => undefined);
+    expect(await failure(() => computer(target).moveArrive(org))).toContain("move: taken back");
+    await computer(target).moveBack().catch(() => undefined);
+    expect((await computer(target).moveStatus()).movedTo).toBe(org);
+  });
+});
+
+describe("a turn at the freeze boundary", () => {
+  it("waits out a dispatch and an active turn even before the host reports busy", async () => {
+    const org = "org_move_dispatch";
+    await seed(org, "idle");
+    await inside(org, (_, state) => {
+      state.storage.sql.exec("INSERT INTO _owed (grp, key, call, body, at) VALUES ('s1', 'drain:s1', 'drain', '{}', ?)", Date.now() + 30_000);
+    });
+    expect(await failure(() => arrive(org))).toContain("move: busy (dispatch)");
+    await inside(org, (_, state) => {
+      state.storage.sql.exec("DELETE FROM _owed WHERE key = 'drain:s1'");
+      state.storage.sql.exec("UPDATE sessions SET active_turn_id = 'turn'");
+    });
+    expect(await failure(() => arrive(org))).toContain("move: busy");
+    expect((await computer(org).moveStatus()).movedTo).toBeNull();
+  });
+
+  it("keeps the pending usage id and quantity through concurrent retries", async () => {
+    const org = "org_move_usage";
+    const target = `machine:${org}`;
+    await seed(org, "idle");
+    await inside(org, (instance) => {
+      instance.billing.report("k1", "busy", 1000);
+      instance.billing.report("k1", "idle", 5200);
+    });
+    const segments = await computer(org).runtimeSegments();
+    expect(segments).toMatchObject([{ quantitySeconds: 5, deliveryStatus: "pending" }]);
+    await Promise.allSettled([computer(target).moveArrive(org), computer(target).moveArrive(org)]);
+    expect((await computer(target).moveArrive(org)).outcome).toBe("already");
+    expect(await computerOf(env as never, org).runtimeSegments()).toEqual(segments);
+    expect(await failure(() => computer(org).runtimeSegments())).toContain("computer_moved:");
   });
 });

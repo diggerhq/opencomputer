@@ -111,3 +111,23 @@ describe("session objects beside the hosts (design 029, S4)", () => {
     expect(getByName).toHaveBeenLastCalledWith("org_1");
   });
 });
+
+describe("the host redials during a move", () => {
+  it("follows the old name, waits a bounded time, then gives the host a retryable answer", async () => {
+    vi.useFakeTimers();
+    try {
+      const old = "org_wait_for_arrival";
+      const dial = vi.fn(async (name: string) => new Response(name === old ? `computer_moved:machine:${old}` : "computer_arriving", { status: 409 }));
+      const namespace = { getByName: (name: string) => ({ fetch: () => dial(name) }) };
+      const request = besideHosts(namespace, old, { COMPUTERS: namespace }).fetch();
+      await vi.advanceTimersByTimeAsync(8_250);
+      const response = await request;
+      expect(response.status).toBe(503);
+      expect(response.headers.get("retry-after")).toBe("1");
+      expect(dial.mock.calls.filter(([name]) => name === old)).toHaveLength(1);
+      expect(dial.mock.calls.length).toBeGreaterThan(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -17,7 +17,7 @@ export { ARRIVING, MOVED };
 export interface MoveState {
   movedTo: string | null;
   arrivingFrom: string | null;
-  /** In memory only: this arriving object is being taken back, so a copy still running in it must not go live. */
+  /** Persisted before thawing: this arriving object is being taken back, so a copy still running in it must not go live. */
   back?: boolean;
   /** On the new, live object: the old name, while that object still holds the rows as they were (`moveForgetOld`). */
   holdsOld?: string | null;
@@ -69,7 +69,7 @@ const write = (sql: SqlStorage, key: string, value: string) =>
 /** Read at construction, before anything else touches storage. */
 export function moveState(sql: SqlStorage): MoveState {
   sql.exec("CREATE TABLE IF NOT EXISTS _move (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-  return { movedTo: read(sql, "movedTo"), arrivingFrom: read(sql, "arrivingFrom"), holdsOld: read(sql, "oldEmptied") ? null : read(sql, "arrivedFrom") };
+  return { back: !!read(sql, "takingBack"), movedTo: read(sql, "movedTo"), arrivingFrom: read(sql, "arrivingFrom"), holdsOld: read(sql, "oldEmptied") ? null : read(sql, "arrivedFrom") };
 }
 
 /** The door: throws for an object that is frozen or still arriving. */
@@ -151,13 +151,18 @@ export async function moveFreeze(ctx: DurableObjectState, state: MoveState, to: 
   // A freeze that was on its way when its move was taken back lands after the thaw: refused, or the two
   // objects would point at each other.
   if (attempt <= Number(read(ctx.storage.sql, "thawedThrough") ?? 0)) throw new Error("move: taken back");
-  write(ctx.storage.sql, "movedTo", to);
-  write(ctx.storage.sql, "frozenAt", String(Date.now()));
-  state.movedTo = to;
-  await ctx.storage.deleteAlarm();
-  for (const socket of ctx.getWebSockets()) socket.close(4012, "moved");
-  await ctx.storage.sync();
-  ctx.abort("computer moved");
+  // Keep I/O completions from earlier calls out of the interval between the freeze and abort.
+  // They may still hold direct references to the session store rather than calling a wrapped method.
+  await ctx.blockConcurrencyWhile(async () => {
+    write(ctx.storage.sql, "movedTo", to);
+    write(ctx.storage.sql, "frozenAttempt", String(attempt));
+    write(ctx.storage.sql, "frozenAt", String(Date.now()));
+    state.movedTo = to;
+    await ctx.storage.deleteAlarm();
+    for (const socket of ctx.getWebSockets()) socket.close(4012, "moved");
+    await ctx.storage.sync();
+    ctx.abort("computer moved");
+  });
   return "frozen";
 }
 
@@ -174,11 +179,17 @@ export async function moveEmpty(ctx: DurableObjectState, state: MoveState, live:
   const frozenAt = Number(read(sql, "frozenAt") ?? now);
   if (!atOnce && now - frozenAt < EMPTY_AFTER_MS) throw new Error(`move: frozen ${Math.floor((now - frozenAt) / 3_600_000)} h ago, emptied after ${EMPTY_AFTER_MS / 3_600_000} h`);
   if (!(await live())) throw new Error("move: the new object is not live");
-  // Stored first: from here the object cannot be thawed, whether or not every table is yet empty.
-  write(sql, "emptiedAt", String(now));
-  await ctx.storage.sync();
-  for (const table of moveTables(sql)) sql.exec(`DELETE FROM ${quoted(table.name)}`);
+  // A retry must never see a completed marker for a partial cleanup.
+  ctx.storage.transactionSync(() => {
+    clearCopy(sql);
+    write(sql, "emptiedAt", String(now));
+  });
   return now;
+}
+
+/** Leave only the routing and attempt records. Also used when abandoning a partial copy. */
+function clearCopy(sql: SqlStorage): void {
+  for (const table of moveTables(sql)) sql.exec(`DELETE FROM ${quoted(table.name)}`);
 }
 
 // What a person deletes: a secret, a key, a link, a person, a setting. `WHEN` leaves out what the object
@@ -243,11 +254,15 @@ export async function moveForgetOld(ctx: DurableObjectState, state: MoveState, e
 export async function moveThaw(ctx: DurableObjectState, state: MoveState, attempt: number): Promise<void> {
   const sql = ctx.storage.sql;
   if (read(sql, "emptiedAt")) throw new Error("move: emptied, no way back");
+  // A retry of an earlier back request can arrive after a newer freeze.
+  if (attempt < Number(read(sql, "frozenAttempt") ?? 0)) return;
   // Stored whether or not this object is frozen yet: the freeze of this attempt, if still on its way, is refused.
   if (attempt > Number(read(sql, "thawedThrough") ?? 0)) write(sql, "thawedThrough", String(attempt));
   if (!state.movedTo) return;
-  sql.exec("DELETE FROM _move WHERE key IN ('movedTo', 'frozenAt')");
+  sql.exec("DELETE FROM _move WHERE key IN ('movedTo', 'frozenAt', 'frozenAttempt')");
   state.movedTo = null;
+  // Freezing cancelled the physical alarm. Reconcile the host and all stored due times on restart.
+  await ctx.storage.setAlarm(Date.now() + 200);
   await ctx.storage.sync();
   ctx.abort("computer thawed");
 }
@@ -261,14 +276,18 @@ export async function moveBack(ctx: DurableObjectState, state: MoveState, thaw: 
   const from = state.arrivingFrom;
   // Asked again after its own abort failed the call that asked: already pointing back, nothing left to do.
   if (!from && state.movedTo && !read(ctx.storage.sql, "arrivedFrom")) return "already";
-  if (!from) throw new Error("move: not arriving");
+  // Storage owns the cutover. The instance deliberately still refuses calls until it aborts.
+  if (!from || read(ctx.storage.sql, "arrivedFrom")) throw new Error("move: not arriving");
   // Before the old object is thawed: a copy running in this same instance stops at its next step instead of
   // going live beside an old object that is in use again. The caller aborts the instance when this returns.
   state.back = true;
+  write(ctx.storage.sql, "takingBack", "1");
   await thaw(Number(read(ctx.storage.sql, "attempt") ?? 0));
   const sql = ctx.storage.sql;
   ctx.storage.transactionSync(() => {
     sql.exec("DELETE FROM _move WHERE key = 'arrivingFrom' OR key LIKE 'cursor:%' OR key LIKE 'done:%'");
+    clearCopy(sql);
+    sql.exec("DELETE FROM _move WHERE key = 'takingBack'");
     write(sql, "movedTo", from);
   });
   state.arrivingFrom = null;
@@ -294,6 +313,7 @@ export async function moveArrive(
 ): Promise<Arrival> {
   const sql = ctx.storage.sql;
   const started = Date.now();
+  if (state.back) throw new Error("move: taken back");
   if (read(sql, "arrivedFrom")) return { outcome: "already", pages: 0, rows: 0, ms: 0 };
   if (state.movedTo && state.movedTo !== from) throw new Error(`${MOVED}${state.movedTo}`);
   // The same asking, made again after a failure, finds its move taken back in between: it must not redo it
@@ -321,14 +341,18 @@ export async function moveArrive(
       break;
     } catch (error) {
       // The old object's abort fails the call that asked for it: asked again, it answers "already".
-      // A refusal (`move: …`) leaves the old object in use and nobody was sent here, so this one steps back.
+      // A refusal leaves the old object in use. A caller can still remember this name from a prior attempt.
       // Anything else leaves it unknown whether the freeze took: this one stays arriving, and the
       // move is asked for again or taken back (`moveBack`).
       const refused = (error instanceof Error ? error.message : String(error)).includes("move: ");
       if (!refused && tries < FREEZE_TRIES) continue;
       if (refused && !state.back) {
-        sql.exec("DELETE FROM _move WHERE key = 'arrivingFrom'");
+        ctx.storage.transactionSync(() => {
+          sql.exec("DELETE FROM _move WHERE key = 'arrivingFrom'");
+          write(sql, "movedTo", from);
+        });
         state.arrivingFrom = null;
+        state.movedTo = from;
       }
       throw error;
     }
@@ -366,8 +390,11 @@ export async function moveArrive(
   }
 
   if (state.back) throw new Error("move: taken back");
+  const arrival: Arrival = { outcome: "live", pages, rows: copied, ms: Date.now() - started };
   ctx.storage.transactionSync(() => {
     sql.exec("DELETE FROM _move WHERE key = 'arrivingFrom' OR key LIKE 'cursor:%' OR key LIKE 'done:%'");
+    // A crash after this commit must leave the same answer as a completed RPC.
+    write(sql, "arrival", JSON.stringify(arrival));
     write(sql, "arrivedFrom", from);
     write(sql, "arrivedAt", String(Date.now()));
     forgetWatch(sql);
@@ -376,5 +403,5 @@ export async function moveArrive(
   // holds was built from an empty object, and a call let in now would run on that.
   await arm();
   await ctx.storage.sync();
-  return { outcome: "live", pages, rows: copied, ms: Date.now() - started };
+  return arrival;
 }
