@@ -94,6 +94,7 @@ import { runnerModelAccess } from './model-access.js';
 import type { Harness, HarnessKind } from './harness/types.js';
 import { resumable } from './harness/claude/resume.js';
 import { nameSession } from './harness/claude/title.js';
+import { setRouteProfile } from './harness/claude/translate.js';
 
 const env = process.env;
 type Bound = NonNullable<RunnerSpec['session']> & { began?: boolean };
@@ -172,6 +173,7 @@ const sub = runnerModelAccess({ env, cacheTtl: { explicit: env.SP_PROMPT_CACHE_T
   out: (m) => out(m),
   downgraded: (from, to) => telemetry.emit('model.downgraded', { data: { from, to } }),
 } });
+setRouteProfile(() => sub.profile()); // a refusal for credits is ours only on our key (translate.ts)
 
 const guard = new PromptGuard(env.SP_PROMPT_GUARD !== 'off', (words, where) => turns.promptWithheld(words, where));
 const makeClient = (token?: string) =>
