@@ -23,14 +23,14 @@ import { bashDetails, editStats, HIDDEN_TOOLS, fmtBytes, fmtStatus, summarizeOut
 import { gitDiff } from '../workspace.js';
 import { sessionNames } from './spec-view.js';
 import type { Attachment } from './attachments.js';
-import { addresses, labelled, type Mentioned } from './names.js';
+import { addresses, labelled, messageParts, type Mentioned } from './names.js';
 import type { WithLinked } from '../links.js';
 import { log } from '../log.js';
 import type { PermissionMode } from '../protocol.js';
 import { attends, fromOther, senderOf } from './not-the-persons.js';
 import { fileSender, type FileSender, type FileUpload } from './send-file.js';
 import { cardSender } from './post-card.js';
-import { TIERS, takeTier } from '../tiers.js';
+import { TIERS } from '../tiers.js';
 import { FIRST_THINKING_CARD_MS, OPENING_THINKING_CARD_MS, THINKING_CARD_MS, ThinkingCards } from './thinking.js';
 import { Display } from './display.js';
 import { TextTrail } from './text-source.js';
@@ -186,16 +186,15 @@ export class Session {
     this.info.userId = userId ?? this.info.userId;
     if (role !== 'participant') this.driver = role === 'driver' ? userId : undefined;
     const { own: raw, linked } = typeof message === 'string' ? { own: message, linked: '' } : message;
-    const bang = raw.startsWith('!!');
+    const { bang, tier, words: typed, body: modelText } = messageParts(raw, linked);
     const urgent = bang && !(this.busy && this.compaction.running); // a compaction is stopped by a stop only: the message steers
-    const { tier, rest: typed } = takeTier(bang ? raw.slice(2).trim() : raw);
     const intro = this.intro();
     if (tier) {
       await intro; // the model switch answers below the intro
       await switchModel(this, tier, from?.actor ?? userId);
       if (!typed && !linked && !(await files).length) return;
     }
-    const named = mentioned === undefined ? { words: typed, input: typed + linked } : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned, linked));
+    const named = mentioned === undefined ? { words: typed, input: modelText } : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned, modelText));
     const start = this.hooks.start?.read(this.busy && !urgent);
     const [{ words, input: text }, atts] = await Promise.all([named, files]);
     const person = !senderOf(from?.actor);

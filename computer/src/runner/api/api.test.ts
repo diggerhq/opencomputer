@@ -328,6 +328,20 @@ describe('SessionApi', () => {
     expect(w.of('ask.closed')).toMatchObject([{ data: { ask: { status: 'answered', closedBy: { id: 'usr_bob' } } } }]);
   });
 
+  it.each(['', 'A'])('records only the typed words %j even when empty or matching an option', async (words) => {
+    const w = await world();
+    await w.call('turns.send', { input: 'go' });
+    await w.t.feed(w.T.first(), ...w.T.tool('tu_file', 'AskUserQuestion', {}));
+    w.t.gate('AskUserQuestion', { questions: [{ question: 'Which?', options: [{ label: 'A' }] }] }, 'tu_file', 'question');
+    await w.t.settle();
+    const from = { actor: { id: 'usr_ann', name: 'Ann', via: 'slack', client: null }, turnId: 'tn_0000000000zy' };
+    const reply = w.t.sess.send(words, 'U1', words ? [] : [{ name: 'a.txt', path: '/tmp/a.txt', mimetype: 'text/plain' }], true, from);
+    await w.t.settle();
+    await reply;
+    expect(w.of('message.received').at(-1)?.data).toMatchObject({ input: expect.stringMatching(/^\[Slack: from /), answeredAskId: expect.any(String) });
+    expect(w.of('ask.closed')).toMatchObject([{ data: { ask: { status: 'answered', answer: { answers: [{ text: words, choices: [] }] } } } }]);
+  });
+
   it('an API answer resolves the Slack prompt: the gate gets the decision and the prompt message goes', async () => {
     const w = await world();
     await w.call('turns.send', { input: 'clean up' });

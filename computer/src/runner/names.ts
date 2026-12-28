@@ -4,6 +4,8 @@
 // the person's name. Names come from SlackThread's cached lookups; a lookup
 // that fails or is slow leaves the id and never holds the message.
 
+import { takeTier } from '../tiers.js';
+
 export interface Names {
   /** A person's Slack name, or undefined when it can't be had. */
   nameOf(id: string): Promise<string | undefined>;
@@ -32,14 +34,23 @@ export interface Said {
   input: string;
 }
 
-/** The text with mentions named; for the model, after `[Slack: from Sam (<@U…>) in #eng, mentions you]` and with the threads it links (`linked`) below. */
-export async function labelled(names: Names, text: string, from: string, mentioned: Mentioned, linked = ''): Promise<Said> {
-  const ids = [...new Set([from, ...[...(text + linked).matchAll(MENTION)].map((m) => m[1])])].slice(0, MAX_LOOKUPS);
+// Orders come from the sender alone. Apply the same whitespace rules to the complete
+// model text as before separating linked threads from the words on the card.
+export function messageParts(raw: string, linked: string) {
+  const bang = raw.startsWith('!!');
+  const strip = (s: string) => takeTier(bang ? s.slice(2).trim() : s);
+  const { tier, rest: words } = strip(raw);
+  return { bang, tier, words, body: linked ? strip(raw + linked).rest : words };
+}
+
+/** The text with mentions named; for the model, after `[Slack: from Sam (<@U…>) in #eng, mentions you]` and with the full message body. */
+export async function labelled(names: Names, text: string, from: string, mentioned: Mentioned, body = text): Promise<Said> {
+  const ids = [...new Set([from, ...[...body.matchAll(MENTION)].map((m) => m[1])])].slice(0, MAX_LOOKUPS);
   const [where, ...found] = await Promise.all([names.where(), ...ids.map((id) => names.nameOf(id))]);
   const known = new Map(ids.map((id, i) => [id, found[i]]));
   const named = (s: string) => s.replace(MENTION, (_, id: string) => (known.get(id) ? `@${person(id, known.get(id))}` : `<@${id}>`));
   const words = named(text);
-  return { words, input: `[Slack: from ${person(from, known.get(from))} in ${where}, ${MENTIONS[String(mentioned)]}]\n${words}${named(linked)}` };
+  return { words, input: `[Slack: from ${person(from, known.get(from))} in ${where}, ${MENTIONS[String(mentioned)]}]\n${body === text ? words : named(body)}` };
 }
 
 /** What `conversations.info` says about a conversation, as the model reads it. */
