@@ -116,7 +116,7 @@ export function conversationOf(tx: Tx, bot: SessionRec, key: string, first: Star
   }
   if (first.firstInput !== undefined) {
     const turn = { input: first.firstInput, ifBusy: "queue", ...(first.attachments?.length ? { attachments: first.attachments } : {}) };
-    tx.accept(id, { id: first.turnId ?? firstTurnId(id), kind: "turn", body: turn, trace: first.trace, runId: first.runId }, first.as);
+    tx.accept(id, { id: first.turnId ?? firstTurnId(id), kind: "turn", body: turn, trace: first.trace, runId: first.runId, cause: first.cause }, first.as);
   }
   return { s: found, made: false };
 }

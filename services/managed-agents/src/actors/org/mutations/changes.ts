@@ -7,9 +7,9 @@
 // `inverse` the values before it. So the Undo of a Done restores exactly what that Done closed.
 
 import { recheckSources } from "../actor.js";
-import { becomeBot, conversationsOf } from "../conversations.js";
+import { becomeBot, conversationsOf, isSelf } from "../conversations.js";
 import { trackLeft } from "../legacy-projection.js";
-import { descendantsOf, readSession } from "../records.js";
+import { descendantsOf, readSession, type SessionRec } from "../records.js";
 import { scheduleChanged } from "../schedule-active.js";
 import type { ScheduleRec } from "../schedule-rows.js";
 import { summaryOf, working } from "../summary.js";
@@ -79,15 +79,18 @@ export class Changes {
     // a rule, an Undo of any of them. In this op, so its Undo restores them.
     if (table === "session" && "done_at" in values && ((row.done_at ?? null) === null) !== ((values.done_at ?? null) === null)) {
       const self = readSession(tx.sql, key)!;
-      for (const c of conversationsOf(tx.sql, self)) {
-        if (self.done_at !== null && c.done_at === null) markDone(this, c, self.outcome);
-        else if (self.done_at === null && c.done_at !== null) this.set("session", c.id, { done_at: null, outcome: null, done_by: null, earlier_at: null });
-      }
+      this.endedAs(self);
+      // One open again that was Done since before it had conversations has its owner's at once, not at the hourly pass.
+      if (self.done_at === null && isSelf(self)) becomeBot(tx, self);
     }
     // Whether its log takes a person's words, and who reaches what is beneath it, however deep, follow from whether it
     // is a bot (design 028 4.1, 5.1). Whatever makes it one, an Undo too, gives it its conversations (`becomeBot`).
     if (table === "session" && "bot" in values && (row.bot ?? 0) !== (values.bot ?? 0)) {
-      if (values.bot === 1) becomeBot(tx, readSession(tx.sql, key)!);
+      if (values.bot === 1) {
+        // The keyed threads that stayed beneath it are ended or open as it is, in this op, before `becomeBot` would do it outside one.
+        this.endedAs(readSession(tx.sql, key)!);
+        becomeBot(tx, readSession(tx.sql, key)!);
+      }
       tx.sendAccess(key);
       for (const under of descendantsOf(tx.sql, key)) {
         tx.sendAccess(under.id);
@@ -98,6 +101,9 @@ export class Changes {
     if (table === "session" && "writers" in values) {
       tx.sendAccess(key);
       recheckSources(tx, key);
+      // A bot's writers are each of its conversations' (design 028 5.1), one made since the op an Undo replays too.
+      const self = readSession(tx.sql, key)!;
+      for (const c of conversationsOf(tx.sql, self)) if (c.writers !== self.writers) this.set("session", c.id, { writers: self.writers });
     }
     // `was_track` is written only for older clients (mutations/track.ts): a track that is no more leaves their feed.
     if (table === "session" && "was_track" in values && typeof row.was_track === "string" && row.was_track !== values.was_track) {
@@ -110,6 +116,14 @@ export class Changes {
   }
 
   /** The `op` row of what was written (spec 19.3). Its id. */
+  /** A bot's conversations are ended as it is, or open as it is, as rows of this op. */
+  private endedAs(self: SessionRec): void {
+    for (const c of conversationsOf(this.tx.sql, self)) {
+      if (self.done_at !== null && c.done_at === null) markDone(this, c, self.outcome);
+      else if (self.done_at === null && c.done_at !== null) this.set("session", c.id, { done_at: null, outcome: null, done_by: null, earlier_at: null });
+    }
+  }
+
   op(o: { name: string; args: unknown; sessionId?: string | null; audience: string; cause?: string | null }): string {
     // Once every row is where it goes: a thread that is a track no more and still has threads under it
     // is one to an older client all the same, by an id of its own (legacy-projection.ts).

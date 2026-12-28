@@ -358,14 +358,17 @@ export function changesReaders(sql: Sql, s: SessionRec, parent: SessionRec): boo
   return [s, ...descendantsOf(sql, s.id)].some((t) => above.some((up) => (othersRead(t, s.owner) || othersRead(up, s.owner)) && !sameReaders(t, up)));
 }
 
+/**
+ * Whether a route's words cannot go `to` this thread: it is a bot, and another thread has the id this person's
+ * conversation with it would have (a client chose it). Asked before `deliver`, which is refused nothing.
+ */
+export const conversationTaken = (sql: Sql, owner: string, to: SessionRec): boolean => isSelf(to) && !conversationFree(sql, to, personKey(owner));
+
 /** Deliver a route's words, as the person, to a thread or to a new one; and tell its agent where they came from. */
 export function deliver(tx: Tx, r: Route, where: { to: SessionRec } | { under: SessionRec | null }, why: string | null): void {
   const turnId = crockfordId("tn", 12);
   let to: SessionRec;
   let waits = false;
-  // A thread has the id this person's conversation with the bot would have (a client chose it): their words start a
-  // thread beneath the bot instead, and that thread is not taken for the conversation.
-  if ("to" in where && isSelf(where.to) && !conversationFree(tx.sql, where.to, personKey(r.owner))) where = { under: where.to };
   if ("to" in where) {
     // What is placed on a bot lands in that person's conversation with it: its own thread takes no turn of a person.
     to = isSelf(where.to) ? conversationOf(tx, where.to, personKey(r.owner)).s : where.to;
