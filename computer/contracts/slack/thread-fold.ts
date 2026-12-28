@@ -82,7 +82,7 @@ export type Heard =
   /** The agent shared a file (the journal's `attachment.shared`, in its shape). */
   | { t: 'file'; shared: Shared }
   /** The agent posted a card, as Slack shows it. */
-  | { t: 'card'; text: string; blocks: Block[] }
+  | { t: 'card'; id: string; text: string; blocks: Block[] }
   /** The harness began compacting the conversation; `end`: it reached the boundary, with the context it compacted. */
   | { t: 'compaction'; phase: 'start' | 'end'; before?: number }
   /** An ask was opened (the journal's `ask.opened`; the runner makes it itself): an approval of call `call`, or questions. `remembers`: what `Allow for this session` would allow. */
@@ -129,7 +129,7 @@ export interface Lost {
   what: 'reply' | 'file' | 'card' | 'ask' | 'note';
   /** Slack's error, or the exception's words when Slack gave none. */
   code?: string;
-  /** Which one: a file's attachment id, an ask's id. */
+  /** Which one, by the log's own id: a file's attachment, an ask, a card, a reply's turn. A note has none. */
   ref?: string;
 }
 export type Call = { n: number; person?: string } & Body;
@@ -159,7 +159,7 @@ export type FoldInput = { at: number } & (
   | { type: 'unknown'; call: number }
   /**
    * This state was kept, and whoever drove it is gone: appends and stops may have gone out that it does not know of.
-   * The driver sends the other calls that were out again; their outcomes come as they would have.
+   * The driver sends the other calls that were out again (`again`); their outcomes come as they would have.
    * `hold`: the state was kept before text that may have gone out since (a block was open), and that text is still
    * to come: an open message is left as it is, so that it never gets shorter, until the block it may be in has
    * ended, a tool begins, or the message closes; then it is written whole. Without it, it is written whole now.
@@ -267,7 +267,7 @@ interface Panel {
 interface Below {
   id: number;
   after?: string;
-  card?: { text: string; blocks: Block[] };
+  card?: { id: string; text: string; blocks: Block[] };
   file?: Shared;
   slack?: string;
 }
@@ -870,18 +870,37 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' | 'unkno
   if (i.type === 'unknown') feed(c, m, { type: 'unknown' });
   else feed(c, m, i.type === 'done' ? { type: 'done', ...(i.ts === undefined ? {} : { ts: i.ts }), ...(i.earlier ? { earlier: true } : {}) } : { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }), ...(i.message === undefined ? {} : { message: i.message }) });
   // The message ended on a write that failed (a stop or a delete carries nothing): its text is not shown.
-  if (open && m.w.settled === false && op !== 'stop' && op !== 'delete') lost(m.name, 'reply');
+  if (open && m.w.settled === false && op !== 'stop' && op !== 'delete') lost(m.name, 'reply', m.name.slice(0, m.name.lastIndexOf('.')));
   if (head && head.msg === m.name && head.phase === 'deleting' && !m.w.call) status(c, head, false);
 }
 
-/** What an open stream shows is in doubt: each is ended and its message written whole. */
+/**
+ * Whether a driver that begins from kept state sends this call, which was out when it was kept, again. Not an append
+ * or a stop, which cannot be sent twice; nor, on `hold`, an update of an open reply: it would put back text older
+ * than what the message shows.
+ */
+export function again(f: Fold, call: Call, hold: boolean): boolean {
+  if (call.to !== 'message') return true;
+  const op = call.intent.op;
+  if (op === 'append' || op === 'stop') return false;
+  return !(op === 'update' && hold && f.msgs[call.message]?.w.closed === false);
+}
+
+/**
+ * What an open message shows is in doubt: its stream is ended and it is written whole; on `hold`, only when the fold
+ * has what it shows (`sure`). A message that had closed got nothing after the state was kept, so it is not held.
+ */
 function woken(c: Ctx, hold: boolean) {
   const f = c.f;
   for (const m of Object.values(f.msgs)) {
     const op = m.w.call?.op;
-    if (op !== undefined && op !== 'append' && op !== 'stop') continue; // sent again by the driver
-    for (const [n, who] of Object.entries(f.out)) if (who.message === m.name) delete f.out[n];
-    feed(c, m, { type: hold ? 'doubt' : 'unknown' });
+    const held = hold && !m.w.closed;
+    const resent = op !== undefined && op !== 'append' && op !== 'stop' && !(held && op === 'update');
+    // Sent again by the driver, and its answer is as it would have been. A held message is told all the same: a start
+    // or a post that had made it before must not write it over (`done.earlier`).
+    if (resent && (!held || op === 'delete')) continue;
+    if (!resent) for (const [n, who] of Object.entries(f.out)) if (who.message === m.name) delete f.out[n];
+    feed(c, m, { type: held ? 'doubt' : 'unknown' });
   }
 }
 
@@ -937,9 +956,9 @@ function onFile(c: Ctx, file: Shared) {
   if (after !== undefined) b.after = after;
 }
 
-function onCard(c: Ctx, e: { text: string; blocks: Block[] }) {
+function onCard(c: Ctx, e: { id: string; text: string; blocks: Block[] }) {
   const f = c.f;
-  const b: Below = { id: ++f.jobs, card: { text: e.text, blocks: e.blocks } };
+  const b: Below = { id: ++f.jobs, card: { id: e.id, text: e.text, blocks: e.blocks } };
   const after = under(c);
   if (after !== undefined) b.after = after;
   f.below.push(b);
@@ -968,7 +987,7 @@ function shown(c: Ctx) {
   for (const b of [...f.below]) {
     if (b.after !== undefined || (b.file && !b.slack)) continue;
     f.below = f.below.filter((x) => x !== b);
-    if (b.card) call(c, { to: 'message', message: `card.${b.id}`, intent: { op: 'post', text: b.card.text, blocks: b.card.blocks, placeholder: false } }, { lost: { key: `card.${b.id}`, what: 'card' } });
+    if (b.card) call(c, { to: 'message', message: `card.${b.id}`, intent: { op: 'post', text: b.card.text, blocks: b.card.blocks, placeholder: false } }, { lost: { key: `card.${b.id}`, what: 'card', ref: b.card.id } });
     else if (b.file) call(c, { to: 'file', op: 'share', file: b.file, slack: b.slack! }, { lost: { key: `file.${b.id}`, what: 'file', ref: b.file.attachment.id } });
   }
 }

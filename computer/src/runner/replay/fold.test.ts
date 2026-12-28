@@ -21,7 +21,7 @@ import { barCall } from '../../../contracts/slack/context-bar.js';
 import { fileCalls } from '../../../contracts/slack/file-calls.js';
 import { began, read, reader } from '../../../contracts/slack/journal-records.js';
 import { messageCall, noteCall, statusCall } from '../../../contracts/slack/slack-call.js';
-import { type Call as FoldCall, fold, type FoldInput, type Heard, step } from '../../../contracts/slack/thread-fold.js';
+import { again, type Call as FoldCall, type Fold, fold, type FoldInput, type Heard, step } from '../../../contracts/slack/thread-fold.js';
 import type { Block } from '../../../contracts/slack/message-writer.js';
 import { toSlack } from '../post-card.js';
 import type { Entry, Fixture } from './record.js';
@@ -79,7 +79,7 @@ function run(fx: Fixture, lost: string[] = [], fail?: (method: string, args: Rec
     const out = step(f, { ...input, at } as FoldInput);
     for (const c of out.calls) {
       if (c.to === 'log') {
-        lost.push(`${c.key}: ${c.lost.what} ${c.lost.code ?? ''}`);
+        lost.push(`${c.key}: ${c.lost.what} ${c.lost.code ?? ''}${c.lost.ref === undefined ? '' : ` of ${c.lost.ref}`}`);
         continue;
       }
       const person = c.person ?? 'U1';
@@ -192,17 +192,157 @@ describe('a Slack call that fails for good is said to the log', () => {
     for (const file of readdirSync(DIR).filter((f) => f.endsWith('.json'))) expect(lostIn(file.replace('.json', '')), file).toEqual([]);
   });
   it('a file whose bytes do not go up, or that cannot be shown', () => {
-    expect(lostIn('file', refuse('files.getUploadURLExternal'))).toEqual([expect.stringMatching(/^file\.\d+: file refused_here$/)]);
-    expect(lostIn('file', refuse('files.completeUploadExternal'))).toEqual([expect.stringMatching(/^file\.\d+: file refused_here$/)]);
+    expect(lostIn('file', refuse('files.getUploadURLExternal'))).toEqual([expect.stringMatching(/^file\.\d+: file refused_here of at#1$/)]);
+    expect(lostIn('file', refuse('files.completeUploadExternal'))).toEqual([expect.stringMatching(/^file\.\d+: file refused_here of at#1$/)]);
   });
-  it('a card, a question, a note, and a reply no write of which takes', () => {
-    expect(lostIn('card', refuse('chat.postMessage'))).toContainEqual(expect.stringMatching(/^card\.\d+: card refused_here$/));
-    expect(lostIn('question', refuse('chat.postMessage'))).toContainEqual(expect.stringMatching(/^ask\..+: ask refused_here$/));
+  it('a card, a question, a note, and a reply no write of which takes, each with the id the log knows it by', () => {
+    expect(lostIn('card', refuse('chat.postMessage'))).toContainEqual(expect.stringMatching(/^card\.\d+: card refused_here of cd#1$/));
+    expect(lostIn('question', refuse('chat.postMessage'))).toContainEqual(expect.stringMatching(/^ask\.(.+): ask refused_here of \1$/));
     const notes = readdirSync(DIR).flatMap((f) => lostIn(f.replace('.json', ''), refuse('chat.postMessage')).filter((l) => /^note\..+: note refused_here$/.test(l)));
     expect(notes.length).toBeGreaterThan(0);
-    expect(lostIn('normal', refuse('chat.startStream', 'chat.postMessage'))).toEqual([expect.stringMatching(/: reply refused_here$/)]);
+    expect(lostIn('normal', refuse('chat.startStream', 'chat.postMessage'))).toEqual([expect.stringMatching(/^(.+)\.\d+: reply refused_here of \1$/)]);
+    expect(lostIn('normal', refuse('chat.startStream', 'chat.postMessage'))[0]).toMatch(/ of tn#\d+$/);
   });
   it('status, the context bar and a step that only ends a stream are not', () => {
     expect(lostIn('channel', refuse('assistant.threads.setStatus', 'bookmarks', 'conversations', 'chat.stopStream'))).toEqual([]);
+  });
+});
+
+describe('a message begun again from kept state never gets shorter', () => {
+  const SEEN = 'One two three. ';
+  const LATER = 'Four five six. ';
+  const REST = 'Seven.';
+  /** A fold with a driver that holds the clock; `answer` says what Slack answers a call, or nothing to leave it out. */
+  function driver(f: Fold, calls: FoldCall[] = []) {
+    let now = 1_000;
+    let due: number | undefined;
+    const give = (i: In) => {
+      const o = step(f, { ...i, at: now } as FoldInput);
+      calls.push(...o.calls);
+      due = o.wake;
+    };
+    return {
+      f,
+      calls,
+      give,
+      heard: (record: Heard) => give({ type: 'record', turn: 'tn_1', record }),
+      /** Let the clock run, giving each wake that comes due. */
+      pass(ms: number) {
+        const end = now + ms;
+        for (let spins = 0; due !== undefined && due <= end; spins++) {
+          if (spins > 200) throw new Error(`a wake at ${due} that asks for itself again`);
+          now = Math.max(now, due);
+          give({ type: 'wake' });
+        }
+        now = end;
+      },
+    };
+  }
+  const text = (c: FoldCall) => JSON.stringify(c);
+  const toReply = (calls: FoldCall[]) => calls.filter((c) => c.to === 'message' && c.message === 'tn_1.1');
+  /** A turn whose reply is being written: `SEEN` is flushed and its call is out. */
+  function begun(streaming: boolean) {
+    const d = driver(fold({ session: { cwd: '/w', mode: 'default' }, streaming }));
+    d.give({ type: 'message', turn: 'tn_1', person: 'U1', addressed: true });
+    d.heard({ t: 'request', phase: 'start' });
+    d.heard({ t: 'block', phase: 'start', id: 'b1', kind: 'text' });
+    d.heard({ t: 'live', kind: 'text', id: 'b1', delta: SEEN });
+    d.pass(2_000);
+    return d;
+  }
+  /** The kept state taken up by another driver: held, the calls that were out sent again as `again` says. */
+  function taken(kept: { fold: Fold; out: FoldCall[] }) {
+    const d = driver(kept.fold);
+    const resent = kept.out.filter((c) => again(d.f, c, true));
+    d.give({ type: 'woken', hold: true });
+    return { ...d, resent };
+  }
+  const keep = (d: ReturnType<typeof driver>, out: FoldCall[]) => structuredClone({ fold: d.f, out });
+  /** The block goes on and ends: the fold comes to have all the message shows, and more. */
+  function ends(d: ReturnType<typeof driver>) {
+    d.heard({ t: 'live', kind: 'text', id: 'b1', delta: LATER });
+    d.pass(5_000);
+    expect(toReply(d.calls), 'nothing is sent to a held message').toEqual([]);
+    d.heard({ t: 'live', kind: 'text', id: 'b1', delta: REST });
+    d.heard({ t: 'block', phase: 'end', id: 'b1', kind: 'text' });
+  }
+  /** Answer the calls to the reply as they come, with the clock still, until none is out. */
+  function settle(d: ReturnType<typeof driver>, from = 0) {
+    const written: FoldCall[] = [];
+    for (let i = from; i < d.calls.length; i++) {
+      const c = d.calls[i]!;
+      if (c.to !== 'message' || c.message !== 'tn_1.1') continue;
+      written.push(c);
+      if (written.length > 20) throw new Error(`calls without end: ${written.map((w) => w.to === 'message' && w.intent.op).join(' ')}`);
+      d.give({ type: 'done', call: c.n, ts: '5.0' });
+    }
+    return written;
+  }
+
+  it('a start that was out when the state was kept, and had made the stream', () => {
+    const d = begun(true);
+    const start = toReply(d.calls).at(-1)!;
+    expect(start.to === 'message' && start.intent.op).toBe('start');
+    const kept = keep(d, [start]);
+    // What the first driver went on to do, which the kept state does not know: the stream was made, and LATER appended.
+    const t = taken(kept);
+    expect(t.resent.map((c) => c.n)).toEqual([start.n]);
+    t.give({ type: 'done', call: start.n, ts: '5.0', earlier: true });
+    ends(t);
+    const written = settle(t);
+    expect(written.map((c) => c.to === 'message' && c.intent.op)).toEqual(['stop', 'update']);
+    expect(text(written[1]!)).toContain(SEEN + LATER + REST);
+  });
+
+  it('a post that was out, in a workspace that does not stream', () => {
+    const d = begun(false);
+    const post = toReply(d.calls).at(-1)!;
+    expect(post.to === 'message' && post.intent.op).toBe('post');
+    const t = taken(keep(d, [post]));
+    expect(t.resent.map((c) => c.n)).toEqual([post.n]);
+    t.give({ type: 'done', call: post.n, ts: '5.0', earlier: true });
+    ends(t);
+    const written = settle(t);
+    expect(written.map((c) => c.to === 'message' && c.intent.op)).toEqual(['update']);
+    expect(text(written[0]!)).toContain(SEEN + LATER + REST);
+  });
+
+  it('an update that was out is not sent again: it would put back older text', () => {
+    const d = begun(false);
+    d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
+    d.heard({ t: 'live', kind: 'text', id: 'b1', delta: 'and. ' });
+    d.pass(2_000);
+    const update = toReply(d.calls).at(-1)!;
+    expect(update.to === 'message' && update.intent.op).toBe('update');
+    const t = taken(keep(d, [update]));
+    expect(t.resent).toEqual([]);
+    ends(t);
+    const written = settle(t);
+    expect(written.map((c) => c.to === 'message' && c.intent.op)).toEqual(['update']);
+    expect(text(written[0]!)).toContain(SEEN + 'and. ' + LATER + REST);
+  });
+
+  it('a start that had not made the stream opens it, and the message goes on', () => {
+    const d = begun(true);
+    const start = toReply(d.calls).at(-1)!;
+    const t = taken(keep(d, [start]));
+    t.give({ type: 'done', call: start.n, ts: '5.0' });
+    t.heard({ t: 'live', kind: 'text', id: 'b1', delta: LATER });
+    t.pass(2_000);
+    expect(toReply(t.calls).map((c) => c.to === 'message' && c.intent.op)).toEqual(['append']);
+  });
+
+  it('a message closed while its start is still out is written whole when the start answers', () => {
+    const d = begun(true);
+    const start = toReply(d.calls).at(-1)!;
+    const t = taken(keep(d, [start]));
+    t.heard({ t: 'live', kind: 'text', id: 'b1', delta: LATER + REST });
+    t.heard({ t: 'block', phase: 'end', id: 'b1', kind: 'text' });
+    t.pass(5_000);
+    expect(toReply(t.calls)).toEqual([]);
+    t.give({ type: 'done', call: start.n, ts: '5.0', earlier: true });
+    const written = settle(t);
+    expect(written.map((c) => c.to === 'message' && c.intent.op)).toEqual(['stop', 'update']);
+    expect(text(written[1]!)).toContain(SEEN + LATER + REST);
   });
 });
