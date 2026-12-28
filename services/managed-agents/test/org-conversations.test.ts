@@ -319,7 +319,8 @@ describe("a bot's conversations", () => {
   it("gives a keyed thread back to who read and wrote it when making its bot again is undone", async () => {
     await withActor("conv-share", async (org, _fakes, sql) => {
       const a = member("usr_a", "conv-share");
-      await org.createSession(a, { id: BOT, bot: true });
+      await org.createSession(a, { id: BOT });
+      await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "made" });
       const mine = conversationId(BOT, personKey("usr_a"));
       expect(await org.patchSession(a, BOT, { access: { mode: "org", people: [] } })).not.toHaveProperty("error");
       await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: false }, idem: "b1" });
@@ -338,7 +339,8 @@ describe("a bot's conversations", () => {
     await withActor("conv-step", async (org, _fakes, sql) => {
       const a = member("usr_a", "conv-step");
       const run = async (name: string, args: Record<string, unknown>) => (await org.mutate(a, { name: name as never, args, idem: crypto.randomUUID() })) as { opId: string };
-      await org.createSession(a, { id: BOT, bot: true });
+      await org.createSession(a, { id: BOT });
+      await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "made" });
       const mine = conversationId(BOT, personKey("usr_a"));
       const ended = () => [BOT, mine].map((id) => row(sql, id).done_at !== null);
 
@@ -373,7 +375,8 @@ describe("a bot's conversations", () => {
         return (r as { opId: string }).opId;
       };
       const access = (id: string) => [row(sql, id).audience, row(sql, id).writers];
-      await org.createSession(a, { id: BOT, bot: true });
+      await org.createSession(a, { id: BOT });
+      await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "made" });
       const mine = conversationId(BOT, personKey("usr_a"));
       const alone = access(BOT);
       // Un-made and shared with everyone, its keyed thread left its owner's; made a bot again, and that undone.
@@ -399,7 +402,8 @@ describe("a bot's conversations", () => {
         return (r as { opId: string }).opId;
       };
       const undo = (opId: string, resolution?: string) => org.mutate(a, { name: "undo", args: { opId, resolution }, idem: crypto.randomUUID() });
-      await org.createSession(a, { id: BOT, bot: true });
+      await org.createSession(a, { id: BOT });
+      await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "made" });
       const mine = conversationId(BOT, personKey("usr_a"));
       const [open, wide] = ['["user:usr_a"]', '["user:usr_a","user:usr_b"]'];
       await run("thread.writers", { sid: BOT, writers: ["user:usr_a"] });
