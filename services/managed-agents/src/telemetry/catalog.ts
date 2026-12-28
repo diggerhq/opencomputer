@@ -88,7 +88,7 @@ export const CATALOG = {
   // A Slack call the fold asked for under a generation that does not hold the thread: not sent. What the runner's
   // own call is compared with (pipe `slack_shadow`), found by the turn (`public_turn_id`, absent
   // outside one). The text is named by where it lies, never carried.
-  'shadow.call': gateway('public_turn_id', 'method', 'requested_at', 'generation', 'text_chars', 'first_item', 'first_offset', 'last_item', 'last_offset'),
+  'shadow.call': gateway('public_turn_id', 'method', 'requested_at', 'generation', 'text_chars', 'offset_unit', 'first_item', 'first_offset', 'last_item', 'last_offset'),
   // A create with a stored send time was retried after two minutes without readable history. A possible duplicate.
   'thread.blind_resend': gateway('method'),
   // What Slack would not take, not told to its session for good: `reason` gone (the host has not had the session for ten minutes) | late

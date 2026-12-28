@@ -43,7 +43,7 @@ def turn(t, tn, seq, writer=None, more=False):
         ev("turn.started", t + 1000, data=dict(public_turn_id=tn, turn_seq=seq), turn_id=rid),
         ev("input.delivered", t + 1200, data=dict(public_turn_id=tn), turn_id=rid),
         ev("surface.call", t + 3200, data=dict(method="chat.startStream", status="ok", requested_at=BASE + t + 3000, first_text_at=BASE + t + 2800, released_at=BASE + t + 2900,
-                                               first_item="b1", first_offset=0, last_item="b1", last_offset=40), turn_id=rid, duration_ms=200),
+                                               offset_unit="shown", first_item="b1", first_offset=0, last_item="b1", last_offset=40), turn_id=rid, duration_ms=200),
         ev("turn.ended", t + 4000, turn_id=rid, outcome="completed"),
         ev("surface.call", t + 4150, data=dict(method="chat.stopStream", status="ok", requested_at=BASE + t + 4050), turn_id=rid, duration_ms=100),
         ev("turn.closed", t + 4200, turn_id=rid),
@@ -59,7 +59,7 @@ def turn(t, tn, seq, writer=None, more=False):
         ]
     for lag, at, method, text in zip(writer or (), (3000, 4050), ("chat.startStream", "chat.stopStream"), (True, False)):
         if lag is not None:
-            where = dict(first_item="b1", first_offset=0, last_item="b1", last_offset=40, text_chars=40) if text else {}
+            where = dict(offset_unit="shown", first_item="b1", first_offset=0, last_item="b1", last_offset=40, text_chars=40) if text else {}
             out.append(ev("shadow.call", t + at + lag, "gateway", dict(method=method, requested_at=BASE + t + at + lag, generation=0, public_turn_id=tn, **where)))
     return out
 
@@ -100,6 +100,9 @@ for marker in ("dispatch.sent", "shadow.call"):
     check(f"A/A accepts only the turn marked by {marker}", [e["turn_id"] for e in admitted] == ["r_tn_bare"]
           and list(calls) == [("cs_1", "r_tn_bare")] and len(next(iter(calls.values()))) == 2)
 
+cuts, off = slack_gate.parity([dict(measure="text", start="warm", split="not compared", n=3, missing=0, extra=0, differ=0)])
+check("intermediate blocks get an explicit count", off == 0 and any("3 blocks not compared" in line for line in cuts), cuts)
+
 good = file(turns(20, (-20, 30)))
 late = file(turns(19, (-20, 30)) + turn(19 * 60000, "tn19", 20, (50, None)))
 none = file(turn(0, "tn_new", 1))
@@ -110,13 +113,13 @@ check("the felt moments in 4.8's order, one row per start", [line.split(" | ")[0
       == [f"{label}, `{m}`" for m, label in slack_gate.FELT], text)
 check("a moment's numbers are the pipe's", "| Sent → first text, `send_to_first_text` | new | 1 | 3,200 | 3,200 | 3,200 |  |  |  |" in text and "|  | warm | 19 | 3,200 | 3,200 | 3,200 |  |  |  |" in text, text)
 check("a moment nobody had is a row with no samples", "| File asked for → shown, `file_shown` |  | 0 |" in text and "| Card asked for → shown, `card_shown` |  | 0 |" in text, text)
-check("the writer ahead with the text is no rise", "| `text` | first text, text lag | warm | 19 | -20 | -20 | -20 |  |  |  |" in text, text)
-check("the writer later with the stop is a rise, and the cohort fails", code == 1 and "| `stream` | first text, reply final | new | 1 | +30 | +30 | +30 |  |  | p50 +30, p95 +30 |" in text
+check("the writer ahead with the text is no rise", "| `text` | mean wait per character | warm | 19 | -20 | -20 | -20 |  |  |  |" in text, text)
+check("the writer later with the stop is a rise, and the cohort fails", code == 1 and "| `stream` | reply final | new | 1 | +30 | +30 | +30 |  |  | p50 +30, p95 +30 |" in text
       and "**ahead: fail: 20 turns compared, 2 `ready_lag` rows rise, 0 parity rows differ.**" in text, text)
 
 code, text = run(f"late={late}", f"ahead={good}@2026-10-14 12:00:30/2026-10-14 13:00:00")
 check("a call the writer did not make is a parity row, and a hold: its lag is not known", "| `calls` | warm | chat.stopStream | 19 | 1 |  |  |" in text
-      and "**late: hold: `ready_lag` is not known for 1 runner calls. 20 turns compared, 3 `ready_lag` rows rise, 1 parity rows differ.**" in text, text)
+      and "**late: hold: `ready_lag` is not known for 1 runner calls. 20 turns compared, 6 `ready_lag` rows rise, 1 parity rows differ.**" in text, text)
 check("a cohort's own window, and fewer than 20 turns is a hold with how many", code == 1 and "2026-10-14 12:00:30 to 2026-10-14 13:00:00 UTC" in text
       and "**ahead: hold: 19 turns with calls on both sides, fewer than 20. 19 turns compared, 1 `ready_lag` rows rise, 0 parity rows differ.**" in text, text)
 
@@ -128,10 +131,19 @@ check("a pipe parameter reaches the pipe: the turn is the writer's to miss", "| 
 
 # The gate passes only with every felt moment seen on both sides, in some cohort.
 code, text = run(f"all={full}")
-check("every moment seen, enough turns, no rise, nothing unalike: the one way to pass", code == 0 and "**all: pass: 20 turns compared, 0 `ready_lag` rows rise, 0 parity rows differ.**" in text
+check("every moment seen, enough turns, no rise, nothing unalike: the one way to pass", code == 0 and "worst single-character wait" in text and "**all: pass: 20 turns compared, 0 `ready_lag` rows rise, 0 parity rows differ.**" in text
       and "| File asked for → shown, `file_shown` | `file` | 20 |  | not compared: the runner uploads, the shadow does not |" in text
       and "| Sent → the model has it, `send_to_input` | no writer call | 20 |  | not compared: no writer call ends it, so it does not depend on the writer |" in text and "**Every felt moment has samples, and each one a writer call ends has them on both sides.**" in text, text)
 ahead = file(turns(20, (-20, -5)))
+tie = turns(20, (-20, -5), more=True)
+call = next(e for e in tie if e["event_name"] == "surface.call" and "chat.startStream" in e["data"])
+tie.append(call | {"event_id": "tie", "data": json.dumps(json.loads(call["data"]) | {"last_item": "b2"})})
+code, text = run(f"tie={file(tie)}")
+check("an ambiguous final block holds", code == 1 and "hold: 1 turns have no unambiguous final text block" in text, text)
+lines, rises, _ = slack_gate.lag([dict(measure="ready_lag", split="worst_character", start="warm", n=1,
+                                      p50=5000, p95=5000, max=5000, missing=0)], [])
+check("a stalled character fails its own timing bar", rises == 1 and "+5,000" in str(lines), lines)
+
 code, text = run(f"plain={ahead}")
 check("a passing cohort does not pass the gate over a moment nobody saw", code == 1 and "**plain: pass: 20 turns" in text
       and "| File asked for → shown, `file_shown` | `file` | 0 |  | **evidence gap**: no sample under the runner's writer |" in text
@@ -157,10 +169,17 @@ def second(events, text=5, stop=40):
     return out
 
 
+legacy = file([e | {"data": json.dumps({k: v for k, v in json.loads(e["data"]).items() if k != "offset_unit"})}
+               for e in turns(20, (-20, -5), more=True)])
+code, text = run(f"legacy={legacy}")
+check("a legacy cohort holds rather than pairing unlike offsets", code == 1 and "20 turns lack shown offsets" in text, text)
+code, text = run(f"all={full}", "--aa", f"all={legacy}")
+check("a legacy replay cannot excuse a rise", code == 1 and "A/A mismatch: runner text uses heard offsets" in text, text)
+
 again = file(second(turns(20, name="tm")))
 code, text = run(f"ahead={good}", "--aa", f"ahead={again}")
-check("a single +40 A/A explains +30 provisionally, so the cohort holds", "| `stream` | first text, reply final | new | 1 | +30 | +30 | +30 |  | +40 / +40 (n 1) |  |" in text
-      and "| `text` | first text, text lag | warm | 19 | -20 | -20 | -20 |  | +5 / +5 (n 19) |  |" in text
+check("a single +40 A/A explains +30 provisionally, so the cohort holds", "| `stream` | reply final | new | 1 | +30 | +30 | +30 |  | +40 / +40 (n 1) |  |" in text
+      and "| `text` | mean wait per character | warm | 19 | -20 | -20 | -20 |  | +5 / +5 (n 19) |  |" in text
       and "A/A over 20 turns" in text and "**ahead: hold: positive lag within one A/A bar" in text, text)
 tight = file(second(turns(20, name="tm"), stop=10))
 code, text = run(f"ahead={good}", "--aa", f"ahead={tight}")
@@ -249,7 +268,7 @@ check("a file call the writer did not make is a parity row, not a lag nobody kno
 
 # A replay says how many turns it sent: a turn nobody answered is not in the rows, so only the count shows it.
 code, text = run("--turns", "all=20", f"all={full}")
-check("the turns sent are the turns compared: no hold", code == 0 and "**all: pass: 20 turns compared" in text, text)
+check("the turns sent are the turns compared: no hold", code == 0 and "worst single-character wait" in text and "**all: pass: 20 turns compared" in text, text)
 code, text = run("--turns", "all=21", f"all={full}")
 check("one turn sent and not compared is a hold, though 20 are enough", code == 1 and "**all: hold: 21 turns sent, 20 with calls on both sides. 20 turns compared" in text, text)
 
