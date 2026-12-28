@@ -2,8 +2,11 @@
 // It keeps which session a thread shows and sends the platform's own posts; the feed comes onto this class, and
 // drives a `Show` (show.ts) whose calls go through the same `dispatch`.
 
+import { cardToBlockKit, cardToFallbackText } from "@chat-adapter/slack/blocks";
+import { CardSpecError, standardComponentDefinitions, toCard } from "@json-render/chat";
 import { DurableObject } from "cloudflare:workers";
 
+import { cardRenderer } from "../../../../../computer/contracts/slack/card-renderer.js";
 import { attachmentKey, attachmentsOf, type AttachmentsEnv } from "../../attachments/store.js";
 import { platformPrincipal } from "../../auth/principal.js";
 import { alarms } from "../../durable/alarms.js";
@@ -23,6 +26,8 @@ import { LOST, lostDue, oweLost, reportLost, sendLost, type LostRecord } from ".
 import { owePost, sendPost, took } from "./posts.js";
 import { SlackPlace } from "./slack-thread.js";
 import { STEPS, bind, erase, holds, read, retired } from "./store.js";
+
+const { toSlack } = cardRenderer(standardComponentDefinitions, toCard, cardToBlockKit, cardToFallbackText, CardSpecError);
 
 /** Events asked of the log in one read. */
 const PAGE = 200;
@@ -47,6 +52,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     this.fed = new Fed({
       sql: this.sql,
       emit: this.emit,
+      card: (spec) => toSlack(spec as Parameters<typeof toCard>[0]),
       log: (session, after) => this.log(session, after),
       place: (state) => this.to(state.org, state.thread),
       stored: async (state, attachment) => (await attachmentsOf(this.env)?.read(attachmentKey(state.org, state.session, attachment))) ?? null,

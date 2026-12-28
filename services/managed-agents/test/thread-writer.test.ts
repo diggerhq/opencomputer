@@ -134,3 +134,49 @@ describe("a thread writer's address", () => {
     expect(get).toHaveBeenCalledWith("abc", { locationHint: "enam" });
   });
 });
+
+// Keep the production constructor, SQL adapter and shadow sender. Only the runtime is absent in Node.
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class {
+    constructor(public ctx: DurableObjectState, public env: unknown) {}
+  },
+}));
+
+it("the production writer stops, posts the journal card once and resumes the reply", async () => {
+  const { ThreadWriterDurableObject } = await import("../src/actors/thread-writer/durable-object.js");
+  const db = sqlite();
+  const storage = {
+    sql: { exec: (query: string, ...args: unknown[]) => ({ toArray: () => db.exec(query, ...args) }) },
+    transactionSync: db.transaction,
+    setAlarm: vi.fn(), deleteAlarm: vi.fn(),
+  };
+  const ctx = { storage, waitUntil: vi.fn() } as unknown as DurableObjectState;
+  const lines = vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const writer = new ThreadWriterDurableObject(ctx, {} as ConstructorParameters<typeof ThreadWriterDurableObject>[1]);
+    const input = open();
+    await writer.open(input);
+    const at = { session: input.session, epoch: 1 };
+    let seq = 0;
+    async function append(type: string, data: unknown) {
+      const event = { type, data, id: `ev_${++seq}`, seq, turnId: "t1" };
+      await writer.events({ ...at, events: [event] });
+      await writer.committed({ ...at, seq });
+      await vi.advanceTimersByTimeAsync(800);
+    }
+    await append("message.received", { input: "[Slack: from Ann (<@U1>) in #eng, mentions you]\nhello" });
+    await append("message.completed", { blockId: "b1", text: "Before" });
+    const spec = { root: "c", elements: { c: { type: "Card", props: { title: "Release" }, children: [] } } };
+    await append("card.posted", { card: { id: "cd_one", spec, catalog: "1" } });
+    await append("message.completed", { blockId: "b2", text: "After" });
+    await append("turn.completed", {});
+    const calls = lines.mock.calls.map(([line]) => JSON.parse(String(line))).filter((r) => r.event === "shadow.call");
+    expect(calls.filter((r) => r.method === "chat.postMessage")).toMatchObject([{ public_turn_id: "t1" }]);
+    expect(calls.map((r) => r.method).filter((m) => ["chat.startStream", "chat.stopStream", "chat.postMessage"].includes(m)))
+      .toEqual(["chat.startStream", "chat.stopStream", "chat.postMessage", "chat.startStream", "chat.stopStream"]);
+  } finally {
+    lines.mockRestore();
+    vi.useRealTimers();
+  }
+});

@@ -28,6 +28,8 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1094.0",
     "@cfworker/json-schema": "^4.1.1",
+    "@chat-adapter/slack": "4.44.0",
+    "@json-render/chat": "0.22.0",
     "@libsql/client": "^0.18.0",
     "@opencode-ai/cli-v2": "npm:@opencode-ai/cli@0.0.0-next-17055",
     "@opencode-ai/client-v2": "npm:@opencode-ai/client@0.0.0-next-17055",
@@ -39,6 +41,7 @@
     "@tursodatabase/api": "^2.0.5",
     "@xmldom/xmldom": "^0.9.12",
     "aws4fetch": "^1.0.20",
+    "chat": "4.44.0",
     "croner": "^9.1.0",
     "jose": "^6.2.4",
     "opencode-ai": "1.18.4",
