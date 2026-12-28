@@ -28,6 +28,7 @@
     "attachment.shared",
     "card.posted",
     "ask.opened",
+    "ask.updated",
     "ask.closed",
     "usage.recorded",
     "model.rate_limited",
@@ -1659,7 +1660,7 @@
                       "$ref": "#/$defs/ApprovalAnswer"
                     },
                     {
-                      "$ref": "#/$defs/QuestionAnswer"
+                      "$ref": "#/$defs/QuestionAnswer_1"
                     }
                   ]
                 }
@@ -7141,7 +7142,7 @@
               "$ref": "#/$defs/ApprovalAnswer"
             },
             {
-              "$ref": "#/$defs/QuestionAnswer"
+              "$ref": "#/$defs/QuestionAnswer_1"
             }
           ]
         },
@@ -7489,6 +7490,10 @@
         },
         "message": {
           "type": "string"
+        },
+        "detail": {
+          "type": "string",
+          "description": "The harness's own word for it (`credits`, `error_max_turns`), or for `runtime_failed` the last word of its process (`exit 137`). For a person to read: the words are the harness's, and may change. Absent when it gave none"
         }
       },
       "required": [
@@ -7752,6 +7757,49 @@
       ],
       "additionalProperties": true
     },
+    "QuestionAnswer": {
+      "type": "object",
+      "properties": {
+        "answers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "questionId": {
+                "type": "string"
+              },
+              "choices": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "text": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "questionId",
+              "choices",
+              "text"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "answers"
+      ],
+      "additionalProperties": true,
+      "description": "A question ask answered one question at a time: the questions answered while it was open. Once `answer` is set, read that"
+    },
     "Approval": {
       "type": "object",
       "properties": {
@@ -7764,6 +7812,10 @@
         "input": {},
         "title": {
           "type": "string"
+        },
+        "description": {
+          "type": "string",
+          "description": "What the call does, or why it needs approval, in a line; absent when the harness gives neither"
         },
         "alwaysAllows": {
           "anyOf": [
@@ -7788,6 +7840,10 @@
     "Question": {
       "type": "object",
       "properties": {
+        "callId": {
+          "type": "string",
+          "description": "The tool call that asks; absent on an ask from before it was recorded"
+        },
         "questions": {
           "type": "array",
           "items": {
@@ -7949,6 +8005,9 @@
             }
           ],
           "description": "ApprovalAnswer, QuestionAnswer, `{ scope }` for a secret ask, or DeclineAnswer when status is `declined`"
+        },
+        "given": {
+          "$ref": "#/$defs/QuestionAnswer"
         },
         "approval": {
           "anyOf": [
@@ -10227,6 +10286,11 @@
                 "description": "`ak_` + 12 lowercase Crockford base32"
               }
             },
+            "answeredAskId": {
+              "type": "string",
+              "pattern": "^ak_[0-9a-hjkmnp-tv-z]{12}$",
+              "description": "`ak_` + 12 lowercase Crockford base32"
+            },
             "messageId": {
               "type": "string",
               "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
@@ -10249,6 +10313,12 @@
                   "type": "null"
                 }
               ]
+            },
+            "addressed": {
+              "type": "boolean"
+            },
+            "inlineMention": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -12119,6 +12189,80 @@
       ],
       "additionalProperties": true
     },
+    "Event.ask.updated": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^ev_[0-9a-hjkmnp-tv-z]{16}$",
+          "description": "`ev_` + 16 lowercase Crockford base32"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
+              "description": "`tn_` + 12 lowercase Crockford base32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Actor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "ask.updated"
+          ]
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "ask": {
+              "$ref": "#/$defs/Ask"
+            }
+          },
+          "required": [
+            "ask"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "id",
+        "seq",
+        "createdAt",
+        "sessionId",
+        "turnId",
+        "actor",
+        "type",
+        "data"
+      ],
+      "additionalProperties": true
+    },
     "Event.ask.closed": {
       "type": "object",
       "properties": {
@@ -13113,6 +13257,9 @@
           "$ref": "#/$defs/Event.ask.opened"
         },
         {
+          "$ref": "#/$defs/Event.ask.updated"
+        },
+        {
           "$ref": "#/$defs/Event.ask.closed"
         },
         {
@@ -13143,6 +13290,60 @@
           "$ref": "#/$defs/Event.other"
         }
       ]
+    },
+    "Delta.model.responding": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "model.responding"
+          ]
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
+              "description": "`tn_` + 12 lowercase Crockford base32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "contextTokens": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "contextTokens"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "type",
+        "sessionId",
+        "turnId",
+        "data"
+      ],
+      "additionalProperties": true
     },
     "Delta.message.delta": {
       "type": "object",
@@ -13192,6 +13393,62 @@
             "blockId",
             "parentCallId",
             "text"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "type",
+        "sessionId",
+        "turnId",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "Delta.reasoning.started": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "reasoning.started"
+          ]
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
+              "description": "`tn_` + 12 lowercase Crockford base32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "blockId": {
+              "type": "string"
+            },
+            "parentCallId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "blockId",
+            "parentCallId"
           ],
           "additionalProperties": true
         }
@@ -13521,7 +13778,13 @@
     "Delta": {
       "anyOf": [
         {
+          "$ref": "#/$defs/Delta.model.responding"
+        },
+        {
           "$ref": "#/$defs/Delta.message.delta"
+        },
+        {
+          "$ref": "#/$defs/Delta.reasoning.started"
         },
         {
           "$ref": "#/$defs/Delta.reasoning.delta"
@@ -13627,7 +13890,7 @@
       ],
       "additionalProperties": true
     },
-    "QuestionAnswer": {
+    "QuestionAnswer_1": {
       "type": "object",
       "properties": {
         "answers": {

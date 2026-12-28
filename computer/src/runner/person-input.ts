@@ -1,6 +1,6 @@
 // What a person said in Slack, handed to the session: a message or a `!command`, as the gateway vouches for it
 // (contracts/host/input.ts). It comes typed, with all of it in it, or, until host protocol 10, as Slack has it. Both
-// become one `Said` here and are handled the same way.
+// become one `Received` here and are handled the same way.
 //
 // Invariants:
 // - nothing here asks Slack about a typed message: its text is whole, and its 👀 is the Slack actor's, so no
@@ -12,11 +12,11 @@
 
 import type { ApiInput9, TypedInput9 } from '../../contracts/host/input.js';
 import { commandAction, commandWord } from '../access.js';
-import { type Linked, linkedFiles, slackLinked, withLinked } from '../links.js';
+import { type Linked, linkedFiles, slackLinked, type WithLinked, withLinked } from '../links.js';
 import type { SlackFile } from '../protocol.js';
 import type { SentFrom } from './api/tap.js';
 import type { Attachment } from './attachments.js';
-import type { Mentioned } from './names.js';
+import type { Mentioned, Said } from './names.js';
 import type { Session } from './session.js';
 import { withPersonFiles } from './slack-files.js';
 
@@ -50,14 +50,14 @@ export function pressOf(input: ApiInput9 | undefined): { userId: string; value: 
 
 export const hasFiles = (said: SaidInput) => !!(said.as === 'slack-turn' ? said.turn.files : said.input.kind === 'message' ? said.input.files : undefined)?.length;
 
-interface Said {
+interface Received {
   userId: string;
   /** `!name args`; absent: a message. */
   command?: string;
   /** As the person wrote it; of the old form, with the threads it links below it. */
-  original: string;
-  /** What the model reads, whole; absent: the session looks the names up and writes it. */
-  text?: string;
+  original: string | WithLinked;
+  /** What people and the model read of it; absent: the session looks the names up and writes it. */
+  written?: Said;
   mentioned?: Mentioned;
   slackFiles: SlackFile[];
   /** Files known only by name: told to the model as not read. */
@@ -70,7 +70,7 @@ interface Said {
 const mentionedAs = (mentioned: boolean | undefined, inline: boolean | undefined): Mentioned | undefined => (mentioned && inline ? 'inline' : mentioned);
 const isCommand = (text: string) => text.startsWith('!') && !text.startsWith('!!');
 
-function read(text: string, said: SaidInput, from: SentFrom): Said {
+function read(text: string, said: SaidInput, from: SentFrom): Received {
   if (said.as === 'slack-turn') {
     const m = said.turn;
     const linked = slackLinked(m);
@@ -89,7 +89,7 @@ function read(text: string, said: SaidInput, from: SentFrom): Said {
   const base = { userId: input.sender.id, original: input.original, slackFiles: [], unread: [], from };
   if (input.kind === 'command') return { ...base, command: `!${input.name} ${input.args}`.trimEnd() };
   const { addressed, mentionedInline } = input.sender;
-  return { ...base, text: input.text, mentioned: mentionedAs(addressed, mentionedInline), unread: (input.files ?? []).map(notRead) };
+  return { ...base, written: { words: input.words, input: input.text }, mentioned: mentionedAs(addressed, mentionedInline), unread: (input.files ?? []).map(notRead) };
 }
 
 const notRead = (f: { name: string; mimetype: string }): Attachment => ({ name: f.name, path: '', mimetype: f.mimetype, error: 'this session cannot read it yet' });
@@ -130,7 +130,7 @@ export class PersonInput {
     if (s.isBusy) this.eyes(s, ts, 'add');
     else if (ts) this.awaiting.push({ s, ts });
     const files = m.slackFiles.length ? this.deps.fetch(m.slackFiles) : m.unread;
-    await s.send(m.original, userId, files, m.mentioned, m.from, authority, m.text);
+    await s.send(m.original, userId, files, m.mentioned, m.from, authority, m.written);
     // The Slack actor set the status to `processing` on receipt. A reply that only
     // answered an open prompt starts no turn, and nothing would clear it.
     if (!s.isBusy) void s.setStatus('active');

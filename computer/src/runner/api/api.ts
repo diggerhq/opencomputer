@@ -52,7 +52,8 @@ import type { AskAnswer } from './asks.js';
 import { type Authority, hasFiles, pressOf, type SaidInput, saidOf } from '../person-input.js';
 import { mayAnswer, prompts } from '../prompts.js';
 import { senderOf } from '../not-the-persons.js';
-import { type IfBusy, messageOrigin, type SentFrom, Tap } from './tap.js';
+import { messageOrigin } from './received.js';
+import { type IfBusy, type SentFrom, Tap } from './tap.js';
 import type { ApiWrite } from './write-events.js';
 import { WRITES } from '../../api/schema-methods.js';
 
@@ -144,7 +145,7 @@ export class SessionApi implements Writer {
     this.tap = new Tap(log, {
       cwd: () => session.info.cwd,
       shown: (s) => session.display.whole(s),
-      settings: () => ({ model: session.model ?? null, effort: session.info.effort ?? null, mode: session.info.mode, speed: session.info.speed ?? null }),
+      settings: () => ({ model: session.model ? session.display.whole(session.model) : null, effort: session.info.effort ?? null, mode: session.info.mode, speed: session.info.speed ?? null }),
       actorOf: (u) => this.slackActor(u),
       idle: () => this.idle(),
       now: o.now,
@@ -380,8 +381,7 @@ export class SessionApi implements Writer {
 
   /** The running turn is stopping: `cancelling` now, cancelled `forced` if the harness has not stopped in FORCE_CANCEL_MS. */
   private cancelling(turnId: string, reason: 'interrupted' | 'withdrawn', actor: Actor) {
-    this.tap.cancelling ??= reason; // a Slack `!!` may have set it: the turn still goes `cancelling` and is forced
-    if (this.log.fold.turn(turnId)?.status !== 'cancelling') this.log.append('turn.status_changed', { from: 'running', to: 'cancelling' }, { turnId, actor });
+    this.tap.stopping(actor, reason);
     if (this.forcing === turnId) return; // armed by an earlier interrupt: its 10 s stand
     this.forcing = turnId;
     clearTimeout(this.forceTimer);
@@ -440,17 +440,16 @@ export class SessionApi implements Writer {
       },
       'sessions.update': async (p, ctx) => {
         const actor = actorOf(ctx.actor);
-        if (p.mode !== undefined && p.mode !== s.info.mode) await s.setMode(p.mode as PermissionMode);
-        if (p.model !== undefined && p.model !== s.model) await switchModel(s, p.model);
-        if (p.effort !== undefined && p.effort !== s.info.effort) await switchEffort(s, p.effort as EffortLevel);
-        if (p.speed !== undefined && p.speed !== s.info.speed) await switchSpeed(s, p.speed);
+        if (p.mode !== undefined && p.mode !== s.info.mode) await s.setMode(p.mode as PermissionMode, actor);
+        if (p.model !== undefined && p.model !== s.model) await switchModel(s, p.model, actor);
+        if (p.effort !== undefined && p.effort !== s.info.effort) await switchEffort(s, p.effort as EffortLevel, actor);
+        if (p.speed !== undefined && p.speed !== s.info.speed) await switchSpeed(s, p.speed, actor);
         const changes: Record<string, { from: unknown; to: unknown }> = {};
         if (p.title !== undefined && p.title !== s.info.title) (changes.title = { from: s.info.title, to: p.title }), (s.info.title = p.title), (s.info.renamed = true), s.persist();
         const cur = fold.session();
         if (p.archived !== undefined && p.archived !== cur.archived) changes.archived = { from: cur.archived, to: p.archived };
         for (const [k, v] of Object.entries(p.metadata ?? {})) if ((cur.metadata[k] ?? null) !== v) changes[`metadata.${k}`] = { from: cur.metadata[k] ?? null, to: v };
         if (Object.keys(changes).length) this.log.append('session.updated', { changes }, { actor });
-        this.tap.syncSettings(actor);
         if (p.model !== undefined && p.model !== s.model && s.info.model !== p.model)
           return fail('invalid_request', `the model ${p.model} was not accepted; still on ${s.model}`, 400, { field: 'model' });
         return this.sessionResult();

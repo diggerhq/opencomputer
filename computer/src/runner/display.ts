@@ -43,6 +43,8 @@ export const KEPT_HEAD = 96 * 1024;
 export const KEPT_TAIL = 16 * 1024;
 /** How far before the kept end the guard starts reading: the words a copy of the prompt must have run for to be known (prompt-guard.ts), many times over. */
 const RUN_IN = 2048;
+/** What is kept of a harness's word for a failure: a line of Slack, not a stack trace. */
+const REASON_MAX = 1000;
 
 interface Open {
   kind: Live['kind'];
@@ -83,6 +85,10 @@ export class Display {
         for (const k of ['title', 'doing', 'result', 'error'] as const) if (e[k]) shown[k] = this.whole(e[k]);
         return [shown];
       }
+      case 'error':
+        return [{ ...e, message: this.reason(e.message) }];
+      case 'turn_ended':
+        return [e.detail ? { ...e, detail: this.reason(e.detail) } : e];
       default:
         return [e];
     }
@@ -118,6 +124,11 @@ export class Display {
     const end = guard();
     end(r.slice(from - RUN_IN, from), false);
     return `${guard()(r.slice(0, head), false)}\n[… ${from - head} characters left out …]\n${end(r.slice(from), true)}`;
+  }
+
+  /** Why something failed, in the harness's words: filtered, then cut. */
+  reason(s: string): string {
+    return this.kept(s).slice(0, REASON_MAX).replace(/[\ud800-\udbff]$/, ''); // never half a character
   }
 
   private delta(e: Live): Live {
