@@ -379,7 +379,8 @@ describe("a bot's conversations", () => {
         return (r as { opId: string }).opId;
       };
       const ended = (...ids: string[]) => ids.map((id) => row(sql, id).done_at !== null);
-      await org.createSession(a, { id: BOT, bot: true });
+      await org.createSession(a, { id: BOT });
+      await run("thread.bot", { sid: BOT, bot: true });
       const mine = conversationId(BOT, personKey("usr_a"));
       // Nothing is placed beneath a conversation (placement.ts), so this one is put there as a row: Reopen and Undo hold all the same.
       await org.createSession(a, { id: UNDER });
