@@ -337,19 +337,19 @@ export class Session {
       if (e.t === 'live' && e.kind === 'text' && e.delta) (this.streamedText = true), this.trail.heard(e, this.hooks.api?.textItem?.(e.id)); // as the model wrote it
       this.tell(this.display.shown(e));
     };
+    let last = ''; // the process's last word
     try {
       await Effect.runPromise(Stream.runForEach(run.harness.events, (e) => Effect.sync(() => record(e))));
     } catch (e: any) {
       if (this.run !== run) return void log.info('replaced harness ended', e?.message ?? e); // prewarm(true) closed it
       log.error('harness died', e);
-      this.hooks.turns?.harnessDied();
-      await this.say(`:warning: agent process ended: ${e?.message ?? e}`);
+      this.hooks.turns?.harnessDied(), (last = this.display.reason(String(e?.message ?? e)));
+      void this.say(`:warning: agent process ended: ${last}`); // not waited for: the turn ends now, and what is sent next finds no dead harness
     } finally {
-      // A harness replaced before its first message (prewarm) leaves the turn to its successor.
-      if (this.run === run) {
+      if (this.run === run) { // one replaced before its first message (prewarm) leaves the turn to its successor
         this.run = undefined;
         this.hooks.turns?.harnessEnded();
-        if (this.busy) this.endTurn('crashed'); // a turn the harness took down: its card shows why
+        if (this.busy) this.endTurn('crashed', last); // a turn the harness took down: its card shows why
       }
     }
   }
@@ -512,13 +512,13 @@ export class Session {
     this.patchTask(e.id, { status: e.ok ? 'complete' : 'error', details, output: e.ok ? summarizeOutput(tool.name, e.output) : tail(e.output, 240) });
   }
 
-  private endTurn(failure?: string) {
+  private endTurn(failure?: string, detail = failure) {
     if (!this.busy) return;
     this.tell(this.display.ended()), this.emit('', true); // a stopped turn never sees its text block end: what it holds back is shown
     this.shadow.turnEnded(this.ctxTokens, !this.pending); // a held-over message may start the next turn at once
     const { silent, hidden } = this.silence.ended(!!failure);
     const reason = failure && (failure === 'error_during_execution' ? 'interrupted' : failure); // Claude Code's word for a stop (or a failure)
-    this.hooks.turns?.ended(hidden, failure), this.hooks.api?.ended(failure, silent);
+    this.hooks.turns?.ended(hidden, failure), this.hooks.api?.ended(failure, silent, detail);
     clearInterval(this.ticker), this.heldSteer.cancel();
     this.thinking.clear();
     this.timeline.endTurn(reason);

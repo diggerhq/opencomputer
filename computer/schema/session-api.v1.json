@@ -3227,6 +3227,10 @@
         },
         "message": {
           "type": "string"
+        },
+        "detail": {
+          "type": "string",
+          "description": "The harness's own word for it (`credits`, `error_max_turns`), or for `runtime_failed` the last word of its process (`exit 137`). For a person to read: the words are the harness's, and may change. Absent when it gave none"
         }
       },
       "required": [

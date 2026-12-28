@@ -590,22 +590,12 @@
    }
   },
   {
-   "at": 4480,
-   "out": "result",
-   "n": 8,
-   "ok": true,
-   "value": {
-    "ok": true,
-    "ts": "1.2"
-   }
-  },
-  {
-   "at": 4480,
+   "at": 4440,
    "in": "event",
    "event": {
     "id": "ev#8",
     "seq": 7,
-    "createdAt": "2026-10-26T00:00:04.480Z",
+    "createdAt": "2026-10-26T00:00:04.440Z",
     "sessionId": "cs#1",
     "turnId": "tn#1",
     "type": "tool.failed",
@@ -623,12 +613,12 @@
    }
   },
   {
-   "at": 4480,
+   "at": 4440,
    "in": "event",
    "event": {
     "id": "ev#9",
     "seq": 8,
-    "createdAt": "2026-10-26T00:00:04.480Z",
+    "createdAt": "2026-10-26T00:00:04.440Z",
     "sessionId": "cs#1",
     "turnId": "tn#1",
     "type": "turn.failed",
@@ -636,19 +626,20 @@
     "data": {
      "error": {
       "code": "runtime_failed",
-      "message": "the agent process ended during the turn"
+      "message": "the agent process ended during the turn",
+      "detail": "exit 137"
      },
      "text": "word0 word1 word2 word3 word4 word5 word6 word7 "
     }
    }
   },
   {
-   "at": 4480,
+   "at": 4440,
    "in": "event",
    "event": {
     "id": "ev#10",
     "seq": 9,
-    "createdAt": "2026-10-26T00:00:04.480Z",
+    "createdAt": "2026-10-26T00:00:04.440Z",
     "sessionId": "cs#1",
     "turnId": null,
     "type": "session.status_changed",
@@ -660,7 +651,7 @@
    }
   },
   {
-   "at": 4480,
+   "at": 4440,
    "out": "call",
    "n": 9,
    "method": "chat.stopStream",
@@ -691,7 +682,17 @@
    }
   },
   {
-   "at": 4520,
+   "at": 4480,
+   "out": "result",
+   "n": 8,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "ts": "1.2"
+   }
+  },
+  {
+   "at": 4480,
    "out": "result",
    "n": 9,
    "ok": true,
