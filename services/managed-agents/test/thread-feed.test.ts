@@ -71,6 +71,7 @@ describe("the Computer's thread feed", () => {
       ["committed", { session: "cs_1", epoch: 2, seq: 5 }],
     ]);
     expect(w.reads(), "the row is not read for a session that was opened here").toBe(0);
+    expect(w.made(), "one stub for the thread, so its calls arrive in the order they were said").toBe(1);
   });
 
   it("a session with no Slack thread tells nobody, and its row is read once", async () => {
@@ -95,6 +96,10 @@ describe("the Computer's thread feed", () => {
     w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 });
     w.feed.events("cs_1", 2, [event]);
     await expect(w.settle()).resolves.toBeDefined();
+    expect(w.made()).toBe(1);
+    w.feed.committed("cs_1", 2, 5);
+    await w.settle();
+    expect(w.made(), "a stub whose call failed is not used again").toBe(2);
   });
 
   it("an open that failed is said again: a writer that was never told of the session would drop its whole turn", async () => {
@@ -110,15 +115,6 @@ describe("the Computer's thread feed", () => {
     w.feed.open("cs_9", spec, [slack], { epoch: 1, lastSeq: 0 });
     await w.settle();
     expect(w.said.map((s) => (s.input as { session: string }).session)).toEqual(["cs_9"]);
-  });
-
-  it("says everything of a thread through one stub, so that it arrives in the order it was said", async () => {
-    const w = world();
-    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 });
-    w.feed.events("cs_1", 2, [event]);
-    w.feed.committed("cs_1", 2, 5);
-    await w.settle();
-    expect(w.made()).toBe(1);
   });
 
   it("a row whose surfaces do not parse names no thread", () => {

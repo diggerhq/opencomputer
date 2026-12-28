@@ -8,9 +8,9 @@
 //   `committed`, a lost `committed` by the next one. A lost `open` it cannot make up for: a writer that was not told
 //   of a session drops all it hears of it, so a session's first turn in a thread would show nothing. `open` alone is
 //   tried again, and the writer reads from the log what it dropped meanwhile.
-// - What is said to one thread arrives in the order it was said: one stub per thread, and calls on one stub keep
-//   their order. Calls on stubs made anew each time do not, and events out of order cost the writer a read of the log.
 // - A session with no Slack surface costs one map read per frame.
+// - Calls to one writer leave in the order they were said: one stub per thread is kept, and calls on a stub arrive
+//   in order. A stub whose call failed is dropped, and the next call makes another.
 // - `committed` is said only with what the log answered (its ack), never with what was sent to it.
 
 import type { SessionFacts } from "../../../../../computer/contracts/slack/thread-fold.js";

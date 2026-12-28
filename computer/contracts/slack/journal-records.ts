@@ -7,7 +7,8 @@
 // them opens the reasoning at its first delta.
 //
 // Read so far: a person's message, text, reasoning, tool calls, asks,
-// subagents, files, cards, compaction, usage, a turn's end. Not yet: a
+// subagents, files, cards, compaction, usage, where the session works, a
+// turn's end. Not yet: a
 // harness that died.
 
 import { SILENT } from './silent.js';
@@ -82,6 +83,9 @@ export function read(r: Reader, x: Reported, o: { card?: (spec: unknown) => { te
       if (d.answeredAskId) r.answered = d.answeredAskId;
       return [{ type: 'message', turn: turn ?? '', ...(m ? { person: m[1] } : {}), addressed, attended: isPerson(x.actor), ...(!addressed && !d.inlineMention ? { aside: true } : {}), ...(d.answeredAskId ? { answers: d.answeredAskId } : {}) }];
     }
+    case 'turn.started':
+      // Where the session works rides on its turn (design 029, S3): there before the turn's first path.
+      return typeof d?.cwd === 'string' && d.cwd.startsWith('/') ? [{ type: 'where', cwd: d.cwd }] : [];
     case 'model.responding':
       // A model call began to answer, with what it was given to read.
       r.streams = undefined;

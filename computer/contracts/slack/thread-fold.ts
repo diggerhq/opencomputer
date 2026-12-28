@@ -96,7 +96,7 @@ export type Shared = SlackFile & { attachment: { id: string } };
 
 /** What the session is, where a card or the footer says it. */
 export interface SessionFacts {
-  /** The working directory: paths in a card are shown from it. Unset when it is not known: paths are then shown whole, and the footer names no folder. */
+  /** The working directory: paths in a card are shown from it. Unset until a turn says it (`where`): paths are then shown whole, and the footer names no folder. */
   cwd?: string;
   /** What a button's id names the session by (the runner's `buttonAddress`). */
   key?: string;
@@ -154,6 +154,8 @@ export type FoldInput = { at: number } & (
    * the state was gone, and text of a block after it may be in Slack. It does not end the hold.
    */
   | { type: 'record'; turn?: string; record: Heard; old?: true }
+  /** Where the session works, as its turn said (`turn.started.cwd`): paths are shown from it from here on. */
+  | { type: 'where'; cwd: string }
   /** The time `wake` named has come. */
   | { type: 'wake' }
   /** Call `call` succeeded; `ts`: the message it made; `file`: Slack's id of the file it uploaded. `earlier`: made by an earlier try, so it may hold something else. */
@@ -421,6 +423,9 @@ export function step(f: Fold, i: FoldInput): FoldOut {
       c.turn = i.turn;
       if (i.old) c.old = true;
       heard(c, i.record);
+      break;
+    case 'where':
+      f.session = { ...f.session, cwd: i.cwd };
       break;
     case 'wake':
       wake(c);
