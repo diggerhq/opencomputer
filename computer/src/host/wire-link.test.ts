@@ -75,11 +75,10 @@ describe('wire link', () => {
     expect(statSync(link.socket).mode & 0o777).toBe(0o660);
     expect(statSync(path.dirname(link.socket)).mode & 0o777).toBe(0o710);
     link.setKey('k1');
-    link.setAdmins(['usr_admin']);
     link.setAccess({ sessionId: 'cs_a', owner: 'usr_owner', members: null });
     const r = await relay();
     r.send({ t: 'hello', version: 'test' });
-    expect(await r.next((m) => m.t === 'welcome')).toEqual({ t: 'welcome', key: 'k1', admins: ['usr_admin'], access: [{ sessionId: 'cs_a', owner: 'usr_owner', members: null }] });
+    expect(await r.next((m) => m.t === 'welcome')).toEqual({ t: 'welcome', key: 'k1', admins: [], access: [{ sessionId: 'cs_a', owner: 'usr_owner', members: null }] });
     r.sock.destroy();
     // A call before hello closes the socket, unanswered.
     const early = await relay();
@@ -109,7 +108,6 @@ describe('wire link', () => {
     const r = await relay();
     r.send({ t: 'hello', version: 'test' });
     await r.next((m) => m.t === 'welcome');
-    link.setAdmins(['usr_admin']);
     const open = async (id: string, member: string) => {
       r.send({ t: 'terminal.open', id, sessionId: 'cs_a', member, cols: 80, rows: 24, tty: true, command: 'sleep 30' });
       const m = await r.next((f) => f.id === id);

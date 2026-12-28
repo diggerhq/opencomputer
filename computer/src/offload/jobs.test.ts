@@ -56,7 +56,7 @@ function fakeAws() {
   return { a, runs, terminated };
 }
 
-const F = (o: Partial<Fence> = {}): Fence => ({ org: 'o', sessionKey: 'C1:1.1', runnerId: 'r1', epoch: 10, ...o });
+const F = (o: Partial<Fence> = {}): Fence => ({ org: 'o', sessionId: 'C1:1.1', runnerId: 'r1', epoch: 10, ...o });
 const config = { images: { s: 'img-s' }, maxConcurrent: 1, queueMax: 2, maxMinutes: 60, sourceMaxMb: 10, artifactMaxMb: 10 };
 
 function setup(o: { now?: () => number } = {}) {
@@ -76,11 +76,11 @@ describe('offload jobs', () => {
   it('fences: another session, runner or older epoch is refused; a newer epoch takes over', async () => {
     const { jobs } = setup();
     const { id } = await jobs.submit(F(), { size: 's', cmd: 'x', sourceBytes: 1 });
-    expect(() => jobs.status(F({ sessionKey: 'C2:2.2' }), id)).toThrow(expect.objectContaining({ code: 'not-found' }));
+    expect(() => jobs.status(F({ sessionId: 'C2:2.2' }), id)).toThrow(expect.objectContaining({ code: 'not-found' }));
     expect(() => jobs.status(F({ org: 'other' }), id)).toThrow(expect.objectContaining({ code: 'not-found' }));
     expect(() => jobs.cancel(F({ runnerId: 'r2' }), id)).toThrow(expect.objectContaining({ code: 'not-found' }));
     expect(() => jobs.status(F({ epoch: 9 }), id)).toThrow(expect.objectContaining({ code: 'stale-fence' }));
-    expect(jobs.list(F({ sessionKey: 'C2:2.2' }))).toEqual([]);
+    expect(jobs.list(F({ sessionId: 'C2:2.2' }))).toEqual([]);
     expect(() => jobs.status(undefined, id)).toThrow(expect.objectContaining({ code: 'refused' }));
     jobs.list(F({ runnerId: 'r2', epoch: 11 }));
     expect(() => jobs.status(F(), id)).toThrow(expect.objectContaining({ code: 'stale-fence' }));

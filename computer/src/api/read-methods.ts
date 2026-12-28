@@ -14,12 +14,18 @@
 //   current state) and `duplicate: true` where the result has that field; a
 //   different body is `409 idempotency_conflict`; a concurrent repeat waits for
 //   the first. Errors are not recorded: a retry of a failed write runs again.
+// - The request hashed is the params and the Slack message or press the gateway
+//   says the input is (`ctx.input`), under `slack`, where the release before
+//   protocol 9 had it in the params: one hash on both sides of that release, so
+//   a message, a command or a press taken on one and redelivered to the other
+//   (its answer lost as the host changed release) is the same request.
 // - A `turns.send` naming a turn already in the log answers that turn,
 //   `duplicate: true`, with or without a key: the log, not the idempotency
 //   record, says a turn was taken, so a redelivery after a crash (or onto a
 //   disk rebuilt from SessionLog) is not a second message.
 
 import { createHash } from 'node:crypto';
+import type { ApiInput9 } from '../../contracts/host/input.js';
 import type { JournalEvent } from '../protocol.js';
 import { decodeParams, isMethod, type Method, type ParamsOf, WRITER_METHODS, WRITES } from './schema-methods.js';
 import type { Turn } from './schema-objects.js';
@@ -222,11 +228,13 @@ function stable(v: unknown): string {
   return JSON.stringify(v);
 }
 
-/** The params as one request: no key, defaults filled in (an omitted ifBusy is `queue`). */
-function normalised(method: Method, params: Record<string, unknown>): Record<string, unknown> {
+/** The params as one request: no key, defaults filled in (an omitted ifBusy is `queue`), the Slack input as `slack` (the header). */
+function normalised(method: Method, params: Record<string, unknown>, input: unknown): Record<string, unknown> {
   const { idempotencyKey: _, ...rest } = params;
   if (method === 'turns.send') rest.ifBusy ??= 'queue';
-  return rest;
+  const i = input as ApiInput9 | undefined;
+  const slack = i?.as === 'slack-turn' ? i.turn : i?.as === 'slack-press' ? i.press : undefined;
+  return slack ? { ...rest, slack } : rest;
 }
 
 /** The stored result as of now: its turn, ask or session re-read from the fold. */
@@ -254,7 +262,7 @@ export async function idempotent(
   const key = ctx.idempotencyKey;
   if (!key) return run();
   const id = sha256(`${ctx.member}|${method}|${key}`);
-  const hash = sha256(stable(normalised(method, params)));
+  const hash = sha256(stable(normalised(method, params, ctx.input)));
   let mine = inflight.get(log);
   if (!mine) inflight.set(log, (mine = new Map()));
   const pending = mine.get(id);

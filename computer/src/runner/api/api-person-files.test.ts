@@ -17,7 +17,7 @@ vi.mock('../harness/claude/process.js', () => ({
 vi.mock('../harness/claude/mcp.js', () => ({ calvinServer: () => ({}) }));
 vi.mock('../../workspace.js', async (orig) => ({ ...(await orig<object>()), gitBranch: async () => 'main', gitDiff: async () => '' }));
 
-const OWNER = { slackUserId: 'U1', userId: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' };
+const OWNER = { id: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' };
 const SLACK = 'sf_cccccccccccccccc';
 const ANN = { actor: { id: 'usr_ann', name: 'Ann', via: 'slack' as const, client: null }, member: 'usr_ann', surfaceId: SLACK };
 
@@ -46,7 +46,7 @@ async function world(files: PersonFile[]) {
   const api = new SessionApi(log, t.sess, { owner: OWNER, slack, suspend: () => {}, copyPersonFiles: (w) => void copied.push(w) });
   cleanups.push(async () => (t.sess.end(), await log.release(), tmp.cleanup()));
   const send = async () => {
-    const p = api.call('turns.send', { sessionId: tmp.sessionId, input: 'look', turnId: 'tn_0000000000s1', slack: { userId: 'U_ANN', ts: '1.2' } }, ANN);
+    const p = api.call('turns.send', { sessionId: tmp.sessionId, input: 'look', turnId: 'tn_0000000000s1' }, { ...ANN, input: { authority: 'owner', as: 'slack-turn', turn: { userId: 'U_ANN', ts: '1.2' } } });
     await t.settle();
     expect((await p).error).toBeUndefined();
   };

@@ -40,7 +40,7 @@ export async function pruneFork(forkPath: string): Promise<string | undefined> {
     if (n) reasons.push(n > 0 ? `${name} has ${n} unpushed commit${n > 1 ? 's' : ''}` : `${name}: cannot count unpushed commits`);
   }
   if (reasons.length) return reasons.join(', ');
-  const key = forkInfo(forkPath)?.key;
+  const info = forkInfo(forkPath);
   for (const wt of wts) {
     const [, , branch, common] = state.get(path.basename(wt))!;
     if (!common) throw new Error(`${path.basename(wt)}: no git directory`);
@@ -53,7 +53,7 @@ export async function pruneFork(forkPath: string): Promise<string | undefined> {
     });
   }
   await rm(forkPath);
-  if (key) await removeCodexHome(storageNames({ key }).codexName); // its rollouts outlive nothing else of the session
+  if (info?.key) await removeCodexHome(storageNames(info).codexName); // its rollouts outlive nothing else of the session
   return undefined;
 }
 

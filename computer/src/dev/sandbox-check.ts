@@ -40,12 +40,10 @@
 // - It refuses to run beside a host agent: it is a host itself, on the
 //   computer's SP_RUN and SP_DATA (or the ones in its environment, set up the
 //   same way) and on the preview proxy's port.
-// - The gateway it plays speaks protocol 4, so the host serves its wire
-//   socket, and the check is the relay on it. Two threads of one person are
-//   Slack threads, whose `cs_` ids the host learns from an `api` frame each
-//   (their runners write no journal); the other person's thread is a session
-//   of the API: its starts carry its `sessionId`, and its runner writes
-//   its journal.
+// - The gateway it plays speaks protocol 9, and the check is the relay on the
+//   host's wire socket. The threads of one person are delivered to Slack; the
+//   other person's is a session of the API. Each has its `cs_` id from the
+//   start, which is what every frame calls it by.
 // - The host is a child of the check, and more than one in a run: `host` is
 //   the one that runs now, and `hostLines` what all of them wrote.
 // - It removes what it made (containers, home volumes, records, run
@@ -69,11 +67,12 @@ import { sandboxRecords } from '../host/sandbox/records.js';
 import { type SandboxPlace, sandboxScripts } from '../host/sandbox/scripts.js';
 import { sandboxWorkspaces } from '../host/sandbox/workspace.js';
 import { runnersDir, sandboxRunFor, secretsFor, socketFor, tokenSocketFor } from '../ipc.js';
-import type { GatewayToHost, HostToGateway, Person, PreviewConfig, PreviewRequest, SessionSpec, TraceContext, WorkspaceDefinition } from '../protocol.js';
+import type { GatewayToHost, HostToGateway, PreviewConfig } from '../gateway-protocol.js';
+import type { HostCredentials, Owner, PreviewRequest, SessionSpec, WorkspaceDefinition } from '../protocol.js';
 import { mintId } from '../session-ids.js';
 import { createTelemetry } from '../telemetry/emitter.js';
-import { type TelemetryEvent, uuidv7 } from '../telemetry/envelope.js';
-import { safeKey, useScripts } from '../workspaces/clones.js';
+import type { TelemetryEvent } from '../telemetry/envelope.js';
+import { storageNames, useScripts } from '../workspaces/clones.js';
 import { gatewayDefinitionPath } from '../workspaces/definition.js';
 import { checkModel } from './sandbox-check-model.js';
 import { APP_PORT, type Kit, type Thread as Reached, reachResumed, reachRunning, reachStopped } from './sandbox-check-reach.js';
@@ -149,11 +148,8 @@ const collector = http.createServer((req, res) => {
   });
 });
 await new Promise<void>((r) => collector.listen(0, '127.0.0.1', r));
-function mkTrace(): TraceContext {
-  const now = Date.now();
-  return { id: uuidv7(now), sentAt: now - 40, receivedAt: now - 20, dispatchedAt: now, surface: 'slack', surfaceWorkspaceId: 'T_CHECK', conversationId: 'C_SANDBOX', personId: 'U_OWNER' };
-}
-const launched = (trace: TraceContext) => tel.find((e) => e.trace_id === trace.id && e.event_name === 'runner.launched');
+/** The event `name` of a start (`Thread.start`): of its session, since it was sent. */
+const startEvent = (d: { sessionId: string; at: number }, name = 'runner.launched') => tel.find((e) => e.session_key === d.sessionId && e.event_name === name && Date.parse(e.occurred_at) >= d.at);
 
 const events: HostToGateway[] = [];
 const tokenSessions: (string | undefined)[] = [];
@@ -161,22 +157,21 @@ let conn: WebSocket | undefined;
 const wss = new WebSocketServer({ port: 0, path: '/host', verifyClient: ({ req }: { req: http.IncomingMessage }) => req.headers.authorization === 'Bearer check-token' });
 await new Promise((r) => wss.on('listening', r));
 const toHost = (m: GatewayToHost) => conn?.send(JSON.stringify(m));
-/** `userId`: the member the wire socket knows the person as, who alone may open a terminal in their sessions. */
-const person = (dir: string, slackUserId: string, userId: string): Person => ({ slackUserId, userId, dir, gitName: 'Sandbox Check', gitEmail: 'check@example.com' });
-const PAT = person('sandbox-check', 'U_OWNER', 'usr_sandbox_check');
-const QUINN = person('sandbox-check-b', 'U_OTHER', 'usr_sandbox_check_b');
+/** `id`: the member the wire socket knows the person as, who alone may open a terminal in their sessions. */
+const person = (dir: string, id: string): Owner => ({ id, dir, gitName: 'Sandbox Check', gitEmail: 'check@example.com' });
+const PAT = person('sandbox-check', 'usr_sandbox_check');
+const QUINN = person('sandbox-check-b', 'usr_sandbox_check_b');
 /** The previews this gateway registered: the allow-list holds APP_PORT from the start, which no host with containers may serve. */
 const preview: PreviewConfig = { tunnelToken: '', key: randomBytes(32).toString('base64url'), ports: [APP_PORT] };
 const asked: { from: string; req: PreviewRequest }[] = [];
 const names = new Map<string, number>();
 /** No model credential: the welcome's route is the stand-in's profile, whose one variable is a word. */
-const credentials = { slackBotToken: 'xoxb-fake', slackBotUserId: 'U_BOT' };
+const credentials: HostCredentials = { slack: { botToken: 'xoxb-fake', botUserId: 'U_BOT' } };
 /** What the gateway's welcome carries: with `--spares` the organization's Slack credentials too (a spare parks a Claude Code once it has credentials), and repositories or none. */
 const gateway = { spares: SPARES, repos: true };
-const unpreviewed: { from: string; name: string }[] = [];
-/** Protocol 4: the host serves its wire socket, and a thread with a session id gets a journal (work 084), which its container must have mounted. */
+const unpreviewed: { by: string; name: string }[] = [];
 const welcome = (about: string) =>
-  toHost({ t: 'welcome', protocol: 4, credentials: gateway.spares ? credentials : { slackBotToken: '', slackBotUserId: '' }, models: { claude: model.route }, people: [PAT, QUINN], definition: definition(about, gateway.repos), preview, wire: { key: preview.key } });
+  toHost({ t: 'welcome', protocol: 9, credentials: gateway.spares ? credentials : { slack: null }, models: { claude: model.route, codex: { mode: 'refuse', reason: 'Codex is not part of this check.' } }, people: [PAT, QUINN].map(({ id: _, ...home }) => home), definition: definition(about, gateway.repos), preview, wire: { key: preview.key } });
 wss.on('connection', (c) => {
   conn = c;
   c.on('message', (d) => {
@@ -184,64 +179,74 @@ wss.on('connection', (c) => {
     events.push(m);
     if (m.t === 'hello') welcome('first');
     if (m.t === 'preview') {
-      asked.push({ from: m.from, req: m.req });
+      asked.push({ from: m.sessionId, req: m.req });
       const name = m.req.name ?? `p${m.req.port}`;
       names.set(name, m.req.port);
       preview.ports = [APP_PORT, ...names.values()];
       toHost({ t: 'previews', preview });
       toHost({ t: 'previewed', id: m.id, result: { url: `https://${name}.opencomputer.app`, name, port: m.req.port } });
     }
-    if (m.t === 'unpreview') {
-      unpreviewed.push({ from: m.from, name: m.req.name });
-      names.delete(m.req.name);
+    if (m.t === 'unpreview' || m.t === 'preview-cleanup') {
+      const name = m.t === 'unpreview' ? m.req.name : m.name;
+      // A cleanup proves whose the name was by the number it was registered with.
+      const mine = m.t === 'unpreview' || (!!m.registered && 'port' in m.registered && m.registered.port === names.get(name));
+      unpreviewed.push({ by: m.t === 'unpreview' ? m.sessionId : 'host', name });
+      if (mine) names.delete(name);
       preview.ports = [APP_PORT, ...names.values()];
       toHost({ t: 'previews', preview });
-      toHost({ t: 'previewed', id: m.id, result: { url: '', name: m.req.name, port: 0 } });
+      toHost(m.t === 'unpreview' ? { t: 'previewed', id: m.id, result: { url: '', name, port: 0 } } : { t: 'preview-cleaned', id: m.id, outcome: mine ? 'released' : 'kept' });
     }
     if (m.t === 'token') {
-      tokenSessions.push(m.sessionKey);
+      tokenSessions.push(m.sessionId);
       toHost({ t: 'token', id: m.id, result: { token: `ghs_fake${tokenSessions.length}`, expiresAt: new Date(Date.now() + 3600_000).toISOString() } });
     }
   });
 });
-/** Tell the host a thread's `cs_` id, as a gateway does with the first API call for a session it does not know. */
+/** The first API call for a session, as the gateway sends it; answers with its id. */
 async function known(session: SessionSpec): Promise<string> {
-  const sessionId = session.sessionId ?? mintId('cs');
+  const { sessionId } = session;
   const id = randomUUID();
-  const member = session.owner.userId ?? '';
+  const member = session.owner.id ?? '';
   toHost({ t: 'api', id, sessionId, method: 'sessions.get', params: { sessionId }, actor: { id: member, name: null, via: 'api', client: null }, member, session });
   await until(() => events.find((e) => e.t === 'api-result' && e.id === id), 15_000);
   return sessionId;
 }
 
 /** One thread of the check: its spec, and what the check reads of its container. */
-function thread(owner: Person, n: number, sessionId?: string) {
-  const key = `C_SANDBOX:${(NOW + n).toFixed(3)}`;
-  const spec: SessionSpec = { key, kind: 'thread', channel: 'C_SANDBOX', threadTs: key.split(':')[1], owner, title: `sandbox check ${n}`, mode: 'bypassPermissions', ...(sessionId && { sessionId }) };
-  const record = () => records().find(owner.dir, { key });
+function thread(owner: Owner, n: number, apiId?: string) {
+  const threadTs = (NOW + n).toFixed(3);
+  const sessionId = apiId ?? mintId('cs');
+  /** What its files are named from: a Slack thread's address, a session of the API's id. */
+  const key = apiId ?? `C_SANDBOX:${threadTs}`;
+  const spec: SessionSpec = {
+    sessionId, storage: storageNames({ key }), owner, title: `sandbox check ${n}`, mode: 'bypassPermissions',
+    ...(apiId
+      ? { origin: { type: 'api' }, delivery: { mode: 'plain', generation: 0 } }
+      : { origin: { type: 'slack', slack: { teamId: 'T_CHECK', channelId: 'C_SANDBOX', channelName: null, threadTs, url: null } }, delivery: { mode: 'slack', generation: 0, team: 'T_CHECK', channel: 'C_SANDBOX', threadTs, buttonAddress: key, ownerSlackId: 'U_OWNER' } }),
+  };
+  const record = () => records().find(spec);
   const id = () => record()?.id ?? '';
   const t = {
-    key, owner, spec, record, id,
+    key, sessionId, owner, spec, record, id,
     get run() { return sandboxRunFor(RUN, id()); },
     /** The thread's files, its worktree registry for a repository, on the host. */
     workspace: mnt.workspace({ person: owner.dir, key }),
     registry: (repo: string) => mnt.registry({ person: owner.dir, key }, repo),
-    branch: `sp/${safeKey(key)}`,
+    branch: `sp/${spec.storage.dir}`,
     /** Start its runner, as the gateway's `start` does; with `text`, then send it as a turn. The `started` answer, as `reply`. */
-    async start(trace = mkTrace(), text?: string) {
+    async start(text?: string) {
       const d = randomUUID();
       const at = Date.now();
-      toHost({ t: 'start', id: d, session: spec, epoch: 1, lastSeq: 0, credentials });
+      toHost({ t: 'start', id: d, session: spec, epoch: 1, lastSeq: 0 });
       const started = await until(() => events.find((e): e is Extract<HostToGateway, { t: 'started' }> => e.t === 'started' && e.id === d), 120_000, SPARES ? 5 : 100);
       const reply = started && { ok: !started.error, error: started.error?.message };
       if (text && reply?.ok) {
-        const sessionId = (spec.sessionId ??= await known(spec));
-        const member = owner.userId ?? '';
-        toHost({ t: 'api', id: randomUUID(), sessionId, method: 'turns.send', params: { sessionId, input: text }, actor: { id: member, name: null, via: 'api', client: null }, member, session: spec });
+        const member = owner.id ?? '';
+        toHost({ t: 'api', id: randomUUID(), sessionId, method: 'turns.send', params: { sessionId, input: text }, input: { authority: 'owner', as: 'slack-turn', turn: { userId: member, ts: (at / 1000).toFixed(6) } }, actor: { id: member, name: null, via: 'api', client: null }, member, session: spec });
       }
-      return { reply, ms: Date.now() - at, trace };
+      return { reply, ms: Date.now() - at, sessionId, at };
     },
-    reports: () => events.flatMap((e) => (e.t === 'session' && e.report.key === key ? [e.report] : [])),
+    reports: () => events.flatMap((e) => (e.t === 'session' && e.report.sessionId === sessionId ? [e.report] : [])),
     inspect: (format: string) => podman(['inspect', '--format', format, containerName(id())]).then((s) => s.trim(), () => ''),
     logs: () => podman(['logs', containerName(id())]).catch(() => ''),
     unitActive: () => as.run(['/usr/bin/systemctl', '--user', 'is-active', '--quiet', unitName(id())], { timeoutMs: 5000 }).then(() => true, () => false),
@@ -251,7 +256,7 @@ function thread(owner: Person, n: number, sessionId?: string) {
     pid: async () => Number((await podman(pidArgs(id()))).trim()),
     /** One request on the session's own token socket, from inside its container. */
     askToken: () =>
-      t.inside(`node -e 'const s=require("net").createConnection(process.env.SP_TOKEN_SOCKET,()=>s.write(JSON.stringify({sessionKey:"C_OTHER:1.1"})+"\\n"));let b="";s.on("data",d=>b+=d).on("end",()=>console.log(JSON.parse(b).token)).on("error",e=>{console.log("error "+e.message)})'`),
+      t.inside(`node -e 'const s=require("net").createConnection(process.env.SP_TOKEN_SOCKET,()=>s.write(JSON.stringify({sessionId:"cs_other000000000000"})+"\\n"));let b="";s.on("data",d=>b+=d).on("end",()=>console.log(JSON.parse(b).token)).on("error",e=>{console.log("error "+e.message)})'`),
   };
   return t;
 }
@@ -267,7 +272,7 @@ const all = [A1, A2, B, C, E];
 const sessions: string[] = [];
 let wire: WireClient | undefined;
 /** A thread as sandbox-check-reach.ts takes one: read once its container is there. */
-const reached = (name: string, t: Thread, sessionId: string): Reached => ({ name, spec: t.spec, sessionId, id: t.id(), run: t.run, workspace: t.workspace, member: t.owner.userId as string });
+const reached = (name: string, t: Thread, sessionId: string): Reached => ({ name, spec: t.spec, sessionId, id: t.id(), run: t.run, workspace: t.workspace, member: t.owner.id as string });
 
 // ---- the host, and the cleanup
 
@@ -339,7 +344,7 @@ async function workspaces(a: Thread, a2: Thread, b: Thread) {
   kept.add(a2).add(b);
   check(!!d2.reply?.ok && !!d3.reply?.ok, `a second thread of ${a.owner.dir} and one of ${b.owner.dir} → ok in ${d2.ms} and ${d3.ms} ms (${d2.reply?.error ?? ''}${d3.reply?.error ?? ''})`);
   await a.inside('echo secret-of-a > /workspace/marker-a && echo secret-of-a > /workspace/hello/marker-a');
-  const view = (t: Thread) => t.inside(`ls -A /workspace /workspace/hello | grep -c marker-a; cat /proc/self/mountinfo | grep -c -e '${safeKey(a.key)}'${t.owner === a.owner ? '' : ` -e '/${a.owner.dir}/'`}; ls -d ${a.workspace} ${path.join(DATA, 'people')} 2>&1 | grep -c -v 'No such file'; ls /clones/hello/.git/worktrees | tr '\\n' ' '`);
+  const view = (t: Thread) => t.inside(`ls -A /workspace /workspace/hello | grep -c marker-a; cat /proc/self/mountinfo | grep -c -e '${a.spec.storage.dir}'${t.owner === a.owner ? '' : ` -e '/${a.owner.dir}/'`}; ls -d ${a.workspace} ${path.join(DATA, 'people')} 2>&1 | grep -c -v 'No such file'; ls /clones/hello/.git/worktrees | tr '\\n' ' '`);
   check((await view(a2)) === '0\n0\n0\nhello', `the sibling sees neither the first thread's files nor its registry (${JSON.stringify(await view(a2))})`);
   const other = await b.inside(`${`cat /proc/self/mountinfo | grep -c '/${a.owner.dir}/'`}; timeout 40 find / -name marker-a -not -path '/proc/*' 2>/dev/null | wc -l; ls ${path.join(DATA, 'people')} 2>&1 | grep -c -v 'No such file'; git -C /workspace/hello log --all --format=%s | grep -c 'sandbox check'; true`);
   check(other === '0\n0\n0\n0', `the other person's thread has no mount of ${a.owner.dir}'s, finds no file of theirs anywhere, and its clone has not their commit (${JSON.stringify(other)})`);
@@ -414,7 +419,7 @@ async function finish(host?: ChildProcess): Promise<never> {
 if (SPARES) {
   let host: ChildProcess | undefined;
   await spareChecks({
-    run: RUN, data: DATA, image: IMAGE, idleMs: IDLE_MS, say, check, until, sleep, podman, events, tel, tokenSessions, mkTrace, people: [PAT, QUINN],
+    run: RUN, data: DATA, image: IMAGE, idleMs: IDLE_MS, say, check, until, sleep, podman, events, tel, tokenSessions, startEvent, people: [PAT, QUINN],
     records, clone: (p, name) => mnt.clone(p.dir, name),
     thread: (owner, n) => { const t = thread(owner, n); all.push(t); return t; },
     welcome: (about, repos) => { gateway.repos = repos; welcome(about); },
@@ -432,7 +437,7 @@ try {
   check(!existsSync(mnt.clone(PAT.dir, 'spoon')), 'the lazy repository is not cloned');
 
   // ---- a new thread
-  const d1 = await A1.start();
+  const d1 = await A1.start('!status');
   check(!!d1.reply?.ok, `first start → ok in ${d1.ms} ms (${d1.reply?.error ?? ''})`);
   const record = await until(A1.record, 5000);
   const id = record?.id;
@@ -449,16 +454,16 @@ try {
   check(!!(await until(async () => (/chat\.postMessage .*cwd/.test(await A1.logs()) ? true : undefined))), 'the runner answered !status into the fake Slack');
   const status = (await A1.logs()).split('\n').find((l) => /chat\.postMessage .*cwd/.test(l)) ?? '';
   check(/\/workspace\b/.test(status) && !status.includes(DATA), 'its cwd is /workspace, and it names no host path');
-  const fp = (await until(() => A1.reports().find((r) => r.status === 'idle')))?.forkPath;
-  check(fp === A1.workspace, `the report the gateway got names the host's path: ${fp}`);
+  const report = JSON.stringify(await until(() => A1.reports().find((r) => r.status === 'idle')));
+  check(!!report && !report.includes(DATA) && !report.includes('/workspace'), `the report the gateway got names no path of this computer: ${report}`);
   const seen = (await A1.inside('id -u; echo $SP_RUN')).split('\n').join(' ');
   check(seen === `1500 ${run}`, `inside: uid 1500, SP_RUN its own run directory (${seen})`);
   check(readlinkSync(path.join(run, 'token.sock')) === path.relative(run, tokenSocketFor(run, id)), `token.sock in its run directory links to ${path.relative(run, tokenSocketFor(run, id))}`);
   check((await A1.inside(`test -S ${model.api} && test ! -e ${model.control} && echo yes`).catch(() => '')) === 'yes',
     `inside, the model proxy's API socket ${model.api} is there and its control socket is not`);
   const tk = await A1.askToken();
-  check(tk.startsWith('ghs_fake') && tokenSessions.at(-1) === A1.key, `a token asked for inside, naming another session, is asked of the gateway for this one (${tk}, ${JSON.stringify(tokenSessions)})`);
-  const l1 = launched(d1.trace) ?? (await until(() => launched(d1.trace), 10_000));
+  check(tk.startsWith('ghs_fake') && tokenSessions.at(-1) === A1.sessionId, `a token asked for inside, naming another session, is asked of the gateway for this one (${tk}, ${JSON.stringify(tokenSessions)})`);
+  const l1 = startEvent(d1) ?? (await until(() => startEvent(d1), 10_000));
   check(l1?.data?.launch_mode === 'podman' && typeof l1.data['container.create_ms'] === 'number' && typeof l1.data['container.start_ms'] === 'number' && l1.data['container.recreated'] === undefined
     && typeof l1.data['container.mount_ms'] === 'number' && typeof l1.data['container.add_ms'] === 'number', `runner.launched: ${JSON.stringify(l1?.data)} duration ${l1?.duration_ms} ms`);
   await A1.inside('echo kept > /home/agent/sandbox-check-marker');
@@ -490,12 +495,12 @@ try {
   const files = (place: SandboxPlace) => sandboxScripts({ as, sudo: user.sudo, tm: createTelemetry({ service: 'host', version: 'check', region: 'local', send: async () => {} }), root: ROOT, dataDir: DATA,
     helperRun: path.join(RUN, 'helper'), image: IMAGE, execIn: () => Promise.reject(new Error('not used')), enter: async () => ({ place, leave() {} }), running: async () => place.running }).filesPlace(place);
   const kit: Kit = {
-    root: ROOT, dataDir: DATA, key: preview.key, member: PAT.userId as string, say, check, until, asked, wire, calls: model.calls,
+    root: ROOT, dataDir: DATA, key: preview.key, member: PAT.id as string, say, check, until, asked, wire, calls: model.calls,
     inside: (cid, script) => podman(['exec', '--user', '1500:1500', containerName(cid), '/bin/sh', '-c', script]).then((s) => s.trim()),
     detached: (cid, argv) => podman(['exec', '--detach', '--user', '1500:1500', containerName(cid), ...argv]),
     asRunner: (argv) => as.run(argv, { timeoutMs: 10_000 }),
     status: (cid) => byId(cid).inspect('{{.State.Status}}'),
-    tell: (t, text) => byId(t.id).start(mkTrace(), text),
+    tell: (t, text) => byId(t.id).start(text),
     filesPlace: (t, running) => files({ id: t.id, person: path.basename(path.dirname(path.dirname(t.workspace))), workspace: t.workspace, running }),
   };
   await reachRunning(kit, a, b, q);
@@ -525,17 +530,18 @@ try {
     `housekeeping removed the ignored node_modules (with a file root made inside) ${Date.now() - keepAt} ms after it was asked, and kept .venv, which git does not ignore`);
 
   // ---- what reaches a stopped thread (step 9)
-  check(!!(await until(async () => ((await A2.inspect('{{.State.Status}}')) === 'exited' && !(await A2.unitActive()) ? true : undefined), 30_000)), 'the second thread is stopped too');
-  check(!!(await until(async () => ((await B.inspect('{{.State.Status}}')) === 'exited' && !(await B.unitActive()) ? true : undefined), 30_000)), "and the other person's");
+  check(!!(await until(async () => ((await A2.inspect('{{.State.Status}}')) !== 'running' && !(await A2.unitActive()) ? true : undefined), 30_000)), 'the second thread is stopped too');
+  check(!!(await until(async () => ((await B.inspect('{{.State.Status}}')) !== 'running' && !(await B.unitActive()) ? true : undefined), 30_000)), "and the other person's");
   await reachStopped(kit, a, b, q);
 
   // ---- resume
   const d3 = await A1.start();
   check(!!d3.reply?.ok, `start after the idle exit → ok in ${d3.ms} ms (${d3.reply?.error ?? ''})`);
-  check(A1.record()?.id === id && (await A1.inspect('{{.State.Status}}')) === 'running' && (await A1.unitActive()), 'the same container runs again, under the same id');
+  check(A1.record()?.id === id && (await A1.inspect('{{.State.Status}}')) === 'running' && (await A1.unitActive()), 'its container runs again, under the same id');
   check((await A1.inside('cat /home/agent/sandbox-check-marker')) === 'kept', 'a file written in its home before the exit is there');
-  const l3 = launched(d3.trace) ?? (await until(() => launched(d3.trace), 10_000));
-  check(l3?.data?.['container.recreated'] === false && l3.data['container.create_ms'] === undefined && typeof l3.data['container.mount_ms'] === 'number' && l3.data['container.add_ms'] === undefined,
+  const l3 = startEvent(d3) ?? (await until(() => startEvent(d3), 10_000));
+  // Housekeeping removed the idle thread's container above: the resume makes it anew over the kept home.
+  check(l3?.data?.['container.recreated'] === true && typeof l3.data['container.create_ms'] === 'number' && typeof l3.data['container.mount_ms'] === 'number' && l3.data['container.add_ms'] === undefined,
     `runner.launched of the resume: ${JSON.stringify(l3?.data)} duration ${l3?.duration_ms} ms`);
   check((await A1.askToken()).startsWith('ghs_fake'), 'its token socket answers again');
   const back = await A1.inside('cd /workspace/hello && git log --format=%s -1 && cat /workspace/marker-a && ls /clones/hello/.git/worktrees');

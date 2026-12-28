@@ -14,7 +14,7 @@
 //   redial is what the next dial uses.
 
 import WebSocket from 'ws';
-import type { GatewayToHost, HostToGateway } from '../protocol.js';
+import type { GatewayToHost, HostToGateway } from '../gateway-protocol.js';
 import { log } from '../log.js';
 
 export interface LinkHooks {

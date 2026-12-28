@@ -1,5 +1,5 @@
 // The host's side of CI runners (work 168 PR 4): the gateway's `ci-*` frames
-// (protocol-ci.ts) passed to oc-ci's control socket (ci-protocol.ts), each
+// (contracts/host/frames.ts) passed to oc-ci's control socket (ci-protocol.ts), each
 // answered with one `ci-result`, and the gateway's `ci-marker` handed to root
 // as the file deploy/vm/ci-runner.sh `apply` reads (`on` or `off`).
 //
@@ -11,13 +11,15 @@
 // - The want file is written only when the wanted state changes (and once per
 //   start), so a reconnect does not re-run `apply`.
 
-import type { CiRequest, CiResponse, CiStatus } from '../ci-protocol.js';
-import type { GatewayToHost, HostToGatewayCi } from '../protocol.js';
+import type { CiRequest, CiResponse } from '../ci-protocol.js';
+import type { CiStatus, GatewayToHost, HostToGateway } from '../gateway-protocol.js';
+
+type CiResult = Extract<HostToGateway, { t: 'ci-result' }>;
 
 export interface CiLinkDeps {
   /** One request to oc-ci (ci-protocol.ts `askCi`). */
   ask: (req: CiRequest) => Promise<CiResponse>;
-  send: (m: HostToGatewayCi) => void;
+  send: (m: CiResult) => void;
   /** Write `on` or `off` where root's oc-ci-want.path watches. */
   want: (state: 'on' | 'off') => void;
   warn?: (message: string) => void;
@@ -33,8 +35,8 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export function ciLink(d: CiLinkDeps): CiLink {
   let wanted: 'on' | 'off' | undefined;
 
-  const answer = async (id: string, req: CiRequest, read: (r: Extract<CiResponse, { ok: true }>) => Partial<HostToGatewayCi>) => {
-    let out: HostToGatewayCi;
+  const answer = async (id: string, req: CiRequest, read: (r: Extract<CiResponse, { ok: true }>) => Partial<CiResult>) => {
+    let out: CiResult;
     try {
       const r = await d.ask(req);
       if (r.ok) out = { t: 'ci-result', id, ok: true, ...read(r as Extract<CiResponse, { ok: true }>) };
@@ -59,7 +61,7 @@ export function ciLink(d: CiLinkDeps): CiLink {
         case 'ci-status':
           void answer(m.id, { op: 'status' }, (r) => {
             const { ok: _ok, ...status } = r;
-            return { status: status as unknown as CiStatus };
+            return { status: status as CiStatus };
           });
           return true;
         case 'ci-drain':
