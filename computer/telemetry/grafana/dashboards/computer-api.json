@@ -2404,7 +2404,7 @@
         },
         "overrides": []
       },
-      "description": "Alerts: journal gaps above 3 an hour, any recover-alarm fire, any held-write timeout."
+      "description": "Alerts: journal gaps above 3 an hour, a recover alarm outside a rollout (or a session it did not recover), any held-write timeout."
     },
     {
       "id": 30,

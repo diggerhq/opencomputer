@@ -1778,7 +1778,7 @@
         },
         {
           "uid": "calvin-api-recover-alarms-1h",
-          "title": "Computer API: recover alarm fired > 0",
+          "title": "Computer API: recover alarm outside a rollout > 0",
           "condition": "C",
           "data": [
             {
@@ -1793,7 +1793,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT count() AS value FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 3600 SECOND AND event_name IN ('sessionlog.recovery') LIMIT 1 BY event_id) WHERE JSONExtractString(data, 'kind') = 'recover_alarm'"
+                "rawSql": "WITH\nalarms AS (SELECT event_id, org_id, occurred_at AS t, JSONExtractString(data, 'reason') AS reason, JSONExtractInt(data, 'sessions') AS sessions FROM calvin_events\n  WHERE event_name = 'sessionlog.recovery' AND occurred_at > now() - INTERVAL 4200 SECOND AND occurred_at <= now() AND JSONExtractString(data, 'kind') = 'recover_alarm' LIMIT 1 BY event_id),\nrollouts AS (SELECT org_id, occurred_at AS rt FROM calvin_events WHERE event_name = 'host.release_runners' AND occurred_at > now() - INTERVAL 4380 SECOND AND occurred_at <= now()\n  UNION ALL\n  SELECT org_id, rt FROM (SELECT org_id, occurred_at AS rt, JSONExtractString(data, 'host_version') AS v,\n    lagInFrame(v) OVER (PARTITION BY org_id ORDER BY occurred_at ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS prev\n    FROM calvin_events WHERE event_name = 'host.connected' AND occurred_at > now() - INTERVAL 90600 SECOND AND occurred_at <= now()) WHERE prev != '' AND v != prev AND rt > now() - INTERVAL 4380 SECOND),\nrecovered AS (SELECT org_id, occurred_at AS ct FROM calvin_events\n  WHERE event_name = 'sessionlog.recovery' AND occurred_at > now() - INTERVAL 4200 SECOND AND occurred_at <= now() AND JSONExtractString(data, 'kind') = 'session_recovered' LIMIT 1 BY event_id),\na AS (SELECT a.event_id AS event_id, any(a.t) AS t, any(a.reason) AS reason, any(a.sessions) AS sessions,\n    countIf(r.rt <= a.t AND r.rt > a.t - INTERVAL 180 SECOND) AS rolled\n  FROM alarms AS a LEFT JOIN rollouts AS r ON r.org_id = a.org_id GROUP BY a.event_id),\nb AS (SELECT a.event_id AS event_id, countIf(c.ct >= a.t AND c.ct < a.t + INTERVAL 600 SECOND) AS n_recovered\n  FROM alarms AS a LEFT JOIN recovered AS c ON c.org_id = a.org_id GROUP BY a.event_id)\nSELECT countIf((t > now() - INTERVAL 3600 SECOND AND (reason != 'runner_stopped' OR rolled = 0))\n  OR (t <= now() - INTERVAL 600 SECOND AND n_recovered < sessions)) AS value\nFROM a JOIN b USING event_id"
               }
             },
             {
@@ -1830,7 +1830,7 @@
           "execErrState": "Error",
           "for": "0s",
           "annotations": {
-            "summary": "The Computer DO recover alarm acted (host gone or runner stopped mid-turn); see Q6 for the reason.",
+            "summary": "The Computer DO recover alarm acted outside a rollout: the host was gone, a runner stopped with no rollout on that host in the 3 min before, or a session it recovers was not recovered within 10 min. See Q6 for the reason.",
             "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
             "__dashboardUid__": "calvin-computer-api"
           },
