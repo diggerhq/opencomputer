@@ -4,6 +4,7 @@
 // not reach the session.
 
 import type { PermissionMode } from '../protocol.js';
+import type { Display } from './display.js';
 import type { Harness } from './harness/types.js';
 import { bootCommit, latestRelease, staleNote } from '../build.js';
 import { gitDiff } from '../workspace.js';
@@ -29,6 +30,7 @@ export interface CommandHost {
   info: SessionInfo;
   hooks: SessionHooks;
   thread: Surface;
+  display: Pick<Display, 'kept'>;
   isBusy: boolean;
   threadId: string;
   model: string;
@@ -72,7 +74,7 @@ export async function runCommand(s: CommandHost, cmd: string | undefined, arg: s
       const d = await gitDiff(s.info.cwd);
       if (!d) return s.say('no changes');
       if (s.info.kind === 'channel') await s.thread.setDiffView(d);
-      return s.say('```\n' + d.slice(0, 11000) + '\n```');
+      return s.say('```\n' + s.display.kept(d).slice(0, 11000) + '\n```');
     }
     case 'restart':
       return restart(s);
