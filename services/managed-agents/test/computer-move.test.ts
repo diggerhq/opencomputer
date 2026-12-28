@@ -92,6 +92,27 @@ describe("moving a Computer under the rule's name", () => {
     expect((await computer(`machine:${org}`).moveArrive(org)).outcome).toBe("already");
   });
 
+  it("a turn dispatched after the move is numbered above the last one before it, though the clock reads earlier", async () => {
+    const org = "org_move_dispatched";
+    await seed(org, "idle");
+    // The counter the thread writer orders turns by (session-drain.ts `dispatched`). The old object's clock ran ahead,
+    // so only the copied counter, not the time, can put the next turn above the last.
+    const dispatch = (name: string, now?: number) =>
+      inside(name, (instance) => {
+        if (now !== undefined) instance.api.now = () => now;
+        return instance.api.threads.deps.dispatched("s1") as number;
+      });
+    const ahead = Date.now() + 3_600_000;
+    const first = await dispatch(org, ahead);
+    const last = await dispatch(org, ahead);
+    expect(last).toBeGreaterThan(first);
+
+    await arrive(org);
+    const after = await dispatch(`machine:${org}`);
+    expect(after).toBe(last + 1);
+    expect(await dispatch(`machine:${org}`)).toBe(after + 1);
+  });
+
   it("refuses while a turn runs and points callers back to the serving object, unless forced", async () => {
     const org = "org_move_busy";
     await seed(org, "busy");
