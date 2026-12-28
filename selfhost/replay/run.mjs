@@ -17,7 +17,7 @@
 //
 // Invariants: it reads the product only through what the stand-in wrote, new
 // bytes only (a turn has closed when the runner's `turn.closed` row for it is
-// there); it sends nothing but Slack events; turns never overlap. A turn that
+// there, found from the message by the gateway's `ack.done`); it sends nothing but Slack events; turns never overlap. A turn that
 // does not close in three minutes, or a message the gateway refuses, ends the
 // run with an error and nothing is written: the cohort is run again. A row
 // belongs to the run whose turn was the last sent a second or more before it
@@ -74,15 +74,28 @@ function read() {
     if (!line) continue;
     const row = JSON.parse(line);
     if (!row.occurred_at) throw new Error(`a row without occurred_at: ${line.slice(0, 200)}`);
-    seen.push({ at: ms(row.occurred_at), event: row.event_name, turn: row.turn_id, line });
+    const data = row.event_name === "ack.done" || row.event_name === "turn.started" ? JSON.parse(row.data || "{}") : {};
+    seen.push({ at: ms(row.occurred_at), event: row.event_name, turn: row.turn_id, sent: data.slack_sent_at, id: row.dispatch_id || data.public_turn_id, key: row.session_key, rename: row.event_name === "surface.call" && row.data.includes('"agents.sessions.rename"'), line });
   }
 }
-/** Whether the turn that started at or after `at` (turns never overlap, so there is one) has closed, by the runner's own rows. */
-function closed(at) {
+/** How far the turn of the message sent at `at` has come, by the product's own rows: the gateway's `ack.done` names
+ *  the message by Slack's time and gives the turn's public id, the runner's `turn.started` carries that id, and its
+ *  `turn.closed` ends it. Other turns run on the machine (a new thread starts one in the person's own session). */
+function stage(at) {
   read();
-  const mine = new Set(seen.filter((r) => r.event === "turn.started" && r.at >= at).map((r) => r.turn));
-  return seen.some((r) => r.event === "turn.closed" && mine.has(r.turn));
+  const ack = seen.find((r) => r.event === "ack.done" && Math.abs(r.sent - at) <= 1); // the gateway reads the time back from Slack's `ts`, a float
+  if (!ack) return "no ack.done for it";
+  const started = seen.find((r) => r.event === "turn.started" && r.id === ack.id);
+  if (!started) return `no turn.started for ${ack.id}`;
+  return seen.some((r) => r.event === "turn.closed" && r.turn === started.turn) ? "closed" : `no turn.closed for ${started.turn}`;
 }
+
+/** The runner's `turn.started` of the message sent at `at`. */
+function startOf(at) {
+  const ack = seen.find((r) => r.event === "ack.done" && Math.abs(r.sent - at) <= 1);
+  return ack && seen.find((r) => r.event === "turn.started" && r.id === ack.id);
+}
+const turnOf = (at) => startOf(at)?.turn;
 
 /** Every message sent, in order: which run it belongs to and when. */
 const sent = [];
@@ -93,13 +106,24 @@ async function turn(label, text, thread, limit = 180_000) {
   sent.push({ label, at: m.at });
   if (m.status !== 200) throw new Error(`the gateway answered ${m.status}`);
   if (cohort.cold) (await sleep(2000), host("start"));
-  for (const end = Date.now() + limit; Date.now() < end; await sleep(250)) if (closed(m.at)) return (await sleep(2000), m); // the writer's last call
-  throw new Error(`run ${label}: a turn sent at ${stamp(m.at)} did not close in ${limit / 1000} s`);
+  for (const end = Date.now() + limit; Date.now() < end; await sleep(250)) if (stage(m.at) === "closed") return (await sleep(2000), m); // the writer's last call
+  throw new Error(`run ${label}: the turn sent at ${m.at} did not close in ${limit / 1000} s: ${stage(m.at)}, ${seen.length} rows read`);
 }
 
 const threads = {};
 // A thread's first message finds a new runner; it is before the window, so such a cohort is warm turns only.
-if (!cohort.each) for (const label of LABELS) threads[label] = (await turn(label, "say 5 words over 0s")).thread;
+// A new thread's session renames itself in Slack about half a minute after its first turn began: inside a measured turn
+// that is a call more than another run made, so the window opens after it.
+if (!cohort.each) {
+  const opened = [];
+  for (const label of LABELS) {
+    const m = await turn(label, "say 5 words over 0s");
+    threads[label] = m.thread;
+    opened.push(startOf(m.at).key);
+  }
+  const named = () => (read(), opened.every((key) => seen.some((r) => r.rename && r.key === key)));
+  for (const end = Date.now() + 90_000; !named(); await sleep(250)) if (Date.now() > end) throw new Error("a thread opened for the run was not renamed in 90 s");
+}
 const since = Date.now();
 for (let i = 0; i < Number(count); i++) {
   for (const label of LABELS) {
@@ -113,7 +137,9 @@ read();
 
 for (const label of LABELS) {
   const mine = seen.filter((r) => sent.findLast((m) => m.at - 1000 <= r.at)?.label === label);
-  const closes = mine.filter((r) => r.event === "turn.closed" && r.at >= since).length;
+  // Its own turns only: a new thread also starts a small turn in the person's own session, which is nobody's message.
+  const turns = new Set(sent.filter((m) => m.label === label && m.at >= since).map((m) => turnOf(m.at)));
+  const closes = mine.filter((r) => r.event === "turn.closed" && turns.has(r.turn)).length;
   if (closes !== Number(count)) throw new Error(`run ${label}: ${closes} turns closed in its rows, ${count} sent`);
   const file = path.join(dir, `${name}-${label}.ndjson`);
   writeFileSync(file, mine.map((r) => r.line).join("\n") + "\n");

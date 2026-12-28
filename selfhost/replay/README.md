@@ -32,13 +32,22 @@ after `sudo selfhost/host-install.sh --build-gateway`:
 
 ```sh
 selfhost/replay/up.sh                                   # stand-ins up, gateway and host pointed at them, Slack installed
-selfhost/replay/all.sh > ~/replay/all.log 2>&1          # every cohort; about 75 minutes
+selfhost/replay/all.sh > ~/replay/all.log 2>&1          # every cohort, three runs each; about two hours
 SIGNING_SECRET=standin-signing-secret node run.mjs ~/replay/rows warm    # or one cohort
 ```
 
 `run.mjs` and `all.sh` take one input, `GATEWAY`: the address messages are
 sent to (this machine's gateway unless set). The same scripts drive a platform
-elsewhere, with this machine as its linked host.
+elsewhere, with this machine as its linked host:
+
+```sh
+selfhost/replay/link.sh <file>                          # SP_GATEWAY_URL, SP_HOST_ID, SP_HOST_TOKEN of that platform
+GATEWAY=https://<the platform> selfhost/replay/all.sh
+```
+
+That platform sends its Slack calls and its telemetry to this machine's
+stand-in, which must then be reachable from it: behind TLS, under a path
+nobody can guess, though every token in play is made up.
 
 A cohort is three runs, labels 1 to 3, taking turns message by message: the
 one judged, and the two extra replays its A/A rows come from. What drifts

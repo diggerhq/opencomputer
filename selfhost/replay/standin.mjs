@@ -9,7 +9,7 @@
 //   caller reads from that method, at once (a delay here would slow the
 //   runner's calls alone: the shadow writer sends nothing). A file's bytes go to
 //   `/upload/<id>`. Every call is a line of `<dir>/slack.ndjson`:
-//   `{ at, method, channel, thread_ts, ts, bytes }` (no text, no token).
+//   `{ at, method, channel, thread_ts, ts, chars, bytes }` (how long the text was, no text, no token).
 // - Tinybird's Events API under /tinybird: `POST /tinybird/v0/events?name=<datasource>`
 //   (TINYBIRD_API_URL for the gateway and for the collector) appends the
 //   body's rows to `<dir>/<datasource>.ndjson`, which the pipes read
@@ -61,6 +61,14 @@ const read = (req) => new Promise((resolve) => {
   req.on("data", (c) => chunks.push(c)).on("end", () => resolve(Buffer.concat(chunks)));
 });
 
+/** The characters of text a call carries: its `markdown_text` chunks (a form sends `chunks` as JSON) or its own `markdown_text`. */
+function chars(body) {
+  let chunks = body.chunks;
+  if (typeof chunks === "string") try { chunks = JSON.parse(chunks); } catch { chunks = undefined; }
+  if (Array.isArray(chunks)) return chunks.reduce((n, c) => n + (c?.type === "markdown_text" && typeof c.text === "string" ? c.text.length : 0), 0);
+  return typeof body.markdown_text === "string" ? body.markdown_text.length : undefined;
+}
+
 http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://standin");
   const raw = await read(req);
@@ -70,7 +78,7 @@ http.createServer(async (req, res) => {
     let body = {};
     const text = raw.toString("utf8");
     try { body = JSON.parse(text); } catch { body = Object.fromEntries(new URLSearchParams(text)); }
-    appendFileSync(path.join(dir, "slack.ndjson"), JSON.stringify({ at: Date.now(), method, channel: body.channel, thread_ts: body.thread_ts, ts: body.ts }) + "\n");
+    appendFileSync(path.join(dir, "slack.ndjson"), JSON.stringify({ at: Date.now(), method, channel: body.channel, thread_ts: body.thread_ts, ts: body.ts, chars: chars(body) }) + "\n");
     return json(200, { ok: true, ...answer(method, body, req) });
   }
   if (url.pathname.startsWith("/upload/")) {
