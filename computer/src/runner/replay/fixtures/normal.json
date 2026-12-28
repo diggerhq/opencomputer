@@ -324,7 +324,7 @@
     "data": {
      "blockId": "ev#7",
      "parentCallId": null,
-     "text": "word0 "
+     "text": "word0"
     },
     "at": 1792972801560,
     "sessionId": "cs#1"
@@ -339,7 +339,7 @@
     "data": {
      "blockId": "ev#7",
      "parentCallId": null,
-     "text": "word1 "
+     "text": " word1"
     },
     "at": 1792972801640,
     "sessionId": "cs#1"
@@ -354,7 +354,7 @@
     "data": {
      "blockId": "ev#7",
      "parentCallId": null,
-     "text": "word2 "
+     "text": " word2"
     },
     "at": 1792972801720,
     "sessionId": "cs#1"
@@ -378,7 +378,7 @@
      },
      {
       "type": "markdown_text",
-      "text": "word0 word1 word2 "
+      "text": "word0 word1 word2"
      }
     ]
    }
@@ -401,7 +401,7 @@
     "data": {
      "blockId": "ev#7",
      "parentCallId": null,
-     "text": "word3 "
+     "text": " word3"
     },
     "at": 1792972801800,
     "sessionId": "cs#1"
@@ -416,7 +416,7 @@
     "data": {
      "blockId": "ev#7",
      "parentCallId": null,
-     "text": "word4 "
+     "text": " word4"
     },
     "at": 1792972801880,
     "sessionId": "cs#1"
@@ -431,7 +431,7 @@
     "data": {
      "blockId": "ev#7",
      "parentCallId": null,
-     "text": "word5 "
+     "text": " word5"
     },
     "at": 1792972801960,
     "sessionId": "cs#1"
@@ -446,7 +446,7 @@
     "data": {
      "blockId": "ev#7",
      "parentCallId": null,
-     "text": "word6 "
+     "text": " word6"
     },
     "at": 1792972802040,
     "sessionId": "cs#1"
@@ -461,7 +461,7 @@
     "data": {
      "blockId": "ev#7",
      "parentCallId": null,
-     "text": "word7 "
+     "text": " word7"
     },
     "at": 1792972802120,
     "sessionId": "cs#1"
@@ -476,7 +476,7 @@
     "data": {
      "blockId": "ev#7",
      "parentCallId": null,
-     "text": "word8 "
+     "text": " word8"
     },
     "at": 1792972802200,
     "sessionId": "cs#1"
@@ -491,7 +491,7 @@
     "data": {
      "blockId": "ev#7",
      "parentCallId": null,
-     "text": "word9 "
+     "text": " word9"
     },
     "at": 1792972802280,
     "sessionId": "cs#1"
@@ -508,7 +508,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "word3 word4 word5 word6 word7 word8 word9 "
+      "text": " word3 word4 word5 word6 word7 word8 word9"
      }
     ]
    }
@@ -522,7 +522,7 @@
     "data": {
      "blockId": "ev#7",
      "parentCallId": null,
-     "text": "word10 "
+     "text": " word10"
     },
     "at": 1792972802360,
     "sessionId": "cs#1"
@@ -546,7 +546,7 @@
     "data": {
      "blockId": "ev#7",
      "parentCallId": null,
-     "text": "word11 "
+     "text": " word11"
     },
     "at": 1792972802440,
     "sessionId": "cs#1"
@@ -651,7 +651,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "word10 word11 "
+      "text": " word10 word11 "
      },
      {
       "type": "task_update",
@@ -836,7 +836,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more0 "
+     "text": "more0"
     },
     "at": 1792972808400,
     "sessionId": "cs#1"
@@ -851,7 +851,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more1 "
+     "text": " more1"
     },
     "at": 1792972808480,
     "sessionId": "cs#1"
@@ -866,7 +866,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more2 "
+     "text": " more2"
     },
     "at": 1792972808560,
     "sessionId": "cs#1"
@@ -881,7 +881,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more3 "
+     "text": " more3"
     },
     "at": 1792972808640,
     "sessionId": "cs#1"
@@ -906,7 +906,7 @@
      },
      {
       "type": "markdown_text",
-      "text": "more0 more1 more2 more3 "
+      "text": "more0 more1 more2 more3"
      }
     ]
    }
@@ -929,7 +929,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more4 "
+     "text": " more4"
     },
     "at": 1792972808720,
     "sessionId": "cs#1"
@@ -944,7 +944,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more5 "
+     "text": " more5"
     },
     "at": 1792972808800,
     "sessionId": "cs#1"
@@ -959,7 +959,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more6 "
+     "text": " more6"
     },
     "at": 1792972808880,
     "sessionId": "cs#1"
@@ -974,7 +974,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more7 "
+     "text": " more7"
     },
     "at": 1792972808960,
     "sessionId": "cs#1"
@@ -989,7 +989,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more8 "
+     "text": " more8"
     },
     "at": 1792972809040,
     "sessionId": "cs#1"
@@ -1004,7 +1004,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more9 "
+     "text": " more9"
     },
     "at": 1792972809120,
     "sessionId": "cs#1"
@@ -1019,7 +1019,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more10 "
+     "text": " more10"
     },
     "at": 1792972809200,
     "sessionId": "cs#1"
@@ -1036,7 +1036,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "more4 more5 more6 more7 more8 more9 more10 "
+      "text": " more4 more5 more6 more7 more8 more9 more10"
      }
     ]
    }
@@ -1050,7 +1050,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more11 "
+     "text": " more11"
     },
     "at": 1792972809280,
     "sessionId": "cs#1"
@@ -1074,7 +1074,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more12 "
+     "text": " more12"
     },
     "at": 1792972809360,
     "sessionId": "cs#1"
@@ -1089,7 +1089,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more13 "
+     "text": " more13"
     },
     "at": 1792972809440,
     "sessionId": "cs#1"
@@ -1104,7 +1104,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more14 "
+     "text": " more14"
     },
     "at": 1792972809520,
     "sessionId": "cs#1"
@@ -1119,7 +1119,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more15 "
+     "text": " more15"
     },
     "at": 1792972809600,
     "sessionId": "cs#1"
@@ -1134,7 +1134,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more16 "
+     "text": " more16"
     },
     "at": 1792972809680,
     "sessionId": "cs#1"
@@ -1149,7 +1149,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more17 "
+     "text": " more17"
     },
     "at": 1792972809760,
     "sessionId": "cs#1"
@@ -1164,7 +1164,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more18 "
+     "text": " more18"
     },
     "at": 1792972809840,
     "sessionId": "cs#1"
@@ -1181,7 +1181,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "more11 more12 more13 more14 more15 more16 more17 more18 "
+      "text": " more11 more12 more13 more14 more15 more16 more17 more18"
      }
     ]
    }
@@ -1204,7 +1204,7 @@
     "data": {
      "blockId": "ev#11",
      "parentCallId": null,
-     "text": "more19 "
+     "text": " more19"
     },
     "at": 1792972809920,
     "sessionId": "cs#1"
@@ -1338,7 +1338,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "more19 "
+      "text": " more19 "
      }
     ],
     "blocks": [

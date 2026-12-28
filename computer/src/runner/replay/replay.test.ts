@@ -102,6 +102,17 @@ async function replay(fx: Fixture): Promise<Call[]> {
     src.filter((e) => has(name, e.what) && pick(e.what)).sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0]?.what as T | undefined;
   const push = (...es: HarnessEvent[]) => w.t.h.push(...es);
   const open: { text?: string; thinking?: string } = {};
+  /**
+   * The open text block's deltas so far. What its whole text has beyond them was held back to the block's end (the space
+   * that ends it could have led to a SILENT); Slack is given it then, the journal has it only in `message.completed`.
+   */
+  let said = '';
+  const tail = (whole: string) => {
+    if (open.text && whole.startsWith(said) && whole.length > said.length) push({ t: 'live', kind: 'text', id: open.text, delta: whole.slice(said.length) });
+    if (open.text) push({ t: 'block', phase: 'end', id: open.text, kind: 'text' });
+    open.text = undefined;
+    said = '';
+  };
   const prepared = new Set<string>();
   const tasks = new Map<string, string>();
   let cost: number | undefined;
@@ -124,6 +135,7 @@ async function replay(fx: Fixture): Promise<Call[]> {
     const live = (kind: 'text' | 'thinking') => {
       if (!open[kind]) push({ t: 'block', phase: 'start', id: (open[kind] = d.blockId as string), kind });
       push({ t: 'live', kind, id: open[kind]!, delta: d.text });
+      if (kind === 'text') said += d.text;
     };
     const end = (kind: 'text' | 'thinking') => {
       if (open[kind]) push({ t: 'block', phase: 'end', id: open[kind]!, kind });
@@ -142,7 +154,7 @@ async function replay(fx: Fixture): Promise<Call[]> {
       case 'message.delta':
         return live('text');
       case 'message.completed':
-        return end('text'), push({ t: 'text', delta: d.text }, { t: 'message' });
+        return tail(d.text), push({ t: 'text', delta: d.text }, { t: 'message' });
       case 'tool.preparing':
         return prepared.add(d.callId), push({ t: 'block', phase: 'start', id: d.callId, kind: 'tool', name: d.toolName });
       case 'tool.started':

@@ -203,7 +203,7 @@
     "data": {
      "blockId": "ev#5",
      "parentCallId": null,
-     "text": "word0 "
+     "text": "word0"
     },
     "at": 1792972801240,
     "sessionId": "cs#1"
@@ -223,7 +223,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "word0 "
+      "text": "word0"
      }
     ]
    }
@@ -247,7 +247,7 @@
     "data": {
      "blockId": "ev#5",
      "parentCallId": null,
-     "text": "word1 "
+     "text": " word1"
     },
     "at": 1792972801320,
     "sessionId": "cs#1"
@@ -262,7 +262,7 @@
     "data": {
      "blockId": "ev#5",
      "parentCallId": null,
-     "text": "word2 "
+     "text": " word2"
     },
     "at": 1792972801400,
     "sessionId": "cs#1"
@@ -277,7 +277,7 @@
     "data": {
      "blockId": "ev#5",
      "parentCallId": null,
-     "text": "word3 "
+     "text": " word3"
     },
     "at": 1792972801480,
     "sessionId": "cs#1"
@@ -292,7 +292,7 @@
     "data": {
      "blockId": "ev#5",
      "parentCallId": null,
-     "text": "word4 "
+     "text": " word4"
     },
     "at": 1792972801560,
     "sessionId": "cs#1"
@@ -307,7 +307,7 @@
     "data": {
      "blockId": "ev#5",
      "parentCallId": null,
-     "text": "word5 "
+     "text": " word5"
     },
     "at": 1792972801640,
     "sessionId": "cs#1"
@@ -322,7 +322,7 @@
     "data": {
      "blockId": "ev#5",
      "parentCallId": null,
-     "text": "word6 "
+     "text": " word6"
     },
     "at": 1792972801720,
     "sessionId": "cs#1"
@@ -337,7 +337,7 @@
     "data": {
      "blockId": "ev#5",
      "parentCallId": null,
-     "text": "word7 "
+     "text": " word7"
     },
     "at": 1792972801800,
     "sessionId": "cs#1"
@@ -354,7 +354,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "word1 word2 word3 word4 word5 word6 word7 "
+      "text": " word1 word2 word3 word4 word5 word6 word7"
      }
     ]
    }
@@ -501,6 +501,10 @@
     "channel": "C1",
     "ts": "1.1",
     "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " "
+     },
      {
       "type": "task_update",
       "id": "run#1",

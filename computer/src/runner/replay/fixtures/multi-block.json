@@ -234,7 +234,7 @@
     "data": {
      "blockId": "ev#5",
      "parentCallId": null,
-     "text": "part0-0 "
+     "text": "part0-0"
     },
     "at": 1792972801240,
     "sessionId": "cs#1"
@@ -257,7 +257,7 @@
      },
      {
       "type": "markdown_text",
-      "text": "part0-0 "
+      "text": "part0-0"
      }
     ]
    }
@@ -280,7 +280,7 @@
     "data": {
      "blockId": "ev#5",
      "parentCallId": null,
-     "text": "part0-1 "
+     "text": " part0-1"
     },
     "at": 1792972801320,
     "sessionId": "cs#1"
@@ -295,7 +295,7 @@
     "data": {
      "blockId": "ev#5",
      "parentCallId": null,
-     "text": "part0-2 "
+     "text": " part0-2"
     },
     "at": 1792972801400,
     "sessionId": "cs#1"
@@ -310,7 +310,7 @@
     "data": {
      "blockId": "ev#5",
      "parentCallId": null,
-     "text": "part0-3 "
+     "text": " part0-3"
     },
     "at": 1792972801480,
     "sessionId": "cs#1"
@@ -325,7 +325,7 @@
     "data": {
      "blockId": "ev#5",
      "parentCallId": null,
-     "text": "part0-4 "
+     "text": " part0-4"
     },
     "at": 1792972801560,
     "sessionId": "cs#1"
@@ -340,7 +340,7 @@
     "data": {
      "blockId": "ev#5",
      "parentCallId": null,
-     "text": "part0-5 "
+     "text": " part0-5"
     },
     "at": 1792972801640,
     "sessionId": "cs#1"
@@ -393,7 +393,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "part0-1 part0-2 part0-3 part0-4 part0-5 "
+      "text": " part0-1 part0-2 part0-3 part0-4 part0-5 "
      }
     ]
    }
@@ -595,7 +595,7 @@
     "data": {
      "blockId": "ev#9",
      "parentCallId": null,
-     "text": "part1-0 "
+     "text": "part1-0"
     },
     "at": 1792972804100,
     "sessionId": "cs#1"
@@ -619,7 +619,7 @@
      },
      {
       "type": "markdown_text",
-      "text": "part1-0 "
+      "text": "part1-0"
      }
     ]
    }
@@ -642,7 +642,7 @@
     "data": {
      "blockId": "ev#9",
      "parentCallId": null,
-     "text": "part1-1 "
+     "text": " part1-1"
     },
     "at": 1792972804180,
     "sessionId": "cs#1"
@@ -657,7 +657,7 @@
     "data": {
      "blockId": "ev#9",
      "parentCallId": null,
-     "text": "part1-2 "
+     "text": " part1-2"
     },
     "at": 1792972804260,
     "sessionId": "cs#1"
@@ -672,7 +672,7 @@
     "data": {
      "blockId": "ev#9",
      "parentCallId": null,
-     "text": "part1-3 "
+     "text": " part1-3"
     },
     "at": 1792972804340,
     "sessionId": "cs#1"
@@ -687,7 +687,7 @@
     "data": {
      "blockId": "ev#9",
      "parentCallId": null,
-     "text": "part1-4 "
+     "text": " part1-4"
     },
     "at": 1792972804420,
     "sessionId": "cs#1"
@@ -702,7 +702,7 @@
     "data": {
      "blockId": "ev#9",
      "parentCallId": null,
-     "text": "part1-5 "
+     "text": " part1-5"
     },
     "at": 1792972804500,
     "sessionId": "cs#1"
@@ -755,7 +755,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "part1-1 part1-2 part1-3 part1-4 part1-5 "
+      "text": " part1-1 part1-2 part1-3 part1-4 part1-5 "
      }
     ]
    }
@@ -957,7 +957,7 @@
     "data": {
      "blockId": "ev#13",
      "parentCallId": null,
-     "text": "part2-0 "
+     "text": "part2-0"
     },
     "at": 1792972806960,
     "sessionId": "cs#1"
@@ -981,7 +981,7 @@
      },
      {
       "type": "markdown_text",
-      "text": "part2-0 "
+      "text": "part2-0"
      }
     ]
    }
@@ -1004,7 +1004,7 @@
     "data": {
      "blockId": "ev#13",
      "parentCallId": null,
-     "text": "part2-1 "
+     "text": " part2-1"
     },
     "at": 1792972807040,
     "sessionId": "cs#1"
@@ -1019,7 +1019,7 @@
     "data": {
      "blockId": "ev#13",
      "parentCallId": null,
-     "text": "part2-2 "
+     "text": " part2-2"
     },
     "at": 1792972807120,
     "sessionId": "cs#1"
@@ -1034,7 +1034,7 @@
     "data": {
      "blockId": "ev#13",
      "parentCallId": null,
-     "text": "part2-3 "
+     "text": " part2-3"
     },
     "at": 1792972807200,
     "sessionId": "cs#1"
@@ -1049,7 +1049,7 @@
     "data": {
      "blockId": "ev#13",
      "parentCallId": null,
-     "text": "part2-4 "
+     "text": " part2-4"
     },
     "at": 1792972807280,
     "sessionId": "cs#1"
@@ -1064,7 +1064,7 @@
     "data": {
      "blockId": "ev#13",
      "parentCallId": null,
-     "text": "part2-5 "
+     "text": " part2-5"
     },
     "at": 1792972807360,
     "sessionId": "cs#1"
@@ -1117,7 +1117,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "part2-1 part2-2 part2-3 part2-4 part2-5 "
+      "text": " part2-1 part2-2 part2-3 part2-4 part2-5 "
      }
     ]
    }
@@ -1319,7 +1319,7 @@
     "data": {
      "blockId": "ev#17",
      "parentCallId": null,
-     "text": "part3-0 "
+     "text": "part3-0"
     },
     "at": 1792972809820,
     "sessionId": "cs#1"
@@ -1343,7 +1343,7 @@
      },
      {
       "type": "markdown_text",
-      "text": "part3-0 "
+      "text": "part3-0"
      }
     ]
    }
@@ -1366,7 +1366,7 @@
     "data": {
      "blockId": "ev#17",
      "parentCallId": null,
-     "text": "part3-1 "
+     "text": " part3-1"
     },
     "at": 1792972809900,
     "sessionId": "cs#1"
@@ -1381,7 +1381,7 @@
     "data": {
      "blockId": "ev#17",
      "parentCallId": null,
-     "text": "part3-2 "
+     "text": " part3-2"
     },
     "at": 1792972809980,
     "sessionId": "cs#1"
@@ -1396,7 +1396,7 @@
     "data": {
      "blockId": "ev#17",
      "parentCallId": null,
-     "text": "part3-3 "
+     "text": " part3-3"
     },
     "at": 1792972810060,
     "sessionId": "cs#1"
@@ -1411,7 +1411,7 @@
     "data": {
      "blockId": "ev#17",
      "parentCallId": null,
-     "text": "part3-4 "
+     "text": " part3-4"
     },
     "at": 1792972810140,
     "sessionId": "cs#1"
@@ -1426,7 +1426,7 @@
     "data": {
      "blockId": "ev#17",
      "parentCallId": null,
-     "text": "part3-5 "
+     "text": " part3-5"
     },
     "at": 1792972810220,
     "sessionId": "cs#1"
@@ -1479,7 +1479,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "part3-1 part3-2 part3-3 part3-4 part3-5 "
+      "text": " part3-1 part3-2 part3-3 part3-4 part3-5 "
      }
     ]
    }
@@ -1681,7 +1681,7 @@
     "data": {
      "blockId": "ev#21",
      "parentCallId": null,
-     "text": "part4-0 "
+     "text": "part4-0"
     },
     "at": 1792972812680,
     "sessionId": "cs#1"
@@ -1720,7 +1720,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "part4-0 "
+      "text": "part4-0"
      }
     ]
    }
@@ -1784,7 +1784,7 @@
     "data": {
      "blockId": "ev#21",
      "parentCallId": null,
-     "text": "part4-1 "
+     "text": " part4-1"
     },
     "at": 1792972812760,
     "sessionId": "cs#1"
@@ -1799,7 +1799,7 @@
     "data": {
      "blockId": "ev#21",
      "parentCallId": null,
-     "text": "part4-2 "
+     "text": " part4-2"
     },
     "at": 1792972812840,
     "sessionId": "cs#1"
@@ -1814,7 +1814,7 @@
     "data": {
      "blockId": "ev#21",
      "parentCallId": null,
-     "text": "part4-3 "
+     "text": " part4-3"
     },
     "at": 1792972812920,
     "sessionId": "cs#1"
@@ -1829,7 +1829,7 @@
     "data": {
      "blockId": "ev#21",
      "parentCallId": null,
-     "text": "part4-4 "
+     "text": " part4-4"
     },
     "at": 1792972813000,
     "sessionId": "cs#1"
@@ -1844,7 +1844,7 @@
     "data": {
      "blockId": "ev#21",
      "parentCallId": null,
-     "text": "part4-5 "
+     "text": " part4-5"
     },
     "at": 1792972813080,
     "sessionId": "cs#1"
@@ -1897,7 +1897,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "part4-1 part4-2 part4-3 part4-4 part4-5 "
+      "text": " part4-1 part4-2 part4-3 part4-4 part4-5 "
      }
     ]
    }
@@ -2099,7 +2099,7 @@
     "data": {
      "blockId": "ev#25",
      "parentCallId": null,
-     "text": "part5-0 "
+     "text": "part5-0"
     },
     "at": 1792972815540,
     "sessionId": "cs#1"
@@ -2123,7 +2123,7 @@
      },
      {
       "type": "markdown_text",
-      "text": "part5-0 "
+      "text": "part5-0"
      }
     ]
    }
@@ -2146,7 +2146,7 @@
     "data": {
      "blockId": "ev#25",
      "parentCallId": null,
-     "text": "part5-1 "
+     "text": " part5-1"
     },
     "at": 1792972815620,
     "sessionId": "cs#1"
@@ -2161,7 +2161,7 @@
     "data": {
      "blockId": "ev#25",
      "parentCallId": null,
-     "text": "part5-2 "
+     "text": " part5-2"
     },
     "at": 1792972815700,
     "sessionId": "cs#1"
@@ -2176,7 +2176,7 @@
     "data": {
      "blockId": "ev#25",
      "parentCallId": null,
-     "text": "part5-3 "
+     "text": " part5-3"
     },
     "at": 1792972815780,
     "sessionId": "cs#1"
@@ -2191,7 +2191,7 @@
     "data": {
      "blockId": "ev#25",
      "parentCallId": null,
-     "text": "part5-4 "
+     "text": " part5-4"
     },
     "at": 1792972815860,
     "sessionId": "cs#1"
@@ -2206,7 +2206,7 @@
     "data": {
      "blockId": "ev#25",
      "parentCallId": null,
-     "text": "part5-5 "
+     "text": " part5-5"
     },
     "at": 1792972815940,
     "sessionId": "cs#1"
@@ -2259,7 +2259,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "part5-1 part5-2 part5-3 part5-4 part5-5 "
+      "text": " part5-1 part5-2 part5-3 part5-4 part5-5 "
      }
     ]
    }
@@ -2461,7 +2461,7 @@
     "data": {
      "blockId": "ev#29",
      "parentCallId": null,
-     "text": "part6-0 "
+     "text": "part6-0"
     },
     "at": 1792972818400,
     "sessionId": "cs#1"
@@ -2485,7 +2485,7 @@
      },
      {
       "type": "markdown_text",
-      "text": "part6-0 "
+      "text": "part6-0"
      }
     ]
    }
@@ -2508,7 +2508,7 @@
     "data": {
      "blockId": "ev#29",
      "parentCallId": null,
-     "text": "part6-1 "
+     "text": " part6-1"
     },
     "at": 1792972818480,
     "sessionId": "cs#1"
@@ -2523,7 +2523,7 @@
     "data": {
      "blockId": "ev#29",
      "parentCallId": null,
-     "text": "part6-2 "
+     "text": " part6-2"
     },
     "at": 1792972818560,
     "sessionId": "cs#1"
@@ -2538,7 +2538,7 @@
     "data": {
      "blockId": "ev#29",
      "parentCallId": null,
-     "text": "part6-3 "
+     "text": " part6-3"
     },
     "at": 1792972818640,
     "sessionId": "cs#1"
@@ -2553,7 +2553,7 @@
     "data": {
      "blockId": "ev#29",
      "parentCallId": null,
-     "text": "part6-4 "
+     "text": " part6-4"
     },
     "at": 1792972818720,
     "sessionId": "cs#1"
@@ -2568,7 +2568,7 @@
     "data": {
      "blockId": "ev#29",
      "parentCallId": null,
-     "text": "part6-5 "
+     "text": " part6-5"
     },
     "at": 1792972818800,
     "sessionId": "cs#1"
@@ -2621,7 +2621,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "part6-1 part6-2 part6-3 part6-4 part6-5 "
+      "text": " part6-1 part6-2 part6-3 part6-4 part6-5 "
      }
     ]
    }
@@ -2823,7 +2823,7 @@
     "data": {
      "blockId": "ev#33",
      "parentCallId": null,
-     "text": "part7-0 "
+     "text": "part7-0"
     },
     "at": 1792972821260,
     "sessionId": "cs#1"
@@ -2847,7 +2847,7 @@
      },
      {
       "type": "markdown_text",
-      "text": "part7-0 "
+      "text": "part7-0"
      }
     ]
    }
@@ -2870,7 +2870,7 @@
     "data": {
      "blockId": "ev#33",
      "parentCallId": null,
-     "text": "part7-1 "
+     "text": " part7-1"
     },
     "at": 1792972821340,
     "sessionId": "cs#1"
@@ -2885,7 +2885,7 @@
     "data": {
      "blockId": "ev#33",
      "parentCallId": null,
-     "text": "part7-2 "
+     "text": " part7-2"
     },
     "at": 1792972821420,
     "sessionId": "cs#1"
@@ -2900,7 +2900,7 @@
     "data": {
      "blockId": "ev#33",
      "parentCallId": null,
-     "text": "part7-3 "
+     "text": " part7-3"
     },
     "at": 1792972821500,
     "sessionId": "cs#1"
@@ -2915,7 +2915,7 @@
     "data": {
      "blockId": "ev#33",
      "parentCallId": null,
-     "text": "part7-4 "
+     "text": " part7-4"
     },
     "at": 1792972821580,
     "sessionId": "cs#1"
@@ -2930,7 +2930,7 @@
     "data": {
      "blockId": "ev#33",
      "parentCallId": null,
-     "text": "part7-5 "
+     "text": " part7-5"
     },
     "at": 1792972821660,
     "sessionId": "cs#1"
@@ -2983,7 +2983,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "part7-1 part7-2 part7-3 part7-4 part7-5 "
+      "text": " part7-1 part7-2 part7-3 part7-4 part7-5 "
      }
     ]
    }
@@ -3185,7 +3185,7 @@
     "data": {
      "blockId": "ev#37",
      "parentCallId": null,
-     "text": "part8-0 "
+     "text": "part8-0"
     },
     "at": 1792972824120,
     "sessionId": "cs#1"
@@ -3224,7 +3224,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "part8-0 "
+      "text": "part8-0"
      }
     ]
    }
@@ -3298,7 +3298,7 @@
     "data": {
      "blockId": "ev#37",
      "parentCallId": null,
-     "text": "part8-1 "
+     "text": " part8-1"
     },
     "at": 1792972824200,
     "sessionId": "cs#1"
@@ -3322,7 +3322,7 @@
     "data": {
      "blockId": "ev#37",
      "parentCallId": null,
-     "text": "part8-2 "
+     "text": " part8-2"
     },
     "at": 1792972824280,
     "sessionId": "cs#1"
@@ -3337,7 +3337,7 @@
     "data": {
      "blockId": "ev#37",
      "parentCallId": null,
-     "text": "part8-3 "
+     "text": " part8-3"
     },
     "at": 1792972824360,
     "sessionId": "cs#1"
@@ -3352,7 +3352,7 @@
     "data": {
      "blockId": "ev#37",
      "parentCallId": null,
-     "text": "part8-4 "
+     "text": " part8-4"
     },
     "at": 1792972824440,
     "sessionId": "cs#1"
@@ -3367,7 +3367,7 @@
     "data": {
      "blockId": "ev#37",
      "parentCallId": null,
-     "text": "part8-5 "
+     "text": " part8-5"
     },
     "at": 1792972824520,
     "sessionId": "cs#1"
@@ -3420,7 +3420,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "part8-1 part8-2 part8-3 part8-4 part8-5 "
+      "text": " part8-1 part8-2 part8-3 part8-4 part8-5 "
      }
     ]
    }
@@ -3622,7 +3622,7 @@
     "data": {
      "blockId": "ev#41",
      "parentCallId": null,
-     "text": "part9-0 "
+     "text": "part9-0"
     },
     "at": 1792972826980,
     "sessionId": "cs#1"
@@ -3646,7 +3646,7 @@
      },
      {
       "type": "markdown_text",
-      "text": "part9-0 "
+      "text": "part9-0"
      }
     ]
    }
@@ -3669,7 +3669,7 @@
     "data": {
      "blockId": "ev#41",
      "parentCallId": null,
-     "text": "part9-1 "
+     "text": " part9-1"
     },
     "at": 1792972827060,
     "sessionId": "cs#1"
@@ -3684,7 +3684,7 @@
     "data": {
      "blockId": "ev#41",
      "parentCallId": null,
-     "text": "part9-2 "
+     "text": " part9-2"
     },
     "at": 1792972827140,
     "sessionId": "cs#1"
@@ -3699,7 +3699,7 @@
     "data": {
      "blockId": "ev#41",
      "parentCallId": null,
-     "text": "part9-3 "
+     "text": " part9-3"
     },
     "at": 1792972827220,
     "sessionId": "cs#1"
@@ -3714,7 +3714,7 @@
     "data": {
      "blockId": "ev#41",
      "parentCallId": null,
-     "text": "part9-4 "
+     "text": " part9-4"
     },
     "at": 1792972827300,
     "sessionId": "cs#1"
@@ -3729,7 +3729,7 @@
     "data": {
      "blockId": "ev#41",
      "parentCallId": null,
-     "text": "part9-5 "
+     "text": " part9-5"
     },
     "at": 1792972827380,
     "sessionId": "cs#1"
@@ -3782,7 +3782,7 @@
     "chunks": [
      {
       "type": "markdown_text",
-      "text": "part9-1 part9-2 part9-3 part9-4 part9-5 "
+      "text": " part9-1 part9-2 part9-3 part9-4 part9-5 "
      }
     ]
    }
