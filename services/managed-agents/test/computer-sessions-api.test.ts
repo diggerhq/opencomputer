@@ -485,6 +485,8 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
       } as never);
     // Started before anyone knew whose it is, then adopted by a member's session.
     await start("cs_7f3a9k2m4q8r1t6a", "unknown");
+    // The first start is sent before the thread is adopted: its drain is dropped once the row names the second session.
+    await Promise.all(f.pending());
     await start("cs_7f3a9k2m4q8r1t6b", OWNER);
     await Promise.all(f.pending());
     const owners = f.frames("start").map((frame) => frame.session.owner);
