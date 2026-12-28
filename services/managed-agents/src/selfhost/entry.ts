@@ -12,7 +12,7 @@ import { API_SCOPES } from "../auth/scopes.js";
 import type { Principal } from "../auth/principal.js";
 import type { LiveCredentials as LiveCredentialsRpc } from "../actors/live/contract.js";
 import { slackOf } from "../actors/addresses.js";
-import { computerOf } from "../http/computer-objects.js";
+import { computerOf, movedName, moveOrganization } from "../http/computer-objects.js";
 import { computerModelKeyChanged } from "../http/dashboard/routes.js";
 import { routeSlackDashboard } from "../http/slack/webhooks.js";
 import type { SelfhostAccountDurableObject } from "./account.js";
@@ -164,6 +164,29 @@ function slackOutcomePage(url: URL): Response {
   });
 }
 
+/**
+ * At the gateway's start (serve.mjs asks once, through `scheduled`): an install whose organization's
+ * Computer is still under its old name is moved under the rule's, `machine:<organization>` (design 029),
+ * with the hosted deployment's own move. The host is not connected yet, so a turn the Computer still
+ * counts as running does not hold it. A later start empties the old copy, a week after the move. The next
+ * release knows the rule's name only, so an install passes through this one; the release after deletes this.
+ */
+export async function moveAtStart(env: SelfhostEnv): Promise<"moved" | "nothing"> {
+  const org = env.BLUE_ACCOUNT_ID;
+  const computers = env as unknown as Parameters<typeof computerOf>[0];
+  // Made now if it never was, the rule's object asks the old one whether it is in use, and points back at it if so.
+  const at = await computerOf(computers, movedName(org), true).moveStatus();
+  if (at.movedTo !== org && at.arrivingFrom !== org) {
+    // Moved at an earlier start: the old copy goes once its week is over, and is refused until then.
+    await moveOrganization(computers, org, "empty").catch((error) => {
+      if (!(error instanceof Error && error.message.startsWith("move: "))) throw error;
+    });
+    return "nothing";
+  }
+  await moveOrganization(computers, org, "move", true);
+  return "moved";
+}
+
 export default {
   async fetch(request: Request, env: SelfhostEnv, context: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -182,5 +205,13 @@ export default {
     }
     if (!computerPath(url.pathname) && !dashboardRoute(request.method, url.pathname)) return Response.json({ error: "not_found" }, { status: 404 });
     return edge.fetch(request, (slackPath(url.pathname) ? await withSlackApp(env) : env) as never, context);
+  },  async scheduled(_event: unknown, env: SelfhostEnv): Promise<void> {
+    try {
+      const outcome = await moveAtStart(env);
+      if (outcome === "moved") console.log(JSON.stringify({ level: "info", event: "computer.moved_at_start", organization: env.BLUE_ACCOUNT_ID, to: movedName(env.BLUE_ACCOUNT_ID) }));
+    } catch (error) {
+      console.error(JSON.stringify({ level: "error", event: "computer.move_at_start_failed", organization: env.BLUE_ACCOUNT_ID, message: error instanceof Error ? error.message : String(error) }));
+      throw error;
+    }
   },
 };

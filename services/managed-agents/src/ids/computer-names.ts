@@ -55,6 +55,15 @@ export const POOL_TAG = "pool";
 /** The singleton ComputerDurableObject that keeps the warm pool's slots. */
 export const POOL_OBJECT = "computer-pool";
 
+/**
+ * The name an organization's Computer object answers under (design 029): `machine:<organization id>`, made
+ * beside the hosts. Null for a name that is not an organization's: the rule's own names, the pool's slot
+ * table and its slots, and the routing objects, which all start `computer-`.
+ */
+export function ruleName(name: string): string | null {
+  return name.startsWith("machine:") || name.startsWith("computer-") || isPoolId(name) ? null : `machine:${name}`;
+}
+
 /** Warm pool slot ids (`pool-<random>`): a computer that belongs to no organization yet. */
 export function isPoolId(id: string): boolean {
   return /^pool-[a-z0-9]{6,40}$/.test(id);

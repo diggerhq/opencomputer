@@ -268,6 +268,11 @@ async function migrate(binding, dir, label, snapshot) {
 await migrate("SERVERLESS_AGENTS_DB", join(managedAgents, "migrations"), "managed-agents");
 await migrate("OPENCOMPUTER_DB", join(apiEdge, "migrations"), "api-edge", join(apiEdge, "schema-snapshots/current_schema.sql"));
 
+// ---- the organization's Computer under the rule's name (design 029; entry.ts moveAtStart): an install
+// from before the rule is moved now, once. A failure leaves it served under its old name; the next start asks again.
+const moved = await (await mf.getWorker(name)).scheduled().catch((error) => ({ outcome: String(error) }));
+if (moved.outcome !== "ok") console.error(`computer: the organization was not moved under machine:${org} (${moved.outcome}, logged above); it is served under its old name, and the next start tries again`);
+
 console.log(`gateway listening on ${url.href} (org ${org}; data ${data})`);
 console.log(`host agent: SP_GATEWAY_URL=${hostUrl}, SP_HOST_TOKEN from ${join(data, "host-token")}`);
 console.log(`setup: ${process.env.SP_SETUP_REMOTE === "1" ? publicUrl || url.origin : `http://localhost:${process.env.GATEWAY_PORT || port}`}/setup (sign in with SETUP_TOKEN)`);

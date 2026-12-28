@@ -37,6 +37,31 @@ export async function moveStatusOf(env: ComputerEdgeEnv, organizationId: string)
   }
 }
 
+/**
+ * One step of an organization's move, asked of the new object: the move itself (`force`: also while a turn
+ * runs), a move taken back before it went live, or the frozen old copy emptied. Either end aborts its
+ * instance once its state is stored, which fails the call that asked: asked again on a fresh stub, it
+ * answers what happened. A refusal is thrown as it is, its message starting `move: `.
+ */
+export async function moveOrganization(env: ComputerEdgeEnv, organizationId: string, step: "move" | "back" | "empty" = "move", force = false): Promise<void> {
+  const to = movedName(organizationId);
+  if (step === "move") await computerOf(env, organizationId, true).moveAsked(to);
+  for (let tries = 1; ; tries++) {
+    try {
+      if (step === "empty") await computerOf(env, to, true).moveForgetOld();
+      else if (step === "back") await computerOf(env, to, true).moveBack();
+      else await computerOf(env, to, true).moveArrive(organizationId, force, tries > 1);
+      return;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // A take-back's own abort fails the call that asked with its reason: asked again, it answers that it is done.
+      const own = step === "back" && message.includes("move: taken back") && tries < 3;
+      if (message.includes("move: ") && !own) throw new Error(message.slice(message.indexOf("move: ")));
+      if (tries >= 3) throw error;
+    }
+  }
+}
+
 /** Names of ComputerDurableObjects that are not an organization's: the pool's slot table, a moved organization's object, Slack team links and connect code routing. */
 export function reservedName(name: string): boolean {
   return name === POOL_OBJECT || name.startsWith("machine:") || name.startsWith("computer-slack-team:") || name.startsWith(CONNECT_CODE_INDEX_PREFIX);

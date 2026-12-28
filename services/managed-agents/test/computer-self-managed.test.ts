@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
+import { ruleName } from "../src/ids/computer-names.js";
 
 /**
  * Self-managed VMs (work 105, COMPUTER_VMS=self-managed): the operator runs
@@ -15,7 +16,11 @@ const ORIGIN = "https://managedagents.test";
 const KEY = "test-computer-host-token-key";
 
 type Stub = DurableObjectStub<ComputerDurableObject>;
-const computers = () => (env as unknown as { COMPUTERS: DurableObjectNamespace<ComputerDurableObject> }).COMPUTERS;
+// An organization's Computer is under the rule's name (design 029, "the rule first").
+const computers = () => {
+  const namespace = (env as unknown as { COMPUTERS: DurableObjectNamespace<ComputerDurableObject> }).COMPUTERS;
+  return { getByName: (name: string) => namespace.getByName(ruleName(name) ?? name) };
+};
 const inside = <T,>(stub: Stub, fn: (instance: any, state: DurableObjectState) => T) => runInDurableObject(stub, fn as never) as Promise<T>;
 const row = (stub: Stub) => inside(stub, (instance) => instance.lifecycle.row() as { state: string } | undefined);
 const view = (stub: Stub) => inside(stub, (instance) => instance.lifecycle.view() as { state: string; connected: boolean } | null);

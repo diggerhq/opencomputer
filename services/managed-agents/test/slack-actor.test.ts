@@ -1,4 +1,5 @@
 import { createExecutionContext, env, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
+import { ruleName } from "../src/ids/computer-names.js";
 import { describe, expect, it } from "vitest";
 
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
@@ -20,7 +21,8 @@ const bindings = env as unknown as {
 const slackOf = (org: string) => bindings.SLACK.getByName(org);
 const orgOf = (org: string) => bindings.ORGS.getByName(org);
 const logOf = (sid: string) => bindings.SESSION_LOG.getByName(sid);
-const computerOf = (machine: string) => bindings.COMPUTERS.getByName(machine);
+// An organization's Computer is under the rule's name (design 029, "the rule first").
+const computerOf = (machine: string) => bindings.COMPUTERS.getByName(ruleName(machine) ?? machine);
 /** What a fake was called with (RPC types `unknown[]` away). */
 const callsOf = async (stub: { calls(): Promise<unknown> }): Promise<Call[]> => (await stub.calls()) as Call[];
 

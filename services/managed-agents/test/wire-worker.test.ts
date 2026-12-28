@@ -237,7 +237,7 @@ describe("the wire Worker's upgrade", () => {
       const { handle } = harness(() => new Response("tunnel down", { status: 530 }), computers);
       expect(await closeOf(await handle(dial({ "x-api-key": KEYS.full.key })))).toEqual({ code: 4503, reason });
       expect(await closeOf(await handle(dial({ "x-api-key": KEYS.full.key })))).toEqual({ code: 4503, reason });
-      expect(asked).toEqual(["org_wire"]);
+      expect(asked).toEqual(["machine:org_wire"]);
     }
   });
 

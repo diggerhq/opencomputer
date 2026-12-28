@@ -92,6 +92,36 @@ describe("moving a Computer under the rule's name", () => {
     expect((await computer(`machine:${org}`).moveArrive(org)).outcome).toBe("already");
   });
 
+  it("the rule first: a new organization starts under the rule's name, and one in use under its old name is served there until moved", async () => {
+    // New: the first call makes the rule's object, which asks the old name; that one, made empty, freezes and never holds anything.
+    const fresh = "org_rule_new";
+    expect(await computerOf(env as never, fresh).operatorStatus(fresh)).toBeNull();
+    expect(await computer(`machine:${fresh}`).moveStatus()).toMatchObject({ movedTo: null, arrivingFrom: null });
+    expect(await computer(fresh).moveStatus()).toMatchObject({ movedTo: `machine:${fresh}` });
+    expect(await failure(() => computer(fresh).changed("slack"))).toContain(`computer_moved:machine:${fresh}`);
+    // Bound by its first act under the rule's name, it is the organization's, not `machine:<id>`'s.
+    await computerOf(env as never, fresh).changed("slack");
+    expect(await inside(`machine:${fresh}`, (instance) => instance.setting("accountId"))).toBe(fresh);
+    expect(await inside(fresh, (instance) => instance.setting("accountId"))).toBeUndefined();
+
+    // In use under the old name: the rule's object points back, and the old one goes on serving.
+    const old = "org_rule_old";
+    await seed(old, "idle");
+    await computerOf(env as never, old).changed("slack");
+    expect(await computer(`machine:${old}`).moveStatus()).toMatchObject({ movedTo: old, arrivingFrom: null });
+    expect(await computer(old).moveStatus()).toMatchObject({ movedTo: null });
+    expect(await failure(() => computer(`machine:${old}`).operatorStatus(old))).toContain(`computer_moved:${old}`);
+    // A pointer is not an organization: built again, it still points back, and it copied nothing.
+    expect(Object.values(await dump(`machine:${old}`)).every((rows) => rows === "[]")).toBe(true);
+
+    // Moved, the same caller is served by the rule's object.
+    const before = await dump(old);
+    await arrive(old);
+    expect(await dump(`machine:${old}`)).toEqual(before);
+    await computerOf(env as never, old).changed("slack");
+    expect(await computer(`machine:${old}`).moveStatus()).toMatchObject({ movedTo: null, arrival: { outcome: "live" } });
+  });
+
   it("refuses while a turn runs and leaves both objects as they were, unless forced", async () => {
     const org = "org_move_busy";
     await seed(org, "busy");
@@ -107,6 +137,11 @@ describe("moving a Computer under the rule's name", () => {
     await seed("org_move_a", "idle");
     await seed("org_move_b", "idle");
     expect(await failure(() => computer("org_move_b").moveArrive("org_move_a"))).toContain("move: ");
+    // The rule first leaves no way to this any more (a new name made beside an old one in use points back); the refusal stays for whatever does.
+    await inside("machine:org_move_a", (instance, state) => {
+      state.storage.sql.exec("DELETE FROM _move WHERE key = 'movedTo'");
+      instance.move.movedTo = null;
+    });
     await seed("machine:org_move_a", "idle");
     expect(await failure(() => computer("machine:org_move_a").moveArrive("org_move_a"))).toContain("move: this object is in use");
     expect((await computer("org_move_a").moveStatus()).movedTo).toBeNull();

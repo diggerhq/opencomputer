@@ -7,6 +7,7 @@ import { hostToken } from "../src/actors/computer/host-link/host-token.js";
 import { encodeInstallState } from "../src/slack-api/web-api.js";
 import { SLACK_BOT_TOKEN } from "./fixtures/computer-fakes.mjs";
 import { linkSlack } from "./fixtures/computer-link.js";
+import { ruleName } from "../src/ids/computer-names.js";
 
 /**
  * The computer end to end through the edge Worker (work 052): the dashboard
@@ -22,7 +23,11 @@ const ACCOUNT = "local";
 const FORBIDDEN = /azure|eastus|westus|Standard_|D2as|oc-local|managedagents\.test|subscription|resourceGroup/i;
 
 type Namespace = DurableObjectNamespace<ComputerDurableObject>;
-const computers = () => (env as unknown as { COMPUTERS: Namespace }).COMPUTERS;
+// An organization's Computer is under the rule's name (design 029, "the rule first").
+const computers = () => {
+  const namespace = (env as unknown as { COMPUTERS: Namespace }).COMPUTERS;
+  return { getByName: (name: string) => namespace.getByName(ruleName(name) ?? name) };
+};
 const computer = () => computers().getByName(ACCOUNT);
 
 async function api(path: string, init: RequestInit = {}) {

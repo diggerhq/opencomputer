@@ -133,9 +133,9 @@ import { memoryRepositoryCredential, threadMirrorCredential } from "../../edge/m
 import { codeStorageConfigurationFromEnv } from "../../edge/template-service.js";
 import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, unpaidWarningGiven } from "./machine/parking.js";
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
-import { POOL_OBJECT, isPoolId } from "../../ids/computer-names.js";
+import { POOL_OBJECT, isPoolId, ruleName } from "../../ids/computer-names.js";
 import { besideHosts } from "../../deployment-region.js";
-import { ARRIVING, behindTheDoor, MOVED, moveArrive, moveBack, moveEmpty, moveForgetOld, moveForgot, moveFreeze, movePage, moveState, moveTables, moveThaw, type Arrival, type MovePage, type MoveSource, type MoveState, type MoveStatus, type MoveTable } from "./move.js";
+import { ARRIVING, behindTheDoor, MOVED, moveArrive, moveBack, moveEmpty, moveForgetOld, moveForgot, moveFreeze, moveInUse, movePage, movePointBack, moveState, moveTables, moveThaw, type Arrival, type MovePage, type MoveSource, type MoveState, type MoveStatus, type MoveTable } from "./move.js";
 import { ComputerPool, type PoolClaim, type PoolProbeResult, type PoolSlot, type PoolSlotStatus, SLOT_PROBE_TIMEOUT_MS, poolSize } from "../computer-pool/pool.js";
 import { ComputerPreviews } from "./previews.js";
 import { workspaceFile } from "./workspace-file.js";
@@ -439,7 +439,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   constructor(ctx: DurableObjectState, env: ComputerEdgeEnv) {
     super(ctx, env);
     const sql = ctx.storage.sql;
-    const move = moveState(sql);
+    const self = ctx.id.name ?? "";
+    const old = self.startsWith("machine:") ? self.slice("machine:".length) : null;
+    const move = moveState(sql, ruleName(self), old);
+    // The rule first (design 029): a new-named object made empty serves only once the old one said it is not in use.
+    if (move.asking && old) void ctx.blockConcurrencyWhile(() => movePointBack(ctx, move, old, () => this.exactly(old).moveInUse(self)));
     sql.exec(`
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS alarms (purpose TEXT PRIMARY KEY, at INTEGER NOT NULL);
@@ -755,6 +759,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   // ------------------------------------------------------------------ the move (move.ts, design 029)
 
   /** The names a move may run between: the organization's id, and the rule's name for its machine. */
+  /** The organization this object is named for, under the rule's name or the old one; null for the pool's and the routing objects. */
+  private namedOrganization(): string | null {
+    const named = this.ctx.id.name;
+    if (!named || named.startsWith("computer-")) return null;
+    return named.startsWith("machine:") ? named.slice("machine:".length) : named;
+  }
+
   private static movable(from: string, to: string): boolean {
     return to === `machine:${from}` || from === `machine:${to}`;
   }
@@ -782,6 +793,12 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   async moveAsked(to: string): Promise<void> {
     if (!ComputerDurableObject.movable(this.ctx.id.name ?? "", to)) throw new Error("move: not this object's other name");
     this.ctx.storage.sql.exec("INSERT OR REPLACE INTO _move (key, value) VALUES ('asked', ?)", to);
+  }
+
+  /** Asked by the new-named object when it is made: does this one hold an organization that has not gone to `to`? */
+  async moveInUse(to: string): Promise<boolean> {
+    if (!ComputerDurableObject.movable(this.ctx.id.name ?? "", to)) throw new Error("move: not this object's other name");
+    return moveInUse(this.ctx, this.move!, to, () => !this.setting("accountId") && !this.lifecycle.row());
   }
 
   async moveTables(): Promise<MoveTable[]> {
@@ -1098,8 +1115,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   async changed(source: "org" | "slack"): Promise<void> {
     // An organization whose first act is the Slack install: this object is named by its id and not bound yet.
-    const named = this.ctx.id.name;
-    if (!this.setting("accountId") && named && !named.startsWith("computer-")) this.bind(named);
+    const named = this.namedOrganization();
+    if (!this.setting("accountId") && named) this.bind(named);
     if (!this.setting("accountId")) return;
     await (source === "org" ? this.readOrg(true) : this.readSlack(true));
   }
@@ -2726,8 +2743,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   /** The Slack actor only: a person left the workspace, was deactivated or became a guest; their subscriptions go. */
   async memberLeft(slackUserId: string): Promise<void> {
-    const named = this.ctx.id.name;
-    if (!this.setting("accountId") && named && !named.startsWith("computer-")) this.bind(named);
+    const named = this.namedOrganization();
+    if (!this.setting("accountId") && named) this.bind(named);
     if (!this.setting("accountId")) return;
     await this.access.models.memberRemoved(slackUserId);
   }
@@ -3992,6 +4009,6 @@ const MOVE_REFUSED_IN: ReadonlySet<string> = new Set(["provisioning", "resizing"
 behindTheDoor(
   ComputerDurableObject.prototype,
   (self) => (self as unknown as { move?: MoveState }).move,
-  ["moveAsked", "moveEmpty", "moveForgetOld", "moveForgotCheck", "moveFreeze", "moveTables", "movePage", "moveThaw", "moveArrive", "moveBack", "moveStatus", "exactly", "alarm", "fetch", "webSocketMessage", "webSocketClose", "webSocketError", "setting"],
+  ["moveAsked", "moveInUse", "moveEmpty", "moveForgetOld", "moveForgotCheck", "moveFreeze", "moveTables", "movePage", "moveThaw", "moveArrive", "moveBack", "moveStatus", "exactly", "alarm", "fetch", "webSocketMessage", "webSocketClose", "webSocketError", "setting"],
   (self) => self.moveForgotCheck(),
 );

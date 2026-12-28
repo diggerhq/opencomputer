@@ -267,7 +267,7 @@ describe("Live: a session", () => {
     expect(stamped.hops?.l).toBeGreaterThanOrEqual(sentOn);
     client.send({ t: "block", session: "cs_one", blockId: "b1" });
     // The organization's first machine is named by the organization.
-    await expect.poll(() => bindings.COMPUTERS.getByName(org).calls()).toEqual([
+    await expect.poll(() => bindings.COMPUTERS.getByName(`machine:${org}`).calls()).toEqual([
       { call: "watch", sessionId: "cs_one" },
       { call: "block", sessionId: "cs_one", blockId: "b1" },
     ]);
@@ -371,12 +371,12 @@ describe("Live: a session", () => {
     await one.next("subd");
     await two.next("subd");
     const leases = (await log.calls()).length;
-    const watches = (await bindings.COMPUTERS.getByName(org).calls()).length;
+    const watches = (await bindings.COMPUTERS.getByName(`machine:${org}`).calls()).length;
 
     expect(await runDurableObjectAlarm(live)).toBe(true);
     // Two principals: two leases. Two sockets on the deltas: one watch.
     expect((await log.calls()).slice(leases).map((c) => c.subject).sort()).toEqual(["user_1", "user_2"]);
-    expect((await bindings.COMPUTERS.getByName(org).calls()).length).toBe(watches + 1);
+    expect((await bindings.COMPUTERS.getByName(`machine:${org}`).calls()).length).toBe(watches + 1);
   });
 
   it("detaches as unavailable when a renewal fails, so the client subscribes again", async () => {

@@ -61,7 +61,7 @@ describe("timedActors", () => {
     const { env } = timed({ AZURE_COMPUTER_REGION: "eastus", COMPUTERS: { getByName: (...args: unknown[]) => (asked.push(args), {}) }, ORGS: { getByName: (...args: unknown[]) => (asked.push(args), {}) } }, facts());
     computerOf(env, "machine-2");
     orgOf(env, "o");
-    expect(asked).toEqual([["machine-2", { locationHint: "enam" }], ["o"]]);
+    expect(asked).toEqual([["machine:machine-2", { locationHint: "enam" }], ["o"]]);
   });
 
   it("leaves LIVE, and a binding the deployment lacks, as they are", () => {

@@ -334,7 +334,7 @@ import type { ActorEnv } from "../actors/addresses.js";
 import { SlackDurableObject } from "../actors/slack/durable-object.js";
 import { CiQueueDurableObject } from "../actors/ci-queue/durable-object.js";
 import type { ComputerEdgeEnv } from "../actors/computer/config.js";
-import { computerOf, movedName, moveStatusOf, reservedName } from "../http/computer-objects.js";
+import { computerOf, movedName, moveOrganization, moveStatusOf, reservedName } from "../http/computer-objects.js";
 import { isPoolId } from "../ids/computer-names.js";
 import {
   type Latency,
@@ -927,21 +927,13 @@ async function operatorComputerMove(
   const back = url.searchParams.get("back") === "1";
   if (back && (await status()).new === "absent") return json({ error: "move: not arriving", ...(await status()) }, { status: 409 });
   const empty = url.searchParams.get("empty") === "1";
-  if (!back && !empty) await computerOf(env, admin.accountId, true).moveAsked(to);
-  // Either end aborts its instance once its state is stored, which fails the call that asked: asked again on a fresh stub, it answers what happened.
-  for (let tries = 1; ; tries++) {
-    try {
-      if (empty) await computerOf(env, to, true).moveForgetOld();
-      else if (back) await computerOf(env, to, true).moveBack();
-      else await computerOf(env, to, true).moveArrive(admin.accountId, url.searchParams.get("force") === "1", tries > 1);
-      return json(await status());
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      // A take-back's own abort fails the call that asked with its reason: asked again, it answers that it is done.
-      const own = back && message.includes("move: taken back") && tries < 3;
-      if (message.includes("move: ") && !own) return json({ error: message.slice(message.indexOf("move: ")), ...(await status()) }, { status: 409 });
-      if (tries >= 3) throw error;
-    }
+  try {
+    await moveOrganization(env, admin.accountId, empty ? "empty" : back ? "back" : "move", url.searchParams.get("force") === "1");
+    return json(await status());
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.startsWith("move: ")) return json({ error: message, ...(await status()) }, { status: 409 });
+    throw error;
   }
 }
 
