@@ -16,7 +16,7 @@
 //
 // Folded so far: reply text, step cards, thinking cards, a long turn's
 // history, the close and its footer, a message that rotates, the session's
-// status. Not yet: asks, background agents, files, cards, notes, a
+// status, asks. Not yet: background agents, files, cards, notes, a
 // compaction's card, a turn no person is in (it is shown as it comes here,
 // never withheld).
 //
@@ -29,6 +29,7 @@
 //   close waits for the close before it, so the thread reads in turn order;
 // - a call's outcome is an input like any other: nothing here waits.
 
+import { approvalPrompt, decidedPlan, MODE_LABEL, PLAN_TITLE, previewFor, type Question, questionPrompt } from './ask-prompts.js';
 import { historyBlocks, summarize } from './history.js';
 import { taskKey } from './message-render.js';
 import { type Block, cards, endsWithText, type Input as WriterInput, type Intent, isEmpty, isFull, openTasks, step as write, type Task, type Writer, writer } from './message-writer.js';
@@ -64,12 +65,18 @@ export type Heard =
   | { t: 'thinking'; delta: string }
   | { t: 'tool'; id: string; name: string; input: unknown; parent?: string }
   | { t: 'tool_result'; id: string; ok: boolean; output: string }
-  | { t: 'turn_ended'; reason: 'done' | 'interrupted' | 'error'; detail?: string; costTotalUsd?: number };
+  | { t: 'turn_ended'; reason: 'done' | 'interrupted' | 'error'; detail?: string; costTotalUsd?: number }
+  /** An ask was opened (the journal's `ask.opened`; the runner makes it itself): an approval of call `call`, or questions. `remembers`: what `Allow for this session` would allow. */
+  | { t: 'ask'; id: string; approval?: { tool: string; call: string; input: unknown; title: string; remembers?: string | null }; questions?: Question[] }
+  /** It was closed. `by`: who answered, as the thread names them; `typed`: by a message sent to the thread, which now sits below. */
+  | { t: 'ask_closed'; id: string; status: 'answered' | 'dismissed' | 'declined' | 'interrupted'; decision?: 'allow' | 'always' | 'deny'; mode?: string; answers?: string[]; by?: string; typed?: boolean };
 
 /** What the session is, where a card or the footer says it. */
 export interface SessionFacts {
   /** The working directory: paths in a card are shown from it. */
   cwd: string;
+  /** What a button's id names the session by (the runner's `buttonAddress`). */
+  key?: string;
   model?: string;
   effort?: string;
   speed?: string;
@@ -152,6 +159,18 @@ interface Past {
   queue: { msg: string; ts?: string; phase: 'closing' | 'closed' | 'deleting' | 'updating' }[];
 }
 
+/** An open prompt: its message, and the step card that says how it was answered. */
+interface Asked {
+  msg: string;
+  task?: string;
+  /** A plan: it stays, decided, with this head. */
+  head?: Block[];
+  ts?: string;
+  posted: boolean;
+  /** Closed before its message was posted: what to do once it is. */
+  end?: Extract<Heard, { t: 'ask_closed' }>;
+}
+
 interface Timer {
   due: number;
   kind: 'write' | 'think' | 'tick';
@@ -171,7 +190,7 @@ export interface Fold {
   /** A live message that does not end with text and holds this many step cards is folded before more text is written. */
   foldAt: number;
   /** Who hears of a call's outcome. */
-  out: Record<string, { message?: string; job?: number; past?: number }>;
+  out: Record<string, { message?: string; job?: number; past?: number; ask?: string }>;
   timers: Timer[];
   msgs: Record<string, Msg>;
   /** The live message. */
@@ -199,6 +218,7 @@ export interface Fold {
   /** Histories with calls still to make, and the turn's current one. */
   pasts: Record<string, Past>;
   past?: number;
+  asks: Record<string, Asked>;
 }
 
 export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: number; foldAt?: number }): Fold {
@@ -228,6 +248,7 @@ export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: 
     closer: [],
     jobs: 0,
     pasts: {},
+    asks: {},
   };
 }
 
@@ -456,6 +477,10 @@ function heard(c: Ctx, e: Heard) {
       return onTool(c, e);
     case 'tool_result':
       return onToolResult(c, e);
+    case 'ask':
+      return ask(c, e);
+    case 'ask_closed':
+      return askClosed(c, e);
     case 'turn_ended':
       f.costUsd = e.costTotalUsd ?? f.costUsd;
       return endTurn(c, e.reason === 'interrupted' ? 'interrupted' : e.detail);
@@ -598,6 +623,7 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' }>) {
   delete f.out[`c${i.call}`];
   const head = f.closer[0];
   if (who.past !== undefined) return pastLanded(c, who.past, i.type === 'done');
+  if (who.ask !== undefined) return askLanded(c, who.ask, i.type === 'done' ? i.ts : undefined);
   if (who.job !== undefined) {
     if (!head || head.id !== who.job) return;
     return head.phase === 'active' ? working(c, head) : finished(c, head);
@@ -606,6 +632,68 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' }>) {
   if (!m) return;
   feed(c, m, i.type === 'done' ? { type: 'done', ...(i.ts === undefined ? {} : { ts: i.ts }) } : { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }), ...(i.message === undefined ? {} : { message: i.message }) });
   if (head && head.msg === m.name && head.phase === 'deleting' && !m.w.call) status(c, head, false);
+}
+
+// ---- asks (the runner's prompts.ts) ----
+
+/** An ask's prompt is posted at once, below the live message, and its step card says it waits. */
+function ask(c: Ctx, e: Extract<Heard, { t: 'ask' }>) {
+  const f = c.f;
+  const key = f.session.key ?? '';
+  const msg = `ask.${e.id}`;
+  if (e.approval) {
+    const a = e.approval;
+    const plan = a.title === PLAN_TITLE;
+    if (!plan) patchTask(c, a.call, { details: 'waiting for approval ↓', waiting: true });
+    const p = approvalPrompt({ key, id: e.id, tool: a.tool, title: a.title, preview: previewFor(a.tool, a.input, f.session.cwd), plan, bypass: plan && !a.remembers, remember: !plan && !!a.remembers });
+    f.asks[e.id] = { msg, task: a.call, posted: false, ...(plan ? { head: p.head } : {}) };
+    return call(c, { to: 'message', message: msg, intent: { op: 'post', text: a.title, blocks: p.blocks, placeholder: false } }, { ask: e.id });
+  }
+  const qs = e.questions ?? [];
+  // The journal does not say which call asked: the question tool that is running.
+  const task = Object.entries(f.tools).findLast(([k, t]) => t.name === 'AskUserQuestion' && f.tasks[k]?.status === 'in_progress')?.[0];
+  const id = task === undefined ? undefined : f.tasks[task]?.id;
+  if (id !== undefined) patchTask(c, id, { details: 'waiting for your answer ↓', waiting: true });
+  f.asks[e.id] = { msg, ...(id === undefined ? {} : { task: id }), posted: false };
+  call(c, { to: 'message', message: msg, intent: { op: 'post', text: qs[0]?.text ?? 'Question', blocks: questionPrompt({ key, id: e.id, questions: qs }), placeholder: false } }, { ask: e.id });
+}
+
+function askLanded(c: Ctx, id: string, ts?: string) {
+  const a = c.f.asks[id];
+  if (!a || a.posted) return;
+  a.posted = true;
+  if (ts) a.ts = ts;
+  if (a.end) askClosed(c, a.end);
+}
+
+/** The decision goes on the step card and the prompt goes away; a plan stays, decided, and work continues below it. */
+function askClosed(c: Ctx, e: Extract<Heard, { t: 'ask_closed' }>) {
+  const f = c.f;
+  const a = f.asks[e.id];
+  if (!a) return;
+  if (!a.posted) return void (a.end = e);
+  delete f.asks[e.id];
+  const who = e.status === 'interrupted' ? undefined : e.by;
+  if (a.head) {
+    const label = e.status === 'answered' && e.decision !== 'deny' ? `✅ plan approved · ${MODE_LABEL[e.mode ?? ''] ?? e.mode}` : e.status === 'answered' ? '↩︎ keep planning' : e.status;
+    const md = `${label}${who ? ` · ${who}` : ''}`;
+    rotate(c);
+    if (a.ts) call(c, { to: 'message', message: a.msg, intent: { op: 'update', ts: a.ts, text: md, blocks: decidedPlan(a.head, md) } });
+    return;
+  }
+  if (a.ts) call(c, { to: 'message', message: a.msg, intent: { op: 'delete', ts: a.ts } });
+  let details: string;
+  if (e.answers) {
+    // A question: what was chosen, and why it ended if it was not answered.
+    const summary = e.answers.join(' · ');
+    const note = e.status === 'declined' ? 'replied in text' : e.status === 'dismissed' ? `dismissed by ${e.by ?? ''}` : 'cancelled';
+    details = e.status === 'answered' ? `→ ${summary}` : [summary && `→ ${summary}`, note].filter(Boolean).join(' · ');
+  } else {
+    const label = e.status === 'answered' ? (e.decision === 'always' ? 'allowed for session' : e.decision === 'deny' ? 'denied' : 'allowed') : e.status;
+    details = `${label}${who ? ` by ${who}` : ''}`;
+  }
+  if (a.task !== undefined) patchTask(c, a.task, { details, waiting: false });
+  if (e.typed) rotate(c); // the reply is now below; continue under it
 }
 
 // ---- the turn's history (the runner's History and maybeFold) ----

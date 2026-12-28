@@ -22,7 +22,7 @@ import type { Entry, Fixture } from './record.js';
 
 const DIR = path.join(import.meta.dirname, 'fixtures');
 const READS = new Set(['conversations.info', 'users.info', 'auth.test']);
-const FOLDED = new Set((process.env.FOLDED ?? 'append-refused,interrupted,multi-block,normal,paywall,requests,rotation,silent,steer-taken,stream-refused-once,stream-unavailable,tool-across-request,tool-only,unaddressed-spoken').split(','));
+const FOLDED = new Set((process.env.FOLDED ?? 'append-refused,approval,interrupted,multi-block,normal,paywall,question,requests,rotation,silent,steer-taken,stream-refused-once,stream-unavailable,tool-across-request,tool-only,unaddressed-spoken').split(','));
 /** The session the fixtures were recorded in (api/testing.ts). */
 const CWD = '/tmp/calvin-golden/work';
 /** Where the fixtures' session is in Slack: a thread, or a code channel. */
@@ -56,7 +56,7 @@ function run(fx: Fixture): Call[] {
     list.push({ ms: (r?.at ?? e.at) - e.at, ...(r && !r.ok ? { error: r.error } : {}) });
   }
   const nth = new Map<string, number>();
-  const f = fold({ session: { cwd: CWD, mode: 'default' } });
+  const f = fold({ session: { cwd: CWD, key: 'C1-1.0', mode: 'default' } });
   const r = reader();
   const made: Call[] = [];
   let seq = 0;
@@ -103,12 +103,14 @@ function run(fx: Fixture): Call[] {
 
   const told = fx.entries.flatMap((e) => ('in' in e && e.in === 'source' && 't' in e.what && e.what.t === 'turn_ended' ? [{ at: e.at, detail: e.what.detail }] : []));
   let end = 0;
+  let pressed: string | undefined;
   for (const e of fx.entries) {
     end = Math.max(end, e.at);
     if (!('in' in e)) continue;
     pass(e.at);
     if (e.in === 'source') {
       const s = e.what;
+      if ('act' in s && s.act === 'press') pressed = s.user;
       if (!('t' in s)) continue;
       if (s.t === 'request' && s.phase === 'first_token') give(e.at, { type: 'record', record: s as Heard }, false);
       if (s.t === 'block' && s.phase === 'start' && s.kind === 'thinking') began(r, s.id), give(e.at, { type: 'record', record: s as Heard }, false);
@@ -120,6 +122,8 @@ function run(fx: Fixture): Call[] {
         const near = [...told].sort((a, b) => Math.abs(a.at - e.at) - Math.abs(b.at - e.at))[0];
         if (near) input.record.detail = near.detail;
       }
+      // Who answered, as Slack names them: the journal has the account's name.
+      if (input.type === 'record' && input.record.t === 'ask_closed' && pressed) input.record.by = `name-${pressed}`;
       give(e.at, input, input.type === 'message');
     }
   }

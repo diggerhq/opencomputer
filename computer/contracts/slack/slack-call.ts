@@ -21,7 +21,7 @@ export interface SlackCall<M extends string = string> {
 
 /** `status`: the session's status a stop carries, decided by the caller when the call is made. */
 export function messageCall(t: Target, i: Intent, status?: string): SlackCall<MessageMethod> {
-  const blocks = (b: Block[]) => ({ text: ' ', blocks: b });
+  const blocks = (b: Block[], text = ' ') => ({ text, blocks: b });
   switch (i.op) {
     case 'start':
       // Without thread_ts it streams a top-level message, which Slack allows in code channels.
@@ -44,9 +44,9 @@ export function messageCall(t: Target, i: Intent, status?: string): SlackCall<Me
         args: { channel: t.channel, ts: i.ts, ...(i.chunks.length ? { chunks: i.chunks } : {}), ...(i.blocks ? { blocks: i.blocks } : {}), ...(status ? { session_status: status } : {}) },
       };
     case 'post':
-      return { method: 'chat.postMessage', args: { channel: t.channel, ...(t.threadTs ? { thread_ts: t.threadTs } : {}), ...blocks(i.blocks) } };
+      return { method: 'chat.postMessage', args: { channel: t.channel, ...(t.threadTs ? { thread_ts: t.threadTs } : {}), ...blocks(i.blocks, i.text) } };
     case 'update':
-      return { method: 'chat.update', args: { channel: t.channel, ts: i.ts, ...blocks(i.blocks) } };
+      return { method: 'chat.update', args: { channel: t.channel, ts: i.ts, ...blocks(i.blocks, i.text) } };
     case 'delete':
       return { method: 'chat.delete', args: { channel: t.channel, ts: i.ts } };
   }
