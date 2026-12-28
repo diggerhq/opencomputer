@@ -8,8 +8,7 @@
 // untrusted: only the reason is kept, nothing from its body or headers, and at most one such
 // event per isolate every REJECTED_EVERY_MS, carrying how many were not sent in between.
 
-import type { ComputerEdgeEnv } from "../../actors/computer/config.js";
-import { gatewayTelemetry, SURFACE } from "../../telemetry/gateway.js";
+import { gatewayTelemetry, SURFACE, type TelemetryEnv } from "../../telemetry/gateway.js";
 
 export type DeliveryRoute = "events" | "interactions";
 
@@ -66,7 +65,7 @@ const colo = (request: Request): string | undefined => {
 };
 
 export function slackDelivery(
-  env: ComputerEdgeEnv,
+  env: TelemetryEnv,
   request: Request,
   route: DeliveryRoute,
   context: ExecutionContext,
