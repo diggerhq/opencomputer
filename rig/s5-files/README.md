@@ -32,8 +32,18 @@ The objects beside the hosts are a second set, on the same deployment (deploy on
 RIG_KEY=… node time.mjs https://devin-s5-files.<subdomain>.workers.dev 60 beside | tee s5-beside.tsv
 ```
 
-Its actors are in `weur` and `wnam`. `awake` and `new` on the first two lines say where the objects beside the hosts ran: near the edge
-(`IAD`) is right. About 12 minutes too, or 1 minute for 5 rounds. The first set is about 12 minutes, and about 6 GB downloaded; a p95 needs the 60 rounds. For a first look give `5` in place of `60` (1 minute).
+Its actors are in `weur` and `wnam`. `awake` and `new` on the first two lines say where the objects beside the hosts ran: eastern
+North America (`IAD`, `ATL`, `EWR`) is right; `new` is one more object, not a timed one. About 12 minutes too, or 1 minute for 5 rounds. The first set is about 12 minutes, and about 6 GB downloaded; a p95 needs the 60 rounds. For a first look give `5` in place of `60` (1 minute).
+
+A third set times the runner being told of the file ahead of its message, so that it asks while the message is still on its way. Same
+deployment, nothing to deploy again; about 10 minutes:
+
+```sh
+RIG_KEY=… node time.mjs https://devin-s5-files.<subdomain>.workers.dev 60 ahead | tee s5-ahead.tsv
+```
+
+Its p50 and p95 are what the message waits for the file, 0 when the file is there first; `first byte` is still from the GET. 100 and 150 ms
+are estimates of accept to the runner having the notice. It passes when both are no more than `direct`.
 
 Send back the whole output. Its first two lines say where the edge and the actors ran: if an actor is not in the region it is
 named for (`enam`, `weur`), say so. `failed` at the end should be 0.

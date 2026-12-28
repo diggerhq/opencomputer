@@ -1,4 +1,4 @@
-// node time.mjs <worker url> [rounds] [held | beside]   with RIG_KEY in the environment. Node 20 or later, no packages.
+// node time.mjs <worker url> [rounds] [held | beside | ahead]   with RIG_KEY in the environment. Node 20 or later, no packages.
 import https from "node:https";
 import http from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 
 const [base, rounds = "60", set = "held"] = process.argv.slice(2);
 const key = process.env.RIG_KEY;
-if (!base || !key || !["held", "beside"].includes(set)) throw new Error("usage: RIG_KEY=… node time.mjs <worker url> [rounds] [held | beside]");
+if (!base || !key || !["held", "beside", "ahead"].includes(set)) throw new Error("usage: RIG_KEY=… node time.mjs <worker url> [rounds] [held | beside | ahead]");
 const SOURCE = "https://noaa-ghcn-pds.s3.amazonaws.com/ghcnd-stations.txt";
 const REGIONS = set === "held" ? ["enam", "weur"] : ["weur", "wnam"];
 const SIZES = [50_000, 1_000_000, 8_000_000];
@@ -48,11 +48,21 @@ const BESIDE = {
   "beside, awake, asked after 243 ms": { region: true, wait: 243, via: "awake" },
   "beside, awake, asked after 344 ms": { region: true, wait: 344, via: "awake" },
 };
-const MODES = set === "held" ? HELD : BESIDE;
+// The runner is told of the file ahead of its message and asks at once, `ahead` ms after accept. What is counted is what the
+// message then waits for the file: from when the runner has the message (243 and 344 ms, as above) to the last byte; 0 when it is there.
+const AHEAD = {
+  direct: {},
+  "beside, new, told after 100 ms": { region: true, ahead: 100, via: "new" },
+  "beside, new, told after 150 ms": { region: true, ahead: 150, via: "new" },
+  "beside, awake, told after 100 ms": { region: true, ahead: 100, via: "awake" },
+  "beside, awake, told after 150 ms": { region: true, ahead: 150, via: "awake" },
+};
+const MODES = { held: HELD, beside: BESIDE, ahead: AHEAD }[set];
 
 async function once(m, region, bytes) {
   if (!m.region) return get(SOURCE, { headers: { range: `bytes=0-${bytes - 1}` } });
   const q = `region=${region}&bytes=${bytes}&id=${randomUUID()}${m.via ? `&via=${m.via}` : ""}`;
+  if (m.ahead !== undefined) return ahead(q, m);
   if (m.wait !== undefined) {
     const a = await get(`${base}/accept?${q}`, { method: "POST", headers: auth, agent: kept });
     if (a.status !== 204) throw new Error(`accept answered ${a.status}`);
@@ -61,6 +71,16 @@ async function once(m, region, bytes) {
     await sleep(m.via ? Math.max(0, m.wait - a.total / 2) : m.wait);
   }
   return get(`${base}/file?${q}`, { headers: auth, agent: m.agent });
+}
+
+async function ahead(q, m) {
+  const a = await get(`${base}/accept?${q}`, { method: "POST", headers: auth, agent: kept });
+  if (a.status !== 204) throw new Error(`accept answered ${a.status}`);
+  const answered = performance.now();
+  await sleep(Math.max(0, m.ahead - a.total / 2));
+  const asked = a.total / 2 + performance.now() - answered; // since accept
+  const r = await get(`${base}/file?${q}`, { headers: auth });
+  return { ...r, waits: [243, 344].map((has) => Math.max(0, asked + r.total - has)) };
 }
 
 const rows = new Map();
@@ -81,7 +101,9 @@ for (let i = 0; i <= Number(rounds); i++) {
           try {
             const r = await once(m, region, bytes);
             if (r.bytes !== bytes) throw new Error(`${r.status}, ${r.bytes} bytes`);
-            if (i) rows.set(k, [...(rows.get(k) ?? []), r]);
+            const add = (key, row) => i && rows.set(key, [...(rows.get(key) ?? []), row]);
+            if (r.waits) [243, 344].forEach((has, j) => add(`${k}, message after ${has} ms`, { ...r, total: r.waits[j] }));
+            else add(k, r);
           } catch (e) {
             failed++;
             console.error(k, e.message);
