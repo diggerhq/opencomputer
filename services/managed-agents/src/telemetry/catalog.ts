@@ -102,6 +102,7 @@ export const CATALOG = {
   'thread.open_refused': gateway('reason'),
   // A read of the session's log failed (design 029 S4, catch-up). The feed reads again, slower each time: a writer
   // that never reads its log is this event again and again, and no `thread.caught_up`.
+  'thread.card_refused': gateway('gateway_session_id', 'card_id', 'reason'),
   'thread.log_unread': gateway('epoch', 'seq'),
   'host.connected': gateway('host_version'),
   'host.disconnected': gateway('host_version', 'close_code'),

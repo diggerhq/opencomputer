@@ -3,7 +3,6 @@
 // drives a `Show` (show.ts) whose calls go through the same `dispatch`.
 
 import { cardToBlockKit, cardToFallbackText } from "@chat-adapter/slack/blocks";
-import { CardSpecError, standardComponentDefinitions, toCard } from "@json-render/chat";
 import { DurableObject } from "cloudflare:workers";
 
 import { cardRenderer } from "../../../../../computer/contracts/slack/card-renderer.js";
@@ -20,6 +19,7 @@ import { emitter } from "../../telemetry/log-emitter.js";
 import { cityHere } from "../../deployment-region.js";
 import { computerOf, logOf, slackOf, type ActorEnv } from "../addresses.js";
 import { REREAD_MS, REREAD_PURPOSE, type ThreadFed, type ThreadOpen, type ThreadPost, type ThreadState, type ThreadWriterRpc } from "./contract.js";
+import { loadCatalog } from "./card-catalog.cjs";
 import { Fed } from "./fed.js";
 import type { At, FedDelta, FedEvent, FeedOptions } from "./feed.js";
 import { LOST, lostDue, oweLost, reportLost, sendLost, type LostRecord } from "./lost.js";
@@ -27,7 +27,16 @@ import { owePost, sendPost, took } from "./posts.js";
 import { SlackPlace } from "./slack-thread.js";
 import { STEPS, bind, erase, holds, read, retired } from "./store.js";
 
-const { toSlack } = cardRenderer(standardComponentDefinitions, toCard, cardToBlockKit, cardToFallbackText, CardSpecError);
+function renderer() {
+  const { standardComponentDefinitions, toCard, CardSpecError }: typeof import("@json-render/chat") = loadCatalog();
+  return cardRenderer(standardComponentDefinitions, toCard, cardToBlockKit, cardToFallbackText, CardSpecError);
+}
+
+let cards: ReturnType<typeof renderer> | undefined;
+function renderCard(spec: unknown) {
+  cards ??= renderer();
+  return cards.toSlack(spec as Parameters<typeof cards.toSlack>[0]);
+}
 
 /** Events asked of the log in one read. */
 const PAGE = 200;
@@ -52,7 +61,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     this.fed = new Fed({
       sql: this.sql,
       emit: this.emit,
-      card: (spec) => toSlack(spec as Parameters<typeof toCard>[0]),
+      card: renderCard,
       log: (session, after) => this.log(session, after),
       place: (state) => this.to(state.org, state.thread),
       stored: async (state, attachment) => (await attachmentsOf(this.env)?.read(attachmentKey(state.org, state.session, attachment))) ?? null,
