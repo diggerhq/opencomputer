@@ -96,8 +96,10 @@ python3 telemetry/tinybird/scripts/computer-api-test.py
 
 `scripts/slack_gate.py` prints design 029 4.8's gate table per cohort from `slack_chain` and `slack_shadow`, run as
 they are in `endpoints/`: over an events file (a replay's telemetry, in a local ClickHouse) or over production (read
-only, `TINYBIRD_READ_TOKEN`), so replayed and production turns land in the same rows. It exits non-zero unless every
-cohort has turns on both sides, no `ready_lag` rise and no parity difference. Its check is `scripts/slack-gate-test.py`,
+only, `TINYBIRD_READ_TOKEN`), so replayed and production turns land in the same rows. A rise is a `ready_lag` p50 or
+p95 above the runner's writer against itself in a second run of the same replay (`--aa NAME=SOURCE`), above zero where
+there is none. It exits non-zero unless every cohort passes (at least 20 turns with calls on both sides, no rise, no
+parity difference, nothing held) and every felt moment has samples on both sides in some cohort. Its check is `scripts/slack-gate-test.py`,
 beside `scripts/slack-shadow-test.py` for the pipe (both need `chdb` and `tornado`):
 
 ```bash

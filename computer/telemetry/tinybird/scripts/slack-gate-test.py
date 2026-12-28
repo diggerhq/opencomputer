@@ -31,7 +31,7 @@ def ev(name, ms, service="runner", data=None, **kw):
             "service_name": service, "turn_id": "", "session_key": KEY, "synthetic": False, "data": json.dumps(data or {}), **kw}
 
 
-def turn(t, tn, seq, writer=None):
+def turn(t, tn, seq, writer=None, more=False):
     """A message Slack sent at `t`: acknowledged at +600, started at +1000, text asked for at +3000 and shown at +3200,
     ended at +4000, stopped at +4050 and confirmed at +4150. `writer`: its lag with the text and with the stop (None: no call)."""
     rid = f"r_{tn}"
@@ -48,6 +48,15 @@ def turn(t, tn, seq, writer=None):
         ev("surface.call", t + 4150, data=dict(method="chat.stopStream", status="ok", requested_at=BASE + t + 4050), turn_id=rid, duration_ms=100),
         ev("turn.closed", t + 4200, turn_id=rid),
     ]
+    if more:  # a file asked for at +1500 and shown at +2100, a card asked for at +2200 and shown at +2400; the writer 10 ms ahead with both
+        out += [
+            ev("file.posted", t + 2100, data=dict(bytes=2000000, called_at=BASE + t + 1500, slack_shown_at=BASE + t + 2100, store_ready_at=BASE + t + 1600), turn_id=rid, duration_ms=600),
+            ev("surface.call", t + 2100, data=dict(method="files.completeUploadExternal", status="ok", requested_at=BASE + t + 1900), turn_id=rid, duration_ms=200),
+            ev("card.posted", t + 2400, data=dict(called_at=BASE + t + 2200), turn_id=rid),
+            ev("surface.call", t + 2400, data=dict(method="chat.postMessage", status="ok", requested_at=BASE + t + 2250), turn_id=rid, duration_ms=150),
+            ev("shadow.call", t + 1890, "gateway", dict(method="files.completeUploadExternal", requested_at=BASE + t + 1890, generation=0, public_turn_id=tn)),
+            ev("shadow.call", t + 2240, "gateway", dict(method="chat.postMessage", requested_at=BASE + t + 2240, generation=0, public_turn_id=tn)),
+        ]
     for lag, at, method, text in zip(writer or (), (3000, 4050), ("chat.startStream", "chat.stopStream"), (True, False)):
         if lag is not None:
             where = dict(first_item="b1", first_offset=0, last_item="b1", last_offset=40, text_chars=40) if text else {}
@@ -75,28 +84,78 @@ def check(name, ok, got=""):
         print(got)
 
 
-good = file(turn(0, "tn_new", 1, (-20, 30)) + turn(60000, "tn_warm", 2, (-20, 30)))
-late = file(turn(0, "tn_new", 1, (-20, 30)) + turn(60000, "tn_warm", 2, (50, None)))
+def turns(k, writer=None, more=False, name="tn"):
+    """`k` messages a minute apart in one thread: the first finds a new runner, the rest a warm one."""
+    return [e for i in range(k) for e in turn(i * 60000, f"{name}{i}", i + 1, writer, more)]
+
+
+good = file(turns(20, (-20, 30)))
+late = file(turns(19, (-20, 30)) + turn(19 * 60000, "tn19", 20, (50, None)))
 none = file(turn(0, "tn_new", 1))
+full = file(turns(20, (-20, -5), more=True))
 
 code, text = run(f"ahead={good}")
-check("the felt moments in 4.8's order, one row per start", [line.split(" | ")[0].strip("| ") for line in text.splitlines() if "`, `" in line or line.startswith("| Sent") or line.startswith("| Turn") or line.startswith("| Oldest") or line.startswith("| File") or line.startswith("| Card")]
+check("the felt moments in 4.8's order, one row per start", [line.split(" | ")[0].strip("| ") for line in text.split("### Evidence")[0].splitlines() if any(f"`{m}`" in line.split(" | ")[0] for m, _ in slack_gate.FELT)]
       == [f"{label}, `{m}`" for m, label in slack_gate.FELT], text)
-check("a moment's numbers are the pipe's", "| Sent → first text, `send_to_first_text` | new | 1 | 3,200 | 3,200 | 3,200 |  |  |  |" in text and "|  | warm | 1 | 3,200 | 3,200 | 3,200 |  |  |  |" in text, text)
+check("a moment's numbers are the pipe's", "| Sent → first text, `send_to_first_text` | new | 1 | 3,200 | 3,200 | 3,200 |  |  |  |" in text and "|  | warm | 19 | 3,200 | 3,200 | 3,200 |  |  |  |" in text, text)
 check("a moment nobody had is a row with no samples", "| File asked for → shown, `file_shown` |  | 0 |" in text and "| Card asked for → shown, `card_shown` |  | 0 |" in text, text)
-check("the writer ahead with the text is no rise", "| `text` | first text, text lag | warm | 1 | -20 | -20 | -20 |  |  |" in text, text)
-check("the writer later with the stop is a rise, and the cohort fails", code == 1 and "| `stream` | first text, reply final | new | 1 | +30 | +30 | +30 |  | p50 +30, p95 +30 |" in text
-      and "**ahead: 2 turns compared, 2 `ready_lag` rows rise, 0 parity rows differ.**" in text, text)
+check("the writer ahead with the text is no rise", "| `text` | first text, text lag | warm | 19 | -20 | -20 | -20 |  |  |  |" in text, text)
+check("the writer later with the stop is a rise, and the cohort fails", code == 1 and "| `stream` | first text, reply final | new | 1 | +30 | +30 | +30 |  |  | p50 +30, p95 +30 |" in text
+      and "**ahead: fail: 20 turns compared, 2 `ready_lag` rows rise, 0 parity rows differ.**" in text, text)
 
 code, text = run(f"late={late}", f"ahead={good}@2026-10-14 12:00:30/2026-10-14 13:00:00")
-check("a call the writer did not make is a parity row", "| `calls` | warm | chat.stopStream | 1 | 1 |  |  |" in text and "**late: 2 turns compared, 2 `ready_lag` rows rise, 1 parity rows differ.**" in text, text)
-check("a cohort's own window", "**ahead: 1 turns compared, 1 `ready_lag` rows rise, 0 parity rows differ.**" in text and "2026-10-14 12:00:30 to 2026-10-14 13:00:00 UTC" in text, text)
+check("a call the writer did not make is a parity row, and a hold: its lag is not known", "| `calls` | warm | chat.stopStream | 19 | 1 |  |  |" in text
+      and "**late: hold: `ready_lag` is not known for 1 runner calls. 20 turns compared, 3 `ready_lag` rows rise, 1 parity rows differ.**" in text, text)
+check("a cohort's own window, and fewer than 20 turns is a hold with how many", code == 1 and "2026-10-14 12:00:30 to 2026-10-14 13:00:00 UTC" in text
+      and "**ahead: hold: 19 turns with calls on both sides, fewer than 20. 19 turns compared, 1 `ready_lag` rows rise, 0 parity rows differ.**" in text, text)
 
 code, text = run(f"quiet={none}")
 check("no writer: the old writer's moments, and nothing to judge", code == 1 and "| Turn start → first text, `start_to_first_text` | new | 1 | 2,200 |" in text
-      and "| `turns` |  |  | 0 |" in text and "**quiet: no turn with calls on both sides: nothing to judge.**" in text, text)
+      and "| `turns` |  |  | 0 |" in text and "**quiet: hold: no turn with calls on both sides, nothing to judge.**" in text, text)
 code, text = run("--param", "writer_since=2026-10-14 00:00:00", f"quiet={none}")
 check("a pipe parameter reaches the pipe: the turn is the writer's to miss", "| `turns` | new |  | 1 | 1 |  |  |" in text and "`writer_since=2026-10-14 00:00:00`" in text, text)
+
+# The gate passes only with every felt moment seen on both sides, in some cohort.
+code, text = run(f"all={full}")
+check("every moment seen, enough turns, no rise, nothing unalike: the one way to pass", code == 0 and "**all: pass: 20 turns compared, 0 `ready_lag` rows rise, 0 parity rows differ.**" in text
+      and "| File asked for → shown, `file_shown` | `file` | 20 | 20 |  |" in text and "**Every felt moment has samples on both sides.**" in text, text)
+ahead = file(turns(20, (-20, -5)))
+code, text = run(f"plain={ahead}")
+check("a passing cohort does not pass the gate over a moment nobody saw", code == 1 and "**plain: pass: 20 turns" in text
+      and "| File asked for → shown, `file_shown` | `file` | 0 | 0 | **evidence gap**: no sample under the runner's writer, no paired call of the thread writer |" in text
+      and "**2 of 9 felt moments have an evidence gap: the gate is not passed.**" in text, text)
+code, text = run(f"plain={ahead}", f"all={full}@2026-10-14 12:00:00/2026-10-14 12:01:00")
+check("a moment is seen where any cohort saw it; that cohort still holds on one turn", code == 1 and "**Every felt moment has samples on both sides.**" in text and "**all: hold: 1 turns with calls on both sides, fewer than 20." in text, text)
+unsent = file([e for e in turns(20, (-20, -5), more=True) if e["event_name"] != "ack.done"])
+code, text = run(f"unsent={unsent}")
+check("no time from Slack for any message: the three sent rows are evidence gaps", code == 1 and "**unsent: pass:" in text and text.count("**evidence gap**: no sample under the runner's writer |") >= 3, text)
+stray = file(turns(20, (-20, -5)) + [ev("shadow.call", 30000, "gateway", dict(method="chat.postMessage", requested_at=BASE + 30000, generation=0, public_turn_id="tn_nobody"))])
+code, text = run(f"stray={stray}")
+check("a writer call for a turn nobody started is a hold", code == 1 and "**stray: hold: writer calls for a turn whose start is unknown (the `unknown` rows). 20 turns compared" in text, text)
+
+# A/A: a second run of the same replay whose runner asked 40 ms later for the stop and 5 ms later with the text.
+def second(events, text=5, stop=40):
+    out = []
+    for e in events:
+        d = json.loads(e["data"])
+        if e["event_name"] == "surface.call":
+            late = text if d["method"] == "chat.startStream" else stop
+            d = d | {"requested_at": d["requested_at"] + late} | ({"last_item": "other-id", "first_item": "other-id"} if d.get("last_item") else {})
+        out.append(e | {"data": json.dumps(d)})
+    return out
+
+
+again = file(second(turns(20, name="tm")))
+code, text = run(f"ahead={good}", "--aa", f"ahead={again}")
+check("the runner against itself is the bar: +30 under its +40 is no rise, and the cohort passes", "| `stream` | first text, reply final | new | 1 | +30 | +30 | +30 |  | +40 / +40 (n 1) |  |" in text
+      and "| `text` | first text, text lag | warm | 19 | -20 | -20 | -20 |  | +5 / +5 (n 19) |  |" in text
+      and "A/A over 20 turns" in text and "**ahead: pass: 20 turns compared, 0 `ready_lag` rows rise, 0 parity rows differ.**" in text, text)
+tight = file(second(turns(20, name="tm"), stop=10))
+code, text = run(f"ahead={good}", "--aa", f"ahead={tight}")
+check("above its A/A row is a rise, and says over what", code == 1 and "| +10 / +10 (n 1) | p50 +30 over +10, p95 +30 over +10 |" in text and "**ahead: fail:" in text, text)
+early = file(second(turns(20, name="tm"), stop=-15))
+code, text = run(f"ahead={good}", "--aa", f"ahead={early}")
+check("an A/A row below zero does not lower the bar under zero", code == 1 and "| -15 / -15 (n 1) | p50 +30 over +0, p95 +30 over +0 |" in text, text)
 
 for pipe in ("slack_chain", "slack_shadow"):
     q = slack_gate.cte(pipe, {"since": "2026-10-14 00:00:00", "until": "2026-10-15 00:00:00"})

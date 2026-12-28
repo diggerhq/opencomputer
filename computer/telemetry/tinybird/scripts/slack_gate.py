@@ -13,15 +13,30 @@ the pipes' nodes go as one query, so a pipe need not be deployed). Replayed and 
 
 The bar (029 4.8, S7): no p50 or p95 rise for any felt moment. The writer sends nothing in shadow, so its side of a
 moment is `ready_lag`: when it would have asked Slack, minus when the runner did, by the kind of call that ends the
-moment. A positive p50 or p95 there is marked a rise. From two machines the lag carries their clocks' error (a replay
-on one machine has one clock). What shadow cannot show is in the pipes' descriptions and stays a gap here: a row with
-no samples is printed, never left out.
+moment. From two machines the lag carries their clocks' error (a replay on one machine has one clock). What shadow
+cannot show is in the pipes' descriptions and stays a gap here: a row with no samples is printed, never left out.
+
+What counts as a rise is the measurement's own noise, not a typed tolerance: the runner's writer against itself.
+`--aa NAME=SOURCE[@SINCE/UNTIL]` names a second run of the same replay for a cohort. Its runner calls are put beside
+the first run's as if a writer had made them (turn by turn in order, each call at its own distance from its turn's
+start), and `slack_shadow` reads that like any shadow: the `ready_lag` it gives is the A/A row. A cohort's `ready_lag`
+rises where its p50 or p95 is above the A/A row's for the same call and start; with no A/A row it rises above zero.
+
+  python -I slack_gate.py … warm=run1.ndjson --aa warm=run2.ndjson
+
+A cohort passes, fails or holds, and only all passing with no evidence gap exits zero. `hold` is said with its reason
+where there is too little to judge by: fewer than 20 turns with calls on both sides, a writer call for a turn whose
+start is unknown, or a runner call the writer's lag is not known for. After the cohorts comes the evidence over all of
+them: a felt moment that the runner's writer has no sample of anywhere, or whose ending call the thread writer has no
+paired sample of anywhere, is an evidence gap, and the gate is not passed with one.
 """
 import argparse
+import datetime
 import json
 import os
 import pathlib
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -41,6 +56,18 @@ FELT = [
     ("file_shown", "File asked for → shown"),
     ("card_shown", "Card asked for → shown"),
 ]
+# The kinds of writer call that end a felt moment. Until a message is acknowledged and the model has it, neither writer has a part.
+WRITER = {
+    "send_to_first_text": ("text", "stream"),
+    "send_to_final": ("stream", "edit"),
+    "start_to_first_text": ("text", "stream"),
+    "text_lag": ("text",),
+    "end_to_final": ("stream", "edit"),
+    "file_shown": ("file",),
+    "card_shown": ("edit",),
+}
+# Fewer turns with calls on both sides than this in a cohort is a hold: a p95 of fewer is its largest value.
+ENOUGH = 20
 # The kind of writer call that ends a felt moment (`ready_lag`'s split), for the reader of a rise.
 ENDS = {
     "text": "first text, text lag",
@@ -112,17 +139,68 @@ def felt(chain: list[dict]) -> list[str]:
     return table(["Moment (`slack_chain`)", "Start", "Samples", "p50", "p95", "p99", "Missing", "Negative", "Failed"], rows, 2)
 
 
-def lag(shadow: list[dict]) -> tuple[list[str], int]:
-    """The writer's `ready_lag` rows, and how many rise."""
-    got = sorted((r for r in shadow if r["measure"] == "ready_lag"), key=lambda r: (r["split"], r["start"]))
+def facts(source: str, since: str, until: str):
+    """An events file's Slack-thread turns that started in the window, in order, and its runner's calls by turn."""
+    def when(text):
+        return round(datetime.datetime.fromisoformat(text.replace("Z", "")[:23].replace("T", " ")).replace(tzinfo=datetime.timezone.utc).timestamp() * 1000)
+
+    rows = [json.loads(line) for line in pathlib.Path(source).read_text().splitlines() if line.strip()]
+    for r in rows:
+        r["_at"], r["_data"] = when(r["occurred_at"]), json.loads(r.get("data") or "{}")
+    lo, hi = when(since), when(until)
+    turns = sorted((r for r in rows if r["event_name"] == "turn.started" and ":" in r.get("session_key", "") and r["_data"].get("public_turn_id") and lo <= r["_at"] < hi), key=lambda r: r["_at"])
+    calls = {}
+    for r in rows:
+        if r["event_name"] == "surface.call" and r["_data"].get("status") == "ok" and r.get("turn_id"):
+            calls.setdefault(r["turn_id"], []).append(r)
+    for of in calls.values():
+        of.sort(key=lambda r: r["_data"].get("requested_at", r["_at"]))
+    return rows, turns, calls
+
+
+def against_itself(first: tuple[str, str, str], second: tuple[str, str, str]) -> tuple[str, int]:
+    """An events file: the first run, with the second run's runner calls as the shadow's, and how many turns were paired.
+    No time is made up: a call keeps its distance from its own turn's start. A block of text is the same block where it
+    is the same one in order (a block's id is not the same in two runs)."""
+    rows, turns, calls = facts(*first)
+    _, others, theirs = facts(*second)
+    out = [r for r in rows if r["event_name"] not in ("shadow.call", "thread.writer_claimed")]
+    for mine, other in zip(turns, others):
+        def blocks(of):
+            return list(dict.fromkeys(c["_data"]["last_item"] for c in of if c["_data"].get("last_item")))
+
+        same = dict(zip(blocks(theirs.get(other["turn_id"], [])), blocks(calls.get(mine["turn_id"], []))))
+        for i, c in enumerate(theirs.get(other["turn_id"], [])):
+            d = c["_data"]
+            at = d.get("requested_at", c["_at"]) - other["_at"] + mine["_at"]
+            text = {"last_item": same.get(d["last_item"], d["last_item"]), "last_offset": d.get("last_offset", 0)} if d.get("last_item") else {}
+            out.append({"schema_version": 1, "event_id": f"aa-{mine['event_id']}-{i}", "event_name": "shadow.call", "service_name": "gateway", "turn_id": "", "synthetic": False,
+                        "occurred_at": datetime.datetime.fromtimestamp(at / 1000, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:23], "session_key": mine["session_key"],
+                        "data": json.dumps({"method": d.get("method"), "requested_at": at, "public_turn_id": mine["_data"]["public_turn_id"], **text})})
+    with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as g:
+        g.write("\n".join(json.dumps({k: v for k, v in r.items() if not k.startswith("_")}) for r in out))
+    return g.name, min(len(turns), len(others))
+
+
+def lag(shadow: list[dict], noise: list[dict] | None = None) -> tuple[list[str], int]:
+    """The writer's `ready_lag` rows, each over its A/A row where there is one, and how many rise."""
+    def of(rows):
+        return sorted((r for r in rows if r["measure"] == "ready_lag"), key=lambda r: (r["split"], r["start"]))
+
+    floor = {(r["split"], r["start"]): r for r in of(noise or [])}
     rows, rises = [], 0
-    for r in got:
-        rise = [f"{k} {signed(r[k])}" for k in ("p50", "p95") if r[k] is not None and r[k] > 0]
+    for r in of(shadow):
+        aa = floor.pop((r["split"], r["start"]), None)
+        bar = {k: max(0, aa[k]) if aa and aa[k] is not None else 0 for k in ("p50", "p95")}
+        rise = [f"{k} {signed(r[k])}" + (f" over {signed(bar[k])}" if aa else "") for k in ("p50", "p95") if r[k] is not None and r[k] > bar[k]]
         rises += bool(rise)
-        rows.append([f"`{r['split']}`", ENDS.get(r["split"], ""), r["start"], str(r["n"]), signed(r["p50"]), signed(r["p95"]), signed(r["max"]), str(r["missing"] or ""), ", ".join(rise)])
+        rows.append([f"`{r['split']}`", ENDS.get(r["split"], ""), r["start"], str(r["n"]), signed(r["p50"]), signed(r["p95"]), signed(r["max"]), str(r["missing"] or ""),
+                     f"{signed(aa['p50'])} / {signed(aa['p95'])} (n {aa['n']})" if aa else "", ", ".join(rise)])
+    # An A/A row the writer has no row for: the runner made such calls and the writer none that pair.
+    rows += [[f"`{k[0]}`", ENDS.get(k[0], ""), k[1], "0", "", "", "", "", f"{signed(aa['p50'])} / {signed(aa['p95'])} (n {aa['n']})", ""] for k, aa in sorted(floor.items())]
     if not rows:
-        rows = [["", "", "", "0", "", "", "", "", ""]]
-    return table(["Writer call (`ready_lag`)", "Ends", "Start", "Samples", "p50", "p95", "max", "Missing", "Rise"], rows, 3), rises
+        rows = [["", "", "", "0", "", "", "", "", "", ""]]
+    return table(["Writer call (`ready_lag`)", "Ends", "Start", "Samples", "p50", "p95", "max", "Missing", "A/A p50 / p95", "Rise"], rows, 3), rises
 
 
 def parity(shadow: list[dict]) -> tuple[list[str], int]:
@@ -135,19 +213,54 @@ def parity(shadow: list[dict]) -> tuple[list[str], int]:
     return table(["Measure (`slack_shadow`)", "Start", "Split", "n", "Missing", "Extra", "Differ"], rows, 3), off
 
 
-def cohort(name: str, source: str, params: dict) -> tuple[str, bool]:
-    """A cohort's section, and whether it passes: turns on both sides, no rise, nothing unalike."""
+def cohort(name: str, source: str, params: dict, second: tuple[str, str, str] | None = None) -> tuple[str, bool, dict]:
+    """A cohort's section, whether it passes (enough turns on both sides, no hold, no rise, nothing unalike), and what it saw of each felt moment."""
     read = reader(source)
     chain, shadow = read("slack_chain", params), read("slack_shadow", params)
-    lags, rises = lag(shadow)
+    noise, said = None, "no A/A run: a rise is above zero"
+    if second:
+        if source == "production":
+            sys.exit(f"{name}: an A/A run is of a replay, two events files")
+        both, paired = against_itself((source, params["since"], params["until"]), second)
+        noise = reader(both)("slack_shadow", {k: v for k, v in params.items() if k != "writer_since"})
+        said = f"A/A over {paired} turns of {pathlib.Path(second[0]).name}, {second[1]} to {second[2]}: a rise is above its row"
+    lags, rises = lag(shadow, noise)
     par, off = parity(shadow)
     compared = sum(r["n"] - r["missing"] - r["extra"] for r in shadow if r["measure"] == "turns" and r["start"] != "unknown")
-    verdict = "no turn with calls on both sides: nothing to judge" if compared <= 0 else f"{compared} turns compared, {rises} `ready_lag` rows rise, {off} parity rows differ"
+    holds = []
+    if compared < ENOUGH:
+        holds.append(f"{compared} turns with calls on both sides, fewer than {ENOUGH}")
+    if any(r["start"] == "unknown" for r in shadow):
+        holds.append("writer calls for a turn whose start is unknown (the `unknown` rows)")
+    if unpaired := sum(r["missing"] for r in shadow if r["measure"] == "ready_lag"):
+        holds.append(f"`ready_lag` is not known for {unpaired} runner calls")
+    counts = f"{compared} turns compared, {rises} `ready_lag` rows rise, {off} parity rows differ"
+    if compared <= 0:
+        verdict = "hold: no turn with calls on both sides, nothing to judge"
+    elif holds:
+        verdict = f"hold: {'; '.join(holds)}. {counts}"
+    else:
+        verdict = f"{'pass' if rises == 0 and off == 0 else 'fail'}: {counts}"
     where = "production" if source == "production" else pathlib.Path(source).name
     given = "".join(f", `{k}={v}`" for k, v in sorted(params.items()) if k not in ("since", "until"))
-    out = [f"### {name}", "", f"{where}, {params['since']} to {params['until']} UTC (exclusive){given}; ms, exact percentiles.", "",
+    out = [f"### {name}", "", f"{where}, {params['since']} to {params['until']} UTC (exclusive){given}; ms, exact percentiles; {said}.", "",
            *felt(chain), "", *lags, "", *par, "", f"**{name}: {verdict}.**", ""]
-    return "\n".join(out), compared > 0 and rises == 0 and off == 0
+    seen = {m: (sum(r["n"] for r in chain if r["moment"] == m),
+                sum(r["n"] - r["missing"] for r in shadow if r["measure"] == "ready_lag" and r["split"] in WRITER[m]) if m in WRITER else None) for m, _ in FELT}
+    return "\n".join(out), verdict.startswith("pass"), seen
+
+
+def evidence(seen: list[dict]) -> tuple[list[str], int]:
+    """Over every cohort: each felt moment's samples under the runner's writer and the thread writer's paired calls that
+    end it, and how many moments have none on a side."""
+    rows, gaps = [], 0
+    for moment, label in FELT:
+        old = sum(s[moment][0] for s in seen)
+        new = sum(s[moment][1] for s in seen) if moment in WRITER else None
+        gap = [side for side, n in (("no sample under the runner's writer", old), ("no paired call of the thread writer", new)) if n == 0]
+        gaps += bool(gap)
+        rows.append([f"{label}, `{moment}`", ", ".join(f"`{k}`" for k in WRITER.get(moment, ())), str(old), "" if new is None else str(new), "**evidence gap**: " + ", ".join(gap) if gap else ""])
+    return table(["Moment", "Ended by", "Samples", "Paired writer calls", "Evidence"], rows, 2), gaps
 
 
 def main(argv: list[str]) -> int:
@@ -156,18 +269,32 @@ def main(argv: list[str]) -> int:
     p.add_argument("--until", help="window end, exclusive")
     p.add_argument("--param", action="append", default=[], metavar="NAME=VALUE", help="a pipe parameter for both pipes: writer_since, org_id, include_synthetic")
     p.add_argument("cohorts", nargs="+", metavar="NAME=SOURCE[@SINCE/UNTIL]", help="SOURCE: an events file, or `production`")
+    p.add_argument("--aa", action="append", default=[], metavar="NAME=SOURCE[@SINCE/UNTIL]", help="a second run of cohort NAME's replay: the runner's writer against itself, the bar for a rise")
     a = p.parse_args(argv)
     extra = dict(x.split("=", 1) for x in a.param)
-    ok = True
-    for spec in a.cohorts:
-        name, _, rest = spec.partition("=")
+
+    def spec(text):
+        name, _, rest = text.partition("=")
         source, _, window = rest.partition("@")
         since, _, until = window.partition("/") if window else (a.since, "", a.until)
         if not (name and source and since and until):
-            p.error(f"{spec}: NAME=SOURCE, and a window from --since/--until or @SINCE/UNTIL")
-        text, passed = cohort(name, source, extra | {"since": since, "until": until})
+            p.error(f"{text}: NAME=SOURCE, and a window from --since/--until or @SINCE/UNTIL")
+        return name, source, since, until
+
+    seconds = {name: rest for name, *rest in map(spec, a.aa)}
+    cohorts = [spec(x) for x in a.cohorts]
+    if unknown := set(seconds) - {name for name, *_ in cohorts}:
+        p.error(f"--aa names no cohort: {', '.join(sorted(unknown))}")
+    ok, seen = True, []
+    for name, source, since, until in cohorts:
+        text, passed, saw = cohort(name, source, extra | {"since": since, "until": until}, tuple(seconds[name]) if name in seconds else None)
         print(text)
         ok = ok and passed
+        seen.append(saw)
+    rows, gaps = evidence(seen)
+    print("\n".join(["### Evidence, over " + ", ".join(name for name, *_ in cohorts), "", *rows, "",
+                     f"**{gaps} of {len(FELT)} felt moments have an evidence gap: the gate is not passed.**" if gaps else f"**Every felt moment has samples on both sides.**", ""]))
+    ok = ok and gaps == 0
     return 0 if ok else 1
 
 
