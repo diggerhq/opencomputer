@@ -41,6 +41,7 @@ import { InspectLink } from './InspectLink'
 import { SettingsPickers } from './SettingsPickers'
 import { deviceOf } from './device-meta'
 import { sideOf } from './side-of'
+import { tellPlaceholder } from './start-thread'
 import { ThreadSide } from './ThreadSide'
 import { NARROW, ThreadLine, WIDE } from './ThreadLine'
 import { Tray } from './Tray'
@@ -404,9 +405,11 @@ export function ThreadPane({ sid, sheet = false }: {
                 ? phone
                   ? 'Add to this…'
                   : 'Reply · the agent reads it at its next step'
-                : phone
-                  ? 'Reply…'
-                  : 'Reply in this thread…'
+                : thread.bot
+                  ? tellPlaceholder(thread.title)
+                  : phone
+                    ? 'Reply…'
+                    : 'Reply in this thread…'
           }
           above={lone ? undefined : <Tray key={cid} thread={talk} step={step} onTurn={setTurned} onDone={phone && proposed ? onDone : undefined} />}
           noFiles={lone}
@@ -559,7 +562,8 @@ export function ThreadPane({ sid, sheet = false }: {
       ) : (
         <Conversation sid={cid} above={cid !== sid ? sid : undefined} />
       )}
-      <ConnectCard />
+      {/* Not on a bot's page: most of what a bot looks after needs no GitHub. A thread under it asks. */}
+      {!thread.bot && <ConnectCard />}
       {phone ? <Foot>{foot}</Foot> : foot}
     </div>
   )
