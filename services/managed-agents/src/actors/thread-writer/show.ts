@@ -49,7 +49,8 @@ export class Show {
   ) {
     this.fold = saved.fold;
     this.now = o.now ?? Date.now;
-    if (this.fold.n === 0) return;
+    // A fold that has made no call still may have a message in Slack: the object before it sent after it last kept.
+    if (this.fold.n === 0) return void (o.hold && this.give({ type: "woken", hold: true }));
     this.wasIdle = false;
     // Not every call that was out is sent again; the fold says which (`again`), and writes the messages of the others whole.
     for (const call of saved.calls) if (again(this.fold, call, o.hold === true)) this.send(call);

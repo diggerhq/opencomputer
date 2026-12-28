@@ -292,6 +292,11 @@ export interface Fold {
   /** Streaming is refused for this workspace and token: messages open in edit mode. */
   streaming: boolean;
   flushMs: number;
+  /**
+   * Begun from state kept before text that may have gone out since (`woken` with `hold`), and no block has ended
+   * and no tool begun since: a message this state does not know it made may be in Slack, showing more than this has.
+   */
+  held?: true;
   /** Given up (`left`): it only ends the streams it has open. */
   left?: true;
   /** It began where another fold of this session was given up: the keys of what it makes end with this. */
@@ -888,6 +893,8 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' | 'unkno
   const op = m.w.call?.op;
   const open = m.w.settled === undefined;
   if (i.type === 'done' && (op === 'start' || op === 'post')) m.made = (m.made ?? 0) + 1;
+  // Made after the state was kept, by the object before this one: it may show text this fold has not been given yet.
+  if (f.held && i.type === 'done' && i.earlier && (op === 'start' || op === 'post') && !m.w.closed) feed(c, m, { type: 'doubt' });
   if (i.type === 'unknown') feed(c, m, { type: 'unknown' });
   else feed(c, m, i.type === 'done' ? { type: 'done', ...(i.ts === undefined ? {} : { ts: i.ts }), ...(i.earlier ? { earlier: true } : {}) } : { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }), ...(i.message === undefined ? {} : { message: i.message }) });
   // The message ended on a write that failed (a stop or a delete carries nothing): its text is not shown.
@@ -913,6 +920,7 @@ export function again(f: Fold, call: Call, hold: boolean): boolean {
  */
 function woken(c: Ctx, hold: boolean) {
   const f = c.f;
+  if (hold) f.held = true;
   for (const m of Object.values(f.msgs)) {
     const op = m.w.call?.op;
     const held = hold && !m.w.closed;
@@ -961,6 +969,7 @@ export function seen(f: Fold): { message: string; ts: string; stream: boolean; t
 
 /** What the fold has of each held message is now what the log has: see `woken`. */
 function sure(c: Ctx) {
+  delete c.f.held;
   for (const m of Object.values(c.f.msgs)) if (m.w.doubt) feed(c, m, { type: 'sure' });
 }
 

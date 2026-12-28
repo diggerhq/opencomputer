@@ -452,6 +452,40 @@ describe("the feed: Slack ends holding what the log holds", () => {
     expect(world.slack.shown.join(" ")).toContain(w(11, 18));
   });
 
+  it("the object is evicted inside the reply's first block, when what it kept does not know the message was made: its words stay", async () => {
+    // Nothing is stored in the event that begins the reply, nor inside a block: what is kept has made no call.
+    const world = new World();
+    await world.append([asked]);
+    await world.stream("b1", words(1, 5));
+    await tick(2_000);
+    expect((JSON.parse(world.kept) as Kept).saved.fold.n).toBe(0);
+    const seen = world.slack.shown.join(" ");
+    expect(seen).toContain(w(1, 5));
+    world.wake();
+    await tick(5_000);
+    // The start is said again and Slack answers with the message it has: that is no reason to write it as begun.
+    expect(world.slack.shown.join(" ")).toEqual(seen);
+    await world.append([said("b1", 1, 5), done]);
+    expect(await world.settle()).toEqual(await fromLog(world.log));
+    expect(world.slack.shown).toEqual([w(1, 5)]);
+  });
+
+  it("the log is taken twice from the same seq, each past what was kept: each fold's messages are its own", async () => {
+    const world = await begun2();
+    await world.append([...tool(1)]);
+    await tick(2_000);
+    world.turn(3);
+    world.hold(world.number([said("b3", 21, 25)]));
+    await tick(2_000);
+    // Before the second fold is stored the log is taken again, from the same place.
+    world.turn(3);
+    world.hold(world.number([said("b4", 31, 35), done]));
+    await world.settle();
+    const keys = world.slack.calls.flatMap((c) => (c.to === "message" && (c.intent.op === "start" || c.intent.op === "post") ? [c.key ?? c.message] : []));
+    expect(new Set(keys).size, "no fold's first message is taken for another's").toBe(3);
+    expect(world.slack.shown).toEqual([`${w(1, 10)} t1`, w(21, 25), w(31, 35)]);
+  });
+
   it("the object is evicted with an early batch folded: the log gives it again", async () => {
     const world = await begun2();
     const batch = world.early([...tool(1), said("b2", 11, 15), done]);
@@ -506,9 +540,11 @@ describe("the feed: Slack ends holding what the log holds", () => {
     await world.append([...tool(1)]);
     await world.stream("b2", words(11, 12));
     world.feed.deltas(1, [{ type: "message.delta", turnId: "t1", data: { blockId: "b2", text: "w13 " }, offset: 8, afterSeq: 4 }]);
-    await tick(600);
+    const sent = world.slack.calls.length;
+    for (let i = 0; i < 2_000 && world.slack.calls.length === sent; i++) await tick(1);
     const out = world.slack.calls.at(-1)!;
-    expect(out.to === "message" && out.intent.op, "an append is out").toBe("append");
+    expect(world.slack.calls.length, "an append has left").toBe(sent + 1);
+    expect(out.to === "message" && out.intent.op, "and is not answered yet").toBe("append");
     world.turn(3);
     world.hold(world.number([said("b3", 21, 25), done]));
     await world.settle();
