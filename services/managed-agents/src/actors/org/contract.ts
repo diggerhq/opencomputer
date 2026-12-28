@@ -18,7 +18,7 @@ export { ATTACHMENT_BYTES_MAX } from "./limits.js";
 export { attachmentKey, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
 
 /** The mutation table: the API's `/work` routes match it (org/mutations/table.ts, which the SDK copies). */
-export { EDGE_MUTATIONS, matchMutation } from "./mutations/table.js";
+export { EDGE_MUTATIONS, matchMutation, type MutationArgs, type MutationName, type MutationValues } from "./mutations/table.js";
 
 /** The `session` feed row and the API's object (spec 35.1): today's `Session` and Org's fields. */
 export interface SessionRow extends Session {
@@ -40,6 +40,8 @@ export interface SessionRow extends Session {
   keep: boolean;
   /** A bot (design 028): a top-level thread that does not end. */
   bot: boolean;
+  /** When a bot is next checked in on, if nothing else wakes it (check-in.ts); null for any other thread, and one that is Done. */
+  checkAt: string | null;
   broughtBackAt: string | null;
   earlierAt: string | null;
   /** Since when this top-level thread has had a thread or a result under it. */
@@ -272,7 +274,8 @@ export type ThreadLine<R> = {
   schedules: (Pick<Schedule, "id" | "when" | "status" | "nextAt" | "input"> & { lastRun: RunStatus | null })[];
 };
 export type LineResult = { id: string; type: string; ref: string; title: string | null; state: string | null };
-export type Overview = { tracks: unknown[]; threads: ThreadLine<LineResult[]>[] };
+export type LineResults = LineResult[];
+export type Overview = { tracks: unknown[]; threads: ThreadLine<LineResults>[] };
 /** What a thread's own agent starts from (design 028 5.1), `at` the time it was read. */
 export type Start =
   | { bot: false; summary: string | null }
@@ -315,9 +318,38 @@ export type SummaryPub = {
   sessionId: string;
   revision: number;
   summary: Summary;
-  /** `cause`: of a turn's end or a question, why that turn ran (design 026 5.7). `turnId`: the turn it is of, from a log that says it. `said`: of a completed turn, 1 when it said something, 0 when it ended silent or without a word. */
-  occurrences: { epoch: number; seq: number; kind: string; by: string | null; at: number; cause?: string | null; turnId?: string | null; said?: number | null }[];
+  occurrences: SummaryOccurrence[];
 };
+/**
+ * One event of a log's journal that Org is told of. `cause`: of a turn's end or a question, why that turn ran (design 026 5.7).
+ * `turnId`: the turn it is of, from a log that says it. `said`: of a completed turn, 1 when it said something, 0 when it ended
+ * silent or without a word.
+ *
+ * Its words (design 028 6.2), absent from a log that predates them. `text`: a received message's input, or what a turn
+ * said by its end; cut to FEED_TEXT_CHARS, and `truncated` is then 1. `messageId`: of a message received or withdrawn,
+ * the id its sender was answered with. `personIn`: of a turn's end, 1 when a person was in the turn, 0 when none.
+ * `ask`: of `ask.opened` and `ask.closed`, the Ask as the log folds it, as JSON; without its content when that was too long to
+ * carry, and `truncated` is then 1.
+ */
+export type SummaryOccurrence = {
+  epoch: number;
+  seq: number;
+  kind: string;
+  by: string | null;
+  at: number;
+  cause?: string | null;
+  turnId?: string | null;
+  said?: number | null;
+  text?: string | null;
+  truncated?: number | null;
+  messageId?: string | null;
+  personIn?: number | null;
+  ask?: string | null;
+  /** Of a failed turn: `{code, message}` as JSON. */
+  error?: string | null;
+};
+/** Text on the feed is whole to this many characters (design 028 7.3); the whole is in the session's journal. */
+export const FEED_TEXT_CHARS = 100_000;
 export type MachinePub = {
   machine: string;
   revision: number;

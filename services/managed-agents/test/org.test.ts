@@ -1050,7 +1050,7 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
       const id = "cs_0000000000000080";
       await org.createSession(member("usr_a", "held"), { id, input: "Keep it running" });
       sql.exec("UPDATE session SET held = '{\"ns\":[],\"runs\":[],\"until\":null}' WHERE id = ?", id);
-      STEPS.at(-1)!(sql);
+      STEPS.find((step) => step.name === "letHeldGo")!(sql);
       await org.alarm();
       expect(sql.exec("SELECT held FROM session WHERE id = ?", id)).toEqual([{ held: null }]);
     });

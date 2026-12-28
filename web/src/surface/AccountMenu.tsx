@@ -3,7 +3,6 @@ import { SELFHOST } from '@/lib/selfhost'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  CalendarClock,
   Check,
   CreditCard,
   KeyRound,
@@ -121,10 +120,6 @@ export function AccountMenu({
             Work
           </DropdownMenuItem>
         ) : null}
-        <DropdownMenuItem className="min-h-11" onClick={go('/automations')}>
-          <CalendarClock className="size-4 opacity-60" aria-hidden />
-          Automations
-        </DropdownMenuItem>
         {computer ? (
           <DropdownMenuItem
             className="min-h-11"

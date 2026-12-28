@@ -1,8 +1,8 @@
 // The Computer session API's public objects (work 084; opc docs/api/reference/objects.mdx,
 // events.mdx, errors.mdx). The source of truth is calvin's src/api/schema.ts, published as
-// schema/computer-api.v1.json; these are the shapes blue builds and the schema checks in tests.
+// schema/session-api.v1.json; these are the shapes blue builds and the schema checks in tests.
 // Every documented field is always present, `null` rather than absent. Tests validate bodies
-// against the vendored schema (test/fixtures/calvin/computer-api.v1.json).
+// against that file.
 
 import type { CalvinApiActor, CalvinJournalEvent } from "../host-protocol/api-shapes.js";
 
@@ -264,7 +264,3 @@ export interface ApiErrorBody {
     [field: string]: unknown;
   };
 }
-
-/** The API key scopes (authentication.mdx#scopes). */
-export const API_SCOPES = ["sessions:read", "sessions:write", "asks:answer", "secrets:write", "terminals", "work:read", "work:write"] as const;
-export type ApiScope = (typeof API_SCOPES)[number];

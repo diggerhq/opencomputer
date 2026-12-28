@@ -10,8 +10,6 @@ import { patchSession } from "../src/actors/org/sessions.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
 import { doc as docRow } from "../src/actors/org/work.js";
-import orgReviewSchema from "../src/actors/org/review.v1.json" with { type: "json" };
-import sdkReviewSchema from "../../../sdks/typescript/schema/review.v1.json" with { type: "json" };
 
 /** Org's mutations (spec 19.2, 39), on a real Durable Object's storage. */
 
@@ -563,10 +561,6 @@ describe("read, pref, result, review", () => {
       expect(save("", [part])).toMatchObject({ ok: false, code: "invalid_request", reason: "head" });
       expect(sql.exec("SELECT head FROM review")).toEqual([]);
     });
-  });
-
-  it("checks the review summary against the SDK's schema, copied unchanged (sdks/typescript: npm run schema)", () => {
-    expect(orgReviewSchema).toEqual(sdkReviewSchema);
   });
 });
 

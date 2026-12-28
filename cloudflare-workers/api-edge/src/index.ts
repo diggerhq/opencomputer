@@ -80,12 +80,10 @@ import {
   computerApiKey,
   computerApiOriginAllowed,
   computerApiPreflight,
-  computerApiRouteScope,
   COMPUTER_LIVE_SUFFIX,
   LIVE_SUBPROTOCOL,
   liveOffer,
   computerWorkspaceRoute,
-  isComputerApiRoute,
   proxyComputerWorkspace,
   withComputerApiCors,
   COMPUTER_API_PREFIX,
@@ -105,7 +103,7 @@ import {
   memberPrincipal,
   parseCookieCredentialId,
   principalHeaderMatches,
-  SESSION_ID,
+  isSessionId,
   type Principal,
 } from "./principal";
 import { appDeviceLive, appTokenPrincipal, handleAppAuth, verifyAppToken } from "./app_auth";
@@ -1591,9 +1589,8 @@ async function computerApiCall(
   facts: EdgeRequestFacts,
 ): Promise<Response> {
   const method = req.method.toUpperCase();
-  if (!isComputerApiRoute(method, suffix)) {
-    return computerApiError(req, 404, "not_found", "No such route.");
-  }
+  // Which routes exist and the scope each needs are managed-agents' (its
+  // route table); the edge asserts who calls and forwards the rest as it came.
 
   // `GET /live` (spec 38): a WebSocket asking for `oc.live.v1`, with a token
   // as a second subprotocol or else the cookie from an exact Origin.
@@ -1730,14 +1727,6 @@ async function computerApiCall(
       "principal_mismatch",
       "x-oc-principal does not name the credential's principal.",
     );
-  }
-  const scope = computerApiRouteScope(method, suffix);
-  if (scope && !principal.scopes.includes(scope)) {
-    facts.auth = "scope";
-    return computerApiError(req, 403, "forbidden", `This credential lacks the ${scope} scope.`, {
-      reason: "missing_scope",
-      scope,
-    });
   }
   facts.orgId = caller.orgID;
   if (caller.key?.id) facts.keyId = caller.key.id;
@@ -2374,7 +2363,7 @@ const edge = {
       const parsed = JSON.parse(body) as { org_id?: string; session_key?: unknown };
       if (!parsed.org_id) return json({ error: "org_id required" }, 400);
       const sessionKey = parsed.session_key;
-      if (typeof sessionKey !== "string" || !SESSION_ID.test(sessionKey)) {
+      if (!isSessionId(sessionKey)) {
         return json({ error: "session_key must be a cs_ session id" }, 400);
       }
       const org = await env.OPENCOMPUTER_DB.prepare(`SELECT id FROM orgs WHERE id = ?1`).bind(parsed.org_id).first();

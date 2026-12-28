@@ -21,7 +21,7 @@ import type { AgentsPanel } from './agents.js';
 import type { History, Segment, Task } from './segment.js';
 import { bashDetails, editStats, HIDDEN_TOOLS, fmtStatus, summarizeOutput, todoDetails, toolTitle } from './format.js';
 import { gitDiff } from '../workspace.js';
-import { safeKey } from '../workspaces/index.js';
+import { sessionNames } from './spec-view.js';
 import type { Attachment } from './attachments.js';
 import { labelled, type Mentioned } from './names.js';
 import { log } from '../log.js';
@@ -33,6 +33,7 @@ import { cardSender } from './post-card.js';
 import { TIERS, takeTier } from '../tiers.js';
 import { FIRST_THINKING_CARD_MS, OPENING_THINKING_CARD_MS, THINKING_CARD_MS, ThinkingCards } from './thinking.js';
 import { ReminderFilter } from './stream.js';
+import { TextTrail } from './text-source.js';
 import { Silence, Unmarking, unmarked } from './silence.js';
 import { SILENT } from './system-prompt.js';
 import { close, type Compactor, type Gate, type Harness, type HarnessEvent, type HarnessKind, type Running, type StartSpec, type TaskRecord } from './harness/types.js';
@@ -106,8 +107,8 @@ export class Session {
   });
   /** The current text block, less a SILENT at either end. */
   private block?: Unmarking;
-  /** When the oldest model text not yet passed to the segment was made (`performance.now()`): held text is timed from the model's delta, not its release (design 022, 8.2). */
-  private heldSince?: number;
+  /** The model text not yet passed to the segment: held text is timed from the model's delta, not its release (design 022, 8.2). */
+  private trail = new TextTrail();
   readonly silence = new Silence();
   /** This turn showed something besides thinking. */
   private spoke = false;
@@ -126,7 +127,7 @@ export class Session {
   private streamedText = false;
   readonly notes = new LateNotes(() => this.busy, (t) => ((this.pending = true), Effect.runSync(this.ensureHarness().send({ text: t, attachments: [] }, 'steer')))); // no person's message: unrecorded
   readonly sendFile: FileSender; // send_file and `calvin-send-file` (the runner serves it): one limit for both
-  readonly postCard = cardSender((text, blocks) => this.below(async (b) => void (await b, await this.thread.post(text, blocks))), (b) => this.hooks.secrets?.foundIn(b));
+  readonly postCard = cardSender((text, blocks) => this.below(async (b) => void (await b, await this.thread.post(text, blocks))), (b) => this.hooks.secrets?.foundIn(b), (at) => this.hooks.turns?.cardPosted(at));
 
   constructor(
     public info: SessionInfo,
@@ -167,7 +168,7 @@ export class Session {
   get isBusy() { return this.busy; }
 
   /** The thread's id in a copyable form: the fork directory and branch suffix (`sp/<id>`). */
-  get threadId() { return safeKey(this.info.key); }
+  get threadId() { return sessionNames(this.info).storage.dir; }
 
   private get out(): Segment {
     if (this.seg?.full) this.rotate();
@@ -190,8 +191,9 @@ export class Session {
     this.shadow.cancel();
     this.info.userId = userId ?? this.info.userId;
     if (role !== 'participant') this.driver = role === 'driver' ? userId : undefined;
-    const urgent = raw.startsWith('!!');
-    const { tier, rest: typed } = takeTier(urgent ? raw.slice(2).trim() : raw);
+    const bang = raw.startsWith('!!');
+    const urgent = bang && !(this.busy && this.compaction.running); // a compaction is stopped by a stop only: the message steers
+    const { tier, rest: typed } = takeTier(bang ? raw.slice(2).trim() : raw);
     const intro = this.intro();
     if (tier) {
       await intro; // the model switch answers below the intro
@@ -203,8 +205,8 @@ export class Session {
     const [text, atts] = await Promise.all([named, files]);
     // What the model reads; the log keeps the text as sent.
     const person = !senderOf(from?.actor);
-    const input = from?.sender ? fromOther(from.sender, text) : text;
-    if (await replyToPrompts(this, input, userId ?? '', from, (declined) => this.hooks.api?.replied(text, userId, declined, from) ?? 0)) return void (person && this.silence.joined());
+    const input = () => (from?.sender ? fromOther(from.sender, text, this.hooks.start?.speaker(from.actor)) : text); // read once `start` is
+    if (await replyToPrompts(this, input(), userId ?? '', from, (declined) => this.hooks.api?.replied(text, userId, declined, from) ?? 0)) return void (person && this.silence.joined());
     // `!! text` is Esc + type: stop what's running, then redirect. The API records the message before the harness stops.
     const stopping = urgent && this.busy;
     if (stopping) this.hooks.api?.sent(text, userId, false, from);
@@ -212,7 +214,7 @@ export class Session {
     await start;
     if (!stopping && this.busy) this.rotate();
     const h = this.ensureHarness();
-    const body = this.notes.with(this.hooks.start?.before(input, mentioned === false, () => this.hooks.api?.earlier() ?? '') ?? input);
+    const body = this.notes.with(this.hooks.start?.before(input(), mentioned === false, () => this.hooks.api?.earlier() ?? '') ?? input());
     this.used = true;
     if (this.busy) this.pending = true;
     if (!stopping) this.hooks.api?.sent(text, userId, this.busy && !urgent, from);
@@ -246,7 +248,7 @@ export class Session {
   }
 
   /** Takes back the steer sent as `id` if the agent has not read it (the app's Edit and Remove): true when gone. */
-  async withdraw(id: string) { const h = this.busy ? this.run?.harness : undefined; return h?.withdraw ? Effect.runPromise(h.withdraw(id)) : false; }
+  async withdraw(id: string) { const h = this.busy ? this.run?.harness : undefined; return h?.withdraw ? Effect.runPromise(h.withdraw(id)).then((gone) => (gone && this.hooks.turns?.withdrawn(id), gone)) : false; }
   /** The harness would not stop (the API's 10 s): its process ends, and the pump ends the turn `crashed`. */
   kill() { this.run && close(this.run); }
   get asks() { return this.hooks.api?.asks; }
@@ -296,7 +298,7 @@ export class Session {
   ensureHarness(): Harness {
     if (this.run) return this.run.harness;
     const spec = this.spec();
-    (this.used = false), this.hooks.start?.lost(!spec.resume);
+    (this.used = false), this.hooks.start?.lost(!spec.resume, () => this.silence.person);
     const run = (this.run = this.kind.start(spec));
     // Up once its start-up handshake answers, before any turn when prewarmed.
     Effect.runPromise(run.harness.ready).then(
@@ -404,12 +406,12 @@ export class Session {
             this.spoke = true;
             this.timeline.setTask({ id: e.id, name: e.name, title: `${e.name}…`, status: 'in_progress' });
           }
-        } else if (e.kind === 'text') this.block = new Unmarking();
+        } else if (e.kind === 'text') (this.block = new Unmarking()), this.trail.began(e.id);
         return;
       case 'live':
         this.output();
         if (e.kind === 'thinking') return this.thinking.delta(e.id, e.delta);
-        if (e.delta) (this.streamedText = true), (this.heldSince ??= performance.now());
+        if (e.delta) (this.streamedText = true), this.trail.heard(e, this.hooks.api?.textItem?.(e.id));
         return this.emit(this.textFilter.push(e.delta));
       case 'message':
         return this.output();
@@ -453,14 +455,13 @@ export class Session {
     t = this.block ? this.block.push(t, end) : unmarked(t);
     if (t && first && this.seg?.endsWithText()) this.out.text('\n\n');
     if (!t) {
-      if (end) this.heldSince = undefined; // a block that showed nothing (whitespace, SILENT, all filtered) leaves no stamp for the next
+      if (end) this.trail.drop(); // a block that showed nothing (whitespace, SILENT, all filtered) leaves no stamp for the next
       return;
     }
     if (t.trim()) this.spoke = true;
     this.timeline.closeRun();
     this.maybeFold();
-    this.out.text(t, this.heldSince);
-    this.heldSince = undefined;
+    this.out.text(t, this.trail.release());
   }
 
   /** Subagent lifecycle → the agents panel. Arrives during and after turns. */
@@ -520,7 +521,7 @@ export class Session {
     clearInterval(this.ticker), this.heldSteer.cancel();
     this.thinking.clear();
     this.timeline.endTurn(reason);
-    this.history = this.block = this.heldSince = undefined;
+    (this.history = this.block = undefined), this.trail.ended();
     const seg = this.seg;
     this.seg = undefined;
     this.busy = false;
@@ -580,7 +581,7 @@ export class Session {
 
   /** A brand-new session's first reply, above any output (thread.ts); posted once, never throws. */
   private intro() {
-    if (this.fresh) this.introducing ??= this.timed('intro', this.thread.intro(this.threadId, this.info.key));
+    if (this.fresh) this.introducing ??= this.timed('intro', this.thread.intro(this.threadId, sessionNames(this.info).buttonAddress));
     return this.introducing;
   }
 

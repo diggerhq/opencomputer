@@ -80,6 +80,8 @@ export interface SessionTap {
   readonly asks: Asks;
   /** send_file's record (files.ts). */
   readonly files: FileLog;
+  /** The log's id of the harness's open text block `id`, for telemetry to name it. */
+  textItem?(id: string): string;
   /** The last messages of the conversation, for one that goes on from them (../earlier.ts). */
   earlier(): string;
 }
@@ -110,6 +112,8 @@ const clip = (v: unknown): { value: unknown; truncated: boolean } => {
   const s = typeof v === 'string' ? v : JSON.stringify(v ?? null);
   return s.length <= TOOL_JSON_MAX ? { value: v ?? null, truncated: false } : { value: s.slice(0, TOOL_JSON_MAX), truncated: true };
 };
+/** What the agent said in a turn, however it ended. */
+const said = (t: OpenTurn) => t.texts.join('\n\n') || null;
 const count = (n: number | undefined) => Math.max(0, Math.round(n ?? 0));
 
 /**
@@ -147,6 +151,8 @@ export class Tap implements SessionTap {
   private costTotal = 0;
   private usedTokens: number | null = null;
   private rateAttempt = 0;
+  /** The turn whose compaction's start is recorded: the harness repeats its status while it runs. */
+  private compacting?: string;
   /** A background subagent that ended while no turn ran: the harness may start one for it. */
   private woke?: string;
   private status: string;
@@ -327,9 +333,9 @@ export class Tap implements SessionTap {
     const ending = !failure ? 'turn.completed' : cancelled ? 'turn.cancelled' : 'turn.failed';
     this.settle(t.id, ending);
     if (ending === 'turn.completed')
-      this.append('turn.completed', { text: t.texts.join('\n\n') || null, durationMs: count(this.now() - t.started), silent }, t.id);
-    else if (ending === 'turn.cancelled') this.append('turn.cancelled', { reason: reason ?? 'interrupted', forced: false, input: null }, t.id);
-    else this.append('turn.failed', { error: this.failure(failure!, t) }, t.id);
+      this.append('turn.completed', { text: said(t), durationMs: count(this.now() - t.started), silent }, t.id);
+    else if (ending === 'turn.cancelled') this.append('turn.cancelled', { reason: reason ?? 'interrupted', forced: false, input: null, text: said(t) }, t.id);
+    else this.append('turn.failed', { error: this.failure(failure!, t), text: said(t) }, t.id);
     this.closeTurn();
   }
 
@@ -343,7 +349,7 @@ export class Tap implements SessionTap {
     this.began();
     const t = this.cur!;
     this.settle(t.id, 'turn.failed');
-    this.append('turn.failed', { error: { code: 'model_unavailable', message: reason } }, t.id);
+    this.append('turn.failed', { error: { code: 'model_unavailable', message: reason }, text: null }, t.id);
     this.closeTurn();
   }
 
@@ -352,7 +358,7 @@ export class Tap implements SessionTap {
     const t = this.cur;
     if (!t) return false;
     this.settle(t.id, 'turn.cancelled');
-    this.append('turn.cancelled', { reason: this.cancelling ?? 'interrupted', forced: true, input: null }, t.id);
+    this.append('turn.cancelled', { reason: this.cancelling ?? 'interrupted', forced: true, input: null, text: said(t) }, t.id);
     this.closeTurn();
     return true;
   }
@@ -402,6 +408,10 @@ export class Tap implements SessionTap {
     return blockId;
   }
 
+  textItem(id: string): string {
+    return this.blockIdOf('text', id);
+  }
+
   /** What a text block shows of `delta` as it streams. Nothing is owed at its end: `message.completed` has all of it. */
   private streamed(id: string, delta: string): string {
     let block = this.unmarking.get(id);
@@ -421,6 +431,7 @@ export class Tap implements SessionTap {
     switch (e.t) {
       case 'request':
         if (e.usage) this.usedTokens = count(e.usage.input + (e.usage.cacheRead ?? 0) + (e.usage.cacheWrite ?? 0));
+        if (e.phase === 'first_token') this.compacting = undefined; // the next request: one that failed is over too
         if (e.phase === 'first_token' && t && t.firstTokenMs === null) t.firstTokenMs = count(this.now() - t.started);
         // Claude Code says nothing when it takes a steer in (/tmp/build084/claude-steer-signal-noreplay.ndjson): its next request carries it.
         if (e.phase === 'start' && t) for (const s of this.steers.splice(0)) this.append('turn.steered', { messageSeq: s.seq }, t.id, s.actor);
@@ -505,6 +516,11 @@ export class Tap implements SessionTap {
         return;
       case 'compaction':
         if (e.phase === 'start') this.log.delta({ type: 'session.compacting', turnId, data: {} });
+        if (e.phase === 'start' && t && this.compacting !== t.id) {
+          this.compacting = t.id;
+          this.append('session.compaction_started', {}, t.id);
+        }
+        if (e.phase === 'end') this.compacting = undefined;
         if (e.phase === 'end') this.append('session.compacted', { beforeTokens: e.before ?? null, afterTokens: null, auto: e.trigger !== 'manual' }, turnId);
         return;
       case 'turn_ended': {

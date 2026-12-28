@@ -153,17 +153,18 @@ describe("the principal in the assertion", () => {
   });
 });
 
-describe("the allowlist of tracks and threads", () => {
+describe("scopes of tracks and threads", () => {
 
-  it("refuses a new route to a credential without its scope", async () => {
+  // Managed-agents' route table holds each route's scope and refuses there; the edge asserts the credential's scopes.
+  it("leaves a route's scope to managed-agents and asserts the credential's", async () => {
     const { db, env } = seeded();
     const { key } = await addKey(db, { scopes: "sessions:read" });
-    const fetchMock = vi.fn();
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({}));
     vi.stubGlobal("fetch", fetchMock);
     const res = await worker.fetch(api("/work/overview", { headers: { "x-api-key": key } }), env, ctx());
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { error: { reason: string } }).error.reason).toBe("missing_scope");
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(assertedPrincipal(fetchMock)).toMatchObject({ scopes: ["sessions:read"] });
   });
 });
 
@@ -294,6 +295,48 @@ describe("the Mac app's sign-in: PKCE, refresh, devices", () => {
       const bad = await worker.fetch(new Request(authorizeURL(challenge, redirect), { headers: { cookie: await sessionCookie() } }), env, ctx());
       expect(bad.status).toBe(400);
     }
+  });
+
+  it("moves a signed-in app to another of its member's orgs", async () => {
+    const { db, env } = seeded();
+    const now = 1_790_000_000;
+    db.prepare(
+      "INSERT INTO orgs (id, name, slug, plan, home_cell, created_at, updated_at) VALUES ('org_two', 'Beta', 'beta', 'pro', 'c', ?, ?)",
+    ).run(now, now);
+    db.prepare("INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES ('org_two', ?, 'member', ?)").run(USER, now);
+    db.prepare(
+      "INSERT INTO orgs (id, name, slug, plan, home_cell, created_at, updated_at) VALUES ('org_other', 'Other', 'other', 'pro', 'c', ?, ?)",
+    ).run(now, now);
+    const { verifier, challenge } = await pkce();
+    const code = await codeFor(env, challenge);
+    const first = (await (
+      await worker.fetch(tokenRequest({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: REDIRECT }), env, ctx())
+    ).json()) as { access_token: string; refresh_token: string; device_id: string };
+
+    // The orgs it may move to, and which one it is in.
+    const listed = await worker.fetch(new Request(`${ORIGIN}/auth/app/orgs`, { headers: { authorization: `Bearer ${first.access_token}` } }), env, ctx());
+    expect(listed.status).toBe(200);
+    const { orgs } = (await listed.json()) as { orgs: { id: string; current: boolean }[] };
+    expect(orgs.map((o) => [o.id, o.current]).sort()).toEqual([[ORG, true], ["org_two", false]]);
+    expect((await worker.fetch(new Request(`${ORIGIN}/auth/app/orgs`), env, ctx())).status).toBe(401);
+
+    // Not to an org they are not in, and not with a token that is not theirs.
+    const refused = await worker.fetch(tokenRequest({ grant_type: "org_switch", refresh_token: first.refresh_token, org_id: "org_other" }), env, ctx());
+    expect(refused.status).toBe(403);
+    const forged = await worker.fetch(tokenRequest({ grant_type: "org_switch", refresh_token: "ocr_nope", org_id: "org_two" }), env, ctx());
+    expect(forged.status).toBe(400);
+
+    const res = await worker.fetch(tokenRequest({ grant_type: "org_switch", refresh_token: first.refresh_token, org_id: "org_two" }), env, ctx());
+    expect(res.status).toBe(200);
+    const moved = (await res.json()) as { access_token: string; refresh_token: string; device_id: string };
+    expect(moved.device_id).toBe(first.device_id);
+    expect(claims(moved.access_token)).toMatchObject({ org_id: "org_two", user_id: USER, dev: first.device_id });
+    expect(db.prepare("SELECT org_id FROM app_devices WHERE id = ?").get(first.device_id)).toEqual({ org_id: "org_two" });
+
+    // A lost reply: the old refresh token still works once, and now names the new org.
+    const lost = await worker.fetch(tokenRequest({ grant_type: "refresh_token", refresh_token: first.refresh_token }), env, ctx());
+    expect(lost.status).toBe(200);
+    expect(claims(((await lost.json()) as { access_token: string }).access_token)).toMatchObject({ org_id: "org_two" });
   });
 
   it("runs code, token, refresh and revoke end to end", async () => {

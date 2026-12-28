@@ -14,18 +14,20 @@ import { useList, useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { atOnce } from '../phone/nav'
 import { PHONE } from '../phone/use-phone'
-import { nameOf, scheduledView, threadView, underView, type ListView, type ThreadView } from '../store/views'
+import { nameOf, pinsOf, scheduledView, threadsOf, threadView, underView, type ListView, type ThreadView } from '../store/views'
 import type { Rows } from '../store/rows'
 import { linked } from '../store/passage'
 import { Hint } from './Acts'
 import { I } from './icons'
 import { when } from './day-label'
 import { Mk, TitleMk } from './Mark'
+import { keepItem, markDone, mayPin } from './thread-acts'
+import { useConfirm } from './use-confirm'
 import { MenuItems, type MenuItem } from './MenuButton'
 import { startThread } from './start-thread'
 
-// S1, design 026 4.1: the list. Things, then Loose, then the Earlier and Done
-// folds, each in `position` order, drawn as one virtual list so a long Earlier
+// S1, design 026 4.1: the list. Bots, then Threads (things and loose threads together, a
+// thing's mark a square), then the Earlier and Done folds, each in `position` order, drawn as one virtual list so a long Earlier
 // costs only what is on screen. A thing opens to show the threads under it.
 
 // A row; `data-sel` marks the open one, which J and K move from.
@@ -98,6 +100,8 @@ function Guides({ n, on }: { n: number; on: number }) {
 // room from its words: they fade out beneath it, and stay where they are. A
 // phone offers nothing there; its row is held instead.
 const LINK = 20
+const DONE = 22 // Mark done, left of the link
+const PIN = 22 // Pin, left of Mark done
 const FOLDER = 24 // the chevron of a thing
 const UNDER =
   'group-hover/row:[mask-image:linear-gradient(to_left,transparent_var(--over),black_calc(var(--over)+1rem))] group-has-[button:focus-visible]/row:[mask-image:linear-gradient(to_left,transparent_var(--over),black_calc(var(--over)+1rem))] phone:[mask-image:none]!'
@@ -193,7 +197,80 @@ function RowLink({ id, className }: { id: string; className?: string }) {
   )
 }
 
-// A right-click on a thread's row: its link, to the clipboard or straight into the open thread's box.
+// A thread opened from its row is opened to answer: its box takes the keys once its page is up. Not on a
+// touch screen, where focus would raise the keyboard over what the person came to read.
+function openToType(surface: ReturnType<typeof useSurface>, id: string) {
+  surface.openThread(id)
+  if (matchMedia('(hover: none)').matches) return
+  let tries = 20
+  const focus = () => {
+    const box = document.querySelector<HTMLElement>(`[data-draft="t:${id}"]`)
+    if (box) box.focus({ preventScroll: true })
+    else if (--tries > 0) requestAnimationFrame(focus)
+  }
+  requestAnimationFrame(focus)
+}
+
+// Mark done from the row, beside its link: the thread's own Done (⌘E), so it asks first where the thread
+// page does (threads still running under it, a thread waiting on the person) and Undo brings it back.
+function RowDone({ t, right }: { t: ThreadView; right: number }) {
+  const surface = useSurface()
+  const [confirm, dialog] = useConfirm()
+  return (
+    <>
+      <Hint label="Mark done">
+        {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events */}
+        <span
+          role="button"
+          tabIndex={-1}
+          aria-label="Mark this thread done"
+          data-row-done
+          className={ACT}
+          style={{ right }}
+          onClick={(e) => {
+            e.stopPropagation()
+            markDone(surface, t, confirm)
+          }}
+        >
+          {I.check}
+        </span>
+      </Hint>
+      {dialog}
+    </>
+  )
+}
+const canDone = (t: ThreadView) => !t.done && !t.bot
+
+// What a row offers under the pointer, other than its link, placed from the right by its own room.
+const ACT =
+  'text-faint hover:text-foreground hover:bg-foreground/8 pointer-events-none absolute top-1/2 grid size-5 -translate-y-1/2 cursor-pointer place-items-center rounded-sm opacity-0 transition-opacity duration-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 [&_svg]:size-3.5 [@media(hover:none)]:!hidden phone:hidden!'
+
+// Pin from the row, left of Mark done; on a pinned one, Unpin.
+function RowPin({ t, right }: { t: ThreadView; right: number }) {
+  const surface = useSurface()
+  const on = useS((s) => pinsOf(s.rows, s.me).includes(t.id))
+  return (
+    <Hint label={on ? 'Unpin' : 'Pin'}>
+      {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events */}
+      <span
+        role="button"
+        tabIndex={-1}
+        aria-label={on ? 'Unpin this thread' : 'Pin this thread'}
+        data-row-pin
+        className={ACT}
+        style={{ right }}
+        onClick={(e) => {
+          e.stopPropagation()
+          surface.pin(t.id, !on)
+        }}
+      >
+        {on ? I.unpin : I.keep}
+      </span>
+    </Hint>
+  )
+}
+
+// A right-click on a thread's row: Pin (or Keep in list), and its link, to the clipboard or straight into the open thread's box.
 // The menu is the app's own, at the pointer, as PhoneRowMenu's is at the row held.
 function RowMenu() {
   const surface = useSurface()
@@ -203,9 +280,12 @@ function RowMenu() {
   useEffect(() => {
     const menu = (e: MouseEvent) => {
       const row = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-slot=surface-list] [data-nav^="thread:"]') : null
-      if (!row || !surface.canLink) return
+      if (!row) return
+      const id = row.dataset.nav!.slice(7)
+      const t = threadView(surface.get().rows, surface.get().me, id)
+      if (!surface.canLink && !(t && keepItem(surface, t))) return
       e.preventDefault()
-      setAt({ id: row.dataset.nav!.slice(7), x: e.clientX, y: e.clientY })
+      setAt({ id, x: e.clientX, y: e.clientY })
       setShown(true)
     }
     document.addEventListener('contextmenu', menu)
@@ -222,8 +302,14 @@ function RowMenu() {
   }
   const items = (): MenuItem[] => {
     if (!at) return []
-    const list: MenuItem[] = [{ label: 'Copy link', onSelect: () => surface.copyLink({ thread: at.id }) }]
-    if (open && open !== at.id) list.push({ label: 'Link it in the box', onSelect: () => put(at.id) })
+    const list: MenuItem[] = []
+    const t = threadView(surface.get().rows, surface.get().me, at.id)
+    const keep = t && keepItem(surface, t)
+    if (keep) list.push(keep)
+    if (surface.canLink) {
+      list.push({ label: 'Copy link', onSelect: () => surface.copyLink({ thread: at.id }) })
+      if (open && open !== at.id) list.push({ label: 'Link it in the box', onSelect: () => put(at.id) })
+    }
     return list
   }
   return (
@@ -253,7 +339,10 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
   const rest = useRest(t.id)
   const drag = useDrag(t.id)
   const drop = useDrop(t.id, (sid) => surface.place(sid, t.id))
-  const line = t.thing ? t.under || t.line : t.line
+  // A loose thread is one line, so a thing (its status under its title) stands out without a word.
+  const line = t.thing ? t.under || t.line : ''
+  // Mark done's place from the right: past the chevron and the link, when there are.
+  const done = 10 + (kids ? FOLDER : 0) + (surface.canLink ? DONE : 0)
   return (
     <div
       className={cn(ROW, line ? 'py-1.5' : 'h-8', 'phone:h-auto phone:min-h-11')}
@@ -263,9 +352,9 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       data-sel={sel || undefined}
       data-mark={t.mark ?? ''}
       data-drop={drop.over || undefined}
-      onClick={() => surface.openThread(t.id)}
+      onClick={() => openToType(surface, t.id)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && e.target === e.currentTarget) surface.openThread(t.id)
+        if (e.key === 'Enter' && e.target === e.currentTarget) openToType(surface, t.id)
       }}
       {...rest}
       {...drag}
@@ -274,14 +363,14 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       {/* The stem's height leaves the same gap under the mark on one line as on two. */}
       {kids && <Stem level={1} on={open} className={line ? 'h-6' : 'h-2 phone:h-3'} />}
       {line ? (
-        <TitleMk mark={t.mark} className={cn('[&>span]:size-2', !t.mark && QUIET_IN)} />
+        <TitleMk mark={t.mark} square={t.thing} stack={t.thing && kids} className={cn('[&>span]:size-2', !t.mark && QUIET_IN)} />
       ) : (
-        <Mk mark={t.mark} className={cn(DOT_CLASS, !t.mark && QUIET)} />
+        <Mk mark={t.mark} square={t.thing} stack={t.thing && kids} className={cn(DOT_CLASS, !t.mark && QUIET)} />
       )}
       {/* A closed thing's chevron always shows, so it has its own room; an open one's comes with the pointer, and on a phone always. */}
       <span
         className={cn('min-w-0 flex-1', UNDER, kids && (open ? 'phone:pr-7.5' : 'pr-7.5'))}
-        style={over((surface.canLink ? LINK : 0) + (kids ? FOLDER : 0))}
+        style={over((surface.canLink ? LINK : 0) + (canDone(t) ? DONE : 0) + (mayPin(t) ? PIN : 0) + (kids ? FOLDER : 0))}
       >
         <span
           className={cn(
@@ -299,6 +388,8 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
           </span>
         )}
       </span>
+      {canDone(t) && <RowDone t={t} right={done} />}
+      {mayPin(t) && <RowPin t={t} right={done + (canDone(t) ? DONE : 0)} />}
       <RowLink id={t.id} className={cn(kids && 'right-8.5')} />
       {kids && (
         <Button
@@ -341,7 +432,7 @@ function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
       data-sel={sel || undefined}
       data-mark={t.mark ?? ''}
       data-drop={drop.over || undefined}
-      onClick={() => surface.openThread(t.id)}
+      onClick={() => openToType(surface, t.id)}
       {...rest}
       {...drag}
       {...drop.props}
@@ -351,11 +442,12 @@ function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
       <Mk mark={t.mark} className={cn(DOT_CLASS, !t.mark && QUIET)} />
       <span
         className={cn('min-w-0 flex-1 truncate', UNDER, t.unread && 'text-strong font-semibold')}
-        style={over(surface.canLink ? LINK : 0)}
+        style={over((surface.canLink ? LINK : 0) + (canDone(t) ? DONE : 0))}
         onPointerEnter={whole}
       >
         {t.title}
       </span>
+      {canDone(t) && <RowDone t={t} right={surface.canLink ? 32 : 10} />}
       <RowLink id={t.id} />
     </Pressable>
   )
@@ -377,7 +469,7 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
       style={{ paddingLeft: markAt(depth) }}
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}
-      onClick={() => surface.openThread(t.id)}
+      onClick={() => openToType(surface, t.id)}
       {...rest}
       {...drag}
     >
@@ -396,11 +488,12 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
   )
 }
 
-// Its bots' label, with the way to one more. The first is started from home's box (StartAs).
-function BotsLabel() {
+// Its bots' label, with the way to one more. There with no bots too, as that is where a person finds out that
+// there can be one: it then says what a bot is, and its "+" shows without the pointer.
+function BotsLabel({ none }: { none: boolean }) {
   const surface = useSurface()
   const phone = useIsPhone()
-  return (
+  const label = (
     <div className={cn(SEC, 'group/sec relative')}>
       Bots
       <Hint label="New bot">
@@ -408,7 +501,10 @@ function BotsLabel() {
           variant="ghost"
           size="icon-xs"
           tone="faint"
-          className="absolute right-1.5 bottom-0 opacity-0 transition-opacity group-hover/sec:opacity-100 focus-visible:opacity-100 phone:opacity-100 phone:after:absolute phone:after:-inset-x-2.5 phone:after:-top-3 phone:after:bottom-0 [@media(hover:none)]:opacity-100"
+          className={cn(
+            'absolute right-1.5 bottom-0 transition-opacity phone:after:absolute phone:after:-inset-x-2.5 phone:after:-top-3 phone:after:bottom-0',
+            !none && 'opacity-0 group-hover/sec:opacity-100 focus-visible:opacity-100 phone:opacity-100 [@media(hover:none)]:opacity-100',
+          )}
           aria-label="New bot"
           onClick={() => startThread(surface, phone ? atOnce : undefined, true)}
         >
@@ -417,15 +513,24 @@ function BotsLabel() {
       </Hint>
     </div>
   )
+  if (!none) return label
+  return (
+    <>
+      {label}
+      <p className="text-muted-foreground h-6 truncate px-2.5 text-meta">A bot looks after something for you.</p>
+    </>
+  )
 }
 
-function LooseLabel() {
+const PinnedLabel = () => <div className={SEC}>Pinned</div>
+
+function ThreadsLabel() {
   const surface = useSurface()
   // Dropped here, a thread goes out to the top.
   const drop = useDrop(null, (sid) => surface.place(sid, null))
   return (
     <div className={cn(SEC, 'rounded-md', drop.over && 'bg-row-selected')} {...drop.props}>
-      Loose
+      Threads
     </div>
   )
 }
@@ -451,9 +556,9 @@ function Scheduled({ n }: { n: number }) {
 
 // The list as rows, in the order they are drawn.
 type Row =
-  | { kind: 'sec'; key: string; label: string }
-  | { kind: 'bots'; key: string }
-  | { kind: 'loose'; key: string }
+  | { kind: 'bots'; key: string; none: boolean }
+  | { kind: 'pinned'; key: string }
+  | { kind: 'threads'; key: string }
   | { kind: 'top'; key: string; t: ThreadView; open: boolean; kids: boolean; apart: boolean; dim?: boolean }
   | { kind: 'kid'; key: string; t: ThreadView; kids: boolean }
   | { kind: 'finished'; key: string; parent: string; n: number; depth: number; open: boolean }
@@ -500,12 +605,13 @@ function rowsOf(list: ListView, s: Shown): Row[] {
     rows.push({ kind: 'top', key: `t:${t.id}`, t, open, kids, apart: levels(rows[rows.length - 1]) > 0, dim })
     if (open) under(t.id, 1)
   }
-  if (list.bots.length) rows.push({ kind: 'bots', key: 'sec:bots' })
+  rows.push({ kind: 'bots', key: 'sec:bots', none: !list.bots.length })
   for (const t of list.bots) top(t)
-  if (list.things.length) rows.push({ kind: 'sec', key: 'sec:things', label: 'Things' })
-  for (const t of list.things) top(t)
-  if (list.loose.length) rows.push({ kind: 'loose', key: 'sec:loose' })
-  for (const t of list.loose) top(t, true)
+  if (list.pinned.length) rows.push({ kind: 'pinned', key: 'sec:pinned' })
+  for (const t of list.pinned) top(t, !t.thing)
+  const threads = threadsOf(list)
+  if (threads.length) rows.push({ kind: 'threads', key: 'sec:threads' })
+  for (const t of threads) top(t, !t.thing)
   rows.push({ kind: 'gap', key: 'gap:scheduled' }, { kind: 'scheduled', key: 'scheduled', n: scheduledView(s.rows, s.me).length })
   if (list.earlier.length + list.earlierMore + list.done.length + list.doneMore) rows.push({ kind: 'gap', key: 'gap' })
   const earlier = list.earlier.length + list.earlierMore
@@ -541,14 +647,15 @@ const APART = { wide: 8, phone: 16 } // pt-2 phone:pt-4
 function sizeOf(r: Row): number {
   const phone = matchMedia(PHONE).matches
   switch (r.kind) {
-    case 'sec':
-    case 'bots':
-    case 'loose':
+    case 'pinned':
+    case 'threads':
       return 36
+    case 'bots':
+      return r.none ? 60 : 36
     case 'gap':
       return 10
     case 'top':
-      return ((r.t.thing && r.t.under) || r.t.line ? 49 : phone ? 44 : 32) + (r.apart ? APART[phone ? 'phone' : 'wide'] : 0)
+      return (r.t.thing && (r.t.under || r.t.line) ? 49 : phone ? 44 : 32) + (r.apart ? APART[phone ? 'phone' : 'wide'] : 0)
     case 'fold':
     case 'scheduled':
       return phone ? 44 : 32
@@ -584,11 +691,18 @@ function Slot({
       className={cn(
         'absolute top-0 left-0 w-full',
         easing && 'transition-transform duration-[120ms] ease-out motion-reduce:transition-none',
-        arrives && 'animate-in fade-in-0 fill-mode-backwards delay-[40ms] duration-[80ms] motion-reduce:animate-none',
       )}
       style={{ transform: `translateY(${start}px)` }}
     >
-      {children}
+      {/* The entrance is on an inner box: its keyframes set a transform, which on the slot
+          would replace the slot's own place and draw the row at the top of the list. */}
+      {arrives ? (
+        <div className="animate-in fade-in-0 slide-in-from-top-1 fill-mode-backwards delay-[40ms] duration-[140ms] ease-out motion-reduce:animate-none">
+          {children}
+        </div>
+      ) : (
+        children
+      )}
     </div>
   )
 }
@@ -612,7 +726,7 @@ export function List() {
   const synced = useS((s) => s.synced)
   const ref = useRef<HTMLDivElement>(null)
   const rows = rowsOf(list, shown)
-  const threads = rows.some((r) => r.kind !== 'gap' && r.kind !== 'scheduled')
+  const threads = rows.some((r) => r.kind !== 'gap' && r.kind !== 'scheduled' && r.kind !== 'bots')
 
   const folds = rows.flatMap((r) => ('open' in r && r.open ? [r.key] : [])).join(' ')
   const [ease, setEase] = useState({ folds, on: false, drawn: threads })
@@ -660,12 +774,12 @@ export function List() {
 
   const draw = (r: Row, on: number): ReactNode => {
     switch (r.kind) {
-      case 'sec':
-        return <div className={SEC}>{r.label}</div>
       case 'bots':
-        return <BotsLabel />
-      case 'loose':
-        return <LooseLabel />
+        return <BotsLabel none={r.none} />
+      case 'pinned':
+        return <PinnedLabel />
+      case 'threads':
+        return <ThreadsLabel />
       case 'gap':
         return <div className="h-2.5" />
       case 'top':
@@ -720,7 +834,9 @@ export function List() {
         {synced ? (
           <>
             <PaintMark of="list" />
-            <p className="text-muted-foreground mb-2.5 px-2 text-meta">Threads you start show up here.</p>
+            <p className="text-muted-foreground px-2.5 text-meta">Threads you start show up here.</p>
+            <BotsLabel none />
+            <div className="h-2.5" />
             <Scheduled n={0} />
           </>
         ) : (

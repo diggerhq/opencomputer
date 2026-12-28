@@ -46,6 +46,9 @@ export type Item =
   | { kind: 'subagents'; key: string; subs: SubRow[]; at: string }
   // A message the person sent Elsewhere from here (work 182): it stays, and says where it went (store/routes.ts).
   | { kind: 'sent'; key: string; op: OpRow; at: string }
+  // What another agent sent this thread (`from`: its thread), drawn as one line that opens to the whole of it:
+  // it is written for the agent here, not for the person (G4).
+  | { kind: 'passed'; key: string; text: string; from: string | null; at: string }
   // A line that is not a message: a structural change, "Stopped", a failure.
   | { kind: 'line'; key: string; text: string; tone: 'muted' | 'error'; at: string; undo?: string; undone?: boolean; fix?: Fix; open?: string }
 
@@ -62,7 +65,8 @@ export type Fix = 'credits' | 'keys'
 export type Delivery = 'sending' | 'queued' | 'waiting' | 'next' | 'failed'
 
 // What a waiting message waits behind: the step running longest, and since when.
-export type Behind = { title: string; since: string }
+// `compacting`: the conversation being compacted, which only Stop stops.
+export type Behind = { title: string; since: string; compacting?: true }
 
 // A subagent: its latest state, and its steps so far. `activity`: what it is
 // doing now, while it runs.
@@ -86,9 +90,12 @@ type Turn = {
   waited: number
   asks: Set<string>
   asking: string | null
+  // The compaction it waits for now.
+  compacting: Step | null
 }
 
-export type Step = { kind: 'step'; key: string; title: string; status: 'running' | 'done' | 'failed' }
+// `since`: when it began, for one whose time is shown while it runs.
+export type Step = { kind: 'step'; key: string; title: string; status: 'running' | 'done' | 'failed'; since?: string }
 
 // `text` of thinking is empty when the model hid it. `said`: where a message
 // of the turn, drawn in the conversation, falls among its steps.
@@ -177,10 +184,19 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
     let t = turns.get(id)
     if (!t) {
       for (const o of turns.values()) o.end ??= { at: e.createdAt, place: items.length, completed: false, silent: false, ms: null }
-      t = { id, entries: [], whole: begun.has(id), from: e.createdAt, said: [], end: null, waited: 0, asks: new Set(), asking: null }
+      t = { id, entries: [], whole: begun.has(id), from: e.createdAt, said: [], end: null, waited: 0, asks: new Set(), asking: null, compacting: null }
       turns.set(id, t)
     }
     return t
+  }
+  // The turn's compaction is over. Without its `session.compacted` it was stopped, or failed and the turn went on.
+  const compacted = (t: Turn | undefined, how: 'done' | 'stopped' | 'failed') => {
+    if (!t?.compacting) return
+    Object.assign(t.compacting, {
+      title: how === 'done' ? 'Compacted the conversation' : how === 'stopped' ? 'Compacting stopped before it finished' : 'Compact the conversation',
+      status: how === 'failed' ? 'failed' : 'done',
+    })
+    t.compacting = null
   }
   const resume = (t: Turn, at: string) => {
     if (t.asking) t.waited += Date.parse(at) - Date.parse(t.asking)
@@ -193,6 +209,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
     // One that ended silent has its line, also when nothing else of it is here.
     const t = silent ? turnOf(e) : turns.get(id)
     if (!t || t.end) return
+    compacted(t, e.type === 'turn.cancelled' ? 'stopped' : 'failed')
     resume(t, e.createdAt)
     t.end = { at: e.createdAt, place: items.length, completed: e.type === 'turn.completed', silent, ms }
   }
@@ -211,9 +228,8 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         // Journals before the computer stopped using the git author name carry " via Computer".
         const name = e.actor?.name?.replace(/ via Computer$/, '')
         if (!text && !attachments) break
-        // What another agent passes to a thread is a marked line, not the person speaking (G4).
         if (e.actor?.via === 'agent') {
-          if (text) items.push({ kind: 'line', key: messageKey(e), text, tone: 'muted', at: e.createdAt })
+          if (text) items.push({ kind: 'passed', key: messageKey(e), text, from: e.actor.id ?? null, at: e.createdAt })
         } else {
           const item: User = {
             kind: 'user',
@@ -239,6 +255,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         if (!text) break
         const item: Agent = { kind: 'agent', key: str(d.blockId) ?? e.id, text, at: e.createdAt }
         const turn = turnOf(e)
+        compacted(turn, 'failed')
         turn.said.push(items.length)
         turn.entries.push({ kind: 'said', key: `said-${item.key}`, text })
         items.push(item)
@@ -257,6 +274,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         if (!sub && (d.parentCallId || d.subagentId)) break
         const turn = sub ? null : turnOf(e)
         const callId = str(d.callId) ?? e.id
+        if (turn && e.type === 'tool.started') compacted(turn, 'failed')
         const status = e.type === 'tool.started' ? 'running' : e.type === 'tool.completed' ? 'done' : 'failed'
         if (!sub && status === 'running') running.set(callId, { title: str(d.title) ?? str(d.toolName) ?? 'Tool', since: e.createdAt, turnId: e.turnId ?? '' })
         else running.delete(callId)
@@ -324,9 +342,21 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       }
       case 'reasoning.completed': {
         if (d.parentCallId) break
+        compacted(turnOf(e), 'failed')
         turnOf(e).entries.push({ kind: 'thinking', key: e.id, text: str(d.text) ?? '', ms: typeof d.durationMs === 'number' ? d.durationMs : null })
         break
       }
+      // The turn waits while its conversation is compacted.
+      case 'session.compaction_started': {
+        const turn = turnOf(e)
+        if (turn.compacting || turn.end) break
+        turn.compacting = { kind: 'step', key: `compact-${e.id}`, title: 'Compacting the conversation', status: 'running', since: e.createdAt }
+        turn.entries.push(turn.compacting)
+        break
+      }
+      case 'session.compacted':
+        compacted(turns.get(e.turnId ?? ''), 'done')
+        break
       // Written by a track's agent before tracks went (design 026): old journals still hold them.
       case 'track.note': {
         const text = str(d.text)
@@ -394,9 +424,11 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
   const launches = new Set([...subs.values()].map((s) => `step-${s.sub.callId}`))
   const out = placed(items, [...turns.values()], launches, events[events.length - 1]?.createdAt ?? '')
   // Not read yet: last, with where each waits.
+  const compacting = [...turns.values()].find((t) => t.compacting && !t.end)?.compacting
   for (const u of unread) {
     let behind: Behind | undefined
-    if (!u.queued)
+    if (compacting) behind = { title: compacting.title, since: compacting.since!, compacting: true }
+    else if (!u.queued)
       for (const r of running.values()) if (r.turnId === u.turnId && (!behind || r.since < behind.since)) behind = { title: r.title, since: r.since }
     out.push({ ...u.item, state: u.queued ? 'next' : 'waiting', ...(behind ? { behind } : {}) })
   }
@@ -714,3 +746,7 @@ export function anchorKey(items: readonly Item[], events: readonly ApiEvent[], a
   for (const i of items) if (i.at <= e.createdAt) best = i.key
   return best ?? items[0]?.key ?? null
 }
+
+/** Whether the turn running now is compacting the conversation: a message waits for that, and only Stop stops it. */
+export const isCompacting = (events: readonly ApiEvent[]) =>
+  buildTranscript(events).some((i) => i.kind === 'work' && !i.settled && i.entries.some((e) => e.kind === 'step' && e.status === 'running' && !!e.since))

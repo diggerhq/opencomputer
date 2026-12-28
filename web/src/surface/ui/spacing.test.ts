@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { gapAbove, type RowKind } from './spacing'
 
-const KINDS: RowKind[] = ['user', 'agent', 'work', 'ask', 'file', 'subagents', 'sent', 'line', 'day']
+const KINDS: RowKind[] = ['user', 'agent', 'work', 'ask', 'file', 'subagents', 'sent', 'passed', 'line', 'day']
 
 describe('the space above a row', () => {
   it('a work line sits nearer its answer than the messages before it', () => {

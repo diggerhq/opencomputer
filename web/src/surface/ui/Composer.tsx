@@ -114,13 +114,13 @@ export function Composer({
   // do not take the focus, so the keyboard and the box's shape stay as they are under the finger.
   if (phone)
     return (
-      <div className={cn(FRAME, 'relative rounded-2xl p-1.5', className)} data-composer data-written={!!text || undefined}>
+      <div className={cn(FRAME, 'relative min-h-0 flex-initial rounded-2xl p-1.5', className)} data-composer data-written={!!text || undefined}>
         {above}
         <DraftChips draftKey={draftKey} ids={ids} />
         {/* Between the buttons is the box too: a tap there writes. The text itself is what a keyboard goes to. */}
         {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
         <div
-          className="flex flex-wrap items-center"
+          className="relative flex flex-none flex-wrap items-center"
           onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}
           onClick={(e) => e.target === e.currentTarget && e.currentTarget.querySelector<HTMLElement>('[data-draft]')?.focus()}
         >
@@ -128,7 +128,7 @@ export function Composer({
             <AttachButton onFiles={attach} className="relative order-1 size-9 after:absolute after:-inset-1.5 writing:order-2" onMouseDown={keepFocus} />
           )}
           {input}
-          {tools && <div className="order-2 hidden max-w-[calc(100%-5rem)] min-w-0 writing:flex">{tools}</div>}
+          {tools && <div className="order-2 hidden max-w-[calc(100%-7.5rem)] min-w-0 writing:flex">{tools}</div>}
           <PhoneSend
             ready={ready}
             stops={stops}

@@ -57,6 +57,8 @@ export interface SlackRpc {
   }>;
   /** Computer only, owed: a billing notice, told once (billing-notices.ts). */
   billing(n: BillingNotice): Promise<BillingNoticeResult>;
+  /** Computer only, owed once a session: its messages cannot be delivered. Told in its thread; nothing where it has none. */
+  held(sessionId: string): Promise<void>;
   /** Org only. Idempotent on `sessionId`. */
   announce(child: { sessionId: string; parent: string; brief: string }): Promise<{ threadKey: string }>;
   /** Org only, the echo of an occurrence (spec 40.6). */

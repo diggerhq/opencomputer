@@ -39,7 +39,7 @@ function listed(cwd: () => string, hooks: SessionHooks, send: FileSender, card: 
   return [
     sendFileTool(send),
     postCardTool(card),
-    ...(hooks.work ? [startThreadTool(cwd, hooks.work), ...threadTools(hooks.work), ...workTools(hooks.work), ...pageTools(hooks.work, hooks.page), ...reachTools(hooks.work), ...scheduleTools(hooks.work), ...docTools(hooks.work, hooks.start)] : []),
+    ...(hooks.work ? [startThreadTool(cwd, hooks.work, hooks.start), ...threadTools(hooks.work), ...workTools(hooks.work), ...pageTools(hooks.work, hooks.page), ...reachTools(hooks.work, hooks.start), ...scheduleTools(hooks.work), ...docTools(hooks.work, hooks.start)] : []),
     ...(hooks.work ? [deviceTool(hooks.work, hooks.secrets && ((layer, vars) => hooks.secrets!.layer(layer, vars)))] : []),
     ...(hooks.checkout ? [checkoutTool(hooks.checkout, () => linkRepoSkills(cwd()))] : []),
     ...(hooks.depsAdd ? [depsAddTool(hooks.depsAdd)] : []),

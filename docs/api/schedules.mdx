@@ -5,7 +5,7 @@ description: "A schedule on a session runs an instruction once or repeatedly, in
 
 In a thread, ask for it: "check this every weekday at 9, only tell me if something changed". The agent sets the schedule with its [`schedule`](/reference/agent-tools#work-tools) tool. In the app it shows under **Schedules** beside the thread, where a person can change it, pause it, run it now or stop it. All of them are under **Scheduled** in the sidebar, which also has examples to start from.
 
-A schedule's id is `sch_` followed by 16 characters, a run's is `run_` followed by 16. Fields of the `Schedule` and `ScheduleRun` objects: [API schema](/reference/api-schema#objects). For schedules defined in an agent project's code, see [Serverless Agents: Schedules](/agents/schedules).
+A schedule's id is `sch_` followed by 16 characters, a run's is `run_` followed by 16. Fields of the `Schedule` and `ScheduleRun` objects: [API schema](/reference/api-schema#objects).
 
 ## Create
 
@@ -93,4 +93,4 @@ Whoever can see the session reads its schedules with `sessions:read`; whoever ma
 
 On [Live](/api/live), `feed` with the kind `schedule` pushes a `Schedule` each time it changes. A run that starts or ends changes `lastRun`; read `schedules.runs.list` for the rest.
 
-{/* Sources: computer/schema/computer-api.v1.json (Schedule, ScheduleRun, schedules.*); services/managed-agents/src/actors/org/schedules.ts, schedule-result.ts, mutations/schedule.ts and limits.ts; services/managed-agents/src/http/api (schedule routes); computer/src/runner/schedule-tools.ts */}
+{/* Sources: opc/schema/computer-api.v1.json (Schedule, ScheduleRun, schedules.*); services/managed-agents/src/actors/org/schedules.ts, schedule-result.ts, mutations/schedule.ts and limits.ts; services/managed-agents/src/http/api (schedule routes); computer/src/runner/schedule-tools.ts */}

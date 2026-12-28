@@ -52,13 +52,17 @@ export const CATALOG = {
   'queue.retried': gateway('attempt'),
   'queue.failed': gateway('attempt'),
   'command.handled': gateway('command'),
-  'ack.done': gateway('indicator', 'call_ms'),
+  // Raw times, epoch ms: Slack's own of the message, the event received, the status asked for; `occurred_at`: confirmed. `dispatch_id`: the message's `tn_` id.
+  // `by`: `person`, or `agent` for a post into the thread from another one, which no person waits on.
+  'ack.done': gateway('indicator', 'by', 'call_ms', 'slack_sent_at', 'received_at', 'requested_at'),
   'links.resolved': gateway('count', 'timed_out', 'forwarded'),
   'dispatch.created': gateway('attempt'),
   // `wait_ms`: since the dispatch row was created (work 068); on the inbox path, since the entry was accepted.
   // Inbox path (the Computer's drain): dispatch_id = the inbox entry's id, session_key = the runner's key.
   'dispatch.sent': gateway('attempt', 'wait_ms', 'method'),
   'dispatch.parked': gateway('method'),
+  // Inbox path: the connected host's protocol cannot name this session truthfully; the entry stays owed (host-bridge.ts).
+  'dispatch.blocked': gateway('method', 'reason'),
   'dispatch.resent': gateway('attempt'),
   // Inbox path: the host's answer to a drained entry; duration_ms = frame sent → answer; outcome completed |
   // failed (refused, `code`) | timed_out (no answer in HOST_CALL_HELD_TIMEOUT_MS: the held-writes alert).

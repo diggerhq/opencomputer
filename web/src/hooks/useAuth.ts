@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { MeResponse, OrgInfo } from '../api/client'
+import type { OrgInfo } from '../api/client'
 
 export const ME_QUERY_KEY = ['me'] as const
 
@@ -9,7 +9,6 @@ export interface AuthUser {
   orgId: string
   orgs?: OrgInfo[]
   computerEnabled?: boolean
-  onboardingExperience?: MeResponse['onboardingExperience']
   /** When this membership started. Sharing events use it for `new_to_org`. */
   memberSince?: string
   authMode?: string

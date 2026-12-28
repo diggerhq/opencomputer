@@ -467,6 +467,8 @@ export async function agentRuntimeUsageInternal(
     microvm_id?: string;
     resource_tier?: string;
     quantity_seconds?: number;
+    segment_started_at?: string;
+    segment_ended_at?: string;
     close_reason?: string;
     idempotency_key?: string;
   };
@@ -489,12 +491,47 @@ export async function agentRuntimeUsageInternal(
   }
 
   try {
+    const customer = await getAutumnCustomer(env, p.org_id);
+    if (!customer) {
+      // No customer in Autumn, so tracking can never succeed. When D1 also
+      // says the org is not billed through Autumn, the segment is accepted
+      // unbilled and this line is the only record of it: it carries the whole
+      // segment, so the time can be totalled or billed from logs. Delivery is
+      // at least once, so a total counts each idempotency_key once. Otherwise
+      // (an Autumn org without its customer, an org D1 does not know) it is a
+      // fault and the sender retries. An org that has a customer is always
+      // tracked, whatever D1 says.
+      const org = await env.OPENCOMPUTER_DB.prepare("SELECT billing_provider FROM orgs WHERE id = ?1")
+        .bind(p.org_id)
+        .first<{ billing_provider: string }>();
+      if (org?.billing_provider !== "legacy") {
+        throw new Error(`no Autumn customer, billing_provider=${org?.billing_provider ?? "unknown org"}`);
+      }
+      console.log(
+        JSON.stringify({
+          event: "agent_runtime_usage_unbilled",
+          account_id: p.org_id,
+          billing_provider: org.billing_provider,
+          session_id: p.session_id,
+          deployment_id: p.deployment_id,
+          agent_id: p.agent_id,
+          microvm_id: p.microvm_id,
+          resource_tier: p.resource_tier,
+          quantity_seconds: p.quantity_seconds,
+          segment_started_at: p.segment_started_at,
+          segment_ended_at: p.segment_ended_at,
+          close_reason: p.close_reason,
+          idempotency_key: p.idempotency_key,
+        }),
+      );
+      return json({ ok: true, billed: false, org_id: p.org_id, session_id: p.session_id });
+    }
+
     // An org on a work-minute plan pays for this time in work minutes, and
     // past its pool $0.01 a minute from credits; anyone else keeps paying
     // agent runtime in credits. Either way one segment is one track under its
     // own key, so a retry that lands after a plan change is still dropped.
-    const customer = await getAutumnCustomer(env, p.org_id);
-    const workMinutes = customer?.balances?.[WORK_MINUTES_FEATURE_ID] !== undefined;
+    const workMinutes = customer.balances?.[WORK_MINUTES_FEATURE_ID] !== undefined;
     const skip = workMinutes
       ? LEASE_CLOSE_REASONS.has(p.close_reason ?? "")
       : p.close_reason === TURN_CLOSE_REASON;
@@ -509,7 +546,7 @@ export async function agentRuntimeUsageInternal(
       idempotencyKey: p.idempotency_key,
     });
     if (remaining !== null && remaining <= 0) await projectOrg(env, p.org_id);
-    else if (workMinutes && remaining !== null && customer && minutesInWarningBand(customer, remaining)) {
+    else if (workMinutes && remaining !== null && minutesInWarningBand(customer, remaining)) {
       const minutes = { ...customer.balances?.[WORK_MINUTES_FEATURE_ID], remaining };
       const after = { ...customer, balances: { ...customer.balances, [WORK_MINUTES_FEATURE_ID]: minutes } };
       await refreshWarning(env, p.org_id, after as AutumnCustomer);

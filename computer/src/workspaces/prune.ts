@@ -10,7 +10,7 @@ import path from 'node:path';
 import { log } from '../log.js';
 import type { Person, WorkspaceStatus } from '../protocol.js';
 import { rm } from './as-runner.js';
-import { errText, git, personRoot, retention, scriptsFor, serial } from './clones.js';
+import { errText, git, personRoot, retention, scriptsFor, serial, storageNames } from './clones.js';
 import { removeCodexHome } from './codex-homes.js';
 import { forkInfo } from './fork.js';
 import { clonesOf, lastUsed, realDir, worktrees } from './idle.js';
@@ -53,7 +53,7 @@ export async function pruneFork(forkPath: string): Promise<string | undefined> {
     });
   }
   await rm(forkPath);
-  if (key) await removeCodexHome(key); // its rollouts outlive nothing else of the session
+  if (key) await removeCodexHome(storageNames({ key }).codexName); // its rollouts outlive nothing else of the session
   return undefined;
 }
 

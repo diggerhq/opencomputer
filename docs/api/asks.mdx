@@ -76,4 +76,4 @@ The result is the closed ask and the `seq` of its `ask.closed` event. The prompt
 
 `asks.dismiss` (`POST /sessions/{id}/asks/{askId}/dismiss`) closes an ask with no answer; the agent reads it as a denial. An optional `message` (up to 2,000 characters) is passed along.
 
-{/* Sources: computer/schema/computer-api.v1.json (Ask, ApprovalAnswer, QuestionAnswer, DeclineAnswer, asks.*); computer/src/runner/api/asks.ts (close rules, invalid(), PLAN_EXIT_MODES, AskSpec kinds); computer/src/runner/api/api.ts; computer/src/runner/api/tap.ts (waiting status); computer/src/api/read-methods.ts (asks.list paging); computer/src/host/session-writer.ts; computer/src/wire/edge-auth.ts (scope) */}
+{/* Sources: opc/schema/computer-api.v1.json (Ask, ApprovalAnswer, QuestionAnswer, DeclineAnswer, asks.*); computer/src/runner/api/asks.ts (close rules, invalid(), PLAN_EXIT_MODES, AskSpec kinds); computer/src/runner/api/api.ts; computer/src/runner/api/tap.ts (waiting status); computer/src/api/read-methods.ts (asks.list paging); computer/src/host/session-writer.ts; computer/src/wire/edge-auth.ts (scope) */}

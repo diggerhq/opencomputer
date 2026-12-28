@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { CircleAlert, CircleCheck, Tag } from 'lucide-react'
@@ -10,7 +10,6 @@ import {
   billingPortal,
   billingSetup,
   getAutumnBilling,
-  getAgentSessionUsage,
   getBilling,
   getBillingInvoices,
   redeemPromoCode,
@@ -18,7 +17,6 @@ import {
   type AutumnBilling,
   type BillingPromo,
   type CheckoutFrom,
-  type AgentSessionUsageRow,
   type StripeInvoice,
 } from '@/api/client'
 import { PageHeader } from '@/components/page-header'
@@ -34,7 +32,6 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ResourceTable, type Column } from '@/components/resource-table'
 import { cn } from '@/lib/utils'
 import {
-  CENTS_PER_CREDIT,
   CREDIT_PACKS_USD,
   OVERAGE_USD_PER_MINUTE,
   PAID_PLANS,
@@ -45,7 +42,6 @@ import {
   TRIAL_MINUTES,
   billingOnrampV2Enabled,
   deepLinkedPlanFor,
-  formatCreditCount,
   formatMinutes,
   formatUsd,
   planChangeTiming,
@@ -483,8 +479,6 @@ function PrepaidPlan() {
         ) : null}
       </Panel>
 
-      <AgentUsageBreakdown usage={autumn?.modelUsage ?? null} />
-
       <ConfirmDialog
         open={openDialog?.kind === 'switch' && !!dialogPlan}
         onOpenChange={(open) => !open && closeDialog()}
@@ -653,7 +647,7 @@ function PlanPicker({
       <div className="mb-4">
         <h2 className="text-sm font-semibold">Plan</h2>
         <p className="text-muted-foreground mt-1 text-sm">
-          Work minutes cover your computer and automations. Past them, work
+          Work minutes cover your computer. Past them, work
           draws prepaid credits at ${OVERAGE_USD_PER_MINUTE}/min.
         </p>
       </div>
@@ -891,231 +885,6 @@ function CreditPacksCard({
   )
 }
 
-function ModelUsageCard({
-  usage,
-}: {
-  usage: AutumnBilling['modelUsage'] | null
-}) {
-  const status = usage?.status ?? 'off'
-  const enabled = usage?.enabled ?? false
-  const markupPct = ((usage?.markupBps ?? 0) / 100).toFixed(1)
-
-  return (
-    <Panel className="p-6">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="text-sm font-semibold">Model usage</h2>
-        <StatusBadge
-          status={
-            enabled ? 'success' : status === 'error' ? 'error' : 'stopped'
-          }
-          label={status}
-        />
-      </div>
-      <div className="flex items-baseline gap-2">
-        <span className="text-foreground font-mono text-3xl font-semibold">
-          {formatCost(usage?.billedCreditsCents ?? 0)}
-        </span>
-        <span className="text-muted-foreground text-xs">credits used</span>
-      </div>
-      <p className="text-muted-foreground mt-2 text-sm">
-        Serverless-agent models draw from the same prepaid credits balance as
-        agent runtime.
-      </p>
-      <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
-        <div>
-          <div className="text-muted-foreground text-xs">Provider cost</div>
-          <div className="text-foreground font-mono">
-            ${((usage?.providerSpendCents ?? 0) / 100).toFixed(2)}
-          </div>
-        </div>
-        <div>
-          <div className="text-muted-foreground text-xs">Markup</div>
-          <div className="text-foreground font-mono">{markupPct}%</div>
-        </div>
-        <div>
-          <div className="text-muted-foreground text-xs">Active keys</div>
-          <div className="text-foreground font-mono">
-            {usage?.activeKeyCount ?? 0}
-          </div>
-        </div>
-      </div>
-    </Panel>
-  )
-}
-
-const AGENT_RUNTIME_CENTS_PER_SECOND = (0.00315 * 100) / 60
-
-function sessionRuntimeSeconds(session: AgentSessionUsageRow): number {
-  return Object.values(session.runtimeSecondsByTier).reduce(
-    (total, seconds) => total + seconds,
-    0,
-  )
-}
-
-function billableModelUsage(
-  session: AgentSessionUsageRow,
-  billingStartedAt?: string | null,
-): { calls: number; providerCostUsd: number } {
-  const cutoff = billingStartedAt ? Date.parse(billingStartedAt) : NaN
-  const events = Number.isFinite(cutoff)
-    ? session.modelUsage.filter(
-        (event) => Date.parse(event.timestamp) >= cutoff,
-      )
-    : session.modelUsage
-  return {
-    calls: events.length,
-    providerCostUsd: events.reduce((total, event) => total + event.costUsd, 0),
-  }
-}
-
-function AgentUsageBreakdown({
-  usage,
-}: {
-  usage: AutumnBilling['modelUsage'] | null
-}) {
-  const { data, isLoading } = useQuery({
-    queryKey: ['agent-session-usage'],
-    queryFn: () => getAgentSessionUsage(100),
-    refetchInterval: 30_000,
-  })
-  const rows = data?.sessions ?? []
-  const markup = 1 + (usage?.markupBps ?? 0) / 10_000
-  const runtimeSeconds = rows.reduce(
-    (total, session) => total + sessionRuntimeSeconds(session),
-    0,
-  )
-  const runtimeCostCents = runtimeSeconds * AGENT_RUNTIME_CENTS_PER_SECOND
-
-  const columns: Column<AgentSessionUsageRow>[] = [
-    {
-      key: 'session',
-      header: 'Session',
-      cell: (session) => {
-        const content = (
-          <>
-            <div className="text-foreground max-w-sm truncate text-sm font-medium">
-              {session.title ?? 'Untitled session'}
-            </div>
-            <div className="text-muted-foreground mt-0.5 flex flex-wrap gap-x-2 font-mono text-xs">
-              <span>{session.projectName ?? 'Unknown project'}</span>
-              <span>{session.id}</span>
-              <span>{session.source}</span>
-              <span>{session.status}</span>
-            </div>
-          </>
-        )
-        return session.projectId ? (
-          <Link
-            to={`/projects/${encodeURIComponent(session.projectId)}/sessions/${encodeURIComponent(session.id)}`}
-            className="block min-w-0 link-hover"
-          >
-            {content}
-          </Link>
-        ) : (
-          <div className="min-w-0">{content}</div>
-        )
-      },
-    },
-    {
-      key: 'model',
-      header: 'Model',
-      align: 'right',
-      cell: (session) => {
-        const model = billableModelUsage(session, usage?.billingStartedAt)
-        return (
-          <div className="font-mono text-xs">
-            <div className="text-foreground">
-              {formatCost(model.providerCostUsd * 100 * markup)}
-            </div>
-            <div className="text-muted-foreground">
-              {model.calls} call{model.calls === 1 ? '' : 's'}
-            </div>
-          </div>
-        )
-      },
-    },
-    {
-      key: 'runtime',
-      header: 'Runtime',
-      align: 'right',
-      cell: (session) => {
-        const seconds = sessionRuntimeSeconds(session)
-        return (
-          <div className="font-mono text-xs">
-            <div className="text-foreground">
-              {formatCost(seconds * AGENT_RUNTIME_CENTS_PER_SECOND)}
-            </div>
-            <div className="text-muted-foreground">
-              {formatDuration(seconds)}
-            </div>
-          </div>
-        )
-      },
-    },
-    {
-      key: 'total',
-      header: 'Total',
-      align: 'right',
-      cell: (session) => {
-        const model =
-          billableModelUsage(session, usage?.billingStartedAt).providerCostUsd *
-          100 *
-          markup
-        const runtime =
-          sessionRuntimeSeconds(session) * AGENT_RUNTIME_CENTS_PER_SECOND
-        return (
-          <span className="text-foreground font-mono text-xs font-medium">
-            {formatCost(model + runtime)}
-          </span>
-        )
-      },
-    },
-  ]
-
-  return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <ModelUsageCard usage={usage} />
-        <Panel className="p-6">
-          <h2 className="text-sm font-semibold">Agent runtime usage</h2>
-          <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-foreground font-mono text-3xl font-semibold">
-              {formatCost(runtimeCostCents)}
-            </span>
-            <span className="text-muted-foreground text-xs">
-              credits · {formatDuration(runtimeSeconds)} in recent sessions
-            </span>
-          </div>
-          <p className="text-muted-foreground mt-2 text-sm">
-            Runtime is billed per second at the serverless-agent resource rate.
-          </p>
-        </Panel>
-      </div>
-
-      <Panel className="overflow-hidden">
-        <div className="px-6 pt-6">
-          <h2 className="text-sm font-semibold">Usage by agent session</h2>
-          <p className="text-muted-foreground mt-1 text-xs">
-            Recent serverless-agent sessions, split into model and runtime cost.
-            Organization totals remain the billing ledger of record.
-          </p>
-        </div>
-        <div className="mt-3">
-          <ResourceTable
-            columns={columns}
-            rows={rows}
-            rowKey={(session) => session.id}
-            loading={isLoading}
-            empty={
-              <EmptyState title="No serverless-agent usage to show yet." />
-            }
-          />
-        </div>
-      </Panel>
-    </div>
-  )
-}
-
 // Monthly cap options for automatic top-up, as a number of packs (the edge
 // requires the budget to be a whole multiple of the pack).
 const TOPUPS_PER_MONTH = [1, 2, 3, 5, 10]
@@ -1281,21 +1050,6 @@ function AutoTopupCard({
       />
     </Panel>
   )
-}
-
-function formatDuration(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m`
-  return `${(seconds / 3600).toFixed(1)}h`
-}
-
-// Usage in credits. Can be a fraction of a hundredth — show the real value
-// rather than 0.
-function formatCost(cents: number): string {
-  const credits = cents / CENTS_PER_CREDIT
-  if (credits <= 0) return '0'
-  if (credits < 0.01) return credits.toFixed(4)
-  return formatCreditCount(cents)
 }
 
 /* ── Invoices ─────────────────────────────────────────────────────────────── */

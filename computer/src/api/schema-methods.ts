@@ -39,7 +39,8 @@ export const SendResult = Schema.Struct({
 export const SessionResult = Schema.Struct({ session: Session, seq: Seq }).annotate({ identifier: 'SessionResult' });
 export const AskResult = Schema.Struct({ ask: Ask, seq: Seq }).annotate({ identifier: 'AskResult' });
 
-const ApprovalOrQuestion = Schema.Union([ApprovalAnswer, QuestionAnswer]);
+/** The body of `POST /sessions/{id}/asks/{askId}/answer`: the answer itself. */
+export const ApprovalOrQuestion = Schema.Union([ApprovalAnswer, QuestionAnswer]);
 /** Work 118, section 40.11: the Slack message a turn's input is, and the Slack button an answer is. Honoured only from the Slack actor (`via: 'slack'`). */
 const SlackTurn = Schema.Struct({
   userId: Schema.String,
@@ -52,9 +53,9 @@ const SlackTurn = Schema.Struct({
 });
 const SlackButton = Schema.Struct({ userId: Schema.String, value: Schema.String });
 
-/** Params and result of every method; `http` is the route of the same operation (`-` when WebSocket only). */
+/** Params and result of every method. Its HTTP route is the row of its name in managed-agents' route table; `socketOnly` ones have none. */
 export const METHODS = {
-  'sessions.get': { params: Schema.Struct({ ...sid, minSeq: Schema.optionalKey(Seq) }), result: Schema.Struct({ session: Session }), http: 'GET /sessions/{id}' },
+  'sessions.get': { params: Schema.Struct({ ...sid, minSeq: Schema.optionalKey(Seq) }), result: Schema.Struct({ session: Session }) },
   'sessions.update': {
     params: Schema.Struct({
       ...sid, ...idem,
@@ -66,28 +67,28 @@ export const METHODS = {
       archived: Schema.optionalKey(Schema.Boolean),
       metadata: Schema.optionalKey(Schema.Record(Schema.String.check(Schema.isMaxLength(40)), Schema.NullOr(Schema.String.check(Schema.isMaxLength(500))))),
     }),
-    result: SessionResult, http: 'PATCH /sessions/{id}',
+    result: SessionResult,
   },
-  'sessions.interrupt': { params: Schema.Struct({ ...sid, ...idem, turnId: Schema.optionalKey(TurnId) }), result: SessionResult, http: 'POST /sessions/{id}/interrupt' },
-  'sessions.compact': { params: Schema.Struct({ ...sid, ...idem, instructions: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(10_000))) }), result: SendResult, http: 'POST /sessions/{id}/compact' },
-  'sessions.suspend': { params: Schema.Struct({ ...sid, ...idem, ifIdle: Schema.optionalKey(Schema.Boolean) }), result: SessionResult, http: 'POST /sessions/{id}/suspend' },
-  'sessions.resume': { params: Schema.Struct({ ...sid, ...idem }), result: SessionResult, http: 'POST /sessions/{id}/resume' },
-  'turns.send': { params: Schema.Struct({ ...sid, ...idem, input: Input, ifBusy: Schema.optionalKey(IfBusy), turnId: Schema.optionalKey(TurnId), slack: Schema.optionalKey(SlackTurn) }), result: SendResult, http: 'POST /sessions/{id}/turns' },
+  'sessions.interrupt': { params: Schema.Struct({ ...sid, ...idem, turnId: Schema.optionalKey(TurnId) }), result: SessionResult },
+  'sessions.compact': { params: Schema.Struct({ ...sid, ...idem, instructions: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(10_000))) }), result: SendResult },
+  'sessions.suspend': { params: Schema.Struct({ ...sid, ...idem, ifIdle: Schema.optionalKey(Schema.Boolean) }), result: SessionResult },
+  'sessions.resume': { params: Schema.Struct({ ...sid, ...idem }), result: SessionResult },
+  'turns.send': { params: Schema.Struct({ ...sid, ...idem, input: Input, ifBusy: Schema.optionalKey(IfBusy), turnId: Schema.optionalKey(TurnId), slack: Schema.optionalKey(SlackTurn) }), result: SendResult },
   'turns.get': {
     params: Schema.Struct({ ...sid, turnId: TurnId, minSeq: Schema.optionalKey(Seq) }),
-    result: Schema.Struct({ turn: Turn }), http: 'GET /sessions/{id}/turns/{turnId}',
+    result: Schema.Struct({ turn: Turn }),
   },
-  'turns.cancel': { params: Schema.Struct({ ...sid, ...idem, turnId: TurnId }), result: Schema.Struct({ turn: Turn, seq: Seq }), http: 'POST /sessions/{id}/turns/{turnId}/cancel' },
+  'turns.cancel': { params: Schema.Struct({ ...sid, ...idem, turnId: TurnId }), result: Schema.Struct({ turn: Turn, seq: Seq }) },
   'asks.list': {
     params: Schema.Struct({ ...sid, status: Schema.optionalKey(Schema.String), limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))), cursor: Schema.optionalKey(Schema.String) }),
-    result: Schema.Struct({ asks: Schema.Array(Ask), nextCursor: Schema.NullOr(Schema.String) }), http: 'GET /sessions/{id}/asks',
+    result: Schema.Struct({ asks: Schema.Array(Ask), nextCursor: Schema.NullOr(Schema.String) }),
   },
-  'asks.get': { params: Schema.Struct({ ...sid, askId: AskId }), result: Schema.Struct({ ask: Ask }), http: 'GET /sessions/{id}/asks/{askId}' },
+  'asks.get': { params: Schema.Struct({ ...sid, askId: AskId }), result: Schema.Struct({ ask: Ask }) },
   'asks.answer': {
     params: Schema.Struct({ ...sid, ...idem, askId: AskId, answer: Schema.optionalKey(ApprovalOrQuestion), slack: Schema.optionalKey(SlackButton) }),
-    result: AskResult, http: 'POST /sessions/{id}/asks/{askId}/answer (body: the answer)',
+    result: AskResult,
   },
-  'asks.dismiss': { params: Schema.Struct({ ...sid, ...idem, askId: AskId, message: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))) }), result: AskResult, http: 'POST /sessions/{id}/asks/{askId}/dismiss' },
+  'asks.dismiss': { params: Schema.Struct({ ...sid, ...idem, askId: AskId, message: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))) }), result: AskResult },
   'subagents.list': {
     params: Schema.Struct({
       ...sid,
@@ -95,12 +96,12 @@ export const METHODS = {
       limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
       cursor: Schema.optionalKey(Schema.String),
     }),
-    result: Schema.Struct({ subagents: Schema.Array(Subagent), nextCursor: Schema.NullOr(Schema.String) }), http: 'GET /sessions/{id}/subagents',
+    result: Schema.Struct({ subagents: Schema.Array(Subagent), nextCursor: Schema.NullOr(Schema.String) }),
   },
-  'subagents.get': { params: Schema.Struct({ ...sid, subagentId: SubagentId }), result: Schema.Struct({ subagent: Subagent }), http: 'GET /sessions/{id}/subagents/{subagentId}' },
+  'subagents.get': { params: Schema.Struct({ ...sid, subagentId: SubagentId }), result: Schema.Struct({ subagent: Subagent }) },
   'subagents.stop': {
     params: Schema.Struct({ ...sid, ...idem, subagentId: SubagentId }),
-    result: Schema.Struct({ subagent: Subagent, seq: Seq }), http: 'POST /sessions/{id}/subagents/{subagentId}/stop',
+    result: Schema.Struct({ subagent: Subagent, seq: Seq }),
   },
   'events.list': {
     params: Schema.Struct({
@@ -112,7 +113,6 @@ export const METHODS = {
       types: Schema.optionalKey(Schema.String),
     }),
     result: Schema.Struct({ events: Schema.Array(Event), earlierTurns: Schema.NullOr(Schema.Array(Turn)), lastSeq: Seq, hasMore: Schema.Boolean }),
-    http: 'GET /sessions/{id}/events',
   },
   'terminals.open': {
     params: Schema.Struct({
@@ -123,15 +123,15 @@ export const METHODS = {
       tty: Schema.optionalKey(Schema.Boolean),
       term: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
     }),
-    result: Schema.Struct({ terminal: Schema.Struct({ id: TerminalId, channel: Count, stderrChannel: Schema.NullOr(Count) }) }), http: '-',
+    result: Schema.Struct({ terminal: Schema.Struct({ id: TerminalId, channel: Count, stderrChannel: Schema.NullOr(Count) }) }), socketOnly: true,
   },
   'terminals.resize': {
     params: Schema.Struct({ terminalId: TerminalId, cols: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })), rows: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })) }),
-    result: Schema.Struct({}), http: '-',
+    result: Schema.Struct({}), socketOnly: true,
   },
-  'terminals.eof': { params: Schema.Struct({ terminalId: TerminalId }), result: Schema.Struct({}), http: '-' },
-  'terminals.close': { params: Schema.Struct({ terminalId: TerminalId }), result: Schema.Struct({}), http: '-' },
-  ping: { params: Schema.Struct({}), result: Schema.Struct({ timing: Timing }), http: '-' },
+  'terminals.eof': { params: Schema.Struct({ terminalId: TerminalId }), result: Schema.Struct({}), socketOnly: true },
+  'terminals.close': { params: Schema.Struct({ terminalId: TerminalId }), result: Schema.Struct({}), socketOnly: true },
+  ping: { params: Schema.Struct({}), result: Schema.Struct({ timing: Timing }), socketOnly: true },
 } as const;
 
 const ScheduleWhenBody = Schema.Union([ScheduleAt, ScheduleCron]);
@@ -168,18 +168,18 @@ const ScheduleFilter = Schema.optionalKey(Schema.String.annotate({ description: 
 
 /** The operations that are HTTP only: the hosted API answers them, no socket and no runner. */
 export const HTTP_METHODS = {
-  'schedules.create': { params: Schema.Struct({ ...sid, ...idem, ...CreateScheduleBody.fields }), result: ScheduleWritten, http: 'POST /sessions/{id}/schedules' },
-  'schedules.list': { params: Schema.Struct({ ...sid, ...page, status: ScheduleFilter }), result: ScheduleList, http: 'GET /sessions/{id}/schedules' },
-  'schedules.listAll': { params: Schema.Struct({ ...page, status: ScheduleFilter, owner: Schema.optionalKey(Schema.String) }), result: ScheduleList, http: 'GET /schedules' },
-  'schedules.get': { params: Schema.Struct(scid), result: Schema.Struct({ schedule: Schedule }), http: 'GET /sessions/{id}/schedules/{scheduleId}' },
-  'schedules.update': { params: Schema.Struct({ ...scid, ...idem, ...UpdateScheduleBody.fields }), result: ScheduleWritten, http: 'PATCH /sessions/{id}/schedules/{scheduleId}' },
-  'schedules.end': { params: Schema.Struct({ ...scid, ...idem }), result: ScheduleWritten, http: 'POST /sessions/{id}/schedules/{scheduleId}/end' },
-  'schedules.runs.create': { params: Schema.Struct({ ...scid, ...idem }), result: Schema.Struct({ run: ScheduleRun, ...written }), http: 'POST /sessions/{id}/schedules/{scheduleId}/runs' },
+  'schedules.create': { params: Schema.Struct({ ...sid, ...idem, ...CreateScheduleBody.fields }), result: ScheduleWritten },
+  'schedules.list': { params: Schema.Struct({ ...sid, ...page, status: ScheduleFilter }), result: ScheduleList },
+  'schedules.listAll': { params: Schema.Struct({ ...page, status: ScheduleFilter, owner: Schema.optionalKey(Schema.String) }), result: ScheduleList },
+  'schedules.get': { params: Schema.Struct(scid), result: Schema.Struct({ schedule: Schedule }) },
+  'schedules.update': { params: Schema.Struct({ ...scid, ...idem, ...UpdateScheduleBody.fields }), result: ScheduleWritten },
+  'schedules.end': { params: Schema.Struct({ ...scid, ...idem }), result: ScheduleWritten },
+  'schedules.runs.create': { params: Schema.Struct({ ...scid, ...idem }), result: Schema.Struct({ run: ScheduleRun, ...written }) },
   'schedules.runs.list': {
     params: Schema.Struct({ ...scid, ...page, status: Schema.optionalKey(Schema.String.annotate({ description: 'Of a run\'s statuses, comma separated; omitted: all' })) }),
-    result: Schema.Struct({ runs: Schema.Array(ScheduleRun), nextCursor: Schema.NullOr(Schema.String) }), http: 'GET /sessions/{id}/schedules/{scheduleId}/runs',
+    result: Schema.Struct({ runs: Schema.Array(ScheduleRun), nextCursor: Schema.NullOr(Schema.String) }),
   },
-  'schedules.runs.get': { params: Schema.Struct({ ...scid, runId: ScheduleRunId }), result: Schema.Struct({ run: ScheduleRun }), http: 'GET /sessions/{id}/schedules/{scheduleId}/runs/{runId}' },
+  'schedules.runs.get': { params: Schema.Struct({ ...scid, runId: ScheduleRunId }), result: Schema.Struct({ run: ScheduleRun }) },
 } as const;
 
 export type Method = keyof typeof METHODS;

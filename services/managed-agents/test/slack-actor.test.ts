@@ -1,5 +1,5 @@
 import { createExecutionContext, env, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
 import { seal } from "../src/crypto/seal.js";
@@ -356,6 +356,62 @@ describe("the Slack actor: commands, buttons, held messages", () => {
     expect(await inSlack(org, (exec) => exec("SELECT COUNT(*) AS n FROM session_context"))).toEqual([{ n: 0 }]);
   });
 
+  it("opens the Access button's modal while Slack waits: the owner changes who drives with it, anyone else only reads", async () => {
+    const org = "org_access_button";
+    await linked(org);
+    const key = "T1:C1:620.1";
+    const sid = await sessionIdFor(key);
+    await slackOf(org).accept(message({ text: "start", ts: "620.1" }));
+    await settled(org);
+    await orgOf(org).set({ writers: ["user:slack:T1:U1", "user:slack:T1:U2"] });
+    const calls = await recordSlack(org, (method, body) => (method === "users.info" ? { ok: true, user: { id: body.user, team_id: "T1" } } : undefined));
+    const press = (user: string, k = key) =>
+      slackOf(org).interact(`P${user}`, { type: "block_actions", team: { id: "T1" }, user: { id: user }, trigger_id: "t1", channel: { id: "C1" }, container: { thread_ts: "620.1" }, actions: [{ action_id: `ac:${btoa(k).replace(/=+$/, "")}:open` }] });
+    const opened = async () => (await calls()).filter(([method]) => method !== "users.info");
+    const writersSet = async () => (await callsOf(orgOf(org))).filter((c) => c.method === "mutate").map((c) => c.args);
+
+    await press("U1");
+    const [[method, body]] = (await opened()) as [[string, { trigger_id: string; view: { submit?: unknown; private_metadata: string; blocks: unknown[] } }]];
+    expect(method).toBe("views.open");
+    expect(body).toMatchObject({ trigger_id: "t1", view: { callback_id: "access", submit: { text: "Save" } } });
+    expect(body.view.blocks).toMatchObject([{ type: "section" }, { element: { initial_option: { value: "people" } } }, { element: { initial_users: ["U2"] } }]);
+
+    // The owner saves: the writers are who the form names, the owner always among them.
+    const save = (user: string, who: string, people: string[] = []) =>
+      slackOf(org).interact(`S${user}`, {
+        type: "view_submission",
+        team: { id: "T1" },
+        user: { id: user },
+        view: { callback_id: "access", private_metadata: body.view.private_metadata, state: { values: { who: { v: { selected_option: { value: who } } }, people: { v: { selected_users: people } } } } },
+      });
+    expect(await save("U1", "people", ["U3"])).toEqual({});
+    expect(await save("U1", "owner", ["U3"])).toEqual({});
+    expect(await save("U1", "open")).toEqual({});
+    const sent = await writersSet();
+    expect(sent.map((args) => (args[1] as { args: unknown }).args)).toEqual([
+      { sid, writers: ["user:slack:T1:U1", "user:slack:T1:U3"] },
+      { sid, writers: ["user:slack:T1:U1"] },
+      { sid, writers: "members" },
+    ]);
+    // "Specific people" with nobody named changes nothing.
+    expect(await save("U1", "people")).toEqual({ errors: { people: expect.any(String) } });
+    expect(await writersSet()).toHaveLength(3);
+
+    // Someone else reads it, with nothing to submit; a submission made up anyway goes to Org as them, and its refusal shows.
+    await opened();
+    await press("U2");
+    const [[, read]] = (await opened()) as [[string, { view: Record<string, unknown> }]];
+    expect(read.view).toMatchObject({ callback_id: "access", blocks: [{ type: "section" }] });
+    expect(read.view.submit).toBeUndefined();
+    await orgOf(org).set({ mutateError: "not_found" });
+    expect(await save("U2", "open")).toEqual({ errors: { who: "Only <@U1> or an admin can change who drives this session." } });
+    expect((await writersSet()).at(-1)![0]).toMatchObject({ subject: "slack:T1:U2" });
+
+    // A thread with no session: said to the presser alone; the message the button is on stays.
+    await press("U1", "T1:C1:999.9");
+    expect(await opened()).toMatchObject([["chat.postEphemeral", { user: "U1" }]]);
+  });
+
   it("hands a held message's Slack file objects to the next turn with its poster, and an old row's names only (design 022 5.3)", async () => {
     const org = "org_held_files";
     await linked(org);
@@ -621,6 +677,21 @@ describe("the Slack actor: billing notices (Computer owes them)", () => {
     expect(await slackOf(org).billing({ ...warning, reason: "something_new" })).toBe("known");
   });
 
+  it("says in the thread, once, that its messages are held, and nothing where there is no thread or no token", async () => {
+    const org = "org_held_notice";
+    await thread(org, "cs_held1", "600.1");
+    const calls = await recordSlack(org);
+    await slackOf(org).held("cs_held1");
+    expect(await calls()).toEqual([]);
+    await linked(org);
+    await calls();
+    await slackOf(org).held("cs_api");
+    await slackOf(org).held("cs_held1");
+    await slackOf(org).held("cs_held1");
+    const posted = (await calls()).filter(([method]) => method === "chat.postMessage");
+    expect(posted).toEqual([["chat.postMessage", expect.objectContaining({ channel: "C1", thread_ts: "600.1", text: expect.stringContaining("start a new thread") })]]);
+  });
+
   it("a refused turn for credits takes the status and 👀 off, and leaves the paywall to `billing`", async () => {
     const org = "org_refused_credits";
     await linked(org);
@@ -841,13 +912,37 @@ describe("the Slack actor: alert events and Slack's rate limit", () => {
     const org = "org_ack_event";
     await linked(org);
     const posted = await telemetry(org);
-    await slackOf(org).accept(message({ text: "hi", ts: `${Math.floor(Date.now() / 1000)}.000100` }));
+    const ts = `${Math.floor(Date.now() / 1000)}.000100`;
+    await slackOf(org).accept(message({ text: "hi", ts }));
     await settled(org);
     const ack = await sent(posted, "ack.done");
     expect(ack).toMatchObject({ org_id: org, surface: "slack", outcome: "completed" });
     expect(ack.session_key).toMatch(/^T1:C1:/);
     expect(ack.duration_ms).toBeGreaterThanOrEqual(0);
-    expect(JSON.parse(ack.data)).toMatchObject({ indicator: "status" });
+    const data = JSON.parse(ack.data);
+    expect(data).toMatchObject({ indicator: "status", by: "person", slack_sent_at: Math.round(Number(ts) * 1000) });
+    // The id its turn runs under, and the message's times in order: `slack_chain` joins and subtracts these.
+    expect(ack.dispatch_id).toBe(await turnIdFor(ack.session_key, ts));
+    expect(data.received_at).toBeGreaterThan(0);
+    expect(data.requested_at).toBeGreaterThan(0);
+    expect(Date.parse(ack.occurred_at)).toBeGreaterThanOrEqual(data.requested_at);
+  });
+
+  it("says an agent's post into a thread is no person's message", async () => {
+    const org = "org_ack_agent";
+    await linked(org);
+    await slackOf(org).accept(message({ text: "lane 1", ts: "810.1" }));
+    await slackOf(org).accept(message({ text: "lane 2", ts: "820.1", channel: "C2" }));
+    await settled(org);
+    const poster = await sessionIdFor("T1:C1:810.1");
+    const agent = { org, subject: poster, kind: "agent", via: "agent", scopes: [], audiences: [], session: poster, admin: false, credential: { id: "k", expiresAt: null } };
+    // The test Slack's time for the post is 1970, so the event's duration is refused: the logged record has what was emitted.
+    const logged = vi.spyOn(console, "log");
+    await slackOf(org).post(agent as never, "T1:C2:820.1", "go ahead");
+    await settled(org);
+    const acks = logged.mock.calls.map(([line]) => JSON.parse(String(line))).filter((l) => l.event === "ack.done");
+    logged.mockRestore();
+    expect(acks.map((a) => a.by)).toEqual(["agent"]);
   });
 
   it("sends queue.failed (K7) and owed.dead when a message runs out of tries", async () => {

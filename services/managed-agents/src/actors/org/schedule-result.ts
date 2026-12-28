@@ -23,8 +23,8 @@ const UNCOUNTED: ReadonlySet<string> = new Set(["cancelled", "deleted"]);
 /** Whether the thread's harness itself waits for the person: a secret, a connection, an approval. Read from its log's summary, as it has no need. */
 const asks = (s: SessionRec | null, since = 0): boolean => s !== null && summaryOf(s).asks.some((a) => a.status === "open" && Date.parse(a.createdAt) >= since);
 
-/** How a turn ended. `said`: it said something to the thread's people, who are told of it (028 4.4), so a run it was is not quiet; true when its log does not say. */
-export type TurnEnd = { kind: string; turnId: string; said?: boolean };
+/** How a turn ended. `cause`: why it ran. `said`: it said something to the thread's people, who are told of it (028 4.4), so a run it was is not quiet; true when its log does not say. */
+export type TurnEnd = { kind: string; turnId: string; said?: boolean; cause?: string | null };
 
 const any = (tx: Tx, query: string, ...args: (string | number)[]): boolean => tx.sql.exec(`${query} LIMIT 1`, ...args).length > 0;
 
