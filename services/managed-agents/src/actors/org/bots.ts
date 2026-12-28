@@ -26,6 +26,7 @@ import { iso, isoOrNull } from "./iso.js";
 import { IDEM_TTL_MS } from "./limits.js";
 import { docOf } from "./mutations/doc.js";
 import { runMutation } from "./mutations/run.js";
+import { makeBot } from "./mutations/thread.js";
 import { readNeed, shownNeeds } from "./needs.js";
 import { parse } from "./parse-json.js";
 import { descendantsOf, isConversation, readSession, topOf, type SessionRec } from "./records.js";
@@ -307,7 +308,9 @@ function create(tx: Tx, p: Principal, w: Extract<BotWrite, { op: "create" }>, ed
   const made = createSession(sql, tx.now, p, { ...w.body, id: edge.id, ...(edge.person ? { person: edge.person } : {}), ...(edge.trace ? { trace: edge.trace } : {}) }, "", edge.machine, edge.surfaces);
   if (!made.ok) return made;
   const bot = readSession(sql, made.session.id)!;
-  const refused = mutation(tx, p, "thread.bot", { sid: bot.id, bot: true }) ?? (w.doc ? saveDoc(tx, p, bot, docOf(sql, bot).rev, w.doc) : null);
+  // Not as an op: it was never a thread that an Undo could bring back.
+  const bound = makeBot(tx, p, { sid: bot.id, bot: true }, true);
+  const refused = (bound.ok ? null : refusedAs(bound)) ?? (w.doc ? saveDoc(tx, p, bot, docOf(sql, bot).rev, w.doc) : null);
   if (refused) return refused;
   return { ok: true, op: "bot", bot: botView(sql, readSession(sql, bot.id)!), made: true };
 }
