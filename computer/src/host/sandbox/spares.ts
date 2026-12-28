@@ -285,7 +285,7 @@ export function sandboxSpares(d: SpareDeps) {
     const mountMs = Date.now() - t0;
     const done = tm.start('fork.done', f);
     try {
-      const p = await d.workspace.prepare(id, names);
+      const p = await d.workspace.prepare(id, names, { failOnTimeout: true });
       done.end({ outcome: 'completed', data: forkData(p) });
       return { record: p.record, run, session, api, readyMs, mountMs, addMs: p.times.addMs };
     } catch (e) {
