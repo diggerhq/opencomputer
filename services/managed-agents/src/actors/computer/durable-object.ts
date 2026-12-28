@@ -1370,7 +1370,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const next = [...this.ctx.storage.sql.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM alarms")][0]?.at;
     if (next === null || next === undefined) return;
     const current = await this.ctx.storage.getAlarm();
-    if (current === null || next < current) await this.ctx.storage.setAlarm(next);
+    if (current === null || next < current) await this.setAlarmAt(next);
+  }
+
+  /**
+   * The one place the platform's alarm is set. A stored time that is due, or is zero or less (which
+   * the platform refuses, failing whoever asked), means "now": the alarm runs a moment from here.
+   */
+  private async setAlarmAt(at: number): Promise<void> {
+    await this.ctx.storage.setAlarm(Math.max(at, Date.now() + 1));
   }
 
   override async alarm(): Promise<void> {
@@ -1435,7 +1443,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       this.hostDialed();
     }
     const next = [...this.ctx.storage.sql.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM alarms")][0]?.at;
-    if (next !== null && next !== undefined) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1));
+    if (next !== null && next !== undefined) await this.setAlarmAt(next);
   }
 
   /**

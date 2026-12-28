@@ -101,6 +101,20 @@ async function readySmall(org: string): Promise<Stub> {
   return stub;
 }
 
+describe("the alarm", () => {
+  it("is armed for now when a stored time is zero, instead of failing the caller", async () => {
+    // The platform refuses an alarm time of zero or less. A row that says so is due: it must run, not throw.
+    const stub = computers().get(computers().idFromName("org_alarm_zero"));
+    const armed = await inside(stub, async (instance, state) => {
+      await state.storage.setAlarm(Date.now() + 60_000);
+      state.storage.sql.exec("INSERT INTO alarms (purpose, at) VALUES ('lifecycle', 0) ON CONFLICT(purpose) DO UPDATE SET at = 0");
+      await instance.armAlarm();
+      return (await state.storage.getAlarm())! - Date.now();
+    });
+    expect(armed).toBeLessThan(1000);
+  });
+});
+
 describe("a start is bounded by the host's dial", () => {
   it("rebuilds the VM of a ready machine whose host never dialed, once, then reports the waiting entries", async () => {
     const stub = await readySmall("org_never_dialed");
