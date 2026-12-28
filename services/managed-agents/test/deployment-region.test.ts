@@ -111,3 +111,25 @@ describe("session objects beside the hosts (design 029, S4)", () => {
     expect(getByName).toHaveBeenLastCalledWith("org_1");
   });
 });
+
+describe("the host redials during a move", () => {
+  it("follows the old name, waits a bounded time, then gives the host a retryable answer", async () => {
+    vi.useFakeTimers();
+    try {
+      const old = "org_wait_for_arrival";
+      // The rule first: the stub asks `machine:<org>` first, so here that one points back and the old name is the one arriving.
+      const rule = `machine:${old}`;
+      const dial = vi.fn(async (name: string) => new Response(name === rule ? `computer_moved:${old}` : "computer_arriving", { status: 409 }));
+      const namespace = { getByName: (name: string) => ({ fetch: () => dial(name) }) };
+      const request = besideHosts(namespace, old, { COMPUTERS: namespace }).fetch();
+      await vi.advanceTimersByTimeAsync(8_250);
+      const response = await request;
+      expect(response.status).toBe(503);
+      expect(response.headers.get("retry-after")).toBe("1");
+      expect(dial.mock.calls.filter(([name]) => name === rule)).toHaveLength(1);
+      expect(dial.mock.calls.length).toBeGreaterThan(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

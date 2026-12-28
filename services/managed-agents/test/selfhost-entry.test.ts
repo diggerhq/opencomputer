@@ -99,12 +99,15 @@ describe("self-hosted gateway: an install from before the rule's name", () => {
     expect(failed).toContain("could not be taken back");
     expect(await status(stuck)).toMatchObject({ movedTo: `machine:${stuck}` });
     expect(await status(`machine:${stuck}`)).toMatchObject({ arrivingFrom: stuck });
-    // The next start (a new process: the object is built again) finds the new object arriving and resumes the move.
+    // The next start (a new process: both objects built again) finds the take-back begun and finishes it; the one after moves.
+    await inside(stuck, (_instance, state) => void state.storage.sql.exec("DELETE FROM _move WHERE key = 'emptiedAt'"));
     await inside(`machine:${stuck}`, async (_instance, state) => {
       state.storage.sql.exec("DROP TRIGGER page_fails");
       await state.storage.sync();
       state.abort("restarted");
     }).catch(() => undefined);
+    expect(await moveAtStart({ ...env, BLUE_ACCOUNT_ID: stuck } as never)).toBe("back");
+    expect(await status(stuck)).toMatchObject({ movedTo: null });
     expect(await moveAtStart({ ...env, BLUE_ACCOUNT_ID: stuck } as never)).toBe("moved");
     expect(await inside(`machine:${stuck}`, (instance) => instance.setting("kept"))).toBe("yes");
   });

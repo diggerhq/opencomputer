@@ -435,6 +435,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private billingRun?: Promise<void>;
   /** Frozen, arriving or in use (move.ts). Set last in the constructor: the door stays open while the object is built. */
   private move?: MoveState;
+  private copying?: Promise<Arrival>;
 
   constructor(ctx: DurableObjectState, env: ComputerEdgeEnv) {
     super(ctx, env);
@@ -779,8 +780,12 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (!state.movedTo && !state.arrivingFrom) {
       if (!ComputerDurableObject.movable(this.ctx.id.name ?? "", to)) throw new Error("move: not this object's other name");
       const lifecycle = this.lifecycle.row()?.state;
+      // A billing tick consumes its alarm before awaiting delivery and restores it afterwards.
+      if (this.billingRun) throw new Error("move: busy (billing)");
       if (lifecycle && MOVE_REFUSED_IN.has(lifecycle)) throw new Error(`move: busy (${lifecycle})`);
-      const running = [...this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE status IN ('starting', 'busy') OR subagents > 0")][0]?.n ?? 0;
+      const running = [...this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE status IN ('starting', 'busy') OR subagents > 0 OR active_turn_id IS NOT NULL")][0]?.n ?? 0;
+      // The dispatch can already be on its way to the host before the first busy report or log entry.
+      if (!force && this.api.owes()) throw new Error("move: busy (dispatch)");
       if (running && !force) throw new Error(`move: busy (${running} running)`);
     }
     return moveFreeze(this.ctx, state, to, attempt);
@@ -854,18 +859,23 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const self = this.ctx.id.name ?? "";
     if (!ComputerDurableObject.movable(from, self)) throw new Error("move: not this object's other name");
     if (!state.arrivingFrom && state.movedTo !== from && (this.setting("accountId") || this.lifecycle.row())) throw new Error("move: this object is in use");
+    // Concurrent operator retries must not both clear, page and commit the same tables.
+    if (this.copying) return this.copying;
     const source = (): MoveSource => {
       const stub = this.exactly(from);
       return { moveFreeze: (to, attempt) => stub.moveFreeze(to, attempt, force), moveTables: () => stub.moveTables(), movePage: (table, after, max) => stub.movePage(table, after, max) };
     };
-    const arrival = await moveArrive(this.ctx, state, from, self, source, async () => {
+    this.copying = moveArrive(this.ctx, state, from, self, source, async () => {
       // The alarm looks at once: it re-arms from the copied `alarms` and starts the wait for the host's dial.
       await this.ctx.storage.setAlarm(Date.now() + 1);
     }, again);
-    sql.exec("INSERT OR REPLACE INTO _move (key, value) VALUES ('arrival', ?)", JSON.stringify(arrival));
-    await this.ctx.storage.sync();
-    this.ctx.abort("computer arrived");
-    return arrival;
+    try {
+      const arrival = await this.copying;
+      this.ctx.abort("computer arrived");
+      return arrival;
+    } finally {
+      this.copying = undefined;
+    }
   }
 
   /** The Computer of exactly this name, wherever its organization answers now. */
