@@ -15,3 +15,7 @@ npm run build   # static site in out/
 `out/` is a plain static site: deploy it to any static host. `_redirects` is read by Cloudflare Pages and Netlify; other hosts use the redirect pages.
 
 `/llms.txt`, `/llms-full.txt` and a Markdown copy of each page (`/llms.mdx/<path>.md`, behind the Copy page button) are generated with the site.
+
+## Deploying
+
+`docs/wrangler.jsonc` is a Cloudflare Worker (`opencomputer-docs`) that serves `out/` as static assets; `_redirects` there holds the redirects. The Docs workflow uploads each same-repo pull request as a preview at `https://pr-<number>-opencomputer-docs.mo-b8f.workers.dev` (and comments the link) and deploys on every push to `main`. It needs the repository secret `CLOUDFLARE_DOCS_TOKEN` (Workers Scripts: Edit). By hand: `npm run build && npx wrangler deploy`.
