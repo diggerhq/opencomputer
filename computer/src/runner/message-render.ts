@@ -10,6 +10,9 @@
 import type { AnyChunk } from '@slack/types';
 import type { Item, Shown, Task, TaskStatus } from './message-writer.js';
 
+// A task id must never name an inherited property, even after a JSON round trip.
+export const taskKey = (id: string) => `task:${id}`;
+
 export const clip = (s: string | undefined, n: number) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s);
 
 /** A card as a chunk. `sent`: per card, what the message already shows of it, kept up here. */
@@ -20,14 +23,14 @@ export function taskChunk(t: Task, sent: Shown): AnyChunk[] {
     const title = [t.title, t.details, t.elapsed, line(t.output)].filter(Boolean).join(' · ');
     return [{ type: 'task_update', id, title: clip(title, 250)!, status: t.status }];
   }
-  const prev = sent[id] ?? { details: '', output: '' };
+  const prev = sent[taskKey(id)] ?? { details: '', output: '' };
   const details = clip(t.details, 250) ?? '';
   const output = clip(t.output, 250) ?? '';
   // Only extend what is shown; a changed text can't be taken back.
   const more = (was: string, now: string) => (now.startsWith(was) ? now.slice(was.length) : '');
   const dd = more(prev.details, details);
   const od = more(prev.output, output);
-  sent[id] = { details: prev.details + dd, output: prev.output + od };
+  sent[taskKey(id)] = { details: prev.details + dd, output: prev.output + od };
   return [{ type: 'task_update', id, title: clip(t.title, 250)!, status: t.status, ...(dd ? { details: dd } : {}), ...(od ? { output: od } : {}) }];
 }
 

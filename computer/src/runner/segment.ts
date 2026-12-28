@@ -28,7 +28,7 @@ import type { WebClient } from '@slack/web-api';
 import type { KnownBlock } from '@slack/types';
 import { log } from '../log.js';
 import { clip } from './message-render.js';
-import { cards, endsWithText, type Input, type Intent, isEmpty, isFull, isOpened, type Item, openTasks, step, type Task, type Writer, writer } from './message-writer.js';
+import { appendText, cards, endsWithText, type Input, type Intent, isEmpty, isFull, isOpened, type Item, openTasks, step, type Task, type Writer, writer } from './message-writer.js';
 import { placeholderWrites, queuedSince, textQueuedSince, textSources } from './surface-meter.js';
 import { joined, type TextSource } from './text-source.js';
 
@@ -102,7 +102,8 @@ export class Segment {
     this.since ??= now;
     this.textSince = Math.min(source?.made ?? now, this.textSince ?? now);
     if (source) this.source = joined(this.source, source);
-    this.feed({ type: 'text', delta, at: now });
+    const wake = appendText(this.w, delta, now);
+    if (wake !== undefined) this.arm(wake);
   }
 
   /** Tasks still running in this message (so a rotation can mark them as moved). */
@@ -163,14 +164,17 @@ export class Segment {
     const out = step(this.w, input);
     if (out.streaming === false) nativeStreaming = false;
     if (this.w.due === undefined && this.timer) this.timer = void clearTimeout(this.timer);
-    if (out.wake !== undefined)
-      this.timer = setTimeout(() => {
-        this.timer = undefined;
-        this.feed({ type: 'wake', at: performance.now() });
-      }, out.wake);
+    if (out.wake !== undefined) this.arm(out.wake);
     if (out.intent) this.busy = this.run(out.intent);
     if (out.settled !== undefined) this.settle?.(out.settled);
     return out;
+  }
+
+  private arm(delay: number) {
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      this.feed({ type: 'wake', at: performance.now() });
+    }, delay);
   }
 
   private async run(intent: Intent) {
