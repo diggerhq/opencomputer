@@ -238,7 +238,7 @@ const previews = servedPreviews(env.SP_PREVIEW_SOCKET, {
 // The public API as this session's agent (section 41): the key is the token socket's, bound to the session. What a
 // tool call sends carries that call's anchor (design 026 5.1), from the tap of the session's API writer.
 const work: Work = {
-  api: anchoredApi(cloudApi({ key: () => askKey(env.SP_TOKEN_SOCKET!) }), () => api?.api.tap.anchors),
+  api: anchoredApi(cloudApi({ key: (refused) => askKey(env.SP_TOKEN_SOCKET!, refused) }), () => api?.api.tap.anchors),
   role: () => ss?.role,
   session: () => workSession(ss),
 };
