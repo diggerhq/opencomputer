@@ -68,6 +68,21 @@ const result = (o: { result?: unknown; error?: unknown }) => {
 };
 
 describe('SessionApi', () => {
+  // This state-machine contract is what the app and home feed use to distinguish failure from completion.
+  it.each(['done', 'insufficient_credits', 'error_during_execution'])('records a credit refusal as a failed turn when the harness ends with %s', async (detail) => {
+    const w = await world();
+    await w.call('turns.send', { input: 'hello' });
+    await w.t.feed(w.T.first(), { t: 'limit', kind: 'credits' }, { t: 'turn_ended', reason: detail === 'done' ? 'done' : 'error', ...(detail !== 'done' ? { detail } : {}) });
+    expect(w.of('turn.completed')).toHaveLength(0);
+    expect(w.of('turn.cancelled')).toHaveLength(0);
+    expect(w.of('turn.failed')).toMatchObject([{ data: { error: { code: 'insufficient_credits', message: expect.stringContaining('credit limit') } } }]);
+    // A successful follow-up has no stale credit failure.
+    await w.call('turns.send', { input: 'try again' });
+    await w.t.feed(w.T.first(), ...w.T.text('0', 'hello'), w.T.done());
+    expect(w.of('turn.completed')).toHaveLength(1);
+    expect(w.of('turn.failed')).toHaveLength(1);
+  });
+
   it('a block reusing an earlier message\'s index (Claude restarts them per message) gets a fresh blockId, so its deltas still stream', async () => {
     const w = await world();
     const got: { type: string; data: unknown }[] = [];

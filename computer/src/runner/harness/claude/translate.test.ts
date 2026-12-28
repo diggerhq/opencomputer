@@ -1,6 +1,6 @@
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, it } from 'vitest';
-import { Translator } from './translate.js';
+import { isOutOfCredits, Translator } from './translate.js';
 
 const assistant = (text: string, extra: Record<string, unknown> = {}) =>
   ({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text }] }, ...extra }) as unknown as SDKMessage;
@@ -47,15 +47,25 @@ describe('Translator', () => {
     expect(end({ is_error: true })).toMatchObject({ reason: 'error', detail: 'api_error' });
     t.translate(assistant('API Error: 500', { error: 'unknown' }));
     expect(end()).toMatchObject({ reason: 'error', detail: 'unknown' });
-    // A message that recovered, a subagent's error, credits and a denied model end it `done`: the last two say why themselves.
+    // A recovered request and a subagent's error do not fail the main turn; a credit refusal does.
     t.translate(assistant('', { error: 'max_output_tokens' }));
     t.translate(assistant('continued'));
     expect(end()).toEqual(expect.objectContaining({ reason: 'done' }));
     t.translate(assistant('API Error: 500', { error: 'server_error', parent_tool_use_id: 'task1' }));
     expect(end()).not.toHaveProperty('detail');
     t.translate(assistant('API Error: 402 requires more credits', { error: 'billing_error' }));
-    expect(end({ is_error: true })).toMatchObject({ reason: 'done' });
+    expect(end({ is_error: true })).toMatchObject({ reason: 'error', detail: 'insufficient_credits' });
     t.translate(assistant('model not allowed', { error: 'model_not_found' }));
     expect(end({ is_error: true })).toMatchObject({ reason: 'done' });
   });
+});
+
+// Credit detection controls billing notices and must distinguish a capped key from invalid credentials.
+it.each([
+  ['API Error: 402 requires more credits', true],
+  ['API Error: 403 {"error":{"message":"Key limit exceeded (total limit)."}}', true],
+  ['API Error: 403 invalid API key', false],
+])('classifies %s as a credit refusal: %s', (text, expected) => {
+  expect(isOutOfCredits(assistant(text, { error: 'authentication_failed' }))).toBe(expected);
+  expect(isOutOfCredits(assistant(text, { parent_tool_use_id: 'task1' }))).toBe(false);
 });

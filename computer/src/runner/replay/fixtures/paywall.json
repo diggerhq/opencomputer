@@ -260,8 +260,8 @@
     "actor": null,
     "data": {
      "error": {
-      "code": "agent_failed",
-      "message": "the turn ended: credits",
+      "code": "insufficient_credits",
+      "message": "The model provider refused this turn because its credit limit was reached. Check billing or your connected model key.",
       "detail": "credits"
      },
      "text": null

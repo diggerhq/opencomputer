@@ -10,8 +10,8 @@
 //   `text` record, unless it is a refusal for credits, which is a `limit`;
 // - a turn that ended on an API error (`is_error` on a `success` result, or
 //   the main thread's last message carrying an `error`) ends `error`, so it
-//   is failed, not completed; unless it was a refusal for credits or a denied
-//   model, which their own records already report;
+//   is failed, not completed; a denied model is reported separately so the
+//   runner can step down and retry;
 // - a `result` for no turn is dropped (`isNoTurn`), when the main thread said
 //   nothing since the last one: a turn that began always ends.
 
@@ -68,14 +68,14 @@ function kindOf(type?: string): BlockKind {
 
 /**
  * The model provider refused a main-turn call for credits: the SDK's
- * `billing_error`, or the 402 it renders as text (OpenRouter refuses a call
- * its key's remaining limit can't cover).
+ * `billing_error`, a rendered 402, or OpenRouter's 403 for a capped key.
+ * An invalid credential's 403 is not a credit refusal.
  */
 export function isOutOfCredits(m: SDKMessage): boolean {
   if (m.type !== 'assistant' || m.parent_tool_use_id) return false;
   if (m.error === 'billing_error') return true;
   const content = m.message?.content;
-  return Array.isArray(content) && (content as Array<{ type: string; text?: string }>).some((b) => b.type === 'text' && /^API Error: 402\b/m.test(b.text ?? ''));
+  return Array.isArray(content) && (content as Array<{ type: string; text?: string }>).some((b) => b.type === 'text' && (/^API Error: 402\b/m.test(b.text ?? '') || /^API Error: 403\b.*(?:key limit exceeded|credit limit|insufficient credits)/im.test(b.text ?? '')));
 }
 
 /** The main thread's model was refused for this seat (not a subagent's: those name their own model). */
@@ -104,7 +104,7 @@ export class Translator {
   private streamed = false;
   /** Records a hook produced (hooks.ts), out with the next message so the stream keeps its order. */
   private held: HarnessEvent[] = [];
-  /** The main thread's last message's `error` this turn; null: one its own record reports (credits, a denied model). */
+  /** The main thread's last error this turn; null: a denied model, reported separately for step-down. */
   private apiError?: string | null;
   /** The main thread said something since the last `result`: the next one ends its turn. */
   private spoke = false;
@@ -239,7 +239,7 @@ export class Translator {
     if (credits) out.push({ t: 'limit', kind: 'credits' });
     const denied = isModelDenied(m);
     if (denied) out.push({ t: 'error', kind: 'model', code: 'model_not_found', message: textOf(content) });
-    if (!parent) this.apiError = credits || denied ? null : e.error;
+    if (!parent) this.apiError = credits ? 'insufficient_credits' : denied ? null : e.error;
     if (!parent && !this.streamed && !credits) {
       const text = textOf(content);
       if (text) out.push({ t: 'text', delta: text });
