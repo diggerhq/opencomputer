@@ -366,7 +366,10 @@ SQL >
         tr.intro_ms AS intro_ms,
         if(tr.names_n > 0, tr.names_sum, NULL) AS names_ms,
         tr.attachments_ms AS attachments_ms,
-        dateDiff('millisecond', requested_at, tf.first_token_at) AS ttft_ms,
+        -- Blank under 50 ms: when the harness opens a turn itself (no message started it), the first token is what opens
+        -- it, so `turn.started` carries the same time and the span is 0 to 1 ms. Real first tokens are never under 50 ms
+        -- (12-10 to 12-28: one turn between 50 and 199 ms, at 53; on 12-27/28 none with a public turn id under 50 ms). Work 216.
+        if(dateDiff('millisecond', requested_at, tf.first_token_at) < 50, NULL, dateDiff('millisecond', requested_at, tf.first_token_at)) AS ttft_ms,
         -- Each later request's first token after the tool result before it (work 068, 059 §8): the model's wait between steps.
         arrayFilter(
             g -> g >= 0,
