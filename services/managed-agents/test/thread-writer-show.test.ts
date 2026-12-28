@@ -14,11 +14,11 @@ import { sqlite } from "./fixtures/sqlite.js";
  */
 
 /**
- * `lost`: it lands and the answer is lost at once; `slow`: the same, known only when the request times out; `behind`:
+ * `refuse`: Slack takes it never; `lost`: it lands and the answer is lost at once; `slow`: the same, known only when the request times out; `behind`:
  * the answer is lost and it lands 3 s after; `dropped`: it never lands; `evict`, `newer`: the object goes, or another
  * generation takes the thread, while the call is out.
  */
-type Fault = "limit" | "lost" | "slow" | "behind" | "dropped" | "evict" | "newer";
+type Fault = "refuse" | "limit" | "lost" | "slow" | "behind" | "dropped" | "evict" | "newer";
 type Args = Record<string, any>; // biome-ignore lint/suspicious/noExplicitAny: Slack's arguments, as they come
 interface Message {
   ts: string;
@@ -50,6 +50,7 @@ class FakeSlack {
       if (!alive()) return never;
       this.calls.push(method);
       const fault = this.faults[method]?.shift();
+      if (fault === "refuse") throw new SlackApiError(method, "rejected", "restricted_action");
       if (fault === "limit") throw new SlackApiError(method, "rejected", "ratelimited", { retryAfterMs: 7_000 });
       if (fault === "dropped") throw new SlackApiError(method, "uncertain", "transport");
       if (fault === "behind") {
@@ -150,6 +151,9 @@ class Thread {
   found: string[] = [];
   evictions = 0;
   stored = true;
+  /** What the session's log was told is not in the thread, by key; and how many times telling it fails first. */
+  told: Record<string, unknown> = {};
+  deaf = 0;
   /** When the writer asked for a file's bytes. */
   readonly asks: number[] = [];
   /** Writes to storage and calls to Slack, as they were made. */
@@ -217,6 +221,10 @@ class Thread {
       session: () => ({ id: "ses_a", title: "Work", starter: "U1" }),
       generation: this.generation,
       stored: async () => (this.asks.push(Date.now()), this.stored ? new Response("bytes").body : null),
+      lost: async (key, lost) => {
+        this.told[key] = lost;
+        if (this.deaf-- > 0) throw new Error("the answer was lost");
+      },
     });
     this.show = new Show(JSON.parse(this.kept.saved) as Saved, { send });
     this.shows.push(this.show);
@@ -353,6 +361,15 @@ describe("a thread, from the log to Slack", () => {
     await t.play([asked, ...says(5), ended]);
     expect(t.slack.bar).toContain("main");
     expect(t.slack.faults["agents.conversations.setProperties"]).toEqual([]);
+  });
+
+  it("a file Slack refuses is said to the log, again until it is taken, and what follows is not held back", async () => {
+    const t = new Thread();
+    t.deaf = 2;
+    t.slack.faults = { "files.completeUploadExternal": ["refuse"] };
+    expect(await t.play(turn())).toEqual([w(1, 20), w(21, 40)]);
+    expect(Object.values(t.told)).toEqual([{ what: "file", code: "restricted_action", ref: "at_a.png" }]);
+    expect(t.deaf).toBe(-1);
   });
 
   it("a post of the platform's own goes between, once", async () => {

@@ -4,7 +4,7 @@
 // What is sent before the fold is kept is not lost with the object. `saved` is what to keep: the fold and the calls
 // that are out. A Show made from it takes up where that one stood, and is then given the log from the kept cursor.
 
-import { fold as begin, step, type Call, type Fold, type FoldInput } from "../../../../../computer/contracts/slack/thread-fold.js";
+import { fold as begin, step, type Call, type Fold, type FoldInput, type Lost } from "../../../../../computer/contracts/slack/thread-fold.js";
 import { barCall } from "../../../../../computer/contracts/slack/context-bar.js";
 import { fileCalls } from "../../../../../computer/contracts/slack/file-calls.js";
 import { messageCall, noteCall, statusCall, type SlackCall } from "../../../../../computer/contracts/slack/slack-call.js";
@@ -102,10 +102,12 @@ export interface SenderOptions {
   generation: number;
   /** The bytes of one of the session's attachments, or null while they are not stored. */
   stored(attachment: string): Promise<ReadableStream | null>;
+  /** Tell the session's log that something is not in the thread, once under `key`. Throws when it may not have been taken. */
+  lost(key: string, lost: Lost): Promise<void>;
 }
 
 /** Send the fold's calls to the thread. */
-export function sender({ dispatch, slack, thread, session, generation, stored }: SenderOptions): (call: Call) => Promise<Outcome> {
+export function sender({ dispatch, slack, thread, session, generation, stored, lost }: SenderOptions): (call: Call) => Promise<Outcome> {
   const place = { channel: thread.channel, threadTs: thread.ts };
   /** Count what was said of the session's status and shown in its bar: only the latest is worth repeating. */
   let said = 0;
@@ -114,6 +116,10 @@ export function sender({ dispatch, slack, thread, session, generation, stored }:
     const { id, title, starter } = session();
     /** The fold names things within its session; the thread may show another later. */
     const keyed = (name: string) => `${id}/${name}`;
+    if (call.to === "log") {
+      // Beside the queue: the log holds no message back.
+      return dispatch.apart(() => lost(keyed(call.key), call.lost).then(() => ({ did: "done" as const }), () => ({ did: "unknown" as const, code: "log" })), generation);
+    }
     if (call.to === "file") {
       const { file } = call;
       if (call.op === "upload") return dispatch.apart(slack.upload(file, () => stored(file.attachment.id)), generation);
