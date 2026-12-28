@@ -124,6 +124,7 @@ class World {
   feed!: Feed;
   restarts: string[] = [];
   shortened: Shortened[] = [];
+  turned: { why: string; open: string[] }[] = [];
   keeps = 0;
   /** Set until the synchronous stretch that sent text has ended: a write in it would hold the text back. */
   private sentText = false;
@@ -133,7 +134,7 @@ class World {
   private made = 0;
 
   constructor(o: Parameters<typeof fresh>[0] = { session }) {
-    this.fresh = (at) => fresh({ ...o, ...(at ? { from: `${at.epoch}.${at.seq}` } : {}) });
+    this.fresh = (at) => fresh({ ...o, ...(at ? { from: at } : {}) });
     this.kept = JSON.stringify(begun(this.fresh(), { epoch: 1, seq: 0 }));
     this.wake();
   }
@@ -175,6 +176,7 @@ class World {
         this.restarts.push(why);
         this.shortened.push(...shortened);
       },
+      turned: (why, open) => void this.turned.push({ why, open }),
       woke,
     });
     this.feed = new Feed(JSON.parse(this.kept) as Kept, this.options());
@@ -533,6 +535,57 @@ describe("the feed: Slack ends holding what the log holds", () => {
     expect(after.filter((c) => c.to === "message" && "ts" in c.intent && c.intent.ts === "1.1").map((c) => c.to === "message" && c.intent.op), "nothing else is sent to it").toEqual(["stop"]);
     expect(first.open).toBe(false);
     expect(world.slack.shown).toEqual([seen, w(21, 25)]);
+  });
+
+  it("a reset past what was kept, with kept text that was not sent yet: it goes with the stop, once", async () => {
+    const world = new World();
+    await world.append([asked]);
+    await world.append([said("b1", 1, 10)]);
+    await tick(20);
+    // Kept with the event, and written at the next flush: the log is taken before that.
+    const batch = world.early([said("b2", 11, 15)]);
+    world.hold(batch);
+    await tick(1);
+    expect((JSON.parse(world.kept) as Kept).cursor).toBe(3);
+    expect(world.slack.shown.join(" ")).not.toContain("w1");
+    // Live text of a block the log never comes to hold: not kept, so it does not go with the stop.
+    world.feed.deltas(1, [{ type: "message.delta", turnId: "t1", data: { blockId: "b9", text: " w99 " }, offset: 0, afterSeq: 3 }]);
+    world.turn(3);
+    const from = world.slack.calls.length;
+    world.hold(world.number([said("b3", 21, 25), done]));
+    await world.settle();
+    expect(world.restarts).toEqual(["reset"]);
+    const mine = world.slack.calls.slice(from).filter((c) => c.to === "message" && c.message === "t1.1");
+    expect(mine.map((c) => c.to === "message" && c.intent.op), "one stop, and nothing else").toEqual(["stop"]);
+    expect(JSON.stringify(mine[0])).toContain("w11");
+    expect(world.slack.messages[0]!.open).toBe(false);
+    expect(world.slack.shown).toEqual([w(1, 15), w(21, 25)]);
+  });
+
+  it("an object that wakes with a message open finds the log in a later epoch: it says the message may get shorter", async () => {
+    const world = await begun2();
+    await world.append([...tool(1)]);
+    await world.stream("b2", words(11, 15));
+    await tick(2_000);
+    world.turn();
+    world.miss([said("b2", 11, 12), done]);
+    world.wake();
+    await world.settle();
+    expect(world.turned).toEqual([{ why: "epoch", open: ["t1.1"] }]);
+    expect(world.restarts).toEqual([]);
+  });
+
+  it("an object that wakes with nothing open, or finds the log as it was, says nothing", async () => {
+    const world = await begun2();
+    await world.append([...tool(1)]);
+    world.miss([said("b2", 11, 12)]);
+    world.wake();
+    await tick(2_000);
+    world.turn();
+    world.miss([done]);
+    world.feed.committed(world.epoch, 6);
+    await world.settle();
+    expect(world.turned).toEqual([]);
   });
 
   it("a reset past what was kept, with the reply's append still out: the stream is stopped after it", async () => {
