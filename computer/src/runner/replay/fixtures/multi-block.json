@@ -357,6 +357,20 @@
    }
   },
   {
+   "at": 1720,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
    "at": 1800,
    "in": "source",
    "what": {
@@ -716,6 +730,20 @@
     "phase": "end",
     "id": "0",
     "kind": "text"
+   }
+  },
+  {
+   "at": 4580,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
    }
   },
   {
@@ -1081,6 +1109,20 @@
    }
   },
   {
+   "at": 7440,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#13",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
    "at": 7520,
    "in": "source",
    "what": {
@@ -1440,6 +1482,20 @@
     "phase": "end",
     "id": "0",
     "kind": "text"
+   }
+  },
+  {
+   "at": 10300,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#17",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
    }
   },
   {
@@ -1861,6 +1917,20 @@
    }
   },
   {
+   "at": 13160,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#21",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
    "at": 13240,
    "in": "source",
    "what": {
@@ -2220,6 +2290,20 @@
     "phase": "end",
     "id": "0",
     "kind": "text"
+   }
+  },
+  {
+   "at": 16020,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#25",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
    }
   },
   {
@@ -2585,6 +2669,20 @@
    }
   },
   {
+   "at": 18880,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#29",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
    "at": 18960,
    "in": "source",
    "what": {
@@ -2944,6 +3042,20 @@
     "phase": "end",
     "id": "0",
     "kind": "text"
+   }
+  },
+  {
+   "at": 21740,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#33",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
    }
   },
   {
@@ -3384,6 +3496,20 @@
    }
   },
   {
+   "at": 24600,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#37",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
    "at": 24680,
    "in": "source",
    "what": {
@@ -3743,6 +3869,20 @@
     "phase": "end",
     "id": "0",
     "kind": "text"
+   }
+  },
+  {
+   "at": 27460,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#41",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
    }
   },
   {

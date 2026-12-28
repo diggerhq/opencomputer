@@ -464,6 +464,20 @@
    }
   },
   {
+   "at": 2200,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
    "at": 2280,
    "in": "source",
    "what": {
@@ -659,6 +673,20 @@
    }
   },
   {
+   "at": 13000,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#7",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
    "at": 13080,
    "in": "source",
    "what": {
@@ -851,6 +879,20 @@
     "phase": "end",
     "id": "2",
     "kind": "text"
+   }
+  },
+  {
+   "at": 23800,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
    }
   },
   {

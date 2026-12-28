@@ -26,9 +26,10 @@
 //   whole conversation: the owner's own words under their Slack name and photo
 //   when the app has `chat:write.customize`, anyone else's quoted under their name. Nothing else here posts
 //   to it beyond what the session's own commands (a model switch) say.
-// - a Slack message is a `turns.send` with `slack` (work 118, section 40.11),
-//   and a Slack button an `asks.answer` with `slack`, both only from an actor
-//   `via: 'slack'`: the message goes through the runner's Slack handling
+// - a Slack message is a `turns.send`, and a Slack button an `asks.answer`,
+//   whose context carries the gateway's own `input` (contracts/host/input.ts):
+//   never `params`, which any caller writes, so whether the sender has the
+//   owner's rights is the gateway's word alone. The message goes through the runner's Slack handling
 //   (commands, reactions, files, names) and starts, steers or answers as a
 //   Slack message always has, in the turn the cloud named (`turnId`); the
 //   button acts on its prompt as a click always has (prompts.ts).
@@ -36,7 +37,8 @@
 import type { Waiting as TakenFile } from './person-files.js';
 import { log } from '../../log.js';
 import { mintId } from '../../session-ids.js';
-import { NOT_ASKED, type ApiActor, type ApiAttachment, type ApiError, type ApiSurface, type Person, type SlackFile } from '../../protocol.js';
+import { NOT_ASKED, type ApiActor, type ApiAttachment, type ApiError, type Owner, type Person, type SlackFile } from '../../protocol.js';
+import type { ApiInput9 } from '../../../contracts/host/input.js';
 import type { Linked } from '../../links.js';
 import type { EventDataOf } from '../../api/schema-events.js';
 import type { Actor } from '../../api/schema-objects.js';
@@ -69,7 +71,7 @@ interface Waiting {
 /** What a message carries beside its text, from the `api` frame: its files and its surface. */
 type MessageOrigin = Pick<SentFrom, 'attachments' | 'surfaceId'>;
 
-/** `turns.send`'s `slack`: the Slack message the input is, as the Slack actor read it. `context`: the messages held for the thread since its last turn (none, or one `context` entry). */
+/** The Slack message a turn's input is (contracts/host/input.ts `slack-turn`), as the Slack actor read it. `context`: the messages held for the thread since its last turn (none, or one `context` entry). */
 export interface SlackTurn {
   userId: string;
   ts: string;
@@ -80,15 +82,20 @@ export interface SlackTurn {
   linked?: Linked[];
 }
 
+/** Whether who sent an input has the owner's rights: the gateway's word, never worked out here. */
+export type Authority = ApiInput9['authority'];
+
 export interface SessionApiOptions {
   /** The session's owner: a Slack message from them is theirs on the API. */
-  owner: Person;
+  owner: Owner;
+  /** Their Slack user, when it is known: whose name a message is recorded and echoed under. Never what they may do. */
+  ownerSlackId?: string;
   /** `sessions.suspend` recorded: the runner ends. */
   suspend(): void;
   /** Runs API sends in order with the runner's Slack deliveries. */
   serial?<T>(job: () => Promise<T>): Promise<T>;
   /** A Slack message (`turns.send` with `slack`): the runner's Slack handling, in order with its others. Absent: sent as any other message. */
-  slack?(text: string, m: SlackTurn, from: SentFrom): Promise<void>;
+  slack?(text: string, m: SlackTurn, from: SentFrom, authority: Authority): Promise<void>;
   /** The agent took the turn people's Slack files came with: copy them into the store, off the turn (slack-files.ts). */
   copyPersonFiles?(files: TakenFile[]): void;
   /**
@@ -134,8 +141,6 @@ export function echoText(text: string, actor: Actor): string {
 export class SessionApi implements Writer {
   readonly tap: Tap;
   readonly call: Writer['call'];
-  /** The session's connected surfaces as the platform last sent them on an `api` frame (design 022 3.1); undefined until one carried them. */
-  surfaces?: ApiSurface[];
   private queue: Waiting[] = [];
   /** Every turn this runner queued or started from the queue. */
   private taken = new Set<string>();
@@ -163,7 +168,6 @@ export class SessionApi implements Writer {
     const call = dispatch(log, this.handlers());
     const onWrite = o.onWrite;
     this.call = async (method, params, ctx) => {
-      if (ctx.surfaces) this.surfaces = ctx.surfaces;
       if (!WRITES.has(method as never)) return call(method, params, ctx);
       const t0 = performance.now();
       const out = await call(method, params, ctx);
@@ -203,8 +207,8 @@ export class SessionApi implements Writer {
 
   /** A Slack user as the API names people: the owner by their member id, anyone else by their Slack id. */
   private slackActor(u: string | undefined): Actor {
-    const owner = this.o.owner;
-    if (!u || u === owner.slackUserId) return { id: owner.userId ?? owner.slackUserId ?? 'owner', name: personName(owner), via: 'slack', client: null };
+    const { owner, ownerSlackId } = this.o;
+    if (!u || u === ownerSlackId) return { id: owner.id ?? u ?? 'owner', name: personName(owner), via: 'slack', client: null };
     return { id: u, name: u, via: 'slack', client: null };
   }
 
@@ -305,20 +309,19 @@ export class SessionApi implements Writer {
   }
 
   /** A Slack message: the runner's Slack handling takes it; the turn it started, if it started one (a command, a steer and an answer to a prompt start none). */
-  private async slackTurn(text: string, m: SlackTurn, actor: Actor, turnId: string, surfaceId: string | undefined): Promise<CallOutcome> {
+  private async slackTurn(text: string, m: SlackTurn, actor: Actor, turnId: string, surfaceId: string | undefined, authority: Authority): Promise<CallOutcome> {
     const cur = this.tap.cur?.id;
-    await this.run(() => this.o.slack!(text, m, { actor, turnId, surfaceId }));
+    await this.run(() => this.o.slack!(text, m, { actor, turnId, surfaceId }, authority));
     const t = this.log.fold.turn(turnId);
     return { result: { turn: t ?? (cur && this.log.fold.turn(cur)) ?? null, delivery: t ? 'started' : cur ? 'steered' : 'none', duplicate: false, seq: this.log.lastSeq } };
   }
 
   /** A Slack button: it acts on its prompt as a click does, for the person who pressed it. */
-  private async button(askId: string, b: { userId: string; value: string }): Promise<CallOutcome> {
+  private async button(askId: string, b: { userId: string; value: string }, authority: Authority): Promise<CallOutcome> {
     const p = prompts.get(askId);
     const folded = this.log.fold.ask(askId);
     if (!p) return folded ? fail('ask_closed', `the ask is ${folded.status}`, 409, { ask: folded }) : fail('ask_not_found', `no ask ${askId}`, 404);
-    const owner = this.o.owner.slackUserId;
-    if (!mayAnswer(p, !owner || b.userId === owner ? 'owner' : 'driver', b.userId)) return fail(NOT_ASKED, 'the prompt waits on someone else', 403);
+    if (!mayAnswer(p, authority, b.userId)) return fail(NOT_ASKED, 'the prompt waits on someone else', 403);
     await p.onAction(b.value, b.userId);
     return { result: { ask: this.log.fold.ask(askId) ?? folded, seq: this.log.lastSeq } };
   }
@@ -328,10 +331,11 @@ export class SessionApi implements Writer {
    * Only a person's: an agent's or the platform's message (a `<platform-notice>`) is for the agent, not the thread. */
   private async echo(text: string, actor: Actor) {
     if (actor.via === 'slack' || !this.session.thread.slack || senderOf(actor)) return;
-    const { owner } = this.o;
-    if (owner.slackUserId && actor.id === owner.userId && (await this.session.thread.sayAs(owner.slackUserId, echoPlain(text)))) return;
+    text = this.session.display.kept(text); // before echoPlain cuts it
+    const { owner, ownerSlackId } = this.o;
+    if (ownerSlackId && actor.id === owner.id && (await this.session.thread.sayAs(ownerSlackId, echoPlain(text)))) return;
     // A message over the wire carries only the member id: the owner's own name is known here; anyone else's is not.
-    const name = actor.id === owner.userId ? personName(owner) : actor.name === actor.id ? 'Someone' : actor.name;
+    const name = actor.id === owner.id ? personName(owner) : actor.name === actor.id ? 'Someone' : actor.name;
     await this.session.thread.say(echoText(text, { ...actor, name }));
   }
 
@@ -409,11 +413,12 @@ export class SessionApi implements Writer {
     const s = this.session;
     return {
       'turns.send': (p, ctx) => {
-        const slack = p.slack && this.o.slack && ctx.actor.via === 'slack' ? (p.slack as SlackTurn) : undefined;
+        const input = ctx.input as ApiInput9 | undefined;
+        const slack = this.o.slack && input?.as === 'slack-turn' ? (input.turn as unknown as SlackTurn) : undefined;
         // A message is its text or its files (work 126); the schema allows empty text, so the files are checked here.
         if (!p.input && !ctx.attachments?.length && !slack?.files?.length) return fail('invalid_request', 'a message needs text or an attachment', 400, { field: 'input' });
         return slack
-          ? this.slackTurn(p.input, slack, actorOf(ctx.actor), p.turnId ?? mintId('tn'), ctx.surfaceId)
+          ? this.slackTurn(p.input, slack, actorOf(ctx.actor), p.turnId ?? mintId('tn'), ctx.surfaceId, input!.authority)
           : this.send(p.input, actorOf(ctx.actor), p.ifBusy ?? 'queue', p.turnId, ctx);
       },
       'sessions.compact': (p, ctx) => this.send(`/compact${p.instructions ? ` ${p.instructions}` : ''}`, actorOf(ctx.actor), 'queue', undefined, { surfaceId: ctx.surfaceId }),
@@ -495,7 +500,8 @@ export class SessionApi implements Writer {
         return { result: { subagent: fold.subagent(a.id) ?? a, seq: this.log.lastSeq } };
       },
       'asks.answer': (p, ctx) => {
-        if (p.slack && ctx.actor.via === 'slack') return this.button(p.askId, p.slack);
+        const input = ctx.input as ApiInput9 | undefined;
+        if (input?.as === 'slack-press') return this.button(p.askId, input.press, input.authority);
         if (!p.answer) return fail('invalid_request', 'answer is required', 400, { field: 'answer' });
         return this.ask(p.askId, (asks) => asks.answer(p.askId, p.answer as AskAnswer, actorOf(ctx.actor)));
       },

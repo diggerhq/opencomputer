@@ -62,6 +62,17 @@ const scenarios: Record<string, Scenario> = {
       await pass(3000);
     },
   },
+  'inline-steer': {
+    async run({ T, stream, pass, send, platform }) {
+      const { SILENT } = await import('../system-prompt.js');
+      platform('check the build'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', 'Checking.'), ...T.tool('tu_1', 'Bash', { command: 'make' }));
+      await pass(1000);
+      send("I'll ask the agent later", 'U2', 'inline'), await pass(2000);
+      await stream(80, T.result('tu_1', 'ok'), start, T.first(), ...T.text('0', SILENT), T.done());
+      await pass(3000);
+    },
+  },
   interrupted: {
     async run({ T, stream, pass, send }) {
       send('rebuild everything'), await pass(1000);
@@ -135,7 +146,7 @@ const scenarios: Record<string, Scenario> = {
       send('give me the numbers'), await pass(1000);
       await stream(80, start, T.first(), ...T.text('0', 'The numbers:'), ...T.tool('tu_c', 'mcp__calvin__post_card', {}));
       const spec = { root: 'c', elements: { c: { type: 'Card', props: { title: 'Numbers' }, children: [] } } };
-      card(spec);
+      card(spec, 'tu_c');
       await pass(2000);
       await stream(80, T.result('tu_c', 'Posted'), start, T.first(), ...T.text('0', 'That is all.'), T.done());
       await pass(3000);

@@ -80,7 +80,8 @@
      "interruptedTurnIds": [],
      "declinedAskIds": [],
      "attachments": [],
-     "surfaceId": null
+     "surfaceId": null,
+     "addressed": false
     }
    }
   },

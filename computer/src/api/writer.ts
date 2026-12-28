@@ -9,7 +9,7 @@
 // cursor exactly once and in order, then live ones, and is detached rather
 // than allowed to fall unboundedly behind.
 
-import type { ApiActor, ApiAttachment, ApiError, ApiSurface, JournalDelta, JournalEvent } from '../protocol.js';
+import type { ApiActor, ApiAttachment, ApiError, JournalDelta, JournalEvent } from '../protocol.js';
 
 /**
  * The writer call that journals a host-side event (the host's wire-link: terminals, uploads). Not a
@@ -29,8 +29,8 @@ export interface CallContext {
   attachments?: ApiAttachment[];
   /** The surface the message was typed on (design 022 3.1), stamped by the SessionLog and carried by the frame beside the params. */
   surfaceId?: string;
-  /** The session's connected surfaces (design 022 3.1), as Org last pushed them to Computer. */
-  surfaces?: ApiSurface[];
+  /** The gateway's own word on the call (contracts/host/input.ts), never a client's: opaque until the runner reads it. */
+  input?: unknown;
 }
 
 /** A call's context from the frame that carried it (the gateway's `api`, or a client's `call`): only what is set. */
@@ -41,7 +41,7 @@ export const callContext = (m: Omit<CallContext, 'surfaceId'> & { surfaceId?: st
   requestId: m.requestId,
   ...(m.attachments?.length && { attachments: m.attachments }),
   ...(m.surfaceId && { surfaceId: m.surfaceId }),
-  ...(m.surfaces && { surfaces: m.surfaces }),
+  ...(m.input !== undefined && { input: m.input }),
 });
 
 /** A call's outcome: the method's result body (schema-methods.ts METHODS[method].result), or an API error. */

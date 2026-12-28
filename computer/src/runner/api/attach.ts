@@ -6,7 +6,7 @@
 import { serveApi, type ApiServer } from '../../api/socket.js';
 import { SessionLog } from '../../api/session-log.js';
 import { createdOf } from '../../api/created.js';
-import type { Person, RunnerApi, SessionSpec } from '../../protocol.js';
+import type { Owner, RunnerApi, SessionSpec } from '../../protocol.js';
 import type { Session } from '../session.js';
 import { personName, SessionApi, type SessionApiOptions } from './api.js';
 import type { Telemetry } from '../../telemetry/emitter.js';
@@ -23,7 +23,7 @@ const LOCK_WAIT_MS = 5000;
 export async function attachApi(
   spec: RunnerApi,
   session: Session,
-  o: Omit<SessionApiOptions, 'owner'> & { owner: Person; redact?: (s: string) => string; spec?: SessionSpec; telemetry?: Telemetry },
+  o: Omit<SessionApiOptions, 'owner'> & { owner: Owner; redact?: (s: string) => string; spec?: SessionSpec; telemetry?: Telemetry },
 ): Promise<AttachedApi> {
   const { owner } = o;
   const log = await SessionLog.open(spec.journal, {
@@ -35,7 +35,7 @@ export async function attachApi(
     created: o.spec && createdOf(o.spec),
     seed: {
       sessionId: spec.sessionId,
-      owner: { id: owner.userId ?? owner.slackUserId ?? 'owner', name: personName(owner), email: owner.email ?? null },
+      owner: { id: owner.id ?? 'owner', name: personName(owner), email: owner.email ?? null },
     },
   });
   const api = new SessionApi(log, session, { ...o, onWrite: o.onWrite ?? (o.telemetry && apiWriteEvent(o.telemetry)) });

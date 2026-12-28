@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { KnownBlock } from '@slack/types';
 import { encodeActionId } from '../protocol.js';
+import type { Display } from './display.js';
 import type { GateAsk, GateDecision } from './harness/types.js';
 import type { Task } from './segment.js';
 import { senderOf } from './not-the-persons.js';
@@ -46,6 +47,8 @@ export interface PromptHost {
   /** Finalize the live message; what follows continues in a new one below. */
   rotate(): void;
   persist(): void;
+  /** What may be shown of a call's input (display.ts). */
+  readonly display: Pick<Display, 'input'>;
 }
 
 /** An open prompt waiting on a Slack button. */
@@ -128,7 +131,7 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
         : name === POST_THREAD_TOOL
           ? 'Claude wants to post in another thread'
         : (ask.title ?? `Claude wants to use ${name}`);
-  const preview = previewFor(name, input, host.info.cwd);
+  const preview = previewFor(name, host.display.input(input), host.info.cwd); // filtered before it is cut
   const buttons: { text: string; value: string; style?: 'primary' | 'danger' }[] = isPlan
     ? [
         ...(bypass
@@ -274,7 +277,7 @@ export async function questionPrompt(
           type: 'actions',
           elements: q.options.map((o: any, oi: number) => ({
             type: 'button',
-            text: { type: 'plain_text', text: o.label.slice(0, 75) },
+            text: { type: 'plain_text', text: host.display.input(String(o.label)).slice(0, 75) },
             action_id: encodeActionId(sessionNames(host.info).buttonAddress, pid, `${qi}.${oi}`),
             value: `${qi}.${oi}`,
           })),
@@ -284,7 +287,7 @@ export async function questionPrompt(
               {
                 type: 'context',
                 elements: [
-                  { type: 'mrkdwn', text: q.options.map((o: any) => `*${o.label}*: ${o.description}`).join('  ·  ').slice(0, 2900) },
+                  { type: 'mrkdwn', text: host.display.input(q.options.map((o: any) => `*${o.label}*: ${o.description}`).join('  ·  ')).slice(0, 2900) },
                 ],
               } as KnownBlock,
             ]

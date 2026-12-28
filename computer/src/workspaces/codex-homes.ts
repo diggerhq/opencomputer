@@ -7,14 +7,13 @@
 // (`storageNames`), as the runners' user (as-runner.ts); a home that does not
 // exist (a Claude session) is not an error; it never throws, it logs.
 
-import path from 'node:path';
-import { codexRoot } from '../codex-home.js';
+import { codexHome, codexRoot } from '../codex-home.js';
 import { log } from '../log.js';
 import { rm, runnerHome } from './as-runner.js';
 
 /** Remove the CODEX_HOME named `codexName`; returns the path it removed. */
 export async function removeCodexHome(codexName: string) {
-  const home = path.join(codexRoot(runnerHome()), codexName);
+  const home = codexHome(codexRoot(runnerHome()), codexName);
   try {
     await rm(home);
     return home;

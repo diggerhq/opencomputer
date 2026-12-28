@@ -62,6 +62,10 @@ export const EVENT_DATA = {
     attachments: Schema.Array(AttachmentRef),
     /** The surface it was typed on (design 022 3.1); null when no surface sent it (a wake, a subagent's end, another thread's agent) and before surfaces were recorded. */
     surfaceId: Schema.NullOr(SurfaceId),
+    /** False: said in a conversation the agent is in, but not to it (to others there, or naming it on the way). Absent: it speaks to the agent. */
+    addressed: Schema.optionalKey(Schema.Boolean),
+    /** An indirect mention joins a running turn immediately, unlike a message to others that never names the agent. */
+    inlineMention: Schema.optionalKey(Schema.Boolean),
   }),
   /** `trigger` as on the Turn; `subagentId`: the background subagent whose end started the turn (`trigger` `subagent`), else null; `runId`: the schedule's run it is (`trigger` `schedule`), else absent. */
   'turn.queued': Schema.Struct({ position: Count, trigger: TurnTrigger, subagentId: Schema.NullOr(SubagentId), runId: Schema.optionalKey(ScheduleRunId) }),

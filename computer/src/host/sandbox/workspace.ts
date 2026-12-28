@@ -179,7 +179,7 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
 
   /** The session's copy of the record, in the shape a fork's record has always had. */
   const forkFile = (r: SandboxRecord, all: Repos, ms: number): TarFile => {
-    const info: ForkInfo = { key: r.key, owner: r.person, createdAt: r.createdAt, ms, repos: all };
+    const info: ForkInfo = { key: r.key, ...(r.codexName && { codexName: r.codexName }), owner: r.person, createdAt: r.createdAt, ms, repos: all };
     return { name: FORK_FILE, text: JSON.stringify(info, null, 2) + '\n' };
   };
   /** Files into the workspace's root: unpacked in the thread's container, as the session's user. */
