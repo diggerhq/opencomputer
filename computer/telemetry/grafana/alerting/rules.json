@@ -458,7 +458,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT quantileIf(0.95)(latency_ms, 1) AS value FROM (SELECT * FROM steers WHERE occurred_at > now() - INTERVAL 3 HOUR AND NOT synthetic) HAVING countIf(latency_ms IS NOT NULL AND 1) >= 20"
+                "rawSql": "SELECT quantileIf(0.95)(latency_ms, by = 'person') AS value FROM (SELECT * FROM steers WHERE occurred_at > now() - INTERVAL 3 HOUR AND NOT synthetic) HAVING countIf(latency_ms IS NOT NULL AND by = 'person') >= 20"
               }
             },
             {

@@ -49,7 +49,7 @@ describe('the start block', () => {
     turns.delivered({ id: 'tr_1', sentAt: 900 } as never);
     const first = start.read(false);
     const read = await first;
-    expect(read).toMatchObject({ result: 'read' });
+    expect(read).toMatchObject({ result: 'read', role: 'thread' }); // who still waits on Org is told apart by it
     now = read!.answered_at + 7; // the names took longer than Org: the turn never waited
     await turns.awaited(first);
     start.before('hi', true);
@@ -58,7 +58,7 @@ describe('the start block', () => {
     now = Date.now();
     const second = start.read(false);
     await turns.awaited(second);
-    expect(await second).toMatchObject({ result: 'missed' });
+    expect(await second).toMatchObject({ result: 'missed', role: 'thread' });
     await telemetry.flush();
     const events = batches.flatMap((b) => b.events).filter((e) => e.event_name === 'start.read');
     expect(events.map((e) => e.data)).toEqual([

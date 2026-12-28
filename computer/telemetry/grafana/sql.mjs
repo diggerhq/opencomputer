@@ -11,14 +11,14 @@ export const EVENTS = (names, where = '$__timeFilter(occurred_at)', synthetic = 
   } LIMIT 1 BY event_id)`;
 export const VISIBLE = "outcome != 'silent'";
 
-/** Per KPI: the column, its source and the turns it counts. K1 comes from events, K6 from the `steers` pipe, the rest from `turns`; K7 and K8 are ratios (rules.mjs). */
+/** Per KPI: the column, its source and the turns it counts. K1 comes from events, K6 from the `steers` pipe (steers a person sent; agent steers are not mixed in), the rest from `turns`; K7 and K8 are ratios (rules.mjs). */
 export const KPI = {
   K1: { title: 'Time to acknowledgement', events: ['ack.done'], col: 'duration_ms', cond: '1' },
   K2: { title: 'Time to first visible output', col: 'first_visible_ms', cond: VISIBLE },
   K3: { title: 'Calvin overhead', col: 'overhead_ms', cond: VISIBLE },
   K4: { title: 'Model time to first token', col: 'ttft_ms', cond: '1' },
   K5: { title: 'Longest silence', col: 'max_silence_ms', cond: `${VISIBLE} AND first_visible_ms IS NOT NULL` },
-  K6: { title: 'Steer latency', table: 'steers', col: 'latency_ms', cond: '1' },
+  K6: { title: 'Steer latency', table: 'steers', col: 'latency_ms', cond: "by = 'person'" },
 };
 
 /** A KPI's rows: events, a derived pipe keyed by `occurred_at`, or turns keyed by `sent_at`. */
@@ -41,7 +41,7 @@ export function kpiRuleSql(t) {
 export const kpiSeriesSql = (kpi, paths) => {
   const k = KPI[kpi];
   if (k.events || k.table)
-    return `SELECT $__timeInterval(occurred_at) AS time, quantile(0.95)(${k.col}) AS p95, count() AS n FROM ${sourceOf(k)} GROUP BY time ORDER BY time`;
+    return `SELECT $__timeInterval(occurred_at) AS time, quantileIf(0.95)(${k.col}, ${k.cond}) AS p95, countIf(${k.col} IS NOT NULL AND ${k.cond}) AS n FROM ${sourceOf(k)} GROUP BY time ORDER BY time`;
   const inPaths = paths ? ` WHERE path IN (${paths.map((p) => `'${p}'`).join(', ')})` : '';
   return `SELECT $__timeInterval(sent_at) AS time, path, quantileIf(0.95)(${k.col}, ${k.cond}) AS p95 FROM ${TURNS()}${inPaths} GROUP BY time, path ORDER BY time`;
 };
