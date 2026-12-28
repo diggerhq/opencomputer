@@ -13,7 +13,9 @@ the pipes' nodes go as one query, so a pipe need not be deployed). Replayed and 
 
 The bar (029 4.8, S7): no p50 or p95 rise for any felt moment. The writer sends nothing in shadow, so its side of a
 moment is `ready_lag`: when it would have asked Slack, minus when the runner did, by the kind of call that ends the
-moment. From two machines the lag carries their clocks' error (a replay on one machine has one clock). What shadow
+moment. For text, each turn contributes its mean added wait across shared UTF-16 positions, plus separate first
+and last text times. The worst individual delay is informational. Unmarked text holds the cohort.
+From two machines the lag carries their clocks' error (a replay on one machine has one clock). What shadow
 cannot show is in the pipes' descriptions and stays a gap here: a row with no samples is printed, never left out.
 
 What counts as a rise is the measurement's own noise, not a typed tolerance: the runner's writer against itself.
@@ -70,11 +72,11 @@ FELT = [
 ]
 # The kinds of writer call that end a felt moment. Until a message is acknowledged and the model has it, neither writer has a part.
 WRITER = {
-    "send_to_first_text": ("text", "stream"),
-    "send_to_final": ("stream", "edit"),
-    "start_to_first_text": ("text", "stream"),
+    "send_to_first_text": ("first_text",),
+    "send_to_final": ("stream", "edit", "last_text"),
+    "start_to_first_text": ("first_text",),
     "text_lag": ("text",),
-    "end_to_final": ("stream", "edit"),
+    "end_to_final": ("stream", "edit", "last_text"),
     "file_shown": ("file",),
     "card_shown": ("edit",),
 }
@@ -82,8 +84,10 @@ WRITER = {
 ENOUGH = 20
 # The kind of writer call that ends a felt moment (`ready_lag`'s split), for the reader of a rise.
 ENDS = {
-    "text": "first text, text lag",
-    "stream": "first text, reply final",
+    "text": "mean wait per character",
+    "first_text": "first text",
+    "last_text": "last text",
+    "stream": "reply final",
     "edit": "reply final, card",
     "file": "file shown",
     "status": "working status",
@@ -130,7 +134,9 @@ def ms(v) -> str:
 
 
 def signed(v) -> str:
-    return "" if v is None else f"{round(float(v)):+,}"
+    if v is None:
+        return ""
+    return f"{v:+.3g}" if abs(v) < 1 and v else f"{round(float(v)):+,}"
 
 
 def table(head: list[str], rows: list[list[str]], right: int) -> list[str]:
@@ -230,7 +236,7 @@ def against_itself(first: tuple[str, str, str], second: tuple[str, str, str], pa
         for i, c in enumerate(b):
             d = c["_data"]
             at = d.get("requested_at", c["_at"]) - other["_at"] + mine["_at"]
-            text = {"last_item": same.get(d["last_item"], d["last_item"]), "last_offset": d.get("last_offset", 0)} if d.get("last_item") else {}
+            text = {"offset_unit": "shown", "last_item": same.get(d["last_item"], d["last_item"]), "last_offset": d.get("last_offset", 0)} if d.get("last_item") else {}
             out.append({"schema_version": 1, "event_id": f"aa-{mine['event_id']}-{i}", "event_name": "shadow.call", "service_name": "gateway", "turn_id": "", "synthetic": mine.get("synthetic", False), "org_id": mine.get("org_id", ""), "surface": "slack",
                         "occurred_at": datetime.datetime.fromtimestamp(at / 1000, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:23], "session_key": mine["session_key"],
                         "data": json.dumps({"method": d.get("method"), "requested_at": at, "public_turn_id": mine["_data"]["public_turn_id"], **text})})
@@ -263,7 +269,11 @@ def lag(shadow: list[dict], baselines: list[list[dict]]) -> tuple[list[str], int
         rows.append([f"`{r['split']}`", ENDS.get(r["split"], ""), r["start"], str(r["n"]), signed(r["p50"]), signed(r["p95"]), signed(r["max"]), str(r["missing"] or ""), figures, APART.get(r["split"]) or ", ".join(rise)])
     if not rows:
         rows = [["", "", "", "0", "", "", "", "", "", ""]]
-    return table(["Writer call (`ready_lag`)", "Ends", "Start", "Samples", "p50", "p95", "max", "Missing", "A/A p50 / p95", "Rise"], rows, 3), rises, pending
+    lines = table(["Writer call (`ready_lag`)", "Ends", "Start", "Samples", "p50", "p95", "max", "Missing", "A/A p50 / p95", "Rise"], rows, 3)
+    worst = [r["max"] for r in shadow if r["measure"] == "worst_character" and r["max"] is not None]
+    if worst:
+        lines.append(f"\nWorst single-character added wait (informational only): {signed(max(worst))} ms")
+    return lines, rises, pending
 
 
 def parity(shadow: list[dict]) -> tuple[list[str], int]:
@@ -309,8 +319,8 @@ def cohort(name: str, source: str, params: dict, seconds: list[tuple[str, str, s
         holds.append("positive lag within one A/A bar needs an independent repeat")
     par, off = parity(shadow)
     compared = sum(r["n"] - r["missing"] - r["extra"] for r in shadow if r["measure"] == "turns" and r["start"] != "unknown")
-    if legacy := sum(r["n"] for r in shadow if r["measure"] == "heard_offset"):
-        holds.append(f"{legacy} runner calls use heard offsets and cannot be compared")
+    if legacy := sum(r["n"] for r in shadow if r["measure"] == "unmarked_text"):
+        holds.append(f"{legacy} turns lack shown offsets and cannot be compared")
     if unknown := sum(r["n"] for r in shadow if r["measure"] == "writer_start_unknown"):
         holds.append(f"writer_start_unknown for {unknown} turns")
     if compared and not any(r["measure"] == "ready_lag" for r in shadow):

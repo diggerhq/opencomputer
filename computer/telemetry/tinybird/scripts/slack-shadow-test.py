@@ -45,7 +45,7 @@ def runner(turn, ms, method, item=None, offset=0, status="ok", key=KEY):
 
 
 def shadow(turn, ms, method, item=None, offset=0):
-    text = {"last_item": item, "last_offset": offset, "first_item": item, "first_offset": 0, "text_chars": offset} if item else {}
+    text = {"offset_unit": "shown", "last_item": item, "last_offset": offset, "first_item": item, "first_offset": 0, "text_chars": offset} if item else {}
     return ev("shadow.call", ms, service="gateway", data={"method": method, "requested_at": BASE + ms, "generation": 0, **({"public_turn_id": turn} if turn else {}), **text})
 
 
@@ -123,8 +123,8 @@ check("the same order", ("order", "cold", ""), n=4, differ=0)
 check("the stream stopped before text the runner sent first", ("order", "warm", ""), n=3, differ=1)
 check("text to the same place (the first offsets of a block may differ)", ("text", "cold", ""), n=1, missing=0, extra=0, differ=0)
 check("a block that ends short differs", ("text", "warm", ""), n=1, differ=1)
-check("text lag: the writer's first call that reached the place", ("ready_lag", "cold", "text"), n=2, missing=0, p50=-10, p95=-10, max=-10)
-check("text the writer never reached is missing", ("ready_lag", "warm", "text"), n=3, missing=1, p50=100, max=100)
+check("mean text wait over the shared characters", ("ready_lag", "cold", "text"), n=1, missing=0, p50=-30, p95=-30, max=-30)
+check("the shared prefix excludes unseen characters", ("ready_lag", "warm", "text"), n=1, missing=0, p50=-500 / 35, max=-500 / 35)
 check("a call without text against the k-th of its method", ("ready_lag", "cold", "stream"), n=1, p50=40)
 check("status lag", ("ready_lag", "cold", "status"), n=1, p50=40)
 check("a stop that came early is a negative lag", ("ready_lag", "warm", "stream"), n=1, p50=-350)
@@ -160,7 +160,7 @@ same("no writer fact, the start given: every turn is missing", turns(silent[:4],
 apart = [e | {"surface": "slack", "session_key": "cs_1"} for e in (started("tn_apart", 1000), runner("tn_apart", 1100, "chat.startStream", "b1", 10))] + [shadow("tn_apart", 1130, "chat.startStream", "b1", 10) | {"surface": "slack"}]
 same("runner rows by session, writer rows by thread: one turn, both sides", turns(apart), {"warm": (1, 0, 0)})
 same("and its call is compared", sorted((r["measure"], r["split"], r["n"], r["p50"]) for r in measures(apart) if r["measure"] == "ready_lag"),
-     [("ready_lag", "text", 1, 30)])
+     [("ready_lag", split, 1, 30) for split in ("first_text", "last_text", "text")])
 # Conflicting session evidence must survive as two one-sided turns. A replay or
 # redelivery can reuse the message's public id without a new hash collision.
 identified = apart[-1] | {"gateway_session_id": "cs_1"}
@@ -214,7 +214,27 @@ same("arrival order does not choose the last block", parity(spanning()[::-1]), c
 old = apart[1] | {"data": json.dumps({k: v for k, v in json.loads(apart[1]["data"]).items() if k != "offset_unit"})}
 mixed = measures([apart[0], old, identified])
 same("legacy heard offsets cannot produce shown lag or parity",
-     sorted((r["measure"], r["split"], r["n"]) for r in mixed if r["measure"] in ("heard_offset", "ready_lag", "text")),
-     [("heard_offset", "text", 1), ("text", "not compared", 1)])
+     sorted((r["measure"], r["split"], r["n"]) for r in mixed if r["measure"] in ("unmarked_text", "ready_lag", "text")),
+     [("text", "not compared", 1), ("unmarked_text", "text", 1)])
+old_writer = identified | {"data": json.dumps({k: v for k, v in json.loads(identified["data"]).items() if k != "offset_unit"})}
+same("an unmarked writer also excludes the entire turn", [r["n"] for r in measures(apart[:2] + [old_writer]) if r["measure"] == "unmarked_text"], [1])
+
+
+def timing(cut, other, delay, tail):
+    rows = measures([started("timing", 1000),
+                     runner("timing", 1100, "chat.appendStream", "b1", cut),
+                     shadow("timing", 1100 + delay, "chat.appendStream", "b1", other),
+                     runner("timing", 1700, "chat.stopStream", "b1", 600),
+                     shadow("timing", 1700 + tail, "chat.stopStream", "b1", 600)])
+    return {r["split"] if r["measure"] == "ready_lag" else "worst": round(r["max"], 6)
+            for r in rows if r["measure"] in ("ready_lag", "worst_character")}
+
+
+same("A/A cut jitter delays four characters by a tick", timing(179, 175, 0, 0),
+     dict(first_text=0, text=4, last_text=0, worst=600))
+same("a uniform 100 ms delay survives averaging", timing(179, 179, 100, 100),
+     dict(first_text=100, text=100, last_text=100, worst=100))
+same("one late final character has its own moment", timing(599, 599, 0, 200),
+     dict(first_text=0, text=0.333333, last_text=200, worst=200))
 print(f"{failed} FAILED" if failed else "all passed")
 sys.exit(1 if failed else 0)

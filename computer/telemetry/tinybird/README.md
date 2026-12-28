@@ -39,7 +39,7 @@ tested over real runner facts in a local ClickHouse
 | `compare` | `since`, `until`, `by` (harness, provider, model, surface, substrate, path, or `ctx`: `ctx_tokens` in 0-100k / 100-150k / 150-200k / 200-300k / 300k+ buckets), `include_synthetic?` | K2 to K5, cache hit ratio, tokens, cost and failure ratio by that dimension |
 | `slack_by_protocol` | `since`, `until`, `org_id?`, `include_synthetic?` | 084 Q1: Slack K1 to K6 per runner protocol (`v3`, `v4`, `v4+client`) and path, with the journal's cost per v4 turn |
 | `slack_chain` | `since`, `until`, `org_id?`, `include_synthetic?` | 029 4.8 (0c): what a person in Slack waits for, each felt moment and each hop, cold, new and warm apart: n, p50/p95/p99, and what is missing, negative or refused |
-| `slack_shadow` | `since`, `until`, `writer_since?`, `org_id?`, `include_synthetic?` | 029 S4: the thread writer's shadow calls beside the runner's, per turn: turns and calls missing and extra by method (a Slack turn the writer made no call in is missing from the writer's first fact on, or from `writer_since`. With neither, `writer_start_unknown` counts runner-only turns without marking them missing. Re-read recent windows after late calls arrive, up to six hours past the window), calls out of order, text whose last offset differs, and `ready_lag` (writer ready minus runner's request) p50/p95 by start; checked by `scripts/slack-shadow-test.py` |
+| `slack_shadow` | `since`, `until`, `writer_since?`, `org_id?`, `include_synthetic?` | 029 S4: the thread writer's shadow calls beside the runner's, per turn: turns and calls missing and extra by method (a Slack turn the writer made no call in is missing from the writer's first fact on, or from `writer_since`. With neither, `writer_start_unknown` counts runner-only turns without marking them missing. Re-read recent windows after late calls arrive, up to six hours past the window), calls out of order, final text blocks whose shown lengths differ, and `ready_lag` (writer ready minus runner's request) p50/p95 by start; checked by `scripts/slack-shadow-test.py` |
 | `session_log_cost` | `since`, `until`, `by?` (`org_id`, `session_key`, `surface`), `org_id?` | 084 Q2: journal batches, SessionLog appends, latency, rows, bytes, dupes, refusals, spills |
 | `freshness` | `since`, `until`, `org_id?`, `per_turn?`, `include_synthetic?` | 084 Q3: event age at each hop, host → DO → API → wire → opc |
 | `http_api` | `since`, `until`, `org_id?`, `by_key?`, `include_synthetic?` | 084 Q4: edge and blue requests by route, method, status: latency, DO and log time, 503s, 429s, long-polls; outages |
@@ -98,6 +98,17 @@ value computed by hand; it also runs every panel and rule query of
 ```bash
 python3 telemetry/tinybird/scripts/computer-api-test.py
 ```
+
+For `slack_shadow`, both writers must mark text offsets as `offset_unit=shown`. Older runner rows include
+text still held by the filter. Turns with unmarked text count under `unmarked_text` and hold the gate.
+A call can cross a block boundary without recording the earlier block's end, so only a shared final block
+with identifiable ends gets a length comparison. The other blocks count as `not compared`.
+
+The `text` lag averages the writer's added wait over the UTF-16 positions observed on both sides of a turn.
+Each pair of adjacent cuts contributes its width times the difference in first request times for those positions.
+For example, sending 175 instead of 179 units on the first write and catching up 600 ms later adds 4 ms
+on average over 600 units. Each turn then contributes one sample to p50 and p95. The gate also judges
+`first_text` and `last_text` independently. It prints the worst single-character delay for context only.
 
 `scripts/slack_gate.py` prints design 029 4.8's gate table per cohort from `slack_chain` and `slack_shadow`, run as
 they are in `endpoints/`: over an events file (a replay's telemetry, in a local ClickHouse) or over production (read

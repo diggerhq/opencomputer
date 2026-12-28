@@ -199,9 +199,9 @@ describe("the feed in the thread writer", () => {
     // All of the block is covered, by where it lies: the calls' characters add up to it, and the last one ends at its end.
     const carried = world.shadow.filter((c) => c.text_chars);
     expect(carried.reduce((n, c) => n + (c.text_chars as number), 0)).toBe(words(1, 10).join("").length);
-    expect(carried.at(-1)).toMatchObject({ last_item: "b1" });
+    expect(carried.at(-1)).toMatchObject({ offset_unit: "shown", last_item: "b1" });
     expect(carried[0]).toMatchObject({ first_item: "b1", first_offset: 0 });
-    // Each begins where the one before ended, as the runner's `surface.call` marks do: positions heard, not characters sent.
+    // Consecutive calls share a boundary in the filtered text.
     for (const [i, c] of carried.entries()) if (i) expect(c.first_offset).toBe(carried[i - 1]!.last_offset);
     expect(carried.at(-1)!.last_offset).toBe(words(1, 10).join("").length);
 
@@ -690,7 +690,7 @@ describe("the feed in the thread writer", () => {
     await tick(5_000);
     expect(world.shadow.every((c) => c.session_key === "T1:C1:1700000000.000100" && c.public_turn_id === "t1")).toBe(true);
     const carried = world.shadow.filter((c) => c.text_chars);
-    expect(carried.at(-1)).toMatchObject({ last_item: "b1", last_offset: words(1, 5).join("").length });
+    expect(carried.at(-1)).toMatchObject({ offset_unit: "shown", last_item: "b1", last_offset: words(1, 5).join("").length });
   });
 
   it("a shadow call names its own turn: the close of one turn's message, made after the next began, counts against the first", async () => {
