@@ -41,6 +41,13 @@ export interface Arrival {
   ms: number;
 }
 
+/** What an object says of itself in a move. `asked`: a move to that name was asked for on this, the old, object. */
+export interface MoveStatus extends MoveState {
+  asked: string | null;
+  arrival: Arrival | null;
+  storedBytes: number;
+}
+
 const PAGE_BYTES = 8 * 1024 * 1024;
 const FREEZE_TRIES = 4;
 

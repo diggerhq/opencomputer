@@ -135,7 +135,7 @@ import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, un
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
 import { POOL_OBJECT, isPoolId } from "../../ids/computer-names.js";
 import { besideHosts } from "../../deployment-region.js";
-import { ARRIVING, behindTheDoor, MOVED, moveArrive, moveBack, moveFreeze, movePage, moveState, moveTables, moveThaw, type Arrival, type MovePage, type MoveSource, type MoveState, type MoveTable } from "./move.js";
+import { ARRIVING, behindTheDoor, MOVED, moveArrive, moveBack, moveFreeze, movePage, moveState, moveTables, moveThaw, type Arrival, type MovePage, type MoveSource, type MoveState, type MoveStatus, type MoveTable } from "./move.js";
 import { ComputerPool, type PoolClaim, type PoolProbeResult, type PoolSlot, type PoolSlotStatus, SLOT_PROBE_TIMEOUT_MS, poolSize } from "../computer-pool/pool.js";
 import { ComputerPreviews } from "./previews.js";
 import { workspaceFile } from "./workspace-file.js";
@@ -775,6 +775,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return moveFreeze(this.ctx, state, to);
   }
 
+  /**
+   * A move to `to` is about to be asked for. Noted here, on the object that exists, before the new one
+   * is first touched: so reading a move's status can tell that there is no new object without making it.
+   */
+  async moveAsked(to: string): Promise<void> {
+    if (!ComputerDurableObject.movable(this.ctx.id.name ?? "", to)) throw new Error("move: not this object's other name");
+    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO _move (key, value) VALUES ('asked', ?)", to);
+  }
+
   async moveTables(): Promise<MoveTable[]> {
     if (!this.move!.movedTo) throw new Error("not frozen");
     return moveTables(this.ctx.storage.sql);
@@ -838,10 +847,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   /** Where this object stands in a move; open to a frozen and an arriving object. */
-  async moveStatus(): Promise<{ movedTo: string | null; arrivingFrom: string | null; arrival: Arrival | null; storedBytes: number }> {
+  async moveStatus(): Promise<MoveStatus> {
     const sql = this.ctx.storage.sql;
-    const stored = [...sql.exec<{ value: string }>("SELECT value FROM _move WHERE key = 'arrival'")][0];
-    return { movedTo: this.move!.movedTo, arrivingFrom: this.move!.arrivingFrom, arrival: stored ? (JSON.parse(stored.value) as Arrival) : null, storedBytes: sql.databaseSize };
+    const stored = (key: string) => [...sql.exec<{ value: string }>("SELECT value FROM _move WHERE key = ?", key)][0]?.value ?? null;
+    const arrival = stored("arrival");
+    return { movedTo: this.move!.movedTo, arrivingFrom: this.move!.arrivingFrom, asked: stored("asked"), arrival: arrival ? (JSON.parse(arrival) as Arrival) : null, storedBytes: sql.databaseSize };
   }
 
   // ------------------------------------------------------------------ settings
@@ -3949,5 +3959,5 @@ const MOVE_REFUSED_IN: ReadonlySet<string> = new Set(["provisioning", "resizing"
 behindTheDoor(
   ComputerDurableObject.prototype,
   (self) => (self as unknown as { move?: MoveState }).move,
-  ["moveFreeze", "moveTables", "movePage", "moveThaw", "moveArrive", "moveBack", "moveStatus", "exactly", "alarm", "fetch", "webSocketMessage", "webSocketClose", "webSocketError", "setting"],
+  ["moveAsked", "moveFreeze", "moveTables", "movePage", "moveThaw", "moveArrive", "moveBack", "moveStatus", "exactly", "alarm", "fetch", "webSocketMessage", "webSocketClose", "webSocketError", "setting"],
 );

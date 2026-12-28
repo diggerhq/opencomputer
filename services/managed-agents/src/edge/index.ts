@@ -333,7 +333,7 @@ import type { ActorEnv } from "../actors/addresses.js";
 import { SlackDurableObject } from "../actors/slack/durable-object.js";
 import { CiQueueDurableObject } from "../actors/ci-queue/durable-object.js";
 import type { ComputerEdgeEnv } from "../actors/computer/config.js";
-import { computerOf, movedName, reservedName } from "../http/computer-objects.js";
+import { computerOf, movedName, moveStatusOf, reservedName } from "../http/computer-objects.js";
 import { isPoolId } from "../ids/computer-names.js";
 import {
   type Latency,
@@ -914,12 +914,16 @@ async function operatorComputerMove(
   const admin = { accountId };
   if (!env.COMPUTERS) return problem(503, "not_configured", "Computers are not configured");
   const to = movedName(admin.accountId);
-  const status = async () => ({ old: await computerOf(env, admin.accountId, true).moveStatus(), new: await computerOf(env, to, true).moveStatus() });
+  const status = () => moveStatusOf(env, admin.accountId);
+  // A read makes nothing: the new name is "absent" until a move was asked for.
   if (request.method === "GET") return json(await status());
+  const back = url.searchParams.get("back") === "1";
+  if (back && (await status()).new === "absent") return json({ error: "move: not arriving", ...(await status()) }, { status: 409 });
+  if (!back) await computerOf(env, admin.accountId, true).moveAsked(to);
   // Either end aborts its instance once its state is stored, which fails the call that asked: asked again on a fresh stub, it answers what happened.
   for (let tries = 1; ; tries++) {
     try {
-      if (url.searchParams.get("back") === "1") await computerOf(env, to, true).moveBack();
+      if (back) await computerOf(env, to, true).moveBack();
       else await computerOf(env, to, true).moveArrive(admin.accountId, url.searchParams.get("force") === "1");
       return json(await status());
     } catch (error) {

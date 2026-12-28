@@ -1,8 +1,8 @@
-import { env, runInDurableObject } from "cloudflare:test";
+import { env, listDurableObjectIds, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
-import { computerOf } from "../src/http/computer-objects.js";
+import { computerOf, moveStatusOf } from "../src/http/computer-objects.js";
 
 /**
  * Design 029, the move: a Computer's tables copied under the rule's name, the old object frozen.
@@ -155,6 +155,19 @@ describe("moving a Computer under the rule's name", () => {
     expect(await dump(`machine:${org}`)).toEqual(before);
     expect(await computerOf(env as never, org).operatorStatus(org)).toBeNull();
     expect(await computer(`machine:${org}`).moveStatus()).toMatchObject({ movedTo: null, arrival: { outcome: "live" } });
+  });
+
+  it("reading a move's status makes no object under the new name", async () => {
+    const org = "org_move_read";
+    await seed(org, "idle");
+    const namespace = (env as unknown as { COMPUTERS: Namespace }).COMPUTERS;
+    const made = async () => (await listDurableObjectIds(namespace)).some((id) => id.equals(namespace.idFromName(`machine:${org}`)));
+    expect((await moveStatusOf(env as never, org)).new).toBe("absent");
+    expect(await made()).toBe(false);
+    // Asked for, the new name is read: here the move itself has not run, so it is there and neither arriving nor live.
+    await computer(org).moveAsked(`machine:${org}`);
+    expect(await moveStatusOf(env as never, org)).toMatchObject({ old: { asked: `machine:${org}` }, new: { arrivingFrom: null, arrival: null } });
+    expect(await made()).toBe(true);
   });
 
   it("a freeze taken back puts the old object in use again", async () => {
