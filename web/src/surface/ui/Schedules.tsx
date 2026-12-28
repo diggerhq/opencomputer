@@ -42,18 +42,21 @@ export function ScheduleLine({ s, className }: { s: ScheduleRow; className: stri
   )
 }
 
-// Where a thread's schedules will be, while it has none: how a person finds out it can have one.
+// Where a thread's schedules will be, while it has none: said to be empty, so it is not read as one, with the way to add one.
 export function NoSchedule({ sid, className }: { sid: string; className: string }) {
   const surface = useSurface()
   const phone = useIsPhone()
   return (
-    <Pressable className={cn(className, 'items-start')} data-schedule="none" onClick={() => writeWith(surface, sid, NEW_SCHEDULE, phone ? atOnce : undefined)}>
-      <span className="text-muted-foreground flex h-lh flex-none items-center">{I.clock}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate">Have this done later, or regularly</span>
-        <span className="text-muted-foreground block text-xs">“Every Monday at 9”, “tomorrow at 10”</span>
-      </span>
-    </Pressable>
+    <>
+      <p className="text-muted-foreground px-2 pb-1 text-xs">No schedules yet</p>
+      <Pressable className={cn(className, 'items-start')} data-schedule="none" onClick={() => writeWith(surface, sid, NEW_SCHEDULE, phone ? atOnce : undefined)}>
+        <span className="text-muted-foreground flex h-lh flex-none items-center">{I.plus}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">Add a schedule</span>
+          <span className="text-muted-foreground block text-xs">“Every Monday at 9”, “tomorrow at 10”</span>
+        </span>
+      </Pressable>
+    </>
   )
 }
 
