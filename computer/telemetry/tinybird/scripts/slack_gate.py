@@ -152,11 +152,26 @@ def facts(source: str, since: str, until: str, params: dict):
     rows = list({r["event_id"]: r for r in rows
                  if ("include_synthetic" in params or not r.get("synthetic"))
                  and ("org_id" not in params or r.get("org_id") == params["org_id"])
-                 and (r.get("surface") == "slack" or (not r.get("surface") and re.fullmatch(r"T[A-Z0-9]+:[CDG][A-Z0-9]+:[0-9]+[.][0-9]+", r.get("session_key", ""))))}.values())
+                 and r.get("surface", "") in ("", "slack")}.values())
+    lo, hi = when(since), when(until)
     for r in rows:
         r["_at"], r["_data"] = when(r["occurred_at"]), json.loads(r.get("data") or "{}")
-    lo, hi = when(since), when(until)
-    turns = sorted((r for r in rows if r["event_name"] == "turn.started" and r.get("turn_id") and r["_data"].get("public_turn_id") and lo <= r["_at"] < hi), key=lambda r: r["_at"])
+
+    def marked(r):
+        return (r.get("surface") == "slack" or r["event_name"] == "shadow.call"
+                or re.fullmatch(r"T[A-Z0-9]+:[CDG][A-Z0-9]+:[0-9]+[.][0-9]+", r.get("session_key", "")))
+
+    # Match slack_shadow's admission for A/A, before replacing the writer calls.
+    pad = 6 * 3600 * 1000
+    rows = [r for r in rows if lo - pad <= r["_at"] < hi + pad]
+    slack = {r["_data"].get("public_turn_id") if r["event_name"] == "shadow.call" else r.get("dispatch_id")
+             for r in rows if r.get("service_name") == "gateway" and marked(r)
+             and r["event_name"] in ("ack.done", "dispatch.sent", "dispatch.parked", "shadow.call")}
+    turns = sorted((r for r in rows if r["event_name"] == "turn.started" and r.get("turn_id") and lo <= r["_at"] < hi
+                    and r["_data"].get("public_turn_id") and (marked(r) or (
+                        r.get("session_key", "").startswith("cs_") and r["_data"]["public_turn_id"] in slack))), key=lambda r: r["_at"])
+    admitted = {(r["session_key"], r["turn_id"]) for r in turns}
+    rows = [r for r in rows if marked(r) or (r.get("session_key"), r.get("turn_id")) in admitted]
     calls = {}
     for r in rows:
         if r["event_name"] == "surface.call" and r["_data"].get("status") == "ok" and r.get("turn_id"):

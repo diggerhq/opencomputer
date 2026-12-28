@@ -176,5 +176,22 @@ legacy = [e | {"session_key": KEY} for e in apart[:2]]
 same("legacy thread key with an identified writer", turns(legacy + [identified]), {"warm": (1, 0, 0)})
 same("different legacy thread cannot pair", turns(legacy + [identified | {"session_key": "T1:C2:3.4"}], **begin), split)
 same("telemetry redelivery contributes only once", turns(apart + apart), {"warm": (1, 0, 0)})
+# Protocol 9: neither runner event needs a surface. The gateway or writer
+# names the public turn. Calls then belong by (runner session, local turn).
+bare = [e | {"surface": ""} for e in apart[:2]]
+sent = ev("dispatch.sent", 900, service="gateway", surface="slack", key="cs_1", dispatch_id="tn_apart")
+same("writer marks a surface-free runner turn", turns(bare + [identified]), {"warm": (1, 0, 0)})
+same("gateway marks a surface-free runner whose writer is silent", turns(bare + [sent], **begin), {"warm": (1, 1, 0)})
+same("legacy Slack ack alone identifies the runner", turns(bare + [sent | {"event_name": "ack.done", "session_key": KEY, "surface": ""}], **begin), {"warm": (1, 1, 0)})
+same("marked runner still needs a known writer start", [r["measure"] for r in measures(bare + [sent])], ["writer_start_unknown"])
+same("another turn in this session is not enough", turns(bare + [sent | {"dispatch_id": "tn_else"}], **begin), {})
+same("explicit non-Slack runner calls stay out", turns([bare[0], bare[1] | {"surface": "api"}, sent], **begin), {})
+same("another session cannot supply a bare call", turns([bare[0], bare[1] | {"session_key": "cs_other"}, sent], **begin), {})
+same("synthetic gateway evidence is scoped", turns(bare + [sent | {"synthetic": True}], **begin), {})
+# A private session's short turn and the two setup writes are not Slack turns.
+setup = [runner("", 1050, m, key="cs_1") for m in ("chat.postMessage", "agents.sessions.rename")]
+personal = [started("tn_person", 7000, key="cs_person"), runner("tn_person", 7020, "chat.postMessage", key="cs_person")]
+same("ignore setup writes and a private turn", measures(bare + [identified] + setup + personal, **begin),
+     measures(bare + [identified], **begin))
 print(f"{failed} FAILED" if failed else "all passed")
 sys.exit(1 if failed else 0)

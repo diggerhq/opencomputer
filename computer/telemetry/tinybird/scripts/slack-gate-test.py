@@ -89,6 +89,17 @@ def turns(k, writer=None, more=False, name="tn"):
     return [e for i in range(k) for e in turn(i * 60000, f"{name}{i}", i + 1, writer, more)]
 
 
+# The A/A reader must admit exactly the marked turns even when the runner
+# has no surface and the same session also has unrelated traffic.
+bare = [e | {"session_key": "cs_1"} for e in turn(0, "tn_bare", 1, (10, 20)) if e["service_name"] == "runner"]
+bare += [e | {"session_key": "cs_1"} for e in turn(5000, "tn_other", 2) if e["service_name"] == "runner"]
+for marker in ("dispatch.sent", "shadow.call"):
+    evidence = ev(marker, 500, "gateway", dict(public_turn_id="tn_bare") if marker == "shadow.call" else {},
+                  surface="slack", dispatch_id="tn_bare" if marker == "dispatch.sent" else "", session_key="cs_1")
+    _, admitted, calls = slack_gate.facts(file(bare + [evidence]), WINDOW[1], WINDOW[3], {})
+    check(f"A/A accepts only the turn marked by {marker}", [e["turn_id"] for e in admitted] == ["r_tn_bare"]
+          and list(calls) == [("cs_1", "r_tn_bare")] and len(next(iter(calls.values()))) == 2)
+
 good = file(turns(20, (-20, 30)))
 late = file(turns(19, (-20, 30)) + turn(19 * 60000, "tn19", 20, (50, None)))
 none = file(turn(0, "tn_new", 1))
