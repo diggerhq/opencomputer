@@ -14,7 +14,7 @@ const person = (slackUserId: string, gitName = 'A', gitEmail = 'a@x'): Person =>
 const creds = (slackBotToken: string): HostCredentials => ({ slackBotToken, slackBotUserId: 'B' });
 const model = (profile: string): RunnerModel => ({ profile, key: 'k', harness: {}, endpoint: { unixSocket: '/s' }, placeholder: 'ph' });
 /** model-access.ts's shape: Slack's fields, plus the session's model (a spare's is key ''). */
-const shaped = (key: string, c: HostCredentials): HostCredentials => ({ ...c, model: model(key || 'spare') });
+const shaped = ({ key }: { key: string }, c: HostCredentials): HostCredentials => ({ ...c, model: model(key || 'spare') });
 
 function setup() {
   const a = runner('a', person('U1'));

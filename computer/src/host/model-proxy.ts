@@ -17,6 +17,13 @@ import net from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { lines, send } from '../ipc.js';
 import type { ModelObserved, ModelProfile, ModelRequest, ModelResponse } from '../protocol.js';
+import type { SessionNames } from './session-index.js';
+
+/**
+ * A session's name at the proxy (`sessionKey`): still its key. The wire release (work 211, W2) sends its id from here;
+ * model-access.ts then releases each live caller and binds it again under the new name.
+ */
+export const proxyName = (s: SessionNames): string => s.key;
 
 export interface ProxyHello {
   version: string;

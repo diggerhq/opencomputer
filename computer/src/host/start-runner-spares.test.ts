@@ -87,8 +87,8 @@ async function rig(o: { known?: boolean; bind?: () => Promise<Bound>; answer?: P
     serveTokens: (run: string, id: string) => (log.push(`tokens ${run} ${id}`), { close: () => void log.push('tokens closed') }),
     creds: () => undefined,
     models: {
-      up: true, canSpare: () => !o.noSpares, kind: (key: string) => `kind-of-${key}`, forRunner: () => undefined,
-      claim: async (id: string, key: string, harness: string) => {
+      up: true, canSpare: () => !o.noSpares, kind: (s: { key: string }) => `kind-of-${s.key}`, forRunner: () => undefined,
+      claim: async (id: string, { key }: { key: string }, harness: string) => {
         proxy.push(`claim ${id} ${key} ${harness} after ${log.at(-1)}`);
         if (o.unbound) throw new Error('the model proxy did not bind it');
       },

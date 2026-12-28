@@ -20,14 +20,15 @@ import type net from 'node:net';
 import type { GatewayToHost, HostCredentials, HostToRunner, Person } from '../protocol.js';
 import { send } from '../ipc.js';
 import { log } from '../log.js';
+import type { SessionNames } from './session-index.js';
 
 export interface UpdateTargets {
   /** The sessions' runners. */
-  runners(): Iterable<{ key: string; sock: net.Socket; owner?: Person }>;
+  runners(): Iterable<SessionNames & { sock: net.Socket; owner?: Person }>;
   /** The pool's spares. */
   spares(): Iterable<{ sock: net.Socket }>;
-  /** Credentials as `key`'s runner gets them. */
-  forRunner(key: string, c: HostCredentials): HostCredentials | undefined;
+  /** Credentials as the session's runner gets them. */
+  forRunner(s: SessionNames, c: HostCredentials): HostCredentials | undefined;
   /** Spares start once there is a model route to park with. */
   fillPool(): void;
   /** A member the gateway just learned: prepare their workspace (a no-op without workspaces). */
@@ -41,8 +42,8 @@ type People = Extract<GatewayToHost, { t: 'people' }>;
 export function gatewayUpdates(o: UpdateTargets) {
   let creds: HostCredentials | undefined;
   let people: Person[] = [];
-  const push = (r: { key: string; sock: net.Socket }, c: HostCredentials) =>
-    send(r.sock, { t: 'credentials', credentials: o.forRunner(r.key, c)! } satisfies HostToRunner);
+  const push = (r: SessionNames & { sock: net.Socket }, c: HostCredentials) =>
+    send(r.sock, { t: 'credentials', credentials: o.forRunner(r, c)! } satisfies HostToRunner);
 
   return {
     get creds() {
