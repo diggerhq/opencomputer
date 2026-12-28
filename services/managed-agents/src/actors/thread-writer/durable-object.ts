@@ -15,7 +15,7 @@ import { sqlOf, type Sql } from "../../durable/sql.js";
 import type { TelemetryEnv } from "../../telemetry/gateway.js";
 import { emitter } from "../../telemetry/log-emitter.js";
 import { cityHere } from "../../deployment-region.js";
-import { logOf, slackOf, type ActorEnv } from "../addresses.js";
+import { computerOf, logOf, slackOf, type ActorEnv } from "../addresses.js";
 import { REREAD_MS, REREAD_PURPOSE, type ThreadFed, type ThreadOpen, type ThreadPost, type ThreadState, type ThreadWriterRpc } from "./contract.js";
 import { Fed } from "./fed.js";
 import type { At, FedDelta, FedEvent, FeedOptions } from "./feed.js";
@@ -50,8 +50,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
       log: (session, after) => this.log(session, after),
       place: (state) => this.to(state.org, state.thread),
       stored: async (state, attachment) => (await attachmentsOf(this.env)?.read(attachmentKey(state.org, state.session, attachment))) ?? null,
-      // Owed to the session's log through the outbox (lost.ts), and said here: until the host's build records
-      // `delivery.failed` this event is its only trace.
+      // Owed to the session's log through the outbox (lost.ts), and said here, whether or not the machine ever takes it.
       lost: async (state, key, lost) => {
         this.emit("thread.lost", { key, what: lost.what, code: lost.code }, "warn");
         const surface = this.sql.exec<{ surface: string }>("SELECT surface FROM thread WHERE k = 1 AND session = ?", state.session)[0]?.surface;
@@ -205,8 +204,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
       .run(
         this.sql,
         async (owes, body) => {
-          // The host's build that records `delivery.failed` is not out (029, S3): as an older one answers, so kept until then.
-          if (owes === LOST) return sendLost(this.sql, body as LostRecord, async () => "invalid_request", this.emit, () => retired(this.sql));
+          if (owes === LOST) return sendLost(this.sql, body as LostRecord, (lost) => this.record(lost), this.emit, () => retired(this.sql));
           const post = body as ThreadPost;
           const refused = await sendPost(this.to(post.org, post.thread).dispatch, post);
           if (refused !== undefined) this.emit("thread.post_refused", { method: post.method, code: refused }, "warn");
@@ -215,6 +213,14 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
         this.emit,
       )
       .catch((error: unknown) => this.emit("thread.owed_failed", { message: errorText(error) }, "warn"));
+  }
+
+  /** Asked of the machine that runs the session now. A parked one is not woken: the record waits here, until `LOST_FOR_MS`. */
+  private async record({ idempotencyKey, params }: LostRecord): Promise<string | undefined> {
+    const state = read(this.sql);
+    // Deleted meanwhile: `erase` took the record too.
+    if (!state) return undefined;
+    return computerOf(this.env, state.machine).record({ idempotencyKey, params });
   }
 
   /** The thread in Slack, and the one queue to it. One object is one thread, so they are made once. */

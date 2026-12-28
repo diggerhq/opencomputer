@@ -79,7 +79,7 @@ export const CATALOG = {
   // `known` false: an object that woke found the log turned with the message open, and cannot tell whether text had
   // gone out past what was kept. Counted with those, this is an upper bound.
   'thread.shortened': gateway('why', 'known', 'from_chars', 'to_chars'),
-  // A Slack call of the fold failed for good. Until the machine appends S3's `delivery.failed`, this is its only trace.
+  // A Slack call of the fold failed for good. The session's log says so too (`delivery.failed`) once its machine takes the record.
   'thread.lost': gateway('key', 'what', 'code'),
   // The writer's alarm read the session's log and found events its feed was never told of (design 029 S4, catch-up).
   // `woke`: the alarm woke the object, which reads from its stored cursor either way: not a count of lost calls.

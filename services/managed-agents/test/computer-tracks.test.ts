@@ -762,10 +762,11 @@ describe("the Computer actor of tracks and threads", () => {
 
   it("asks the host to record what a surface could not show, and answers with the host's own code", async () => {
     const org = "tt-record-lost";
-    const { stub } = await computer(org);
+    const { stub, fakes } = await computer(org);
     const lost = { idempotencyKey: "card.1", params: { sessionId: SESSION(3), type: "delivery.failed" as const, data: { surfaceId: "sf_1", item: { kind: "card", id: "cd_1" }, code: "invalid_blocks" } } };
     // No host: nothing is sent and nothing wakes; the caller tries again.
     expect(await stub.record(lost)).toBe("computer_unavailable");
+    expect(fakes.wakes).toBe(0);
     let answer: Record<string, unknown> = {};
     const { frames } = await host(org, 6, () => answer);
     const said = async (next: Record<string, unknown>) => {
