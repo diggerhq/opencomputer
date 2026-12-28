@@ -4,6 +4,16 @@
  "entries": [
   {
    "at": 0,
+   "in": "source",
+   "what": {
+    "act": "send",
+    "text": "walk me through it",
+    "user": "U1",
+    "mentioned": true
+   }
+  },
+  {
+   "at": 0,
    "out": "call",
    "n": 1,
    "method": "conversations.info",
@@ -186,6 +196,36 @@
    }
   },
   {
+   "at": 1000,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 1080,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 1160,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
    "at": 1240,
    "in": "delta",
    "delta": {
@@ -307,6 +347,24 @@
    }
   },
   {
+   "at": 1720,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 1800,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part0-0 part0-1 part0-2 part0-3 part0-4 part0-5 "
+   }
+  },
+  {
    "at": 1800,
    "in": "event",
    "event": {
@@ -350,6 +408,24 @@
    }
   },
   {
+   "at": 1880,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 1960,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_0",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
    "at": 1960,
    "in": "delta",
    "delta": {
@@ -364,6 +440,35 @@
      "lines": null
     },
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 2040,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_0",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 2120,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 2200,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_0",
+    "name": "Bash",
+    "input": {
+     "command": "step 0"
+    }
    }
   },
   {
@@ -388,6 +493,16 @@
      },
      "inputTruncated": false
     }
+   }
+  },
+  {
+   "at": 2280,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_0",
+    "ok": true,
+    "output": "ok"
    }
   },
   {
@@ -439,6 +554,36 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 3860,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 3940,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 4020,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
    }
   },
   {
@@ -564,6 +709,24 @@
    }
   },
   {
+   "at": 4580,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 4660,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part1-0 part1-1 part1-2 part1-3 part1-4 part1-5 "
+   }
+  },
+  {
    "at": 4660,
    "in": "event",
    "event": {
@@ -607,6 +770,24 @@
    }
   },
   {
+   "at": 4740,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 4820,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_1",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
    "at": 4820,
    "in": "delta",
    "delta": {
@@ -621,6 +802,35 @@
      "lines": null
     },
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4900,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_1",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 4980,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 5060,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_1",
+    "name": "Bash",
+    "input": {
+     "command": "step 1"
+    }
    }
   },
   {
@@ -645,6 +855,16 @@
      },
      "inputTruncated": false
     }
+   }
+  },
+  {
+   "at": 5140,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_1",
+    "ok": true,
+    "output": "ok"
    }
   },
   {
@@ -696,6 +916,36 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 6720,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 6800,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 6880,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
    }
   },
   {
@@ -821,6 +1071,24 @@
    }
   },
   {
+   "at": 7440,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 7520,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part2-0 part2-1 part2-2 part2-3 part2-4 part2-5 "
+   }
+  },
+  {
    "at": 7520,
    "in": "event",
    "event": {
@@ -864,6 +1132,24 @@
    }
   },
   {
+   "at": 7600,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 7680,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_2",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
    "at": 7680,
    "in": "delta",
    "delta": {
@@ -878,6 +1164,35 @@
      "lines": null
     },
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 7760,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_2",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 7840,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 7920,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_2",
+    "name": "Bash",
+    "input": {
+     "command": "step 2"
+    }
    }
   },
   {
@@ -902,6 +1217,16 @@
      },
      "inputTruncated": false
     }
+   }
+  },
+  {
+   "at": 8000,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_2",
+    "ok": true,
+    "output": "ok"
    }
   },
   {
@@ -953,6 +1278,36 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 9580,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 9660,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 9740,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
    }
   },
   {
@@ -1078,6 +1433,24 @@
    }
   },
   {
+   "at": 10300,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 10380,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part3-0 part3-1 part3-2 part3-3 part3-4 part3-5 "
+   }
+  },
+  {
    "at": 10380,
    "in": "event",
    "event": {
@@ -1121,6 +1494,24 @@
    }
   },
   {
+   "at": 10460,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 10540,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_3",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
    "at": 10540,
    "in": "delta",
    "delta": {
@@ -1135,6 +1526,35 @@
      "lines": null
     },
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 10620,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_3",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 10700,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 10780,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_3",
+    "name": "Bash",
+    "input": {
+     "command": "step 3"
+    }
    }
   },
   {
@@ -1159,6 +1579,16 @@
      },
      "inputTruncated": false
     }
+   }
+  },
+  {
+   "at": 10860,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_3",
+    "ok": true,
+    "output": "ok"
    }
   },
   {
@@ -1210,6 +1640,36 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 12440,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 12520,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 12600,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
    }
   },
   {
@@ -1391,6 +1851,24 @@
    }
   },
   {
+   "at": 13160,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 13240,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part4-0 part4-1 part4-2 part4-3 part4-4 part4-5 "
+   }
+  },
+  {
    "at": 13240,
    "in": "event",
    "event": {
@@ -1434,6 +1912,24 @@
    }
   },
   {
+   "at": 13320,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 13400,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_4",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
    "at": 13400,
    "in": "delta",
    "delta": {
@@ -1448,6 +1944,35 @@
      "lines": null
     },
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 13480,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_4",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 13560,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 13640,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_4",
+    "name": "Bash",
+    "input": {
+     "command": "step 4"
+    }
    }
   },
   {
@@ -1472,6 +1997,16 @@
      },
      "inputTruncated": false
     }
+   }
+  },
+  {
+   "at": 13720,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_4",
+    "ok": true,
+    "output": "ok"
    }
   },
   {
@@ -1523,6 +2058,36 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 15300,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 15380,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 15460,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
    }
   },
   {
@@ -1648,6 +2213,24 @@
    }
   },
   {
+   "at": 16020,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 16100,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part5-0 part5-1 part5-2 part5-3 part5-4 part5-5 "
+   }
+  },
+  {
    "at": 16100,
    "in": "event",
    "event": {
@@ -1691,6 +2274,24 @@
    }
   },
   {
+   "at": 16180,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 16260,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_5",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
    "at": 16260,
    "in": "delta",
    "delta": {
@@ -1705,6 +2306,35 @@
      "lines": null
     },
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 16340,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_5",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 16420,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 16500,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_5",
+    "name": "Bash",
+    "input": {
+     "command": "step 5"
+    }
    }
   },
   {
@@ -1729,6 +2359,16 @@
      },
      "inputTruncated": false
     }
+   }
+  },
+  {
+   "at": 16580,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_5",
+    "ok": true,
+    "output": "ok"
    }
   },
   {
@@ -1780,6 +2420,36 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 18160,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 18240,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 18320,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
    }
   },
   {
@@ -1905,6 +2575,24 @@
    }
   },
   {
+   "at": 18880,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 18960,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part6-0 part6-1 part6-2 part6-3 part6-4 part6-5 "
+   }
+  },
+  {
    "at": 18960,
    "in": "event",
    "event": {
@@ -1948,6 +2636,24 @@
    }
   },
   {
+   "at": 19040,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 19120,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_6",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
    "at": 19120,
    "in": "delta",
    "delta": {
@@ -1962,6 +2668,35 @@
      "lines": null
     },
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 19200,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_6",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 19280,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 19360,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_6",
+    "name": "Bash",
+    "input": {
+     "command": "step 6"
+    }
    }
   },
   {
@@ -1986,6 +2721,16 @@
      },
      "inputTruncated": false
     }
+   }
+  },
+  {
+   "at": 19440,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_6",
+    "ok": true,
+    "output": "ok"
    }
   },
   {
@@ -2037,6 +2782,36 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 21020,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 21100,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 21180,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
    }
   },
   {
@@ -2162,6 +2937,24 @@
    }
   },
   {
+   "at": 21740,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 21820,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part7-0 part7-1 part7-2 part7-3 part7-4 part7-5 "
+   }
+  },
+  {
    "at": 21820,
    "in": "event",
    "event": {
@@ -2205,6 +2998,24 @@
    }
   },
   {
+   "at": 21900,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 21980,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_7",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
    "at": 21980,
    "in": "delta",
    "delta": {
@@ -2219,6 +3030,35 @@
      "lines": null
     },
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 22060,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_7",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 22140,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 22220,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_7",
+    "name": "Bash",
+    "input": {
+     "command": "step 7"
+    }
    }
   },
   {
@@ -2243,6 +3083,16 @@
      },
      "inputTruncated": false
     }
+   }
+  },
+  {
+   "at": 22300,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_7",
+    "ok": true,
+    "output": "ok"
    }
   },
   {
@@ -2294,6 +3144,36 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 23880,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 23960,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 24040,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
    }
   },
   {
@@ -2494,6 +3374,24 @@
    }
   },
   {
+   "at": 24600,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 24680,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part8-0 part8-1 part8-2 part8-3 part8-4 part8-5 "
+   }
+  },
+  {
    "at": 24680,
    "in": "event",
    "event": {
@@ -2537,6 +3435,24 @@
    }
   },
   {
+   "at": 24760,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 24840,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_8",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
    "at": 24840,
    "in": "delta",
    "delta": {
@@ -2551,6 +3467,35 @@
      "lines": null
     },
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 24920,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_8",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 25000,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 25080,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_8",
+    "name": "Bash",
+    "input": {
+     "command": "step 8"
+    }
    }
   },
   {
@@ -2575,6 +3520,16 @@
      },
      "inputTruncated": false
     }
+   }
+  },
+  {
+   "at": 25160,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_8",
+    "ok": true,
+    "output": "ok"
    }
   },
   {
@@ -2626,6 +3581,36 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 26740,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 26820,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 26900,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
    }
   },
   {
@@ -2751,6 +3736,24 @@
    }
   },
   {
+   "at": 27460,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 27540,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part9-0 part9-1 part9-2 part9-3 part9-4 part9-5 "
+   }
+  },
+  {
    "at": 27540,
    "in": "event",
    "event": {
@@ -2794,6 +3797,24 @@
    }
   },
   {
+   "at": 27620,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 27700,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_9",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
    "at": 27700,
    "in": "delta",
    "delta": {
@@ -2808,6 +3829,35 @@
      "lines": null
     },
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 27780,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_9",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 27860,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 27940,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_9",
+    "name": "Bash",
+    "input": {
+     "command": "step 9"
+    }
    }
   },
   {
@@ -2832,6 +3882,16 @@
      },
      "inputTruncated": false
     }
+   }
+  },
+  {
+   "at": 28020,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_9",
+    "ok": true,
+    "output": "ok"
    }
   },
   {
@@ -2886,6 +3946,36 @@
    }
   },
   {
+   "at": 29600,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 29680,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 29760,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
    "at": 29840,
    "in": "delta",
    "delta": {
@@ -2933,6 +4023,24 @@
    }
   },
   {
+   "at": 29920,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 30000,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "Done."
+   }
+  },
+  {
    "at": 30000,
    "in": "event",
    "event": {
@@ -2948,6 +4056,26 @@
      "parentCallId": null,
      "text": "Done."
     }
+   }
+  },
+  {
+   "at": 30080,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 30160,
+   "in": "source",
+   "what": {
+    "t": "turn_ended",
+    "reason": "done",
+    "usage": {
+     "input": 1200,
+     "output": 80
+    },
+    "costTotalUsd": 0.0123
    }
   },
   {

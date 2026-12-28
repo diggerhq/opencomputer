@@ -4,6 +4,16 @@
  "entries": [
   {
    "at": 0,
+   "in": "source",
+   "what": {
+    "act": "send",
+    "text": "tidy the branch",
+    "user": "U1",
+    "mentioned": true
+   }
+  },
+  {
+   "at": 0,
    "out": "call",
    "n": 1,
    "method": "conversations.info",
@@ -186,6 +196,37 @@
    }
   },
   {
+   "at": 1000,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 1080,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 1160,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_1",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
    "at": 1160,
    "in": "delta",
    "delta": {
@@ -230,6 +271,35 @@
    }
   },
   {
+   "at": 1240,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_1",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 1320,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 1400,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_1",
+    "name": "Bash",
+    "input": {
+     "command": "git status"
+    }
+   }
+  },
+  {
    "at": 1400,
    "in": "event",
    "event": {
@@ -255,6 +325,16 @@
   },
   {
    "at": 1480,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_1",
+    "ok": true,
+    "output": "clean"
+   }
+  },
+  {
+   "at": 1480,
    "in": "event",
    "event": {
     "id": "ev#6",
@@ -275,6 +355,37 @@
      "fileChanges": null,
      "durationMs": 80
     }
+   }
+  },
+  {
+   "at": 1560,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 1640,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 1720,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_2",
+    "kind": "tool",
+    "name": "Read"
    }
   },
   {
@@ -322,6 +433,35 @@
    }
   },
   {
+   "at": 1800,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_2",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 1880,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 1960,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_2",
+    "name": "Read",
+    "input": {
+     "file_path": "/tmp/calvin-golden/work/a.ts"
+    }
+   }
+  },
+  {
    "at": 1960,
    "in": "event",
    "event": {
@@ -347,6 +487,16 @@
   },
   {
    "at": 2040,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_2",
+    "ok": true,
+    "output": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   }
+  },
+  {
+   "at": 2040,
    "in": "event",
    "event": {
     "id": "ev#8",
@@ -367,6 +517,19 @@
      "fileChanges": null,
      "durationMs": 80
     }
+   }
+  },
+  {
+   "at": 2120,
+   "in": "source",
+   "what": {
+    "t": "turn_ended",
+    "reason": "done",
+    "usage": {
+     "input": 1200,
+     "output": 80
+    },
+    "costTotalUsd": 0.0123
    }
   },
   {

@@ -4,6 +4,16 @@
  "entries": [
   {
    "at": 0,
+   "in": "source",
+   "what": {
+    "act": "send",
+    "text": "look into the flaky test in the background",
+    "user": "U1",
+    "mentioned": true
+   }
+  },
+  {
+   "at": 0,
    "out": "call",
    "n": 1,
    "method": "conversations.info",
@@ -186,6 +196,36 @@
    }
   },
   {
+   "at": 1000,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 1080,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 1160,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
    "at": 1240,
    "in": "delta",
    "delta": {
@@ -232,6 +272,24 @@
    }
   },
   {
+   "at": 1320,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 1400,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "Starting an agent."
+   }
+  },
+  {
    "at": 1400,
    "in": "event",
    "event": {
@@ -250,6 +308,24 @@
    }
   },
   {
+   "at": 1480,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 1560,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_a",
+    "kind": "tool",
+    "name": "Task"
+   }
+  },
+  {
    "at": 1560,
    "in": "delta",
    "delta": {
@@ -264,6 +340,36 @@
      "lines": null
     },
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1640,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_a",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 1720,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 1800,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_a",
+    "name": "Task",
+    "input": {
+     "description": "flaky test",
+     "prompt": "find it"
+    }
    }
   },
   {
@@ -316,6 +422,18 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 1880,
+   "in": "source",
+   "what": {
+    "t": "task",
+    "id": "tk_1",
+    "state": "started",
+    "title": "flaky test",
+    "agentType": "Explore",
+    "background": true
    }
   },
   {
@@ -431,6 +549,16 @@
   },
   {
    "at": 1960,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_a",
+    "ok": true,
+    "output": "started"
+   }
+  },
+  {
+   "at": 1960,
    "in": "event",
    "event": {
     "id": "ev#9",
@@ -485,6 +613,36 @@
    }
   },
   {
+   "at": 2040,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 2120,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 2200,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
    "at": 2280,
    "in": "delta",
    "delta": {
@@ -497,6 +655,24 @@
     },
     "at": 1792972802280,
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 2360,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 2440,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "It runs; I will report."
    }
   },
   {
@@ -515,6 +691,13 @@
      "parentCallId": null,
      "text": "It runs; I will report."
     }
+   }
+  },
+  {
+   "at": 2520,
+   "in": "source",
+   "what": {
+    "t": "message"
    }
   },
   {
@@ -547,6 +730,19 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 2600,
+   "in": "source",
+   "what": {
+    "t": "turn_ended",
+    "reason": "done",
+    "usage": {
+     "input": 1200,
+     "output": 80
+    },
+    "costTotalUsd": 0.0123
    }
   },
   {
@@ -643,6 +839,18 @@
   },
   {
    "at": 5680,
+   "in": "source",
+   "what": {
+    "t": "task",
+    "id": "tk_1",
+    "state": "progress",
+    "doing": "Reading the test",
+    "tools": 2,
+    "tokens": 1500
+   }
+  },
+  {
+   "at": 5680,
    "in": "delta",
    "delta": {
     "type": "subagent.progress",
@@ -705,6 +913,18 @@
   },
   {
    "at": 8680,
+   "in": "source",
+   "what": {
+    "t": "task",
+    "id": "tk_1",
+    "state": "progress",
+    "doing": "Running it 20 times",
+    "tools": 5,
+    "tokens": 4200
+   }
+  },
+  {
+   "at": 8680,
    "in": "delta",
    "delta": {
     "type": "subagent.progress",
@@ -763,6 +983,16 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 11680,
+   "in": "source",
+   "what": {
+    "t": "task",
+    "id": "tk_1",
+    "state": "done",
+    "result": "It races on the port."
    }
   },
   {

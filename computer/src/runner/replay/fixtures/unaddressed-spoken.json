@@ -4,6 +4,16 @@
  "entries": [
   {
    "at": 0,
+   "in": "source",
+   "what": {
+    "act": "send",
+    "text": "the deploy looks stuck",
+    "user": "U2",
+    "mentioned": false
+   }
+  },
+  {
+   "at": 0,
    "out": "call",
    "n": 1,
    "method": "conversations.info",
@@ -152,6 +162,36 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 1000,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 1080,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 1160,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
    }
   },
   {
@@ -329,6 +369,24 @@
    }
   },
   {
+   "at": 1880,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 1960,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "word0 word1 word2 word3 word4 word5 word6 word7 "
+   }
+  },
+  {
    "at": 1960,
    "in": "event",
    "event": {
@@ -347,6 +405,24 @@
    }
   },
   {
+   "at": 2040,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 2120,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_1",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
    "at": 2120,
    "in": "delta",
    "delta": {
@@ -361,6 +437,35 @@
      "lines": null
     },
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 2200,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_1",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 2280,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 2360,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_1",
+    "name": "Bash",
+    "input": {
+     "command": "ls"
+    }
    }
   },
   {
@@ -407,6 +512,16 @@
   },
   {
    "at": 2440,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_1",
+    "ok": true,
+    "output": "ok"
+   }
+  },
+  {
+   "at": 2440,
    "in": "event",
    "event": {
     "id": "ev#8",
@@ -439,6 +554,36 @@
    }
   },
   {
+   "at": 2520,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 2600,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 2680,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
    "at": 2760,
    "in": "delta",
    "delta": {
@@ -451,6 +596,24 @@
     },
     "at": 1792972802760,
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 2840,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 2920,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "It is not stuck."
    }
   },
   {
@@ -469,6 +632,13 @@
      "parentCallId": null,
      "text": "It is not stuck."
     }
+   }
+  },
+  {
+   "at": 3000,
+   "in": "source",
+   "what": {
+    "t": "message"
    }
   },
   {
@@ -501,6 +671,19 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 3080,
+   "in": "source",
+   "what": {
+    "t": "turn_ended",
+    "reason": "done",
+    "usage": {
+     "input": 1200,
+     "output": 80
+    },
+    "costTotalUsd": 0.0123
    }
   },
   {

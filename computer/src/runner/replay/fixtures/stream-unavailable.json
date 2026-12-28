@@ -4,6 +4,16 @@
  "entries": [
   {
    "at": 0,
+   "in": "source",
+   "what": {
+    "act": "send",
+    "text": "why is the build red?",
+    "user": "U1",
+    "mentioned": true
+   }
+  },
+  {
+   "at": 0,
    "out": "call",
    "n": 1,
    "method": "conversations.info",
@@ -207,6 +217,36 @@
    "value": {
     "ok": true,
     "ts": "1.1"
+   }
+  },
+  {
+   "at": 1000,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 1080,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 1160,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
    }
   },
   {
@@ -712,6 +752,16 @@
    }
   },
   {
+   "at": 3640,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
    "at": 3720,
    "out": "call",
    "n": 8,
@@ -726,6 +776,14 @@
       "text": "✅ `Started`\n\nword0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 word12 word13 word14 word15 word16 word17 word18 word19 word20 word21 word22 word23 word24 word25 word26 word27 word28 word29"
      }
     ]
+   }
+  },
+  {
+   "at": 3720,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 word12 word13 word14 word15 word16 word17 word18 word19 word20 word21 word22 word23 word24 word25 word26 word27 word28 word29 "
    }
   },
   {
@@ -756,6 +814,24 @@
    }
   },
   {
+   "at": 3800,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 3880,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_1",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
    "at": 3880,
    "in": "delta",
    "delta": {
@@ -770,6 +846,35 @@
      "lines": null
     },
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 3960,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_1",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 4040,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 4120,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_1",
+    "name": "Bash",
+    "input": {
+     "command": "npm test"
+    }
    }
   },
   {
@@ -798,6 +903,16 @@
   },
   {
    "at": 4200,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_1",
+    "ok": true,
+    "output": "ok"
+   }
+  },
+  {
+   "at": 4200,
    "in": "event",
    "event": {
     "id": "ev#8",
@@ -818,6 +933,36 @@
      "fileChanges": null,
      "durationMs": 80
     }
+   }
+  },
+  {
+   "at": 4280,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 4360,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 4440,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
    }
   },
   {
@@ -997,6 +1142,24 @@
    }
   },
   {
+   "at": 5320,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 5400,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "more0 more1 more2 more3 more4 more5 more6 more7 more8 more9 "
+   }
+  },
+  {
    "at": 5400,
    "in": "event",
    "event": {
@@ -1012,6 +1175,26 @@
      "parentCallId": null,
      "text": "more0 more1 more2 more3 more4 more5 more6 more7 more8 more9 "
     }
+   }
+  },
+  {
+   "at": 5480,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 5560,
+   "in": "source",
+   "what": {
+    "t": "turn_ended",
+    "reason": "done",
+    "usage": {
+     "input": 1200,
+     "output": 80
+    },
+    "costTotalUsd": 0.0123
    }
   },
   {

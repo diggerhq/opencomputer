@@ -4,6 +4,16 @@
  "entries": [
   {
    "at": 0,
+   "in": "source",
+   "what": {
+    "act": "send",
+    "text": "clean the build directory",
+    "user": "U1",
+    "mentioned": true
+   }
+  },
+  {
+   "at": 0,
    "out": "call",
    "n": 1,
    "method": "conversations.info",
@@ -186,6 +196,36 @@
    }
   },
   {
+   "at": 1000,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 1080,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 1160,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
    "at": 1240,
    "in": "delta",
    "delta": {
@@ -232,6 +272,24 @@
    }
   },
   {
+   "at": 1320,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 1400,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "I will remove it."
+   }
+  },
+  {
    "at": 1400,
    "in": "event",
    "event": {
@@ -250,6 +308,24 @@
    }
   },
   {
+   "at": 1480,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 1560,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_1",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
    "at": 1560,
    "in": "delta",
    "delta": {
@@ -264,6 +340,35 @@
      "lines": null
     },
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1640,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_1",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 1720,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 1800,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_1",
+    "name": "Bash",
+    "input": {
+     "command": "rm -rf build"
+    }
    }
   },
   {
@@ -315,6 +420,19 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 1880,
+   "in": "source",
+   "what": {
+    "act": "gate",
+    "name": "Bash",
+    "input": {
+     "command": "rm -rf build"
+    },
+    "id": "tu_1",
+    "kind": "command"
    }
   },
   {
@@ -477,6 +595,15 @@
   },
   {
    "at": 3880,
+   "in": "source",
+   "what": {
+    "act": "press",
+    "value": "allow",
+    "user": "U1"
+   }
+  },
+  {
+   "at": 3880,
    "in": "event",
    "event": {
     "id": "ev#10",
@@ -589,6 +716,16 @@
   },
   {
    "at": 4880,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_1",
+    "ok": true,
+    "output": ""
+   }
+  },
+  {
+   "at": 4880,
    "in": "event",
    "event": {
     "id": "ev#12",
@@ -639,6 +776,36 @@
    }
   },
   {
+   "at": 4960,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 5040,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 5120,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
    "at": 5200,
    "in": "delta",
    "delta": {
@@ -651,6 +818,24 @@
     },
     "at": 1792972805200,
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 5280,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 5360,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "Removed."
    }
   },
   {
@@ -669,6 +854,13 @@
      "parentCallId": null,
      "text": "Removed."
     }
+   }
+  },
+  {
+   "at": 5440,
+   "in": "source",
+   "what": {
+    "t": "message"
    }
   },
   {
@@ -701,6 +893,19 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 5520,
+   "in": "source",
+   "what": {
+    "t": "turn_ended",
+    "reason": "done",
+    "usage": {
+     "input": 1200,
+     "output": 80
+    },
+    "costTotalUsd": 0.0123
    }
   },
   {

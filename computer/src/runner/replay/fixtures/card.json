@@ -4,6 +4,16 @@
  "entries": [
   {
    "at": 0,
+   "in": "source",
+   "what": {
+    "act": "send",
+    "text": "give me the numbers",
+    "user": "U1",
+    "mentioned": true
+   }
+  },
+  {
+   "at": 0,
    "out": "call",
    "n": 1,
    "method": "conversations.info",
@@ -186,6 +196,36 @@
    }
   },
   {
+   "at": 1000,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 1080,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 1160,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
    "at": 1240,
    "in": "delta",
    "delta": {
@@ -232,6 +272,24 @@
    }
   },
   {
+   "at": 1320,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 1400,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "The numbers:"
+   }
+  },
+  {
    "at": 1400,
    "in": "event",
    "event": {
@@ -250,6 +308,24 @@
    }
   },
   {
+   "at": 1480,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 1560,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_c",
+    "kind": "tool",
+    "name": "mcp__calvin__post_card"
+   }
+  },
+  {
    "at": 1560,
    "in": "delta",
    "delta": {
@@ -264,6 +340,33 @@
      "lines": null
     },
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1640,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_c",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 1720,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 1800,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_c",
+    "name": "mcp__calvin__post_card",
+    "input": {}
    }
   },
   {
@@ -313,6 +416,25 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 1880,
+   "in": "source",
+   "what": {
+    "act": "card",
+    "spec": {
+     "root": "c",
+     "elements": {
+      "c": {
+       "type": "Card",
+       "props": {
+        "title": "Numbers"
+       },
+       "children": []
+      }
+     }
+    }
    }
   },
   {
@@ -376,6 +498,16 @@
   },
   {
    "at": 3880,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_c",
+    "ok": true,
+    "output": "Posted"
+   }
+  },
+  {
+   "at": 3880,
    "in": "event",
    "event": {
     "id": "ev#8",
@@ -430,6 +562,36 @@
    }
   },
   {
+   "at": 3960,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 4040,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 4120,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
    "at": 4200,
    "in": "delta",
    "delta": {
@@ -442,6 +604,24 @@
     },
     "at": 1792972804200,
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4280,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 4360,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "That is all."
    }
   },
   {
@@ -460,6 +640,13 @@
      "parentCallId": null,
      "text": "That is all."
     }
+   }
+  },
+  {
+   "at": 4440,
+   "in": "source",
+   "what": {
+    "t": "message"
    }
   },
   {
@@ -492,6 +679,19 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 4520,
+   "in": "source",
+   "what": {
+    "t": "turn_ended",
+    "reason": "done",
+    "usage": {
+     "input": 1200,
+     "output": 80
+    },
+    "costTotalUsd": 0.0123
    }
   },
   {

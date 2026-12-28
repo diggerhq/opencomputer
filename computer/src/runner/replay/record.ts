@@ -11,8 +11,24 @@
 
 import type { WebClient } from '@slack/web-api';
 import type { JournalDelta, JournalEvent } from '../../protocol.js';
+import type { GateKind, HarnessEvent } from '../harness/types.js';
 
+/** What a scenario did to the session that is not a harness record: a person's message or press, a gated call, a file or a card the agent sent. */
+export type Act =
+  | { act: 'send'; text: string; user: string; mentioned: boolean }
+  | { act: 'gate'; name: string; input: Record<string, unknown>; id: string; kind: GateKind }
+  | { act: 'press'; value: string; user: string }
+  | { act: 'file'; args: { path: string; comment?: string; title?: string }; callId: string }
+  | { act: 'card'; spec: unknown };
+
+/**
+ * `source`: what the session was told, where it was told (every harness record
+ * but the live deltas, which the journal's deltas carry one for one, and every
+ * act). The replay may not read it: it reads the journal, and takes from the
+ * source only the facts it names as missing from the journal.
+ */
 export type Entry =
+  | { at: number; in: 'source'; what: HarnessEvent | Act }
   | { at: number; in: 'event'; event: JournalEvent }
   | { at: number; in: 'delta'; delta: JournalDelta }
   | { at: number; out: 'call'; n: number; method: string; args: unknown }
@@ -38,6 +54,7 @@ export class Timeline {
   at() {
     return Date.now() - this.t0;
   }
+  source = (what: HarnessEvent | Act) => void this.entries.push({ at: this.at(), in: 'source', what: structuredClone(what) });
   event = (event: JournalEvent) => void this.entries.push({ at: this.at(), in: 'event', event: structuredClone(event) });
   delta = (delta: JournalDelta) => void this.entries.push({ at: this.at(), in: 'delta', delta: structuredClone(delta) });
 }

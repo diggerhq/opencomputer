@@ -4,6 +4,16 @@
  "entries": [
   {
    "at": 0,
+   "in": "source",
+   "what": {
+    "act": "send",
+    "text": "show me the chart",
+    "user": "U1",
+    "mentioned": true
+   }
+  },
+  {
+   "at": 0,
    "out": "call",
    "n": 1,
    "method": "conversations.info",
@@ -186,6 +196,36 @@
    }
   },
   {
+   "at": 1000,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 1080,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 1160,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
    "at": 1240,
    "in": "delta",
    "delta": {
@@ -232,6 +272,24 @@
    }
   },
   {
+   "at": 1320,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 1400,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "Here is the chart."
+   }
+  },
+  {
    "at": 1400,
    "in": "event",
    "event": {
@@ -250,6 +308,24 @@
    }
   },
   {
+   "at": 1480,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 1560,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_f",
+    "kind": "tool",
+    "name": "mcp__calvin__send_file"
+   }
+  },
+  {
    "at": 1560,
    "in": "delta",
    "delta": {
@@ -264,6 +340,35 @@
      "lines": null
     },
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1640,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_f",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 1720,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 1800,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_f",
+    "name": "mcp__calvin__send_file",
+    "input": {
+     "path": "chart.png"
+    }
    }
   },
   {
@@ -318,12 +423,25 @@
    }
   },
   {
-   "at": 1920,
+   "at": 1880,
+   "in": "source",
+   "what": {
+    "act": "file",
+    "args": {
+     "path": "chart.png",
+     "comment": "Usage by day",
+     "title": "Usage"
+    },
+    "callId": "tu_f"
+   }
+  },
+  {
+   "at": 1900,
    "in": "event",
    "event": {
     "id": "ev#8",
     "seq": 7,
-    "createdAt": "2026-10-26T00:00:01.920Z",
+    "createdAt": "2026-10-26T00:00:01.900Z",
     "sessionId": "cs#1",
     "turnId": "tn#1",
     "type": "attachment.shared",
@@ -421,6 +539,16 @@
   },
   {
    "at": 5880,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_f",
+    "ok": true,
+    "output": "Sent chart.png"
+   }
+  },
+  {
+   "at": 5880,
    "in": "event",
    "event": {
     "id": "ev#9",
@@ -475,6 +603,36 @@
    }
   },
   {
+   "at": 5960,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 6040,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 6120,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
    "at": 6200,
    "in": "delta",
    "delta": {
@@ -487,6 +645,24 @@
     },
     "at": 1792972806200,
     "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 6280,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 6360,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "That is the week."
    }
   },
   {
@@ -505,6 +681,13 @@
      "parentCallId": null,
      "text": "That is the week."
     }
+   }
+  },
+  {
+   "at": 6440,
+   "in": "source",
+   "what": {
+    "t": "message"
    }
   },
   {
@@ -537,6 +720,19 @@
    "ok": true,
    "value": {
     "ok": true
+   }
+  },
+  {
+   "at": 6520,
+   "in": "source",
+   "what": {
+    "t": "turn_ended",
+    "reason": "done",
+    "usage": {
+     "input": 1200,
+     "output": 80
+    },
+    "costTotalUsd": 0.0123
    }
   },
   {
