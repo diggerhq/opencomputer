@@ -46,7 +46,7 @@ describe("the Computer's thread feed", () => {
           surface: { id: "sf_1", thread },
           epoch: 2,
           seq: 7,
-          about: { facts: { cwd: "/workspace", key: spec.key, mode: "default", model: "claude-opus-5-6" }, title: "A thread", starter: "U1" },
+          about: { facts: { key: spec.key, mode: "default", model: "claude-opus-5-6" }, title: "A thread", starter: "U1" },
         },
       },
     ]);

@@ -15,12 +15,6 @@ import type { CalvinApiSurface } from "../../host-protocol/frames.js";
 import type { CalvinSessionSpec } from "../../host-protocol/session.js";
 import type { SlackThread, ThreadWriterRpc } from "../thread-writer/contract.js";
 
-/**
- * The directory a session's paths are shown from. The host does not say where a runner works, and a sandboxed one
- * works here; one that is not sandboxed shows its paths whole. A fact the machine owes (work 211, S4).
- */
-const WORKSPACE = "/workspace";
-
 interface Shown {
   id: string;
   thread: SlackThread;
@@ -39,9 +33,13 @@ export function slackThreads(surfaces: CalvinApiSurface[] | undefined): Shown[] 
   return (surfaces ?? []).flatMap((s) => (s.link?.slack ? [{ id: s.id, thread: s.link.slack }] : []));
 }
 
+/**
+ * What the platform truthfully knows of the session. Where it works (`cwd`) and its branch are the machine's to say,
+ * as a journal fact the fold reads (work 211, S4); the channel's name is the Slack side's to resolve. Until then
+ * they are left out: paths are shown whole and the footer names neither.
+ */
 function facts(spec: CalvinSessionSpec): SessionFacts {
   return {
-    cwd: WORKSPACE,
     key: spec.key,
     mode: spec.mode,
     ...(spec.model ? { model: spec.model } : {}),
