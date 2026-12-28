@@ -17,7 +17,7 @@ const KIND = { reply: "message", file: "file", card: "card", ask: "ask", note: "
 export interface LostRecord {
   org: string;
   idempotencyKey: string;
-  params: { sessionId: string; type: "delivery.failed"; data: { surfaceId: string; item: { kind: (typeof KIND)[Lost["what"]]; id: string | null }; code: string } };
+  params: { sessionId: string; type: "delivery.failed"; data: { surfaceId: string; item: { kind: (typeof KIND)[Lost["what"]]; id: string | null }; code: string | null } };
 }
 
 /** Owe the session the fact, once under `key` (the sender's `lost`). It is kept when this returns, so the fold is through with it. Run the outbox after. */
@@ -25,7 +25,7 @@ export function oweLost(sql: Sql, to: { org: string; session: string; surface: s
   const body: LostRecord = {
     org: to.org,
     idempotencyKey: key,
-    params: { sessionId: to.session, type: "delivery.failed", data: { surfaceId: to.surface, item: { kind: KIND[lost.what], id: lost.ref ?? null }, code: lost.code ?? "unknown" } },
+    params: { sessionId: to.session, type: "delivery.failed", data: { surfaceId: to.surface, item: { kind: KIND[lost.what], id: lost.ref ?? null }, code: lost.code ?? null } },
   };
   owed.add(sql, { group: LOST, key: `${LOST}:${key}`, call: LOST, body, schedule: { every: EVERY_MS } });
   return { type: "done" };

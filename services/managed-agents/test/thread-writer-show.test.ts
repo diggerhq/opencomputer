@@ -170,6 +170,8 @@ class Thread {
   dispatch!: Dispatch;
   /** The one before went inside a block: its text comes whole with the event. */
   private missed = false;
+  /** The next instance leaves an open message as it is until the fold has what it shows. */
+  private held = false;
 
   constructor(session: object = {}) {
     this.kept = { saved: JSON.stringify(fresh({ session: { cwd: "/w", mode: "default", ...session } })), cursor: 0 };
@@ -230,7 +232,7 @@ class Thread {
         return outcome;
       },
     });
-    this.show = new Show(JSON.parse(this.kept.saved) as Saved, { send });
+    this.show = new Show(JSON.parse(this.kept.saved) as Saved, { send, hold: this.held });
     this.shows.push(this.show);
     this.missed = true;
   }
@@ -266,6 +268,53 @@ class Thread {
     }
     const [open, out] = [this.slack.messages.filter((m) => m.open).length, this.show.saved().calls.length];
     return [...this.slack.shown.filter((m) => m), ...(open ? [`${open} still streaming`] : []), ...(out ? [`${out} calls out`] : [])];
+  }
+
+  /**
+   * Kept inside a block, the first time `when` holds, and gone once all its deltas are shown. The words a person
+   * reads just before, the fewest from then until the block's end is given, and those at the end.
+   */
+  async cut(count: number, when: (saved: Saved) => boolean): Promise<{ before: number; fewest: number; end: string[]; resent: string[] }> {
+    const read = () => this.slack.shown.join(" ").match(/w\d+/g)?.length ?? 0;
+    const [first, ...rest] = [asked, ...says(count)];
+    let snapped = false;
+    let said = 0;
+    let kept = 0;
+    const give = async (entry: Entry) => {
+      this.show.give("log" in entry ? entry.log : entry.delta);
+      if ("delta" in entry) said += 1;
+      for (let ms = 0; ms < 90; ms += 5) {
+        const saved = this.show.saved();
+        if (!snapped && when(saved)) {
+          snapped = true;
+          kept = said;
+          this.kept = { saved: JSON.stringify(saved), cursor: 0 };
+        }
+        await vi.advanceTimersByTimeAsync(5);
+      }
+    };
+    await give(first!);
+    for (const entry of rest.slice(0, -1)) await give(entry);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(snapped).toBe(true);
+    const before = read();
+    const calls = this.slack.calls.length;
+    this.held = true;
+    this.begin();
+    this.hold();
+    let fewest = before;
+    for (let ms = 0; ms < 8_000; ms += 20) {
+      await vi.advanceTimersByTimeAsync(20);
+      fewest = Math.min(fewest, read());
+    }
+    const resent = this.slack.calls.slice(calls);
+    // The block's event, as the reader kept with the fold gives it: what it had not said, the block's end, the whole.
+    for (const delta of rest.slice(1 + kept, -1)) this.show.give((delta as { delta: ShowInput }).delta);
+    this.show.give(record({ t: "block", phase: "end", id: "b", kind: "text" }));
+    await give(rest.at(-1)!);
+    await give(ended);
+    await vi.advanceTimersByTimeAsync(60_000);
+    return { before, fewest, end: this.slack.shown.filter((m) => m), resent };
   }
 
   private upTo(log: ShowInput[], cursor: number) {
@@ -376,6 +425,25 @@ describe("a thread, from the log to Slack", () => {
     expect(t.slack.faults["agents.conversations.setProperties"]).toEqual([]);
   });
 
+  const out = (op: string) => (s: Saved) => s.calls.some((c) => c.to === "message" && c.intent.op === op);
+  for (const [name, streams, when] of [
+    ["its start was out", true, out("start")],
+    ["a stream was open and no call out", true, (s: Saved) => s.calls.length === 0 && Object.values(s.fold.msgs).some((m) => m.w.ts !== undefined)],
+    ["its post was out", false, out("post")],
+    ["an update was out", false, out("update")],
+    ["it does not stream and no call was out", false, (s: Saved) => s.calls.length === 0 && Object.values(s.fold.msgs).some((m) => m.w.ts !== undefined)],
+  ] as const) {
+    it(`a message begun again inside its block never gets shorter: ${name}`, async () => {
+      const t = new Thread();
+      if (!streams) t.slack.faults = { "chat.startStream": ["refuse"] };
+      const { before, fewest, end, resent } = await t.cut(40, when);
+      expect(before).toBeGreaterThan(30);
+      expect(fewest).toBe(before);
+      expect(resent.filter((m) => /chat\.(update|postMessage|startStream)/.test(m))).toEqual([]);
+      expect(end).toEqual([w(1, 40)]);
+    });
+  }
+
   it("a file Slack refuses is told to the session until the host takes it, however long, and holds nothing back", async () => {
     const t = new Thread();
     t.deaf = 12;
@@ -485,7 +553,7 @@ it("finds a card by metadata after losing its answer", async () => {
   const t = new Thread();
   t.slack.faults = { "chat.postMessage": ["lost"] };
   const block = { type: "markdown", text: "notice" };
-  const card = { log: record({ t: "card", text: "notice", blocks: [block] }) };
+  const card = { log: record({ t: "card", id: "crd_1", text: "notice", blocks: [block] }) };
   expect(await t.play([asked, ...says(5), card, ended])).toEqual([w(1, 5), "notice"]);
   expect(t.slack.calls).toContain("conversations.replies");
 });

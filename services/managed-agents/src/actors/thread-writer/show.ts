@@ -4,7 +4,7 @@
 // What is sent before the fold is kept is not lost with the object. `saved` is what to keep: the fold and the calls
 // that are out. A Show made from it takes up where that one stood, and is then given the log from the kept cursor.
 
-import { fold as begin, step, type Call, type Fold, type FoldInput, type Lost } from "../../../../../computer/contracts/slack/thread-fold.js";
+import { again, fold as begin, step, type Call, type Fold, type FoldInput, type Lost } from "../../../../../computer/contracts/slack/thread-fold.js";
 import { barCall } from "../../../../../computer/contracts/slack/context-bar.js";
 import { fileCalls } from "../../../../../computer/contracts/slack/file-calls.js";
 import { messageCall, noteCall, statusCall, type SlackCall } from "../../../../../computer/contracts/slack/slack-call.js";
@@ -51,8 +51,8 @@ export class Show {
     this.now = o.now ?? Date.now;
     if (this.fold.n === 0) return;
     this.wasIdle = false;
-    // Appends and stops cannot be sent twice: the fold ends those streams and writes the messages whole.
-    for (const call of saved.calls) if (!(call.to === "message" && (call.intent.op === "append" || call.intent.op === "stop"))) this.send(call);
+    // Not every call that was out is sent again; the fold says which (`again`), and writes the messages of the others whole.
+    for (const call of saved.calls) if (again(this.fold, call, o.hold === true)) this.send(call);
     this.give({ type: "woken", ...(o.hold ? { hold: true as const } : {}) });
   }
 
