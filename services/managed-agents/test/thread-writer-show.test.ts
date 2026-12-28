@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Heard } from "../../../computer/contracts/slack/thread-fold.js";
 import type { ThreadPost } from "../src/actors/thread-writer/contract.js";
 import { fresh, sender, Show, type Saved, type ShowInput } from "../src/actors/thread-writer/show.js";
-import { LOST, LOST_FOR_MS, lostGroup, oweLost, reportLost, sendLost, type LostRecord } from "../src/actors/thread-writer/lost.js";
+import { goneTable, LOST, LOST_FOR_MS, lostGroup, oweLost, reportLost, sendLost, type LostRecord } from "../src/actors/thread-writer/lost.js";
 import { owePost, sendPost } from "../src/actors/thread-writer/posts.js";
 import { named, SlackPlace } from "../src/actors/thread-writer/slack-thread.js";
 import { SlackApiError, type slackRequest } from "../src/channels/slack-api.js";
@@ -179,7 +179,7 @@ class Thread {
 
   constructor(session: object = {}) {
     this.kept = { saved: JSON.stringify(fresh({ session: { cwd: "/w", mode: "default", ...session } })), cursor: 0 };
-    migrate(this.sql, [dispatchTable]);
+    migrate(this.sql, [dispatchTable, goneTable]);
     this.slack.on = {
       evict: () => {
         this.evictions += 1;
@@ -263,7 +263,7 @@ class Thread {
     const { dispatch, mine } = this;
     const take = async (call: string, body: unknown) => {
       if (call !== LOST) return void (await sendPost(dispatch, body as ThreadPost));
-      await sendLost(body as LostRecord, async (lost) => (this.recorded.push(lost), this.deaf-- > 0 ? "invalid_request" : undefined), () => {});
+      await sendLost(mine, body as LostRecord, async (lost) => (this.recorded.push(lost), this.deaf-- > 0 ? "invalid_request" : undefined), () => {});
     };
     void owed.run(mine, take, Date.now(), () => {}).then(() => owed.pending(this.sql, lostGroup("ses_a")) && setTimeout(() => this.tell(), 60_000));
   }
@@ -701,7 +701,7 @@ describe("the failure outbox", () => {
 
   it("keeps the first payload, position and retry deadline when a pending failure replays", async () => {
     const sql = sqlite();
-    migrate(sql, []);
+    migrate(sql, [goneTable]);
     oweLost(sql, to, "ses_a/one", { what: "ask", ref: "ask1" });
     oweLost(sql, to, "ses_a/two", { what: "note" });
     const seen: LostRecord[] = [];
@@ -723,7 +723,7 @@ describe("the failure outbox", () => {
 
   it("retries an unavailable session without holding a later session or another surface's record", async () => {
     const sql = sqlite();
-    migrate(sql, []);
+    migrate(sql, [goneTable]);
     oweLost(sql, to, "ses_a/one", { what: "reply" });
     for (const surface of [to.surface, "sf_0000000000000002"]) {
       oweLost(sql, { ...to, session: "ses_b", surface }, "ses_b/one", { what: "card" });
@@ -760,31 +760,45 @@ describe("the failure outbox", () => {
     const events: { event: string; reason?: unknown; count?: unknown; oldest_ms?: unknown }[] = [];
     const emit = (event: string, fields = {}) => void events.push({ event, ...fields });
     for (let minute = 0; minute <= hours * 60; minute++) {
-      await owed.run(sql, (_, body) => sendLost(body as LostRecord, record, emit), Date.now(), emit);
+      await owed.run(sql, (_, body) => sendLost(sql, body as LostRecord, record, emit), Date.now(), emit);
       reportLost(sql, emit);
       await vi.advanceTimersByTimeAsync(60_000);
     }
     return events;
   };
 
-  it("drops the records of a session the host no longer has, each with one event, and no other session's", async () => {
+  it("drops the records of a session the host has not had for ten minutes, each with one event, and no other session's", async () => {
     const sql = sqlite();
-    migrate(sql, []);
+    migrate(sql, [goneTable]);
     oweLost(sql, to, "ses_a/one", { what: "reply" });
     oweLost(sql, to, "ses_a/two", { what: "card" });
     oweLost(sql, { ...to, session: "ses_b" }, "ses_b/one", { what: "file" });
-    const events = await alarms(sql, async (r) => (r.params.sessionId === "ses_a" ? "session_not_found" : "computer_unavailable"), 0);
-    expect(events).toEqual([
-      { event: "thread.lost_dropped", reason: "gone", kind: "message", age_ms: 0 },
-      { event: "thread.lost_dropped", reason: "gone", kind: "card", age_ms: 0 },
-      { event: "thread.lost_owed", count: 1, oldest_ms: 0 },
+    const answers = async (r: LostRecord) => (r.params.sessionId === "ses_a" ? "session_not_found" : "computer_unavailable");
+    const dropped = (await alarms(sql, answers, 1)).filter((e) => e.event === "thread.lost_dropped");
+    // Each has its own ten minutes, seen at the next try: 0, 1, 6 and 21 minutes after its first.
+    expect(dropped).toEqual([
+      { event: "thread.lost_dropped", reason: "gone", kind: "message", age_ms: 21 * 60_000 },
+      { event: "thread.lost_dropped", reason: "gone", kind: "card", age_ms: 42 * 60_000 },
     ]);
     expect(owed.groups(sql)).toEqual([lostGroup("ses_b")]);
+    expect(sql.exec("SELECT key FROM lost_gone")).toEqual([]);
+  });
+
+  it("a host that is given the session back within ten minutes has the record, once", async () => {
+    const sql = sqlite();
+    migrate(sql, [goneTable]);
+    oweLost(sql, to, "ses_a/one", { what: "reply" });
+    const from = Date.now();
+    const { log, take } = host();
+    const events = await alarms(sql, async (r) => (Date.now() - from < 5 * 60_000 ? "session_not_found" : void take(r)), 1);
+    expect(log).toEqual(["ses_a/one"]);
+    expect(events.filter((e) => e.event === "thread.lost_dropped")).toEqual([]);
+    expect(owed.groups(sql)).toEqual([]);
   });
 
   it("whatever the host answers, sends nothing it could have forgotten the key of, and then drops it with one event", async () => {
     const sql = sqlite();
-    migrate(sql, []);
+    migrate(sql, [goneTable]);
     oweLost(sql, to, "ses_a/one", { what: "reply" });
     const from = Date.now();
     const sent: number[] = [];
@@ -800,11 +814,11 @@ describe("the failure outbox", () => {
 
   it("the object goes after the host took a record and before its answer: the same call is made again, and the log holds it once", async () => {
     const sql = sqlite();
-    migrate(sql, []);
+    migrate(sql, [goneTable]);
     oweLost(sql, to, "ses_a/one", { what: "reply", code: "msg_too_long" });
     const { log, take } = host();
     const sent: LostRecord[] = [];
-    void owed.run(sql, (_, body) => sendLost(body as LostRecord, (r) => (sent.push(r), take(r), new Promise(() => {})), () => {}), Date.now(), () => {});
+    void owed.run(sql, (_, body) => sendLost(sql, body as LostRecord, (r) => (sent.push(r), take(r), new Promise(() => {})), () => {}), Date.now(), () => {});
     // Another instance over the same rows; its fold, replayed, says it once more.
     const next: Sql = { ...sql };
     oweLost(next, to, "ses_a/one", { what: "reply", code: "msg_too_long" });

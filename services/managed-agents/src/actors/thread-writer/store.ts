@@ -3,6 +3,7 @@
 import { dispatchTable } from "../../durable/dispatch.js";
 import type { Sql } from "../../durable/sql.js";
 import type { ThreadHolder, ThreadOpen, ThreadState } from "./contract.js";
+import { goneTable } from "./lost.js";
 
 export const STEPS: ((sql: Sql) => void)[] = [
   (sql) => {
@@ -13,6 +14,7 @@ export const STEPS: ((sql: Sql) => void)[] = [
       session TEXT NOT NULL, epoch INTEGER NOT NULL, cursor INTEGER NOT NULL DEFAULT 0, fold TEXT)`);
   },
   dispatchTable,
+  goneTable,
 ];
 
 interface Row {

@@ -68,7 +68,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
         this.sql,
         async (owes, body) => {
           // The host's build that records `delivery.failed` is not out (029, S3): as an older one answers, so kept until then.
-          if (owes === LOST) return sendLost(body as LostRecord, async () => "invalid_request", this.emit);
+          if (owes === LOST) return sendLost(this.sql, body as LostRecord, async () => "invalid_request", this.emit);
           const post = body as ThreadPost;
           const refused = await sendPost(this.to(post.org, post.thread).dispatch, post);
           if (refused !== undefined) this.emit("thread.post_refused", { method: post.method, code: refused }, "warn");
