@@ -129,7 +129,7 @@ code, text = run(f"plain={ahead}", f"all={full}@2026-10-14 12:00:00/2026-10-14 1
 check("a moment is seen where any cohort saw it; that cohort still holds on one turn", code == 1 and "**Every felt moment has samples, and each one a writer call ends has them on both sides.**" in text and "**all: hold: 1 turns with calls on both sides, fewer than 20." in text, text)
 unsent = file([e for e in turns(20, (-20, -5), more=True) if e["event_name"] != "ack.done"])
 code, text = run(f"unsent={unsent}")
-check("no time from Slack for any message: the three sent rows are evidence gaps", code == 1 and "**unsent: pass:" in text and text.count("**evidence gap**: no sample under the runner's writer |") == 3 and "`send_to_input` | no writer call | 0 |  | **evidence gap**" in text, text)
+check("no time from Slack for any message: every row from Slack's time is an evidence gap", code == 1 and "**unsent: pass:" in text and text.count("**evidence gap**: no sample under the runner's writer |") == 4 and "`send_to_input` | no writer call | 0 |  | **evidence gap**" in text, text)
 stray = file(turns(20, (-20, -5)) + [ev("shadow.call", 30000, "gateway", dict(method="chat.postMessage", requested_at=BASE + 30000, generation=0, public_turn_id="tn_nobody"))])
 code, text = run(f"stray={stray}")
 check("a writer call for a turn nobody started is a hold", code == 1 and "**stray: hold: writer calls for a turn whose start is unknown (the `unknown` rows). 20 turns compared" in text, text)
