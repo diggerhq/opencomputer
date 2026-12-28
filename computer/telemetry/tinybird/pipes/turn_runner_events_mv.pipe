@@ -1,0 +1,11 @@
+DESCRIPTION >
+    Fills `turn_runner_events` with every runner event that names a turn.
+
+NODE runner_turn_event
+SQL >
+    SELECT *
+    FROM calvin_events
+    WHERE service_name = 'runner' AND turn_id != ''
+
+TYPE materialized
+DATASOURCE turn_runner_events
