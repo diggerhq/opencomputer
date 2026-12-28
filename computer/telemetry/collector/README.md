@@ -49,12 +49,15 @@ half, raw and base64url, is `CREDENTIAL_PUBLIC_KEY`).
 | `CREDENTIAL_DENYLIST` | var | revoked `host_id`s and `org:<org_id>` entries, comma-separated |
 | `VERSION` | var | set by CI at deploy (`--var VERSION:<sha>`) |
 | `RATE_LIMITER` | binding | 120 requests / 60 s per `host_id` |
+| `CF_VERSION_METADATA` | binding | the running version id, reported by `/healthz` |
 
 With any of `TINYBIRD_APPEND_TOKEN`, `TINYBIRD_API_URL`, `REPO_DIGEST_KEY` or
 `CREDENTIAL_PUBLIC_KEY` missing, the collector answers 503 and `GET /healthz`
 answers 503 with the missing names, so hosts keep spooling rather than lose
 data and an outside check sees it. There is no off switch here: telemetry is
-off on a host without `SP_TELEMETRY_URL`.
+off on a host without `SP_TELEMETRY_URL`. `/healthz` also names the running
+version id (`version`), so a deploy waits until its own version is answering
+before it calls the deploy healthy.
 
 ## Deploy
 

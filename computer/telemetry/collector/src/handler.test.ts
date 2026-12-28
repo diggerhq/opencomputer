@@ -89,9 +89,14 @@ describe('collector', () => {
       expect(post.status).toBe(503);
       const health = await handle(new Request('https://c.example/healthz'), off);
       expect(health.status).toBe(503);
-      expect(await health.json()).toEqual({ ok: false, missing: [k] });
+      expect(await health.json()).toEqual({ ok: false, missing: [k], version: null });
     }
     expect((await handle(new Request('https://c.example/healthz'), env)).status).toBe(200);
+  });
+
+  it('names the running version on /healthz, so a deploy can wait for its own version to answer', async () => {
+    const health = await handle(new Request('https://c.example/healthz'), { ...env, CF_VERSION_METADATA: { id: 'v-123' } });
+    expect(await health.json()).toEqual({ ok: true, version: 'v-123' });
   });
 
   it('overwrites a forged org_id and host_id from the credential', async () => {
