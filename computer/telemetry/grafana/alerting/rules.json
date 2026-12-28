@@ -770,7 +770,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(count() = 0, 1, min(copied / source)) AS value FROM\n  (SELECT copy, sum(source) AS source, sum(copied) AS copied FROM (SELECT 'turn_dispatches' AS copy, s.hour AS hour, s.n AS source, ifNull(c.n, 0) AS copied FROM\n  (SELECT toStartOfHour(dispatched_at) AS hour, uniqExact(event_id) AS n FROM (SELECT dispatch_id, event_id, occurred_at AS dispatched_at, JSONExtract(data, 'wait_ms', 'Nullable(UInt64)') AS wait_ms, service_version AS gateway_version FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE) WHERE event_name = 'dispatch.sent' AND startsWith(dispatch_id, 'tn_')) GROUP BY hour) AS s\n  LEFT JOIN (SELECT toStartOfHour(dispatched_at) AS hour, uniqExact(event_id) AS n FROM turn_dispatches WHERE dispatched_at > now() - INTERVAL 60 MINUTE GROUP BY hour) AS c\n  ON c.hour = s.hour\nUNION ALL\nSELECT 'turn_origins' AS copy, s.hour AS hour, s.n AS source, ifNull(c.n, 0) AS copied FROM\n  (SELECT toStartOfHour(dispatched_at) AS hour, uniqExact(event_id) AS n FROM (SELECT dispatch_id, event_id, occurred_at AS dispatched_at, JSONExtractString(data, 'session_kind') AS session_kind, JSONExtractString(data, 'via') AS via FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE) WHERE event_name = 'dispatch.sent' AND startsWith(dispatch_id, 'tn_') AND session_kind != '') GROUP BY hour) AS s\n  LEFT JOIN (SELECT toStartOfHour(dispatched_at) AS hour, uniqExact(event_id) AS n FROM turn_origins WHERE dispatched_at > now() - INTERVAL 60 MINUTE GROUP BY hour) AS c\n  ON c.hour = s.hour\nUNION ALL\nSELECT 'turn_prompts' AS copy, s.hour AS hour, s.n AS source, ifNull(c.n, 0) AS copied FROM\n  (SELECT toStartOfHour(pushed_at) AS hour, uniqExact(event_id) AS n FROM (SELECT JSONExtractString(data, 'public_turn_id') AS public_turn_id, event_id, occurred_at AS pushed_at, JSONExtractString(data, 'by') AS by FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE) WHERE service_name = 'runner' AND event_name = 'prompt.pushed' AND turn_id = '' AND public_turn_id != '') GROUP BY hour) AS s\n  LEFT JOIN (SELECT toStartOfHour(pushed_at) AS hour, uniqExact(event_id) AS n FROM turn_prompts WHERE pushed_at > now() - INTERVAL 60 MINUTE GROUP BY hour) AS c\n  ON c.hour = s.hour\nUNION ALL\nSELECT 'turn_runner_events' AS copy, s.hour AS hour, s.n AS source, ifNull(c.n, 0) AS copied FROM\n  (SELECT toStartOfHour(occurred_at) AS hour, uniqExact(event_id) AS n FROM (SELECT event_id, event_name, occurred_at, service_version, region, synthetic, trace_id, turn_id, session_key, host_id, org_id, surface, surface_workspace_id, conversation_id, person_id, sent_at, harness, provider, model, tier, substrate, path, tool_call_id, outcome, duration_ms, error_type, data FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE) WHERE service_name = 'runner' AND turn_id != '') GROUP BY hour) AS s\n  LEFT JOIN (SELECT toStartOfHour(occurred_at) AS hour, uniqExact(event_id) AS n FROM turn_runner_events WHERE occurred_at > now() - INTERVAL 60 MINUTE GROUP BY hour) AS c\n  ON c.hour = s.hour\nUNION ALL\nSELECT 'turn_trace_events' AS copy, s.hour AS hour, s.n AS source, ifNull(c.n, 0) AS copied FROM\n  (SELECT toStartOfHour(occurred_at) AS hour, uniqExact(event_id) AS n FROM (SELECT trace_id, event_id, event_name, occurred_at, service_name, service_version, outcome, duration_ms FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE) WHERE trace_id != '' AND event_name IN ( 'message.received', 'dispatch.sent', 'deliver.received', 'runner.ready', 'delivery.received', 'fork.done', 'names.resolved', 'intro.posted', 'attachments.fetched' )) GROUP BY hour) AS s\n  LEFT JOIN (SELECT toStartOfHour(occurred_at) AS hour, uniqExact(event_id) AS n FROM turn_trace_events WHERE occurred_at > now() - INTERVAL 60 MINUTE GROUP BY hour) AS c\n  ON c.hour = s.hour) GROUP BY copy HAVING source > 0)"
+                "rawSql": "SELECT if(count() = 0, 1, min(copied / source)) AS value FROM\n  (SELECT copy, sum(source) AS source, sum(copied) AS copied FROM (SELECT 'turn_dispatches' AS copy, s.hour AS hour, s.n AS source, ifNull(c.n, 0) AS copied FROM\n  (SELECT toStartOfHour(dispatched_at) AS hour, uniqExact(event_id) AS n FROM (SELECT dispatch_id, event_id, occurred_at AS dispatched_at, JSONExtract(data, 'wait_ms', 'Nullable(UInt64)') AS wait_ms, service_version AS gateway_version FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE) WHERE event_name = 'dispatch.sent' AND startsWith(dispatch_id, 'tn_')) GROUP BY hour) AS s\n  LEFT JOIN (SELECT toStartOfHour(dispatched_at) AS hour, uniqExact(event_id) AS n FROM turn_dispatches WHERE dispatched_at > now() - INTERVAL 60 MINUTE GROUP BY hour) AS c\n  ON c.hour = s.hour\nUNION ALL\nSELECT 'turn_origins' AS copy, s.hour AS hour, s.n AS source, ifNull(c.n, 0) AS copied FROM\n  (SELECT toStartOfHour(dispatched_at) AS hour, uniqExact(event_id) AS n FROM (SELECT dispatch_id, event_id, occurred_at AS dispatched_at, JSONExtractString(data, 'session_kind') AS session_kind, JSONExtractString(data, 'via') AS via FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE) WHERE event_name = 'dispatch.sent' AND startsWith(dispatch_id, 'tn_') AND session_kind != '') GROUP BY hour) AS s\n  LEFT JOIN (SELECT toStartOfHour(dispatched_at) AS hour, uniqExact(event_id) AS n FROM turn_origins WHERE dispatched_at > now() - INTERVAL 60 MINUTE GROUP BY hour) AS c\n  ON c.hour = s.hour\nUNION ALL\nSELECT 'turn_prompts' AS copy, s.hour AS hour, s.n AS source, ifNull(c.n, 0) AS copied FROM\n  (SELECT toStartOfHour(pushed_at) AS hour, uniqExact(event_id) AS n FROM (SELECT JSONExtractString(data, 'public_turn_id') AS public_turn_id, event_id, occurred_at AS pushed_at, JSONExtractString(data, 'by') AS by FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE) WHERE service_name = 'runner' AND event_name = 'prompt.pushed' AND turn_id = '' AND public_turn_id != '') GROUP BY hour) AS s\n  LEFT JOIN (SELECT toStartOfHour(pushed_at) AS hour, uniqExact(event_id) AS n FROM turn_prompts WHERE pushed_at > now() - INTERVAL 60 MINUTE GROUP BY hour) AS c\n  ON c.hour = s.hour\nUNION ALL\nSELECT 'turn_runner_events' AS copy, s.hour AS hour, s.n AS source, ifNull(c.n, 0) AS copied FROM\n  (SELECT toStartOfHour(occurred_at) AS hour, uniqExact(event_id) AS n FROM (SELECT event_id, event_name, occurred_at, service_version, region, synthetic, trace_id, turn_id, session_key, host_id, org_id, surface, surface_workspace_id, conversation_id, person_id, sent_at, harness, provider, model, tier, substrate, path, tool_call_id, outcome, duration_ms, error_type, data FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE) WHERE service_name = 'runner' AND turn_id != '') GROUP BY hour) AS s\n  LEFT JOIN (SELECT toStartOfHour(occurred_at) AS hour, uniqExact(event_id) AS n FROM turn_runner_events WHERE occurred_at > now() - INTERVAL 60 MINUTE GROUP BY hour) AS c\n  ON c.hour = s.hour\nUNION ALL\nSELECT 'turn_starts' AS copy, s.hour AS hour, s.n AS source, ifNull(c.n, 0) AS copied FROM\n  (SELECT toStartOfHour(occurred_at) AS hour, uniqExact(event_id) AS n FROM (SELECT session_key, event_id, event_name, occurred_at, host_id, outcome, duration_ms FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE) WHERE service_name = 'host' AND session_key != '' AND event_name IN ('runner.launched', 'runner.claimed', 'runner.ready', 'fork.done')) GROUP BY hour) AS s\n  LEFT JOIN (SELECT toStartOfHour(occurred_at) AS hour, uniqExact(event_id) AS n FROM turn_starts WHERE occurred_at > now() - INTERVAL 60 MINUTE GROUP BY hour) AS c\n  ON c.hour = s.hour\nUNION ALL\nSELECT 'turn_trace_events' AS copy, s.hour AS hour, s.n AS source, ifNull(c.n, 0) AS copied FROM\n  (SELECT toStartOfHour(occurred_at) AS hour, uniqExact(event_id) AS n FROM (SELECT trace_id, event_id, event_name, occurred_at, service_name, service_version, outcome, duration_ms FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE) WHERE trace_id != '' AND event_name IN ( 'message.received', 'dispatch.sent', 'deliver.received', 'runner.ready', 'delivery.received', 'fork.done', 'names.resolved', 'intro.posted', 'attachments.fetched' )) GROUP BY hour) AS s\n  LEFT JOIN (SELECT toStartOfHour(occurred_at) AS hour, uniqExact(event_id) AS n FROM turn_trace_events WHERE occurred_at > now() - INTERVAL 60 MINUTE GROUP BY hour) AS c\n  ON c.hour = s.hour) GROUP BY copy HAVING source > 0)"
               }
             },
             {
@@ -807,7 +807,7 @@
           "execErrState": "Error",
           "for": "15m",
           "annotations": {
-            "summary": "A copy `turns` reads (turn_runner_events, turn_trace_events, turn_dispatches, turn_origins, turn_prompts) is missing over 5% of the last hour's events: its view stopped copying, and `turns` looks quiet. Find it with the copies_fill endpoint.",
+            "summary": "A copy `turns` reads (turn_runner_events, turn_trace_events, turn_dispatches, turn_origins, turn_prompts, turn_starts) is missing over 5% of the last hour's events: its view stopped copying, and `turns` looks quiet. Find it with the copies_fill endpoint.",
             "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
             "__dashboardUid__": "calvin-speed"
           },
@@ -1380,7 +1380,7 @@
             }
           ],
           "noDataState": "OK",
-          "execErrState": "Error",
+          "execErrState": "KeepLast",
           "for": "0s",
           "annotations": {
             "summary": "A message is waiting for a host that is not connected (dispatch.parked without a later dispatch.sent within 60 s).",
@@ -1631,7 +1631,7 @@
             }
           ],
           "noDataState": "Alerting",
-          "execErrState": "Error",
+          "execErrState": "KeepLast",
           "for": "0s",
           "annotations": {
             "summary": "No gateway events for 5 minutes while hosts report the gateway connection down or stale.",
@@ -1694,7 +1694,7 @@
             }
           ],
           "noDataState": "Alerting",
-          "execErrState": "Error",
+          "execErrState": "KeepLast",
           "for": "0s",
           "annotations": {
             "summary": "No telemetry rows at all for 10 minutes: the collector, Tinybird ingestion or every emitter is down.",
@@ -1778,7 +1778,7 @@
         },
         {
           "uid": "calvin-api-recover-alarms-1h",
-          "title": "Computer API: recover alarm fired > 0",
+          "title": "Computer API: recover alarm outside a rollout > 0",
           "condition": "C",
           "data": [
             {
@@ -1793,7 +1793,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT count() AS value FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 3600 SECOND AND event_name IN ('sessionlog.recovery') LIMIT 1 BY event_id) WHERE JSONExtractString(data, 'kind') = 'recover_alarm'"
+                "rawSql": "WITH\nalarms AS (SELECT event_id, org_id, occurred_at AS t, JSONExtractString(data, 'reason') AS reason, JSONExtractInt(data, 'sessions') AS sessions FROM calvin_events\n  WHERE event_name = 'sessionlog.recovery' AND occurred_at > now() - INTERVAL 4200 SECOND AND occurred_at <= now() AND JSONExtractString(data, 'kind') = 'recover_alarm' LIMIT 1 BY event_id),\nrollouts AS (SELECT org_id, occurred_at AS rt FROM calvin_events WHERE event_name = 'host.release_runners' AND occurred_at > now() - INTERVAL 4380 SECOND AND occurred_at <= now()\n  UNION ALL\n  SELECT org_id, rt FROM (SELECT org_id, occurred_at AS rt, JSONExtractString(data, 'host_version') AS v,\n    lagInFrame(v) OVER (PARTITION BY org_id ORDER BY occurred_at ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS prev\n    FROM calvin_events WHERE event_name = 'host.connected' AND occurred_at > now() - INTERVAL 90600 SECOND AND occurred_at <= now()) WHERE prev != '' AND v != prev AND rt > now() - INTERVAL 4380 SECOND),\nrecovered AS (SELECT org_id, occurred_at AS ct FROM calvin_events\n  WHERE event_name = 'sessionlog.recovery' AND occurred_at > now() - INTERVAL 4200 SECOND AND occurred_at <= now() AND JSONExtractString(data, 'kind') = 'session_recovered' LIMIT 1 BY event_id),\na AS (SELECT a.event_id AS event_id, any(a.t) AS t, any(a.reason) AS reason, any(a.sessions) AS sessions,\n    countIf(r.rt <= a.t AND r.rt > a.t - INTERVAL 180 SECOND) AS rolled\n  FROM alarms AS a LEFT JOIN rollouts AS r ON r.org_id = a.org_id GROUP BY a.event_id),\nb AS (SELECT a.event_id AS event_id, countIf(c.ct >= a.t AND c.ct < a.t + INTERVAL 600 SECOND) AS n_recovered\n  FROM alarms AS a LEFT JOIN recovered AS c ON c.org_id = a.org_id GROUP BY a.event_id)\nSELECT countIf((t > now() - INTERVAL 3600 SECOND AND (reason != 'runner_stopped' OR rolled = 0))\n  OR (t <= now() - INTERVAL 600 SECOND AND n_recovered < sessions)) AS value\nFROM a JOIN b USING event_id"
               }
             },
             {
@@ -1830,7 +1830,7 @@
           "execErrState": "Error",
           "for": "0s",
           "annotations": {
-            "summary": "The Computer DO recover alarm acted (host gone or runner stopped mid-turn); see Q6 for the reason.",
+            "summary": "The Computer DO recover alarm acted outside a rollout: the host was gone, a runner stopped with no rollout on that host in the 3 min before, or a session it recovers was not recovered within 10 min. See Q6 for the reason.",
             "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
             "__dashboardUid__": "calvin-computer-api"
           },

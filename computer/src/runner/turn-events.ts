@@ -319,14 +319,17 @@ export class TurnEvents {
         ...(c.retryAfterS ? { retry_after_s: c.retryAfterS } : {}),
         requested_at: c.requestedAt,
         ...(s && {
-          first_text_at: s.first.at,
+          offset_unit: 'shown',
+          ...(s.made !== undefined ? {
+            first_text_at: s.first.at,
+            last_text_at: s.last.at,
+            released_at: s.releasedAt,
+            ...(s.withheldUntil !== undefined ? { withheld_until: s.withheldUntil } : {}),
+          } : {}),
           first_offset: s.first.offset,
-          last_text_at: s.last.at,
           last_offset: s.last.offset,
-          released_at: s.releasedAt,
           ...(s.first.item ? { first_item: s.first.item } : {}),
           ...(s.last.item ? { last_item: s.last.item } : {}),
-          ...(s.withheldUntil !== undefined ? { withheld_until: s.withheldUntil } : {}),
         }),
       },
     });

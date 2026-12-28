@@ -338,11 +338,11 @@ def one(rs, **match):
 sbp = rows("slack_by_protocol")
 v3w, v4w, v4c = one(sbp, protocol="v3", path="warm"), one(sbp, protocol="v4", path="warm"), one(sbp, protocol="v4+client", path="warm")
 check("Q1: v3, v4 and v4+client warm and new rows", {(r["protocol"], r["path"]) for r in sbp} == {("v3", "new"), ("v3", "warm"), ("v4", "new"), ("v4", "warm"), ("v4+client", "warm")}, sbp)
-turns = {t["turn_id"]: t for t in (json.loads(x) for x in s.query("SELECT turn_id, first_visible_ms, overhead_ms, path, self_opened FROM turns", "JSONEachRow").bytes().decode().splitlines())}
+turns = {t["turn_id"]: t for t in (json.loads(x) for x in s.query("SELECT turn_id, first_visible_ms, overhead_ms, path, self_opened, surface FROM turns", "JSONEachRow").bytes().decode().splitlines())}
 # K2 leaves out the turns the pipe marks self_opened (first token within 50 ms of the request: a harness answering
 # itself). The flag is read from `turns`, so this list follows the pipe's rule instead of restating it.
 k2_all = {v4: sorted(t["first_visible_ms"] for i, t in turns.items() if i.startswith("c4") == v4 and t["path"] == "warm") for v4 in (False, True)}
-k2_v3, k2_v4 = (sorted(t["first_visible_ms"] for i, t in turns.items() if i.startswith("c4") == v4 and t["path"] == "warm" and not t["self_opened"]) for v4 in (False, True))
+k2_v3, k2_v4 = (sorted(t["first_visible_ms"] for i, t in turns.items() if i.startswith("c4") == v4 and t["surface"] == "slack" and t["path"] == "warm" and not t["self_opened"]) for v4 in (False, True))
 check("Q1: the v4 copies' K2 is 1.5x the v3 turns'", all(abs(b - 1.5 * a) <= 2 for a, b in zip(k2_all[False], k2_all[True])), k2_all)
 check("Q1: v3 warm K2 p95", v3w.get("k2_p95") == round(q(k2_v3, 0.95)), (v3w, k2_v3))
 check("Q1: v4 journal per turn (2 batches, 8 events, urgent send age)", (v4w.get("journal_turns"), v4w.get("batches_per_turn_p95"), v4w.get("events_per_turn_p95"), v4w.get("urgent_send_age_p95")) == (1, 2, 8, 40), v4w)

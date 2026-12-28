@@ -277,6 +277,75 @@ _, _, narrow = filtered_case()
 turns_local.nodes = _nodes
 check("filter: a filter that keeps only the turn, not its session, is caught", narrow and {"queue_busy_ms", "cost_usd"} <= {k for _, d in narrow for k in d}, narrow)
 
+# Where the runner's own `path` is blank (API turns), it is derived from the host's start events in the session (work 216):
+# a claimed spare is `prewarmed`; a launch is `resume` after an earlier turn on the same host, else `new`; no start is
+# `warm` only with evidence the runner was up, else blank. Fixture turns: 1 (seq 1), 2 (seq 2), 3 (seq 1, a new runner).
+def path_case(starts3, host3="h1", runner_path=False, host_events=True):
+    base = [json.loads(line) for line in (HERE / "fixtures" / "runner-facts.ndjson").read_text().splitlines()]
+    out = []
+    for n, key in enumerate(("cs_path00000001", "cs_path00000002")):
+        for f in base:
+            f = {**f, "session_key": key, "event_id": f["event_id"][:-1] + str(n), "turn_id": f.get("turn_id") and f["turn_id"][:-1] + str(n)}
+            if f.get("turn_id"):
+                f["trace_id"] = "019a3b4c-0000-7000-8000-" + f["turn_id"][-12:]
+            f["path"] = f.get("path", "") if runner_path else ""
+            out.append(f)
+    turns = sorted((f for f in out if f["event_name"] == "turn.started"), key=lambda f: (f["session_key"], f["occurred_at"]))
+    host = {t["turn_id"]: ("h1" if i % 3 < 2 else host3) for i, t in enumerate(turns)}
+    for f in out:
+        f["host_id"] = host.get(f.get("turn_id"), "h1")
+    if host_events:
+        for i, t in enumerate(turns):
+            begin = datetime.datetime.fromisoformat(t["occurred_at"])
+            # turn 1: a fork, a launch and a ready span; turn 3 as asked; turn 2 nothing.
+            evs = [("fork.done", -2500, 400, ""), ("runner.launched", -2000, None, ""), ("runner.ready", -200, 1500, "")] if i % 3 == 0 else starts3 if i % 3 == 2 else []
+            for j, (name, dt, dur, outcome) in enumerate(evs):
+                out.append({"session_key": t["session_key"], "service_name": "host", "host_id": host[t["turn_id"]], "event_name": name,
+                            "event_id": f"0000host-{i}{j}", "trace_id": "", "turn_id": "", "outcome": outcome, "duration_ms": dur, "data": "",
+                            "occurred_at": (begin + datetime.timedelta(milliseconds=dt)).isoformat(sep=" ", timespec="milliseconds")})
+    with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as o:
+        o.write("\n".join(json.dumps(f) for f in out))
+    rows = lambda sc: {r["turn_id"]: r for r in (json.loads(line) for line in sc.query("SELECT * FROM turns", "JSONEachRow").bytes().decode().splitlines())}
+    full = rows(load(o.name))
+    diffs = []
+    for t in turns:
+        got = rows(load(o.name, params={"trace_id": t["trace_id"]})).get(t["turn_id"])
+        if got != full[t["turn_id"]]:
+            diffs.append((t["trace_id"], sorted(k for k in full[t["turn_id"]] if got is None or got[k] != full[t["turn_id"]][k])))
+    pathlib.Path(o.name).unlink()
+    return [full[t["turn_id"]] for t in turns[:3]], turns[0]["occurred_at"], diffs
+
+
+cols = lambda r: (r["path"], r["path_source"])
+r, t1, diffs = path_case([("runner.launched", -300, None, ""), ("runner.ready", -50, 200, "")])
+check("path: a launch with no earlier turn is new, matched by session", cols(r[0]) == ("new", "session"), r[0])
+check("path: the launch's times by session", (r[0]["start_source"], r[0]["fork_ms"], r[0]["launch_ms"], ms(r[0]["runner_ready_at"])) == ("session", 400, 1500, ms(t1) - 200),
+      (r[0]["start_source"], r[0]["fork_ms"], r[0]["launch_ms"], r[0]["runner_ready_at"]))
+check("path: no start after an earlier turn is warm", cols(r[1]) == ("warm", "session") and r[1]["start_source"] == "" and r[1]["launch_ms"] is None, r[1])
+check("path: a launch after an earlier turn on the same host is resume", cols(r[2]) == ("resume", "session") and r[2]["launch_ms"] == 200, r[2])
+check("path: a read for one turn equals the full read", not diffs, diffs)
+r, _, diffs = path_case([("runner.launched", -300, None, ""), ("runner.ready", -50, 200, "")], host3="h2")
+check("path: a launch on another host than the session's turns is new", cols(r[2]) == ("new", "session"), r[2])
+check("path: a read for one turn equals the full read (two hosts)", not diffs, diffs)
+r, _, diffs = path_case([("runner.claimed", 400, 500, "")])
+check("path: a claim, emitted after the turn started, at its start: prewarmed", cols(r[2]) == ("prewarmed", "session"), r[2])
+check("path: a read for one turn equals the full read (claim)", not diffs, diffs)
+r, _, _ = path_case([("runner.ready", -50, 200, "timed_out"), ("runner.launched", -300, None, "")])
+check("path: a timed-out ready gives no launch time", cols(r[2]) == ("resume", "session") and r[2]["launch_ms"] is None, r[2])
+r, _, _ = path_case([], host_events=False)
+check("path: no start event and no earlier turn is blank, not warm", cols(r[0]) == ("", "") and r[0]["start_source"] == "", r[0])
+check("path: with no start, turn_seq 2+ (the runner served a turn before) is warm", cols(r[1]) == ("warm", "session"), r[1])
+check("path: with no start, turn_seq 1 (a new runner whose start was lost) is blank, not warm", cols(r[2]) == ("", ""), r[2])
+# Two starts in one window (a launch that failed its ready, then another): every value from the last one, the same on every read.
+r, _, diffs = path_case([("runner.launched", -900, None, ""), ("runner.ready", -700, 100, "timed_out"), ("fork.done", -650, 30, ""),
+                         ("runner.launched", -300, None, ""), ("fork.done", -280, 70, ""), ("runner.ready", -50, 200, "")])
+check("path: two starts in a window: the times are the last start's", (r[2]["path"], r[2]["launch_ms"], r[2]["fork_ms"]) == ("resume", 200, 70), (r[2]["path"], r[2]["launch_ms"], r[2]["fork_ms"]))
+check("path: a read for one turn equals the full read (two starts)", not diffs, diffs)
+r, _, _ = path_case([("runner.launched", -900, None, ""), ("runner.ready", -50, 200, ""), ("runner.launched", -300, None, ""), ("runner.ready", -40, 100, "timed_out")])
+check("path: a last start whose ready timed out has no launch time, not an earlier start's", (r[2]["launch_ms"], r[2]["runner_ready_at"]) == (None, None), (r[2]["launch_ms"], r[2]["runner_ready_at"]))
+r, _, _ = path_case([("runner.claimed", -100, 50, "")], runner_path=True)
+check("path: the runner's own path wins", [cols(x) for x in r] == [("new", "runner"), ("warm", "runner"), ("warm", "runner")], [cols(x) for x in r])
+
 # The two pipes reuse node names. Emptying the copy must empty turns (it reads the copies) and leave turns_from_events alone.
 s.query("CREATE OR REPLACE VIEW turn_runner_events AS SELECT * FROM calvin_events WHERE 0")
 counts = [int(str(s.query(f"SELECT count() FROM {pipe}"))) for pipe in ("turns", "turns_from_events")]

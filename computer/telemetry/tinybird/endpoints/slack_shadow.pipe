@@ -1,5 +1,5 @@
 DESCRIPTION >
-    Design 029 S4, "What shadow compares": the Slack calls the platform's thread writer would have made (`shadow.call`) beside the calls the runner made (`surface.call`), for turns that started in `[since, until)`. One row per `measure`, `start` and `split`; no text is in either fact, only where it lies. `turns`: `n` turns with a call on either side, `missing` the writer made none, `extra` the runner made none. A runner-only turn is missing from the first writer fact or the explicit `writer_since`. With neither, `writer_start_unknown` counts runner-only turns in `n` without a missing or extra verdict. Re-read recent windows after calls arrive. The pipe allows six hours beyond the window for calls of turns in it. The other measures read turns with calls on both sides. `calls` (`split`: the method): `n` runner calls, `missing` the writer made fewer in the turn, `extra` it made more; a writer call that names no turn is `extra` under `start = unknown`, kept to the window by its own time (the writer is fed nothing outside a turn, so such a call is a fault and is counted, not dropped). `order`: `n` calls on both sides (the k-th of a method in a turn is one call), `differ` those the writer asked for before a call the runner asked for after. `text`: `n` blocks of model text (`last_item`) either side wrote, `missing` and `extra` as above, `differ` both wrote it and the last offset each reached is not the same. `ready_lag`, in ms and signed (the writer is ahead of the runner where the runner held text back): the writer's `requested_at` minus the runner's; `split = text` for a runner call with text, against the writer's first call that reached the same place in the same block (`missing`: none did), else the call's kind against the writer's k-th of that method. Two machines, two clocks: the lag carries their error. `start` is the turn's: `cold` (`dispatch.parked`), `new` (the runner's first), `warm`, `unknown` (no `turn.started` names it: every writer-only turn). Runner rows use a session id or a legacy thread key. Writer rows use the session id where known and otherwise the thread key. The turn is `public_turn_id` on `shadow.call` and on the runner's `turn.started`, whose `turn_id` its calls carry. Left out: runner calls outside a turn (a command's answer is not the session's), runner calls Slack refused (the retry counts) and runner-only turns before a known writer start. An explicit surface takes precedence over the legacy Slack thread key. Placement is not a column: an object does not know its colo, and every writer is made beside the hosts. A mismatch is a row here, read per release like `slack_chain`; nothing pages. Synthetic traffic is excluded unless `include_synthetic`.
+    Design 029 S4, "What shadow compares": the Slack calls the platform's thread writer would have made (`shadow.call`) beside the calls the runner made (`surface.call`), for turns that started in `[since, until)`. One row per `measure`, `start` and `split`; no text is in either fact, only where it lies. `turns`: `n` turns with a call on either side, `missing` the writer made none, `extra` the runner made none. A runner-only turn is missing from the first writer fact or the explicit `writer_since`. With neither, `writer_start_unknown` counts runner-only turns in `n` without a missing or extra verdict. Re-read recent windows after calls arrive. The pipe allows six hours beyond the window for calls of turns in it. The other measures read turns with calls on both sides. `calls` (`split`: the method): `n` runner calls, `missing` the writer made fewer in the turn, `extra` it made more; a writer call that names no turn is `extra` under `start = unknown`, kept to the window by its own time (the writer is fed nothing outside a turn, so such a call is a fault and is counted, not dropped). `order`: `n` calls on both sides (the k-th of a method in a turn is one call), `differ` those the writer asked for before a call the runner asked for after. `text`: `n` blocks named by either side. Only a common final block has comparable end offsets (`differ` when unequal). Only text marked `offset_unit = shown` on both sides is comparable. Older turns count once under `unmarked_text` instead of text lag. Other blocks have `split = not compared` because one write can span blocks. `ready_lag`, in ms and signed (the writer is ahead of the runner where the runner held text back): the writer's `requested_at` minus the runner's; `split = text` is the mean added wait per shared UTF-16 unit per turn. `first_text` and `last_text` compare the first and last text writes. `worst_character` reports the largest individual wait against its own A/A bar. Other splits compare the k-th call of a method. Two machines, two clocks: the lag carries their error. `start` is the turn's: `cold` (`dispatch.parked`), `new` (the runner's first), `warm`, `unknown` (no `turn.started` names it: every writer-only turn). Runner rows use a session id or a legacy thread key. Writer rows use the session id where known and otherwise the thread key. The turn is `public_turn_id` on `shadow.call` and on the runner's `turn.started`, whose `turn_id` its calls carry. Left out: runner calls outside a turn (a command's answer is not the session's), runner calls Slack refused (the retry counts) and runner-only turns before a known writer start. An explicit surface takes precedence over the legacy Slack thread key. Placement is not a column: an object does not know its colo, and every writer is made beside the hosts. A mismatch is a row here, read per release like `slack_chain`; nothing pages. Synthetic traffic is excluded unless `include_synthetic`.
 
 TOKEN "calvin_read" READ
 
@@ -105,7 +105,10 @@ SQL >
         JSONExtractString(e.data, 'method') AS method,
         ifNull(JSONExtract(e.data, 'requested_at', 'Nullable(Int64)'), e.at) AS requested,
         JSONExtractString(e.data, 'last_item') AS item,
-        JSONExtractInt(e.data, 'last_offset') AS offset
+        JSONExtractInt(e.data, 'last_offset') AS offset,
+        JSONExtractString(e.data, 'first_item') AS first_item,
+        JSONExtractString(e.data, 'offset_unit') = 'shown' AS shown,
+        toInt64(0) AS carried
     FROM ss_events AS e
     INNER JOIN ss_turns AS t ON t.session_key = e.session_key AND t.turn_id = e.turn_id
     WHERE e.event_name = 'surface.call' AND JSONExtractString(e.data, 'status') = 'ok'
@@ -117,7 +120,10 @@ SQL >
         JSONExtractString(data, 'method'),
         ifNull(JSONExtract(data, 'requested_at', 'Nullable(Int64)'), at),
         JSONExtractString(data, 'last_item'),
-        JSONExtractInt(data, 'last_offset')
+        JSONExtractInt(data, 'last_offset'),
+        JSONExtractString(data, 'first_item'),
+        JSONExtractString(data, 'offset_unit') = 'shown',
+        if(JSONExtractString(data, 'first_item') = JSONExtractString(data, 'last_item'), JSONExtractInt(data, 'text_chars'), 0)
     FROM ss_shadow
 
 NODE ss_scope
@@ -137,7 +143,7 @@ SQL >
             multiIf(t.id = '', 'unknown', t.id IN (SELECT dispatch_id FROM ss_events WHERE event_name = 'dispatch.parked' AND JSONExtractString(data, 'method') = 'turns.send' AND dispatch_id != ''), 'cold', t.first, 'new', 'warm') AS start
         FROM (
             SELECT session_key, turn, countIf(side = 'runner') AS r, countIf(side = 'shadow') AS s, minIf(requested, side = 'shadow') AS first_shadow,
-                groupArray((side, method, requested, item, offset)) AS calls
+                groupArray((side, method, requested, item, offset, first_item, shown, carried)) AS calls
             FROM ss_raw
             GROUP BY session_key, turn
         ) AS c
@@ -153,7 +159,7 @@ DESCRIPTION >
 SQL >
     SELECT
         session_key, turn, start, r > 0 AND s > 0 AS both,
-        call.1 AS side, call.2 AS method, call.3 AS requested, call.4 AS item, call.5 AS offset,
+        call.1 AS side, call.2 AS method, call.3 AS requested, call.4 AS item, call.5 AS offset, call.6 AS first_item, call.7 AS shown,
         row_number() OVER (PARTITION BY session_key, turn, side, method ORDER BY requested, item, offset) AS k
     FROM ss_scope
     ARRAY JOIN calls AS call
@@ -176,22 +182,65 @@ SQL >
     WHERE both
     GROUP BY session_key, turn, method, k
 
+NODE ss_intervals
+DESCRIPTION >
+    Either side's cut ends an interval. For every character since the preceding cut, the call ending at the nearest covering offset is when that side sent it. Equal cuts add width only once. A block's unobserved tail contributes no weight.
+SQL >
+    SELECT session_key, turn, start, side, requested, shown,
+        offset - lagInFrame(offset, 1, 0) OVER (PARTITION BY session_key, turn, item ORDER BY offset) AS width,
+        argMinIf(requested, (offset, requested), side = 'runner') OVER remaining AS runner_at,
+        argMinIf(requested, (offset, requested), side = 'shadow') OVER remaining AS writer_at
+    FROM ss_k
+    WHERE both AND item != ''
+    WINDOW remaining AS (PARTITION BY session_key, turn, item ORDER BY offset RANGE BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+
 NODE ss_text_lag
 DESCRIPTION >
-    A runner call with text, and the writer's first call that reached the same place in the same block.
+    Each turn has one vote. Average the difference in send times over the shared UTF-16 positions. Arrival time cancels because both sides are sending the same characters. Keep the first and last writes separate, and the worst position for information only.
 SQL >
-    SELECT
-        r.session_key AS session_key,
-        r.turn AS turn,
-        r.item AS item,
-        r.offset AS offset,
-        r.requested AS r_at,
-        any(r.start) AS start,
-        countIf(s.side = 'shadow' AND s.offset >= r.offset) > 0 AS reached,
-        minIf(s.requested, s.side = 'shadow' AND s.offset >= r.offset) AS s_at
-    FROM (SELECT * FROM ss_k WHERE side = 'runner' AND item != '' AND both) AS r
-    LEFT JOIN (SELECT * FROM ss_k WHERE side = 'shadow' AND item != '') AS s ON s.session_key = r.session_key AND s.turn = r.turn AND s.item = r.item
-    GROUP BY r.session_key, r.turn, r.item, r.offset, r.requested
+    SELECT session_key, turn, any(start) AS start,
+        min(shown) AS comparable,
+        sumIf(width, runner_at > 0 AND writer_at > 0) AS units,
+        sumIf(width * (writer_at - runner_at), runner_at > 0 AND writer_at > 0) / nullIf(units, 0) AS mean_wait,
+        maxIf(writer_at - runner_at, width > 0 AND runner_at > 0 AND writer_at > 0) AS worst,
+        minIf(requested, side = 'shadow') - minIf(requested, side = 'runner') AS first_wait,
+        maxIf(requested, side = 'shadow') - maxIf(requested, side = 'runner') AS last_wait
+    FROM ss_intervals
+    GROUP BY session_key, turn
+
+NODE ss_blocks
+DESCRIPTION >
+    A spanning call names the earlier block but does not give its end. Compare the two final identities and lengths once, on the runner's final block. An ambiguous end holds the turn. The fold can hold back a suffix. Only a total above the block's last offset is impossible. Exclude writes explicitly spanning blocks from that total.
+SQL >
+    SELECT start, block,
+        marked AND length(r_items) = 1 AND length(s_items) = 1 AS known_end,
+        known_end AND block = r_items[1] AS comparable,
+        marked AND NOT known_end AND block = blocks[1] AS ambiguous,
+        (comparable AND (r_items != s_items OR r_end != s_end)) OR
+            (marked AND arraySum(c -> if(c.4 = block, c.8, 0), writes) >
+                arrayMax(c -> if(c.1 = 'shadow' AND c.4 = block, c.5, 0), writes)) AS unequal
+    FROM (
+        SELECT start, writes,
+            arrayAll(c -> c.7, writes) AS marked,
+            arrayDistinct(arrayFilter(x -> x != '', arrayConcat(arrayMap(c -> c.4, writes), arrayMap(c -> c.6, writes)))) AS blocks,
+            arrayDistinct(arrayMap(c -> c.4, r_last)) AS r_items,
+            arrayDistinct(arrayMap(c -> c.4, s_last)) AS s_items,
+            arrayMax(arrayMap(c -> c.5, r_last)) AS r_end,
+            arrayMax(arrayMap(c -> c.5, s_last)) AS s_end
+        FROM (
+            SELECT start, writes,
+                arrayFilter(c -> c.1 = 'runner' AND c.3 = r_latest, writes) AS r_last,
+                arrayFilter(c -> c.1 = 'shadow' AND c.3 = s_latest, writes) AS s_last
+            FROM (
+                SELECT start, arrayFilter(c -> c.4 != '', calls) AS writes,
+                    arrayMax(arrayMap(c -> if(c.1 = 'runner', c.3, 0), writes)) AS r_latest,
+                    arrayMax(arrayMap(c -> if(c.1 = 'shadow', c.3, 0), writes)) AS s_latest
+                FROM ss_scope
+                WHERE r > 0 AND s > 0
+            )
+        )
+    )
+    ARRAY JOIN blocks AS block
 
 NODE ss_turnless
 DESCRIPTION >
@@ -210,7 +259,7 @@ NODE ss_rows
 DESCRIPTION >
     Every thing counted, one row each: which side has it (`in_r`, `in_s`), whether the two differ, and the lag where it is one.
 SQL >
-    SELECT if(s = 0 AND NOT known, 'writer_start_unknown', 'turns') AS measure, start, '' AS split, r > 0 AS in_r, s > 0 AS in_s, false AS differ, CAST(NULL, 'Nullable(Int64)') AS lag
+    SELECT if(s = 0 AND NOT known, 'writer_start_unknown', 'turns') AS measure, start, '' AS split, r > 0 AS in_r, s > 0 AS in_s, false AS differ, CAST(NULL, 'Nullable(Float64)') AS lag
     FROM ss_scope CROSS JOIN ss_writer
     WHERE s > 0 OR NOT known OR anchor >= began
     UNION ALL
@@ -232,15 +281,17 @@ SQL >
     )
     ARRAY JOIN lates AS late
     UNION ALL
-    SELECT 'text', any(start), '', countIf(side = 'runner') > 0 AS has_r, countIf(side = 'shadow') > 0 AS has_s, has_r AND has_s AND maxIf(offset, side = 'runner') != maxIf(offset, side = 'shadow'), NULL
-    FROM ss_k
-    WHERE both AND item != ''
-    GROUP BY session_key, turn, item
+    SELECT 'text', start, multiIf(ambiguous, 'unknown end', comparable, '', 'not compared'), true, true, unequal, NULL
+    FROM ss_blocks
     UNION ALL
-    SELECT 'ready_lag', start, 'text', true, reached, false, if(reached, toNullable(s_at - r_at), NULL)
+    SELECT if(comparable, moment.1, 'unmarked_text'), start, moment.2, true, units > 0 OR NOT comparable, false,
+        if(units > 0 AND comparable, moment.3, NULL)
     FROM ss_text_lag
+    ARRAY JOIN [('ready_lag', 'text', mean_wait), ('ready_lag', 'first_text', toFloat64(first_wait)),
+                ('ready_lag', 'last_text', toFloat64(last_wait)), ('ready_lag', 'worst_character', toFloat64(worst))] AS moment
+    WHERE comparable OR (moment.1 = 'ready_lag' AND moment.2 = 'text')
     UNION ALL
-    SELECT 'ready_lag', start, kind, true, in_s, false, if(in_s, toNullable(s_at - r_at), NULL)
+    SELECT 'ready_lag', start, kind, true, in_s, false, if(in_s, toNullable(toFloat64(s_at - r_at)), NULL)
     FROM ss_pairs
     WHERE in_r AND NOT r_text
 

@@ -282,7 +282,7 @@ const recoveryRow = (api) => [
       series("'host epoch adopted'", 'count()', ['api.epoch_adopted']),
       series("'host batch resent'", 'count()', ['mirror.batch'], { where: bool('resent') }),
     ),
-    description: `Alerts: journal gaps above ${find(api, 'api_gaps_1h').threshold} an hour, any recover-alarm fire, any held-write timeout.`,
+    description: `Alerts: journal gaps above ${find(api, 'api_gaps_1h').threshold} an hour, a recover alarm outside a rollout (or a session it did not recover), any held-write timeout.`,
   },
   {
     title: 'Recovery: counts and durations',
@@ -416,6 +416,37 @@ FROM ${TURNS(`$__timeFilter(sent_at) AND ${SLACK}`)} AS t LEFT JOIN ${STARTED()}
   ];
 };
 
+/**
+ * Recover alarms someone should act on, over the last `windowS` seconds before `at`.
+ * A `runner_stopped` alarm within 3 min after a rollout on that org's host is our own deploy:
+ * the rollout is `host.release_runners`, or the host reconnecting with a new `host_version`
+ * (hosts before 2026-12-26 did not always log the release). `host_gone` always counts.
+ * An alarm also counts when the org logs fewer `session_recovered` in the 10 min after it
+ * than the sessions it recovers; that part looks 10 min further back, so it fires 10 min late.
+ */
+export const recoverAlarmsSql = (windowS, at = 'now()') => {
+  const since = (s) => `occurred_at > ${at} - INTERVAL ${s} SECOND AND occurred_at <= ${at}`;
+  const scan = windowS + 600;
+  return `WITH
+alarms AS (SELECT event_id, org_id, occurred_at AS t, ${str('reason')} AS reason, ${int('sessions')} AS sessions FROM calvin_events
+  WHERE event_name = 'sessionlog.recovery' AND ${since(scan)} AND ${str('kind')} = 'recover_alarm' LIMIT 1 BY event_id),
+rollouts AS (SELECT org_id, occurred_at AS rt FROM calvin_events WHERE event_name = 'host.release_runners' AND ${since(scan + 180)}
+  UNION ALL
+  SELECT org_id, rt FROM (SELECT org_id, occurred_at AS rt, ${str('host_version')} AS v,
+    lagInFrame(v) OVER (PARTITION BY org_id ORDER BY occurred_at ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS prev
+    FROM calvin_events WHERE event_name = 'host.connected' AND ${since(scan + 86400)}) WHERE prev != '' AND v != prev AND rt > ${at} - INTERVAL ${scan + 180} SECOND),
+recovered AS (SELECT org_id, occurred_at AS ct FROM calvin_events
+  WHERE event_name = 'sessionlog.recovery' AND ${since(scan)} AND ${str('kind')} = 'session_recovered' LIMIT 1 BY event_id),
+a AS (SELECT a.event_id AS event_id, any(a.t) AS t, any(a.reason) AS reason, any(a.sessions) AS sessions,
+    countIf(r.rt <= a.t AND r.rt > a.t - INTERVAL 180 SECOND) AS rolled
+  FROM alarms AS a LEFT JOIN rollouts AS r ON r.org_id = a.org_id GROUP BY a.event_id),
+b AS (SELECT a.event_id AS event_id, countIf(c.ct >= a.t AND c.ct < a.t + INTERVAL 600 SECOND) AS n_recovered
+  FROM alarms AS a LEFT JOIN recovered AS c ON c.org_id = a.org_id GROUP BY a.event_id)
+SELECT countIf((t > ${at} - INTERVAL ${windowS} SECOND AND (reason != 'runner_stopped' OR rolled = 0))
+  OR (t <= ${at} - INTERVAL 600 SECOND AND n_recovered < sessions)) AS value
+FROM a JOIN b USING event_id`;
+};
+
 /** Alert rules: the `alert` rows, and the two Slack ratio checks over their window. */
 export function computerApiRules(api, rule) {
   const H = (h) => Math.round(h * 3600);
@@ -455,9 +486,9 @@ FROM ${EVENTS(['sessionlog.recovery', 'sessionlog.append'], recent(gaps), true)}
     ),
     R(
       'recover_alarms_1h',
-      'Computer API: recover alarm fired',
-      `SELECT count() AS value FROM ${EVENTS(['sessionlog.recovery'], recent(find(api, 'recover_alarms_1h')), true)} WHERE ${str('kind')} = 'recover_alarm'`,
-      'The Computer DO recover alarm acted (host gone or runner stopped mid-turn); see Q6 for the reason.',
+      'Computer API: recover alarm outside a rollout',
+      recoverAlarmsSql(H(find(api, 'recover_alarms_1h').window_h)),
+      'The Computer DO recover alarm acted outside a rollout: the host was gone, a runner stopped with no rollout on that host in the 3 min before, or a session it recovers was not recovered within 10 min. See Q6 for the reason.',
     ),
     R(
       'api_503_ratio',
