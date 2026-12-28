@@ -16,16 +16,50 @@ const TRACE_LINK = '/d/calvin-traces?var-trace_id=${__data.fields.trace_id}';
 const deploys = `SELECT min(sent_at) AS time, concat('runner ', runner_version) AS text FROM turns WHERE $__timeFilter(sent_at) GROUP BY runner_version
 UNION ALL SELECT min(sent_at) AS time, concat('gateway ', gateway_version) AS text FROM turns WHERE $__timeFilter(sent_at) GROUP BY gateway_version`;
 
+/** Turns with only the columns a reply-speed panel reads (a full-row day of `turns` is ~5.6 GB). */
+const SHOWN = `(SELECT turn_id, sent_at, started_by, shown_ms, queue_ms, queue_busy_ms FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id)`;
+const SHOWN_SINCE = 'Values start on 2026-12-28 at 14:03 UTC.';
+const answer = (by, who) =>
+  ms(
+    `Time to answer · ${who}`,
+    `SELECT $__timeInterval(sent_at) AS time, quantileIf(0.5)(shown_ms, started_by = '${by}') AS p50, quantileIf(0.95)(shown_ms, started_by = '${by}') AS p95,
+  countIf(shown_ms IS NOT NULL AND started_by = '${by}') AS n FROM ${SHOWN} GROUP BY time ORDER BY time`,
+    undefined,
+    {
+      description: `\`shown_ms\` for turns ${who === 'people' ? 'a person started' : 'an agent started'}: from the gateway's receipt of the message to the first visible block, or to the first write for Slack. ${
+        who === 'agents' ? 'Part of an agent turn\'s wait is queueing behind a running turn (see "Wait before the turn starts"). ' : ''
+      }${SHOWN_SINCE}`,
+    },
+  );
+const K2K3 = 'Counts only Slack turns that carry a `path` (warm, new, resume; #1744). Turns from the app and the API have none, so a blank panel means no such turns, not a fault. The reply speed of all turns is "Time to answer" above.';
+const k2k3 = (title, sql, threshold) => ms(title, sql, threshold, { description: K2K3 });
+
 export const dashboards = (t) => [
   {
     uid: 'calvin-speed',
     title: 'Calvin · Speed',
     annotations: [{ name: 'Deploys', sql: deploys }],
     panels: [
-      ms('K2 first visible output · warm', kpiSeriesSql('K2', ['warm']), thr(t, 'K2', 'warm')),
-      ms('K2 first visible output · new, resume', kpiSeriesSql('K2', ['new', 'resume']), thr(t, 'K2', 'new')),
-      ms('K3 Calvin overhead · warm', kpiSeriesSql('K3', ['warm']), thr(t, 'K3', 'warm')),
-      ms('K3 Calvin overhead · new, resume', kpiSeriesSql('K3', ['new', 'resume']), thr(t, 'K3', 'new')),
+      answer('person', 'people'),
+      answer('agent', 'agents'),
+      ms(
+        'Wait before the turn starts',
+        `SELECT $__timeInterval(sent_at) AS time, ${['person', 'agent']
+          .flatMap((by) => [
+            `quantileIf(0.95)(queue_ms, started_by = '${by}') AS \`p95 queue · ${by}\``,
+            `quantileIf(0.95)(queue_busy_ms, started_by = '${by}') AS \`p95 behind a running turn · ${by}\``,
+          ])
+          .join(', ')} FROM ${SHOWN} GROUP BY time ORDER BY time`,
+        undefined,
+        {
+          width: 24,
+          description: `\`queue_ms\`: from the gateway's receipt to the turn's start; \`queue_busy_ms\`: the part of it spent behind the session's previous turn (the rest is launch, park and resume). Shows whether a slow answer was queueing. ${SHOWN_SINCE}`,
+        },
+      ),
+      k2k3('K2 first visible output · warm', kpiSeriesSql('K2', ['warm']), thr(t, 'K2', 'warm')),
+      k2k3('K2 first visible output · new, resume', kpiSeriesSql('K2', ['new', 'resume']), thr(t, 'K2', 'new')),
+      k2k3('K3 Calvin overhead · warm', kpiSeriesSql('K3', ['warm']), thr(t, 'K3', 'warm')),
+      k2k3('K3 Calvin overhead · new, resume', kpiSeriesSql('K3', ['new', 'resume']), thr(t, 'K3', 'new')),
       ms('K1 time to acknowledgement', kpiSeriesSql('K1'), thr(t, 'K1')),
       ms('K4 model time to first token', kpiSeriesSql('K4'), undefined),
       ms('K5 longest silence', kpiSeriesSql('K5'), thr(t, 'K5')),

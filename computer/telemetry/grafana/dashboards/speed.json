@@ -61,7 +61,7 @@
     {
       "id": 1,
       "type": "timeseries",
-      "title": "K2 first visible output · warm",
+      "title": "Time to answer · people",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "${datasource}"
@@ -71,6 +71,510 @@
         "w": 12,
         "x": 0,
         "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${datasource}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(sent_at) AS time, quantileIf(0.5)(shown_ms, started_by = 'person') AS p50, quantileIf(0.95)(shown_ms, started_by = 'person') AS p95,\n  countIf(shown_ms IS NOT NULL AND started_by = 'person') AS n FROM (SELECT turn_id, sent_at, started_by, shown_ms, queue_ms, queue_busy_ms FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) GROUP BY time ORDER BY time"
+        }
+      ],
+      "interval": "1h",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "stacking": {
+              "mode": "none"
+            },
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p\\d+"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warm"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* resume"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p50.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "description": "`shown_ms` for turns a person started: from the gateway's receipt of the message to the first visible block, or to the first write for Slack. Values start on 2026-12-28 at 14:03 UTC."
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Time to answer · agents",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${datasource}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(sent_at) AS time, quantileIf(0.5)(shown_ms, started_by = 'agent') AS p50, quantileIf(0.95)(shown_ms, started_by = 'agent') AS p95,\n  countIf(shown_ms IS NOT NULL AND started_by = 'agent') AS n FROM (SELECT turn_id, sent_at, started_by, shown_ms, queue_ms, queue_busy_ms FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) GROUP BY time ORDER BY time"
+        }
+      ],
+      "interval": "1h",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "stacking": {
+              "mode": "none"
+            },
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p\\d+"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warm"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* resume"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p50.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "description": "`shown_ms` for turns an agent started: from the gateway's receipt of the message to the first visible block, or to the first write for Slack. Part of an agent turn's wait is queueing behind a running turn (see \"Wait before the turn starts\"). Values start on 2026-12-28 at 14:03 UTC."
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Wait before the turn starts",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${datasource}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(sent_at) AS time, quantileIf(0.95)(queue_ms, started_by = 'person') AS `p95 queue · person`, quantileIf(0.95)(queue_busy_ms, started_by = 'person') AS `p95 behind a running turn · person`, quantileIf(0.95)(queue_ms, started_by = 'agent') AS `p95 queue · agent`, quantileIf(0.95)(queue_busy_ms, started_by = 'agent') AS `p95 behind a running turn · agent` FROM (SELECT turn_id, sent_at, started_by, shown_ms, queue_ms, queue_busy_ms FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) GROUP BY time ORDER BY time"
+        }
+      ],
+      "interval": "1h",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "stacking": {
+              "mode": "none"
+            },
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p\\d+"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warm"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* resume"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p50.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "description": "`queue_ms`: from the gateway's receipt to the turn's start; `queue_busy_ms`: the part of it spent behind the session's previous turn (the rest is launch, park and resume). Shows whether a slow answer was queueing. Values start on 2026-12-28 at 14:03 UTC."
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "K2 first visible output · warm",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 20
       },
       "targets": [
         {
@@ -239,10 +743,11 @@
             ]
           }
         ]
-      }
+      },
+      "description": "Counts only Slack turns that carry a `path` (warm, new, resume; #1744). Turns from the app and the API have none, so a blank panel means no such turns, not a fault. The reply speed of all turns is \"Time to answer\" above."
     },
     {
-      "id": 2,
+      "id": 5,
       "type": "timeseries",
       "title": "K2 first visible output · new, resume",
       "datasource": {
@@ -253,7 +758,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 0
+        "y": 20
       },
       "targets": [
         {
@@ -422,10 +927,11 @@
             ]
           }
         ]
-      }
+      },
+      "description": "Counts only Slack turns that carry a `path` (warm, new, resume; #1744). Turns from the app and the API have none, so a blank panel means no such turns, not a fault. The reply speed of all turns is \"Time to answer\" above."
     },
     {
-      "id": 3,
+      "id": 6,
       "type": "timeseries",
       "title": "K3 Calvin overhead · warm",
       "datasource": {
@@ -436,7 +942,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 10
+        "y": 30
       },
       "targets": [
         {
@@ -605,10 +1111,11 @@
             ]
           }
         ]
-      }
+      },
+      "description": "Counts only Slack turns that carry a `path` (warm, new, resume; #1744). Turns from the app and the API have none, so a blank panel means no such turns, not a fault. The reply speed of all turns is \"Time to answer\" above."
     },
     {
-      "id": 4,
+      "id": 7,
       "type": "timeseries",
       "title": "K3 Calvin overhead · new, resume",
       "datasource": {
@@ -619,7 +1126,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 10
+        "y": 30
       },
       "targets": [
         {
@@ -788,10 +1295,11 @@
             ]
           }
         ]
-      }
+      },
+      "description": "Counts only Slack turns that carry a `path` (warm, new, resume; #1744). Turns from the app and the API have none, so a blank panel means no such turns, not a fault. The reply speed of all turns is \"Time to answer\" above."
     },
     {
-      "id": 5,
+      "id": 8,
       "type": "timeseries",
       "title": "K1 time to acknowledgement",
       "datasource": {
@@ -802,7 +1310,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 20
+        "y": 40
       },
       "targets": [
         {
@@ -974,7 +1482,7 @@
       }
     },
     {
-      "id": 6,
+      "id": 9,
       "type": "timeseries",
       "title": "K4 model time to first token",
       "datasource": {
@@ -985,7 +1493,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 20
+        "y": 40
       },
       "targets": [
         {
@@ -1141,7 +1649,7 @@
       }
     },
     {
-      "id": 7,
+      "id": 10,
       "type": "timeseries",
       "title": "K5 longest silence",
       "datasource": {
@@ -1152,7 +1660,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 30
+        "y": 50
       },
       "targets": [
         {
@@ -1324,7 +1832,7 @@
       }
     },
     {
-      "id": 8,
+      "id": 11,
       "type": "timeseries",
       "title": "K6 steer latency",
       "datasource": {
@@ -1335,7 +1843,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 30
+        "y": 50
       },
       "targets": [
         {
@@ -1507,7 +2015,7 @@
       }
     },
     {
-      "id": 9,
+      "id": 12,
       "type": "timeseries",
       "title": "Turns by path",
       "datasource": {
@@ -1518,7 +2026,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 40
+        "y": 60
       },
       "targets": [
         {
@@ -1549,7 +2057,7 @@
       }
     },
     {
-      "id": 10,
+      "id": 13,
       "type": "table",
       "title": "Slowest turns (K2)",
       "datasource": {
@@ -1560,7 +2068,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 50
+        "y": 70
       },
       "targets": [
         {
@@ -1601,7 +2109,7 @@
       }
     },
     {
-      "id": 11,
+      "id": 14,
       "type": "timeseries",
       "title": "Q1 · K2 first visible output p95 by runner protocol · warm Slack",
       "datasource": {
@@ -1612,7 +2120,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 60
+        "y": 80
       },
       "targets": [
         {
@@ -1785,7 +2293,7 @@
       "description": "Work 084 Q1: v3 = no journal (or a runner from before 084), v4 = the runner journals the session, v4+client = an API client (opc) was attached at turn start. Slack turns only. Table form, with K4-K6 and the journal per turn: the Tinybird endpoint `slack_by_protocol`; the verdict: `optimize_checks`."
     },
     {
-      "id": 12,
+      "id": 15,
       "type": "timeseries",
       "title": "Q1 · K3 Calvin overhead p95 by runner protocol · warm Slack",
       "datasource": {
@@ -1796,7 +2304,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 60
+        "y": 80
       },
       "targets": [
         {
@@ -1969,7 +2477,7 @@
       "description": "Work 084 Q1: v3 = no journal (or a runner from before 084), v4 = the runner journals the session, v4+client = an API client (opc) was attached at turn start. Slack turns only. Table form, with K4-K6 and the journal per turn: the Tinybird endpoint `slack_by_protocol`; the verdict: `optimize_checks`."
     },
     {
-      "id": 13,
+      "id": 16,
       "type": "timeseries",
       "title": "Q1 · K1 time to acknowledgement p95 by runner protocol",
       "datasource": {
@@ -1980,7 +2488,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 70
+        "y": 90
       },
       "targets": [
         {
@@ -2153,7 +2661,7 @@
       "description": "Work 084 Q1: v3 = no journal (or a runner from before 084), v4 = the runner journals the session, v4+client = an API client (opc) was attached at turn start. Slack turns only. Table form, with K4-K6 and the journal per turn: the Tinybird endpoint `slack_by_protocol`; the verdict: `optimize_checks`."
     },
     {
-      "id": 14,
+      "id": 17,
       "type": "timeseries",
       "title": "Q1 · Slack turns by runner protocol",
       "datasource": {
@@ -2164,7 +2672,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 70
+        "y": 90
       },
       "targets": [
         {
