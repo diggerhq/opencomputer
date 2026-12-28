@@ -3,7 +3,34 @@ DESCRIPTION >
 
 NODE runner_turn_event
 SQL >
-    SELECT *
+    SELECT
+        event_id,
+        event_name,
+        occurred_at,
+        service_version,
+        region,
+        synthetic,
+        trace_id,
+        turn_id,
+        session_key,
+        host_id,
+        org_id,
+        surface,
+        surface_workspace_id,
+        conversation_id,
+        person_id,
+        sent_at,
+        harness,
+        provider,
+        model,
+        tier,
+        substrate,
+        path,
+        tool_call_id,
+        outcome,
+        duration_ms,
+        error_type,
+        data
     FROM calvin_events
     WHERE service_name = 'runner' AND turn_id != ''
 

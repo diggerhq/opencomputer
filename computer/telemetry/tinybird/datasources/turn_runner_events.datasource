@@ -1,24 +1,18 @@
 DESCRIPTION >
-    The runner's facts that belong to a turn (`turn_id` set), copied from `calvin_events` on insert by `turn_runner_events_mv` and sorted by turn, so `turns` reads 2M rows instead of every event (work 216 gap 3). Same columns as `calvin_events`. At least once like its source: read with `LIMIT 1 BY event_id`.
+    The runner's facts that belong to a turn (`turn_id` set), copied from `calvin_events` on insert by `turn_runner_events_mv` and sorted by turn, so `turns` reads 2M rows instead of every event (work 216 gap 3). Only the columns `turns` reads, named (no `SELECT *`), so a column added to `calvin_events` cannot break its inserts; a column `turns` starts reading must be added here, in `turn_runner_events_mv` and in `turns_from_copies`' `runner_events`, or the build fails. At least once like its source: read with `LIMIT 1 BY event_id`.
 
 TOKEN "calvin_read" READ
 
 SCHEMA >
-    `schema_version` UInt8,
     `event_id` String,
     `event_name` LowCardinality(String),
     `occurred_at` DateTime64(3),
-    `service_name` LowCardinality(String),
     `service_version` LowCardinality(String),
     `region` LowCardinality(String),
     `synthetic` Bool,
     `trace_id` String DEFAULT '',
-    `span_id` String DEFAULT '',
-    `parent_span_id` String DEFAULT '',
     `turn_id` String DEFAULT '',
     `session_key` String DEFAULT '',
-    `gateway_session_id` String DEFAULT '',
-    `dispatch_id` String DEFAULT '',
     `host_id` String DEFAULT '',
     `org_id` String DEFAULT '',
     `surface` LowCardinality(String) DEFAULT '',
@@ -33,12 +27,9 @@ SCHEMA >
     `substrate` LowCardinality(String) DEFAULT '',
     `path` LowCardinality(String) DEFAULT '',
     `tool_call_id` String DEFAULT '',
-    `tool_name` LowCardinality(String) DEFAULT '',
-    `capability` LowCardinality(String) DEFAULT '',
     `outcome` LowCardinality(String) DEFAULT '',
     `duration_ms` Nullable(UInt32),
     `error_type` LowCardinality(String) DEFAULT '',
-    `error_code` String DEFAULT '',
     `data` String DEFAULT '{}'
 
 ENGINE MergeTree
