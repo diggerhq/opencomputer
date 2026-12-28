@@ -58,10 +58,12 @@ export function oweLost(sql: Sql, to: { org: string; session: string; surface: s
  * Send one: `record` answers with the host's code when it refuses. It throws while the answer may change (the host is
  * away, does not have the session yet, or is a build that does not know the fact), and the outbox tries again.
  */
-export async function sendLost(sql: Sql, lost: LostRecord, record: (lost: LostRecord) => Promise<string | undefined>, emit: Emitter): Promise<void> {
+export async function sendLost(sql: Sql, lost: LostRecord, record: (lost: LostRecord) => Promise<string | undefined>, emit: Emitter, over: () => boolean = () => false): Promise<void> {
   const age = Date.now() - lost.since;
   const expired = age >= LOST_FOR_MS;
   const code = expired ? undefined : await record(lost);
+  // The writer was erased meanwhile: nothing is kept of it.
+  if (over()) return;
   const key = keyOf(lost.params.sessionId, lost.params.data.surfaceId, lost.idempotencyKey);
   if (code !== undefined && (code !== GONE || goneFor(sql, key) < GONE_FOR_MS)) throw new Error(code);
   sql.exec("DELETE FROM lost_gone WHERE key = ?", key);

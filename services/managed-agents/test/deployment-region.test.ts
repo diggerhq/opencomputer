@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { DEPLOYMENT_REGIONS } from "../src/protocol.js";
 import {
+  madeIn,
   besideHosts,
   hostPlacement,
   modalRegion,
@@ -80,7 +81,7 @@ describe("session objects beside the hosts (design 029, S4)", () => {
     for (const file of binders.filter((file) => file !== "wrangler.jsonc")) expect([file, region(file)]).toEqual([file, platform]);
   });
 
-  it("makes no stub of a Computer, a Live or a thread writer except through besideHosts", () => {
+  it("makes no stub of a Computer or a Live except through besideHosts, nor of a thread writer except through besideHostsById", () => {
     // A stub made by a bare `getByName` places a new object wherever its first caller is, for good.
     const bare: string[] = [];
     const walk = (dir: string) => {
@@ -93,7 +94,7 @@ describe("session objects beside the hosts (design 029, S4)", () => {
             if (/\bgetByName\((?!\w+: )/.test(line) && /COMPUTERS|LIVE\b|THREAD_WRITERS|computers|namespace\.getByName/.test(line) && !/timedStub\(/.test(line)) bare.push(`${path.slice(service.length)}:${index + 1}`);
             // The binding under another name (`const objects = env.COMPUTERS;`) would hide such a call from the line above:
             // a binding is read only to hand it to besideHosts, or to ask whether the deployment has it.
-            const read = line.replace(/besideHosts\((this\.)?env\.(COMPUTERS|LIVE|THREAD_WRITERS)\b/g, "").replace(/!env\.(COMPUTERS|LIVE|THREAD_WRITERS)\b/g, "").replace(/\benv\.(COMPUTERS|LIVE|THREAD_WRITERS)(?=\s*(\?[^.]|&&|\)|$))/g, "");
+            const read = line.replace(/besideHostsById\(env\.THREAD_WRITERS\b|env\.THREAD_WRITERS\.newUniqueId\(\)/g, "").replace(/besideHosts\((this\.)?env\.(COMPUTERS|LIVE)\b/g, "").replace(/!env\.(COMPUTERS|LIVE|THREAD_WRITERS)\b/g, "").replace(/\benv\.(COMPUTERS|LIVE|THREAD_WRITERS)(?=\s*(\?[^.]|&&|\)|$))/g, "");
             if (/\benv\.(COMPUTERS|LIVE|THREAD_WRITERS)\b/.test(read)) bare.push(`${path.slice(service.length)}:${index + 1} (the binding, read)`);
           });
         }
@@ -109,5 +110,36 @@ describe("session objects beside the hosts (design 029, S4)", () => {
     expect(getByName).toHaveBeenLastCalledWith("org_1", { locationHint: "enam" });
     besideHosts({ getByName }, "org_1", {});
     expect(getByName).toHaveBeenLastCalledWith("org_1");
+  });
+});
+
+describe("an object made in a wanted city (design 029, S6)", () => {
+  const cities = (...answers: (string | null | Promise<string>)[]) => {
+    let n = 0;
+    return () => {
+      const i = n++;
+      return { id: String(i), city: async () => (i < answers.length ? answers[i]! : "EWR") };
+    };
+  };
+  const never = new Promise<string>(() => {});
+
+  it("keeps the one that answers from there, without waiting for the rest", async () => {
+    expect(await madeIn("IAD", cities("EWR", never, "IAD"))).toEqual({ id: "2", city: "IAD", made: 8 });
+  });
+
+  it("keeps the first that answered when none is there, also when others never answer", async () => {
+    expect(await madeIn("IAD", cities("ORD"))).toMatchObject({ id: "0", city: "ORD" });
+    vi.useFakeTimers();
+    const kept = madeIn("IAD", cities(never, "ORD"));
+    await vi.advanceTimersByTimeAsync(2_000);
+    vi.useRealTimers();
+    expect(await kept).toMatchObject({ id: "1", city: "ORD" });
+  });
+
+  it("names one and reaches none where no city is wanted, and throws when none answered", async () => {
+    const city = vi.fn(async () => "IAD");
+    expect(await madeIn(null, () => ({ id: "a", city }))).toEqual({ id: "a", city: null, made: 1 });
+    expect(city).not.toHaveBeenCalled();
+    await expect(madeIn("IAD", () => ({ id: "a", city: () => Promise.reject(new Error("away")) }))).rejects.toThrow("no object answered");
   });
 });

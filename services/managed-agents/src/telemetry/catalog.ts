@@ -78,6 +78,11 @@ export const CATALOG = {
   // (owed for 23 h: the host may have forgotten the key). And at each retry, what still waits.
   'thread.lost_dropped': gateway('reason', 'kind', 'age_ms'),
   'thread.lost_owed': gateway('count', 'oldest_ms'),
+  // A session's writer asked for at a dispatch (`kept` claimed | had_one | none: it holds no thread). `wanted`: the Computer's city;
+  // `city`: where the one offered was made, of `made` tries. The share with `same_city` false is what a move of placement would show in.
+  'thread.writer_claimed': gateway('kept', 'wanted', 'city', 'same_city', 'made'),
+  // A session's turn was announced to a writer that is not its own: `reason` retired (its session was deleted) | session | thread.
+  'thread.open_refused': gateway('reason'),
   'host.connected': gateway('host_version'),
   'host.disconnected': gateway('host_version', 'close_code'),
   'interaction.received': gateway('kind'),

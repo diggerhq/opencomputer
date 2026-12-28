@@ -36,7 +36,7 @@ class Thread {
         if (this.unreadable) throw new Error("ratelimited");
         return this.messages.find((m) => m.key === key)?.id;
       },
-      holds: (generation) => generation === this.generation,
+      holds: (generation) => generation === undefined || generation === this.generation,
       recovered: (what) => void this.recovered.push(what),
       blind: (method: string) => void this.blind.push(method),
       now: () => this.clock,

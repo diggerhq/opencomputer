@@ -1,7 +1,10 @@
 import { createExecutionContext, env, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import type { ActorEnv } from "../src/actors/addresses.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
+import { claimThreadWriter } from "../src/actors/thread-writer/claim.js";
+import type { ThreadWriterDurableObject } from "../src/actors/thread-writer/durable-object.js";
 import { seal } from "../src/crypto/seal.js";
 import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../src/http/slack/webhooks.js";
 import { entryIdFor, sessionIdFor, turnIdFor } from "../src/ids/slack-ids.js";
@@ -14,6 +17,7 @@ const bindings = env as unknown as {
   ORGS: DurableObjectNamespace<FakeOrg>;
   SESSION_LOG: DurableObjectNamespace<FakeSessionLog>;
   COMPUTERS: DurableObjectNamespace<FakeComputer>;
+  THREAD_WRITERS: DurableObjectNamespace<ThreadWriterDurableObject>;
   BLUE_CHANNEL_ENCRYPTION_KEY: string;
 };
 
@@ -1011,3 +1015,48 @@ describe("the Slack actor: alert events and Slack's rate limit", () => {
   });
 });
 
+
+describe("a session's thread writer (design 029, S6)", () => {
+  const writers = bindings as unknown as ActorEnv;
+  const writerOf = (id: string) => bindings.THREAD_WRITERS.get(bindings.THREAD_WRITERS.idFromString(id));
+  const claim = (org: string, key: string, session: string) => claimThreadWriter(writers, slackOf(org) as never, key, session, () => {});
+  const [team, channel] = ["T1", "C1"];
+  /** Thread `ts` of a linked organization, held by `session`. */
+  const thread = async (org: string, ts: string, session: string) => {
+    await linked(org);
+    await inSlack(org, (exec) => exec("INSERT INTO thread (key, session_id) VALUES (?, ?)", `${team}:${channel}:${ts}`, session));
+    return `${team}:${channel}:${ts}`;
+  };
+
+  it("is the first one claimed, for every claim after it, also of two at once", async () => {
+    const key = await thread("org_claim", "1.1", "cs_a");
+    const [one, two] = await Promise.all([claim("org_claim", key, "cs_a"), claim("org_claim", key, "cs_a")]);
+    expect(one).toMatch(/^[0-9a-f]{64}$/);
+    expect(two).toBe(one);
+    expect(await claim("org_claim", key, "cs_a")).toBe(one);
+  });
+
+  it("is not given to a session that does not hold the thread, which then has no writer to open or erase", async () => {
+    const key = await thread("org_loser", "2.1", "cs_winner");
+    const [lost, won] = await Promise.all([claim("org_loser", key, "cs_loser"), claim("org_loser", key, "cs_winner")]);
+    expect(lost).toBeNull();
+    expect(won).not.toBeNull();
+    expect(await inSlack("org_loser", (exec) => exec("SELECT session_id, id FROM writer"))).toEqual([{ session_id: "cs_winner", id: won }]);
+  });
+
+  it("is never one that was another session's", async () => {
+    const key = await thread("org_twice", "3.1", "cs_a");
+    const id = (await claim("org_twice", key, "cs_a"))!;
+    await inSlack("org_twice", (exec) => exec("INSERT INTO thread (key, session_id) VALUES ('T1:C1:3.2', 'cs_b')"));
+    expect(await slackOf("org_twice").threadWriter("T1:C1:3.2", "cs_b", id)).toBeNull();
+    expect(await claim("org_twice", "T1:C1:3.2", "cs_b")).not.toBe(id);
+  });
+
+  it("stores nothing until it is opened", async () => {
+    const key = await thread("org_empty", "4.1", "cs_a");
+    const id = (await claim("org_empty", key, "cs_a"))!;
+    await writerOf(id).city();
+    const tables = () => runInDurableObject(writerOf(id), (_o, state) => state.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf%' ESCAPE '\\'").toArray());
+    expect(await tables()).toEqual([]);
+  });
+});

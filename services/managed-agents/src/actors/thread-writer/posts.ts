@@ -24,6 +24,12 @@ export function owePost(sql: Sql, post: ThreadPost): void {
   owed.add(sql, { group: name === undefined ? THREAD_GROUP : `${THREAD_GROUP}:${name}`, ...(name === undefined ? {} : { key: name }), call: "post", body: post, schedule: SCHEDULE });
 }
 
+/** Whether a post was taken before: still owed, or known to be sent. One with no key can be made twice, so it is not remembered. */
+export function took(sql: Sql, { key }: ThreadPost): boolean {
+  if (key === undefined) return false;
+  return owed.has(sql, `post:${key}`) || sql.exec("SELECT 1 FROM _created WHERE key = ?", `post:${key}`).length > 0;
+}
+
 /** Send one; the code when Slack refuses it for good. */
 export function sendPost(dispatch: Dispatch, { method, args, key }: ThreadPost): Promise<string | undefined> {
   const call = { method, args };

@@ -216,7 +216,7 @@ class Thread {
     const dispatch: Dispatch = new Dispatch(sql, {
       call: (call, current) => slack.call(call, current),
       find: (key, call, since) => slack.find(key, call, since),
-      holds: (g) => g === this.generation,
+      holds: (g) => g === undefined || g === this.generation,
       recovered: (what) => void this.found.push(what),
       sleep: (ms) => new Promise((resolve) => setTimeout(() => alive() && resolve(), ms)),
     });

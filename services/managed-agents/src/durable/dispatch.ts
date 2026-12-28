@@ -42,8 +42,8 @@ export interface Outside {
   call(call: Call, current: () => boolean): Promise<Reply>;
   /** The id of what the create under `key`, sent at `since`, made; undefined when it is not there. Throws when it cannot tell. */
   find(key: string, call: Call, since: number): Promise<string | undefined>;
-  /** Whether this generation holds the place now. */
-  holds(generation: number): boolean;
+  /** Whether this generation holds the place now. Without one, for an owed post: whether there still is a place to post to. */
+  holds(generation?: number): boolean;
   /** An instance found that the one before it was ahead, and looked for the create it may have sent. For counting doubles. */
   recovered?(what: "found" | "absent" | "unreadable"): void;
   /** A recorded create was retried without a readable history. Either try may have landed. */
@@ -151,7 +151,7 @@ export class Dispatch {
 
   /**
    * A keyed post keeps its place through retries while this instance lives. The outbox resumes it
-   * after eviction. No generation holds it. An unkeyed call
+   * after eviction. No generation holds it: only the end of the place stops it. An unkeyed call
    * must be repeatable (a reaction) and does not hold the queue.
    * A refusal is final: its code is the answer, and the row is through.
    */
@@ -189,9 +189,9 @@ export class Dispatch {
   /** Try until it is over, under the generation before each try and after it. */
   private async tries(generation: number | undefined, attempt: () => Promise<Reply & { earlier?: true }>, once = false): Promise<Outcome> {
     for (let lost = 0, limited = 0; ; ) {
-      if (generation !== undefined && !this.outside.holds(generation)) return { type: "stale" };
+      if (!this.outside.holds(generation)) return { type: "stale" };
       const reply = await attempt();
-      if (generation !== undefined && !this.outside.holds(generation)) return { type: "stale" };
+      if (!this.outside.holds(generation)) return { type: "stale" };
       if (reply.did === "done") return { type: "done", ...(reply.id === undefined ? {} : { id: reply.id }), ...(reply.earlier ? { earlier: true } : {}) };
       if (reply.did === "refused") return { type: "failed", code: reply.code };
       if (reply.did === "unknown" && once) return { type: "unknown" };
@@ -210,7 +210,7 @@ export class Dispatch {
   private async send(call: Call, generation?: number): Promise<Reply> {
     const left = (this.limits.get(call.method) ?? 0) - this.now();
     if (left > 0) return { did: "limited", ms: left };
-    const reply = await this.outside.call(call, () => generation === undefined || this.outside.holds(generation));
+    const reply = await this.outside.call(call, () => this.outside.holds(generation));
     if (reply.did !== "limited") return reply;
     const ms = reply.ms > 0 ? reply.ms : LIMITED_MS;
     this.limits.set(call.method, this.now() + ms);
@@ -237,7 +237,7 @@ export class Dispatch {
           if (this.now() - this.woke < UNREADABLE_MS) return { did: "unknown", code: "unreadable" };
           readable = false;
         }
-        if (generation !== undefined && !this.outside.holds(generation)) return { did: "refused", code: "stale" };
+        if (!this.outside.holds(generation)) return { did: "refused", code: "stale" };
         // On replay a file and the following message can become ready in the opposite order.
         // Multiple evictions can lose multiple rows. Keep checking until level().
         this.outside.recovered?.(id !== undefined ? "found" : readable ? "absent" : "unreadable");
@@ -267,7 +267,7 @@ export class Dispatch {
         if (waited < UNREADABLE_MS) return { did: "unknown", code: "unreadable" };
         blind = true;
       }
-      if (generation !== undefined && !this.outside.holds(generation)) return { did: "refused", code: "stale" };
+      if (!this.outside.holds(generation)) return { did: "refused", code: "stale" };
       if (row.sends >= CREATES) {
         this.sql.exec("DELETE FROM _created WHERE key = ?", key);
         return { did: "refused", code: "unknown_outcome" };

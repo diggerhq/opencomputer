@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { threadWriterOf, type ActorEnv } from "../src/actors/addresses.js";
 import { THREAD_GROUP, intentKey, messageName, type Intent, type ThreadOpen } from "../src/actors/thread-writer/contract.js";
-import { STEPS, advance, bind, holds, read } from "../src/actors/thread-writer/store.js";
+import { STEPS, advance, bind, erase, holds, read, retired } from "../src/actors/thread-writer/store.js";
+import { alarms } from "../src/durable/alarms.js";
 import { migrate } from "../src/durable/migrations.js";
 import { owed } from "../src/durable/outbox.js";
 import type { Sql } from "../src/durable/sql.js";
@@ -41,20 +42,14 @@ describe("the thread writer's row (design 029, S4)", () => {
     expect(read(sql)?.epoch).toBe(3);
   });
 
-  it("starts from nothing for another session, under the same generation", () => {
+  it("refuses another session, another thread and another organization, and keeps what it has", () => {
     const sql = store();
     bind(sql, open());
     sql.transaction(() => advance(sql, 12, { text: "so far" }));
-    bind(sql, open({ session: "ses_b", surface: { id: "sf_2", thread }, epoch: 1 }));
-    expect(read(sql)).toMatchObject({ session: "ses_b", epoch: 1, cursor: 0, fold: null, generation: 0 });
-  });
-
-  it("refuses another organization's thread, or another thread", () => {
-    const sql = store();
-    bind(sql, open());
-    expect(() => bind(sql, open({ org: "org_2" }))).toThrow(/not org_2's/);
-    expect(() => bind(sql, open({ surface: { id: "sf_1", thread: { ...thread, ts: "1700000000.000200" } } }))).toThrow(/1700000000.000200/);
-    expect(read(sql)?.org).toBe("org_1");
+    expect(bind(sql, open({ session: "ses_b" }))).toBe("session");
+    expect(bind(sql, open({ org: "org_2" }))).toBe("thread");
+    expect(bind(sql, open({ surface: { id: "sf_1", thread: { ...thread, ts: "1700000000.000200" } } }))).toBe("thread");
+    expect(read(sql)).toMatchObject({ org: "org_1", thread, session: "ses_a", cursor: 12, fold: { text: "so far" } });
   });
 
   it("holds no generation while the runner writes the thread", () => {
@@ -93,11 +88,27 @@ describe("the thread writer's row (design 029, S4)", () => {
   });
 });
 
+describe("a retired writer", () => {
+  it("keeps nothing but that it is retired, and takes no session again", () => {
+    const sql = store();
+    bind(sql, open());
+    owed.add(sql, { group: THREAD_GROUP, call: "post", body: {} });
+    alarms.set(sql, "owed", 1);
+    expect(holds(sql)).toBe(true);
+    erase(sql);
+    erase(sql);
+    expect([retired(sql), read(sql), owed.groups(sql), sql.exec("SELECT * FROM _alarm")]).toEqual([true, null, [], []]);
+    expect(holds(sql)).toBe(false);
+    expect(bind(sql, open())).toBe("retired");
+    expect(read(sql)).toBeNull();
+  });
+});
+
 describe("a thread writer's address", () => {
-  it("is the organization's thread, made beside the hosts", () => {
-    const getByName = vi.fn(() => ({}));
-    const env = { THREAD_WRITERS: { getByName }, AZURE_COMPUTER_REGION: "eastus" } as unknown as ActorEnv;
-    threadWriterOf(env, "org_1", thread);
-    expect(getByName).toHaveBeenCalledWith("org_1:T1:C1:1700000000.000100", { locationHint: "enam" });
+  it("is its id, reached beside the hosts", () => {
+    const get = vi.fn(() => ({}));
+    const env = { THREAD_WRITERS: { get, idFromString: (id: string) => id }, AZURE_COMPUTER_REGION: "eastus" } as unknown as ActorEnv;
+    threadWriterOf(env, "abc");
+    expect(get).toHaveBeenCalledWith("abc", { locationHint: "enam" });
   });
 });

@@ -15,6 +15,7 @@ export const STEPS: ((sql: Sql) => void)[] = [
   },
   dispatchTable,
   goneTable,
+  (sql) => sql.exec("CREATE TABLE retired (k INTEGER PRIMARY KEY CHECK (k = 1))"),
 ];
 
 interface Row {
@@ -43,25 +44,51 @@ export function read(sql: Sql): ThreadState | null {
  * - A later epoch of the same session: the epoch is kept; the cursor stays, and the feed walks it back to
  *   where the new epoch starts when the log says so.
  * - An earlier epoch: a late call, ignored.
- * - Another session: the thread shows that one from its start. The generation does not change: who may write did not.
+ * - Another session, thread or organization, or a writer that is `retired`: refused, and nothing is written. A writer
+ *   is one session's in one thread for good, so a late call never shows one session's words in another's thread.
  * Runs inside the caller's transaction: `open` commits the binding together with whatever else it owes.
  */
-export function bind(sql: Sql, o: ThreadOpen): void {
+export function bind(sql: Sql, o: ThreadOpen): Refused | undefined {
+  if (retired(sql)) return "retired";
   const now = read(sql);
   const { team, channel, ts } = o.surface.thread;
   if (!now) {
     sql.exec("INSERT INTO thread (k, org, team, channel, ts, surface, session, epoch) VALUES (1, ?, ?, ?, ?, ?, ?, ?)", o.org, team, channel, ts, o.surface.id, o.session, o.epoch);
-    return;
+    return undefined;
   }
   if (now.org !== o.org || now.thread.team !== team || now.thread.channel !== channel || now.thread.ts !== ts) {
-    throw new Error(`this thread writer is ${now.org}'s ${now.thread.channel}/${now.thread.ts}, not ${o.org}'s ${channel}/${ts}`);
+    return "thread";
   }
-  if (now.session !== o.session) sql.exec("UPDATE thread SET session = ?, surface = ?, epoch = ?, cursor = 0, fold = NULL WHERE k = 1", o.session, o.surface.id, o.epoch);
-  else if (o.epoch > now.epoch) sql.exec("UPDATE thread SET epoch = ? WHERE k = 1", o.epoch);
+  if (now.session !== o.session) return "session";
+  if (o.epoch > now.epoch) sql.exec("UPDATE thread SET epoch = ? WHERE k = 1", o.epoch);
+  return undefined;
 }
 
-/** Whether a call made under `generation` may be sent: the platform holds the thread, and it has not changed hands since. */
-export function holds(sql: Sql, generation: number): boolean {
+/** Why a writer does not take a session. */
+export type Refused = "retired" | "thread" | "session";
+
+/** Whether the session is deleted. Nothing is written or sent from then on; asked again after every await. */
+export const retired = (sql: Sql): boolean => sql.exec("SELECT 1 FROM retired").length > 0;
+
+/**
+ * Forget everything but that this writer is retired, in one transaction: rows, owed calls, alarms. The tables stay, so
+ * what was under way when it came finds none of its rows, and writes none (`retired`).
+ */
+export function erase(sql: Sql): void {
+  sql.transaction(() => {
+    const tables = sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name <> '_migrations'");
+    for (const { name } of tables) sql.exec(`DELETE FROM "${name}"`);
+    sql.exec("INSERT INTO retired (k) VALUES (1)");
+    sql.arm(null);
+  });
+}
+
+/**
+ * Whether a call may be sent. One made under `generation`: the platform holds the thread, and it has not changed hands
+ * since. The platform's own posts, which no generation holds: until the writer is retired.
+ */
+export function holds(sql: Sql, generation?: number): boolean {
+  if (generation === undefined) return !retired(sql);
   return sql.exec("SELECT 1 FROM thread WHERE k = 1 AND holder = 'platform' AND generation = ?", generation).length > 0;
 }
 
