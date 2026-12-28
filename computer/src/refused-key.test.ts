@@ -1,11 +1,19 @@
 // The runner's key and the host's cache together, over a real token socket.
 import { mkdtempSync } from 'node:fs';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tokenRelay } from './host/tokens.js';
 import { askKey, cloudApi } from './runner/cloud.js';
 import { createTelemetry } from './telemetry/emitter.js';
+
+/** Later than the minute in which the host keeps a key whoever says it was refused. */
+const later = () => {
+  const at = Date.now() + 61_000;
+  vi.spyOn(Date, 'now').mockImplementation(() => at);
+};
+afterEach(() => vi.restoreAllMocks());
 
 describe('a refused session key', () => {
   it('is dropped by the host too: one new key, shared by the calls refused together', async () => {
@@ -35,6 +43,7 @@ describe('a refused session key', () => {
 
       works.clear();
       works.add('k2');
+      later();
       await Promise.all([api.call('GET', '/a'), api.call('GET', '/b')]);
       expect(sent).toEqual(['k1', 'k1', 'k1', 'k1', 'k2', 'k2']);
       expect(minted).toBe(2);
@@ -42,6 +51,15 @@ describe('a refused session key', () => {
       expect((await askKey(socket)).token).toBe('k2');
       expect((await askKey(socket, 'k1')).token).toBe('k2');
       expect(minted).toBe(2);
+      // Code in the session cannot have a key minted per ask: not by calling a new key refused, not by varying the ask.
+      expect((await askKey(socket, 'k2')).token).toBe('k2');
+      const c = net.connect(socket, () => c.write(`${JSON.stringify({ kind: 'opencomputer', repos: ['a/b'], refused: 'k1' })}\n`));
+      let got = '';
+      await new Promise((r) => c.on('data', (d) => (got += d)).on('end', r));
+      expect(JSON.parse(got).token).toBe('k2');
+      expect(minted).toBe(2);
+      later();
+      expect((await askKey(socket, 'k2')).token).toBe('k3');
     } finally {
       server.close();
     }

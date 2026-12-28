@@ -17,7 +17,9 @@
 // times out after 15 s; a failed request is not cached. A cached OpenComputer key
 // an asker says was refused (`refused`, after a 401) is dropped, only when it is
 // that very key: the next ask mints one, and askers refused together share it.
-// Tokens are never logged.
+// A session cannot make the gateway mint a key per ask: there is one cached key
+// per session whatever else the ask says, and a key younger than a minute is
+// not dropped. Tokens are never logged.
 
 import net from 'node:net';
 import { randomUUID } from 'node:crypto';
@@ -70,6 +72,8 @@ export function freshTokenDir(run: RunRoot) {
 
 /** Kinds a session may ask for besides GitHub tokens: org-wide credentials the gateway mints for the organization. */
 const ORG_KINDS = new Set<unknown>(['opencomputer', 'automation-repo', 'memory-repo'] satisfies TokenKind[]);
+/** How old a cached key is before `refused` drops it: a key the API still refuses when new is not cured by another. */
+const REFUSED_AFTER_MS = 60_000;
 
 /** `ask` sends to the gateway and returns false when it is not connected. */
 export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => boolean, tm: Telemetry): TokenRelay {
@@ -77,15 +81,16 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
   const served = new Map<string, { close(): void }>();
   const waiters = new Map<string, (m: { result?: GitHubToken; error?: string }) => void>();
   const tokens = new Map<string, Promise<GitHubToken>>();
-  /** The token of each cached answer that has come, under the same key: what a `refused` one is compared with. */
-  const values = new Map<string, string>();
+  /** The token of each cached answer that has come and when, under the same key: what a `refused` one is compared with. */
+  const values = new Map<string, { token: string; at: number }>();
   const drop = (k: string) => (values.delete(k), tokens.delete(k));
 
   function request(sessionId?: string, repos?: string[], kind: TokenKind = 'github', history?: string, refused?: string): Promise<GitHubToken> {
     const names = traceFields({ sessionId: sessionId ?? '' });
     const k = `${kind}|${sessionId ?? ''}|${[...(repos ?? [])].sort().join(',')}|${history ?? ''}`;
     const data = { repos: repos?.length ?? 0, kind };
-    if (refused && values.get(k) === refused) drop(k);
+    const had = values.get(k);
+    if (refused && had?.token === refused && Date.now() - had.at >= REFUSED_AFTER_MS) drop(k);
     const cached = tokens.get(k);
     if (cached) {
       tm.emit('token.minted', { ...names, duration_ms: 0, data: { ...data, cache_hit: true } });
@@ -113,7 +118,7 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
     p.then(
       (t) => {
         minted.end({ outcome: 'completed' });
-        values.set(k, t.token);
+        values.set(k, { token: t.token, at: Date.now() });
         setTimeout(() => tokens.get(k) === p && drop(k), Date.parse(t.expiresAt) - Date.now() - 5 * 60_000).unref();
       },
       (e) => {
@@ -144,7 +149,10 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
     },
     serve: (socket, session) =>
       listen(socket, (req) =>
-        request(session?.() || undefined, req.repos, ORG_KINDS.has(req.kind) ? req.kind : 'github', undefined, req.kind === 'opencomputer' ? req.refused : undefined),
+        // An organization's credential names no repository: one cached answer per session, whatever the ask adds.
+        ORG_KINDS.has(req.kind)
+          ? request(session?.() || undefined, undefined, req.kind, undefined, req.kind === 'opencomputer' ? req.refused : undefined)
+          : request(session?.() || undefined, req.repos),
       ),
     serveHelper: (socket, allowed, memory = () => false) =>
       listen(socket, async (req) => {
