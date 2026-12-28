@@ -25,13 +25,27 @@ HTTP only: `POST /sessions` with a `CreateSessionBody`, and `GET /sessions`.
 {"input":"Run the test suite and fix what fails","title":"Fix tests","mode":"acceptEdits","metadata":{"ticket":"ENG-123"}}
 ```
 
-Every field is optional ([API schema](/reference/api-schema#operations)). `id` is a session id chosen by the client; `input` is the first message. Accepted values for `model`, `effort`, `speed` and `mode` are in the session's `capabilities`.
+Every field is optional ([API schema](/reference/api-schema#operations)). `id` is a session id chosen by the client; `input` is the first message; `parent` is the session to start this one under. Accepted values for `model`, `effort`, `speed` and `mode` are in the session's `capabilities`.
 
 `access` sets who may use the session ([Access](#access)). Without it, the session gets the organization's `apiAccessDefault`.
 
 `GET /sessions` lists only the sessions you may use. That holds for admins too: being an admin shows you no one else's session. A session's own short-lived key lists only that session, and cannot create sessions (`403 forbidden`, `reason: "computer_principal"`).
 
 `archived` is `false` (the default), `true` or `all`; `parent` lists only the sessions a session started. Each listed session carries `parentSession` and `trackId`, where it is placed.
+
+A session started by a [schedule](/api/schedules) has `run`, with the `scheduleId` and the `runId`.
+
+## Bots
+
+A [bot](/api/bots) and each of its conversations are sessions too. They are made and written to with the bots API; `bot`, `conversation` and `parent` on a session say what it is:
+
+| Session | `bot` | `conversation` | `parent` |
+| --- | --- | --- | --- |
+| A bot | `true` | `null` | `null` |
+| A conversation of one | `false` | Its key | The bot |
+| Any other | `false` | `null` | The session it is under, or `null` |
+
+A bot does not end by itself: it is never moved to Earlier for being quiet, and a merged pull request or a quiet scheduled run does not finish it. Its agent can end a session it started, not itself.
 
 ## Read
 
@@ -96,7 +110,9 @@ Two fields on the session say where you stand:
 
 ### Organization default
 
-`GET /settings` returns `{"settings":{"apiAccessDefault":"owner"}}`. `apiAccessDefault` is the access of new sessions started from the dashboard, opc or the API without `access`: `owner` (the default) or `org`. A session an agent starts takes the access of the session that started it. An organization admin changes it with `PATCH /settings` and `{"apiAccessDefault":"org"}`. Anyone else gets `403 admin_required`. Slack sessions keep their own default, set in Slack.
+`GET /settings` returns `{"settings":{"apiAccessDefault":"owner","slackFiles":"copy"}}`. `apiAccessDefault` is the access of new sessions started from the dashboard, opc or the API without `access`: `owner` (the default) or `org`. A session an agent starts takes the access of the session that started it. An organization admin changes it with `PATCH /settings` and `{"apiAccessDefault":"org"}`. Anyone else gets `403 admin_required`. Slack sessions keep their own default, set in Slack.
+
+`slackFiles` says what becomes of a file a person posts in Slack: `copy` (the default) or `link`. Under `copy`, when the agent takes the turn the file came with (it replies or calls a tool), the file is copied into the session's attachments and shows in the app; until then, and on a turn it lets pass, the app shows a link to the file in Slack. Under `link`, no file is copied and the link stays. A file of a message linked from elsewhere is never copied. An admin changes it with `PATCH /settings` and `{"slackFiles":"link"}`.
 
 ## Set aside
 
@@ -137,4 +153,4 @@ Suspending cancels queued turns, stops running subagents, closes open asks as `i
 
 `sessions.resume` (`POST /sessions/{id}/resume`) starts the runtime of a suspended session, or of an `idle` one whose runner has exited after two hours idle, and returns at once; `runtime.starting` and `runtime.connected` events follow. On a session that is not suspended it returns the session unchanged. [Sending a turn](/api/turns#send) to a suspended session also starts it.
 
-{/* Sources: computer/schema/computer-api.v1.json (Session, CreateSessionBody, methods); computer/src/api/schema-methods.ts; computer/src/api/read-methods.ts; computer/src/runner/api/api.ts (update, compact, suspend handlers); computer/src/host/session-writer.ts (suspend, resume, queued send while suspended); services/managed-agents/src/http/api/route-table.ts and session-patch.ts (PATCH, capabilities); services/managed-agents/src/actors/live (watching); opc/src/cmd (POST /sessions, GET /sessions) */}
+{/* Sources: opc/schema/computer-api.v1.json (Session, CreateSessionBody, methods); computer/src/api/schema-methods.ts; computer/src/api/read-methods.ts; computer/src/runner/api/api.ts (update, compact, suspend handlers); computer/src/host/session-writer.ts (suspend, resume, queued send while suspended); services/managed-agents/src/http/api/route-table.ts and session-patch.ts (PATCH, capabilities); services/managed-agents/src/actors/live (watching); opc/src/cmd (POST /sessions, GET /sessions) */}

@@ -7,7 +7,6 @@ import { checkSettings } from "../../api-objects/capabilities.js";
 import type { Principal } from "../../auth/principal.js";
 import { refusalOf, type Reply } from "./reply.js";
 import { bodyOf } from "./request-body.js";
-import { timedDo } from "./request-facts.js";
 import { entryId, sendEntry } from "./session-entry.js";
 
 type Invalid = [status: 400, code: "invalid_request", message: string, extra: { field: string }];
@@ -88,7 +87,7 @@ export async function patchSession(request: Request, env: ActorEnv, p: Principal
     ...(access !== undefined ? { access: access as SessionPatch["access"] } : {}),
     ...(settings ? { settings } : {}),
   };
-  const r = await timedDo(out.facts, org().patchSession(p, sessionId, changes));
+  const r = await org().patchSession(p, sessionId, changes);
   if (!r.ok) return refusalOf(out, r);
   if (!settings) return out.send(200, { session: r.session });
   const sent = await sendEntry(env, p, sessionId, { id: settings.id, kind: "settings", body: settings.body }, trace, out);

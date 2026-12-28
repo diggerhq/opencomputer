@@ -23,7 +23,7 @@ import { log } from '../log.js';
 export const attachmentsRoot = (home = os.homedir()) => path.join(home, 'attachments');
 
 /** One session's attachments. */
-export const attachmentsDir = (sessionKey: string, home?: string) => path.join(attachmentsRoot(home), sessionKey.replace(/[^a-zA-Z0-9]+/g, '-'));
+export const attachmentsDir = (sessionId: string, home?: string) => path.join(attachmentsRoot(home), sessionId.replace(/[^a-zA-Z0-9]+/g, '-'));
 
 /** A message named `file` again: it is the most recently used. */
 export const touch = (file: string) => {

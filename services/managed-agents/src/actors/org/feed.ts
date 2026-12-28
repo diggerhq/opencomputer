@@ -1,7 +1,9 @@
 // Org's feed, occurrence stream, mutation envelope and summary slot (spec 37.1, 37.3, 40.3, 40.4).
 // Pure functions over `Sql`.
 
-import type { FeedFrame, FeedPush, MutateReply, MutateRequest, Occurrence, Row, SummaryPub } from "./contract.js";
+import { feedFor, occurred, refused } from "./bot-feed.js";
+import { oweHandUp, selfHeard } from "./hand-up.js";
+import { answersOne, type FeedFrame, type FeedPush, type MutateReply, type MutateRequest, type Occurrence, type Row, type SummaryPub } from "./contract.js";
 import type { Summary } from "../session-log/contract.js";
 import { cursor } from "../../durable/cursor.js";
 import { platformPrincipal, type Principal } from "../../auth/principal.js";
@@ -11,13 +13,18 @@ import { runMutation } from "./mutations/run.js";
 import { FEED_KINDS, FEED_TABLES, type FeedTable } from "./schema.js";
 import { isPerson } from "./audience.js";
 import { crockfordId } from "../../ids/crockford.js";
-import { closeNeeds, replyNotice } from "./needs.js";
+import { began, unanswered, waitedFor } from "./actor.js";
+import { linksOwed } from "./links.js";
+import { closeNeeds, dismissedNotice, replyNotice, takeDismissed } from "./needs.js";
 import { forClient, rowOf } from "./feed-rows.js";
 import { LEGACY_KINDS, LEGACY_SESSION_WHERE, legacyCounts, legacyTables, project, projectGone } from "./legacy-projection.js";
+import { checkedIn } from "./check-in.js";
 import { iso } from "./iso.js";
 import { DAY_MS, FEED_ROWS_MAX, IDEM_TTL_MS, PUSH_BYTES_MAX } from "./limits.js";
 import { chainOf, readSession } from "./records.js";
 import { summaryOf } from "./summary.js";
+import { QUIET_RULE, turnsOver, type TurnEnd } from "./schedule-result.js";
+import { CORE_KINDS as CORE } from "../live/contract.js";
 import { changesAt, transact, type PublishOwed, type Tx } from "./tx.js";
 import { audiencesOf, readsWork } from "./who-may.js";
 
@@ -25,7 +32,7 @@ type Meta = { version: number; occ: number; floor: number; org: string | null };
 export const metaOf = (sql: Sql): Meta => sql.exec<Meta>("SELECT version, occ, floor, org FROM meta WHERE k = 1")[0]!;
 
 /** The kinds a key without `work:read` reads (`readsWork`): the session API's, of every audience it reads. */
-const CORE_KINDS: FeedTable[] = ["session", "machine"];
+const CORE_KINDS = CORE as FeedTable[];
 
 // ------------------------------------------------------------------ the feed read (spec 37.1)
 
@@ -40,11 +47,16 @@ function snapshotWhere(table: FeedTable, now: number, legacy: boolean): { sql: s
     case "result":
     case "need":
     case "note":
+    case "arrangement":
       return { sql: `session_id NOT IN ${earlier}`, args: [] };
+    case "schedule":
+      return { sql: `status != 'ended' AND session_id NOT IN ${earlier}`, args: [] };
     case "proposal":
       return { sql: `target NOT IN ${earlier}`, args: [] };
     case "op":
-      return { sql: `(session_id IS NULL OR session_id NOT IN ${earlier}) AND at > ?`, args: [now - DAY_MS] };
+      // A message sent elsewhere that is not delivered yet is always there: its receipt is the only way to it.
+      return { sql: `(((session_id IS NULL OR session_id NOT IN ${earlier}) AND at > ?) OR (name = 'route' AND json_extract(args, '$.state') IN ('asking', 'confirm')))`, args: [now - DAY_MS] };
+    // `highlight` too: a thread in Earlier is opened by a query that reads its session and results alone, and what was marked in it must still show.
     default:
       return { sql: "1", args: [] };
   }
@@ -213,18 +225,20 @@ function apply(tx: Tx, p: Principal, m: MutateRequest): { protocol: 1; value?: u
 }
 
 /** The key of a mutation's `Idempotency-Key`: a member's is the person's, since signing in again changes the credential. */
-function idemKey(p: Principal, key: string): string | null {
+export function idemKey(p: Principal, key: string): string | null {
   if (p.kind === "agent") return `tool:${p.session ?? p.subject}:${key}`;
   if (p.kind === "member") return `member:${p.subject}:${key}`;
   if (p.kind === "key") return `key:${p.credential.id}:${key}`;
   return null;
 }
 
+const replayed = (reply: MutateReply): MutateReply => ("error" in reply ? reply : { ...reply, replayed: true });
+
 /** The reply a request with this `Idempotency-Key` and `hash` already got, if it got one: what `mutate` would answer without running anything. */
 export function replayOf(sql: Sql, p: Principal, key: string, hash: string): MutateReply | null {
   const k = idemKey(p, key);
   const stored = k === null ? null : idem.get(sql, k, hash);
-  return stored && "result" in stored ? (stored.result as MutateReply) : null;
+  return stored && "result" in stored ? replayed(stored.result as MutateReply) : null;
 }
 
 /** `hash`: the request's (name and args). With an `Idempotency-Key`, a retry gets the first reply, `version` included. */
@@ -240,7 +254,7 @@ export function mutate(sql: Sql, now: number, p: Principal, m: MutateRequest, ha
     if (key === null) return run();
     const stored = idem.get(sql, key, hash);
     if (stored && "conflict" in stored) return { error: { code: "idempotency_conflict" } };
-    if (stored) return stored.result as MutateReply;
+    if (stored) return replayed(stored.result as MutateReply);
     const reply = run();
     idem.put(sql, key, hash, reply, IDEM_TTL_MS);
     return reply;
@@ -248,6 +262,8 @@ export function mutate(sql: Sql, now: number, p: Principal, m: MutateRequest, ha
 }
 
 // ------------------------------------------------------------------ the summary slot (spec 40.3, 39)
+
+const TURN_ENDS: ReadonlySet<string> = new Set(["turn.completed", "turn.failed", "turn.cancelled"]);
 
 /** Reopen a done thread, and the done threads above it, because a person replied (design 026 5.4, `rule:reply`). */
 function reopen(tx: Tx, sessionId: string): void {
@@ -267,30 +283,56 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     sql.exec("UPDATE session SET summary = ?, revision = ?, last_active_at = ? WHERE id = ?", JSON.stringify(next), pub.revision, Number.isFinite(active) ? active : (s.last_active_at ?? s.created_at), s.id);
     tx.stamp("session", s.id);
 
+    waitedFor(tx, s.id, next);
+    if (s.role === "actor") unanswered(tx, s.owner, next);
+    // Before this the thread had run nothing: a message now is its first.
+    const first = before.lastTurn === null && before.activeTurnId === null;
     let any = false;
     let reply = false;
     let person: string | null = null;
+    // When they last wrote, and when they last wrote a message that is not one need's answer from its card.
     let saidAt = 0;
+    let openAt: number | null = null;
+    const ended: TurnEnd[] = [];
+    // Design 028 3.4: what happens in or beneath a bot is written on its feed as well. Any other thread has none.
+    const feed = feedFor(sql, s);
+    let handUp: "quiet" | "now" | null = null;
     for (const o of pub.occurrences) {
+      const asks = feed ? occurred(tx, feed, s, o) : null;
+      if (asks !== null && handUp !== "now") handUp = asks;
+      // A message taken back is an event of a bot's feed alone: no occurrence, so nothing else of a thread reads it.
+      if (o.kind === "message.withdrawn") continue;
       const written = tx.occur({ key: `${s.id}:${o.epoch}:${o.seq}`, kind: o.kind, sessionId: s.id, by: o.by, audience: s.audience, at: o.at, cause: o.cause ?? null });
       any ||= written;
+      if (written && o.turnId && TURN_ENDS.has(o.kind)) ended.push({ kind: o.kind, turnId: o.turnId, said: o.said !== 0, cause: o.cause });
       const said = written && o.kind === "message.received" && isPerson(o.by);
       reply ||= said;
+      if (said && first && o.by === `user:${s.owner}`) began(tx, s, o);
       if (said) {
         person = o.by;
         saidAt = Math.max(saidAt, o.at);
+        if (!answersOne(o.cause)) openAt = Math.max(openAt ?? 0, o.at);
       }
     }
     // A refused entry not seen before (spec 39): `turn.refused`, idempotent by its key.
     for (const entry of next.inbox ?? []) {
-      if (entry.error !== null) tx.occur({ key: `${s.id}:inbox:${entry.id}`, kind: "turn.refused", sessionId: s.id, by: "platform", audience: s.audience });
+      if (entry.error === null) continue;
+      if (tx.occur({ key: `${s.id}:inbox:${entry.id}`, kind: "turn.refused", sessionId: s.id, by: "platform", audience: s.audience })) ended.push({ kind: "turn.refused", turnId: entry.id });
+      if (feed) refused(tx, feed, s, entry);
     }
+    // A bot's own thread with a hand-up outstanding (design 028 4.2 step 3): its inbox says whether the entry still waits.
+    selfHeard(tx, s, next.inbox ?? []);
+    // Design 028 4.2 step 1: what a person said, or was told, in a conversation is owed to the bot's own thread.
+    if (feed && handUp !== null) oweHandUp(tx, feed.bot.id, handUp === "now");
     if (reply) {
-      // rule:reply (design 026 5.2): a person's message answers every open need of the thread, and the
+      // rule:reply (design 026 5.2): a person's message in the thread answers its every open need, and the
       // agent is told which, inside the turn that message started, so that it raises again what was not answered.
       // Only what was asked by the time the message was written: the log's word of a message can reach here
       // after a need the agent raised on reading it, and that need is not answered by what it answers.
-      const closed = closeNeeds(tx, s.id, "answered", person ?? "rule:reply", { via: "reply" }, saidAt);
+      // A need's answer from its card closed that one already, and leaves the others.
+      const closed = openAt === null ? [] : closeNeeds(tx, s.id, "answered", person ?? "rule:reply", { via: "reply" }, openAt);
+      // The replies the agent suggested were to what came before this message.
+      sql.exec("UPDATE session SET page_replies = NULL, page_replies_at = NULL WHERE id = ? AND page_replies_at <= ?", s.id, saidAt);
       // The same message says "not yet" to the thread's own finish: it is working again, and shows so
       // (026 is silent; before it, working showed over ready).
       for (const f of sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ? AND kind = 'done' AND state = 'open' AND by = ?", s.id, `agent:${s.id}`)) {
@@ -300,17 +342,27 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
       if (closed.length > 0) {
         tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: replyNotice(closed), ifBusy: "steer" }, cause: "platform:reply" });
       }
+      const dismissed = takeDismissed(tx, s.id);
+      if (dismissed.length > 0) {
+        tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: dismissedNotice(dismissed), ifBusy: "steer" }, cause: "platform:reply" });
+      }
       // A person's message to a Done thread reopens it and the threads above it (5.4).
-      if (chainOf(sql, s).some((t) => t.done_at !== null)) reopen(tx, s.id);
+      // One written before it was marked done does not: it is what was sent elsewhere and corrected since.
+      // But a quiet run closed its thread by itself, not knowing of these words (design 027 5.3).
+      if (chainOf(sql, s).some((t) => t.done_at !== null && (saidAt > t.done_at || t.done_by === QUIET_RULE))) reopen(tx, s.id);
     }
     // rule:activity: what happens in a thread brings it, and the open threads above it, back from Earlier (5.9).
     if (any) {
+      linksOwed(tx, s.id);
       for (const t of chainOf(sql, readSession(sql, s.id)!)) {
         if (t.earlier_at === null || (t.id !== s.id && t.done_at !== null)) continue;
         sql.exec("UPDATE session SET earlier_at = NULL WHERE id = ?", t.id);
         tx.stamp("session", t.id);
       }
     }
+    if (s.bot === 1) checkedIn(tx, s, ended);
+    // A run's turn may be among them (design 027 5.3). After the above, so what this message said and brought back is in the rows.
+    if (ended.length > 0 || s.run_of !== null) turnsOver(tx, readSession(sql, s.id)!, ended, next);
     tx.reblock(s.id);
     return { accepted: true, revision: pub.revision };
   });

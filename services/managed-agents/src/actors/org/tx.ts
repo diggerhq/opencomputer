@@ -17,7 +17,7 @@
 
 
 import type { Origin } from "../../api-objects/objects.js";
-import type { AttachmentMeta, Row } from "./contract.js";
+import { answersOne, type AttachmentMeta, type Row } from "./contract.js";
 import type { Summary } from "../session-log/contract.js";
 import { byOf, type Principal } from "../../auth/principal.js";
 import { crockfordId } from "../../ids/crockford.js";
@@ -26,9 +26,11 @@ import type { Sql } from "../../durable/sql.js";
 import { owed, type Owed } from "../../durable/outbox.js";
 import { FEED_TABLES, type FeedTable } from "./schema.js";
 import { NOTICE_RETRY_MS, WAKE_DEBOUNCE_MS } from "./limits.js";
-import { readSession, type Raw, type SessionRec } from "./records.js";
+import { isConversation, readSession, type Raw, type SessionRec } from "./records.js";
 import { audienceOf } from "./audience.js";
 import { summaryOf } from "./summary.js";
+import { refusalIsTheirs } from "./derive.js";
+import { HANDUP_CALL, HANDUP_CAUSE, handUpAhead } from "./hand-up.js";
 import { rowOf } from "./feed-rows.js";
 import { nameTrack } from "./legacy-projection.js";
 
@@ -48,7 +50,7 @@ export interface OccurInput {
   by: string | null;
   audience: string;
   at?: number;
-  /** Of a turn's end: why that turn ran (design 026 5.7). A turn a person caused wakes nobody. */
+  /** Of a turn's end: why that turn ran (design 026 5.7). A turn a person caused (`person`, or `answer:<need>` from a need's card) wakes nobody. */
   cause?: string | null;
 }
 
@@ -65,6 +67,27 @@ export interface OpInput {
   /** Why the turn this operation sent ran (design 026 6): `person`, `agent:<id>`, `report:<id>`, `platform:<rule>`. */
   cause?: string | null;
   audience: string;
+}
+
+/** What a thread is started with. */
+export interface StartInput {
+  harness?: string;
+  trace?: string;
+  firstInput?: string;
+  /** Default: the session's first turn id. */
+  turnId?: string;
+  /** Whose words the first input is. Default: the platform. */
+  as?: Principal;
+  attachments?: AttachmentMeta[];
+  /** Why the first input's turn runs, when it is not just its sender's message: a need's answer (`answer:<need>`). */
+  cause?: string;
+  /** The run of a schedule the first input is of (design 027): its cause, and what its sender writes back to. */
+  runId?: string;
+  /**
+   * Its row on its computer and nothing more: no runner comes up until an entry arrives. How a bot's conversation
+   * is made (design 028 3.4), which may be for a person who never writes to it.
+   */
+  idle?: true;
 }
 
 export interface NewSession {
@@ -93,10 +116,22 @@ export interface NewSession {
   placedBy?: string | null;
   position?: number;
   doneAt?: number | null;
+  /** `actor` for a person's actor (org/actor.ts); none for a thread. */
+  role?: "actor" | null;
+  /** The run of a schedule it is (design 027). */
+  runOf?: string | null;
+  /** A bot (design 028). */
+  bot?: boolean;
+  /** The key it is addressed by beneath its bot (design 028 3.2): a conversation. */
+  conversationKey?: string | null;
 }
 
 /** The body of the owed `Live.publish`: the range of feed versions. */
 export type PublishOwed = { from: number; to: number };
+
+/** The body of the owed `SessionLog.wake`: the occurrences to tell of. One owed by the release before this says a range. */
+export type WakeOwed = { ns?: number[]; fromN?: number; toN?: number };
+export const wokenBy = (w: WakeOwed): number[] => w.ns ?? Array.from({ length: w.toN! - w.fromN! + 1 }, (_, i) => w.fromN! + i);
 
 export class Tx {
   private v: number | null = null;
@@ -162,9 +197,15 @@ export class Tx {
       o.at ?? this.now,
       o.audience,
     );
-    if (WAKE_KINDS.has(o.kind) && o.cause !== "person") this.woke.push(n);
+    if (WAKE_KINDS.has(o.kind) && o.cause !== "person" && !answersOne(o.cause)) this.woke.push(n);
     if (ECHO_KINDS.has(o.kind)) owed.add(this.sql, { group: `slack:${o.sessionId ?? "machine"}`, call: "Slack.notify", body: { n }, schedule: NOTICE_RETRY_MS });
     return true;
+  }
+
+  /** Tell the thread above this one of its last turn after all: it ended with nothing to say, and since then something was raised in it (schedule-result.ts). */
+  wake(sessionId: string): void {
+    const n = this.sql.exec<{ n: number | null }>("SELECT MAX(n) AS n FROM occurrence WHERE session_id = ? AND kind IN ('turn.completed', 'turn.failed')", sessionId)[0]!.n;
+    if (n !== null) this.woke.push(n);
   }
 
   /** An occurrence Org itself causes, of a session: keyed by this transaction's version, so one per kind, session and transaction. */
@@ -217,8 +258,8 @@ export class Tx {
     this.sql.exec(
       `INSERT INTO session (id, owner, owner_name, owner_email, origin, slack_thread_key, machine, role, created_at, created_by, title, title_by,
          writers, aside, metadata, blocked, revision, summary, create_hash, last_active_at, version, audience,
-         parent_session, position, placed_by, done_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         parent_session, position, placed_by, done_at, run_of, bot, bot_by, conversation_key)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       n.id,
       n.owner,
       n.ownerName ?? null,
@@ -226,6 +267,7 @@ export class Tx {
       JSON.stringify(n.origin),
       n.slackThreadKey ?? null,
       n.machine,
+      n.role ?? null,
       n.createdAt ?? this.now,
       n.createdBy,
       n.title ?? null,
@@ -243,6 +285,10 @@ export class Tx {
       n.position ?? n.createdAt ?? this.now,
       n.placedBy === undefined ? n.createdBy : n.placedBy,
       n.doneAt ?? null,
+      n.runOf ?? null,
+      n.bot ? 1 : 0,
+      n.bot ? n.createdBy : null,
+      n.conversationKey ?? null,
     );
     if (n.parentSession) this.thing(n.parentSession);
     return readSession(this.sql, n.id)!;
@@ -260,7 +306,9 @@ export class Tx {
     nameTrack(this.sql, () => this.version(), at);
     if (at.thing_since !== null) return;
     const has =
-      this.sql.exec("SELECT 1 FROM session WHERE parent_session = ? LIMIT 1", at.id).length > 0 || this.sql.exec("SELECT 1 FROM result WHERE session_id = ? LIMIT 1", at.id).length > 0;
+      this.sql.exec("SELECT 1 FROM session WHERE parent_session = ? LIMIT 1", at.id).length > 0 || this.sql.exec("SELECT 1 FROM result WHERE session_id = ? LIMIT 1", at.id).length > 0 ||
+      // Its runs will be threads under it: a thing from when it is set, not from its first run.
+      this.sql.exec("SELECT 1 FROM schedule WHERE session_id = ? AND action = 'session' AND status != 'ended' LIMIT 1", at.id).length > 0;
     if (has) this.sql.exec("UPDATE session SET thing_since = ?, version = ? WHERE id = ?", this.now, this.version(), at.id);
   }
 
@@ -296,24 +344,34 @@ export class Tx {
    * `Computer.start` for a session, its spec built from the rows when sent. `firstInput`: a turn accepted
    * before it (spec 40.7 step 3), as `turnId` (else the session's first turn id) from `as` (else the platform).
    */
-  start(sessionId: string, extra: { harness?: string; trace?: string; firstInput?: string; turnId?: string; as?: Principal; attachments?: AttachmentMeta[] } = {}): void {
+  start(sessionId: string, extra: StartInput = {}): void {
     if (extra.firstInput !== undefined) {
       // The same body the edge's own `accept` of this turn sends (http/api/session-routes.ts), so a duplicate's hash matches.
       const turn = { input: extra.firstInput, ifBusy: "queue", ...(extra.attachments?.length ? { attachments: extra.attachments } : {}) };
-      this.accept(sessionId, { id: extra.turnId ?? firstTurnId(sessionId), kind: "turn", body: turn, trace: extra.trace }, extra.as);
+      this.accept(sessionId, { id: extra.turnId ?? firstTurnId(sessionId), kind: "turn", body: turn, trace: extra.trace, runId: extra.runId, cause: extra.cause, starts: true }, extra.as);
     }
-    this.owe({ group: sessionId, key: `start:${sessionId}`, call: "Computer.start", body: { sessionId, harness: extra.harness, trace: extra.trace } });
+    this.owe({ group: sessionId, key: `start:${sessionId}`, call: "Computer.start", body: { sessionId, harness: extra.harness, trace: extra.trace, ...(extra.idle ? { idle: true } : {}) } });
   }
 
   /**
    * An entry to a session's inbox, from `as` (else the platform): `SessionLog.accept`, owed. `cause`: why a
    * turn the platform sends runs (design 026 5.7); one sent as a person or an agent says so by its principal.
+   * `runId`: the run of a schedule it is the turn of. It goes on its own, not behind what else is owed the thread,
+   * tried for less than RUN_PENDING_MAX_MS, and the sender writes back what became of it (schedule-result.ts).
+   * `starts`: it is what the thread was started with, so its log takes it from whoever started it.
+   * `apart`: it goes in a line of its own, so that waiting for room in the inbox it holds nothing else owed the thread.
    */
-  accept(sessionId: string, entry: { id: string; kind: string; body: unknown; trace?: string; cause?: string }, as?: Principal): void {
+  accept(sessionId: string, entry: { id: string; kind: string; body: unknown; trace?: string; cause?: string; runId?: string; starts?: boolean; apart?: boolean }, as?: Principal): void {
+    const run = entry.runId === undefined ? null : `run:${entry.runId}`;
+    const cause = run ?? entry.cause;
+    const group = run ?? (entry.apart ? `apart:${sessionId}` : sessionId);
+    // Another turn for a bot's own thread while its feed holds what it was not told (design 028 4.2): that goes first.
+    if (entry.kind === "turn" && entry.cause !== HANDUP_CAUSE && handUpAhead(this, sessionId)) this.owe({ group, call: HANDUP_CALL, body: { sessionId, ahead: true } });
     this.owe({
-      group: sessionId,
+      group,
+      ...(run === null ? {} : { key: run, schedule: NOTICE_RETRY_MS }),
       call: "SessionLog.accept",
-      body: { sessionId, id: entry.id, kind: entry.kind, body: entry.body, ...(entry.trace ? { trace: entry.trace } : {}), ...(entry.cause ? { cause: entry.cause } : {}), ...(as ? { principal: as } : {}) },
+      body: { sessionId, id: entry.id, kind: entry.kind, body: entry.body, ...(entry.trace ? { trace: entry.trace } : {}), ...(cause ? { cause } : {}), ...(entry.runId ? { runId: entry.runId } : {}), ...(entry.starts ? { starts: true } : {}), ...(as ? { principal: as } : {}) },
     });
   }
 
@@ -359,23 +417,29 @@ export class Tx {
   end(): void {
     if (this.v !== null) owed.add(this.sql, { group: "live", key: "live:feed", call: "Live.publish", body: { from: this.v - 1, to: this.v } satisfies PublishOwed });
     for (const n of this.woke) {
-      for (const target of wakeTargets(this.sql, n)) {
-        owed.debounce(
-          this.sql,
-          { group: `wake:${target}`, call: "SessionLog.wake", body: { sessionId: target, id: crockfordId("tn", 12), fromN: n, toN: n }, at: this.now + WAKE_DEBOUNCE_MS, schedule: NOTICE_RETRY_MS },
-          (pending) => ({ ...(pending as object), toN: n }),
-        );
-      }
+      for (const target of wakeTargets(this.sql, n)) this.wakeWith(target, [n], this.now + WAKE_DEBOUNCE_MS);
     }
+  }
+
+  /** Wake a thread at `at` with what occurrences `ns` say, or with its wake that waits already. */
+  wakeWith(sessionId: string, ns: number[], at: number): void {
+    owed.debounce(
+      this.sql,
+      { group: `wake:${sessionId}`, call: "SessionLog.wake", body: { sessionId, id: crockfordId("tn", 12), ns }, at, schedule: NOTICE_RETRY_MS },
+      (pending) => {
+        const p = pending as WakeOwed;
+        return { ...p, ns: [...new Set([...wokenBy(p), ...ns])] };
+      },
+    );
   }
 }
 
 const ROLLBACK = Symbol("rollback");
 
-/** Whether the newest turn entry of the inbox was refused: `refusedInput` of work/derive.ts, over a summary. */
+/** Whether the newest turn entry of the inbox that counts was refused: `refusedInput` of org/derive.ts, over a summary. */
 function refusedNewest(summary: Summary): boolean {
   let newest: Summary["inbox"][number] | null = null;
-  for (const e of summary.inbox ?? []) if (e.kind === "turn" && (newest === null || e.at >= newest.at)) newest = e;
+  for (const e of summary.inbox ?? []) if (e.kind === "turn" && (e.error === null || refusalIsTheirs(e)) && (newest === null || e.at >= newest.at)) newest = e;
   return newest !== null && newest.error !== null;
 }
 
@@ -388,6 +452,8 @@ function wakeTargets(sql: Sql, n: number): string[] {
   const child = o?.session_id ? readSession(sql, o.session_id) : null;
   const parent = child?.parent_session ? readSession(sql, child.parent_session) : null;
   if (!o || !parent || parent.id === child!.id || parent.done_at !== null || o.by === `agent:${parent.id}`) return [];
+  // A conversation's turns reach its bot by the hand-up (design 028 4.2), not one wake each.
+  if (isConversation(sql, child!)) return [];
   return [parent.id];
 }
 

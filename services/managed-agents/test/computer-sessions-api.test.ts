@@ -6,13 +6,16 @@ import { matchApiRoute } from "../src/http/api/route-table.js";
 import { writeParams } from "../src/http/api/session-input.js";
 import { ComputerKeys } from "../src/actors/computer/held-for-org/keys/keys.js";
 import type { CalvinGatewayToHost } from "../src/host-protocol/frames.js";
-import type { CalvinPerson } from "../src/host-protocol/person.js";
+import { type CalvinPerson, personFor, personForMember } from "../src/host-protocol/person.js";
 import type { AppendResult, EpochTail, RecoverInput, RecoverResult } from "../src/actors/session-log/contract.js";
 import type { ApiRequest } from "../src/actors/computer/contract.js";
 import {
   ComputerSessionsApi,
+  type Ahead,
   GAP_CLOSE_INTERVAL_MS,
   RECOVER_AFTER_MS,
+  PREPARE_WAITS_MS,
+  PLAN_AWAITED_MS,
 } from "../src/actors/computer/session-drain.js";
 import { ApiTelemetry } from "../src/actors/computer/telemetry/api.js";
 import { createTelemetry } from "../src/telemetry/emitter.js";
@@ -145,6 +148,7 @@ const entry = (id: string, kind: InboxKind, body: unknown = {}): InboxEntry => (
   actor: { subject: OWNER, kind: "key", via: "opc", admin: false },
   trace: null,
   at: 0,
+  surfaceId: null,
 });
 
 const event = (seq: number, sessionId = SID): ApiEvent => ({
@@ -158,7 +162,7 @@ const event = (seq: number, sessionId = SID): ApiEvent => ({
   data: {},
 });
 
-function fixture(options: { protocol?: number | null; status?: "ready" | "asleep" | "not_set_up"; admitted?: boolean | "throws"; ticketKey?: boolean; wireUrl?: string; events?: Record<string, any>[]; telemetry?: ApiTelemetry; routeSession?: SessionsApiDeps["routeSession"]; planRefusal?: string; secretsFor?: SessionsApiDeps["secretsFor"] } = {}) {
+function fixture(options: { protocol?: number | null; status?: "ready" | "asleep" | "not_set_up"; admitted?: boolean | "throws"; ticketKey?: boolean; wireUrl?: string; events?: Record<string, any>[]; telemetry?: ApiTelemetry; ahead?: Ahead; routeSession?: SessionsApiDeps["routeSession"]; planRefusal?: string | "throws" | (() => Promise<string | undefined>); secretsFor?: SessionsApiDeps["secretsFor"] } = {}) {
   const sql = sqlStorage();
   sql.exec(`
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -180,7 +184,7 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
   const recovers: number[] = [];
   const pendingWork: Promise<unknown>[] = [];
   let clock = 1_800_000_000_000;
-  const state = { protocol: options.protocol === undefined ? 6 : options.protocol, wakes: 0, admissions: [] as string[], otherOwed: [] as Array<[string, unknown]>, links: new Map<string, string>() };
+  const state = { protocol: options.protocol === undefined ? 6 : options.protocol, machineGone: false, wakes: 0, aheads: 0, admissions: [] as string[], otherOwed: [] as Array<[string, unknown]>, links: new Map<string, string>() };
   const settings = new Map<string, string>();
   const env = {
     SESSION_LOG: { getByName: (id: string) => logOf(id) },
@@ -218,14 +222,22 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
       state.wakes++;
     },
     computerStatus: () => options.status ?? "ready",
-    planRefusal: async () => options.planRefusal,
+    planRefusal: async () => {
+      if (options.planRefusal === "throws") throw new Error("billing down");
+      if (typeof options.planRefusal === "function") return options.planRefusal();
+      return options.planRefusal;
+    },
     admitted: async (row) => {
       state.admissions.push(row.sessionId);
       if (options.admitted === "throws") throw new Error("billing down");
-      return options.admitted ?? true;
+      return options.admitted === false ? { refused: "Your organization is out of credits." } : true;
+    },
+    wakeAhead: async () => {
+      state.aheads++;
+      return options.ahead ?? "up";
     },
     sendOwed: async (call, body) => void state.otherOwed.push([call, body]),
-    slackPerson: (slackUserId): CalvinPerson => ({ slackUserId, name: "Owner", gitName: "Owner via Computer", gitEmail: "owner@example.com" }) as CalvinPerson,
+    slackPerson: (slackUserId): CalvinPerson => personFor(slackUserId, { name: "Owner", email: "owner@example.com" }),
     linkOfSlack: (slackUserId) => state.links.get(slackUserId),
     slackTeamId: () => "T1",
     keys,
@@ -234,7 +246,7 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
     scheduleRecover: async (at) => void recovers.push(at),
     setting: (key) => settings.get(key),
     put: (key, value) => void settings.set(key, value),
-    remove: (key) => void settings.delete(key),
+    machineGone: () => state.machineGone,
     now: () => clock,
     ...(options.telemetry ? { telemetry: options.telemetry } : {}),
     ...(options.events
@@ -246,14 +258,6 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
         }
       : {}),
   });
-  const slackRow = (key: string, owner = "U1") =>
-    sql.exec(
-      "INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, status, created_at, updated_at) VALUES (?, 'T1', 'C1', '1.2', ?, 'Slack thread', 'idle', ?, ?)",
-      key,
-      owner,
-      clock,
-      clock,
-    );
   return {
     api,
     sql,
@@ -266,7 +270,6 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
     answers,
     state,
     settings,
-    slackRow,
     advance: (ms: number) => (clock += ms),
     now: () => clock,
     pending: () => pendingWork.splice(0),
@@ -370,6 +373,46 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     expect(frames[1]).not.toHaveProperty("attachments");
   });
 
+  it("a message's surface and the session's set ride on the frame (design 022 3.1); a frame names neither before Org gave them", async () => {
+    const f = fixture();
+    await created(f);
+    f.answers.set("turns.send", () => ({ result: { turn: {}, delivery: "started", duplicate: false, seq: 1 } }));
+    f.logOf(SID).entries = [entry("tn_4m8q2x7c1v9b", "turn", { input: "before", ifBusy: "queue" })];
+    await f.api.drain(SID);
+    expect(f.frames("api")[0]).not.toHaveProperty("surfaceId");
+    expect(f.frames("api")[0]).not.toHaveProperty("surfaces");
+    const surfaces = [{ id: "sf_aaaaaaaaaaaaaaaa", kind: "app", link: { slack: null, client: null }, since: "2026-11-30T00:00:00.000Z" }];
+    f.api.setSurfaces(SID, surfaces);
+    f.logOf(SID).entries = [{ ...entry("tn_4m8q2x7c1v9c", "turn", { input: "after", ifBusy: "queue" }), surfaceId: "sf_aaaaaaaaaaaaaaaa" }];
+    await f.api.drain(SID);
+    expect(f.frames("api")[1]).toMatchObject({ surfaceId: "sf_aaaaaaaaaaaaaaaa", surfaces, actor: { via: "opc" } });
+    // Beside `params`, not in them: an older runner reads the frame's fields it knows and refuses an unknown param.
+    expect(f.frames("api")[1]!.params).toEqual({ input: "after", ifBusy: "queue", sessionId: SID, turnId: "tn_4m8q2x7c1v9c" });
+  });
+
+  it("a set shorter than the one kept is a late read and is ignored: a surface is never removed (X20)", async () => {
+    const f = fixture();
+    await created(f);
+    f.answers.set("turns.send", () => ({ result: { turn: {}, delivery: "started", duplicate: false, seq: 1 } }));
+    const app = { id: "sf_aaaaaaaaaaaaaaaa", kind: "app", link: { slack: null, client: null }, since: "2026-11-30T00:00:00.000Z" };
+    const opc = { id: "sf_bbbbbbbbbbbbbbbb", kind: "opc", link: { slack: null, client: null }, since: "2026-11-30T00:01:00.000Z" };
+    f.api.setSurfaces(SID, [app, opc]);
+    f.api.setSurfaces(SID, [app]);
+    f.logOf(SID).entries = [entry("tn_4m8q2x7c1v9b", "turn", { input: "hi", ifBusy: "queue" })];
+    await f.api.drain(SID);
+    expect(f.frames("api")[0]!.surfaces).toEqual([app, opc]);
+  });
+
+  it("an entry a person wrote from the app before the rename goes as `app` (X14)", async () => {
+    const f = fixture();
+    await created(f);
+    f.answers.set("turns.send", () => ({ result: { turn: {}, delivery: "started", duplicate: false, seq: 1 } }));
+    const old = entry("tn_4m8q2x7c1v9b", "turn", { input: "hi", ifBusy: "queue" });
+    f.logOf(SID).entries = [{ ...old, actor: { ...old.actor, via: "dashboard" } }];
+    await f.api.drain(SID);
+    expect(f.frames("api")[0]!.actor.via).toBe("app");
+  });
+
   it("a Slack turn routes its model as the Slack user who posted it; a body from any other caller names nobody", async () => {
     const routed: Array<[string | undefined, string | undefined]> = [];
     const f = fixture({ routeSession: async (session, member, slackUser) => (routed.push([member, slackUser]), { session }) });
@@ -400,6 +443,53 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     await created(f);
     await Promise.all(f.pending());
     expect(f.frames("start").at(-1)!.session).toMatchObject({ sdkSessionId: "sdk-1" });
+  });
+
+  it("a Slack thread's folder is its owner's: their Slack user's when known, else their member's, never a shared `slack-` (work 183)", async () => {
+    const f = fixture();
+    const at = new Date(f.now()).toISOString();
+    const settings = { model: null, effort: null, mode: "auto", speed: null };
+    const start = (id: string, owner: string, threadTs: string) =>
+      f.api.start({
+        session: {
+          id, title: "A thread", status: "idle", archived: false,
+          owner: { id: owner, name: "Owner", email: null },
+          origin: { type: "slack", client: null, slack: { teamId: "T1", channelId: "C1", threadTs } },
+          settings, metadata: {}, machine: ORG, role: null, createdAt: at, lastActiveAt: at,
+        },
+        settings,
+        role: null,
+      } as never);
+    await start("cs_7f3a9k2m4q8r1t6a", OWNER, "1.1");
+    await start("cs_7f3a9k2m4q8r1t6b", "slack:T1:U9", "1.2");
+    await Promise.all(f.pending());
+    const owners = f.frames("start").map((frame) => frame.session.owner);
+    expect(owners[0]).toEqual(personForMember(OWNER, { name: "Owner" }));
+    expect(owners[1]).toMatchObject({ slackUserId: "U9" }); // the Slack actor's person, as before
+  });
+
+  it("a Slack thread that gains a member keeps the folder its workspace is in, and is theirs in all else (design 029 3.2)", async () => {
+    const f = fixture();
+    const at = new Date(f.now()).toISOString();
+    const settings = { model: null, effort: null, mode: "auto", speed: null };
+    const start = (id: string, owner: string) =>
+      f.api.start({
+        session: {
+          id, title: "A thread", status: "idle", archived: false,
+          owner: { id: owner, name: "Owner", email: null },
+          origin: { type: "slack", client: null, slack: { teamId: "T1", channelId: "C1", threadTs: "1.1" } },
+          settings, metadata: {}, machine: ORG, role: null, createdAt: at, lastActiveAt: at,
+        },
+        settings,
+        role: null,
+      } as never);
+    // Started before anyone knew whose it is, then adopted by a member's session.
+    await start("cs_7f3a9k2m4q8r1t6a", "unknown");
+    await start("cs_7f3a9k2m4q8r1t6b", OWNER);
+    await Promise.all(f.pending());
+    const owners = f.frames("start").map((frame) => frame.session.owner);
+    expect(owners.map((o) => o.dir)).toEqual(["slack-", "slack-"]);
+    expect(owners[1]).toMatchObject({ userId: OWNER });
   });
 
   it("a host's error keeps its code, status and fields through the drain and the inbox", async () => {
@@ -548,15 +638,76 @@ describe("the drain's alert events (no-host, dark dispatch, held writes)", () =>
     // The no-host rule's two sides, keyed by the inbox entry.
     expect(of("dispatch.parked").map((e) => e.dispatch_id)).toEqual(["ie_0000000000000001", "ie_0000000000000002"]);
     expect(of("dispatch.parked")[0]).toMatchObject({ org_id: ORG, session_key: SID });
-    expect(of("dispatch.sent").map((e) => [e.dispatch_id, JSON.parse(e.data).method])).toEqual([
-      ["ie_0000000000000001", "sessions.suspend"],
-      ["ie_0000000000000002", "turns.cancel"],
+    expect(of("dispatch.sent").map((e) => [e.dispatch_id, JSON.parse(e.data).method, JSON.parse(e.data).session_kind, JSON.parse(e.data).via])).toEqual([
+      ["ie_0000000000000001", "sessions.suspend", "api", "opc"],
+      ["ie_0000000000000002", "turns.cancel", "api", "opc"],
     ]);
     expect(of("dispatch.replied").map((e) => [e.dispatch_id, e.outcome])).toEqual([
       ["ie_0000000000000001", "completed"],
       ["ie_0000000000000002", "failed"],
     ]);
     expect(JSON.parse(of("dispatch.replied")[1]!.data)).toMatchObject({ code: "turn_not_cancellable" });
+  });
+
+  it("a trial with no plan connected: its settings wait unreported and wake nothing, then go once a plan brings a host", async () => {
+    const events: Record<string, any>[] = [];
+    const options: Parameters<typeof fixture>[0] = { events, planRefusal: "Connect your Claude or ChatGPT plan.", protocol: null, status: "asleep" };
+    const f = fixture(options);
+    await created(f);
+    f.answers.set("sessions.update", () => ({ result: {} }));
+    f.logOf(SID).entries = [entry("ie_0000000000000001", "settings", { title: "Renamed" })];
+    const before = Date.now();
+    await f.api.drain(SID);
+    await f.api.drain(SID);
+    await Promise.all(f.pending());
+    expect(f.state.wakes).toBe(0);
+    expect(events.filter((e) => e.event_name === "dispatch.parked")).toEqual([]);
+    expect(f.logOf(SID).entries).toHaveLength(1);
+    const [row] = f.store.exec<{ at: number }>("SELECT at FROM _owed WHERE key = ?", `drain:${SID}`);
+    expect(row!.at).toBeGreaterThanOrEqual(before + PLAN_AWAITED_MS);
+    // A plan is connected: the computer it brings says hello, and the update goes.
+    options.planRefusal = undefined;
+    f.state.protocol = 6;
+    f.api.onHello([]);
+    await sent(f, events, 2);
+    expect(f.frames("api").map((frame) => [frame.idempotencyKey, frame.method])).toEqual([["ie_0000000000000001", "sessions.update"]]);
+    expect(events.filter((e) => e.event_name === "dispatch.parked")).toEqual([]);
+  });
+
+  it.each([
+    ["refused", "Connect your Claude or ChatGPT plan."],
+    ["not refused", undefined],
+  ])("a host that says hello while billing is asked (%s): the entry goes now, not at the backstop", async (_name, refusal) => {
+    const events: Record<string, any>[] = [];
+    let answer!: (refusal: string | undefined) => void;
+    const asked = new Promise<string | undefined>((resolve) => (answer = resolve));
+    let asking!: () => void;
+    const askedYet = new Promise<void>((resolve) => (asking = resolve));
+    const f = fixture({ events, protocol: null, status: "asleep", planRefusal: () => (asking(), asked) });
+    await created(f);
+    f.answers.set("sessions.update", () => ({ result: {} }));
+    f.logOf(SID).entries = [entry("ie_0000000000000001", "settings", { title: "Renamed" })];
+    const draining = f.api.drain(SID);
+    await askedYet;
+    f.state.protocol = 6;
+    f.api.onHello([]);
+    answer(refusal);
+    await draining;
+    await sent(f, events, 2);
+    expect(f.frames("api").map((frame) => [frame.idempotencyKey, frame.method])).toEqual([["ie_0000000000000001", "sessions.update"]]);
+    expect(events.filter((e) => e.event_name === "dispatch.parked")).toEqual([]);
+    expect(owed.has(f.store, `drain:${SID}`)).toBe(false);
+  });
+
+  it("billing that cannot say whether the plan refuses: the entries are parked and wake the machine as ever", async () => {
+    const events: Record<string, any>[] = [];
+    const f = fixture({ events, planRefusal: "throws", protocol: null, status: "asleep" });
+    await created(f);
+    f.logOf(SID).entries = [entry("ie_0000000000000001", "settings", { title: "Renamed" })];
+    await f.api.drain(SID);
+    await sent(f, events, 1);
+    expect(events.filter((e) => e.event_name === "dispatch.parked").map((e) => e.dispatch_id)).toEqual(["ie_0000000000000001"]);
+    expect(f.state.wakes).toBe(1);
   });
 });
 
@@ -580,6 +731,49 @@ describe("recovery: a lost writer", () => {
     // The host truncates at startSeq, appends the tail and writes on at lastSeq + 1 under the new epoch.
     await f.api.journal(SID, 2, [event(4)]);
     expect(f.frames("journal-ack").at(-1)).toEqual({ t: "journal-ack", sessionId: SID, epoch: 2, seq: 4 });
+  });
+
+  it("a host away for however long loses no turn: it comes back with its runner, and the log goes on under the same epoch", async () => {
+    const f = fixture();
+    await created(f);
+    await f.api.journal(SID, 1, [event(1)]);
+    f.sql.exec("UPDATE sessions SET active_turn_id = 'tn_4m8q2x7c1v9b', status = 'busy' WHERE session_id = ?", SID);
+    const protocol = f.state.protocol;
+    f.state.protocol = null;
+    f.api.onHostClosed();
+    f.advance(10 * RECOVER_AFTER_MS); // 2026-12-27: 89 s on a loaded machine cost 14 live runners
+    await f.api.recoverTick(); // one left due from before
+    expect(f.logOf(SID).recovered).toHaveLength(0);
+    f.state.protocol = protocol;
+    f.api.onHello([{ sessionId: SID, epoch: 1, lastSeq: 1, startSeq: 1 }]);
+    await Promise.all(f.pending());
+    f.advance(RECOVER_AFTER_MS + 1);
+    await f.api.recoverTick();
+    expect(f.logOf(SID).recovered).toHaveLength(0);
+    expect(f.frames("epoch")).toHaveLength(0);
+    await f.api.journal(SID, 1, [event(2)]);
+    expect(f.frames("journal-ack").at(-1)).toEqual({ t: "journal-ack", sessionId: SID, epoch: 1, seq: 2 });
+  });
+
+  it("a machine that is gone takes its turns with it: recovered at once, whether the host closed before or after", async () => {
+    for (const closedFirst of [true, false]) {
+      const f = fixture();
+      await created(f);
+      await f.api.journal(SID, 1, [event(1)]);
+      f.sql.exec("UPDATE sessions SET active_turn_id = 'tn_4m8q2x7c1v9b', status = 'busy' WHERE session_id = ?", SID);
+      f.state.protocol = null;
+      if (closedFirst) {
+        f.api.onHostClosed();
+        f.api.lostWithMachine();
+      }
+      expect(f.recovers).toEqual([]);
+      f.state.machineGone = true;
+      if (closedFirst) f.api.lostWithMachine();
+      else f.api.onHostClosed();
+      expect(f.recovers).toEqual([f.now()]);
+      await f.api.recoverTick();
+      expect(f.logOf(SID).recovered).toHaveLength(1);
+    }
   });
 
   it("epoch goes before any other frame carrying the new epoch", async () => {
@@ -750,6 +944,39 @@ describe("telemetry hooks (work 084 instrumentation): one event per unit of work
     expect(r.events[0]!.data).toHaveProperty("do_pre_ms");
     expect(r.events[1]!.data).toMatchObject({ kind: "gap_4010", epoch: 1 });
     expect(r.events[2]).toMatchObject({ outcome: "failed", error_code: "gap" });
+  });
+
+  it("prepare asks a running machine for the caller's clones, and says what became of it on prepare.asked", async () => {
+    const r = recorded();
+    const ask = async (options: Parameters<typeof fixture>[0], by = caller()) => {
+      const f = fixture({ telemetry: r.telemetry, ...options });
+      const reply = await f.api.handle(by, { op: "prepare" });
+      expect(reply.status).toBe(202);
+      await tick();
+      return { ...(reply.body as object), result: r.events.filter((e) => e.event_name === "prepare.asked").at(-1)!.data.result, aheads: f.state.aheads, frames: f.frames("refresh-clones") };
+    };
+    const c = caller();
+    const agent: ApiRequest = { ...c, principal: { ...c.principal, kind: "agent", via: "agent", audiences: [], session: SID } };
+    expect(await ask({})).toEqual({ computer: "up", result: "asked", aheads: 1, frames: [{ t: "refresh-clones", person: personForMember(OWNER).dir }] });
+    expect(await ask({ protocol: null })).toEqual({ computer: "up", result: "starting", aheads: 1, frames: [] });
+    for (const ahead of ["waking", "asleep", "not_set_up"] as const) expect(await ask({ protocol: null, ahead })).toEqual({ computer: ahead, result: ahead, aheads: 1, frames: [] });
+    expect(await ask({}, agent)).toEqual({ computer: null, result: "not_member", aheads: 0, frames: [] });
+  });
+
+  it("who typed while the machine woke is told to its host at hello, once, and not when that is long ago", async () => {
+    const f = fixture({ protocol: null, ahead: "waking" });
+    await f.api.handle(caller(), { op: "prepare" });
+    await f.api.handle(caller(), { op: "prepare" });
+    f.state.protocol = 6;
+    f.api.onHello();
+    f.api.onHello();
+    expect(f.frames("refresh-clones")).toEqual([{ t: "refresh-clones", person: personForMember(OWNER).dir }]);
+    f.state.protocol = null;
+    await f.api.handle(caller(), { op: "prepare" });
+    f.advance(PREPARE_WAITS_MS);
+    f.state.protocol = 6;
+    f.api.onHello();
+    expect(f.frames("refresh-clones")).toHaveLength(1);
   });
 
   it("a ticket is one ticket.minted", async () => {

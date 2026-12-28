@@ -89,10 +89,14 @@ SQL >
     SELECT
         turn_id,
         anyIf(trace_id, event_name = 'turn.started') AS trace_id,
+        -- The public turn id (`tn_…`) the gateway dispatched; empty when the turn started with no queued message.
+        anyIf(JSONExtractString(data, 'public_turn_id'), event_name = 'turn.started') AS public_turn_id,
         any(session_key) AS session_key,
         JSONExtractUInt(anyIf(data, event_name = 'turn.started'), 'turn_seq') AS turn_seq,
         any(org_id) AS org_id,
         any(surface) AS surface,
+        -- The runner says a turn came from Slack (#1744: a Slack message to a session rendered there); blank says nothing.
+        max(runner_events.surface = 'slack') AS slack_surface,
         any(surface_workspace_id) AS surface_workspace_id,
         any(conversation_id) AS conversation_id,
         any(person_id) AS person_id,
@@ -116,6 +120,8 @@ SQL >
             toNullable(occurred_at),
             event_name = 'model.block_started' AND JSONExtractString(data, 'kind') = 'tool' AND NOT JSONExtractBool(data, 'hidden')
         ) AS tool_shown_at,
+        -- The first block the client is told to show: where the answer appears for a session's own clients (app, API).
+        minIf(toNullable(occurred_at), event_name = 'model.block_started' AND NOT JSONExtractBool(data, 'hidden')) AS shown_at,
         minIf(toNullable(occurred_at), event_name = 'turn.ended') AS ended_at,
         minIf(toNullable(occurred_at), event_name = 'turn.closed') AS closed_at,
         anyIf(outcome, event_name = 'turn.ended') AS outcome,
@@ -217,6 +223,37 @@ SQL >
         )
     GROUP BY trace_id
 
+NODE dispatch_facts
+DESCRIPTION >
+    The gateway's send of each turn by its public turn id (`turn_dispatches`): how a turn joins the gateway since the runner and gateway stopped sharing trace ids.
+
+SQL >
+    SELECT
+        dispatch_id,
+        min(toNullable(at)) AS dispatched_at,
+        argMin(wait_ms, at) AS wait_ms,
+        argMin(gateway_version, at) AS gateway_version
+    FROM (SELECT dispatch_id, dispatched_at AS at, wait_ms, gateway_version FROM turn_dispatches LIMIT 1 BY event_id)
+    GROUP BY dispatch_id
+
+NODE prompt_facts
+DESCRIPTION >
+    Who sent the message that started each turn, by its public turn id (`turn_prompts`). A person steering an agent's turn did not wait for its start, so steers are not in it.
+
+SQL >
+    SELECT public_turn_id, argMin(by, pushed_at) AS started_by
+    FROM (SELECT public_turn_id, pushed_at, by FROM turn_prompts LIMIT 1 BY event_id)
+    GROUP BY public_turn_id
+
+NODE origin_facts
+DESCRIPTION >
+    Where each turn's session was rendered (`thread`: Slack, `api`: not) and where its message came from (`via`), as the gateway sent it (`turn_origins`).
+
+SQL >
+    SELECT dispatch_id, argMin(session_kind, at) AS session_kind, argMin(via, at) AS via
+    FROM (SELECT dispatch_id, dispatched_at AS at, session_kind, via FROM turn_origins LIMIT 1 BY event_id)
+    GROUP BY dispatch_id
+
 NODE derived
 SQL >
     SELECT
@@ -231,7 +268,7 @@ SQL >
         tf.person_id AS person_id,
         tf.host_id AS host_id,
         tf.region AS region,
-        tr.gateway_version AS gateway_version,
+        if(tr.gateway_version != '', tr.gateway_version, coalesce(dp.gateway_version, '')) AS gateway_version,
         tr.host_version AS host_version,
         tf.runner_version AS runner_version,
         tf.path AS path,
@@ -242,6 +279,37 @@ SQL >
         tf.substrate AS substrate,
         tf.synthetic AS synthetic,
         coalesce(tf.trace_sent_at, tf.started_at) AS sent_at,
+        -- The front half by the public turn id (work 216 gap 2): the gateway's receipt and send, and the wait from receipt to the turn starting.
+        -- Absolute times, not offsets: `sent_at` stays the trace's (the alert rules measure from it), so a slow start and a slow model stay apart.
+        dp.dispatched_at AS dispatched_at,
+        if(dp.wait_ms IS NOT NULL, dp.dispatched_at - toIntervalMillisecond(assumeNotNull(dp.wait_ms)), NULL) AS received_at,
+        dateDiff('millisecond', received_at, tf.started_at) AS queue_ms,
+        -- The part of the wait spent behind the session's previous turn; the rest is launch, park and resume. A limit belongs on the rest.
+        lagInFrame(coalesce(tf.ended_at, tf.closed_at)) OVER (PARTITION BY tf.session_key ORDER BY tf.started_at) AS prev_ended_at,
+        if(
+            queue_ms IS NULL,
+            NULL,
+            least(assumeNotNull(queue_ms), greatest(0, ifNull(dateDiff('millisecond', received_at, prev_ended_at), 0)))
+        ) AS queue_busy_ms,
+        -- Where the sender waits for the answer, from what proves it: a message from Slack (`via`) waits in Slack;
+        -- else where the gateway rendered the session (`session_kind`: thread → Slack, so one written in the app to a
+        -- Slack session is timed by Slack's first write too; api → the session's first shown block); else the runner's
+        -- `surface`; else a Slack key (runners before host protocol 9). Since protocol 9 every runner key is `cs_…`,
+        -- which proves nothing: left blank, so it can be counted.
+        multiIf(
+            og.via = 'slack', 'slack',
+            og.session_kind = 'thread', 'slack',
+            og.session_kind = 'api', 'session',
+            tf.slack_surface, 'slack',
+            position(tf.session_key, ':') > 0, 'slack',
+            ''
+        ) AS shown_source,
+        multiIf(shown_source = 'slack', first_visible_at, shown_source = 'session', tf.shown_at, NULL) AS answer_shown_at,
+        -- From the gateway's receipt: what the sender waited, queue included.
+        dateDiff('millisecond', received_at, answer_shown_at) AS shown_ms,
+        -- Who sent the message that started the turn (person, agent); blank when the runner did not say or nothing did.
+        -- Every reply-speed cut reads this: a person who only steered did not wait for the start.
+        if(pf.started_by IN ('person', 'agent'), pf.started_by, '') AS started_by,
         -- The first request goes out once the turn has started and the harness is up.
         if(tf.harness_at > tf.started_at, tf.harness_at, tf.started_at) AS requested_at,
         least(
@@ -251,8 +319,11 @@ SQL >
             ifNull(tf.thinking_shown_at, toDateTime64('2200-01-01', 3))
         ) AS renderable_raw,
         if(renderable_raw = toDateTime64('2200-01-01', 3), NULL, renderable_raw) AS renderable_at,
+        -- Silence counts writes up to the turn's end; the first write counts whenever it landed. A runner that streams
+        -- the answer only after the model is done (host protocol 4) writes everything after `turn.ended`.
         arrayFilter(v -> v <= toUnixTimestamp64Milli(assumeNotNull(coalesce(tf.ended_at, tf.closed_at))), tf.visible_all) AS visible,
-        if(length(visible) > 0, fromUnixTimestamp64Milli(visible[1]), NULL) AS first_visible_at,
+        if(length(tf.visible_all) > 0, fromUnixTimestamp64Milli(tf.visible_all[1]), NULL) AS first_visible_at,
+        -- K3's first content stays bounded by the end: a held answer's late write would count generation time as ours.
         arrayFilter(v -> v <= toUnixTimestamp64Milli(assumeNotNull(coalesce(tf.ended_at, tf.closed_at))), tf.content_all) AS content,
         if(length(content) > 0, fromUnixTimestamp64Milli(content[1]), NULL) AS first_content_at,
         arrayDifference(visible) AS gaps,
@@ -295,7 +366,10 @@ SQL >
         tr.intro_ms AS intro_ms,
         if(tr.names_n > 0, tr.names_sum, NULL) AS names_ms,
         tr.attachments_ms AS attachments_ms,
-        dateDiff('millisecond', requested_at, tf.first_token_at) AS ttft_ms,
+        -- Blank under 50 ms: when the harness opens a turn itself (no message started it), the first token is what opens
+        -- it, so `turn.started` carries the same time and the span is 0 to 1 ms. Real first tokens are never under 50 ms
+        -- (12-10 to 12-28: one turn between 50 and 199 ms, at 53; on 12-27/28 none with a public turn id under 50 ms). Work 216.
+        if(dateDiff('millisecond', requested_at, tf.first_token_at) < 50, NULL, dateDiff('millisecond', requested_at, tf.first_token_at)) AS ttft_ms,
         -- Each later request's first token after the tool result before it (work 068, 059 §8): the model's wait between steps.
         arrayFilter(
             g -> g >= 0,
@@ -328,6 +402,8 @@ SQL >
         coalesce(ta.thinking_ms, 0) AS thinking_ms,
         -- K3: ours before the request, plus ours between renderable and its content showing; the model's thinking is not ours.
         -- First content, not first visible: the opening card (work 068) shows before anything is renderable.
+        -- Blank for a turn whose first content landed after `turn.ended` (a held answer): K3 leaves those out, so a release
+        -- that pushes more answers past the end loses samples here; watch their share, not this column (work 216).
         if(
             tf.outcome != 'silent' AND renderable_at IS NOT NULL AND first_content_at IS NOT NULL,
             model_requested_ms + greatest(0, dateDiff('millisecond', renderable_at, first_content_at)),
@@ -359,6 +435,9 @@ SQL >
         tf.error_type AS error_type
     FROM turn_facts AS tf
     LEFT JOIN trace_facts AS tr ON tr.trace_id = tf.trace_id
+    LEFT JOIN dispatch_facts AS dp ON dp.dispatch_id = tf.public_turn_id
+    LEFT JOIN prompt_facts AS pf ON pf.public_turn_id = tf.public_turn_id
+    LEFT JOIN origin_facts AS og ON og.dispatch_id = tf.public_turn_id
     LEFT JOIN turn_activity AS ta ON ta.turn_id = tf.turn_id
 
 NODE turns_all
@@ -435,7 +514,14 @@ SQL >
         inter_call_ttft_max_ms,
         first_content_ms,
         client_lag_max_ms,
-        loop_lag_max_ms
+        loop_lag_max_ms,
+        received_at,
+        dispatched_at,
+        queue_ms,
+        queue_busy_ms,
+        shown_source,
+        shown_ms,
+        started_by
     FROM derived
     UNION ALL
     SELECT
@@ -507,7 +593,14 @@ SQL >
         CAST(NULL, 'Nullable(Int64)') AS inter_call_ttft_max_ms,
         first_visible_ms AS first_content_ms,
         CAST(NULL, 'Nullable(UInt64)') AS client_lag_max_ms,
-        CAST(NULL, 'Nullable(UInt64)') AS loop_lag_max_ms
+        CAST(NULL, 'Nullable(UInt64)') AS loop_lag_max_ms,
+        CAST(NULL, 'Nullable(DateTime64(3))') AS received_at,
+        CAST(NULL, 'Nullable(DateTime64(3))') AS dispatched_at,
+        CAST(NULL, 'Nullable(Int64)') AS queue_ms,
+        CAST(NULL, 'Nullable(Int64)') AS queue_busy_ms,
+        '' AS shown_source,
+        CAST(NULL, 'Nullable(Int64)') AS shown_ms,
+        '' AS started_by
     FROM calvin_turns
     -- No anti-join: a turn is either derived or legacy, never both. Runners from
     -- calvin#49 on write no row, and older ones report no `turn.started`.

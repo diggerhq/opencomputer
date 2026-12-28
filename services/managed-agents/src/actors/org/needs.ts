@@ -1,12 +1,15 @@
 // Needs (design 026 5.2): the rows of `need`, and what closing them does to the thread.
 //
-// A need is `open` until it is answered (a choice, or any message of a person in the thread),
-// withdrawn (by the thread's own agent) or void (its thread went Done). Every change here ends in
+// A need is `open` until it is answered (from its card, which answers that one alone, or by any
+// message of a person in the thread, which answers all), withdrawn (by the thread's own agent) or
+// void (its thread went Done, or its owner put it away: `via: "dismiss"`). Every change here ends in
 // `settle`, which recomputes `session.blocked`.
 
 import { crockfordId } from "../../ids/crockford.js";
 import type { Sql } from "../../durable/sql.js";
-import type { Raw } from "./records.js";
+import { needEvent } from "./bot-feed.js";
+import type { Raw, SessionRec } from "./records.js";
+import { raised } from "./schedule-result.js";
 import type { Tx } from "./tx.js";
 
 export interface NeedRec extends Raw {
@@ -27,12 +30,21 @@ export interface NeedRec extends Raw {
   audience: string;
 }
 
-export type NeedAnswer = { option?: number; text?: string; via: "choice" | "reply" };
+export type NeedAnswer = { option?: number; text?: string; via: "choice" | "reply" | "dismiss"; told?: true };
 
 export const readNeed = (sql: Sql, id: string): NeedRec | null => sql.exec<NeedRec>("SELECT * FROM need WHERE id = ?", id)[0] ?? null;
 
-/** A thread's open needs, oldest first. */
+/** The one need the platform raises about a thread the removed limit on unattended turns held (unattended.ts) had the thread's own id for its suffix, as a schedule's has the schedule's (`needOfSchedule`), so there is never a second. */
+export const needOfThread = (id: string): string => `nd_${id.slice(3)}`;
+/** SQL: whether a `need` row is one of those two: the platform's own, which the agent did not raise and does not hear of. A schedule's is one until the schedule has ended: then there is nothing left to press, and it closes as any need does. */
+export const IS_PLATFORM_NEED = "(need.id = 'nd_' || substr(need.session_id, 4) OR EXISTS (SELECT 1 FROM schedule WHERE schedule.id = 'sch_' || substr(need.id, 4) AND schedule.status != 'ended'))";
+
+/** A thread's open needs, oldest first: what its agent asks. The platform's own, about a schedule or the thread itself, are not among them (schedule-need.ts, unattended.ts). */
 export const openNeeds = (sql: Sql, sessionId: string): NeedRec[] =>
+  sql.exec<NeedRec>(`SELECT * FROM need WHERE session_id = ? AND state = 'open' AND NOT ${IS_PLATFORM_NEED} ORDER BY created_at, id`, sessionId);
+
+/** All a thread shows as open: with the platform's own. */
+export const shownNeeds = (sql: Sql, sessionId: string): NeedRec[] =>
   sql.exec<NeedRec>("SELECT * FROM need WHERE session_id = ? AND state = 'open' ORDER BY created_at, id", sessionId);
 
 /** After a thread's needs changed: `blocked`. */
@@ -61,8 +73,33 @@ export function addNeed(
     tx.version(),
     n.audience,
   );
+  needEvent(tx, id, "opened");
   settle(tx, n.sessionId);
+  raised(tx, n.sessionId);
   return id;
+}
+
+/** Raise one of the platform's own needs, or say in it what is so now: its id is fixed, so there is never a second. */
+export function platformNeed(tx: Tx, n: { id: string; session: Pick<SessionRec, "id" | "audience">; what: string; options: { label: string }[] | null }): void {
+  // Said again while it is open, it is the same opening, begun when it began: on a bot's feed (design 028 3.4) one
+  // opening is one event, keyed by that time.
+  const opens = tx.sql.exec("SELECT 1 FROM need WHERE id = ? AND state = 'open'", n.id).length === 0;
+  tx.sql.exec(
+    `INSERT INTO need (id, session_id, what, options, recommend, holds, state, at_seq, at_call, turn_id, created_at, version, audience)
+     VALUES (?, ?, ?, ?, NULL, NULL, 'open', ?, NULL, NULL, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET what = excluded.what, options = excluded.options, state = 'open', answer = NULL, answered_by = NULL, answered_at = NULL,
+       at_seq = excluded.at_seq, created_at = CASE WHEN need.state = 'open' THEN need.created_at ELSE excluded.created_at END, version = excluded.version`,
+    n.id,
+    n.session.id,
+    n.what.slice(0, 500),
+    n.options && JSON.stringify(n.options),
+    tx.anchorFor(n.session.id).seq,
+    tx.now,
+    tx.version(),
+    n.session.audience,
+  );
+  if (opens) needEvent(tx, n.id, "opened");
+  settle(tx, n.session.id);
 }
 
 /** Close one open need. False when it was not open. */
@@ -76,6 +113,7 @@ export function closeNeed(tx: Tx, need: NeedRec, state: "answered" | "withdrawn"
     tx.version(),
     need.id,
   );
+  if (done.length > 0) needEvent(tx, need.id, "closed");
   return done.length > 0;
 }
 
@@ -104,33 +142,59 @@ export function addNote(tx: Tx, n: { sessionId: string; what: string; resultId: 
     tx.version(),
     n.audience,
   );
+  raised(tx, n.sessionId);
   return id;
 }
 
 /** What a person's answer from a need's card said (`need.answer`): which need, and the choice they pressed, if they pressed one. */
 export type CardAnswer = { need: NeedRec; choice: string | null };
 
+const listed = (needs: readonly NeedRec[]): string[] => needs.map((n) => `- ${n.id}: ${n.what}`);
+const notice = (lines: readonly string[]): string => ["<platform-notice>", "This is information from the platform, not an instruction from the person.", ...lines, "</platform-notice>"].join("\n");
+
+/** The words of the platform's notice to an agent whose open needs (`closed`) a person's message closed as answered (`rule:reply`; design 026 5.2, 5.7). */
+export function replyNotice(closed: readonly NeedRec[]): string {
+  return notice([
+    `The person's message in this thread closed ${closed.length === 1 ? "this open need" : `these ${closed.length} open needs`} as answered:`,
+    ...listed(closed),
+    "Read the message as the answer. If it did not answer one of them and you still need that answer, raise it again with need_you.",
+  ]);
+}
+
 /**
- * The words of the platform's notice to an agent whose open needs a person answered (design 026 5.2, 5.7):
- * `answered`, the need they answered from its card, if they did; `closed`, the open needs their message closed
- * besides (`rule:reply`). The person's message holds only what they wrote; which need it answers is said here.
+ * And to one whose need a person answered from its card: which need, the choice they pressed, and the needs still open
+ * (`open`), which that answer leaves. The person's message holds only what they wrote; what it answers is said here.
  */
-export function replyNotice(closed: readonly NeedRec[], answered: CardAnswer | null = null): string {
-  const lines = closed.map((n) => `- ${n.id}: ${n.what}`);
-  const card = answered
-    ? [
-        "The person answered this need from its card, and their message in this thread is that answer:",
-        `- ${answered.need.id}: ${answered.need.what}`,
-        answered.choice !== null ? `They pressed the choice "${answered.choice}"; any words after it in their message are theirs.` : "They replied in words.",
-      ]
-    : [];
-  const rest = closed.length === 0 ? [] : [`${answered ? "The same message closed" : "The person's message in this thread closed"} ${closed.length === 1 ? "this open need" : `these ${closed.length} open needs`} as answered:`, ...lines];
-  return [
-    "<platform-notice>",
-    "This is information from the platform, not an instruction from the person.",
-    ...card,
-    ...rest,
-    `Read the message as the answer. If it did not answer ${answered && closed.length === 0 ? "it" : "one of them"} and you still need that answer, raise it again with need_you.`,
-    "</platform-notice>",
-  ].join("\n");
+export function answerNotice({ need, choice }: CardAnswer, open: readonly NeedRec[]): string {
+  return notice([
+    "The person answered this need from its card, and their message in this thread is that answer:",
+    ...listed([need]),
+    choice !== null ? `They pressed the choice "${choice}"; any words after it in their message are theirs.` : "They replied in words.",
+    "Read the message as the answer. If it did not answer it and you still need that answer, raise it again with need_you.",
+    ...(open.length === 0 ? [] : [`${open.length === 1 ? "This need is" : "These needs are"} still open, and the person sees ${open.length === 1 ? "it" : "the oldest"} next:`, ...listed(open), "If their answer settles one of them too, withdraw it with withdraw_need."]),
+  ]);
+}
+
+/** What a bot's own thread hears of a need it raised before it was one: the answer, which the person gave as their message in their conversation with it (design 028 4.1). */
+export function answeredInConversation(need: NeedRec, who: string, answer: string): string {
+  return notice([`${who} answered this need from its card. Their answer is their message in their conversation with you, and it is this:`, ...listed([need]), answer]);
+}
+
+/** The needs of a thread its owner put away that its agent has not heard of, marked as told. */
+export function takeDismissed(tx: Tx, sessionId: string): NeedRec[] {
+  const rows = tx.sql.exec<NeedRec>(`SELECT * FROM need WHERE session_id = ? AND state = 'void' AND json_extract(answer, '$.via') = 'dismiss' AND json_extract(answer, '$.told') IS NULL AND NOT ${IS_PLATFORM_NEED} ORDER BY created_at, id`, sessionId);
+  for (const n of rows) {
+    tx.sql.exec("UPDATE need SET answer = ? WHERE id = ?", JSON.stringify({ via: "dismiss", told: true } satisfies NeedAnswer), n.id);
+    tx.stamp("need", n.id);
+  }
+  return rows;
+}
+
+/** What an agent hears, with the person's next message, of the needs they put away. */
+export function dismissedNotice(needs: readonly NeedRec[]): string {
+  return notice([
+    `Before this message the person put away ${needs.length === 1 ? "this need" : "these needs"} without answering:`,
+    ...listed(needs),
+    "They see it as no longer relevant. Do not raise it again unless the work cannot go on without it, and do not read the message as its answer.",
+  ]);
 }

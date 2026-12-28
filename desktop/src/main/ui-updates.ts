@@ -43,7 +43,8 @@ export class UiUpdates {
   private readonly t: UiTimes
   private lookedAt = 0
   private looking: Promise<void> | null = null
-  private busy = false
+  /** The page holds something a reload, or a restart of the app, would lose. */
+  busy = false
   private trialTimer: ReturnType<typeof setTimeout> | null = null
   private timers: ReturnType<typeof setTimeout>[] = []
 

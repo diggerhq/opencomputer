@@ -23,6 +23,8 @@
     { "pattern": "wire.example.com", "custom_domain": true }
   ],
   "vars": {
+    // Where the hosts are, as wrangler.platform.jsonc names it: an object this Worker is the first to reach is made beside them.
+    "AZURE_COMPUTER_REGION": "eastus",
     "WIRE_TUNNEL_DOMAIN": "w.example.com"
   },
   "kv_namespaces": [

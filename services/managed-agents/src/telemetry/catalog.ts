@@ -18,7 +18,8 @@
 // content. Adding an event or a key here is the whole schema change: the
 // Tinybird column is the JSON `data` string.
 
-import { APP_TURN_HOPS, APP_TURN_NUMBERS } from './app-turn.js';
+import { APP_MARK_KEYS } from './app-load.js';
+import { APP_OPEN_NUMBERS, APP_TURN_HOPS, APP_TURN_NUMBERS } from './app-turn.js';
 
 // `edge`, `session` and `workerd`: serverless agent sessions (work 073), bluecode only.
 /** calvin api/cli-telemetry.ts CLI_COMMON: keys the host adds to every `cli.*` event. */
@@ -51,22 +52,65 @@ export const CATALOG = {
   'queue.retried': gateway('attempt'),
   'queue.failed': gateway('attempt'),
   'command.handled': gateway('command'),
-  'ack.done': gateway('indicator', 'call_ms'),
+  // Raw times, epoch ms: Slack's own of the message, the event received, the status asked for; `occurred_at`: confirmed. `dispatch_id`: the message's `tn_` id.
+  // `by`: `person`, or `agent` for a post into the thread from another one, which no person waits on.
+  'ack.done': gateway('indicator', 'by', 'call_ms', 'slack_sent_at', 'received_at', 'requested_at'),
   'links.resolved': gateway('count', 'timed_out', 'forwarded'),
   'dispatch.created': gateway('attempt'),
   // `wait_ms`: since the dispatch row was created (work 068); on the inbox path, since the entry was accepted.
   // Inbox path (the Computer's drain): dispatch_id = the inbox entry's id, session_key = the runner's key.
-  'dispatch.sent': gateway('attempt', 'wait_ms', 'method'),
+  // `session_kind` (inbox path): where the session is rendered, thread (Slack) or api; `via`: where the message came from (slack, app, api, …).
+  'dispatch.sent': gateway('attempt', 'wait_ms', 'method', 'session_kind', 'via'),
   'dispatch.parked': gateway('method'),
+  // Inbox path: the connected host's protocol cannot name this session truthfully; the entry stays owed (host-bridge.ts).
+  'dispatch.blocked': gateway('method', 'reason'),
   'dispatch.resent': gateway('attempt'),
   // Inbox path: the host's answer to a drained entry; duration_ms = frame sent → answer; outcome completed |
   // failed (refused, `code`) | timed_out (no answer in HOST_CALL_HELD_TIMEOUT_MS: the held-writes alert).
   'dispatch.replied': gateway('method', 'code'),
   // A call of an actor's owed outbox (durable/outbox.ts) that ran out of tries and went to the dead list.
   'owed.dead': gateway('actor', 'group', 'call', 'tries', 'error'),
+  // A thread writer went while it might have made a message it had not recorded, and the next one looked: found (one
+  // message, taken over) | absent (sent now) | unreadable (sent now, perhaps twice).
+  'thread.recovered': gateway('found'),
+  // The feed dropped what it folded since its last keep and began again from the log (feed.ts): resent | epoch |
+  // unheld | reset. `shortened`: how many messages a person saw get shorter by it.
+  'thread.restarted': gateway('why', 'shortened'),
+  // One per message whose shown text is taken back, the one allowed case (design 029, "Unconfirmed text").
+  // `known` false: an object that woke found the log turned with the message open, and cannot tell whether text had
+  // gone out past what was kept. Counted with those, this is an upper bound.
+  'thread.shortened': gateway('why', 'known', 'from_chars', 'to_chars'),
+  // A Slack call of the fold failed for good. The session's log says so too (`delivery.failed`) once its machine takes the record.
+  'thread.lost': gateway('key', 'what', 'code'),
+  // The writer's alarm read the session's log and found events its feed was never told of (design 029 S4, catch-up).
+  // `woke`: the alarm woke the object, which reads from its stored cursor either way: not a count of lost calls.
+  'thread.caught_up': gateway('events', 'woke'),
+  // A Slack call the fold asked for under a generation that does not hold the thread: not sent. What the runner's
+  // own call is compared with (pipe `slack_shadow`), found by `session_key` and the turn (`public_turn_id`, absent
+  // outside one). The text is named by where it lies, never carried.
+  'shadow.call': gateway('public_turn_id', 'method', 'requested_at', 'generation', 'text_chars', 'first_item', 'first_offset', 'last_item', 'last_offset'),
+  // A create with a stored send time was retried after two minutes without readable history. A possible duplicate.
+  'thread.blind_resend': gateway('method'),
+  // What Slack would not take, not told to its session for good: `reason` gone (the host has not had the session for ten minutes) | late
+  // (owed for 23 h: the host may have forgotten the key). And at each retry, what still waits.
+  'thread.lost_dropped': gateway('reason', 'kind', 'age_ms'),
+  'thread.lost_owed': gateway('count', 'oldest_ms'),
+  // A session's writer asked for at a dispatch (`kept` claimed | had_one | none: it holds no thread). `wanted`: the Computer's city;
+  // `city`: where the one offered was made, of `made` tries. The share with `same_city` false is what a move of placement would show in.
+  'thread.writer_claimed': gateway('kept', 'wanted', 'city', 'same_city', 'made'),
+  // A session's turn was announced to a writer that is not its own: `reason` retired (its session was deleted) | session | thread.
+  'thread.open_refused': gateway('reason'),
+  // A read of the session's log failed (design 029 S4, catch-up). The feed reads again, slower each time: a writer
+  // that never reads its log is this event again and again, and no `thread.caught_up`.
+  'thread.log_unread': gateway('epoch', 'seq'),
   'host.connected': gateway('host_version'),
   'host.disconnected': gateway('host_version', 'close_code'),
   'interaction.received': gateway('kind'),
+  // One per request Slack sent the edge (http/slack/delivery.ts): `route` events|interactions; `result` accepted|ignored|unlinked|
+  // revoked|failed|rejected|unconfigured; `tries` actor calls (retryable errors again, up to 3; the stale-link retry). Unverified requests carry only `reason`
+  // and `skipped` (how many this isolate did not send since its last). duration_ms: received → result. An actor call that
+  // hangs until the isolate or its waitUntil ends leaves no row.
+  'slack.delivery': gateway('route', 'result', 'reason', 'kind', 'surface_event_id', 'tries', 'redelivery', 'redelivery_reason', 'skipped', 'error'),
   // Queued in the organization's object (team lookup, RPC and object wake since `received_at`);
   // `ack`: the working status was started here. `queue.started` − this is the queue's delay (inline drain or alarm).
   'message.accepted': gateway('ack'),
@@ -125,14 +169,20 @@ export const CATALOG = {
   'deliver.received': host(),
   'workspace.ensured': host('cloned', 'repos'),
   'fork.repo': host('repo', 'fetch_ms', 'worktree_ms', 'lock_wait_ms', 'fetch_error_type'),
-  'fork.done': host('repos', 'fork_error_type'),
+  // Work 184, the wait for refs on the start's path. `add_ms`: the worktrees made (the fetch included); `stale`: clones
+  // that needed a fetch, none when 0; `fetch_failed`: clones on cached refs as fetching them failed; `refresh_wait_ms`: waited for a refresh asked by
+  // typing, `refresh_late` it did not finish in time; `refresh_age_ms`: since the person's last refresh started.
+  'fork.done': host('repos', 'fork_error_type', 'add_ms', 'stale', 'fetch_failed', 'refresh_wait_ms', 'refresh_late', 'refresh_age_ms'),
+  // The person's clones fetched while they typed (work 184; workspaces/refresh.ts). `result` ran|fresh|joined|empty|failed.
+  // `slowest_ms`: the slowest repository's fetch; `queued_ms`: waited for other people's; `missing`: clones not made yet.
+  'workspace.refreshed': host('result', 'repos', 'fresh', 'fetched', 'failed', 'slowest_ms', 'queued_ms', 'missing'),
   'runner.launched': host('launch_mode', 'attempt'),
   'runner.ready': host('polls'),
   'deliver.forwarded': host('credentials_sent', 'secrets_count'),
   'runner.exited': host('busy', 'exit_reason', 'last_status'),
   'turn.abandoned': host('exit_reason'),
   'token.minted': host('cache_hit', 'repos'),
-  'housekeeping.fetch': host('repo', 'fast_forwarded'),
+  'housekeeping.fetch': host('repo', 'fast_forwarded', 'trigger'),
   'host.sample': host(
     'load1',
     'cpu_pct',
@@ -162,6 +212,10 @@ export const CATALOG = {
   'api.stale_epoch': host('epoch', 'known'),
   // One per `epoch` frame adopted (or failed): from the frame to the commit.
   'api.epoch_adopted': host('epoch', 'start_seq', 'tail_events', 'torn', 'held_frames', 'retired_runner', 'attempt'),
+  // One per runner found running at a host start that is not the API writer of its session, and is stopped for it.
+  'runner.unattached': host('said'),
+  // One per call that needed the agent and found a runner that is not its session's writer; `stopped`: runners stopped for a new start.
+  'api.runner_unattached': host('method', 'stopped'),
   // Per minute on a v4 host, gauges only (Q10).
   'api.sample': host('host_protocol', 'open_journals', 'runner_writers', 'host_writers', 'journal_bytes', 'mirror_spooled_bytes', 'mirror_unacked_max', 'held_frames'),
   // The relay's events, sent the moment they happen and emitted by the host (api/wire-events.ts); surface `cli`.
@@ -193,7 +247,8 @@ export const CATALOG = {
   'delivery.received': runner(),
   'prompt.pushed': runner('steer'),
   // host_protocol 4: this runner writes the session's journal (work 084); api_clients: non-mirror API subscribers then (Q1).
-  'turn.started': runner('turn_seq', 'host_protocol', 'api', 'api_clients'),
+  // public_turn_id: the API's `tn_` id when the sender named one, which `app.turn` carries (work 184).
+  'turn.started': runner('turn_seq', 'host_protocol', 'api', 'api_clients', 'public_turn_id'),
   'names.resolved': runner('count', 'timed_out'),
   'attachments.fetched': runner('count', 'bytes'),
   'intro.posted': runner(),
@@ -257,6 +312,9 @@ export const CATALOG = {
   // ---------------------------------------------------------------- computer API: blue and the edge (work 084 instrumentation)
   // blue's own entries in /tmp/build084/instrumentation-catalog.md (v2 "dumb dump", its Changes): one event per unit of
   // work, nothing summed in memory; every aggregate is a Tinybird query. Ids and closed values only.
+  // Live delta frames per turn with text, since this Computer woke (a mid-turn eviction loses earlier counts).
+  // watched: Live confirmed a reader before the end was acked. No answer is awaited for telemetry.
+  'live.turn': gateway('published', 'skipped', 'watched'),
   // One per journal batch the Computer DO appends to a SessionLog (Q2, Q3); duration_ms = append_ms = the DO →
   // SessionLog round trip; store_ms inside the SessionLog; commit_lag_ms_* = now − createdAt of the batch's oldest
   // and newest event at the answer (runner clock vs DO clock); refused: stale_epoch | gap (nothing stored);
@@ -292,8 +350,15 @@ export const CATALOG = {
   // awaiting the Computer DO / the SessionLog; events/empty: events.list's page;
   // oldest_age_ms/newest_age_ms: now − createdAt of its first/last event (delivery freshness).
   // The app's hot path, one per turn a page painted (design 022, 8.2; http/api/app-telemetry.ts; the keys are
-  // telemetry/app-turn.ts's); surface `app`. Lag counted per bucket (`lag_le_<ms>`), each hop's median for the turn.
-  'app.turn': gateway(...APP_TURN_NUMBERS, ...APP_TURN_HOPS),
+  // telemetry/app-turn.ts's, and `dropped_keys` how many others the page sent); surface `app`. Lag counted per bucket (`lag_le_<ms>`), each hop's median for the turn.
+  'app.turn': gateway(...APP_TURN_NUMBERS, ...APP_TURN_HOPS, 'dropped_keys'),
+  // One per thread opened in the app (work 184): the click, or the page's load, → its conversation painted.
+  'app.open': gateway(...APP_OPEN_NUMBERS, 'dropped_keys'),
+  // One per moment of a page's load (work 178): what happened and when, by the page's clock (telemetry/app-load.ts).
+  'app.mark': gateway(...APP_MARK_KEYS, 'dropped_keys'),
+  // One per POST /prepare (work 184), sent while a person types a new thread's first message. `result` asked | waking |
+  // starting | asleep | not_set_up | not_member: whether the machine was asked to fetch their clones, or woken to (telemetry/api.ts).
+  'prepare.asked': gateway('result'),
   'httpapi.request': gateway(
     'route', 'op', 'method', 'status', 'do_ms', 'log_ms', 'events', 'empty', 'oldest_age_ms', 'newest_age_ms', 'replayed',
   ),

@@ -176,6 +176,10 @@ export function apiMeter(t: Telemetry, o: ApiMeterOptions) {
         data: { epoch: a.epoch, start_seq: a.startSeq, tail_events: a.tailEvents, torn: a.torn, held_frames: a.heldFrames, retired_runner: a.retiredRunner, attempt: a.attempt },
       });
     },
+    /** A call that needs the agent found a runner that is not the session's writer (api-host.ts `call`): `stopped` runners were stopped for a new start. */
+    unattached(sessionId: string, method: string, stopped: number) {
+      t.emit('api.runner_unattached', { session_key: sessionId, outcome: stopped ? 'completed' : 'failed', data: { method, stopped } });
+    },
     stop() {
       clearInterval(timer);
     },

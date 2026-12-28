@@ -201,17 +201,24 @@ export interface InboxEntry {
   actor: { subject: string; kind: Principal["kind"]; via: Principal["via"]; admin: boolean };
   trace: string | null;
   at: number;
+  /** The surface it came from (design 022 3.1); null when no surface sent it (X19), or accepted before surfaces. */
+  surfaceId: string | null;
 }
 export type Inbox = { entries: InboxEntry[]; epoch: number; lastSeq: number };
+/** The inbox holds at most this many waiting entries (the host's `QUEUE_MAX`). */
+export const INBOX_MAX_WAITING = 20;
 export type AcceptResult =
   /** `outcome`: the entry's as `accept` returned (`waiting` unless it waited and the drain was done). */
   | { ok: true; id: string; duplicate: boolean; outcome: EntryOutcome }
-  | { ok: false; code: "not_found" | "forbidden" | "idempotency_conflict" | "inbox_full" | "agent_turns" };
+  | { ok: false; code: "not_found" | "forbidden" | "idempotency_conflict" | "inbox_full" }
+  /** A person's turn to a bot's own thread (design 028 4.1): it goes to their conversation with the bot. */
+  | { ok: false; code: "refused"; reason: "use_conversation" };
 /** A refused entry's error as the host (or the drain) gave it: its HTTP `status` when it has one, and its other fields (`turn`, `feature`, …). */
 export type EntryError = { code: string; message: string; status?: number; [field: string]: unknown };
 export type DeliveredOutcome = { ok: true; result?: unknown } | ({ ok: false } & EntryError);
 /** One inbox entry's outcome, whichever drain delivered it (spec 40.2 steps 4 to 6). */
-export type EntryOutcome = { state: "waiting" } | { state: "delivered"; result: unknown } | { state: "refused"; error: EntryError };
+/** `n`: a refused entry's admission, which no other has: the same id taken anew after a dismiss is refused under another. */
+export type EntryOutcome = { state: "waiting" } | { state: "delivered"; result: unknown } | { state: "refused"; error: EntryError; n?: number };
 /** What SessionLog publishes to Live on `events:<cs_…>` (spec 40.4). */
 export type EventPush = { from: string; to: string; events: ApiEvent[] };
 /** The events read's answers (spec 37.1): a page with the cursor after its last event, or `reset`. */
@@ -248,8 +255,11 @@ export interface SessionLogRpc {
 
   // ---------------------------------------------------------------- every writer (Org, the Slack actor, the HTTP API)
   /** `wait`: the drain is awaited (bounded) and `outcome` is the entry's after it; the API's writes. */
-  /** `cause`: why the turn runs (design 026 5.7), kept only from the platform; a person's is `person`, an agent's `agent:<its session>`. */
-  accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string }, opts?: { wait?: boolean }): Promise<AcceptResult>;
+  /**
+   * `cause`: why the turn runs (design 026 5.7), kept only from the platform; a person's is `person`, or `answer:<need>` for one need's answer, an agent's `agent:<its session>`.
+   * `surfaceId`: the Slack actor only: the thread's surface (design 022 3.1); read only from a principal via `slack`.
+   */
+  accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string; surfaceId?: string }, opts?: { wait?: boolean; starts?: boolean }): Promise<AcceptResult>;
 
   // ---------------------------------------------------------------- Org
   /** Kept only if `access.revision` is newer. */
@@ -283,7 +293,7 @@ export interface SessionLogRpc {
 export interface Summary extends LogSummary {
   /** Counts changes to this summary; never reused, also across epochs. */
   revision: number;
-  /** seq of the newest message.completed, ask.opened, turn.completed or turn.failed. */
+  /** seq of the newest message.completed, ask.opened, turn.completed or turn.failed; of a turn no person is in, only its end, unless it ended silent (design 028 5.4). */
   lastAgentSeq: number;
   agentTitle: string | null;
   /**
@@ -292,3 +302,23 @@ export interface Summary extends LogSummary {
    */
   inbox: { id: string; kind: string; by: string; at: string; text: string | null; error: string | null; message?: string | null }[];
 }
+
+/** Why a bot's own thread runs a hand-up (design 028 4.2). Only the platform can say it (`causeOf`). */
+export const HANDUP_CAUSE = "platform:handup";
+
+/**
+ * What became of the messages sent to a session's turns, as its events say: told to the actor of the surface they came
+ * from, which shows it on the message there (Slack's 👀). It names a message by its entry's id, and nothing of the surface.
+ */
+export type MessageProgress =
+  /** A turn began. It takes in the messages steered into the turn before it that were not read there. */
+  | { is: "began"; turnId: string; seq: number }
+  /** Message `id` waits: for its own turn, or for the running one to read it. */
+  | { is: "queued"; id: string }
+  | { is: "steered"; id: string; messageSeq: number; turnId: string }
+  /** The running turn read the steer recorded at this sequence. */
+  | { is: "read"; messageSeq: number }
+  /** A turn finished, or was cancelled before it began. Its steers no longer wait on it. */
+  | { is: "ended"; turnId: string }
+  /** Message `id` was taken back, or its answer started no turn. */
+  | { is: "over"; id: string };

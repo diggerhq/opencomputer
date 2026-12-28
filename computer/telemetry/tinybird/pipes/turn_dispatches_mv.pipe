@@ -1,0 +1,16 @@
+DESCRIPTION >
+    Fills `turn_dispatches` from each `dispatch.sent` the gateway reports with a public turn id. `wait_ms` is from the gateway accepting the message (its dispatch row) to the send.
+
+NODE dispatch_sent
+SQL >
+    SELECT
+        dispatch_id,
+        event_id,
+        occurred_at AS dispatched_at,
+        JSONExtract(data, 'wait_ms', 'Nullable(UInt64)') AS wait_ms,
+        service_version AS gateway_version
+    FROM calvin_events
+    WHERE event_name = 'dispatch.sent' AND startsWith(dispatch_id, 'tn_')
+
+TYPE materialized
+DATASOURCE turn_dispatches

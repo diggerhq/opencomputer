@@ -38,3 +38,5 @@ jobs:
         run: shellcheck -x -S error $(git ls-files 'selfhost/*.sh' 'selfhost/**/*.sh') selfhost/test/bin/iptables
       - name: tests
         run: for t in selfhost/test/*.test.sh; do bash "$t" || exit 1; done
+      - name: The gateway launcher's optional settings
+        run: node --test selfhost/gateway/seams.test.mjs

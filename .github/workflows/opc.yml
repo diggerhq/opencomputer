@@ -1,19 +1,17 @@
 name: opc
 
 # CI for opc/, the Rust terminal client: clippy, tests (Linux and macOS), the
-# installer test, and that opc/schema/ matches the server's in computer/.
+# installer test. opc/schema/ is emitted and compared by managed-agents' CI.
 
 on:
   pull_request:
     paths:
       - opc/**
-      - computer/schema/computer-api.v1.json
       - .github/workflows/opc.yml
   push:
     branches: [main]
     paths:
       - opc/**
-      - computer/schema/computer-api.v1.json
       - .github/workflows/opc.yml
 permissions:
   contents: read
@@ -40,8 +38,6 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: ci/install-test.sh
-      # The fake server validates against schema/; this keeps it the server's.
-      - run: ci/schema-check.sh
   macos:
     runs-on: macos-15
     steps:

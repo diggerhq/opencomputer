@@ -1,9 +1,9 @@
 // The mutation table (spec 37.3, 39; design 026 section 7): every mutation's name, its route and its
 // arguments, once. Org's `MUTATIONS` (run.ts) is keyed by it and the API's routes
-// (http/api/dispatch.ts) match it; the TypeScript SDK and the runner send by it. Each of those ships
-// on its own, so each holds a copy of this file, written by its `npm run mutations` and held to this
-// one by a test there (sdks/typescript/src/computer/mutation-table.ts,
-// computer/src/runner/mutation-table.ts). So this file imports nothing.
+// (http/api/dispatch.ts) match it; the TypeScript SDK and the runner send by it. The source is
+// sdks/typescript/src/computer/mutation-table.ts, which managed agents imports. The runner's release
+// holds computer/ only, so computer/src/runner/mutation-table.ts is a copy, written by `npm run
+// mutations` there and held to the source by a test. So this file imports nothing.
 //
 // A route's `{name}` segments are arguments taken from the path; the rest of the arguments are the
 // body. `args` reach a mutation unchecked: these types are what a client sends, not a guarantee.
@@ -22,24 +22,51 @@ export interface NeedOption {
 export const NEED_OPTIONS_MAX = 4;
 /** A thread has at most this many open needs (`refused` `too_many_needs`, 026 5.2). */
 export const NEEDS_OPEN_MAX = 5;
+/** The most a thread's summary holds (`page.set`): characters as read, so a link counts as its words. */
+export const SUMMARY_MAX = { characters: 600, first: 200, bullets: 8, labels: 3 } as const;
+/** A thread's suggested replies: how many, and how long each may be. */
+export const REPLIES_MAX = { count: 3, characters: 40 } as const;
+/** A highlight (work 194): how long its passage's key may be, and how many a thread holds (`refused` `too_many_highlights`). */
+export const HIGHLIGHT_MAX = { passage: 400, count: 500 } as const;
 /** The depth of a thread under a top-level one, which is depth 1 (`refused` `too_deep`, 026 5.5). */
 export const THREAD_DEPTH_MAX = 3;
 
-/** The reasons of `refused` that the parent rules add (026 5.2, 5.4, 5.5). */
-export type ThingRefusal = "cycle" | "too_deep" | "too_many_needs" | "choose_threads";
+/**
+ * The reasons of `refused` that the parent rules add (026 5.2, 5.4, 5.5), and those of a bot (028 7): `not_top`, a
+ * bot is a top-level thread; `is_bot`, it neither says it is finished nor goes to Earlier; `doc_read_only`, its Doc is
+ * written by it and its person; `scheduled`, what a bot would end has a schedule, which would end with it.
+ */
+export type ThingRefusal = "cycle" | "too_deep" | "too_many_needs" | "choose_threads" | "not_top" | "is_bot" | "doc_read_only" | "scheduled";
+
+/** A page takes at most this many changes in one `page.set`. */
+export const PAGE_ITEMS_MAX = 200;
+
+/** How one thing sits on a page (026 4.3); what is left out stays as it is. */
+export interface PageItem {
+  /** The thing's id: a result's (`res_…`). */
+  id: string;
+  visible?: boolean;
+}
 
 /** The arguments of each mutation, path ids included. */
 export interface MutationArgs {
   "thread.rename": { sid: string; title: string };
   /**
-   * `parent`: the thread it goes under, or null for top level (`refused` `cycle`, `too_deep`). One of the two is sent.
+   * `parent`: the thread it goes under, or null for top level (`refused` `cycle`, `too_deep`, `not_top`). One of the two is sent.
    * @deprecated `trackId`: the shape before parents; resolved through `was_track` until removal.
    */
   "thread.place": { sid: string; parent?: string | null; trackId?: string | null };
-  /** Also marks Done every open thread under it and voids what they had open (026 5.4). */
+  /**
+   * Also marks Done every open thread under it and voids what they had open (026 5.4). A bot's agent may end a thread
+   * directly under it that it or its schedule started, with an `outcome` (028 7). `refused` to it, for the thread or any open
+   * one under it: `user_set` when a person started, placed or reopened it, `scheduled` when it has a schedule that is
+   * not ended, `waits_on_them` and `working`.
+   */
   "thread.done": { sid: string; outcome?: string };
   "thread.reopen": { sid: string };
   "thread.keep": { sid: string; keep: boolean };
+  /** Makes a top-level thread a bot, or an ordinary thread again (028 7). `refused`: `not_top`, and to an agent `user_set`, where a person last set it. */
+  "thread.bot": { sid: string; bot: boolean };
   /** Writes a note; the reply's value has its `noteId` (`MutationValues`). */
   "thread.ready": { sid: string; what: string; resultId?: string };
   /**
@@ -77,21 +104,106 @@ export interface MutationArgs {
   "proposal.create": { proposalId: string; kind: "done" | "wrap" | "move" | "edit"; target: string; what: string; args?: Record<string, unknown> };
   "proposal.accept": { proposalId: string };
   "proposal.dismiss": { proposalId: string };
-  undo: { opId: string; resolution?: "force" };
-  /** Answer a need with one of its options (its index), with words, or both. By anyone who may write to the thread. */
+  undo: { opId: string; resolution?: "force" | "rest" };
+  /** Answer a need with one of its options (its index), with words, or both; the thread's other needs stay open. By anyone who may write to the thread. */
   "need.answer": { needId: string; option?: number; text?: string };
+  /**
+   * Marks a passage of a thread, or with `on: false` unmarks it. `seq` is the event it is in, `passage` its words (or their
+   * start and end, as a link names them). The same passage is one highlight: marking it again changes nothing.
+   */
+  "highlight.set": { highlightId: string; sid: string; seq: number; passage: string; on: boolean };
+  /**
+   * What stands above the thread's text box: `summary`, where the thread stands, in a small subset of markdown, and
+   * `replies`, up to three a person can press to send. Each replaces what was there; one left out stays, and neither
+   * says the summary still holds. `refused` says what is over the limits. By the thread's own agent.
+   *
+   * `items` arranges the lists beside the conversation: the things on them are not changed, nor is any other page. By
+   * the thread's own agent, or a person who may write to it. `refused`: `always_visible` (a need, a thread),
+   * `user_set` (an agent, where a person set it); both with the `items` it was refused for. All of a call or none.
+   */
+  "page.set": { sid: string; summary?: string; replies?: string[]; items?: PageItem[] };
+  /**
+   * Put away what stands above the thread's text box, saying nothing to the agent now. `needId`, `proposalId`: the
+   * question or the proposal shown there, closed with it. While others are open the rest stays. By the thread's owner.
+   */
+  "page.dismiss": { sid: string; needId?: string; proposalId?: string };
   /** Withdraw a need that no longer matters. By the thread's own agent. */
   "need.withdraw": { needId: string; why?: string };
-  /** What a person said on home with the box's scope Everything (026 5.8): delivered to a thread the router picks, or a new one. */
-  say: { text: string };
+  /**
+   * What a person said and sent elsewhere (026 5.8, work 182): their actor picks the thread, or a new one. `from`: the
+   * thread they were in, and the last event they had read there. Answered at once; the `route` op (the reply's `opId`)
+   * then says where it went.
+   */
+  say: { text: string; from?: { sid: string; seq?: number } };
+  /** The actor's answer: `to` a thread, or a new one `under` one, or neither for a new top-level one. `refused` `too_late` past the deadline. */
+  "route.answer": { opId: string; to?: string; under?: string; why?: string };
+  /** The person's go for a message to a thread more people read (the op's `state` is `confirm`). */
+  "route.confirm": { opId: string };
+  /** The person's "not that": as `route.answer` says where, over what was chosen. */
+  "route.correct": { opId: string; to?: string; under?: string };
+  /**
+   * Arrange a person's threads, all of `items` as one op with one Undo. By their actor alone. `opId`: the `route` op
+   * whose message asked for it; without it nobody asked, and only a thread that just began outside the app, and nobody has placed, is put under another.
+   * Each change is answered on its own (`WorkEditResult`). `refused` `too_late` past the route's deadline.
+   */
+  "work.edit": { items: WorkEditItem[]; why: string; opId?: string };
+  /**
+   * Sets a schedule on a thread (design 027). By anyone who may write to it, and its own agent unless the thread is a run (`refused` `in_run`).
+   * `refused`: `too_frequent`, `schedule_limit`, `too_deep`, `done`. `endsAt`: null for none. Its Undo ends it.
+   */
+  "schedule.set": { sid: string; when: WhenInput; input: string; action: ActionInput; overlap?: "skip" | "allow"; endsAt?: string | null };
+  /** Changes what is given; `status` pauses or resumes. `refused`: `ended`, and to an agent `user_set`, where a person set or paused it. */
+  "schedule.change": { sid: string; scheduleId: string; when?: WhenInput; input?: string; action?: ActionInput; overlap?: "skip" | "allow"; endsAt?: string | null; status?: "active" | "paused" };
+  "schedule.end": { sid: string; scheduleId: string };
+  /** Runs it now, beside its slots. `refused`: `ended`, `too_many_runs`, and to an agent `user_set`, where a person paused it. No Undo. */
+  "schedule.fire": { sid: string; scheduleId: string };
+}
+
+/** When a schedule runs: once at an instant, at each time a five-field expression names, or once when a pull request of the thread is merged or closed. */
+export type WhenInput = { type: "at"; at: string } | { type: "cron"; cron: string; timezone: string } | { type: "event"; event: "pull_request.merged" | "pull_request.closed"; resultId: string };
+/** A new thread under the schedule's for each run, or a turn in it. */
+export type ActionInput = { type: "session" | "turn" };
+
+/** One thread in a `work.edit`, and what is to be true of it: under which thread (null: the top level), its name, in Earlier or not, done or not. */
+export interface WorkEditItem {
+  thread: string;
+  under?: string | null;
+  title?: string;
+  earlier?: boolean;
+  done?: boolean;
+}
+export const WORK_EDIT_MAX = 50;
+
+/** What came of one change: `offered` waits for the person's word as a proposal; `refused` says why in `reason`. */
+export interface WorkEditResult {
+  thread: string;
+  change: "under" | "title" | "earlier" | "done";
+  result: "applied" | "offered" | "refused";
+  reason?: string;
 }
 
 /** The `value` of an applied mutation's reply, for those that answer with one a caller reads. */
 export interface MutationValues {
   "thread.attention": { needId: string };
   "thread.ready": { noteId: string };
-  /** Where it went (`sid`, `turnId`), whether that thread is new (`started`), and the `route` op that says why. */
-  say: { opId: string; sid: string; turnId: string; started: boolean };
+  /** The `route` op, whose `args` say where it went and why, once that is known. */
+  say: { opId: string };
+  "work.edit": { op: string | null; /** Whether the message it was for is answered by it. */ answered: boolean; items: WorkEditResult[] };
+  /** The schedule (the feed's `schedule` row says the rest). */
+  "schedule.set": ScheduleValue;
+  "schedule.change": ScheduleValue;
+  "schedule.end": ScheduleValue;
+  /** The run it started; `failed` when it could not. */
+  "schedule.fire": { id: string; scheduleId: string; status: string; error: { code: string; message: string } | null; started: { sessionId: string | null; turnId: string } | null };
+}
+
+export interface ScheduleValue {
+  id: string;
+  when: WhenInput;
+  action: ActionInput;
+  input: string;
+  status: "active" | "paused" | "ended";
+  nextAt: string | null;
 }
 
 export type MutationName = keyof MutationArgs;
@@ -103,6 +215,7 @@ export const MUTATION_ROUTES: Record<MutationName, readonly [method: string, pat
   "thread.done": ["PUT", "/work/threads/{sid}/done"],
   "thread.reopen": ["DELETE", "/work/threads/{sid}/done"],
   "thread.keep": ["PUT", "/work/threads/{sid}/keep"],
+  "thread.bot": ["PUT", "/work/threads/{sid}/bot"],
   "thread.ready": ["PUT", "/work/threads/{sid}/ready"],
   "thread.attention": ["PUT", "/work/threads/{sid}/attention"],
   "thread.writers": ["PUT", "/work/threads/{sid}/writers"],
@@ -128,7 +241,18 @@ export const MUTATION_ROUTES: Record<MutationName, readonly [method: string, pat
   undo: ["POST", "/work/ops/{opId}/undo"],
   "need.answer": ["POST", "/work/needs/{needId}/answer"],
   "need.withdraw": ["POST", "/work/needs/{needId}/withdraw"],
+  "highlight.set": ["PUT", "/work/highlights/{highlightId}"],
+  "page.set": ["PUT", "/work/threads/{sid}/page"],
+  "page.dismiss": ["POST", "/work/threads/{sid}/page/dismiss"],
   say: ["POST", "/work/say"],
+  "route.answer": ["POST", "/work/routes/{opId}/answer"],
+  "route.confirm": ["POST", "/work/routes/{opId}/confirm"],
+  "route.correct": ["POST", "/work/routes/{opId}/correct"],
+  "work.edit": ["POST", "/work/edits"],
+  "schedule.set": ["POST", "/work/threads/{sid}/schedules"],
+  "schedule.change": ["POST", "/work/threads/{sid}/schedules/{scheduleId}"],
+  "schedule.end": ["POST", "/work/threads/{sid}/schedules/{scheduleId}/end"],
+  "schedule.fire": ["POST", "/work/threads/{sid}/schedules/{scheduleId}/runs"],
 };
 
 /**

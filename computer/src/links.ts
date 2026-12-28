@@ -29,6 +29,10 @@ export interface LinkedMessage {
   text: string;
   /** The names of its files. Those the session also gets are in the link's `attached`. */
   files?: string[];
+  /** A held message's files as Slack gave them (`context` only, the Slack actor's; design 022 5.3): copied when the agent takes the turn (slack-files.ts). */
+  slackFiles?: SlackFile[];
+  /** A held message's poster as `by`: its copied files' author. */
+  by?: string;
   /** The message the link points at, when it is a reply in a thread. */
   linked?: boolean;
   /** Replies left out just before this one (a trailing entry with only this set ends the list). */
@@ -403,6 +407,7 @@ function attachable(messages: { from: string; files?: any[] }[]): LinkedFile[] {
       size: f.size,
       url_private: f.url_private,
       url_private_download: f.url_private_download,
+      ...(typeof f.permalink === 'string' ? { permalink: f.permalink } : {}),
       from,
     }));
 }
@@ -438,11 +443,14 @@ export function slackLinked(m: { context?: Linked[]; linked?: Linked[] }): Linke
   return [...(m.context ?? []), ...(m.linked ?? [])];
 }
 
-/** The message text with each linked thread (or the reason it isn't shared) after it, for the model. */
-export function withLinked(text: string, linked: Linked[] | undefined): string {
-  const own = defang(text);
-  if (!linked?.length) return own;
-  return [own, ...linked.map((l) => linkedBlock(l))].join('\n\n');
+/** A message and what its links hold. `own` is what its sender wrote; `linked`, for the model only, follows it: each thread, or the reason it isn't shared. */
+export interface WithLinked {
+  own: string;
+  linked: string;
+}
+
+export function withLinked(text: string, linked: Linked[] | undefined): WithLinked {
+  return { own: defang(text), linked: (linked ?? []).map((l) => `\n\n${linkedBlock(l)}`).join('') };
 }
 
 /** `asked`: read on demand with read_thread (work 049 L3) rather than linked in the message. */

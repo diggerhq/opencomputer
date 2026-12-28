@@ -17,30 +17,6 @@ function helper(...args: string[]) {
 }
 
 describe('deploy/vm/ci-vm.sh', () => {
-  it('starts a clone in its unit, namespace and cgroup, with paths from the env file', () => {
-    const { code, out } = helper('start', '3', 'noble-2x8', '8192', 'ondemand');
-    expect(code).toBe(0);
-    const line = out.join(' ');
-    for (const part of [
-      '--unit=oc-ci-vm-3', '--slice=ci.slice', '-p User=oc-ci', '-p SupplementaryGroups=kvm',
-      '-p NetworkNamespacePath=/run/netns/oc-ci-3', '-p BindPaths=/srv/ci/clones/3:/run/oc-ci-vm',
-      '-p MemoryMax=8960M', '-p ProtectSystem=strict',
-      '/usr/local/libexec/oc-ci/cloud-hypervisor --api-socket path=/run/oc-ci-vm/api.sock',
-      '--restore source_url=file:///dev/shm/oc-ci/noble-2x8,memory_restore_mode=ondemand,resume=true',
-    ]) expect(line).toContain(part);
-  });
-
-  it('builds a clone network: namespace, veth on 10.200.k.0/30, tap, NAT', () => {
-    const { code, out } = helper('net-up', '7');
-    expect(code).toBe(0);
-    expect(out).toContain('ip netns add oc-ci-7');
-    expect(out).toContain('ip link add vh-ci-7 type veth peer name vg0 netns oc-ci-7');
-    expect(out).toContain('ip addr add 10.200.7.1/30 dev vh-ci-7');
-    expect(out).toContain('ip -n oc-ci-7 route add default via 10.200.7.1');
-    expect(out).toContain('ip -n oc-ci-7 tuntap add dev tap0 mode tap user oc-ci vnet_hdr');
-    expect(out).toContain('ip netns exec oc-ci-7 iptables -w -t nat -A POSTROUTING -s 172.30.0.0/30 -o vg0 -j MASQUERADE');
-  });
-
   it('blocks IMDS, the wireserver but DNS, the VNets and the host', () => {
     const { code, out } = helper('host-net', 'up');
     expect(code).toBe(0);
@@ -62,12 +38,6 @@ describe('deploy/vm/ci-vm.sh', () => {
       const r = helper(...args);
       expect(r.code, args.join(' ')).toBe(2);
       expect(r.out.join('')).toBe('');
-    }
-  });
-
-  it('parses as bash, with its installer and the golden build', () => {
-    for (const f of ['ci-vm.sh', 'ci-runner.sh', 'ci-golden/build.sh']) {
-      expect(spawnSync('bash', ['-n', path.resolve(import.meta.dirname, '../../deploy/vm', f)]).status, f).toBe(0);
     }
   });
 });

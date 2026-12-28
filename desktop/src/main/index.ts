@@ -1,8 +1,10 @@
 // The main process of the desktop app (spec section 24). It owns what a page must
 // not: the token, the socket, the windows, the notifications. Everything a
 // page can ask of it arrives as one of the bridge's messages (section 42.3).
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -26,27 +28,53 @@ import {
   type Session,
   type WebContents,
 } from 'electron'
-import { APP_ORIGIN, IPC_PRINCIPAL, IPC_TO_MAIN, IPC_TO_PAGE, SHELL_API, type Frame, type MainToPage, type Notice, type OpenTarget, type PageToMain } from '../shared/bridge'
+import { APP_ORIGIN, IPC_PRINCIPAL, IPC_TO_MAIN, IPC_WEB, IPC_TO_PAGE, SHELL_API, type AppUpdate, type Frame, type MainToPage, type Notice, type OpenTarget, type PageToMain } from '../shared/bridge'
 import { Auth } from './auth'
 import { edgeUrl, LIVE_PATH, START_HOTKEY, uiBundleKey, UPDATE_URL } from './config'
 import { locationTarget, parseDeepLink } from './deeplink'
+import { appUpdate, missed, type Release } from './releases'
 import { Router } from './router'
 import { createHandler } from './scheme'
 import { LiveSocket } from './socket'
 import { autoUpdater } from 'electron-updater'
 import { UI_TIMES, UiUpdates } from './ui-updates'
-import { channelOf, CHECK_EVERY_MS, menuLabel, Updates } from './updates'
+import { channelOf, landsMidInstall, menuLabel, UPDATE_TIMES, Updates, type Updater } from './updates'
 
 const APP = `${APP_ORIGIN}/`
 const SIGN_IN = `${APP}__shell/signin.html`
 const PARTITION = 'persist:app'
+/** With the window in front, this much more without a key or the mouse before it counts as left. */
+const IDLE_MARGIN_MS = 10 * 60_000
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'oc', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true } },
 ])
 
+// Opened while ShipIt installs this app's update (from Spotlight or the Dock,
+// in the seconds the app is gone): ShipIt would give up on seeing it running
+// ("App Still Running") and leave the old version, so it steps aside, and
+// ShipIt opens the new version when it is done.
+function midInstall(): boolean {
+  if (process.platform !== 'darwin' || !app.isPackaged) return false
+  try {
+    const pending = JSON.parse(readFileSync(join(app.getPath('userData'), 'update-pending.json'), 'utf8')) as { version?: unknown; restartAt?: unknown }
+    return landsMidInstall(pending, app.getVersion(), Date.now(), () => {
+      try {
+        execFileSync('/usr/bin/pgrep', ['-f', `${app.getAppPath().split('/Contents/')[0]}/Contents/Frameworks/Squirrel.framework/Resources/ShipIt`], { stdio: 'ignore', timeout: 2000 })
+        return true
+      } catch {
+        return false
+      }
+    })
+  } catch {
+    return false
+  }
+}
+
 // One instance: a second launch (a deep link on Windows and Linux) goes to the first.
-if (!app.requestSingleInstanceLock()) {
+if (midInstall()) {
+  app.exit(0)
+} else if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   void main()
@@ -88,6 +116,7 @@ async function main(): Promise<void> {
   const userData = app.getPath('userData')
   const credentialFile = join(userData, 'credential.bin')
   const stateFile = join(userData, 'window-state.json')
+  const pendingUpdateFile = join(userData, 'update-pending.json')
   const backupRoot = join(userData, 'backup')
 
   const auth = new Auth({
@@ -115,6 +144,14 @@ async function main(): Promise<void> {
   const uiRoot = join(userData, 'ui')
   mkdirSync(uiRoot, { recursive: true })
   let leftAt = Date.now()
+  /** How long no one has looked at the window: it is out of sight, behind another, or the computer is left alone. */
+  function awayFor(): number {
+    const win = mainWindow
+    if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return Infinity
+    // In front, it may be being read: that takes longer to count as left.
+    const idle = powerMonitor.getSystemIdleTime() * 1000 - IDLE_MARGIN_MS
+    return Math.max(0, idle, win.isFocused() ? 0 : Date.now() - leftAt)
+  }
   const ui = new UiUpdates({
     root: uiRoot,
     builtin,
@@ -126,11 +163,7 @@ async function main(): Promise<void> {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload()
       setAbout()
     },
-    awayFor: () => {
-      const win = mainWindow
-      if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return Infinity
-      return win.isFocused() ? 0 : Date.now() - leftAt
-    },
+    awayFor,
     shellTooOld: () => {
       if (updates.state.kind !== 'unsupported') updates.check()
     },
@@ -214,6 +247,9 @@ async function main(): Promise<void> {
   let listening = false
   const windows = () => [mainWindow].filter((w): w is BrowserWindow => !!w && !w.isDestroyed())
 
+  /** The newer app the page shows, if there is one. */
+  let update: AppUpdate | null = null
+
   function send(wc: WebContents | undefined, msg: MainToPage): void {
     if (wc && !wc.isDestroyed()) wc.send(IPC_TO_PAGE, msg)
   }
@@ -231,7 +267,9 @@ async function main(): Promise<void> {
       if (!auth.principal && onApp(wc)) void wc.loadURL(SIGN_IN).catch(() => {})
     })
     wc.on('did-finish-load', () => {
-      if (auth.principal && onApp(wc) && socket.state === 'open') send(wc, { t: 'chan.state', state: 'open' })
+      if (!auth.principal || !onApp(wc)) return
+      if (socket.state === 'open') send(wc, { t: 'chan.state', state: 'open' })
+      if (update) send(wc, { t: 'update', update })
     })
   }
 
@@ -408,6 +446,10 @@ async function main(): Promise<void> {
   ipcMain.on(IPC_PRINCIPAL, (event) => {
     event.returnValue = trusted(event) && onApp(event.sender) ? auth.principal : null
   })
+  // The web app's origin, for the pages the surface opens in the browser (billing, connections).
+  ipcMain.on(IPC_WEB, (event) => {
+    event.returnValue = trusted(event) && onApp(event.sender) ? edge : null
+  })
 
   const isString = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
   const isBackup = (v: unknown): v is 'queue' | 'drafts' => v === 'queue' || v === 'drafts'
@@ -468,6 +510,10 @@ async function main(): Promise<void> {
       case 'busy':
         if (wc === mainWindow?.webContents) ui.setBusy(msg.busy === true)
         return
+      case 'update.install':
+        if (update?.by === 'download') openExternal(`${edge}/desktop/download/linux-deb`)
+        else updates.restart()
+        return
       case 'notify': {
         const n = msg.n
         if (!n || !isString(n.threadId, 64) || !isString(n.title, 256) || !isString(n.body, 1024)) return
@@ -478,6 +524,15 @@ async function main(): Promise<void> {
       }
       case 'signout':
         void auth.signOut()
+        return
+      case 'orgs.read':
+        if (isString(msg.id, 64)) {
+          const id = msg.id
+          void auth.orgs().then((orgs) => send(wc, { t: 'orgs', id, orgs }))
+        }
+        return
+      case 'org.switch':
+        if (isString(msg.org, 128)) auth.switchOrg(msg.org).catch((e: Error) => send(wc, { t: 'org.error', message: e.message }))
         return
     }
   })
@@ -490,8 +545,21 @@ async function main(): Promise<void> {
     if (!globalShortcut.isRegistered(START_HOTKEY)) globalShortcut.register(START_HOTKEY, () => deliverOpen({ new: true }))
   }
 
+  let lastPrincipal = auth.principal
   auth.onChange((principal) => {
+    const before = lastPrincipal
+    lastPrincipal = principal
     if (principal) {
+      if (before && before.org !== principal.org) {
+        // Another org: nothing open or subscribed carries over, and the
+        // socket reconnects as the new principal.
+        socket.stop()
+        listening = false
+        pendingOpen = null
+        badge(0)
+        windowState = { bounds: windowState.bounds }
+        saveWindowState()
+      }
       signedIn()
       for (const win of windows()) send(win.webContents, { t: 'principal', principal })
       void showMain().loadURL(homeUrl())
@@ -522,25 +590,67 @@ async function main(): Promise<void> {
     app.setAboutPanelOptions({ applicationName: app.name, applicationVersion: version, version: uiDate(), copyright: 'Copyright © OpenComputer', website: 'https://opencomputer.dev' })
   }
   setAbout()
-  const updates = new Updates(
-    autoUpdater,
+  // A test drives the update through this in place of electron-updater, which only a packaged app has.
+  const testUpdater =
+    !app.isPackaged && process.env.OC_FAKE_UPDATER
+      ? ((globalThis as { ocUpdater?: EventEmitter }).ocUpdater = Object.assign(new EventEmitter(), { checkForUpdates: async () => {}, quitAndInstall: () => app.quit() }))
+      : null
+  const updates: Updates = new Updates(
+    (testUpdater as Updater | null) ?? autoUpdater,
     version,
     {
-      changed: () => setMenu(),
-      notifyReady: (v) => {
-        if (!Notification.isSupported()) return
-        const n = new Notification({ title: 'Restart to update', body: `OpenComputer ${v} is ready. It installs when you restart or quit.` })
-        n.on('click', () => updates.restart())
-        n.show()
+      changed: () => {
+        setMenu()
+        tellPage()
       },
       tell: (m) => void tellUpdate(m),
+      remember: (v) => {
+        try {
+          if (v) writeFileSync(pendingUpdateFile, JSON.stringify({ version: v }))
+          else rmSync(pendingUpdateFile, { force: true })
+        } catch {
+          // Only the warning about a missed install depends on it.
+        }
+      },
+      restarting: (v) => {
+        try {
+          writeFileSync(pendingUpdateFile, JSON.stringify({ version: v, restartAt: Date.now() }))
+        } catch {
+          // Then a launch during the install is not held back.
+        }
+      },
     },
-    !app.isPackaged
+    testUpdater
+      ? undefined
+      : !app.isPackaged
       ? 'A development build does not update itself.'
       : process.platform === 'linux' && !process.env.APPIMAGE
         ? 'This install updates with your package manager, or from opencomputer.dev.'
         : undefined,
+    testUpdater ? { tick: 250, check: 1000 } : UPDATE_TIMES,
   )
+
+  // What the page shows of it. The count comes from the list of releases,
+  // read on its own: an update already downloaded can fall further behind.
+  let behind: Release[] | null = null
+  const manual = app.isPackaged && updates.state.kind === 'unsupported'
+  function tellPage(): void {
+    const next = appUpdate(updates.state.kind === 'ready' ? updates.state.version : null, behind, manual)
+    if (JSON.stringify(next) === JSON.stringify(update)) return
+    update = next
+    for (const win of windows()) if (auth.principal && onApp(win.webContents)) send(win.webContents, { t: 'update', update })
+  }
+  async function countReleases(): Promise<void> {
+    try {
+      const res = await net.fetch(testUpdater ? `${edge}/desktop/updates/releases.json` : `${UPDATE_URL}/releases.json`, { cache: 'no-store' })
+      if (!res.ok) return
+      behind = missed(await res.json(), version)
+      tellPage()
+    } catch {
+      // Offline, or not a list: the page shows no count.
+    }
+  }
+
   async function tellUpdate(m: { title: string; detail: string; restart?: boolean }): Promise<void> {
     const options = { type: 'info' as const, message: m.title, detail: m.detail, buttons: m.restart ? ['Restart', 'Later'] : ['OK'], defaultId: 0, cancelId: m.restart ? 1 : 0 }
     const win = BrowserWindow.getFocusedWindow() ?? mainWindow
@@ -613,11 +723,21 @@ async function main(): Promise<void> {
   if (auth.principal) signedIn()
   ui.start()
   if (updates.state.kind !== 'unsupported') {
-    autoUpdater.setFeedURL({ provider: 'generic', url: UPDATE_URL, channel: channelOf(version), useMultipleRangeRequest: false })
+    if (!testUpdater) autoUpdater.setFeedURL({ provider: 'generic', url: UPDATE_URL, channel: channelOf(version), useMultipleRangeRequest: false })
     autoUpdater.autoDownload = true
     autoUpdater.autoInstallOnAppQuit = true
-    updates.check()
-    setInterval(() => updates.check(), CHECK_EVERY_MS)
+    let pending: string | null = null
+    try {
+      pending = (JSON.parse(readFileSync(pendingUpdateFile, 'utf8')) as { version?: string }).version ?? null
+    } catch {
+      // None left by the last run.
+    }
+    updates.lastPending(pending)
+    updates.start()
+  }
+  if (updates.state.kind !== 'unsupported' || manual) {
+    void countReleases()
+    setInterval(() => void countReleases(), UPDATE_TIMES.check)
   }
 }
 

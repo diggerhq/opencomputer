@@ -7,11 +7,12 @@ import {
   useReducer,
   useRef,
   useState,
-  type ReactNode,
 } from 'react'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 import { ChevronRight } from 'lucide-react'
+import { PaintMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import {
   Collapsible,
   CollapsibleContent,
@@ -26,22 +27,39 @@ import { useConversation, useS, useSurface } from '../hooks'
 import { SessionContext } from './attachment-rules'
 import {
   anchorKey,
+  buildTranscript,
   formatDuration,
   type Entry,
+  type Fix,
   type Item,
   type Step,
   type SubRow,
+  takesBack,
 } from '../store/transcript'
+import { lookOf, seqOf, threadRef } from '../store/passage'
+import { personTurns } from '../store/above'
+import { routeView, sentFrom } from '../store/routes'
+import { whenInWords } from '../store/schedule-words'
+import { useIsPhone } from '../phone/context'
+import { MessageActs } from './Acts'
 import { AskBlock } from './AskBlock'
 import { MessageAttachments, SessionScope } from './Attachments'
+import { FileItem } from './FileItem'
+import { FindBar } from './Find'
 import { I } from './icons'
-import { at, following, type Seen } from './follow'
+import { useFind } from './use-find'
+import { copied, copyFrom } from './copy'
+import { at, following, stillHeight, type Seen } from './follow'
 import { Mk } from './Mark'
 import { MEASURE } from './pane-classes'
 import { PullLink } from './PullLink'
+import { SentElsewhere } from './Receipts'
 import { Rich } from './Rich'
 import { isFresh, useRevealedText } from './reveal'
+import { gapAbove, type RowKind } from './spacing'
+import { ThreadLink } from './ThreadLink'
 import { Tip } from './Tip'
+import type { Target } from './use-point'
 
 // The conversation of a thread or of a track's agent: messages, a turn's
 // steps (open while it runs, one line once it has ended), structural lines
@@ -89,12 +107,20 @@ function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
     >
       <span className="min-w-0">
         <Rich text={item.text} />
+        {item.open && (
+          <>
+            {' · '}
+            <Pressable className={LINK} onClick={() => surface.openThread(item.open!)}>
+              Open
+            </Pressable>
+          </>
+        )}
         {item.undo && (
           <>
             {' · '}
-            <button className={LINK} onClick={() => surface.undo(item.undo!)}>
+            <Pressable className={LINK} onClick={() => surface.undo(item.undo!)}>
               Undo
-            </button>
+            </Pressable>
           </>
         )}
         {item.undone && (
@@ -104,15 +130,42 @@ function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
           </>
         )}
       </span>
+      {item.fix && <Fixes fix={item.fix} />}
     </div>
   )
 }
 
-// ---- a turn's work: one line, open to see its steps, thinking and messages ----
+// The ways out of a failure, where the host has the pages: add credits, or
+// connect the organization's own key or subscription (work 164).
+function Fixes({ fix }: { fix: Fix }) {
+  const surface = useSurface()
+  const connections = surface.host.connections
+  const billing = fix === 'credits' ? surface.host.billing : undefined
+  if (!billing && !connections) return null
+  return (
+    <span className="-my-0.5 flex flex-none gap-1">
+      {billing && (
+        <Button size="xs" variant="secondary" onClick={() => surface.openExternal(billing)}>
+          Add credits
+        </Button>
+      )}
+      {connections && (
+        <Button size="xs" variant="ghost" onClick={() => surface.openExternal(connections)}>
+          {fix === 'credits' ? 'Use your own key' : 'Check connected keys'}
+        </Button>
+      )}
+    </span>
+  )
+}
 
-// Inside a fold: a step's arguments read as plain mono, not as chips.
-const FOLD_BODY =
-  'flex flex-col gap-1.5 border-l pl-3.5 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-foreground'
+// ---- a turn's work: one line, open to see its steps and thinking ----
+
+// A turn's steps, running or folded: their arguments read as plain mono, not as chips.
+const STEPS =
+  'mt-1.5 flex flex-col gap-1 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-foreground'
+
+// Opened, the fold has the room of two things between it and what follows.
+const FOLD_BODY = cn(STEPS, 'mb-2 ml-1.5 border-l pl-[0.8125rem]')
 
 // One fixed slot for a row's status icon, so the small working dot and the
 // chevron or check that replaces it take the same room and the text holds still.
@@ -121,19 +174,29 @@ const SLOT = 'flex size-3.5 flex-none items-center justify-center'
 const FOLD =
   'group text-muted-foreground hover:text-foreground focus-visible:text-foreground flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-meta outline-none'
 
+// Marks hang in the margin: in a pane with room beside the measure, a bullet, a
+// number, a chevron or a dot sits left of the text's edge, and every line of
+// text starts on it. Without the room they stay inside the text.
+const HANG = {
+  marks: '@min-[49rem]:[--marks:0rem]',
+  fold: '@min-[49rem]:-ml-5',
+  body: '@min-[49rem]:-ml-[0.8125rem] @min-[49rem]:pl-3',
+  steps: 'pl-5 @min-[49rem]:pl-0',
+}
+
 function StepLine({ step }: { step: Step }) {
   return (
     <div
       className={cn(
-        'text-muted-foreground text-meta flex items-start gap-2',
-        step.status === 'failed' && 'text-status-error',
+        'text-muted-foreground text-meta flex items-start gap-1.5',
+        step.status === 'failed' && WARN,
       )}
     >
       <span
         className={cn(
           SLOT,
           '[&>svg]:text-faint h-lh',
-          step.status === 'failed' && '[&>svg]:text-status-error',
+          step.status === 'failed' && '[&>svg]:text-status-pending',
         )}
       >
         {step.status === 'running' ? (
@@ -146,16 +209,30 @@ function StepLine({ step }: { step: Step }) {
       </span>
       <span className="min-w-0">
         <Rich text={step.title} />
+        {step.since && step.status === 'running' && <Since at={step.since} />}
         {step.status === 'failed' ? ' · failed' : ''}
       </span>
     </div>
   )
 }
 
+// How long a step has run, ticking.
+function Since({ at }: { at: string }) {
+  const now = useNow(true)
+  return <span className="tabular-nums"> · {liveClock(now - Date.parse(at))}</span>
+}
+
 const seconds = (ms: number) => `${Math.max(1, Math.round(ms / 1000))}s`
 
 function EntryView({ entry }: { entry: Entry }) {
   if (entry.kind === 'step') return <StepLine step={entry} />
+  // A message drawn in the conversation: its first line, to tell which steps led to it.
+  if (entry.kind === 'said')
+    return (
+      <div className="text-foreground text-meta mt-2 truncate first:mt-0">
+        {firstLine(entry.text)}
+      </div>
+    )
   // Thinking the model hid has nothing to show but its length.
   return (
     <div className="text-faint text-meta">
@@ -168,37 +245,26 @@ function EntryView({ entry }: { entry: Entry }) {
   )
 }
 
-// What a running turn is doing: its latest step or thinking.
-const current = (item: Extract<Item, { kind: 'work' }>) =>
-  item.entries[item.entries.length - 1]
+const firstLine = (text: string) =>
+  (text.split('\n').find((l) => l.trim()) ?? '')
+    .replace(/^[#>*\-\s]+/, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/[*`]/g, '')
 
-// What the line says: once settled, how long the turn worked; while running,
-// what it is doing now.
-function workLabel(item: Extract<Item, { kind: 'work' }>): ReactNode {
+const amount = (n: number) => n.toLocaleString()
+
+const failures = (entries: Entry[]) =>
+  entries.filter((en) => en.kind === 'step' && en.status === 'failed').length
+
+// What the line says: how long the turn worked, and in how many steps; "+"
+// when its start is not read yet, so there are more.
+function workLabel(item: Extract<Item, { kind: 'work' }>): string {
   const n = item.entries.filter((en) => en.kind === 'step').length
-  const counted = n > 1 ? ` · ${n} steps` : ''
-  if (item.settled) {
-    if (item.ms !== null && item.ms >= 1000)
-      return `Worked for ${formatDuration(item.ms)}`
-    return n ? `Ran ${n} ${n === 1 ? 'step' : 'steps'}` : 'Thought'
-  }
-  const now = current(item)
-  return (
-    <>
-      <span className="truncate">
-        {now?.kind === 'step' ? (
-          <Rich text={now.title} />
-        ) : now?.kind === 'thinking' && now.ms !== null ? (
-          `Thought for ${seconds(now.ms)}`
-        ) : now ? (
-          'Thought'
-        ) : (
-          'Thinking'
-        )}
-      </span>
-      <span className="flex-none">{counted}</span>
-    </>
-  )
+  const took = item.ms !== null && item.ms >= 1000 ? formatDuration(item.ms) : null
+  const steps = n ? `${amount(n)}${item.whole ? '' : '+'} ${n === 1 && item.whole ? 'step' : 'steps'}` : null
+  if (item.silent) return ['Nothing to say', steps, took].filter(Boolean).join(' · ')
+  if (took) return [`Worked for ${took}`, steps].filter(Boolean).join(' · ')
+  return steps ? `Ran ${steps}` : 'Worked'
 }
 
 // m:ss, growing to h:mm:ss. Tabular figures keep the header from shifting.
@@ -211,62 +277,74 @@ function liveClock(ms: number): string {
   return `${m}:${pad(s)}`
 }
 
+// The same words, in the same colour, while the turn runs and after.
+function Failed({ n }: { n: number }) {
+  if (!n) return null
+  return (
+    <>
+      {' · '}
+      <span className={WARN}>{amount(n)} failed</span>
+    </>
+  )
+}
+
 // While a turn is running its steps stay in view: a closed line reads as an
 // idle page. Settling collapses them, once, to the summary.
 const LIVE_TAIL = 3
 
 function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
   const now = useNow(true)
-  const elapsed = Math.max(0, now - Date.parse(item.at))
-  const failed = item.entries.filter(
-    (en) => en.kind === 'step' && en.status === 'failed',
-  ).length
-  const nowEntry = current(item)
+  const elapsed = item.since && Math.max(0, now - Date.parse(item.since))
+  const failed = failures(item.entries)
+  // Its messages are drawn above it.
+  const entries = item.entries.filter((en) => en.kind !== 'said')
+  const nowEntry = entries[entries.length - 1]
   // Only the latest few stay in view, so a long turn holds its height.
   const [all, setAll] = useState(false)
-  const hidden = all ? 0 : Math.max(0, item.entries.length - LIVE_TAIL)
+  const before = Math.max(0, entries.length - LIVE_TAIL)
   const spoken =
     nowEntry?.kind === 'step'
       ? nowEntry.title
       : nowEntry?.kind === 'thinking'
         ? 'Thinking'
-        : item.entries.length
+        : entries.length
           ? 'Working'
           : 'Starting'
   return (
     <div className="max-w-180" data-live="running">
-      <div className="text-meta flex h-6 items-center gap-2">
+      <div data-nocopy="" className={cn('relative z-2 text-muted-foreground text-meta flex items-center gap-1.5', HANG.fold)}>
         <span className={SLOT}>
           <Mk mark="working" small />
         </span>
-        <span className="font-medium text-[var(--live)]">Running</span>
-        {failed > 0 && (
-          <span className="text-status-error flex-none">{failed} failed</span>
-        )}
-        <span className="text-muted-foreground ml-auto w-12 flex-none text-right tabular-nums">
-          {liveClock(Number.isNaN(elapsed) ? 0 : elapsed)}
+        <span className="min-w-0 tabular-nums">
+          <span className="font-medium text-[var(--live)]">Running</span>
+          {elapsed !== null && ` · ${liveClock(elapsed || 0)}`}
+          <Failed n={failed} />
         </span>
       </div>
-      <div className="mt-1.5 flex flex-col gap-1.5 pl-5">
-        {item.entries.length === 0 ? (
-          <div className="text-muted-foreground text-meta">Starting</div>
-        ) : (
-          <>
-            {hidden > 0 && (
-              <button
-                type="button"
-                className={cn(FOLD, 'self-start')}
-                onClick={() => setAll(true)}
-              >
-                {hidden} earlier
-              </button>
-            )}
-            {item.entries.slice(hidden).map((en) => (
-              <EntryView key={en.key} entry={en} />
-            ))}
-          </>
-        )}
-      </div>
+      {entries.length > 0 && (
+        <div className={cn(STEPS, HANG.steps)}>
+          {before > 0 && (
+            <Pressable
+              type="button"
+              aria-expanded={all}
+              // Open, it stays in view down a long turn, so it can be closed from anywhere in it.
+              // The steps going past it are covered in the pane's padding above too.
+              className={cn(FOLD, 'self-start', all && "bg-background before:bg-background sticky top-0 z-1 self-stretch py-1 before:absolute before:inset-x-0 before:bottom-full before:h-6 before:content-['']")}
+              onClick={() => setAll(!all)}
+            >
+              <span className={SLOT}>
+                <ChevronRight className={cn('size-3.5 transition-transform', all && 'rotate-90')} />
+              </span>
+              {all ? 'Hide' : ''} {amount(before)}
+              {item.whole ? '' : '+'} earlier
+            </Pressable>
+          )}
+          {entries.slice(all ? 0 : before).map((en) => (
+            <EntryView key={en.key} entry={en} />
+          ))}
+        </div>
+      )}
       <span className="sr-only" role="status">
         Running. {spoken}
         {failed > 0 ? `. ${failed} failed` : ''}
@@ -281,32 +359,71 @@ function Work({ item }: { item: Extract<Item, { kind: 'work' }> }) {
 }
 
 function SettledWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
-  const failed = item.entries.filter(
-    (en) => en.kind === 'step' && en.status === 'failed',
-  ).length
-  // The working mark is for a step running now, not for a turn that is waiting.
-  const now = current(item)
-  const running =
-    !item.settled && now?.kind === 'step' && now.status === 'running'
+  const said = (
+    <span className="min-w-0 text-left">
+      {workLabel(item)}
+      <Failed n={failures(item.entries)} />
+    </span>
+  )
+  // Its steps were all subagents, which have their own rows, or are not read yet.
+  if (!item.entries.length)
+    return (
+      <div className="text-muted-foreground text-meta max-w-180">
+        {said}
+      </div>
+    )
   return (
-    <Collapsible className="-my-1 max-w-180">
-      <CollapsibleTrigger className={FOLD}>
+    <Collapsible className="max-w-180">
+      {/* A finger's reach is taller than the line: the space above it counts too. */}
+      <CollapsibleTrigger
+        data-fold
+        className={cn(FOLD, HANG.fold, "relative pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-top-3 pointer-coarse:before:bottom-0 pointer-coarse:before:content-['']")}
+      >
         <span className={SLOT}>
-          {running ? (
-            <Mk mark="working" small />
-          ) : (
-            <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
-          )}
+          <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
         </span>
-        {workLabel(item)}
-        {failed > 0 && (
-          <span className={cn(WARN, 'flex-none')}>· {failed} failed</span>
-        )}
+        {said}
       </CollapsibleTrigger>
-      <CollapsibleContent className={cn(FOLD_BODY, 'mt-1.5 ml-1.5')}>
-        {item.entries.map((en) => (
-          <EntryView key={en.key} entry={en} />
-        ))}
+      <CollapsibleContent className={cn(FOLD_BODY, HANG.body)}>
+        {item.entries.map((en) =>
+          // Of a silent turn this is the one place its words are: whole.
+          item.silent && en.kind === 'said' ? (
+            <div key={en.key} className="text-foreground text-meta mt-2 first:mt-0">
+              <Rich text={en.text} />
+            </div>
+          ) : (
+            <EntryView key={en.key} entry={en} />
+          ),
+        )}
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+// ---- what another thread's agent sent this one ----
+
+// One line: whose it is, and how it begins. Opened, the whole of it and the way to that thread.
+function Passed({ item }: { item: Extract<Item, { kind: 'passed' }> }) {
+  const surface = useSurface()
+  const thread = useS((s) => (item.from ? s.rows.session.get(item.from) : undefined))
+  return (
+    <Collapsible className="max-w-180" data-passed>
+      <CollapsibleTrigger data-fold className={cn(FOLD, HANG.fold)}>
+        <span className={SLOT}>
+          <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+        </span>
+        <span className="min-w-0 truncate text-left">
+          <span className="font-medium">{thread?.title || 'Another thread'}</span>
+          <span className="group-data-[state=open]:hidden"> · {firstLine(item.text)}</span>
+        </span>
+      </CollapsibleTrigger>
+      <CollapsibleContent className={cn(FOLD_BODY, HANG.body, 'text-muted-foreground text-meta')}>
+        <Rich text={item.text} />
+        {thread && (
+          <Pressable className={cn(LINK, 'mt-1 self-start')} onClick={() => surface.openThread(thread.id)}>
+            Open thread
+          </Pressable>
+        )}
       </CollapsibleContent>
     </Collapsible>
   )
@@ -355,7 +472,7 @@ function SubagentRow({ row: r }: { row: SubRow }) {
   const answer = sub.error?.message ?? sub.result
   return (
     <Collapsible data-subagent={sub.status}>
-      <CollapsibleTrigger className="hover:bg-accent focus-visible:bg-accent flex h-9 w-full cursor-default items-center gap-2 px-3 text-left transition-colors outline-none">
+      <CollapsibleTrigger data-fold className="hover:bg-accent focus-visible:bg-accent flex h-9 w-full cursor-default items-center gap-2 px-3 text-left transition-colors outline-none">
         <span
           className={cn(
             'text-faint flex w-4 flex-none justify-center',
@@ -397,9 +514,6 @@ function SubagentRow({ row: r }: { row: SubRow }) {
         {meta.length > 0 && (
           <div className="text-faint tabular-nums">{meta.join(' · ')}</div>
         )}
-        {r.before.map((en) => (
-          <EntryView key={en.key} entry={en} />
-        ))}
         {steps.map((st) => (
           <StepLine key={st.key} step={st} />
         ))}
@@ -432,11 +546,16 @@ const PENDING: Record<string, string> = {
   queued: 'Queued',
 }
 
-// Rows' one-line heights by kind, as drawn (with the gap between rows).
-const ESTIMATE: Partial<Record<Item['kind'], number>> = {
-  user: 60,
-  agent: 40,
-  work: 28,
+// Rows' one-line heights by kind, as drawn, without the space above them (spacing.ts).
+const ESTIMATE: Partial<Record<RowKind, number>> = {
+  day: 20,
+  user: 44,
+  agent: 24,
+  work: 20,
+  line: 20,
+  passed: 20,
+  file: 144,
+  sent: 74,
 }
 
 // A reply, with a caret at the end of its last line while it streams: inside
@@ -467,7 +586,7 @@ function Reply({
     return () => last?.classList.remove('caret-end')
   }, [shown, streaming])
   return (
-    <div ref={ref} className={fades ? 'oc-reveal max-w-180' : 'max-w-180'}>
+    <div ref={ref} data-msg-text data-find className={cn('max-w-180', HANG.marks, fades && 'oc-reveal')}>
       <Rich text={shown} size="reading" />
     </div>
   )
@@ -490,25 +609,68 @@ function useLate(on: boolean, ms: number): boolean {
   return on && late
 }
 
+// A message leaving the dock (work 134) for its place in the conversation:
+// where it was, so it travels there instead of vanishing and reappearing.
+const leftDock = new Map<string, DOMRect>()
+const reduced = () =>
+  typeof matchMedia === 'function' &&
+  matchMedia('(prefers-reduced-motion: reduce)').matches
+
+function useArrival(key: string) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const from = leftDock.get(key)
+    const el = ref.current
+    if (!from || !el || reduced()) {
+      leftDock.delete(key)
+      return
+    }
+    // Measured a frame later, once the list has placed and followed it.
+    el.style.opacity = '0'
+    const raf = requestAnimationFrame(() => {
+      leftDock.delete(key)
+      el.style.opacity = ''
+      const to = el.getBoundingClientRect()
+      const dy = from.top - to.top
+      if (Math.abs(dy) < 2) return
+      el.animate(
+        [
+          { transform: `translateY(${dy}px)`, backgroundColor: 'transparent' },
+          { transform: 'translateY(0)' },
+        ],
+        { duration: 280, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+      )
+    })
+    return () => {
+      cancelAnimationFrame(raf)
+      el.style.opacity = ''
+    }
+  }, [key])
+  return ref
+}
+
 // On the measure like the agent's text, so the reading edge stays put; a
 // quiet fill says whose turn it is.
 function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   const slow = useLate(item.state === 'sending', SLOW_SEND_MS)
   const pending =
     item.state && (item.state !== 'sending' || slow) && PENDING[item.state]
+  const arrive = useArrival(item.key)
   return (
-    <div className="bg-foreground/7 dark:bg-muted/60 max-w-180 rounded-lg px-3.5 py-2.5">
+    <div ref={arrive} className="bg-foreground/[4.5%] dark:bg-muted/50 w-fit max-w-180 rounded-lg px-3.5 py-2.5">
       {(item.author || item.via) && (
-        <div className="text-muted-foreground text-meta">
+        <div data-msg-line className="text-muted-foreground text-meta">
           {[item.author, item.via].filter(Boolean).join(' · ')}
         </div>
       )}
-      <div className={cn(pending && 'opacity-60')}>
-        {item.text && <Rich text={item.text} size="reading" />}
+      {item.run ? <Scheduled run={item.run} /> : <SentFrom turn={item.key} text={item.text} />}
+      <div data-msg-text className={cn(pending && 'opacity-60')}>
+        {item.text && <div data-find><Rich text={item.text} size="reading" /></div>}
         {item.attachments && (
           <MessageAttachments
             attachments={item.attachments}
             sending={item.state === 'sending'}
+            at={item.at}
             className={cn(item.text && 'mt-2')}
           />
         )}
@@ -519,8 +681,43 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   )
 }
 
-// A refused message waits in the session's inbox until the person sends it
-// again or lets it go; left alone it would sit at the end for a day.
+// A message the person sent from another thread (work 182) says which, and opens it. One that already
+// links to that thread (Look at this) says so in its own words.
+function SentFrom({ turn, text }: { turn: string; text: string }) {
+  const surface = useSurface()
+  const from = useS((s) => sentFrom(s.rows.op.values(), turn))
+  const title = useS((s) => (from ? s.rows.session.get(from)?.title : null))
+  if (!from || text.includes(`/t/${from}`)) return null
+  return (
+    <Pressable type="button" className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openThread(from)}>
+      From <span className="underline underline-offset-2">{title || 'another thread'}</span>
+    </Pressable>
+  )
+}
+
+// What a run began with (design 027): the schedule's instruction, under when it runs. The schedule opens
+// in the thread it is on; one that has ended is only named.
+function Scheduled({ run }: { run: string }) {
+  const surface = useSurface()
+  const phone = useIsPhone()
+  const sid = useContext(SessionContext)
+  const s = useS((st) => {
+    const of = sid ? st.rows.session.get(sid)?.runOf : null
+    if (of) return st.rows.schedule.get(of.scheduleId)
+    // A turn in the schedule's own thread: the one whose last run it is, or the only one there.
+    const here = [...st.rows.schedule.values()].filter((x) => x.sessionId === sid)
+    return here.find((x) => x.lastRun?.id === run) ?? (here.length === 1 ? here[0] : undefined)
+  })
+  if (!s) return <div className="text-muted-foreground text-meta mb-0.5">Schedule</div>
+  return (
+    <Pressable className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openSchedule(s, phone)}>
+      Schedule · {whenInWords(s.when)}
+    </Pressable>
+  )
+}
+
+// A refused message the person has moved on from: history, where it was sent. One still theirs to
+// act on is by the box instead (the tray's step), with Send again and Edit.
 function NotSent({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   const surface = useSurface()
   const sid = useContext(SessionContext)
@@ -529,30 +726,16 @@ function NotSent({ item }: { item: Extract<Item, { kind: 'user' }> }) {
       <span className={cn(WARN, 'min-w-0 flex-1')}>
         Not sent{item.reason ? ` · ${item.reason}` : ''}
       </span>
+      {item.fix && <Fixes fix={item.fix} />}
       {sid && (
-        <span className="-my-0.5 flex flex-none gap-1">
-          {item.text && (
-            <Button
-              size="xs"
-              variant="secondary"
-              className="text-meta h-6"
-              onClick={() => {
-                surface.send(sid, item.text)
-                surface.dismissUnsent(sid, item.key)
-              }}
-            >
-              Send again
-            </Button>
-          )}
-          <Button
-            size="xs"
-            variant="ghost"
-            className="text-meta h-6"
-            onClick={() => surface.dismissUnsent(sid, item.key)}
-          >
-            Dismiss
-          </Button>
-        </span>
+        <Button
+          size="xs"
+          variant="ghost"
+          className="-my-0.5 flex-none"
+          onClick={() => surface.dismissUnsent(sid, item.key)}
+        >
+          Dismiss
+        </Button>
       )}
     </div>
   )
@@ -597,7 +780,8 @@ function dock(
 }
 
 // Above the composer, in the order sent: each message the agent will read,
-// with what it waits on and a way to send it now.
+// with what it waits on, a way to send it now, and to take it back to edit
+// or remove before the agent reads it.
 function Dock({ sid, items }: { sid: string; items: UserItem[] }) {
   const surface = useSurface()
   const now = useNow(items.some((i) => i.behind))
@@ -613,8 +797,13 @@ function Dock({ sid, items }: { sid: string; items: UserItem[] }) {
           key={item.key}
           item={item}
           now={now}
-          action={item === last && item.state !== 'sending'}
-          onSendNow={() => surface.stop(sid)}
+          action={item === last && item.state !== 'sending' && !item.behind?.compacting}
+          onSendNow={() => surface.sendNow(sid)}
+          onWithdraw={
+            takesBack(item)
+              ? (edit) => surface.withdraw(sid, item, { edit })
+              : undefined
+          }
         />
       ))}
     </div>
@@ -626,18 +815,34 @@ function Waiting({
   now,
   action,
   onSendNow,
+  onWithdraw,
 }: {
   item: UserItem
   now: number
   action: boolean
   onSendNow: () => void
+  onWithdraw?: (edit: boolean) => Promise<void>
 }) {
+  const [taking, setTaking] = useState(false)
+  const takeBack = (edit: boolean) => {
+    if (!onWithdraw || taking) return
+    setTaking(true)
+    void onWithdraw(edit).finally(() => setTaking(false))
+  }
   const slow = useLate(item.state === 'sending', SLOW_SEND_MS)
+  const box = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = box.current
+    return () => {
+      if (el) leftDock.set(item.key, el.getBoundingClientRect())
+    }
+  }, [item.key])
   // From when it began waiting: the later of the step's start and its own.
   const waited = item.behind
     ? now - Math.max(Date.parse(item.behind.since), Date.parse(item.at))
     : 0
-  const long = waited >= LONG_WAIT_MS
+  const compacting = !!item.behind?.compacting
+  const long = compacting || waited >= LONG_WAIT_MS
   const status =
     item.state === 'sending'
       ? slow
@@ -645,14 +850,15 @@ function Waiting({
         : 'Sent'
       : item.state === 'queued'
         ? 'Queued · the computer is starting'
-        : item.state === 'next'
+        : item.state === 'next' && !item.behind?.compacting
           ? 'Read when this turn ends'
           : item.behind
             ? null
             : 'Read at the next step'
   return (
     <div
-      className="border-border/80 max-w-180 rounded-lg border border-dashed px-3.5 py-2.5"
+      ref={box}
+      className="border-border/80 animate-in fade-in-0 slide-in-from-bottom-1 ease-snappy max-w-180 rounded-lg border border-dashed px-3.5 py-2.5 duration-200"
       data-waiting={item.state}
     >
       {(item.author || item.via) && (
@@ -660,6 +866,7 @@ function Waiting({
           {[item.author, item.via].filter(Boolean).join(' · ')}
         </div>
       )}
+      {item.run ? <Scheduled run={item.run} /> : <SentFrom turn={item.key} text={item.text} />}
       <div className="text-foreground/80 line-clamp-3">
         <Rich text={item.text} size="reading" />
       </div>
@@ -668,7 +875,7 @@ function Waiting({
         <span className="min-w-0 flex-1 truncate">
           {status ?? (
             <>
-              Waits for <Rich text={item.behind!.title} />
+              {compacting ? 'Read once the conversation is compacted' : <>Waits for <Rich text={item.behind!.title} /></>}
               {long && (
                 <span className="tabular-nums">
                   {' '}
@@ -678,12 +885,38 @@ function Waiting({
             </>
           )}
         </span>
+        {onWithdraw && (
+          <>
+            <Tip label="Back to the box to change it (↑ in an empty box)">
+              <Button
+                size="xs"
+                variant="ghost"
+                className="flex-none"
+                disabled={taking}
+                onClick={() => takeBack(true)}
+              >
+                Edit
+              </Button>
+            </Tip>
+            <Tip label="Take it back before the agent reads it">
+              <Button
+                size="xs"
+                variant="ghost"
+                className="flex-none"
+                disabled={taking}
+                onClick={() => takeBack(false)}
+              >
+                Remove
+              </Button>
+            </Tip>
+          </>
+        )}
         {action && (
           <Tip label="Stop the current step so the agent reads this now (⌘↵ or Ctrl+↵ when sending)">
             <Button
               size="xs"
               variant={long ? 'secondary' : 'ghost'}
-              className="text-meta h-6 flex-none"
+              className="flex-none"
               onClick={onSendNow}
             >
               Send now
@@ -718,42 +951,111 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
       return <Work item={item} />
     case 'ask':
       return <AskBlock ask={item.ask} />
+    case 'file':
+      return <FileItem file={item.file} run={item.run} at={item.at} />
+    case 'sent':
+      return <SentElsewhere op={item.op} />
     case 'subagents':
       return <SubagentGroup subs={item.subs} />
+    case 'passed':
+      return <Passed item={item} />
     case 'line':
       return <Line item={item} />
   }
 }, sameItem)
 
+// A message that is written and here: it has an address (work 194).
+const pointable = (item: Item) =>
+  (item.kind === 'agent' && !item.streaming) || (item.kind === 'user' && !item.state)
+
+// A message ends short of the pane's edge by what its acts need beside it (4.25rem): the pane, less the
+// margin before it (MEASURE) and that. The widest panes have the room outside the measure.
+const BESIDE = 'max-w-180 [@media(hover:hover)]:max-w-[min(45rem,100cqw-5.25rem,50cqw+18.25rem)]'
+
+// What can be done with a whole message, right beside it while the pointer is on it: level with its first
+// line, and with the top of the view once that has scrolled away, so they are straight across from any
+// line. Nothing shows at rest. A phone has no hover: there a passage is selected.
+function MsgActs({ sid, mine, above }: {
+  sid: string
+  mine: boolean
+  // The message is above a bot's line: `sid` is the bot, and its place is one in the bot's own log.
+  above?: boolean
+}) {
+  const surface = useSurface()
+  const ref = useRef<HTMLDivElement>(null)
+  const target = (): Target | null => {
+    const msg = ref.current?.closest<HTMLElement>('[data-msg]')
+    const text = msg?.querySelector<HTMLElement>('[data-msg-text]')
+    const st = surface.store.getState()
+    const at = seqOf(above ? st.above[sid]?.events : st.convos[sid]?.events, msg?.dataset.msg ?? '')
+    if (!text || at === null) return null
+    const all = document.createRange()
+    all.selectNodeContents(text)
+    return { parts: [{ at, q: null }], text: copied(all, text)?.text ?? '' }
+  }
+  return (
+    <div
+      ref={ref}
+      data-msg-acts
+      data-nocopy=""
+      // As high as the message and touching it: a pointer that goes across from any line keeps them.
+      className="absolute inset-y-0 left-full w-15 pl-1 [@media(hover:none)]:hidden"
+    >
+      <div
+        className={cn(
+          'invisible sticky top-0 flex w-fit opacity-0 transition-opacity delay-75 duration-100 group-hover/msg:visible group-hover/msg:opacity-100',
+          mine && 'mt-2.5',
+        )}
+      >
+        <MessageActs sid={sid} target={target} />
+      </div>
+    </div>
+  )
+}
+
 // ---- the scroll area ----
 
 // A day's first item, or the item itself: what the virtual list draws.
-type Row = { key: string; day?: string; item?: Item }
+type Row = { key: string; gap: number; day?: string; item?: Item; above?: boolean }
 
-function DayLine({ at }: { at: string }) {
+// Where a thread became a bot, on the bot's page (design 028 8.3).
+const BOT_LINE = 'bot-line'
+const NO_ITEMS: Item[] = []
+
+function DayLine({ at, fresh }: { at: string; fresh?: boolean }) {
   return (
-    <div className="text-faint after:bg-border text-meta flex max-w-180 items-center gap-3 font-medium after:h-px after:flex-1 after:content-['']">
+    <div
+      data-nocopy=""
+      className={cn(
+        'text-faint after:bg-border text-meta flex max-w-180 items-center gap-3 font-medium after:h-px after:flex-1 after:content-[\'\']',
+        fresh && 'animate-in fade-in-0 duration-300',
+      )}
+    >
       {dayLabel(at)}
     </div>
   )
 }
 
-// A link to one of the reader's pull requests is drawn as that result (work 118).
-const pullLink: MarkdownLink = (href, plain) => (
-  <PullLink href={href} plain={plain} />
-)
+// A link to one of the reader's pull requests is drawn as that result (work 118), and one to a
+// thread as that thread (work 194).
+const messageLink: MarkdownLink = (href, plain) => {
+  const ref = threadRef(href)
+  return ref ? <ThreadLink {...ref} plain={plain} /> : <PullLink href={href} plain={plain} />
+}
 
 export function Conversation(props: {
   sid: string
-  children?: ReactNode
   id?: string
   // Short feeds sit on the composer. Long ones scroll upward from there.
   anchor?: 'end'
+  // The bot whose page this is, when `sid` is the reader's conversation with it: what was said in the
+  // bot's own thread before it was one is read above the conversation (design 028 8.3).
+  above?: string
 }) {
   // One list per conversation: its measured sizes are its own.
   return (
     <SessionScope sid={props.sid}>
-      <MarkdownLinkContext.Provider value={pullLink}>
+      <MarkdownLinkContext.Provider value={messageLink}>
         <Transcript key={props.sid} {...props} />
       </MarkdownLinkContext.Provider>
     </SessionScope>
@@ -762,13 +1064,25 @@ export function Conversation(props: {
 
 function Transcript(props: {
   sid: string
-  children?: ReactNode
   id?: string
   anchor?: 'end'
+  above?: string
 }) {
-  const { sid, children, id, anchor } = props
+  const { sid, id, anchor, above: bot } = props
   const surface = useSurface()
   const convo = useConversation(sid)
+  // Two logs in sequence, never merged: the bot's own up to where it became one, then the conversation's.
+  // Each is paged by its own places, and a place in one is never compared with a place in the other.
+  const botFrom = useS((s) => (bot ? (s.rows.session.get(bot)?.botFromSeq ?? null) : null))
+  const aboveLog = useS((s) => (bot ? s.above[bot] : undefined))
+  // The line shows once the conversation is read to its start: what is above it is then next.
+  const crossed = !!bot && botFrom !== null && convo.loaded && !convo.hasEarlier
+  const aboveEvents = useMemo(() => (crossed && aboveLog ? personTurns(aboveLog.events) : []), [crossed, aboveLog])
+  const aboveItems = useMemo(
+    () => (aboveEvents.length ? buildTranscript(aboveEvents, surface.me, null) : NO_ITEMS),
+    [aboveEvents, surface],
+  )
+  const aboveEarlier = crossed && (aboveLog?.hasEarlier ?? true)
   // What the agent has not read yet waits by the composer, and joins the
   // conversation where the agent reads it (work 134).
   const { items, waiting } = useMemo(
@@ -782,6 +1096,8 @@ function Transcript(props: {
     pinned.current = next
     setAtEnd((prev) => (prev === next ? prev : next))
   }
+  // How tall the rows were when a fold was opened, until they have grown by it.
+  const opened = useRef<number | null>(null)
   // The first row drawn: a new one means earlier items arrived above (work 139).
   const firstKey = useRef<string | undefined>(undefined)
   // The content's height at the last render.
@@ -798,12 +1114,25 @@ function Transcript(props: {
 
   const rows: Row[] = []
   let day = ''
-  items.forEach((item, i) => {
+  let prev: RowKind | undefined
+  const draw = (item: Item, above?: boolean) => {
     const d = dayOf(item.at)
-    if (i > 0 && d !== day) rows.push({ key: `day-${item.key}`, day: item.at })
+    if (rows.length > 0 && d !== day) {
+      rows.push({ key: `day-${above ? 'above:' : ''}${item.key}`, gap: gapAbove(prev, 'day'), day: item.at })
+      prev = 'day'
+    }
     day = d
-    rows.push({ key: item.key, item })
-  })
+    // The two logs name their events apart, so a row above the line is keyed apart too.
+    rows.push({ key: above ? `above:${item.key}` : item.key, gap: gapAbove(prev, item.kind), item, above })
+    prev = item.kind
+  }
+  for (const item of aboveItems) draw(item, true)
+  if (crossed) {
+    // It has no day of its own: it stands with what is under it, or at the end of what is above it.
+    const at = items[0]?.at ?? aboveItems[aboveItems.length - 1]?.at
+    if (at) draw({ kind: 'line', key: BOT_LINE, text: 'This thread became a bot here. What is above is part of what the bot knows.', tone: 'muted', at })
+  }
+  for (const item of items) draw(item)
 
   const v = useVirtualizer({
     count: rows.length,
@@ -813,12 +1142,14 @@ function Transcript(props: {
     // the end does not overshoot and come back once it is measured.
     estimateSize: (i) => {
       const r = rows[i]
-      if (r.day) return 36
+      let size = ESTIMATE[r.item?.kind ?? 'day'] ?? 56
       // A running turn is as tall as its steps, so following the end does not
       // jump when the row is measured.
-      if (r.item?.kind === 'work' && !r.item.settled)
-        return 32 + Math.max(1, r.item.entries.length) * 26
-      return (r.item && ESTIMATE[r.item.kind]) || 72
+      if (r.item?.kind === 'work' && !r.item.settled) {
+        const n = r.item.entries.filter((en) => en.kind !== 'said').length
+        if (n) size += 2 + Math.min(LIVE_TAIL + 1, n) * 24
+      }
+      return r.gap + size
     },
     getItemKey: (i) => rows[i].key,
     // The list starts below the pane's padding and the "Earlier messages"
@@ -829,10 +1160,20 @@ function Transcript(props: {
   const remember = (el: HTMLDivElement, end: boolean) =>
     places.set(sid, { top: el.scrollTop, end, sizes: v.measurementsCache })
   const [, redraw] = useReducer((n: number) => n + 1, 0)
+  // The still page (follow.ts), from the first message that arrives here with
+  // the reader at the end; a conversation just opened sits at its end. Once a reply reaches the foot of the view the page stays where it is and
+  // the reply runs on below, unless the reader follows it there.
+  const list = useRef<HTMLDivElement>(null)
+  const still = useRef<{ key?: string; on: boolean; over: boolean }>({ on: false, over: false })
   // The list is told where it is now, not by the scroll event: it takes that
   // for a reader's scroll, and corrects the rows' heights a frame late.
   const toEnd = (el: HTMLDivElement) => {
-    el.scrollTop = el.scrollHeight
+    // Rows still gliding to their place make the pane look taller than it is:
+    // the end is where they will be.
+    const box = still.current.on ? list.current : null
+    el.scrollTop = box
+      ? box.offsetTop - el.offsetTop + box.offsetHeight + parseFloat(getComputedStyle(el).paddingBottom) - el.clientHeight
+      : el.scrollHeight
     if (v.scrollOffset !== el.scrollTop) {
       v.scrollOffset = el.scrollTop
       redraw()
@@ -840,11 +1181,70 @@ function Transcript(props: {
     seen.current = at(el)
     remember(el, true)
   }
+  // Whether the next message takes the reader to it from above the end: the page
+  // left the end for them, or they sent it, and they have not scrolled since.
+  const take = useRef(false)
+  const sent = useRef<string | undefined>(undefined)
+  // Makes the room under the last message; true when that message is new.
+  const makeRoom = (el: HTMLDivElement): boolean => {
+    const box = list.current
+    if (!box || !convo.loaded) return false
+    let i = rows.length - 1
+    while (i >= 0 && rows[i].item?.kind !== 'user') i--
+    const key = rows[i]?.key
+    const was = still.current
+    const fresh = key !== was.key
+    if (fresh) {
+      // A thread's first message, still being answered, is new as it opens.
+      const first = i === 0 && items.some((it) => it.kind === 'work' && !it.settled)
+      if (take.current) pin(true)
+      take.current = false
+      const on = was.on || (pinned.current && (was.key !== undefined || first))
+      still.current = { key, on, over: false }
+    }
+    const row = v.measurementsCache[i]
+    if (!row || !still.current.on) return false
+    const css = getComputedStyle(el)
+    // The rows' own part of the view: without its padding, and with the space
+    // above the message, which goes past the top.
+    const view =
+      el.clientHeight -
+      parseFloat(css.paddingTop) -
+      parseFloat(css.paddingBottom) +
+      rows[i].gap
+    const least = stillHeight(row, view)
+    box.style.minHeight = `${least}px`
+    const over = v.getTotalSize() > least + 1
+    if (over && !still.current.over) {
+      still.current.over = true
+      if (!fresh && pinned.current) {
+        pin(false)
+        take.current = true
+      }
+    }
+    // The view growing back gives the room back (a phone's keyboard going down, a waiting message
+    // read): the page left the end for a reader who has not moved since, so it follows again.
+    if (!over && still.current.over && take.current && !pinned.current) pin(true)
+    // Steps folding to one line can bring the end back into view.
+    if (!over && pinned.current) still.current.over = false
+    return fresh
+  }
+  // The page turning to a new message: the rows start where they were.
+  const glide = (from: number, el: HTMLDivElement) => {
+    const by = el.scrollTop - from
+    if (by < 2 || by > el.clientHeight || reduced()) return
+    list.current?.animate(
+      [{ transform: `translateY(${by}px)` }, { transform: 'translateY(0)' }],
+      { duration: 280, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+    )
+  }
   // Whether the reader has left the end or come back to it since last seen.
   // Every render looks first, since the virtualizer re-renders on a scroll
   // before the pane's own scroll handler runs.
   const look = (el: HTMLDivElement) => {
     const now = at(el)
+    if (now.view === seen.current.view && now.top !== seen.current.top)
+      take.current = false
     pin(following(pinned.current, seen.current, now))
     seen.current = now
   }
@@ -870,12 +1270,14 @@ function Transcript(props: {
   const earlier = (el: HTMLDivElement) => {
     if (
       !convo.loaded ||
-      !convo.hasEarlier ||
+      !(convo.hasEarlier || aboveEarlier) ||
       el.scrollTop >= 2 * el.clientHeight
     )
       return
     if (pinned.current && el.scrollHeight > el.clientHeight) return
-    void surface.earlier(sid)
+    // The conversation to its start first, then the bot's own thread above the line.
+    if (convo.hasEarlier) void surface.earlier(sid)
+    else if (bot) surface.earlierAbove(bot)
   }
 
   // After every change: follow the end only if the reader is at it. Safari
@@ -886,24 +1288,41 @@ function Transcript(props: {
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    const grew = el.scrollHeight - height.current
-    height.current = el.scrollHeight
     look(el)
+    // What is opened is read from its top: the page holds still and it grows
+    // below, where following the end would take its line out of view.
+    if (opened.current !== null && v.getTotalSize() > opened.current) {
+      opened.current = null
+      if (seen.current.bottom > 1) pin(false)
+    }
     const last = items[items.length - 1]
     // The person's own new message takes them to it.
     if (
       last &&
       last.key !== lastKey.current &&
-      last.kind === 'user' &&
-      last.state === 'sending'
+      ((last.kind === 'user' && last.state === 'sending') ||
+        // Its optimistic row's key; the server's own follows in its place.
+        // One pointed at with Look at this is sent from where the person reads, and leaves them there.
+        (last.kind === 'sent' && last.key.startsWith('say:') && !lookOf(routeView(last.op).text)))
     )
       pin(true)
     lastKey.current = last?.key
+    const mine = waiting.filter((w) => w.state === 'sending').pop()?.key
+    if (mine && mine !== sent.current) {
+      sent.current = mine
+      take.current = true
+    }
+    const turned = makeRoom(el)
+    const grew = el.scrollHeight - height.current
+    height.current = el.scrollHeight
     const first = rows[0]?.key
     const above = firstKey.current !== undefined && first !== firstKey.current
     firstKey.current = first
-    if (pinned.current) toEnd(el)
-    else if (above) {
+    if (pinned.current) {
+      const from = el.scrollTop
+      toEnd(el)
+      if (turned) glide(from, el)
+    } else if (above) {
       el.scrollTop += grew
       seen.current = at(el)
       remember(el, false)
@@ -911,11 +1330,17 @@ function Transcript(props: {
     earlier(el)
   })
 
+  const room = useRef(makeRoom)
+  useLayoutEffect(() => {
+    room.current = makeRoom
+  })
+
   // The pane changing size (a growing composer, a layout change) keeps the end in view.
   useEffect(() => {
     const el = ref.current
     if (!el || typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(() => {
+      room.current(el)
       if (pinned.current) toEnd(el)
     })
     ro.observe(el)
@@ -945,11 +1370,46 @@ function Transcript(props: {
     handled.current = arrive.n
     pin(false)
     v.scrollToIndex(row, { align: 'center' })
-    setFlash(k)
+    // A link to a passage marks the passage (PassageMarks), not the message.
+    setFlash(arrive.q ? null : k)
     const t = setTimeout(() => setFlash(null), 1600)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [arrive, events, items, convo.loaded, convo.hasEarlier])
+
+  // A link made before the thread was a bot names the bot and a place in its own log (design 028 8.3): it
+  // opens above the line, where the message is. A place that is not there (what the bot did by itself, or
+  // anything since) is in the bot's own turns, shown in place of the conversation.
+  const arriveBot = useS((s) => (bot && s.arrive?.sid === bot && (s.arrive.at !== null || s.arrive.call) ? s.arrive : null))
+  useEffect(() => {
+    if (!bot || !arriveBot || handled.current === arriveBot.n || !convo.loaded) return
+    const own = () => {
+      handled.current = arriveBot.n
+      surface.openOwn()
+    }
+    if (botFrom === null) return own()
+    // The conversation is read to its start before anything above it is.
+    if (convo.hasEarlier) return void surface.earlier(sid)
+    if (!aboveLog) return surface.earlierAbove(bot)
+    const k = anchorKey(aboveItems, aboveEvents, arriveBot.at, arriveBot.call)
+    const row = k ? rows.findIndex((r) => r.key === `above:${k}`) : -1
+    if (row < 0) {
+      const from = aboveLog.events[0]?.seq
+      const before = arriveBot.at !== null ? from === undefined || arriveBot.at < from : true
+      if (before && aboveLog.hasEarlier) return surface.earlierAbove(bot)
+      return own()
+    }
+    handled.current = arriveBot.n
+    pin(false)
+    v.scrollToIndex(row, { align: 'center' })
+    const key = rows[row].key
+    setFlash(arriveBot.q ? null : key)
+    const t = setTimeout(() => setFlash(null), 1600)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arriveBot, aboveLog, aboveItems, botFrom, convo.loaded, convo.hasEarlier])
+
+  const find = useFind({ sid, convo, rows, v, ref, unpin: () => pin(false) })
 
   const onScroll = () => {
     const el = ref.current
@@ -961,23 +1421,33 @@ function Transcript(props: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      {find.on && <FindBar find={find} />}
+      <div className="@container relative flex min-h-0 flex-1 flex-col">
         <div
           className={cn(
-            'flex min-h-0 w-full min-w-0 flex-1 [scrollbar-width:thin] flex-col gap-4 overflow-x-hidden overflow-y-auto pt-6 pb-8 [overflow-anchor:none]',
+            'scroll-edges flex min-h-0 w-full min-w-0 flex-1 outline-none [scrollbar-width:thin] flex-col gap-4 overflow-x-hidden overflow-y-auto pt-6 pb-8 [overflow-anchor:none]',
             MEASURE,
           )}
           id={id}
           data-conversation
+          // Takes the focus from the reading keys (keys.ts), not from Tab.
+          tabIndex={-1}
+          onCopy={copyFrom}
+          onClickCapture={(e) => {
+            if ((e.target as Element).closest('[data-fold][aria-expanded=false]'))
+              opened.current = v.getTotalSize()
+          }}
           ref={ref}
           onScroll={onScroll}
         >
+          {convo.loaded && <PaintMark of="thread" session={sid} key={sid} />}
           {fromEnd && <div className="min-h-0 flex-1" aria-hidden />}
           {/* Seen only by a reader who reaches the top before a page lands. */}
-          {convo.loaded && convo.hasEarlier && (
+          {convo.loaded && (convo.hasEarlier || aboveEarlier) && (
             <div
               className="text-faint text-meta flex-none self-center"
               data-earlier
+              data-nocopy=""
             >
               Earlier messages
             </div>
@@ -993,9 +1463,12 @@ function Transcript(props: {
             </div>
           )}
           {rows.length > 0 && (
+            // Every row has its space above it, the first too (taken back here): a row
+            // that stops being the first when earlier ones land keeps its height.
             <div
+              ref={list}
               className="relative flex-none"
-              style={{ height: v.getTotalSize() }}
+              style={{ height: v.getTotalSize(), marginTop: -rows[0].gap }}
             >
               {v.getVirtualItems().map((it) => {
                 const row = rows[it.index]
@@ -1004,37 +1477,54 @@ function Transcript(props: {
                     key={it.key}
                     ref={v.measureElement}
                     data-index={it.index}
-                    className={cn(
-                      'absolute top-0 left-0 flex w-full flex-col',
-                      it.index > 0 && 'pt-4',
-                    )}
+                    data-row-key={row.key}
+                    data-msg={row.item && pointable(row.item) ? row.item.key : undefined}
+                    data-above={row.above || undefined}
+                    className="absolute left-0 flex w-full flex-col"
                     data-arrived={flash === row.key || undefined}
-                    style={{ transform: `translateY(${it.start}px)` }}
+                    // By top, not a transform: what sticks to the view inside a row (MsgActs) does not see a transform.
+                    style={{ paddingTop: row.gap, top: it.start }}
                   >
                     {row.item ? (
                       <div
+                        data-msg-body={pointable(row.item) || undefined}
                         className={cn(
+                          (row.item.kind === 'agent' || row.item.kind === 'user') && BESIDE,
+                          // As wide as its words, so its acts stand near them; a block that fills the measure still does.
+                          pointable(row.item) && 'group/msg relative w-fit has-[pre,table,hr]:w-full',
                           flash === row.key &&
                             'animate-arrive -mx-2 rounded-md px-2',
                         )}
                       >
-                        <ItemView item={row.item} />
+                        {row.above && bot ? (
+                          // What it holds (files, links to it) is the bot's own thread's.
+                          <SessionScope sid={bot}>
+                            <ItemView item={row.item} />
+                            {pointable(row.item) && <MsgActs sid={bot} mine={row.item.kind === 'user'} above />}
+                          </SessionScope>
+                        ) : (
+                          <>
+                            <ItemView item={row.item} />
+                            {pointable(row.item) && <MsgActs sid={sid} mine={row.item.kind === 'user'} />}
+                          </>
+                        )}
                       </div>
                     ) : (
-                      <DayLine at={row.day!} />
+                      <DayLine at={row.day!} fresh={leftDock.has(row.key.slice(4))} />
                     )}
                   </div>
                 )
               })}
             </div>
           )}
-          {children}
         </div>
         {!atEnd && (
           <Button
             size="sm"
-            variant="outline"
-            className="bg-popover shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full"
+            variant="float"
+            shape="pill"
+            // Not over the few lines a phone's keyboard leaves: it is back once the keyboard is down.
+            className="absolute bottom-3 left-1/2 z-2 -translate-x-1/2 in-data-[keyboard]:hidden"
             onClick={() => {
               const el = ref.current
               if (!el) return

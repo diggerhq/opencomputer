@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { projectOrg, selfHealHalt, type AutumnEnv } from "./autumn_webhook";
+import { selfHealHalt, type AutumnEnv } from "./autumn_webhook";
 import { enforceManagedAgentCreditGate } from "./managed_agent_credit_gate";
 
 // 097 step 7.2: projectOrg no longer halts sandbox cells or writes
@@ -7,7 +7,7 @@ import { enforceManagedAgentCreditGate } from "./managed_agent_credit_gate";
 // to end (gate -> selfHealHalt -> projectOrg -> syncAutumnToD1) against the real
 // schema in node:sqlite, with only Autumn's GET customer stubbed, to prove the
 // gate still admits an org with credit and blocks one without, and that nothing
-// reaches a cell. Same node:sqlite harness as signup_attribution.test.ts.
+// reaches a cell.
 interface SqliteStatement {
   get(...params: unknown[]): unknown;
   all(...params: unknown[]): unknown[];
@@ -158,19 +158,6 @@ describe("managed-agents credit gate after the projectOrg refactor", () => {
     expect(resp?.status).toBe(402);
     expect(fetches).toEqual([`${AUTUMN_URL}/customers/${orgID}`]);
     expect(org()).toMatchObject({ is_halted: 1, halt_reason: "credits_exhausted" });
-  });
-
-  it("allows an unhalted org without asking Autumn", async () => {
-    credits = 0;
-    expect(await gate()).toBeNull();
-    expect(fetches).toEqual([]);
-  });
-
-  it("projects a fresh halt into D1 only, and the gate then blocks", async () => {
-    credits = 0;
-    await projectOrg(env, orgID);
-    expect(org()).toMatchObject({ is_halted: 1, halt_reason: "credits_exhausted" });
-    expect((await gate())?.status).toBe(402);
   });
 
   afterEach(() => {

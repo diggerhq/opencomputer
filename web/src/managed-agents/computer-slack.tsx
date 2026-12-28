@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Send } from 'lucide-react'
+import { Send } from 'lucide-react'
+import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { notifyError, notifySuccess } from '@/lib/errors'
 import {
   computerQueryKey,
@@ -38,7 +40,7 @@ export function SlackInstallButton({
       onClick={() => install.mutate()}
     >
       {install.isPending || install.isSuccess ? (
-        <Loader2 className="size-4 animate-spin" aria-hidden />
+        <Spinner />
       ) : (
         <Send className="size-4" aria-hidden />
       )}
@@ -58,7 +60,7 @@ export function SlackInstallLink({
   const install = useSlackInstall()
   const pending = install.isPending || install.isSuccess
   return (
-    <button
+    <Pressable
       type="button"
       // Stays pending through the navigation to Slack.
       disabled={pending}
@@ -68,9 +70,9 @@ export function SlackInstallLink({
       }}
       className="text-foreground decoration-foreground/40 hover:decoration-foreground inline-flex min-h-9 items-center gap-1.5 text-sm underline underline-offset-4 transition-colors disabled:opacity-60"
     >
-      {pending ? <Loader2 className="size-3 animate-spin" aria-hidden /> : null}
+      {pending ? <Spinner size={12} /> : null}
       {label}
-    </button>
+    </Pressable>
   )
 }
 

@@ -52,7 +52,7 @@ function nextMessage(socket: WebSocket, type: string): Promise<any> {
   });
 }
 
-async function connectHost(id: string): Promise<{ socket: WebSocket; welcome: any }> {
+async function connectHost(id: string, protocol = 6): Promise<{ socket: WebSocket; welcome: any }> {
   const upgraded = await SELF.fetch(`${ORIGIN}/v1/computer/host?organizationId=${id}`, {
     headers: { upgrade: "websocket", authorization: `Bearer ${await hostToken(KEY, id)}` },
   });
@@ -60,7 +60,7 @@ async function connectHost(id: string): Promise<{ socket: WebSocket; welcome: an
   const socket = upgraded.webSocket!;
   socket.accept();
   const welcomed = nextMessage(socket, "welcome");
-  socket.send(JSON.stringify({ t: "hello", protocol: 6, hostId: id, version: "test", sessions: [] }));
+  socket.send(JSON.stringify({ t: "hello", protocol, hostId: id, version: "test", sessions: [] }));
   return { socket, welcome: await welcomed };
 }
 
@@ -97,9 +97,11 @@ describe("warm pool", () => {
       await settle(stub);
       expect(await lifecycleRow(stub)).toMatchObject({ organizationId: slot.poolId, size: "Standard_D2as_v7", resourcePrefix: slot.prefix });
       expect(await tagOf(slot.prefix, "vm")).toBe("pool");
-      const { socket, welcome } = await connectHost(slot.poolId);
+      // One of each: a pool computer outlives the release of a protocol, and both are claimed below.
+      const nine = hosts.length === 0;
+      const { socket, welcome } = await connectHost(slot.poolId, nine ? 9 : 6);
       // A pool host gets no credentials: it runs no sessions until claimed.
-      expect(welcome).toMatchObject({ credentials: { slackBotToken: "", slackBotUserId: "" }, people: [] });
+      expect(welcome).toMatchObject({ protocol: nine ? 9 : 6, credentials: nine ? { slack: null } : { slackBotToken: "", slackBotUserId: "" }, people: [] });
       expect(welcome.credentials).not.toHaveProperty("anthropicApiKey");
       expect(welcome).not.toHaveProperty("definition");
       hosts.push({ poolId: slot.poolId, prefix: slot.prefix, socket });

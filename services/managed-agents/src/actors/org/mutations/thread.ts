@@ -1,18 +1,24 @@
-// The thread mutations of spec 39 and design 026 5.4: rename, place, done, reopen, keep, ready,
+// The thread mutations of spec 39, design 026 5.4 and design 028 7: rename, place, done, reopen, keep, bot, ready,
 // attention, writers, delete. A row the caller may not see or change is `not_found`.
 
+import { crockfordId } from "../../../ids/crockford.js";
 import { byOf, type Principal } from "../../../auth/principal.js";
 import { isPerson } from "../audience.js";
+import { startCheckIns, thought } from "../check-in.js";
 import { parse } from "../parse-json.js";
+import { hasLink } from "../links.js";
 import { placeRefusal } from "../placement.js";
-import { chainOf, childrenOf, descendantsOf, readSession, threadOfTrack, type SessionRec } from "../records.js";
+import { conversationFree, conversationsOf, isSelf, personKey, selfOf } from "../conversations.js";
+import { childrenOf, descendantsOf, isConversation, readSession, threadOfTrack, type SessionRec } from "../records.js";
+import { liveSchedules, readRun, readSchedule } from "../schedule-rows.js";
+import { summaryOf, working } from "../summary.js";
 import type { Tx } from "../tx.js";
 import { isMember, isOwnSession, ownsSession, reach, seesSession } from "../who-may.js";
 import { byFor, isSid, isStr, isTid, optStr } from "./args.js";
 import { Changes } from "./changes.js";
-import { finishOf, markDone } from "./done.js";
+import { finishOf, markDone, reopenChain } from "./done.js";
 import { removeSession } from "./remove-session.js";
-import { applied, refuse, type MutationFn, type MutationRefusal } from "./outcome.js";
+import { applied, refuse, type MutationFn, type MutationOutcome, type MutationRefusal } from "./outcome.js";
 import { NEED_OPTIONS_MAX, NEEDS_OPEN_MAX, type MutationName, type NeedOption } from "./table.js";
 import { addNeed, addNote, closeNeeds, openNeeds } from "../needs.js";
 
@@ -26,13 +32,13 @@ export function threadOf(tx: Tx, p: Principal, sid: unknown): Thread | MutationR
   return { s };
 }
 
-const isRefusal = (v: unknown): v is MutationRefusal => typeof v === "object" && v !== null && (v as { ok?: unknown }).ok === false;
+export const isRefusal = (v: unknown): v is MutationRefusal => typeof v === "object" && v !== null && (v as { ok?: unknown }).ok === false;
 
 /** 19.2: "They own the session" for a member; the platform (a rule) always; never an agent. */
-const ownerOnly = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || ownsSession(p, s);
+export const ownerOnly = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || ownsSession(p, s);
 
 /** 19.2: "It is the agent's own session" (the platform too); never a member. */
-const ownAgent = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || isOwnSession(p, s.id);
+export const ownAgent = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || isOwnSession(p, s.id);
 
 // ------------------------------------------------------------------ thread.place
 
@@ -63,6 +69,7 @@ const threadPlace: MutationFn = (tx, p, args, edge) => {
   } else if (p.kind !== "platform") {
     if (!ownsSession(p, s) || (parent && !ownsSession(p, parent))) return refuse("not_found");
   }
+  if (parent?.role === "actor" || s.role === "actor") return refuse("not_found");
   const no = placeRefusal(tx.sql, s.id, parent?.id ?? null);
   // A move the copy from tracks carried was offered before there was a cap (proposal.ts).
   if (no && !(no === "too_deep" && edge.carried)) return refuse("refused", no);
@@ -75,7 +82,31 @@ const threadPlace: MutationFn = (tx, p, args, edge) => {
   return applied({ op });
 };
 
-// ------------------------------------------------------------------ done, reopen, keep
+// ------------------------------------------------------------------ done, reopen, keep, bot
+
+/**
+ * Whether the agent `p` is a bot, and `s` is directly under it and began with it, one of its conversations or a schedule
+ * of its: its to end (design 028 5.1, 7). Never a conversation, and never a conversation's to end.
+ */
+function botStarted(tx: Tx, p: Principal, s: SessionRec): boolean {
+  const bot = p.kind === "agent" && p.session && s.parent_session === p.session ? readSession(tx.sql, p.session) : null;
+  if (!bot || bot.bot !== 1 || s.conversation_key !== null) return false;
+  if (s.created_by === `agent:${bot.id}` || conversationsOf(tx.sql, bot).some((c) => s.created_by === `agent:${c.id}`)) return true;
+  const run = readRun(tx.sql, s.run_of);
+  return run !== null && readSchedule(tx.sql, run.schedule_id)?.session_id === p.session;
+}
+
+/**
+ * Why a bot may not end a thread of its, looking at it and every open thread under it, as all of them would end: a person
+ * started one, put it there or opened it again; one has a schedule, which would end with it; or one waits on the person or is at work.
+ */
+function notForBot(tx: Tx, s: SessionRec): string | null {
+  const open = [s, ...descendantsOf(tx.sql, s.id)].filter((t) => t.done_at === null);
+  if (open.some((t) => isPerson(t.created_by) || isPerson(t.placed_by) || t.brought_back_at !== null)) return "user_set";
+  if (open.some((t) => liveSchedules(tx.sql, t.id).length > 0)) return "scheduled";
+  if (open.some((t) => t.blocked === 1 || openNeeds(tx.sql, t.id).length > 0)) return "waits_on_them";
+  return open.some((t) => working(summaryOf(t))) ? "working" : null;
+}
 
 /**
  * `thread.done` (design 026 5.4): the thread and every open thread under it are Done, each one
@@ -83,11 +114,19 @@ const threadPlace: MutationFn = (tx, p, args, edge) => {
  * closed. One op, so Undo restores exactly what this Done closed.
  */
 const threadDone: MutationFn = (tx, p, args) => {
-  if (!optStr(args.outcome, 200)) return refuse("invalid_request", "outcome");
+  if (!optStr(args.outcome, 500)) return refuse("invalid_request", "outcome");
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
-  if (!ownerOnly(p, t.s)) return refuse("not_found");
+  const bot = botStarted(tx, p, t.s);
+  if (!ownerOnly(p, t.s) && !bot) return refuse("not_found");
+  // It ends with its bot and no other way (design 028 3.4).
+  if (isConversation(tx.sql, t.s)) return refuse("refused", "is_conversation");
   if (t.s.done_at !== null) return applied();
+  if (bot) {
+    if (!isStr(args.outcome, 500)) return refuse("invalid_request", "outcome");
+    const no = notForBot(tx, t.s);
+    if (no) return refuse("refused", no);
+  }
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
   markDone(ch, t.s, (args.outcome as string | null | undefined) || "done");
@@ -105,22 +144,16 @@ const threadDone: MutationFn = (tx, p, args) => {
   return applied({ op });
 };
 
-/** The fields of a thread that is open again. */
-const OPEN = { done_at: null, outcome: null, done_by: null, earlier_at: null } as const;
-
-/** Reopen a thread and every Done thread above it (design 026 5.4), in `ch`. */
-export function reopenChain(ch: Changes, s: SessionRec): void {
-  ch.set("session", s.id, { ...OPEN, brought_back_at: ch.tx.now });
-  for (const up of chainOf(ch.tx.sql, s).slice(1)) if (up.done_at !== null) ch.set("session", up.id, { ...OPEN, brought_back_at: ch.tx.now });
-}
-
 const threadReopen: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
-  if (!ownerOnly(p, t.s)) return refuse("not_found");
+  // Asked of a conversation, it is asked of its bot: it is open with its bot and no other way (design 028 3.4), and so are the bot's others.
+  const s = selfOf(tx.sql, t.s) ?? t.s;
+  if (!ownerOnly(p, s)) return refuse("not_found");
   const ch = new Changes(tx, byFor(p, args));
-  reopenChain(ch, t.s);
-  const op = ch.op({ name: "thread.reopen", args: { sid: t.s.id }, sessionId: t.s.id, audience: t.s.audience });
+  reopenChain(ch, s);
+  if (s.id !== t.s.id) ch.endedAs(readSession(tx.sql, s.id)!);
+  const op = ch.op({ name: "thread.reopen", args: { sid: s.id }, sessionId: s.id, audience: s.audience });
   return applied({ op });
 };
 
@@ -134,6 +167,48 @@ const threadKeep: MutationFn = (tx, p, args) => {
   const op = ch.op({ name: "thread.keep", args: { sid: t.s.id, keep: args.keep }, sessionId: t.s.id, audience: t.s.audience });
   return applied({ op });
 };
+
+/**
+ * `thread.bot { sid, bot }` (design 028 7): a top-level thread that does not end, or an ordinary one again;
+ * nothing else of it changes. Its owner, its own agent, or the agent that started it, which does not otherwise
+ * see a top-level thread. What a person set, either way, no agent changes.
+ *
+ * The one way a thread becomes a bot or stops being one. `creating`: it is made one as it is created (sessions.ts), which
+ * is not an act to undo: no op is recorded, as none was for the create.
+ */
+export const makeBot = (tx: Tx, p: Principal, args: Record<string, unknown>, creating = false): MutationOutcome => {
+  if (!isSid(args.sid)) return refuse("invalid_request", "sid");
+  if (typeof args.bot !== "boolean") return refuse("invalid_request", "bot");
+  const s = readSession(tx.sql, args.sid);
+  const starter = p.kind === "agent" && s?.created_by === `agent:${p.session}`;
+  if (!s || s.role === "actor" || !(ownerOnly(p, s) || ownAgent(p, s) || starter)) return refuse("not_found");
+  if (isConversation(tx.sql, s)) return refuse("refused", "is_conversation");
+  if ((s.bot === 1) === args.bot) return applied();
+  if (p.kind === "agent" && s.bot_by !== null && isPerson(s.bot_by)) return refuse("refused", "user_set");
+  if (args.bot && s.parent_session !== null) return refuse("refused", "not_top");
+  // Its place in Slack cannot move to a conversation yet (conversations.ts), and a bot's own thread takes no person's words.
+  if (args.bot && s.slack_thread_key !== null) return refuse("refused", "slack_thread");
+  // A client made a thread with the id its owner's conversation would have: that thread is not taken for it.
+  if (args.bot && !conversationFree(tx.sql, s, personKey(s.owner))) return refuse("refused", "conversation_taken");
+  const by = byFor(p, args);
+  const ch = new Changes(tx, by);
+  if (args.bot) startCheckIns(tx, s.id);
+  // Becoming one gives it its owner's conversation, and those it had the last time (changes.ts, `becomeBot`). They are not
+  // rows of the op, but for whether each is ended: an Undo leaves them beneath it, threads with a key, as un-making it does.
+  ch.set("session", s.id, { bot: args.bot ? 1 : 0, bot_by: by, ...(args.bot && s.done_at === null ? { earlier_at: null } : {}) });
+  // It said it had finished, before it was one that does not.
+  if (args.bot) {
+    for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ? AND kind = 'done' AND state = 'open' AND by = ?", s.id, `agent:${s.id}`)) ch.set("proposal", r.id, { state: "void" });
+  }
+  if (creating) return applied();
+  const op = ch.op({ name: "thread.bot", args: { sid: s.id, bot: args.bot }, sessionId: s.id, audience: s.audience });
+  // Its person pressed a button in a conversation it already had: nothing else would start a turn in it as the bot it now is.
+  if (args.bot && isPerson(by) && s.done_at === null && summaryOf(s).lastTurn !== null) {
+    tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: thought("The person just made this thread a bot."), ifBusy: "queue" }, cause: "platform:made-bot" });
+  }
+  return applied({ op });
+};
+const threadBot: MutationFn = (tx, p, args) => makeBot(tx, p, args as Record<string, unknown>);
 
 // ------------------------------------------------------------------ ready, attention (the agent's own)
 
@@ -150,14 +225,15 @@ const threadReady: MutationFn = (tx, p, args) => {
   return applied({ noteId });
 };
 
-/** A need's options as stored: at most NEED_OPTIONS_MAX, each a label and optionally what it leads to. Null when malformed. */
+/** A need's options as stored: at most NEED_OPTIONS_MAX, each a label and optionally what it leads to. Null when malformed, or a label holds a link to a thread. */
 function optionsOf(v: unknown): NeedOption[] | null {
   if (!Array.isArray(v) || v.length > NEED_OPTIONS_MAX) return null;
   const out: NeedOption[] = [];
   for (const o of v) {
     if (typeof o !== "object" || o === null) return null;
     const { label, then } = o as { label?: unknown; then?: unknown };
-    if (!isStr(label, 200) || !optStr(then, 500)) return null;
+    // Pressed, the label is the person's message: a link in it would be theirs (links.ts).
+    if (!isStr(label, 200) || !optStr(then, 500) || hasLink(label)) return null;
     out.push({ label, ...(typeof then === "string" && then !== "" ? { then } : {}) });
   }
   return out;
@@ -185,6 +261,8 @@ const threadAttention: MutationFn = (tx, p, args, edge) => {
   if (isRefusal(t)) return t;
   if (!ownAgent(p, t.s)) return refuse("not_found");
   const by = byFor(p, args);
+  // The person is in a conversation, not here: it tells that conversation, which asks them (design 028 5.1).
+  if (what !== null && isSelf(t.s)) return refuse("refused", "bot_no_need");
   if (what === null) {
     closeNeeds(tx, t.s.id, "withdrawn", by);
     return applied();
@@ -215,8 +293,11 @@ const threadWriters: MutationFn = (tx, p, args) => {
   if (isRefusal(t)) return t;
   if (!(p.kind === "platform" || ownsSession(p, t.s) || (isMember(p) && p.admin))) return refuse("not_found");
   const ch = new Changes(tx, byFor(p, args));
-  ch.set("session", t.s.id, { writers: JSON.stringify(w === "members" ? "members" : [...new Set(w as string[])]) });
-  const op = ch.op({ name: "thread.writers", args: { sid: t.s.id, writers: w }, sessionId: t.s.id, audience: t.s.audience });
+  // Asked of a conversation, it is asked of its bot, and a bot's are each of its conversations' (design 028 5.1): one op, so Undo restores them all.
+  const s = selfOf(tx.sql, t.s) ?? t.s;
+  const writers = JSON.stringify(w === "members" ? "members" : [...new Set(w as string[])]);
+  ch.set("session", s.id, { writers });
+  const op = ch.op({ name: "thread.writers", args: { sid: s.id, writers: w }, sessionId: s.id, audience: s.audience });
   return applied({ op });
 };
 
@@ -242,20 +323,27 @@ const threadDelete: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   if (!ownerOnly(p, t.s)) return refuse("not_found");
-  const under = childrenOf(tx.sql, t.s.id);
+  // It goes with its bot, and no other way (design 028 7.7).
+  if (isConversation(tx.sql, t.s)) return refuse("refused", "is_conversation");
+  // `keep` keeps work, never a thread with a conversation's key: that never leaves the thread it is beneath, so it goes with it.
+  const keyed = childrenOf(tx.sql, t.s.id).filter((c) => c.conversation_key !== null);
+  const under = childrenOf(tx.sql, t.s.id).filter((c) => c.conversation_key === null);
   const seen = under.filter((c) => seesSession(tx.sql, p, c));
   if (seen.length > 0 && !threads) return refuse("refused", "choose_threads", { threads: seen.map((c) => c.id) });
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
   const top = (c: SessionRec) => ch.set("session", c.id, { parent_session: null, placed_by: by, position: tx.now });
   if (threads === "delete") {
-    const all = descendantsOf(tx.sql, t.s.id);
+    const all = descendantsOf(tx.sql, t.s.id).filter((d) => d.conversation_key === null);
     const going = new Set([t.s.id, ...all.filter((d) => seesSession(tx.sql, p, d)).map((d) => d.id)]);
     for (const d of all) if (!going.has(d.id) && d.parent_session !== null && going.has(d.parent_session)) top(d);
+    // Each thread that goes takes the keyed threads beneath it along, wherever in the tree it is.
+    for (const d of all) if (going.has(d.id)) for (const c of childrenOf(tx.sql, d.id)) if (c.conversation_key !== null) deleteThread(tx, c);
     for (const d of all.reverse()) if (going.has(d.id)) deleteThread(tx, d);
   } else {
     for (const c of under) top(c);
   }
+  for (const c of keyed) deleteThread(tx, c);
   deleteThread(tx, t.s);
   return applied();
 };
@@ -295,6 +383,7 @@ export const THREAD_MUTATIONS = {
   "thread.done": threadDone,
   "thread.reopen": threadReopen,
   "thread.keep": threadKeep,
+  "thread.bot": threadBot,
   "thread.ready": threadReady,
   "thread.attention": threadAttention,
   "thread.writers": threadWriters,

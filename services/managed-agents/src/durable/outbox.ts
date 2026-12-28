@@ -25,8 +25,11 @@ export interface Owed {
   body?: unknown;
   /** Not before this time (ms). Default: now. */
   at?: number;
-  /** The caller's own waits between tries, ms; default about a day (BACKOFF_MS). Past its last step the call goes to the dead list. */
-  schedule?: number[];
+  /**
+   * The caller's own waits between tries, ms; default about a day (BACKOFF_MS). Past its last step the call goes to the
+   * dead list. `every`: after the waits of `first`, tried that often without end, and never set aside.
+   */
+  schedule?: number[] | { first?: number[]; every: number };
 }
 
 /** A call that ran out of tries (spec 18.6): set aside, its group moved on. */
@@ -49,7 +52,7 @@ interface OwedRow {
 }
 
 /** The group runs in flight, per actor: a call during one makes that group go round once more. */
-const running = new WeakMap<Sql, Map<string, { again: boolean; done: Promise<void> }>>();
+const running = new WeakMap<Sql, Map<string, { again: boolean; due: boolean; done: Promise<void> }>>();
 
 export const owed = {
   /** Write the call in the caller's transaction. Call `run` after it commits. */
@@ -102,15 +105,25 @@ export const owed = {
     const row = sql.exec<{ body: string | null }>("SELECT body FROM _dead WHERE grp = ? ORDER BY n DESC LIMIT 1", group)[0];
     return row?.body ? JSON.parse(row.body) : undefined;
   },
-  /** The groups with a call owed. */
+  /** The groups with a call owed, the one that waits longest first. */
   groups(sql: Sql): string[] {
-    return sql.exec<{ grp: string }>("SELECT DISTINCT grp FROM _owed ORDER BY grp").map((row) => row.grp);
+    return sql.exec<{ grp: string }>("SELECT grp FROM _owed GROUP BY grp ORDER BY MIN(n)").map((row) => row.grp);
+  },
+  /** How many of one call are owed, and the body of the one added first. */
+  waiting(sql: Sql, call: string): { count: number; first: unknown } {
+    const { count } = sql.exec<{ count: number }>("SELECT COUNT(*) AS count FROM _owed WHERE call = ?", call)[0]!;
+    const row = sql.exec<{ body: string | null }>("SELECT body FROM _owed WHERE call = ? ORDER BY n LIMIT 1", call)[0];
+    return { count, first: row?.body ? JSON.parse(row.body) : undefined };
   },
   /** What waited for an event (a peer that came back): due now, every group's or one group's. Call `run` after. */
   due(tx: Sql, group?: string): void {
     const now = Date.now();
     if (group === undefined) tx.exec("UPDATE _owed SET at = ? WHERE at > ?", now, now);
-    else tx.exec("UPDATE _owed SET at = ? WHERE at > ? AND grp = ?", now, now, group);
+    else {
+      tx.exec("UPDATE _owed SET at = ? WHERE at > ? AND grp = ?", now, now, group);
+      const current = running.get(tx)?.get(group);
+      if (current) current.due = true;
+    }
     alarms.set(tx, OWED_PURPOSE, now);
   },
   /**
@@ -141,13 +154,19 @@ function runGroup(sql: Sql, group: string, send: (call: string, body: unknown) =
     current.again = true;
     return current.done;
   }
-  const state = { again: false, done: Promise.resolve() };
-  state.done = (async () => {
+  // Registered before the first send, which runs at once: a send that itself asks for a run (it settled before its
+  // first await) finds the group running, asks for one more round and waits for this same run, and is not a second
+  // sender of the same row.
+  let settle!: () => void;
+  let fail!: (error: unknown) => void;
+  const state = { again: false, due: false, done: new Promise<void>((resolve, reject) => ((settle = resolve), (fail = reject))) };
+  groups.set(group, state);
+  (async () => {
     try {
       let at = now;
       do {
         state.again = false;
-        await sendGroup(sql, group, send, at, emit);
+        await sendGroup(sql, group, send, at, emit, state);
         at = Date.now();
       } while (state.again);
     } finally {
@@ -155,24 +174,27 @@ function runGroup(sql: Sql, group: string, send: (call: string, body: unknown) =
       const next = sql.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM (SELECT at, MIN(n) FROM _owed GROUP BY grp)")[0]?.at;
       if (next !== null && next !== undefined) alarms.set(sql, OWED_PURPOSE, next);
     }
-  })();
-  groups.set(group, state);
+  })().then(settle, fail);
   return state.done;
 }
 
-async function sendGroup(sql: Sql, group: string, send: (call: string, body: unknown) => Promise<void>, now: number, emit: Emitter): Promise<void> {
+async function sendGroup(sql: Sql, group: string, send: (call: string, body: unknown) => Promise<void>, now: number, emit: Emitter, state: { due: boolean }): Promise<void> {
   for (;;) {
     const row = sql.exec<OwedRow>("SELECT n, grp, call, body, at, tries, schedule FROM _owed WHERE grp = ? ORDER BY n LIMIT 1", group)[0];
     if (!row || row.at > now) return;
     try {
+      state.due = false;
       await send(row.call, row.body === null ? undefined : JSON.parse(row.body));
       sql.exec("DELETE FROM _owed WHERE n = ?", row.n);
     } catch (error) {
       const tries = row.tries + 1;
-      const schedule = row.schedule ? (JSON.parse(row.schedule) as number[]) : null;
-      const step = schedule ? schedule[tries - 1] : tries < BACKOFF_TRIES ? (BACKOFF_MS[tries - 1] ?? BACKOFF_REST_MS) : undefined;
+      const schedule = row.schedule ? (JSON.parse(row.schedule) as NonNullable<Owed["schedule"]>) : null;
+      const step = schedule ? (Array.isArray(schedule) ? schedule[tries - 1] : (schedule.first?.[tries - 1] ?? schedule.every)) : tries < BACKOFF_TRIES ? (BACKOFF_MS[tries - 1] ?? BACKOFF_REST_MS) : undefined;
       // A peer that said when to come back (a rate limit's Retry-After) is not asked sooner; the schedule still ends the call.
-      const wait = step === undefined ? undefined : Math.max(step, retryAfterOf(error));
+      // A turn made this group due during the send. Its next round must see the row now,
+      // even if this older attempt just failed. Keep finite schedules and Retry-After intact.
+      const due = state.due && schedule && !Array.isArray(schedule);
+      const wait = step === undefined ? undefined : Math.max(due ? 0 : step, retryAfterOf(error));
       if (wait === undefined) {
         const died = sql.transaction(() => {
           // Only if the row is still this one: a replaced slot is a new call.

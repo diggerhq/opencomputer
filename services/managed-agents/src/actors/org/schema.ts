@@ -9,6 +9,10 @@
 
 import type { Sql } from "../../durable/sql.js";
 import { alarms } from "../../durable/alarms.js";
+import { scheduleTables } from "./schedule-rows.js";
+import { surfaceTable } from "./surfaces.js";
+import { HELD_DUE } from "./unattended.js";
+import { refusedInput, type ThreadIn } from "./derive.js";
 
 /**
  * The tables whose rows are in the feed, each with its key columns. `id` in a feed row is the last of them.
@@ -26,6 +30,9 @@ export const FEED_TABLES = {
   op: ["id"],
   need: ["id"],
   note: ["id"],
+  arrangement: ["id"],
+  highlight: ["id"],
+  schedule: ["id"],
 } as const satisfies Record<string, readonly string[]>;
 export type FeedTable = keyof typeof FEED_TABLES;
 export const FEED_KINDS = Object.keys(FEED_TABLES) as FeedTable[];
@@ -111,7 +118,162 @@ export const STEPS: ((sql: Sql) => void)[] = [
   // The usage row of a created session was owed in the session's own group, ahead of its first turn; a
   // store where that call fails held every later delivery to the session behind it. It has its own group now.
   regroupUsage,
+  // Surfaces (design 022 3.1): a row per surface connected to a session. Those of the sessions there already are
+  // made by the `surfaceCarry` alarm, as their ids are hashes (surfaces.ts `carry`).
+  surfaces,
+  // People's Slack files (design 022, 5.3): `meta.slack_files`, the organization's `slackFiles` setting; NULL is `copy`.
+  addSlackFiles,
+  // What stands above a thread's text box (design 026 4.3; work 189): its summary and suggested replies.
+  addPage,
+  // A person's actor (work 182): the session that is it, what it is asked and what it heard (org/actor.ts).
+  actorTables,
+  // How a thread's page differs from its default (design 026 4.3, 6.2; work 176).
+  addArrangement,
+  // Highlights (work 194): passages of a thread a person marked, which stay marked and which links name.
+  highlightTable,
+  // Links between threads (work 194, links.ts); the threads there already are read by the `links` alarm.
+  linkTables,
+  scheduleTables,
+  // Work 207: `blocked` again by the rule that leaves out an agent's or the platform's refused turn, so a thread red for one clears now.
+  reblockRefused,
+  // The limit on unattended turns, since removed: what a thread it held waits with (unattended.ts).
+  held,
+  // Design 028 7: `session.bot`, a top-level thread that does not end.
+  addBot,
+  // The limit is gone: what it held goes on.
+  letHeldGo,
+  // Design 028 5.10: when a bot was last checked in on (check-in.ts).
+  addCheckIn,
+  // Design 028 3.2: a bot's conversations, and its feed.
+  addConversations,
+  // Design 028 3.2: where a thread that became a bot stood in its own log.
+  addBotFromSeq,
 ];
+
+/**
+ * `blocked` recomputed (`Tx.reblock`) for every blocked session with no open need: a refused turn of an
+ * agent or the platform made one blocked, and only a later summary would have cleared it. Every row it
+ * clears takes one new version, so the feed carries them.
+ */
+export function reblockRefused(sql: Sql): void {
+  let version: number | null = null;
+  for (const s of sql.exec<{ id: string; summary: string }>("SELECT id, summary FROM session WHERE blocked = 1")) {
+    if (sql.exec("SELECT 1 FROM need WHERE session_id = ? AND state = 'open' LIMIT 1", s.id).length > 0) continue;
+    let summary: { asks?: { status: string }[]; lastTurn?: { status: string } | null; inbox?: ThreadIn["inbox"] };
+    try {
+      summary = (JSON.parse(s.summary) as typeof summary | null) ?? {};
+    } catch {
+      continue;
+    }
+    if ((summary.asks ?? []).some((a) => a.status === "open") || summary.lastTurn?.status === "failed") continue;
+    if (refusedInput({ inbox: summary.inbox ?? [] } as ThreadIn) !== null) continue;
+    version ??= sql.exec<{ version: number }>("UPDATE meta SET version = version + 1 WHERE k = 1 RETURNING version")[0]!.version;
+    sql.exec("UPDATE session SET blocked = 0, version = ? WHERE id = ?", version, s.id);
+  }
+}
+
+/** The links' tables, none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
+function linkTables(sql: Sql): void {
+  if (columnsOf(sql, "link").size > 0) return;
+  // `from_seq`: the message it is in, 0 for the summary. `grants`: the agent of `from_session` may read `to_session` for it.
+  sql.exec(`CREATE TABLE link (from_session TEXT NOT NULL, from_seq INTEGER NOT NULL, to_session TEXT NOT NULL, to_seq INTEGER, passage TEXT,
+     by TEXT NOT NULL, words TEXT NOT NULL, grants INTEGER NOT NULL, at INTEGER NOT NULL)`);
+  sql.exec("CREATE INDEX link_from ON link (from_session, at)");
+  sql.exec("CREATE INDEX link_to ON link (to_session, at)");
+  // How far each thread's messages were read. `want`: raised by each thing written since, 0 when all is read. `live`: 0 for one only the migration asked for, which waits.
+  sql.exec("CREATE TABLE linked (session_id TEXT PRIMARY KEY, cursor TEXT, want INTEGER NOT NULL DEFAULT 0, live INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0)");
+  sql.exec("INSERT INTO linked (session_id, want) SELECT id, 1 FROM session ORDER BY created_at");
+  if (sql.exec("SELECT 1 FROM linked LIMIT 1").length > 0) alarms.set(sql, "links", 0);
+}
+
+/** The highlight table; `IF NOT EXISTS`, so `completeFolded` may run it too. */
+function highlightTable(sql: Sql): void {
+  sql.exec(`CREATE TABLE IF NOT EXISTS highlight (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, at_seq INTEGER NOT NULL, passage TEXT NOT NULL,
+     by TEXT NOT NULL, created_at INTEGER NOT NULL, ${FEED})`);
+  // The same words of the same message are highlighted once, whoever does it again.
+  sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS highlight_passage ON highlight (session_id, at_seq, passage)");
+  sql.exec("CREATE INDEX IF NOT EXISTS highlight_feed ON highlight (version, audience)");
+}
+
+/** The columns of a thread's page on `session`; each only when missing, so `completeFolded` may run it too. */
+function addPage(sql: Sql): void {
+  const have = columnsOf(sql, "session");
+  for (const [column, type] of [["page_summary", "TEXT"], ["page_summary_at", "INTEGER"], ["page_replies", "TEXT"], ["page_replies_at", "INTEGER"], ["page_hidden_at", "INTEGER"]] as const) {
+    if (!have.has(column)) sql.exec(`ALTER TABLE session ADD COLUMN ${column} ${type}`);
+  }
+}
+
+/** `meta.slack_files`; only when missing, so `completeFolded` may run it too. */
+function addSlackFiles(sql: Sql): void {
+  if (!columnsOf(sql, "meta").has("slack_files")) sql.exec("ALTER TABLE meta ADD COLUMN slack_files TEXT");
+}
+
+/** `session.bot`, and `bot_by`, who last set it; each only when missing, so `completeFolded` may run it too. */
+function addBot(sql: Sql): void {
+  const have = columnsOf(sql, "session");
+  if (!have.has("bot")) sql.exec("ALTER TABLE session ADD COLUMN bot INTEGER NOT NULL DEFAULT 0");
+  if (!have.has("bot_by")) sql.exec("ALTER TABLE session ADD COLUMN bot_by TEXT");
+}
+
+/** `session.checked_at` and `checks`; each only when missing, so `completeFolded` may run it too. */
+function addCheckIn(sql: Sql): void {
+  const have = columnsOf(sql, "session");
+  if (!have.has("checked_at")) sql.exec("ALTER TABLE session ADD COLUMN checked_at INTEGER");
+  if (!have.has("checks")) sql.exec("ALTER TABLE session ADD COLUMN checks INTEGER NOT NULL DEFAULT 0");
+}
+
+/**
+ * A bot's conversations and its feed (design 028 3.2). On `session`: `conversation_key`, the key a conversation is
+ * addressed by beneath its bot, set at insert and never changed; `told`, on a bot's row, the `n` of `bot_event` its
+ * own thread holds up to (null: nothing yet); `telling`, the `n` the one outstanding hand-up ends at (null: none).
+ *
+ * `bot_event` is the feed: every event in or beneath a bot, whole, written once and never updated. `n` orders a
+ * bot's events as Org wrote them and is a cursor's place, so it is never given twice: `AUTOINCREMENT` keeps the
+ * count apart from the rows, and a row deleted with its session frees no number, also when it was the newest.
+ * One count for the organization, so a bot's own run of `n` skips. `key` is what makes a write happen once
+ * (`INSERT … ON CONFLICT(key) DO NOTHING`). Not in the feed of rows clients sync (`FEED_TABLES`).
+ * Each part only when missing, so `completeFolded` may run it too.
+ */
+export function addConversations(sql: Sql): void {
+  const have = columnsOf(sql, "session");
+  for (const [column, type] of [["conversation_key", "TEXT"], ["told", "INTEGER"], ["telling", "INTEGER"]] as const) {
+    if (!have.has(column)) sql.exec(`ALTER TABLE session ADD COLUMN ${column} ${type}`);
+  }
+  sql.exec(
+    `CREATE TABLE IF NOT EXISTS bot_event (n INTEGER PRIMARY KEY AUTOINCREMENT, bot TEXT NOT NULL, key TEXT NOT NULL UNIQUE, type TEXT NOT NULL,
+       session_id TEXT NOT NULL, seq INTEGER, turn_id TEXT, message_id TEXT, need_id TEXT, unasked INTEGER, by TEXT,
+       data TEXT NOT NULL, at INTEGER NOT NULL)`,
+  );
+  // A bot's feed in order; and one session's part of it: a conversation's page, its newest row, and what goes with the session.
+  sql.exec("CREATE INDEX IF NOT EXISTS bot_event_bot ON bot_event (bot, n)");
+  sql.exec("CREATE INDEX IF NOT EXISTS bot_event_session ON bot_event (session_id, n)");
+}
+
+/**
+ * `session.bot_from_seq` (design 028 3.2), on a bot's row: the end of its own log when it became a bot, written once
+ * by `becomeBot`; null for a bot that was one from its start. Only when missing, so `completeFolded` may run it too.
+ */
+export function addBotFromSeq(sql: Sql): void {
+  if (!columnsOf(sql, "session").has("bot_from_seq")) sql.exec("ALTER TABLE session ADD COLUMN bot_from_seq INTEGER");
+}
+
+/** `session.held` and `lifts`; only when missing, so `completeFolded` may run it too. */
+function held(sql: Sql): void {
+  const have = columnsOf(sql, "session");
+  if (!have.has("held")) sql.exec("ALTER TABLE session ADD COLUMN held TEXT");
+  if (!have.has("lifts")) sql.exec("ALTER TABLE session ADD COLUMN lifts INTEGER NOT NULL DEFAULT 0");
+}
+
+/** The alarm that lets go of what the limit held, and what was still owed to logs about it. */
+function letHeldGo(sql: Sql): void {
+  sql.exec("DELETE FROM _owed WHERE call = 'SessionLog.attended'");
+  alarms.set(sql, HELD_DUE, 0);
+}
+
+function surfaces(sql: Sql): void {
+  surfaceTable(sql);
+  alarms.set(sql, "surfaceCarry", 0);
+}
 
 /** Owed `usage.created` calls written before they had a group of their own leave their session's group. */
 export function regroupUsage(sql: Sql): void {
@@ -141,6 +303,20 @@ export function addNeeds(sql: Sql): void {
   sql.exec("CREATE INDEX IF NOT EXISTS note_session ON note (session_id)");
   sql.exec("CREATE INDEX IF NOT EXISTS note_feed ON note (version, audience)");
   if (!columnsOf(sql, "op").has("cause")) sql.exec("ALTER TABLE op ADD COLUMN cause TEXT");
+}
+
+/**
+ * The arrangement (design 026 4.3): one row per thing whose place on a page is not the default, keyed
+ * `<page's thread>:<thing>`. `set_by` is who last set it. `IF NOT EXISTS`, so `completeFolded` may run it too.
+ */
+export function addArrangement(sql: Sql): void {
+  sql.exec(
+    `CREATE TABLE IF NOT EXISTS arrangement (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, thing TEXT NOT NULL,
+       visible INTEGER NOT NULL DEFAULT 1, set_by TEXT, ${FEED})`,
+  );
+  sql.exec("CREATE INDEX IF NOT EXISTS arrangement_session ON arrangement (session_id)");
+  sql.exec("CREATE INDEX IF NOT EXISTS arrangement_thing ON arrangement (thing)");
+  sql.exec("CREATE INDEX IF NOT EXISTS arrangement_feed ON arrangement (version, audience)");
 }
 
 /**
@@ -206,7 +382,8 @@ function addAgentFiles(sql: Sql): void {
  * A store whose steps ran before they were folded into one (a development stack deployed between the
  * two): its count (6 or 8) says nothing is left to apply, so it is given what it lacks: the
  * `meta.slack_access_default` column and the carry-over the last folded steps held, when it stopped
- * before them, and the attachment table and its columns (steps 3 and 4, added after the fold). A no-op on every other store.
+ * before them, the attachment table and its columns (steps 3 and 4, added after the fold), and the surface table (step 10).
+ * A no-op on every other store.
  */
 export function completeFolded(sql: Sql): void {
   // Such a store counts more steps applied than there are now, so a step added since the fold is not run for it.
@@ -223,6 +400,36 @@ export function completeFolded(sql: Sql): void {
   addAnchors(sql);
   addNeeds(sql);
   addThings(sql);
+  if (!sql.exec("PRAGMA table_info(surface)").length) surfaces(sql);
+  addSlackFiles(sql);
+  addPage(sql);
+  actorTables(sql);
+  addArrangement(sql);
+  highlightTable(sql);
+  linkTables(sql);
+  scheduleTables(sql);
+  held(sql);
+  addBot(sql);
+  addCheckIn(sql);
+  addConversations(sql);
+  addBotFromSeq(sql);
+}
+
+/** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
+function actorTables(sql: Sql): void {
+  sql.exec("CREATE TABLE IF NOT EXISTS actor (owner TEXT PRIMARY KEY, session_id TEXT NOT NULL UNIQUE)");
+  // Beside a `route` op: as whom its words are delivered, and until when the actor may answer.
+  sql.exec("CREATE TABLE IF NOT EXISTS route (op_id TEXT PRIMARY KEY, owner TEXT NOT NULL, principal TEXT NOT NULL, person TEXT NOT NULL, deadline INTEGER, at INTEGER NOT NULL)");
+  // Threads begun outside the app with no place, which the actor is yet to be told of; and where their first message is.
+  sql.exec("CREATE TABLE IF NOT EXISTS began (session_id TEXT PRIMARY KEY, owner TEXT NOT NULL, epoch INTEGER NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, told INTEGER NOT NULL DEFAULT 0)");
+  // What the person put right of what the actor did: the latest are in each of its turns.
+  sql.exec("CREATE TABLE IF NOT EXISTS correction (n INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, what TEXT NOT NULL, at INTEGER NOT NULL)");
+  // Where a message sent elsewhere came from: the thread it went to may read that one.
+  sql.exec("CREATE TABLE IF NOT EXISTS sent_from (session_id TEXT NOT NULL, from_session TEXT NOT NULL, from_seq INTEGER, at INTEGER NOT NULL, PRIMARY KEY (session_id, from_session))");
+  // Words sent to a thread at work, whose turn has not begun: what its agent is told when it does. `back`: they were taken back since.
+  sql.exec("CREATE TABLE IF NOT EXISTS sent_waiting (turn_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, op_id TEXT NOT NULL, from_session TEXT, from_seq INTEGER, back TEXT)");
+  sql.exec("CREATE INDEX IF NOT EXISTS sent_waiting_session ON sent_waiting (session_id)");
+  sql.exec("CREATE INDEX IF NOT EXISTS sent_from_source ON sent_from (from_session)");
 }
 
 /** After this long without activity a thread with no place is put in Earlier by the migration (work 174 5.1 rule 10). */

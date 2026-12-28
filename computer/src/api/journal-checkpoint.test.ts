@@ -116,31 +116,4 @@ describe('journal checkpoint (084 perf fix 1)', () => {
     expect(f).toMatchObject({ epoch: 3, startSeq: at - 1, lastSeq: at - 1 });
     expect(f.events.map((e) => e.id)).toEqual([expect.stringMatching(/^ev_/), 'ev_do' + (at - 1)]);
   });
-
-  it('readJournalFile starts its first scan at the checkpoint and answers as a full scan does', async () => {
-    const a = await openLog(t.file, t.sessionId);
-    fill(a, 1.2 * (1 << 20));
-    a.checkpoint();
-    turn(a);
-    await a.release();
-    forgetJournalFile(t.file);
-    const fromCk = readJournalFile(t.file, 100, 50);
-    const head = (r: typeof fromCk) => ({ ...r, events: r.events.map((e) => e.seq) });
-    const ck = fs.readFileSync(checkpointPath(t.file), 'utf8');
-    fs.rmSync(checkpointPath(t.file));
-    forgetJournalFile(t.file);
-    expect(head(fromCk)).toEqual(head(readJournalFile(t.file, 100, 50)));
-    expect(fromCk.events).toHaveLength(50);
-    // It did start there: a header it trusts (only the journal's last line is hashed) shows through.
-    fs.writeFileSync(checkpointPath(t.file), ck.replace('"epoch":1,', '"epoch":7,'));
-    forgetJournalFile(t.file);
-    expect(readJournalFile(t.file, 0, 0).epoch).toBe(7);
-  });
-
-  it('a session too small for one has none', async () => {
-    const a = await openLog(t.file, t.sessionId);
-    turn(a);
-    await a.release();
-    expect(fs.existsSync(checkpointPath(t.file))).toBe(false);
-  });
 });

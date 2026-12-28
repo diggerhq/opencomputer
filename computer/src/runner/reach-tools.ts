@@ -1,27 +1,41 @@
 // The tools a thread has on the threads around it (design 026 5.5, 5.6, 8.1):
 // see the work (list_work), move or rename itself or a thread under it
 // (place_thread, rename), steer or stop a thread under it and tell its parent
-// (tell_thread, stop_thread). Each is one call to the public API (work.ts,
+// (tell_thread, stop_thread); make a top-level thread a bot, and as a bot end
+// what it started (set_bot, mark_done; design 028 5.5, 9.1). Each is one call to the public API (work.ts,
 // cloud.ts); Org's one reach check decides what a call may touch, and a
 // refusal comes back as the tool's failed result.
 //
 // Invariants: what Org refuses is told, never worked around; a move a person's
 // choice stands in the way of becomes a proposal to them, never a retry; a
-// message to the caller's parent is queued behind its work, never steers it.
+// message to the caller's parent is queued behind its work, never steers it,
+// but for a bot's conversation, whose person waits (design 028 5.5).
 
 import { z } from 'zod';
 import { mintId } from '../session-ids.js';
 import { CloudError } from './cloud.js';
+import type { WhenInput } from './mutation-table.js';
+import type { StartBlock } from './start-block.js';
 import { sessionOf, underOf } from './threads.js';
 import { tool, type CalvinTool } from './tool.js';
-import { answer, keyOf, mutate, type Work } from './work.js';
+import { answer, explain, keyOf, mutate, type Work } from './work.js';
 import { NAME_RULE } from './harness/title.js';
 
 /** Rows per page of list_work. */
 export const LIST_PAGE = 80;
 
+/** A schedule of a thread that has not ended (design 027), as the overview says it. */
+export interface ListedSchedule {
+  id: string;
+  when: WhenInput;
+  status: string;
+  nextAt: string | null;
+  lastRun: string | null;
+  input: string;
+}
+
 /** A thread as `GET /work/overview` lists it: today's fields, and those 026 7.3 adds (`parent`, `state`, `needs`). */
-interface Listed {
+export interface Listed {
   id: string;
   title?: string;
   parent?: string | null;
@@ -30,12 +44,22 @@ interface Listed {
   mark?: string;
   needs?: Array<{ id?: string; what?: string }>;
   attention?: string | null;
-  results?: unknown[];
+  /** Them, or how many (start-block.ts). */
+  results?: unknown[] | number;
+  schedules?: ListedSchedule[];
+  /** A conversation of the bot that reads the list: whose, when it last spoke, and that it wrote to the bot and was not written to since. */
+  conversation?: { key: string; spokeAt?: string | null; waits?: boolean | null } | null;
 }
 
 const parentOfRow = (t: Listed) => t.parent ?? t.parentSession ?? null;
 
-/** One compact line of list_work: id, state, title, parent, open needs, results. */
+/** `sch_… cron "0 9 * * 1-5" Europe/Berlin active, next 2027-01-04T08:00:00.000Z, last run quiet: "Check the …"` */
+function scheduleWords(s: ListedSchedule): string {
+  const when = s.when.type === 'cron' ? `cron ${JSON.stringify(s.when.cron)} ${s.when.timezone}` : s.when.type === 'at' ? 'once' : `on ${s.when.event}`;
+  return `${s.id} ${when} ${s.status}${s.nextAt ? `, next ${s.nextAt}` : ''}${s.lastRun ? `, last run ${s.lastRun}` : ''}: ${JSON.stringify(s.input)}`;
+}
+
+/** One compact line of list_work: id, state, title, parent, open needs, results, schedules. */
 export function listRow(t: Listed, me: string): string {
   const parts = [t.id, `[${t.state ?? t.mark ?? 'idle'}]`, JSON.stringify(t.title ?? 'Untitled')];
   if (t.id === me) parts.push('(this thread)');
@@ -43,11 +67,15 @@ export function listRow(t: Listed, me: string): string {
   if (parent) parts.push(`under ${parent}${parent === me ? ' (you)' : ''}`);
   const needs = Array.isArray(t.needs) ? t.needs.map((n) => `${n.id ?? ''} ${JSON.stringify(n.what ?? '')}`.trim()) : t.attention ? [JSON.stringify(t.attention)] : [];
   if (needs.length) parts.push(`needs: ${needs.join('; ')}`);
-  if (Array.isArray(t.results) && t.results.length) parts.push(`${t.results.length} result${t.results.length === 1 ? '' : 's'}`);
+  const made = Array.isArray(t.results) ? t.results.length : (t.results ?? 0);
+  if (made) parts.push(`${made} result${made === 1 ? '' : 's'}`);
+  const talk = t.conversation;
+  if (talk) parts.push(`your conversation ${JSON.stringify(talk.key)}${talk.spokeAt ? `, last spoke ${talk.spokeAt.slice(0, 16).replace('T', ' ')} UTC` : ''}${talk.waits ? ', wrote to you and was not written to since' : ''}`);
+  if (t.schedules?.length) parts.push(`schedules: ${t.schedules.map(scheduleWords).join('; ')}`);
   return parts.join('  ');
 }
 
-async function overview(w: Work): Promise<Listed[]> {
+export async function overview(w: Work): Promise<Listed[]> {
   const r = await w.api.call('GET', '/work/overview');
   return (Array.isArray(r?.threads) ? r.threads : []).filter((t: Listed) => typeof t?.id === 'string');
 }
@@ -63,13 +91,13 @@ export async function parentOf(w: Work): Promise<string | null> {
 const proposable = (e: unknown, other: boolean) =>
   e instanceof CloudError && (e.code === 'refused' ? e.reason === 'user_set' || e.reason === 'marked' : other && ['not_found', 'forbidden'].includes(e.code));
 
-export function reachTools(w: Work): CalvinTool[] {
+export function reachTools(w: Work, start?: Pick<StartBlock, 'is'>): CalvinTool[] {
   const own = () => w.session().id;
   const thisOr = (thread?: string) => (thread?.trim() ? sessionOf(w, thread) : Promise.resolve(own()));
   const tools = [
     tool(
       'list_work',
-      `The threads you can see, one line each: id, state, title, the thread it is under, open needs (nd_… and what) and results. ${LIST_PAGE} a page. Read it before placing, telling or starting something.`,
+      `The threads you can see, one line each: id, state, title, the thread it is under, open needs (nd_… and what), results and schedules (sch_…). ${LIST_PAGE} a page. Read it before placing, telling or starting something.`,
       { page: z.number().int().min(1).optional().describe('The page, from 1') },
       ({ page = 1 }) =>
         answer('could not list the work', async () => {
@@ -119,13 +147,15 @@ export function reachTools(w: Work): CalvinTool[] {
     ),
     tool(
       'tell_thread',
-      'Send a message to a thread under you, as a turn there: it steers the thread if it is working. Or to the thread you are under, your parent: what it would know, a finding, a blocker; it reads it when it is free.',
+      'Send a message to a thread under you, as a turn there: it steers the thread if it is working. Or to the thread you are under, your parent: what it would know, a finding, a blocker. It is read when the receiver next looks. ' +
+        'The person sees the first line of `message` in that thread, under this thread\'s name, and opens the rest only if they want it: make it the point, one short plain sentence that is enough alone. ' +
+        'Then only what the other agent needs to act; long detail goes in a file or your Doc, with its path or link.',
       { thread: z.string().describe('The thread: a session id (cs_…) or its link'), message: z.string().min(1).max(100_000) },
       ({ thread, message }, call) =>
         answer('not told', async () => {
           const sid = await sessionOf(w, thread);
           const up = sid === (await parentOf(w));
-          await w.api.call('POST', `/sessions/${sid}/turns`, { body: { input: message, ifBusy: up ? 'queue' : 'steer' }, key: keyOf(call) });
+          await w.api.call('POST', `/sessions/${sid}/turns`, { body: { input: message, ifBusy: up && start?.is !== 'conversation' ? 'queue' : 'steer' }, key: keyOf(call) });
           return up ? `Told ${sid}, the thread you are under.` : `Told ${sid}.`;
         }),
     ),
@@ -135,6 +165,48 @@ export function reachTools(w: Work): CalvinTool[] {
         await w.api.call('POST', `/sessions/${sid}/interrupt`, { body: {}, key: keyOf(call) });
         return `Stopped ${sid}.`;
       }),
+    ),
+    tool(
+      'set_bot',
+      'Make this thread a bot, when the person asks for one: it does not end, keeps what it knows in its Doc, and talks with people in conversations of its own beneath it. ' +
+        'Never on your own initiative. Only a top-level thread can be a bot: from a thread under another, start one with start_thread and `under: "top"`, then call this with its id. ' +
+        '`bot: false` makes it an ordinary thread again; nothing else of it changes.',
+      {
+        thread: z.string().optional().describe('Omit for this thread, or a top-level thread you started: a session id (cs_…) or its link'),
+        bot: z.boolean().describe('true: a bot; false: an ordinary thread'),
+      },
+      ({ thread, bot }, call) =>
+        answer('not changed', async () => {
+          const sid = await thisOr(thread);
+          await mutate(w, 'thread.bot', { sid, bot }, { key: keyOf(call) }).catch(
+            explain({
+              not_top: 'only a top-level thread can be a bot, and this one is under another. Start one with start_thread and under: "top", then call set_bot with its id',
+              user_set: `a person ${bot ? 'made this an ordinary thread' : 'made this a bot'}, so it is theirs to change; ask them`,
+              not_found: 'you can set this on your own thread and on a top-level thread you started, not on another',
+            }),
+          );
+          return `${sid === own() ? 'This thread' : sid} is ${bot ? 'a bot now: it does not end, and the person finds it under Bots' : 'an ordinary thread now'}.`;
+        }),
+    ),
+    tool(
+      'mark_done',
+      'For a bot only: mark Done a thread directly under you that you or a schedule of yours started, once nothing in it is at work or waits on the person and you have kept what matters from it. ' +
+        'It closes the threads under it too; the person can undo it. `outcome`: what came of it, in one line, which they read on the thread.',
+      { thread: z.string().describe('The thread: a session id (cs_…) or its link'), outcome: z.string().min(1).max(500) },
+      ({ thread, outcome }, call) =>
+        answer('not marked Done', async () => {
+          const sid = await sessionOf(w, thread);
+          await mutate(w, 'thread.done', { sid, outcome }, { key: keyOf(call) }).catch(
+            explain({
+              not_found: 'either this thread is not a bot, and only a bot marks a thread Done; or no thread you can see has that id; or it is not directly under you, or neither you nor a schedule of yours started it. For any of these, Done is the person\'s',
+              user_set: 'a person started, placed or reopened it or a thread under it, so it is theirs to mark Done',
+              scheduled: 'it or a thread under it has a schedule that is still to run, which would end with it; end the schedule first if it has done its job',
+              waits_on_them: 'something in it or under it waits on the person',
+              working: 'something in it or under it is still at work; you are told when it stops',
+            }),
+          );
+          return `Marked ${sid} Done.`;
+        }),
     ),
   ];
   return tools as CalvinTool[];

@@ -10,6 +10,8 @@
  * - DELETE revokes one grant of a connection, named by its scope and subject
  *   (none for `everyone`): its owner or an admin. Never all of a connection's
  *   grants at once, so revoking a thread's grant leaves the others in place.
+ *   A thread's grant goes under either name it is stored by, its runner key or
+ *   its `cs_` id (design 029 4.2): the page may have listed it before it moved.
  *
  * The computer itself never reaches these: it uses grants, a person makes them.
  */
@@ -18,6 +20,7 @@ import type { ComputerGrantScope, ComputerServiceAttachment, Connection } from "
 import { isPerson } from "../auth/principal.js";
 import type { RequestIdentity } from "./auth.js";
 import type { AccountDurableObject } from "./account-do.js";
+import { type ActorEnv, computerOf } from "../actors/addresses.js";
 
 export const COMPUTER_SERVICE_CONNECTIONS = "/v1/computer/service-connections";
 
@@ -25,6 +28,18 @@ const SCOPES: readonly ComputerGrantScope[] = ["session", "user", "everyone"];
 
 interface Env {
   ACCOUNTS: DurableObjectNamespace<AccountDurableObject>;
+  COMPUTERS?: unknown;
+}
+
+/** A thread's names, as its Computer has them. It cannot say: the one given, so that a revoke never waits on a computer. */
+async function threadNames(env: Env, accountId: string, subject: string): Promise<string[]> {
+  if (!env.COMPUTERS) return [subject];
+  try {
+    return await computerOf(env as unknown as ActorEnv, accountId).grantSubjects(subject);
+  } catch (error) {
+    console.warn(JSON.stringify({ level: "warn", event: "computer.grant_subjects_failed", accountId, message: error instanceof Error ? error.message : String(error) }));
+    return [subject];
+  }
 }
 
 type PublicConnection = Omit<Connection, "ownerUserId" | "externalAccountId" | "agentId" | "alias" | "kind">;
@@ -125,7 +140,10 @@ export async function routeComputerServiceConnections(
   if (!connection || (!admin && connection.ownerUserId !== identity.userId)) {
     return problem(404, "connection_not_found", "Connection not found");
   }
-  const revoked = await account.revokeComputerServiceConnection({ connectionId, scope: scope as ComputerGrantScope, subject });
+  let revoked = 0;
+  for (const name of scope === "session" ? await threadNames(env, identity.accountId, subject) : [subject]) {
+    revoked += await account.revokeComputerServiceConnection({ connectionId, scope: scope as ComputerGrantScope, subject: name });
+  }
   return revoked > 0
     ? new Response(null, { status: 204 })
     : problem(404, "attachment_not_found", "The computer has no such grant");

@@ -53,7 +53,6 @@ const STATUS_OF: Record<string, number> = {
   conflict: 409,
   idempotency_conflict: 409,
   reset: 409,
-  agent_turns: 409,
   inbox_full: 429,
   unavailable: 503,
   computer_unavailable: 503,
@@ -65,6 +64,14 @@ const STATUS_OF: Record<string, number> = {
   attachment_deleted: 410,
   attachment_not_ready: 409,
   attachment_not_uploaded: 409,
+  // Schedules (design 027 8.2).
+  schedule_limit: 409,
+  too_deep: 409,
+  session_done: 409,
+  schedule_ended: 409,
+  user_set: 409,
+  in_run: 409,
+  too_many_runs: 409,
   // The host's refusals of a delivered entry (spec 40.2); the host's own `status` comes first (an entry refused before it was kept had none).
   ask_closed: 409,
   session_busy: 409,

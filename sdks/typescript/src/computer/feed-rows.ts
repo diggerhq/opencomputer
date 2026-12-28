@@ -1,7 +1,7 @@
 // The feed's rows (spec section 35.1: `{ kind, id, version, …fields in camelCase }`).
 
 import type { MutationName, NeedOption } from "./mutation-table.js";
-import type { Session, TurnCause } from "./session-objects.js";
+import type { RunOf, Schedule, Session, TurnCause } from "./session-objects.js";
 
 /** A principal as rows name it: `usr_…`, `agent:<session id>`, `rule:<name>`, `platform`. */
 export type By = string;
@@ -28,6 +28,10 @@ export interface InboxEntry {
 export interface SessionRow extends RowBase<"session">, Omit<Session, "id"> {
   titleBy: By | null;
   agentTitle: string | null;
+  /**
+   * The last event that was news: what the agent said or asked, not a turn that ended with nothing to say and no person
+   * in it. What a reader has seen up to is compared with this; `lastText` is what was last said, so it can be older.
+   */
   lastAgentSeq: number;
   blocked: boolean;
   inbox: InboxEntry[];
@@ -40,17 +44,41 @@ export interface SessionRow extends RowBase<"session">, Omit<Session, "id"> {
   parentSession?: string | null;
   /** Where it sorts in its group, newest first: when it was started or last moved, epoch milliseconds. Never its activity. */
   position?: number;
+  /** The schedule run it was started for (design 027 8.5); null for any other thread. */
+  runOf?: RunOf | null;
   placedBy?: By | null;
   doneAt?: string | null;
   doneBy?: By | null;
   outcome?: string | null;
   keep?: boolean;
+  /** A bot (design 028): a top-level thread that does not end. Absent on a row from a server without bots. */
+  bot?: boolean;
+  /** The key a conversation is addressed by beneath its bot (design 028 3.3); null for any other thread. Absent on a row from a server without conversations. */
+  conversation?: string | null;
+  /** On a bot: the end of its own log when it became one, so what came before can be told from what it did as a bot; null for a bot from its start and for any other thread. Absent on a row from a server without it. */
+  botFromSeq?: number | null;
+  /** When OpenComputer next wakes a bot in which nothing else has run; null for any other thread. Absent on a row from a server without it. */
+  checkAt?: string | null;
   broughtBackAt?: string | null;
   earlierAt?: string | null;
   /** When a top-level thread first had a thread under it or a result: it is listed under Things from then on. Never cleared. */
   thingSince?: string | null;
   /** The id of the track this thread was made from (`trk_…`), for old links and old callers. */
   wasTrack?: string | null;
+  /** What stands above its text box; absent on a row from a server without it. */
+  page?: ThreadPage;
+}
+
+/** What the thread's agent keeps above the text box (`page.set`). */
+export interface ThreadPage {
+  /** Where the thread stands, in a small subset of markdown. */
+  summary: string | null;
+  /** When the agent last wrote it, or said it still holds. */
+  at: string | null;
+  /** Up to three replies a person can press to send. */
+  replies: string[];
+  /** Since when a person has put it away (`page.dismiss`); null once the agent has something new. */
+  hiddenAt: string | null;
 }
 
 /** Where a need, a note, a result or a proposal was raised (design 026 5.1): written by the runner, never by the model. */
@@ -64,11 +92,15 @@ export interface Anchor {
 
 export type NeedState = "open" | "answered" | "withdrawn" | "void";
 
-/** How a need was answered: `option` an index into its options; `via` a pressed choice (`need.answer`) or a message in the thread. */
+/**
+ * How a need was closed by a person: `option` an index into its options; `via` a pressed choice or words (`need.answer`,
+ * or a message in the thread), or `dismiss` on a `void` one put away unanswered (`told` once the agent heard of it).
+ */
 export interface NeedAnswer {
   option?: number;
   text?: string;
-  via: "choice" | "reply";
+  via: "choice" | "reply" | "dismiss";
+  told?: true;
 }
 
 /** A question that holds something until a person answers it or its thread withdraws it (design 026 5.2). `id` is `nd_…`. */
@@ -96,6 +128,34 @@ export interface NoteRow extends RowBase<"note">, Anchor {
   resultId: string | null;
   createdAt: string;
 }
+
+/**
+ * How one thing sits on a thread's page, where that is not the default (design 026 4.3): no row, visible.
+ * The page's, not the thing's: another page may show it differently. `id` is `<sessionId>:<thing>`.
+ */
+export interface ArrangementRow extends RowBase<"arrangement"> {
+  /** The thread whose page it is. */
+  sessionId: string;
+  /** The thing's id: a result's. */
+  thing: string;
+  visible: boolean;
+  /** Who last set it; null once that is undone. */
+  setBy: By | null;
+}
+
+/** A passage of a thread someone marked (`highlight.set`), which stays marked for everyone who sees the thread. `id` is `hl_…`. */
+export interface HighlightRow extends RowBase<"highlight"> {
+  sessionId: string;
+  /** The event the passage is in. */
+  atSeq: number;
+  /** Its words, or their start and end around `…` when it is long. */
+  passage: string;
+  by: By;
+  createdAt: string;
+}
+
+/** A schedule of a thread (design 027), as the API's `Schedule` says it. An ended one is not in a snapshot. */
+export interface ScheduleRow extends RowBase<"schedule">, Omit<Schedule, "id"> {}
 
 /** `id` is the session's id. Times are epoch milliseconds. */
 export interface PlaceRow extends RowBase<"place"> {
@@ -220,7 +280,7 @@ export interface MachineRow extends RowBase<"machine"> {
 export interface OpRow extends RowBase<"op"> {
   at: number;
   by: By;
-  /** A mutation's name, or `route`: where what was said on home went (design 026 5.8). */
+  /** A mutation's name; `route`, where a message sent Elsewhere went (work 182); or `link`, two threads that concern each other. */
   name: MutationName | "route";
   args: Record<string, unknown>;
   inverse: unknown;
@@ -236,8 +296,8 @@ export interface OpRow extends RowBase<"op"> {
   undoneBy: string | null;
 }
 
-export type Row = SessionRow | PlaceRow | TrackRow | NeedRow | NoteRow | ResultRow | ProposalRow | DocRow | ReadRow | PrefRow | MachineRow | OpRow;
+export type Row = SessionRow | PlaceRow | TrackRow | NeedRow | NoteRow | HighlightRow | ArrangementRow | ScheduleRow | ResultRow | ProposalRow | DocRow | ReadRow | PrefRow | MachineRow | OpRow;
 export type RowKind = Row["kind"];
 export type RowOf<K extends RowKind> = Extract<Row, { kind: K }>;
 
-export const ROW_KINDS = ["session", "place", "track", "need", "note", "result", "proposal", "doc", "read", "pref", "machine", "op"] as const satisfies readonly RowKind[];
+export const ROW_KINDS = ["session", "place", "track", "need", "note", "highlight", "arrangement", "schedule", "result", "proposal", "doc", "read", "pref", "machine", "op"] as const satisfies readonly RowKind[];

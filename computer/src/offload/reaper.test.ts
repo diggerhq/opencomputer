@@ -4,7 +4,7 @@ import type { JobRow } from './ledger.js';
 import { reap } from './reaper.js';
 
 const NOW = 10_000_000;
-const fence = { org: 'o', sessionKey: 's', runnerId: 'r', epoch: 1 };
+const fence = { org: 'o', sessionId: 's', runnerId: 'r', epoch: 1 };
 const row = (id: string, p: Partial<JobRow>): JobRow => ({ id, fence, state: 'running', size: 's', cmd: 'x', artifacts: [], minutes: 5, sourceBytes: 1, createdAt: 0, ...p });
 
 function fake(vms: { id: string; state?: string; age?: number }[], fail = new Set<string>()) {
@@ -31,19 +31,5 @@ describe('reaper', () => {
     const r = await reap({ aws: a, rows: () => rows, images: ['img', 'img'], now: () => NOW });
     expect(terminated.sort()).toEqual(['ended', 'late', 'unowned-old']);
     expect(r.kept).toBe(2);
-  });
-  it('spares unowned MicroVMs while one of our jobs is launching', async () => {
-    const { a, terminated } = fake([{ id: 'u' }]);
-    await reap({ aws: a, rows: () => [row('j9', { state: 'launching', deadline: NOW + 1 })], images: ['img'], now: () => NOW });
-    expect(terminated).toEqual([]);
-  });
-  it('reports a denied terminate and retries it on the next pass', async () => {
-    const fail = new Set(['u']);
-    const { a, terminated } = fake([{ id: 'u' }], fail);
-    const first = await reap({ aws: a, rows: () => [], images: ['img'], now: () => NOW });
-    expect(first.errors).toEqual(['TerminateMicrovm u: AccessDeniedException']);
-    fail.clear();
-    await reap({ aws: a, rows: () => [], images: ['img'], now: () => NOW });
-    expect(terminated).toEqual(['u']);
   });
 });

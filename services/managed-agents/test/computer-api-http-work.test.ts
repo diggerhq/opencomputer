@@ -66,7 +66,7 @@ describe("the feed (spec 37.1)", () => {
     const org = { feed: vi.fn(async () => frame) };
     const call = setup(org);
     expect((await call("GET", "/feed?things=1", { identity: key(["sessions:read"]) })).status).toBe(200);
-    expect(org.feed).toHaveBeenLastCalledWith(expect.anything(), { kinds: ["session", "machine"] });
+    expect(org.feed).toHaveBeenLastCalledWith(expect.anything(), { kinds: ["session", "machine", "schedule"] });
     expect((await call("GET", "/feed?kinds=thread", { identity: key(["sessions:read"]) })).status).toBe(403);
     expect((await call("GET", "/feed", { identity: key(["work:read"]) })).status).toBe(403);
   });
@@ -163,7 +163,7 @@ describe("the work reads (spec 37.1)", () => {
       threads: vi.fn(async () => ({ rows: [{ id: SID }], next: null })),
       overview: vi.fn(async () => ({ tracks: [], threads: [] })),
       docRevisions: vi.fn(async () => [{ rev: 2, body: "b" }]),
-      doc: vi.fn(async (_p: unknown, tid: string) => (tid === TID ? { kind: "doc", id: TID, rev: 0, text: "", spans: [] } : null)),
+      doc: vi.fn(async (_p: unknown, tid: string) => (tid === TID || tid === SID ? { kind: "doc", id: tid, rev: 0, text: "", spans: [] } : null)),
       review: vi.fn(async (_p: unknown, id: string) => (id.endsWith("f") ? { resultId: id } : null)),
       search: vi.fn(async () => ({ rows: [] })),
     };
@@ -181,6 +181,8 @@ describe("the work reads (spec 37.1)", () => {
     expect(org.search).toHaveBeenLastCalledWith(expect.anything(), { q: "x", legacy: true });
     expect((await call("GET", "/work/overview")).body).toEqual({ protocol: 1, tracks: [], threads: [] });
     expect(await call("GET", `/work/tracks/${TID}/doc`, { identity: agent })).toEqual({ status: 200, body: { protocol: 1, doc: { kind: "doc", id: TID, rev: 0, text: "", spans: [] } } });
+    // By a thread's id, as doc_read asks for it.
+    expect(await call("GET", `/work/threads/${SID}/doc`, { identity: agent })).toEqual({ status: 200, body: { protocol: 1, doc: { kind: "doc", id: SID, rev: 0, text: "", spans: [] } } });
     expect((await call("GET", "/work/tracks/trk_0123456789abcdee/doc")).status).toBe(404);
     expect((await call("GET", `/work/tracks/${TID}/doc/revisions`)).body).toEqual({ protocol: 1, revisions: [{ rev: 2, body: "b" }] });
     expect((await call("GET", `/work/tracks/${TID}/doc/revisions/2`)).body).toEqual({ protocol: 1, revision: { rev: 2, body: "b" } });
@@ -204,6 +206,21 @@ describe("the work reads (spec 37.1)", () => {
     expect(missing.body.error.code).toBe("session_not_found");
     expect((await call("GET", "/work/threads/nope")).status).toBe(404);
     expect((await call("GET", `/work/threads/${SID}`, { identity: key(["sessions:read"]) })).status).toBe(403);
+  });
+
+  it("a thread's page: Org's, by the thread's id, or session_not_found", async () => {
+    const page = { id: SID, title: "t", sections: [] };
+    const org = { page: vi.fn(async (_p: unknown, sid: string) => (sid === SID ? page : null)) };
+    const call = setup(org);
+    expect(await call("GET", `/work/threads/${SID}/page`, { identity: agent })).toEqual({ status: 200, body: { protocol: 1, page } });
+    expect((await call("GET", "/work/threads/cs_0123456789abcdee/page")).body.error.code).toBe("session_not_found");
+  });
+
+  it("a thread's links: Org's, by the thread's id, or session_not_found", async () => {
+    const links = { id: SID, title: "t", out: [], in: [], highlights: [] };
+    const call = setup({ links: vi.fn(async (_p: unknown, sid: string) => (sid === SID ? links : null)) });
+    expect(await call("GET", `/work/threads/${SID}/links`, { identity: agent })).toEqual({ status: 200, body: { protocol: 1, links } });
+    expect((await call("GET", "/work/threads/cs_0123456789abcdee/links")).body.error.code).toBe("session_not_found");
   });
 
   it("the repository setting is Org's; a session may read it but not change it", async () => {

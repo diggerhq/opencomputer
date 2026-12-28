@@ -7,7 +7,7 @@ description: "A session's events are numbered by `seq` from 1 with no gaps; read
 {"id":"ev_0123456789abcdef","seq":412,"createdAt":"2026-01-01T12:00:00.000Z","sessionId":"cs_0123456789abcdef","turnId":"tn_0123456789ab","actor":{"id":"usr_...","name":"Ada","via":"opc","client":"opc/0.1.0"},"type":"message.received","data":{"input":"Add a test for the empty case","ifBusy":"steer","delivery":"steered","interruptedTurnIds":[],"declinedAskIds":[]}}
 ```
 
-`actor` is who caused the event (`via` is `slack`, `opc`, `dashboard` or `api`), or null. Event types and their `data` fields: [API schema](/reference/api-schema#events). A client must ignore types it does not know.
+`actor` is who caused the event (`via` is `slack`, `opc`, `app` or `api`; `dashboard`, on events recorded before, means `app`), or null. A message's `surfaceId` names the [surface](/api/surfaces) it was typed on. Event types and their `data` fields: [API schema](/reference/api-schema#events). A client must ignore types it does not know.
 
 ## Read a range
 
@@ -46,4 +46,4 @@ With `before`, `hasMore` says there are earlier events and `earlier` is the `bef
 
 Subscribe to `events:<id>` on [Live](/api/live) with the last cursor. Live pushes each new range of events; a client reads over HTTP whenever a pushed range does not start at its cursor. Deltas (`deltas:<id>`) carry text and tool output as they are written: no `seq`, not stored, not replayed, and each block is followed by an event with the whole text (`message.completed`, `reasoning.completed`, `tool.completed`). Types: [API schema](/reference/api-schema#deltas).
 
-{/* Sources: computer/schema/computer-api.v1.json (Event, Delta); services/managed-agents/src/http/api/session-routes.ts (events.list, reset on an unreadable cursor); services/managed-agents/src/actors/session-log/durable-object.ts (events, afterCursor); services/managed-agents/src/http/api/reply.ts (reset); services/managed-agents/src/actors/live/contract.ts; computer/src/api/schema-events.ts (DELTA_DATA); computer/src/api/schema-objects.ts (Actor) */}
+{/* Sources: opc/schema/computer-api.v1.json (Event, Delta); services/managed-agents/src/http/api/session-routes.ts (events.list, reset on an unreadable cursor); services/managed-agents/src/actors/session-log/durable-object.ts (events, afterCursor); services/managed-agents/src/http/api/reply.ts (reset); services/managed-agents/src/actors/live/contract.ts; computer/src/api/schema-events.ts (DELTA_DATA); computer/src/api/schema-objects.ts (Actor) */}

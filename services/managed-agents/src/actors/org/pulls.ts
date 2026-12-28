@@ -12,6 +12,8 @@ import type { MergeMethod, PullRecord } from "./contract.js";
 import { refuse, type MutationRefusal } from "./mutations/outcome.js";
 import { parse } from "./parse-json.js";
 import { readSession, type SessionRec } from "./records.js";
+import { raised } from "./schedule-result.js";
+import { runOnEvent } from "./schedules.js";
 import type { Tx } from "./tx.js";
 import { isMember, seesSession } from "./who-may.js";
 
@@ -93,11 +95,14 @@ export function recordMerge(tx: Tx, r: PullRec, by: string, m: Merged): NonNulla
     tx.sql.exec("UPDATE op SET args = ? WHERE id = ?", JSON.stringify(args), op);
     tx.stamp("op", op);
   }
-  if (r.state !== "merged") tx.sql.exec("UPDATE result SET state = 'merged', state_at = ? WHERE id = ?", tx.now, r.id);
+  const news = r.state !== "merged";
+  if (news) tx.sql.exec("UPDATE result SET state = 'merged', state_at = ? WHERE id = ?", tx.now, r.id);
   const merge = { by: had?.by ?? by, at: had?.at ?? tx.now, ...fact, sha: m.sha ?? had?.sha ?? null, op };
   setPull(tx, r.id, { ...pull, merge });
   // The key `acceptPull` writes for the webhook of the same merge: one occurrence between them.
   tx.occur({ key: `${r.id}:merged`, kind: "result.changed", sessionId: r.session_id, by, audience: r.audience });
+  // The webhook of the same merge finds it merged, and runs nothing again.
+  if (news) runOnEvent(tx, r.session_id, r.id, "pull_request.merged");
   settleReverts(tx, r.ref, by);
   return merge;
 }
@@ -128,9 +133,11 @@ export function recordRevert(tx: Tx, r: PullRec, by: string, v: Reverted): { op:
       tx.version(),
       r.audience,
     );
+    raised(tx, r.session_id);
   } else if (v.merged && own.state !== "merged") {
     tx.sql.exec("UPDATE result SET state = 'merged', state_at = ? WHERE id = ?", tx.now, own.id);
     tx.stamp("result", own.id);
+    runOnEvent(tx, r.session_id, own.id, "pull_request.merged");
   }
   tx.occur({ key: `${r.id}:revert:${String(v.number)}:${String(v.merged)}`, kind: "result.changed", sessionId: r.session_id, by, audience: r.audience });
   return { op: v.merged ? settleReverts(tx, v.url, by) : null };

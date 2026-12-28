@@ -9,6 +9,8 @@ import { STEPS } from "../src/actors/org/schema.js";
 import { sessionRow } from "../src/actors/org/feed-rows.js";
 import { readSession } from "../src/actors/org/records.js";
 import { emptySummary } from "../src/actors/org/summary.js";
+import type { SessionLogRpc } from "../src/actors/session-log/contract.js";
+import { agent, openLog, ORG } from "./session-log-kit.js";
 import { changesAt, transact } from "../src/actors/org/tx.js";
 
 /** Org's transaction helpers and one mutation, on a real Durable Object's storage (spec 35.1, 37.3). */
@@ -89,8 +91,8 @@ describe("Org's transaction", () => {
 
 // ------------------------------------------------------------------ the actor, with fakes for the others
 
-import type { FeedFrame, FeedPush, OrgRpc, SummaryPub } from "../src/actors/org/contract.js";
-import type { Summary } from "../src/actors/session-log/contract.js";
+import type { FeedFrame, FeedPush, OrgRpc, Start, SummaryPub } from "../src/actors/org/contract.js";
+import type { EventsPage, EventsQuery, Summary } from "../src/actors/session-log/contract.js";
 import type { OrgDurableObject, OrgOut } from "../src/actors/org/durable-object.js";
 import type { StoredRepository, TokenMinter } from "../src/actors/org/repository.js";
 import type { Attachments } from "../src/attachments/store.js";
@@ -105,6 +107,8 @@ export type Fakes = {
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   /** The attachments' store (work 126); absent: none is bound. */
   attachments?: Attachments;
+  /** A session's events; absent: it has no log. */
+  events?: (sessionId: string, query: EventsQuery) => Promise<EventsPage>;
 };
 
 /** Run `fn` on the Org named `name`, every call out replaced by a recorder. */
@@ -113,9 +117,9 @@ export async function withActor<T>(name: string, fn: (org: OrgDurableObject, fak
     const org = instance as unknown as OrgDurableObject;
     const rec = (call: string) => async (...args: unknown[]) => void fakes.calls.push([call, ...args]);
     const out: OrgOut = {
-      computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), changed: rec("Computer.changed"), accessCarry: async () => fakes.accessCarry ?? { accessDefault: null, apiAccessDefault: null } }),
-      log: () => ({ setAccess: rec("SessionLog.setAccess"), destroy: rec("SessionLog.destroy"), accept: async (p, entry) => (fakes.calls.push(["SessionLog.accept", entry, p]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
-      slack: () => ({ announce: async (child) => (fakes.calls.push(["Slack.announce", child]), { threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify") }),
+      computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), setSurfaces: rec("Computer.setSurfaces"), changed: rec("Computer.changed"), accessCarry: async () => fakes.accessCarry ?? { accessDefault: null, apiAccessDefault: null } }),
+      log: (id) => ({ setAccess: rec("SessionLog.setAccess"), destroy: rec("SessionLog.destroy"), events: async (query) => (fakes.events ? fakes.events(id, query) : ({ ok: false, code: "not_found" } as never)), accept: async (p, entry) => (fakes.calls.push(["SessionLog.accept", entry, p]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
+      slack: () => ({ announce: async (child) => (fakes.calls.push(["Slack.announce", child]), { threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify"), sessionGone: rec("Slack.sessionGone") }),
       live: () => ({ publish: async (stream, frame) => (fakes.calls.push(["Live.publish", stream, frame]), { head: "" }) }),
       created: rec("usage.created"),
       installationIndexed: rec("installation.indexed"),
@@ -229,7 +233,7 @@ describe("Org: session access (spec 36.2)", () => {
         expect((await org.access("cs_0000000000000040"))?.writers).toBe("members");
         await org.alarm();
         expect(sql.exec("SELECT purpose FROM _alarm WHERE purpose = 'accessCarry'")).toEqual([]);
-        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 } });
+        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, slackFiles: "copy" });
         await org.createSession(a, { id: "cs_0000000000000041", origin: slackOrigin });
         expect((await org.access("cs_0000000000000041"))?.writers).toEqual(["user:usr_a"]);
         // An explicit list is kept; an API session is unaffected.
@@ -239,7 +243,7 @@ describe("Org: session access (spec 36.2)", () => {
         fakes.accessCarry = { accessDefault: "open", apiAccessDefault: "owner" };
         sql.exec("INSERT INTO _alarm (purpose, at) VALUES ('accessCarry', 0)");
         await org.alarm();
-        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 } });
+        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, slackFiles: "copy" });
         expect(sql.exec("SELECT slack_access_default AS v FROM meta")).toEqual([{ v: "owner" }]);
       },
       fakes,
@@ -299,7 +303,7 @@ describe("Org: session access (spec 36.2)", () => {
       expect(fakes.calls.filter((c) => c[0] === "Computer.changed")).toEqual([]);
       expect(await org.setSettings(admin, { ci: whole })).toEqual({
         ok: true,
-        settings: { apiAccessDefault: "owner", ci: { enabled: true, overflow: false, overflowCapUsd: 120 } },
+        settings: { apiAccessDefault: "owner", ci: { enabled: true, overflow: false, overflowCapUsd: 120 }, slackFiles: "copy" },
       });
       expect(await org.ciSettings()).toEqual({ enabled: true, overflow: false, overflowCapUsd: 120 });
       expect((await org.forHost("ci-settings")).ci).toEqual({ enabled: true, overflow: false, overflowCapUsd: 120 });
@@ -316,10 +320,10 @@ describe("Org: session access (spec 36.2)", () => {
     await withActor("access-default", async (org) => {
       const a = member("usr_a", "access-default");
       const admin = { ...member("usr_boss", "access-default"), admin: true };
-      expect(await org.settings(a)).toEqual({ apiAccessDefault: "owner", ci: { enabled: false, overflow: true, overflowCapUsd: 50 } });
+      expect(await org.settings(a)).toEqual({ apiAccessDefault: "owner", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, slackFiles: "copy" });
       expect(await org.setSettings(a, { apiAccessDefault: "org" })).toMatchObject({ ok: false, code: "admin_required", status: 403 });
       expect(await org.setSettings(admin, { apiAccessDefault: "everyone" as never })).toMatchObject({ ok: false, code: "invalid_request", field: "apiAccessDefault" });
-      expect(await org.setSettings(admin, { apiAccessDefault: "org" })).toEqual({ ok: true, settings: { apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 } } });
+      expect(await org.setSettings(admin, { apiAccessDefault: "org" })).toEqual({ ok: true, settings: { apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, slackFiles: "copy" } });
       expect(await org.createSession(a, { id: SID })).toMatchObject({ ok: true, session: { access: { mode: "org", people: [] } } });
       expect(await org.getSession(member("usr_b", "access-default"), SID)).toMatchObject({ ok: true, session: { canManageAccess: false } });
       // A Slack session is its owner's whatever the default, and takes no `access`.
@@ -439,6 +443,51 @@ describe("Org: session access (spec 36.2)", () => {
     });
   });
 
+  const started = (s: Start | null) => {
+    if (!s?.bot) throw new Error("not a bot's start");
+    return s;
+  };
+
+  it("starts a thread's own agent, and nobody else, from its summary; a bot's also from its Doc and what is open under it", async () => {
+    await withActor("start", async (org, _fakes, sql) => {
+      const a = member("usr_a", "start");
+      const agentOf = (id: string): Principal => ({ ...a, subject: id, kind: "agent", via: "agent", audiences: [], session: id });
+      const [open, over, below] = ["cs_0000000000000051", "cs_0000000000000052", "cs_0000000000000053"] as const;
+      await org.createSession(a, { id: SID });
+      await org.createSession(agentOf(SID), { id: open, input: "Look" });
+      await org.createSession(agentOf(SID), { id: over, input: "Look too" });
+      await org.createSession(agentOf(open), { id: below, input: "Look closer" });
+      await org.mutate(a, { name: "thread.done", args: { sid: over }, idem: "d1" });
+      await org.mutate(agentOf(SID), { name: "doc.save", args: { sid: SID, baseRev: 0, text: "Kept" }, idem: "s1" });
+      sql.exec("UPDATE session SET page_summary = 'Minds the inbox' WHERE id = ?", SID);
+
+      expect(await org.start(agentOf(SID), SID)).toEqual({ bot: false, summary: "Minds the inbox" });
+      await org.mutate(a, { name: "thread.bot", args: { sid: SID, bot: true }, idem: "b1" });
+      expect(await org.start(agentOf(SID), SID)).toMatchObject({ bot: true, summary: "Minds the inbox", doc: { rev: 1, by: `agent:${SID}`, text: "Kept", length: 4 }, open: 3 });
+      expect(started(await org.start(agentOf(SID), SID)).threads.map((t) => [t.id, t.parent])).toEqual(expect.arrayContaining([[SID, null], [open, SID], [below, open]]));
+      const long = `${"a".repeat(24_000)}TAIL`;
+      await org.mutate(a, { name: "doc.save", args: { sid: SID, baseRev: 1, text: long, spans: [] }, idem: "s2" });
+      expect(started(await org.start(agentOf(SID), SID)).doc).toEqual({ rev: 2, by: "user:usr_a", text: "a".repeat(24_000), length: 24_004 });
+      for (const other of [a, agentOf(open), { ...agentOf(SID), role: "actor" as never, session: over }]) expect(await org.start(other, SID)).toBeNull();
+    });
+  });
+
+  it("lists more threads than a query has parameters for, and says how many it leaves out of a bot's start", async () => {
+    await withActor("many", async (org, _fakes, sql) => {
+      const a = member("usr_a", "many");
+      await org.createSession(a, { id: SID });
+      const columns = sql.exec<{ name: string }>("PRAGMA table_info(session)").map((c) => c.name);
+      const from = columns.map((c) => (c === "id" ? "printf('cs_%016d', n + 1000)" : c === "parent_session" ? "s.id" : `s.${c}`)).join(", ");
+      sql.exec(`WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < 300) INSERT INTO session (${columns.join(", ")}) SELECT ${from} FROM k, session s WHERE s.id = ?`, SID);
+      const agent: Principal = { ...a, subject: SID, kind: "agent", via: "agent", audiences: [], session: SID };
+      expect((await org.overview(agent)).threads).toHaveLength(301);
+      sql.exec("UPDATE session SET bot = 1 WHERE id = ?", SID);
+      sql.exec("UPDATE session SET blocked = 1 WHERE id = 'cs_0000000000001300'");
+      const start = started(await org.start(agent, SID));
+      expect([start.open, start.threads.length, start.threads[1]]).toMatchObject([300, 101, { id: "cs_0000000000001300", state: "needs_you" }]);
+    });
+  });
+
   it("lets a key read and change its member's sessions with sessions:read alone, and keeps Work for work:read (spec 34.3)", async () => {
     await withActor("access-key", async (org, _fakes, sql) => {
       const a = member("usr_a", "access-key");
@@ -550,7 +599,7 @@ describe("Org.mutate", () => {
 
       // A retry, from a new sign-in too, is the first reply; nothing is applied again.
       const again = { ...a, credential: { id: "ses_other", expiresAt: null } };
-      expect(await org.mutate(again, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "Tab A" }, idem: "ib_a" })).toEqual(renamed);
+      expect(await org.mutate(again, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "Tab A" }, idem: "ib_a" })).toEqual({ ...renamed, replayed: true });
       expect(sql.exec("SELECT version FROM meta")).toEqual([{ version: 4 }]);
 
       // A refusal is the reply and leaves nothing behind: the next mutation applies.
@@ -565,7 +614,7 @@ describe("Org.mutate", () => {
       const key = { ...a, kind: "key" as const, credential: { id: "key_1", expiresAt: null } };
       const once = await org.mutate(key, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "By key" }, idem: "k1" });
       expect(once).toMatchObject({ protocol: 1 });
-      expect(await org.mutate(key, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "By key" }, idem: "k1" })).toEqual(once);
+      expect(await org.mutate(key, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "By key" }, idem: "k1" })).toEqual({ ...once, replayed: true });
       expect(sql.exec("SELECT version FROM meta")).toEqual([{ version: 6 }]);
       expect(await org.mutate(key, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "Other" }, idem: "k1" })).toEqual({ error: { code: "idempotency_conflict" } });
     });
@@ -658,6 +707,29 @@ describe("Org's knowledge repository", () => {
 import { age } from "../src/actors/org/work.js";
 
 describe("Org: a thread under another, a pull request and the work reads", () => {
+  it("starts a thread for an agent that may not act on it, and its log takes the first turn", async () => {
+    const [starter, other] = ["cs_0000000000000090", "cs_0000000000000091"];
+    // Not under the agent: at the top level, and under another top-level thread of its owner.
+    for (const [parent, id] of [[null, "cs_0000000000000092"], [other, "cs_0000000000000093"]] as const) {
+      const org = `starts-${parent ?? "top"}`;
+      const { sent, access } = await withActor(org, async (actor) => {
+        const sent: Parameters<SessionLogRpc["accept"]>[] = [];
+        const log = actor.out.log;
+        actor.out = { ...actor.out, log: (sid) => ({ ...log(sid), accept: async (...args) => (sid === id && sent.push(args), log(sid).accept(...args)) }) };
+        await actor.createSession(member("usr_a", org), { id: starter });
+        await actor.createSession(member("usr_a", org), { id: other });
+        expect(await actor.createSession(agent(starter, { org }), { id, input: "Look into it", parent })).toMatchObject({ ok: true, acts: false });
+        await actor.drain();
+        return { sent, access: await actor.access(id) };
+      });
+      expect(sent).toHaveLength(1);
+      const [p, entry, opts] = sent[0]!;
+      const log = await openLog({ access });
+      expect(await log.stub.accept({ ...p, org: ORG }, entry)).toEqual({ ok: false, code: "forbidden" });
+      expect(await log.stub.accept({ ...p, org: ORG }, entry, opts)).toMatchObject({ ok: true, duplicate: false });
+    }
+  });
+
   it("starts a thread under the caller with no role, applies the rules and answers the reads", async () => {
     await withActor("work", async (org, fakes, sql) => {
       const a = member("usr_a", "work");
@@ -688,7 +760,7 @@ describe("Org: a thread under another, a pull request and the work reads", () =>
       await org.acceptPull({ url, state: "merged", checks: null, title: "Login PR", at: Date.now() });
       expect(sql.exec("SELECT done_by, outcome, done_at IS NOT NULL AS done FROM session WHERE id = ?", thread)).toEqual([{ done_by: "rule:pr-merged", outcome: "done", done: 1 }]);
       expect(sql.exec("SELECT state FROM result WHERE id = 'res_0001'")).toEqual([{ state: "merged" }]);
-      await org.acceptSummary(pub(thread, 2, { status: "running", lastSeq: 5 }, [{ epoch: 1, seq: 5, kind: "message.received", by: "user:usr_a", at: Date.now() }]));
+      await org.acceptSummary(pub(thread, 2, { status: "running", lastSeq: 5 }, [{ epoch: 1, seq: 5, kind: "message.received", by: "user:usr_a", at: Date.now() + 1 }]));
       expect(sql.exec("SELECT done_at FROM session WHERE id = ?", thread)).toEqual([{ done_at: null }]);
 
       // One wake, as one turn when it is due, saying whose turn ended and that a person wrote since.
@@ -792,7 +864,7 @@ describe("Org: a merge made with the button (work 118)", () => {
       expect(lines(sql)).toMatchObject([{ name: "result.merge", by: "user:usr_a" }]);
       const reply = await org.mutate(a, { ...start, merge: facts });
       expect(reply).toMatchObject({ protocol: 1, value: { op: lines(sql)[0]!.id, method: "squash", base: "main", branchDeleted: true } });
-      expect(await org.mutate(a, { ...start, merge: facts })).toEqual(reply);
+      expect(await org.mutate(a, { ...start, merge: facts })).toEqual({ ...reply, replayed: true });
       expect(await org.mergeStart(a, id, start)).toMatchObject({ ok: true, replay: reply });
       const row = (await org.result(a, id))!;
       expect(row).toMatchObject({ state: "merged", pull: { merge: { by: "user:usr_a", method: "squash", base: "main", branchDeleted: true, sha: "b".repeat(40) } } });
@@ -905,7 +977,7 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
       expect(wakeRows()).toEqual([]);
       await org.acceptSummary(pub(thread, 2, { status: "idle", lastSeq: 2, lastText: "Opened it." }, occ(2, "turn.completed", `agent:${agentSession}`)));
       const [first] = wakeRows();
-      expect(first).toMatchObject({ sessionId: agentSession, fromN: expect.any(Number), tries: 0 });
+      expect(first).toMatchObject({ sessionId: agentSession, ns: [expect.any(Number)], tries: 0 });
       expect(first!.id).toMatch(/^tn_[0-9a-z]{12}$/);
       expect(first!.at).toBeGreaterThan(Date.now() + 15_000);
       // A message is not a turn's end, and the parent's own act wakes nobody.
@@ -913,7 +985,7 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
       await org.acceptSummary(pub(thread, 4, { status: "idle", lastSeq: 4 }, occ(4, "ask.opened", "platform:reply")));
       const [merged, ...more] = wakeRows();
       expect(more).toEqual([]);
-      expect(merged).toMatchObject({ id: first!.id, fromN: first!.fromN, toN: first!.fromN + 2, at: first!.at });
+      expect(merged).toMatchObject({ id: first!.id, ns: [first!.ns[0], first!.ns[0] + 2], at: first!.at });
       // The parent's own turns wake nobody: it is at the top level.
       await org.acceptSummary(pub(agentSession, 1, { status: "idle", lastSeq: 1 }, occ(1, "turn.completed", `report:${thread}`)));
       expect(wakeRows()).toHaveLength(1);
@@ -943,13 +1015,24 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
 
       // What comes after it is a new wake; a Done parent is not woken.
       await org.acceptSummary(pub(thread, 5, { status: "idle", lastSeq: 5 }, occ(5, "turn.failed", null)));
-      expect(wakeRows()).toMatchObject([{ fromN: first!.fromN + 4, toN: first!.fromN + 4 }]);
+      expect(wakeRows()).toMatchObject([{ ns: [first!.ns[0] + 4] }]);
       sql.exec("DELETE FROM _owed WHERE call = 'SessionLog.wake'");
       await org.mutate(a, { name: "thread.done", args: { sid: agentSession } });
       await org.mutate(a, { name: "thread.reopen", args: { sid: thread } });
       sql.exec("UPDATE session SET done_at = 1 WHERE id = ?", agentSession);
       await org.acceptSummary(pub(thread, 6, { status: "idle", lastSeq: 6 }, occ(6, "turn.completed", null)));
       expect(wakeRows()).toEqual([]);
+    });
+  });
+
+  it("lets go, at the alarm its migration armed, of a thread the removed limit on unattended turns held", async () => {
+    await withActor("held", async (org, _fakes, sql) => {
+      const id = "cs_0000000000000080";
+      await org.createSession(member("usr_a", "held"), { id, input: "Keep it running" });
+      sql.exec("UPDATE session SET held = '{\"ns\":[],\"runs\":[],\"until\":null}' WHERE id = ?", id);
+      STEPS.find((step) => step.name === "letHeldGo")!(sql);
+      await org.alarm();
+      expect(sql.exec("SELECT held FROM session WHERE id = ?", id)).toEqual([{ held: null }]);
     });
   });
 

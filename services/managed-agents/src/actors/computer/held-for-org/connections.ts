@@ -75,6 +75,8 @@ export interface ConnectionDeps {
   threadUrl: (session: Session) => string | undefined;
   /** The owners' connections the computer can use, with their grants. */
   owned: (ownerUserIds: string[]) => Promise<OwnComputerConnection[]>;
+  /** The names a thread's grant may be stored under, its runner key first: a revoke deletes them in this order (durable-object.ts). */
+  threadNames: (subject: string) => string[];
   /** Revokes one grant of a connection one of the owners owns; how many were revoked. */
   revoke: (input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }) => Promise<number>;
   /** Moves every connection one owner has to another (a Slack user's to their dashboard user); how many moved. */
@@ -424,7 +426,13 @@ export class ComputerConnections {
    */
   async revoke(value: string, userId: string): Promise<{ text: string; blocks: Block[] }> {
     const d = decodeRevoke(value);
-    const revoked = d ? await this.deps.revoke({ connectionId: d.c, ownerUserIds: this.owners(userId), scope: d.sc, subject: d.su }) : 0;
+    let revoked = 0;
+    if (d) {
+      const ownerUserIds = this.owners(userId);
+      for (const subject of d.sc === "session" ? this.deps.threadNames(d.su) : [d.su]) {
+        revoked += await this.deps.revoke({ connectionId: d.c, ownerUserIds, scope: d.sc, subject });
+      }
+    }
     const note = revoked ? "Revoked. The computer can no longer use it there." : "Nothing to revoke: that grant is gone, or the connection is not yours.";
     return { text: note, blocks: [{ type: "context", elements: [text(note)] }, ...(await this.listBlocks(userId))] };
   }
@@ -440,7 +448,14 @@ export class ComputerConnections {
       const who = c.displayName && c.displayName !== c.label ? ` (${escapeMrkdwn(c.displayName)})` : "";
       blocks.push({ type: "section", text: text(`*${serviceName(c.service)}* \`${escapeMrkdwn(c.label)}\`${who}`) });
       if (!c.grants.length) blocks.push({ type: "context", elements: [text("Not granted anywhere.")] });
+      // A thread granted under both its names is one line, and its Revoke takes both.
+      const listed = new Set<string>();
       for (const g of c.grants) {
+        if (g.scope === "session") {
+          const thread = this.deps.threadNames(g.subject)[0]!;
+          if (listed.has(thread)) continue;
+          listed.add(thread);
+        }
         // Slack allows 50 blocks; the last says how to see the rest.
         if (blocks.length >= 48) {
           blocks.push({ type: "context", elements: [text("More grants than fit here: the Computer page on the dashboard lists them all.")] });
@@ -465,7 +480,7 @@ export class ComputerConnections {
   private where(g: { scope: ComputerGrantScope; subject: string }, userId: string): string {
     if (g.scope === "everyone") return "Everyone on the computer";
     if (g.scope === "user") return g.subject === userId ? "All your threads" : `<@${g.subject}>'s threads`;
-    const session = this.deps.session(g.subject);
+    const session = this.deps.session(this.deps.threadNames(g.subject)[0]!);
     const url = session ? this.deps.threadUrl(session) : undefined;
     return url ? `<${url}|A thread>` : session ? "A thread" : "A thread that has ended";
   }

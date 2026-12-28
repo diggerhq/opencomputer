@@ -9,15 +9,12 @@
 // refusal is told, never worked around; every write carries the tool call's
 // id; each acts on the caller's own thread, never on another.
 
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import path from 'node:path';
 import { z } from 'zod';
 import reviewJson from '../../schema/review.v1.json' with { type: 'json' };
 import { mintId } from '../session-ids.js';
 import { type MutationArgs, NEED_OPTIONS_MAX } from './mutation-table.js';
 import { tool, type CalvinTool } from './tool.js';
-import { answer, keyOf, mutate, type Work } from './work.js';
+import { answer, explain, keyOf, mutate, type Work } from './work.js';
 
 /** `{ head, parts }` of a review summary: the SDK's schema (sdks/typescript/src/computer/review.ts), from the copy its `npm run schema` writes here. */
 export const reviewSummary = z.fromJSONSchema(reviewJson as z.core.JSONSchema.JSONSchema) as z.ZodObject;
@@ -38,6 +35,10 @@ export function needArgs(sid: string, a: { what: string; options?: Array<{ label
   return { sid, what: a.what, ...(options ? { options } : {}), ...(recommend !== undefined ? { recommend } : {}), ...(a.holds?.trim() ? { holds: a.holds.trim() } : {}) };
 }
 
+/** Models may return text written between tool calls only as condensed thinking, which is not saved as a message. */
+const REPLY_LAST =
+  'When your other tool calls are done, write your full reply as your last message, with everything they need to answer. Text you wrote before this call may not have reached them, so do not refer back to it.';
+
 export function workTools(w: Work): CalvinTool[] {
   const own = () => w.session().id;
   const tools = [
@@ -45,7 +46,9 @@ export function workTools(w: Work): CalvinTool[] {
       'need_you',
       'Say this thread cannot go on with something until the person decides or does it: `what`, in one line, as they read it on their home. Call it before you end a turn that asks them to ' +
         'approve, choose or answer (a spec or plan to approve, a question): nothing else raises it, and a question left only in your reply goes unseen. ' +
-        `Give up to ${NEED_OPTIONS_MAX} \`options\` when the answer is a choice (each a short label and, optionally, what it leads to), \`recommend\` the one you would pick, and say in \`holds\` what waits on the answer. ` +
+        'The need shows only `what`: what they need to answer or act on (the command to run, the plan, the choices) goes in your reply, never only here. ' +
+        'Write that reply in full after this call, as your last message, with no tool call after it: text written before a tool call may not reach the person. ' +
+        `Give up to ${NEED_OPTIONS_MAX} \`options\` when the answer is a choice (each a short label, without a link to a thread, and, optionally, what it leads to), \`recommend\` the one you would pick, and say in \`holds\` what waits on the answer. ` +
         'Do not go on with what it holds until they answer. You may have more than one open; each stays open until they answer or you withdraw it (withdraw_need). Returns the need\'s id.',
       {
         what: z.string().min(1).max(500).describe('One line: what you need from the person'),
@@ -67,7 +70,8 @@ export function workTools(w: Work): CalvinTool[] {
         answer('not raised', async () => {
           const r = await mutate(w, 'thread.attention', needArgs(own(), a), { key: keyOf(call) });
           const id = r?.value?.needId;
-          return typeof id === 'string' ? `Raised the need ${id}; it stays open until the person answers or you withdraw it.` : 'Marked as needing the person.';
+          const raised = typeof id === 'string' ? `Raised the need ${id}; it stays open until the person answers or you withdraw it.` : 'Marked as needing the person.';
+          return `${raised} ${REPLY_LAST}`;
         }),
       always,
     ),
@@ -94,11 +98,15 @@ export function workTools(w: Work): CalvinTool[] {
     ),
     tool(
       'propose_done',
-      'Say this thread\'s work is finished: it shows as finished, not confirmed, and the person marks it Done or tells you more. `outcome`: what was achieved, in one line. Done is theirs; you never mark it yourself.',
+      'Say this thread\'s work is finished: it shows as finished, not confirmed, and the person marks it Done or tells you more. ' +
+        'Finished is when the person can stop holding it, not when your part is: a pull request still to merge, a rollout to check or a question still open is work left, which the thread should keep showing. ' +
+        '`outcome`: what was achieved, in one line. Marking this thread Done is theirs, never yours. A bot does not end, so it does not propose it.',
       { outcome: z.string().min(1).max(500).optional().describe('One line: what was done') },
       ({ outcome }, call) =>
         answer('not proposed', async () => {
-          await mutate(w, 'proposal.create', { proposalId: mintId('prp'), kind: 'done', target: own(), what: outcome?.trim() || 'Finished' }, { key: keyOf(call) });
+          await mutate(w, 'proposal.create', { proposalId: mintId('prp'), kind: 'done', target: own(), what: outcome?.trim() || 'Finished' }, { key: keyOf(call) }).catch(
+            explain({ is_bot: 'this thread is a bot, which does not end; say what you did in your reply' }),
+          );
           return 'Proposed done; the person decides.';
         }),
       always,
@@ -133,27 +141,4 @@ export function workTools(w: Work): CalvinTool[] {
     ),
   ];
   return tools as CalvinTool[];
-}
-
-/**
- * `send_file` on a session with no Slack surface (section 41): the file is a result on the thread,
- * which the dashboard reads from the workspace by its path. A file outside the workspace (the temp
- * directory, where render scripts write) is copied into `.sent/` at the workspace's root, beside
- * the repositories and in none of them, under its content's hash: sending it again is the same result.
- */
-export async function fileResult(w: Work, cwd: string, f: { path: string; title?: string; filename: string }): Promise<void> {
-  const ref = f.path.startsWith(`${cwd}/`) ? f.path.slice(cwd.length + 1) : await keep(cwd, f.path, f.filename);
-  const kind = /\.(md|mdx|txt|pdf|docx?|html?)$/i.test(f.filename) ? 'document' : 'file';
-  await mutate(w, 'result.add', { resultId: mintId('res'), sid: w.session().id, kind, ref, title: f.title ?? f.filename }, { key: `file:${kind}:${ref}` });
-}
-
-/** A copy of `file` in the workspace's `.sent/`; its path there, relative to `cwd`. */
-async function keep(cwd: string, file: string, filename: string): Promise<string> {
-  const data = await readFile(file);
-  const ref = path.join('.sent', createHash('sha256').update(data).digest('hex').slice(0, 16), filename);
-  await mkdir(path.dirname(path.join(cwd, ref)), { recursive: true });
-  // Kept for the dashboard, not the person's repository: git ignores the whole directory.
-  await writeFile(path.join(cwd, '.sent', '.gitignore'), '*\n');
-  await writeFile(path.join(cwd, ref), data);
-  return ref;
 }

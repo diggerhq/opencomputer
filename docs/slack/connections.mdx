@@ -85,7 +85,7 @@ A grant for everyone covers every session on the organization's computer. Only a
 
 The connection's owner or an organization admin can revoke a grant.
 
-These commands call `/v1/computer/service-connections`: `GET` lists grants, `POST` with `connectionId` grants to everyone, and `DELETE` with `connectionId`, `scope` (`session`, `user` or `everyone`) and `subject` (the session key or Slack user ID; none for `everyone`) revokes one grant. The computer's own key cannot grant or revoke: the route answers `403` `The computer's connections are managed by people, from the dashboard or Slack`.
+These commands call `/v1/computer/service-connections`: `GET` lists grants, `POST` with `connectionId` grants to everyone, and `DELETE` with `connectionId`, `scope` (`session`, `user` or `everyone`) and `subject` (the session key or its `cs_` id, or the Slack user ID; none for `everyone`) revokes one grant. The computer's own key cannot grant or revoke: the route answers `403` `The computer's connections are managed by people, from the dashboard or Slack`.
 
 ## In the session
 

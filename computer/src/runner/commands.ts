@@ -4,6 +4,7 @@
 // not reach the session.
 
 import type { PermissionMode } from '../protocol.js';
+import type { Display } from './display.js';
 import type { Harness } from './harness/types.js';
 import { bootCommit, latestRelease, staleNote } from '../build.js';
 import { gitDiff } from '../workspace.js';
@@ -11,6 +12,7 @@ import { helpText } from './help.js';
 import { switchEffort, switchModel, switchSpeed } from './model-switch.js';
 import type { SessionHooks, SessionInfo } from './session.js';
 import type { Surface } from './api/surface.js';
+import type { By } from './api/tap.js';
 
 export const MODE_ALIASES: Record<string, PermissionMode> = {
   default: 'default',
@@ -29,39 +31,41 @@ export interface CommandHost {
   info: SessionInfo;
   hooks: SessionHooks;
   thread: Surface;
+  display: Pick<Display, 'kept'>;
   isBusy: boolean;
   threadId: string;
   model: string;
   say(text: string): Promise<void>;
-  interrupt(): Promise<void>;
+  interrupt(by?: By): Promise<void>;
   stopAgents(): Promise<number>;
-  setMode(mode: PermissionMode): Promise<void>;
+  setMode(mode: PermissionMode, by?: By): Promise<void>;
   updateContextBar(): Promise<void>;
   ensureHarness(): Harness;
-  persist(): void;
+  persist(by?: By): void;
   statusLine(): string;
 }
 
-export async function runCommand(s: CommandHost, cmd: string | undefined, arg: string) {
+/** `user`: the Slack user who typed it. */
+export async function runCommand(s: CommandHost, cmd: string | undefined, arg: string, user: string) {
   switch (cmd?.toLowerCase()) {
     case 'help':
       return s.say(helpText(s.model, s.info.mode));
     case 'stop':
     case 'esc':
       if (/^agents?$/i.test(arg)) return stopAgents(s);
-      return s.interrupt();
+      return s.interrupt(user);
     case 'mode': {
       const mode = MODE_ALIASES[arg.toLowerCase()];
       if (!mode) return s.say(`modes: ${Object.keys(MODE_ALIASES).join(', ')}`);
-      await s.setMode(mode);
+      await s.setMode(mode, user);
       return s.say(`mode → \`${mode}\``);
     }
     case 'model':
-      return switchModel(s, arg);
+      return switchModel(s, arg, user);
     case 'effort':
-      return switchEffort(s, arg);
+      return switchEffort(s, arg, user);
     case 'speed':
-      return switchSpeed(s, arg);
+      return switchSpeed(s, arg, user);
     case 'status':
       return s.say(
         s.statusLine() +
@@ -72,7 +76,7 @@ export async function runCommand(s: CommandHost, cmd: string | undefined, arg: s
       const d = await gitDiff(s.info.cwd);
       if (!d) return s.say('no changes');
       if (s.info.kind === 'channel') await s.thread.setDiffView(d);
-      return s.say('```\n' + d.slice(0, 11000) + '\n```');
+      return s.say('```\n' + s.display.kept(d).slice(0, 11000) + '\n```');
     }
     case 'restart':
       return restart(s);
