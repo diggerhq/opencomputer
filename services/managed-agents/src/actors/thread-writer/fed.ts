@@ -148,7 +148,9 @@ export class Fed {
     const say = (call: Call): void => {
       const n = chars(call);
       const last = n > 0 ? at() : undefined;
-      const first = n > 0 ? (this.covered ?? (last ? { item: last.item, offset: Math.max(0, last.offset - n) } : undefined)) : undefined;
+      // As the runner marks its own calls (`text-source.ts`): from where the text heard before this call ended to
+      // where it ends now. Positions heard, an upper bound of what the call shows, not a count of its characters.
+      const first = last ? (this.covered && this.covered.item === last.item && this.covered.offset <= last.offset ? this.covered : { item: last.item, offset: 0 }) : undefined;
       if (last) this.covered = last;
       this.o.emit("shadow.call", {
         method: call.method,

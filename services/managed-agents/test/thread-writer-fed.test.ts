@@ -63,7 +63,7 @@ class World {
       emit: (event, fields) => void this.emitted.push({ event, fields: (fields ?? {}) as Record<string, unknown> }),
       log: async (_session, after: At) => {
         const end = this.log.at(-1)?.seq ?? 0;
-        if (after.epoch < this.epoch) return { reset: { epoch: this.epoch, seq: Math.min(after.seq, end) } };
+        if (after.seq > end) return { reset: { epoch: this.epoch, seq: end } };
         const events = this.log.filter((e) => e.seq > after.seq);
         return { epoch: this.epoch, events, more: false };
       },
@@ -141,9 +141,12 @@ describe("the feed in the thread writer", () => {
 
     // All of the block is covered, by where it lies: the calls' characters add up to it, and the last one ends at its end.
     const carried = world.shadow.filter((c) => c.text_chars);
-    expect(carried.reduce((n, c) => n + (c.text_chars as number), 0)).toBe(words(1, 10).join("").trimEnd().length);
+    expect(carried.reduce((n, c) => n + (c.text_chars as number), 0)).toBe(words(1, 10).join("").length);
     expect(carried.at(-1)).toMatchObject({ last_item: "b1" });
     expect(carried[0]).toMatchObject({ first_item: "b1", first_offset: 0 });
+    // Each begins where the one before ended, as the runner's `surface.call` marks do: positions heard, not characters sent.
+    for (const [i, c] of carried.entries()) if (i) expect(c.first_offset).toBe(carried[i - 1]!.last_offset);
+    expect(carried.at(-1)!.last_offset).toBe(words(1, 10).join("").length);
 
     // The fold is kept as it is when it sends: what a platform that held the thread would store.
     expect(read(world.sql)).toMatchObject({ cursor: 3, holder: "runner", generation: 0 });
@@ -162,7 +165,11 @@ describe("the feed in the thread writer", () => {
 
     expect(world.shadow).toEqual([]);
     expect(world.text).toBe(words(1, 10).join("").trim());
-    expect(world.sent.map((c) => c.method), "one fold, one sender: the calls are the ones shadow said").toEqual(shadowed.shadow.map((c) => c.method));
+    // One fold, one sender: the same kinds of call in the same order. Not the same number of appends: shadow's calls
+    // are answered at once, Slack's after a while, and text that came while a call was out goes with the next.
+    const runs = (methods: string[]) => methods.filter((m, i) => m !== methods[i - 1]);
+    expect(runs(world.sent.map((c) => c.method))).toEqual(runs(shadowed.shadow.map((c) => c.method as string)));
+    expect(world.sent.length).toBeLessThanOrEqual(shadowed.shadow.length);
     expect(read(world.sql)).toMatchObject({ cursor: 3, holder: "platform", generation: 1 });
   });
 
@@ -187,7 +194,7 @@ describe("the feed in the thread writer", () => {
     await world.stream("b1", words(1, 5));
     const said = world.shadow.length;
     world.take();
-    await world.append([said_("b1", 1, 5), done]);
+    await world.append([ev("message.completed", { blockId: "b1", text: words(1, 5).join("") }), done]);
     await tick(5_000);
     expect(world.shadow.length).toBe(said);
     expect(JSON.stringify(world.sent)).not.toContain("shadow.");
@@ -237,4 +244,3 @@ describe("the feed in the thread writer", () => {
   });
 });
 
-const said_ = said;
