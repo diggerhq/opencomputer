@@ -442,6 +442,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private billingRun?: Promise<void>;
   /** Frozen, arriving or in use (move.ts). Set last in the constructor: the door stays open while the object is built. */
   private move?: MoveState;
+  private runningAlarm = false;
   private copying?: Promise<Arrival>;
 
   constructor(ctx: DurableObjectState, env: ComputerEdgeEnv) {
@@ -763,6 +764,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   // ------------------------------------------------------------------ the move (move.ts, design 029)
 
+  /** The organization this object is named for, under the rule's name or the old one; null for the pool's and the routing objects. */
+  private namedOrganization(): string | null {
+    const named = this.ctx.id.name;
+    if (!named || named.startsWith("computer-")) return null;
+    return named.startsWith("machine:") ? named.slice("machine:".length) : named;
+  }
+
   /** The names a move may run between: the organization's id, and the rule's name for its machine. */
   private static movable(from: string, to: string): boolean {
     return to === `machine:${from}` || from === `machine:${to}`;
@@ -777,7 +785,12 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (!state.movedTo && !state.arrivingFrom) {
       if (!ComputerDurableObject.movable(this.ctx.id.name ?? "", to)) throw new Error("move: not this object's other name");
       const lifecycle = this.lifecycle.row()?.state;
-      // A billing tick consumes its alarm before awaiting delivery and restores it afterwards.
+      // A consumed alarm must finish restoring its due times. An adopted pool slot is
+      // already ready while its previous owner is still handing over the host.
+      if (this.runningAlarm) throw new Error("move: busy (alarm)");
+      if (this.ensuring || this.setting("assignPendingSince")) throw new Error("move: busy (assignment)");
+      if (this.reconciling) throw new Error("move: busy (size)");
+      // Billing continues after the alarm method returns.
       if (this.billingRun) throw new Error("move: busy (billing)");
       if (lifecycle && MOVE_REFUSED_IN.has(lifecycle)) throw new Error(`move: busy (${lifecycle})`);
       const running = [...this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE status IN ('starting', 'busy') OR subagents > 0 OR active_turn_id IS NOT NULL")][0]?.n ?? 0;
@@ -890,6 +903,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (stored) return { ...(JSON.parse(stored.value) as Arrival), outcome: "already" };
     const self = this.ctx.id.name ?? "";
     if (!ComputerDurableObject.movable(from, self)) throw new Error("move: not this object's other name");
+    // A machine born here has no arrival receipt. Its empty predecessor must
+    // never be copied over it, even before the first call binds the account.
+    if ([...sql.exec("SELECT 1 FROM _move WHERE key = 'settled'")].length) {
+      const bound = this.setting("accountId");
+      if (bound && bound !== from) throw new Error("move: this object is in use");
+      return { outcome: "already", rows: 0, pages: 0, ms: 0 };
+    }
     if (!state.arrivingFrom && state.movedTo !== from && (this.setting("accountId") || this.lifecycle.row())) throw new Error("move: this object is in use");
     // Concurrent operator retries must not both clear, page and commit the same tables.
     if (this.copying) return this.copying;
@@ -938,7 +958,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const stored = (key: string) => [...sql.exec<{ value: string }>("SELECT value FROM _move WHERE key = ?", key)][0]?.value ?? null;
     const arrival = stored("arrival");
     const emptied = stored("emptiedAt");
-    return { movedTo: this.move!.movedTo, arrivingFrom: this.move!.arrivingFrom, asked: stored("asked"), emptiedAt: emptied ? Number(emptied) : null, arrival: arrival ? (JSON.parse(arrival) as Arrival) : null, storedBytes: sql.databaseSize };
+    return { settled: !!stored("settled"), movedTo: this.move!.movedTo, arrivingFrom: this.move!.arrivingFrom, asked: stored("asked"), emptiedAt: emptied ? Number(emptied) : null, arrival: arrival ? (JSON.parse(arrival) as Arrival) : null, storedBytes: sql.databaseSize };
   }
 
   // ------------------------------------------------------------------ settings
@@ -1157,8 +1177,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   async changed(source: "org" | "slack"): Promise<void> {
     // An organization whose first act is the Slack install: this object is named by its id and not bound yet.
-    const named = this.ctx.id.name;
-    if (!this.setting("accountId") && named && !named.startsWith("computer-")) this.bind(named);
+    const named = this.namedOrganization();
+    if (!this.setting("accountId") && named) this.bind(named);
     if (!this.setting("accountId")) return;
     await (source === "org" ? this.readOrg(true) : this.readSlack(true));
   }
@@ -1400,6 +1420,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       else await this.moveWatched();
       return;
     }
+    this.runningAlarm = true;
+    try {
+      await this.runDueAlarms();
+    } finally {
+      this.runningAlarm = false;
+    }
+  }
+
+  private async runDueAlarms(): Promise<void> {
     const now = Date.now();
     const due = [...this.ctx.storage.sql.exec<{ purpose: AlarmPurpose }>("SELECT purpose FROM alarms WHERE at <= ?", now)].map(
       (row) => row.purpose,
@@ -2802,8 +2831,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   /** The Slack actor only: a person left the workspace, was deactivated or became a guest; their subscriptions go. */
   async memberLeft(slackUserId: string): Promise<void> {
-    const named = this.ctx.id.name;
-    if (!this.setting("accountId") && named && !named.startsWith("computer-")) this.bind(named);
+    const named = this.namedOrganization();
+    if (!this.setting("accountId") && named) this.bind(named);
     if (!this.setting("accountId")) return;
     await this.access.models.memberRemoved(slackUserId);
   }
