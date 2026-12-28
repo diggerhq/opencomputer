@@ -17,9 +17,11 @@ export const LEASE_RENEW_MS = 20_000;
 export const MAX_WATCHED_SESSIONS = 32;
 export const MAX_ATTACHMENT_BYTES = 2_048;
 export const MAX_FRAME_BYTES = 64_000;
+/** What Live may hold unsent for one socket before it is sent no more deltas. The network ahead of it takes several MB first. */
+export const DELTA_BACKLOG_BYTES = 1024 * 1024;
 export const REVALIDATE_MS = 5 * 60_000;
 /** Feed kinds a principal without `work:read` may subscribe to (section 18.4). */
-export const CORE_KINDS = ["session", "machine"];
+export const CORE_KINDS = ["session", "machine", "schedule"];
 
 export const CLOSE_UNAUTHENTICATED = 4001;
 export const CLOSE_FORBIDDEN = 4003;
@@ -103,7 +105,8 @@ export const LIVE_CHECK_MAX = 500;
 // ---------------------------------------------------------------- the socket (section 38)
 
 export type ClientFrame =
-  | { t: "hello"; protocol: number }
+  /** `things`: the client reads threads with parents; one that does not say so is sent tracks and places (org/legacy-projection.ts). */
+  | { t: "hello"; protocol: number; things?: boolean }
   | { t: "sub"; stream: string; after?: string; kinds?: string[] }
   | { t: "unsub"; stream: string }
   | { t: "block"; session: string; blockId: string }
@@ -158,6 +161,8 @@ export interface LiveAttachment {
   /** `hello` arrived. */
   h: boolean;
   k?: string[];
+  /** Its `hello` announced `things`. */
+  t?: 1;
   f: boolean;
   w: Record<string, 1 | 2 | 3>;
   /** When the edge last confirmed the credential, in seconds: kept here because Live's memory does not outlive hibernation. */

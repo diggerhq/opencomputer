@@ -18,6 +18,9 @@ import { reloadForStaleChunk } from './lib/chunk-reload'
 import { initMetaPixel } from './lib/meta-pixel'
 import { ME_QUERY_KEY } from './hooks/useAuth'
 import { ApiError } from './api/errors'
+import { heldSession } from './lib/held-session'
+import { notePageLoad } from './lib/page-load'
+import { warmWork } from './surface/boot'
 import './index.css'
 
 // When the dashboard session expires (laptop sleep, cookie TTL), the polling
@@ -55,6 +58,24 @@ if (PH_TOKEN) {
 }
 
 initMetaPixel()
+
+// `/work/…` links (the Slack gateway's `post_thread` posts wrote them) name
+// `/computer/work/…`. Put right before anything reads the address, so the
+// thread opens and loads warm instead of falling through to home.
+if (/^\/work(\/|$)/.test(location.pathname))
+  history.replaceState(
+    history.state,
+    '',
+    `/computer${location.pathname}${location.search}${location.hash}`,
+  )
+
+notePageLoad()
+// A returning person is drawn from what the device holds; `/me` is asked at
+// once all the same (`updatedAt: 0`) and has the last word. Set as data, not as
+// the query's initial data: a reset after a 401 must not bring it back.
+const held = heldSession()
+if (held) queryClient.setQueryData(ME_QUERY_KEY, held.me, { updatedAt: 0 })
+warmWork()
 
 // After a deploy, an open tab still references the previous build's hashed route
 // chunks; navigating to a not-yet-loaded route fails the dynamic import and Vite

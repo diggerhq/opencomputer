@@ -23,4 +23,7 @@ export interface CalvinGitHubToken {
   /** The automations or memory repository's git remote and basic-auth user (`kind: "automation-repo"`, `"memory-repo"`). */
   remoteUrl?: string;
   username?: string;
+  /** Presigned URLs of one object of a thread's history (`kind: "thread-history"`, work 183); `token` is empty. */
+  putUrl?: string;
+  getUrl?: string;
 }

@@ -1,18 +1,43 @@
-// Marking a thread done, and accepting the open proposals a change answers.
+// Marking a thread done, and closing what was open on it (design 026 5.4).
 
-import type { PlaceRec } from "../records.js";
-import type { Tx } from "../tx.js";
+import { chainOf, isConversation, type SessionRec } from "../records.js";
+import { liveSchedules } from "../schedule-rows.js";
 import type { Changes } from "./changes.js";
 
-/** The thread-done fields of spec 39 (`thread.done`), and the open `done` proposal on it accepted. */
-export function markDone(ch: Changes, place: PlaceRec, outcome: string | null): void {
-  ch.set("place", place.session_id, { done_at: ch.tx.now, outcome, done_by: ch.by, earlier_at: place.keep === 1 ? null : ch.tx.now });
-  acceptOpenProposals(ch.tx, place.session_id, "done");
+/**
+ * The thread-done fields, and what Done closes on the thread: its open needs are void, its open
+ * `done` proposal is accepted and its other open proposals void, and its schedules are ended (design 027 5.7), and reports held for it are let go. All through `ch`, so the Undo of
+ * the op restores exactly these.
+ */
+export function markDone(ch: Changes, s: SessionRec, outcome: string | null): void {
+  const sql = ch.tx.sql;
+  ch.set("session", s.id, { done_at: ch.tx.now, outcome, done_by: ch.by, earlier_at: s.keep === 1 ? null : ch.tx.now, ...(s.held === null ? {} : { held: null }) });
+  for (const l of liveSchedules(sql, s.id)) ch.set("schedule", l.id, { status: "ended", status_by: ch.by, status_reason: "done" });
+  for (const n of sql.exec<{ id: string }>("SELECT id FROM need WHERE session_id = ? AND state = 'open'", s.id)) ch.set("need", n.id, { state: "void" });
+  for (const r of sql.exec<{ id: string; kind: string }>("SELECT id, kind FROM proposal WHERE target = ? AND state = 'open'", s.id)) {
+    ch.set("proposal", r.id, { state: r.kind === "done" ? "accepted" : "void" });
+  }
 }
 
-export function acceptOpenProposals(tx: Tx, target: string, kind: string): void {
-  for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ? AND kind = ? AND state = 'open'", target, kind)) {
-    tx.sql.exec("UPDATE proposal SET state = 'accepted' WHERE id = ?", r.id);
-    tx.stamp("proposal", r.id);
+/** What an open `done` proposal the thread's own agent raised on itself says: how it finished (derive.ts `finish`). */
+export function finishOf(ch: Changes, s: SessionRec): string | null {
+  return ch.tx.sql.exec<{ what: string | null }>("SELECT what FROM proposal WHERE target = ? AND kind = 'done' AND state = 'open' AND by = ?", s.id, `agent:${s.id}`)[0]?.what ?? null;
+}
+
+/** The fields of a thread that is open again. */
+const OPEN = { done_at: null, outcome: null, done_by: null, earlier_at: null } as const;
+
+/**
+ * Reopen a thread and every Done thread above it (design 026 5.4), in `ch`. `brought_back_at` says a person did, or their actor
+ * at their word, and is theirs alone: a bot does not end such a thread (thread.ts `notForBot`). A rule that reopens one leaves it.
+ */
+export function reopenChain(ch: Changes, s: SessionRec): void {
+  const open = ch.by.startsWith("rule:") ? OPEN : { ...OPEN, brought_back_at: ch.tx.now };
+  ch.set("session", s.id, open);
+  for (const up of chainOf(ch.tx.sql, s).slice(1)) {
+    if (up.done_at === null) continue;
+    // A conversation on the way up is open because its bot is, which is next: Undo ends it with its bot again (undo.ts).
+    if (isConversation(ch.tx.sql, up)) ch.conversations.add(up.id);
+    ch.set("session", up.id, open);
   }
 }

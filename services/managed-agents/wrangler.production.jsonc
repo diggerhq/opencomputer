@@ -14,7 +14,11 @@
   ],
   // Work 126: the attachments' store is any S3 endpoint (R2's here). The key pair is two secrets,
   // ATTACHMENTS_S3_ACCESS_KEY_ID and ATTACHMENTS_S3_SECRET_ACCESS_KEY; without all four there are no attachments.
+  // Work 183: threads' history in one Tigris bucket per organization. The admin key pair is two secrets,
+  // TIGRIS_ACCESS_KEY_ID and TIGRIS_SECRET_ACCESS_KEY; without them no history is kept, so no thread with
+  // work on no remote is pruned.
   "vars": {
+    "TIGRIS_ENDPOINT": "https://t3.storage.dev",
     "ATTACHMENTS_S3_ENDPOINT": "https://example.r2.cloudflarestorage.com",
     "ATTACHMENTS_S3_BUCKET": "managed-agents-attachments",
     "BLUE_AWS_REGION": "us-east-1",
@@ -25,6 +29,9 @@
     "COMPUTER_MAX_SIZE": "Standard_D16as_v7",
     // Work 106: eastus zone 1 has had no Standard_D16as_v7 since 2026-11-15, so new computers try it last,
     // and computers whose disks are there wake on the Intel size (probed 2026-11-17).
+    // Where the hosts are, as wrangler.platform.jsonc has it: a new organization's Computer and Live are made
+    // beside them (deployment-region.ts `hostPlacement`). test/deployment-region.test.ts holds the two in step.
+    "AZURE_COMPUTER_REGION": "eastus",
     "COMPUTER_ZONES": "2,3,1",
     "COMPUTER_FALLBACK_SIZES": "Standard_D16s_v7",
     "COMPUTER_DEFAULT_DISK_GIB": "128",

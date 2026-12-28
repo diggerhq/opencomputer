@@ -8,7 +8,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import edge from "../edge/index.js";
 import { memberId } from "../ids/session-ids.js";
-import { API_SCOPES } from "../api-objects/objects.js";
+import { API_SCOPES } from "../auth/scopes.js";
 import type { Principal } from "../auth/principal.js";
 import type { LiveCredentials as LiveCredentialsRpc } from "../actors/live/contract.js";
 import { slackOf } from "../actors/addresses.js";

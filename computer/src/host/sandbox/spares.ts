@@ -70,12 +70,14 @@ import type net from 'node:net';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { RunnerSpec, SessionSpec } from '../../protocol.js';
+import { diskKey } from '../../workspaces/clones.js';
 import type { RunnerApi } from '../../protocol-api.js';
 import { type RunRoot, socketFor } from '../../ipc.js';
 import { log } from '../../log.js';
 import type { Telemetry } from '../../telemetry/emitter.js';
 import type { Dimensions } from '../../telemetry/envelope.js';
 import { awaitRunner, dialSocket } from '../runner-sockets.js';
+import { forkData } from '../telemetry.js';
 import type { Containers } from './containers.js';
 import type { Records, SandboxRecord } from './records.js';
 import type { ThreadLocks } from './thread-lock.js';
@@ -89,9 +91,11 @@ export interface SpareDeps {
   containers: Pick<Containers, 'create' | 'up' | 'pid' | 'stop' | 'remove' | 'diagnose'>;
   /** Delete a run directory (sweep.ts); never rejects. */
   deleteRun(id: string): Promise<unknown>;
+  /** True when the thread was snapshotted before (work 183): one whose sandbox was pruned comes back cold, so its saved transcripts reach the home before its harness starts. */
+  saved?(person: string, key: string): boolean;
   runRoot(id: string): RunRoot;
   /** The model proxy's binding of a spare (model-access.ts): `spare` before it is made, rejecting when it was not bound; `closed` when it did not come up. */
-  models: { spare(id: string): Promise<void>; closed(key: string, id: string): void };
+  models: { spare(id: string): Promise<void>; closed(id: string): void };
   version: string;
   /** The session's journal, socket (below `run`) and token for this runner; undefined off the API. */
   mint(spec: SessionSpec, runnerId: string, run: RunRoot): Promise<RunnerApi | undefined>;
@@ -243,7 +247,7 @@ export function sandboxSpares(d: SpareDeps) {
         throw e;
       }
     } catch (e) {
-      if (bound) d.models.closed('', id); // never adopted: no closing connection releases it
+      if (bound) d.models.closed(id); // never adopted: no closing connection releases it
       await drop(id);
       throw e;
     } finally {
@@ -266,9 +270,9 @@ export function sandboxSpares(d: SpareDeps) {
   async function bind(id: string, spec: SessionSpec, f: Dimensions): Promise<Bound> {
     if (!mine.delete(id)) throw new Error(`${id} is not a spare of this host`);
     wake(); // the pool has one fewer: a refill that waited for the settle may not have to
-    const { sdkSessionId: _transcript, forkPath: _fork, ...session } = spec; // a new home has no transcript; the runner's fork is /workspace
+    const { sdkSessionId: _transcript, ...session } = spec; // a new home has no transcript; the runner's fork is /workspace
     const now = new Date().toISOString();
-    const record: SandboxRecord = { id, person: spec.owner.dir, key: spec.key, createdAt: now, usedAt: now, unclaimed: true };
+    const record: SandboxRecord = { id, person: spec.owner.dir, ...diskKey(spec), sessionId: spec.sessionId, createdAt: now, usedAt: now, unclaimed: true };
     const t00 = Date.now();
     d.records.write(record);
     const run = d.runRoot(id);
@@ -282,8 +286,8 @@ export function sandboxSpares(d: SpareDeps) {
     const done = tm.start('fork.done', f);
     try {
       const p = await d.workspace.prepare(id, names);
-      done.end({ outcome: 'completed', data: { repos: Object.keys(p.record.repos ?? {}).length } });
-      return { record: p.record, run, session, api, readyMs, mountMs, addMs: p.addMs };
+      done.end({ outcome: 'completed', data: forkData(p) });
+      return { record: p.record, run, session, api, readyMs, mountMs, addMs: p.times.addMs };
     } catch (e) {
       done.end({ outcome: 'failed', error_type: 'git_worktree', data: { fork_error_type: 'git_worktree' } });
       throw e;
@@ -302,10 +306,10 @@ export function sandboxSpares(d: SpareDeps) {
     },
     during,
     /** `fn` in the thread's turn: a claim, from the look for its record to the spare claimed or discarded. */
-    turn: <T>(spec: SessionSpec, fn: () => Promise<T>): Promise<T> => d.locks.run(spec.owner.dir, spec.key, fn),
+    turn: <T>(spec: SessionSpec, fn: () => Promise<T>): Promise<T> => d.locks.run(spec.owner.dir, spec.storage.dir, fn),
     /** True when the thread has a record: it resumes, and never takes a spare. */
     // ONE-TIME systemd->podman migration (work 103): a `systemd` fork with no record is migrated by its start, never given a spare. Delete `there` in step 11.
-    known: (spec: SessionSpec) => !!d.records.find(spec.owner.dir, spec.key) || d.workspace.there(spec.owner.dir, spec.key),
+    known: (spec: SessionSpec) => !!d.records.find(spec) || d.workspace.there(spec.owner.dir, spec.storage.dir) || !!d.saved?.(spec.owner.dir, spec.storage.dir),
     /** A spare's connection closed (it exited, was evicted, the host told it to go): Remove. Nothing for a container that is a thread's. */
     gone: (id: string): Promise<void> => (mine.has(id) || leaving.has(id) ? drop(id) : Promise.resolve()),
     /** A spare that was taken and not claimed: Remove; its record, if written, stays. */

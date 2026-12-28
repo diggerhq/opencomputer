@@ -1,10 +1,11 @@
-import { useCallback, useEffect, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import posthog from 'posthog-js'
 import { getMe, refreshSession, switchOrg as switchOrgApi } from '../api/client'
 import { ApiError } from '../api/errors'
 import { AuthContext, ME_QUERY_KEY } from './useAuth'
 import { clearFunnelContext, setFunnelContext } from '../lib/funnel-analytics'
+import { forgetSession, holdMe } from '../lib/held-session'
 import { setMetaOrg } from '../lib/meta-pixel'
 
 // Session cookies carry a fixed 8h expiry. Re-mint one whenever the user
@@ -37,6 +38,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const unauthorized =
     query.error instanceof ApiError && query.error.status === 401
   const user = unauthorized ? null : (query.data ?? null)
+
+  // Kept on the device for the next visit once `/me` itself has said it.
+  const answered = query.isFetchedAfterMount ? query.data : undefined
+  useEffect(() => {
+    if (unauthorized) forgetSession()
+    else if (answered) holdMe(answered)
+  }, [unauthorized, answered])
 
   useEffect(() => {
     if (!user) return
@@ -83,6 +91,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     [queryClient, refetch],
   )
+
+  // `?org=<id>`: a page opened from the desktop app, on the org the app is
+  // in. A member of it lands there; the parameter goes either way.
+  const wanted = useRef(new URLSearchParams(window.location.search).get('org'))
+  useEffect(() => {
+    const org = wanted.current
+    if (!org || !user) return
+    wanted.current = null
+    const url = new URL(window.location.href)
+    url.searchParams.delete('org')
+    window.history.replaceState(window.history.state, '', url)
+    if (org !== user.orgId && user.orgs?.some((o) => o.id === org)) {
+      void switchOrg(org).catch(() => {})
+    }
+  }, [user, switchOrg])
 
   // A 401 is an expected unauthenticated state, not a surfaced error.
   const error =

@@ -45,6 +45,7 @@ import {
   resolveModelRoute as resolveConfiguredModelRoute,
   managedResponsesModel,
 } from "./model-route.js";
+import { cronProblem } from "../cron.js";
 import { OUTCOME_EVENT_TYPES } from "../protocol.js";
 import {
   parseDeploymentRegion,
@@ -65,7 +66,6 @@ import {
   admitDeploymentModels,
   parseModelSelections,
 } from "./deployment-admission.js";
-import { Cron } from "croner";
 import {
   GITHUB_REPOSITORY_PAGE_LIMIT,
   GitHubMintError,
@@ -328,6 +328,8 @@ import { SessionLogDurableObject } from "../actors/session-log/durable-object.js
 // Kept for the class that exists in production; removed with a deleted_classes migration (org/work-index.ts).
 import { WorkIndexDurableObject } from "../actors/org/work-index.js";
 import { OrgDurableObject } from "../actors/org/durable-object.js";
+import type { OrgRpc } from "../actors/org/contract.js";
+import type { ActorEnv } from "../actors/addresses.js";
 import { SlackDurableObject } from "../actors/slack/durable-object.js";
 import { CiQueueDurableObject } from "../actors/ci-queue/durable-object.js";
 import type { ComputerEdgeEnv } from "../actors/computer/config.js";
@@ -341,9 +343,11 @@ import {
 } from "./latency.js";
 import { computerModelKeyChanged, routeComputerDashboard } from "../http/dashboard/routes.js";
 import { routeAttachmentObject } from "../http/api/attachment-objects.js";
+import { API_SURFACE_HEADER, offApiTable } from "../http/api/dispatch.js";
 import { routeComputerPublic } from "../http/public-routes.js";
 import { routeComputerServiceConnections } from "./computer-service-connections.js";
-import { COMPUTER_PRINCIPAL, isComputerGrantRoute } from "./computer-principal.js";
+import { COMPUTER_PRINCIPAL } from "../auth/principal.js";
+import { isComputerGrantRoute } from "./computer-principal.js";
 import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../http/slack/webhooks.js";
 
 export {
@@ -874,9 +878,9 @@ async function operatorComputer(
 ): Promise<Response> {
   const admin = await operatorAdminAccount(request, env);
   if (admin instanceof Response) return admin;
-  const namespace = env.COMPUTERS as DurableObjectNamespace<ComputerDurableObject> | undefined;
-  if (!namespace) return problem(503, "not_configured", "Computers are not configured");
-  const computer = namespace.getByName(admin.accountId);
+  if (!env.COMPUTERS) return problem(503, "not_configured", "Computers are not configured");
+  // Through `computerOf`: asking after an organization that has no computer yet is its object's first `get`.
+  const computer = computerOf(env, admin.accountId);
   if (action === "status") {
     const status = await computer.operatorStatus(admin.accountId);
     return status ? json(status) : problem(404, "no_computer", "This organization has no computer");
@@ -887,6 +891,35 @@ async function operatorComputer(
     return json({ ...woken.status, error: woken.reply.error ?? "wake failed" }, { status: woken.reply.status });
   }
   return json(woken.status, { status: woken.reply.status });
+}
+
+/**
+ * An operator reads one organization's Org store whole (work 174), to rehearse the things migration
+ * on a copy: `{schema, tables}`, the statements that made the store and every row. It holds what
+ * the organization's people wrote and read (names, emails, thread titles, agent text), so it is
+ * behind the operator secret, refused when that is unset, and GET only: it writes nothing. To be
+ * removed with the old UI.
+ */
+async function operatorOrgExport(
+  request: Request,
+  env: Env & PlatformEnv,
+): Promise<Response> {
+  if (request.method !== "GET") {
+    return problem(405, "method_not_allowed", "Method not allowed");
+  }
+  const refused = await operatorRefusal(request, env);
+  if (refused) return refused;
+  const accountId = new URL(request.url).searchParams.get("account_id");
+  if (!accountId || accountId.length > 200 || !/^[A-Za-z0-9_-]+$/.test(accountId)) {
+    return problem(400, "invalid_account_id", "A valid account_id is required");
+  }
+  const orgs = (env as unknown as Partial<ActorEnv>).ORGS;
+  if (!orgs) return problem(503, "not_configured", "Organizations are not configured");
+  const dump = await (orgs.getByName(accountId) as unknown as OrgRpc).exportStore();
+  if ("error" in dump) {
+    return problem(413, "too_large", `This organization's store is more than one export carries (${dump.limit} characters); nothing was returned`);
+  }
+  return json(dump, { headers: { "cache-control": "no-store" } });
 }
 
 async function backfillSessionIndex(
@@ -5931,8 +5964,8 @@ function parseProjectDeployment(
       ) ||
       scheduleKeys.has(`${schedule.agentId}:${schedule.id}`) ||
       typeof schedule.cron !== "string" ||
-      schedule.cron.trim().split(/\s+/).length !== 5 ||
       typeof schedule.timezone !== "string" ||
+      cronProblem(schedule.cron, schedule.timezone) !== null ||
       !Array.isArray(schedule.enabled) ||
       !schedule.enabled.length ||
       !schedule.enabled.every(isProjectEnvironmentName) ||
@@ -5942,17 +5975,6 @@ function parseProjectDeployment(
         schedule.dispatch.payload === undefined) ||
       JSON.stringify(schedule.dispatch).length > 32 * 1024
     ) {
-      return null;
-    }
-    try {
-      new Intl.DateTimeFormat("en-US", {
-        timeZone: schedule.timezone,
-      }).format();
-      new Cron(schedule.cron, {
-        timezone: schedule.timezone,
-        paused: true,
-      });
-    } catch {
       return null;
     }
     scheduleKeys.add(`${schedule.agentId}:${schedule.id}`);
@@ -10785,6 +10807,10 @@ export default {
     context: ExecutionContext,
   ): Promise<Response> {
     try {
+      // A request of the API surface (the opencomputer edge forwards every
+      // `/computer/*` call as it came) reaches only the route table's rows.
+      const offTable = offApiTable(request, new URL(request.url));
+      if (offTable) return withCors(offTable);
       // An attachment's bytes on a deployment without an S3 endpoint (work 126):
       // the URL's signature is the credential, and any origin may call it, so
       // it answers its own preflight and keeps its CORS headers.
@@ -10835,6 +10861,9 @@ export default {
           env as Env & PlatformEnv & ComputerEdgeEnv,
           url.pathname.endsWith("/wake") ? "wake" : "status",
         );
+      }
+      if (url.pathname === "/internal/org/export") {
+        return await operatorOrgExport(request, env as Env & PlatformEnv);
       }
       if (url.pathname === "/internal/ci-overflow/images") {
         return await operatorCiOverflowImages(request, env as Env & PlatformEnv & CiImageBuilderEnv);
@@ -11499,7 +11528,10 @@ export default {
         return withCors(await claimChannelConnection(request, env, identity));
       }
 
-      const computerGrants = await routeComputerServiceConnections(request, env, identity);
+      // The API surface's `/service-connections` rows go through dispatch.
+      const computerGrants = request.headers.get(API_SURFACE_HEADER) === "api"
+        ? null
+        : await routeComputerServiceConnections(request, env, identity);
       if (computerGrants) return withCors(computerGrants);
 
       const slackResponse = await routeSlackDashboard(

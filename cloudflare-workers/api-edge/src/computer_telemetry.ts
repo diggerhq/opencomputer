@@ -66,11 +66,14 @@ export function computerApiRouteFamily(suffix: string): string {
   if (first === "tickets") return "tickets";
   if (first === "secrets" || first === "organization") return "secrets";
   if (first === "work") return "work";
+  if (first === "schedules") return "schedules";
   if (first !== "sessions") return "other";
   if (parts.length <= 3) return "sessions";
   switch (third) {
     case "capabilities":
     case "aside":
+    case "usage":
+    case "computer":
       return "sessions";
     case "interrupt":
     case "compact":
@@ -85,6 +88,8 @@ export function computerApiRouteFamily(suffix: string): string {
       return "asks";
     case "subagents":
       return "subagents";
+    case "schedules":
+      return "schedules";
     case "attachments":
       return "attachments";
     case "secrets":

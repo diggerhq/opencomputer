@@ -3,7 +3,7 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-// The desktop bundle (tracks and threads, spec 25): the surface alone, loaded
+// The desktop bundle (spec 25): the surface alone, loaded
 // by the Electron shell from its own origin. `npm run build:desktop`.
 export default defineConfig({
   plugins: [react(), tailwindcss()],

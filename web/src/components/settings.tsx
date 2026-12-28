@@ -107,24 +107,13 @@ export function SettingsRow({
 
 /**
  * The one style of a trailing action (Manage billing, Copy, Edit, Open on
- * GitHub): a quiet ghost button, text-sm, its icon 14px.
+ * GitHub): a small ghost button, muted.
  */
 export function SettingsAction({
-  className,
   size = 'sm',
   ...props
 }: ComponentProps<typeof Button>) {
-  return (
-    <Button
-      variant="ghost"
-      size={size}
-      className={cn(
-        'text-muted-foreground hover:text-foreground gap-1.5 text-sm font-normal [&_svg]:size-3.5',
-        className,
-      )}
-      {...props}
-    />
-  )
+  return <Button variant="ghost" size={size} tone="muted" {...props} />
 }
 
 /** A loading row in the same anatomy: a label and a value of quiet bars. */

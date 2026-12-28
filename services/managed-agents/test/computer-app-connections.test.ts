@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import type { ApiRequest } from "../src/actors/computer/contract.js";
+import { AppConnections, type AppConnectionDeps, grantOwnerIds } from "../src/actors/computer/held-for-org/app-connections.js";
+import { narrowestGrantedConnections } from "../src/edge/computer-grants.js";
+import type { ComputerServiceAttachment, Connection } from "../src/protocol.js";
+
+const caller = (subject: string): ApiRequest => ({
+  principal: {
+    org: "org_1",
+    subject,
+    kind: "member",
+    via: "app",
+    scopes: [],
+    audiences: [],
+    admin: false,
+    credential: { id: "c", expiresAt: null },
+  },
+  name: null,
+  email: null,
+  client: null,
+  requestId: "r",
+});
+
+function setup(slack?: string) {
+  const grants: Array<{ connectionId: string; ownerUserId: string; scope: string; subject: string }> = [];
+  const told: string[] = [];
+  const deps: AppConnectionDeps = {
+    row: (id) => (id === "cs_1" ? { key: "cs_1", ownerId: null, ownerUserId: "usr_owner" } : undefined),
+    userOf: (m) => ({ usr_owner: "user_owner", usr_other: "user_other" })[m] ?? null,
+    slackOf: (m) => (m === "usr_owner" ? slack : undefined),
+    grantable: async (owner, service) =>
+      service !== "gmail" ? [] : owner === "user_owner" ? [{ id: "conn_mine", label: "me@x.com" }] : owner === `slack:${slack}` ? [{ id: "conn_slack", label: "slack@x.com" }] : [],
+    grant: async (input) => void grants.push(input),
+    granted: (key, service) => void told.push(`${key}:${service}`),
+  };
+  return { app: new AppConnections(deps), grants, told };
+}
+
+describe("connection asks in the app (work 080)", () => {
+  it("lists the owner's connections and both scopes", async () => {
+    const { app } = setup("U1");
+    const reply = await app.api(caller("usr_owner"), { op: "connections.session.get", sessionId: "cs_1", service: "gmail" });
+    expect(reply.status).toBe(200);
+    expect(reply.body).toMatchObject({ service: "gmail", scopes: ["session", "user"] });
+    expect((reply.body as { connections: Array<{ id: string }> }).connections.map((c) => c.id)).toEqual(["conn_mine", "conn_slack"]);
+  });
+
+  it("grants to the thread and tells the runner", async () => {
+    const { app, grants, told } = setup();
+    const reply = await app.api(caller("usr_owner"), { op: "connections.session.grant", sessionId: "cs_1", service: "gmail", body: { connectionId: "conn_mine" } });
+    expect(reply.status).toBe(200);
+    expect(grants).toEqual([{ connectionId: "conn_mine", ownerUserId: "user_owner", scope: "session", subject: "cs_1", grantedBy: "usr_owner" }]);
+    expect(told).toEqual(["cs_1:gmail"]);
+  });
+
+  it("names a user grant by the linked Slack user, else the dashboard user", async () => {
+    const linked = setup("U1");
+    await linked.app.api(caller("usr_owner"), { op: "connections.session.grant", sessionId: "cs_1", service: "gmail", body: { connectionId: "conn_slack", scope: "user" } });
+    expect(linked.grants[0]).toMatchObject({ subject: "U1", ownerUserId: "slack:U1", scope: "user" });
+    const unlinked = setup();
+    await unlinked.app.api(caller("usr_owner"), { op: "connections.session.grant", sessionId: "cs_1", service: "gmail", body: { connectionId: "conn_mine", scope: "user" } });
+    expect(unlinked.grants[0]).toMatchObject({ subject: "user_owner", scope: "user" });
+  });
+
+  it("lets others grant only to the thread, and only their own connections", async () => {
+    const { app, grants } = setup();
+    const op = { op: "connections.session.grant", sessionId: "cs_1", service: "gmail" } as const;
+    expect((await app.api(caller("usr_other"), { ...op, body: { connectionId: "conn_mine", scope: "user" } })).status).toBe(403);
+    expect((await app.api(caller("usr_other"), { ...op, body: { connectionId: "conn_mine" } })).status).toBe(404);
+    expect(grants).toEqual([]);
+  });
+
+  it("refuses unknown services, sessions and bodies", async () => {
+    const { app } = setup();
+    expect((await app.api(caller("usr_owner"), { op: "connections.session.get", sessionId: "cs_1", service: "nope" })).status).toBe(404);
+    expect((await app.api(caller("usr_owner"), { op: "connections.session.get", sessionId: "cs_2", service: "gmail" })).status).toBe(404);
+    expect((await app.api(caller("usr_owner"), { op: "connections.session.grant", sessionId: "cs_1", service: "gmail", body: { connectionId: "conn_mine", scope: "everyone" } })).status).toBe(400);
+  });
+
+  it("matches a user grant under either of the owner's identities", () => {
+    const ownerIds = grantOwnerIds({ ownerId: null, ownerUserId: "usr_owner" }, () => "user_owner", () => "U1");
+    expect(ownerIds).toEqual(["U1", "user_owner"]);
+    const grant = (subject: string) =>
+      ({ service: "gmail", provider: "gmail", label: subject, connectionId: subject, connection: { id: subject } as Connection, scope: "user", subject, grantedBy: "", createdAt: "", updatedAt: "" }) as ComputerServiceAttachment;
+    const audience = { sessionKey: "cs_1", ownerId: ownerIds[0]!, ownerIds };
+    expect(narrowestGrantedConnections([grant("user_owner"), grant("U2")], audience).map((c) => c.id)).toEqual(["user_owner"]);
+    expect(narrowestGrantedConnections([grant("U1")], audience).map((c) => c.id)).toEqual(["U1"]);
+  });
+});

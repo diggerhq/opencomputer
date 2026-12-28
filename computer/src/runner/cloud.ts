@@ -6,7 +6,8 @@
 // to that session).
 //
 // Invariants: the key is never logged or returned; it is asked again 5 minutes
-// before it expires and after a 401; a mutation carries the tool call's id as
+// before it expires, and after a 401, naming the refused key so the host drops
+// it too instead of giving it again; a mutation carries the tool call's id as
 // its Idempotency-Key, so a retried tool call lands once.
 
 import net from 'node:net';
@@ -27,6 +28,8 @@ export interface CloudCall {
   key?: string;
   /** Milliseconds before the call is abandoned; default 30 s (a device start waits for Limrun). */
   timeout?: number;
+  /** More request headers: a tool call's anchor (anchor.ts). Never the authorization or the key's. */
+  headers?: Record<string, string>;
 }
 
 /** An API error: `code` is the API's (`refused`, `not_found`, …), `reason` its reason when it gave one. */
@@ -39,15 +42,17 @@ export class CloudError extends Error {
 export interface CloudApi {
   /** `path` below the edge's `/api/managed-agents/computer` (spec 34.2), e.g. `/sessions`; resolves with the reply's JSON (null for an empty one). */
   call(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, o?: CloudCall): Promise<any>;
+  /** The app's origin, the key's `apiUrl` (the app serves the public API): what a link to a thread starts with. */
+  origin?(): Promise<string>;
 }
 
-/** One JSON line to the token socket, one back. */
-export function askKey(socket: string): Promise<CloudKey> {
+/** One JSON line to the token socket, one back. `refused`: the key a call was just refused with. */
+export function askKey(socket: string, refused?: string): Promise<CloudKey> {
   return new Promise((resolve, reject) => {
     const c = net.connect(socket);
     let buf = '';
     c.setTimeout(20_000, () => c.destroy(new Error('no key from the host within 20 s')));
-    c.on('connect', () => c.write(`${JSON.stringify({ kind: 'opencomputer' })}\n`));
+    c.on('connect', () => c.write(`${JSON.stringify({ kind: 'opencomputer', refused })}\n`));
     c.on('data', (d) => {
       buf += d;
       const i = buf.indexOf('\n');
@@ -66,24 +71,24 @@ export function askKey(socket: string): Promise<CloudKey> {
   });
 }
 
-export function cloudApi(o: { key: () => Promise<CloudKey>; fetch?: typeof fetch; now?: () => number }): CloudApi {
+export function cloudApi(o: { key: (refused?: string) => Promise<CloudKey>; fetch?: typeof fetch; now?: () => number }): CloudApi {
   const now = o.now ?? Date.now;
   const doFetch = o.fetch ?? fetch;
   let held: Promise<CloudKey> | undefined;
-  const key = async () => {
+  const key = async (refused?: string) => {
     const k = held && (await held.catch(() => undefined));
-    if (k && Date.parse(k.expiresAt) - now() > 5 * 60_000) return k;
-    held = o.key();
+    if (k && k.token !== refused && Date.parse(k.expiresAt) - now() > 5 * 60_000) return k;
+    held = o.key(refused);
     return held;
   };
-  const once = async (method: string, path: string, c: CloudCall) => {
-    const k = await key();
+  const once = async (method: string, path: string, c: CloudCall, k: CloudKey) => {
     if (!k.apiUrl) throw new Error('the host gave a key without its API URL');
     const url = new URL(`${k.apiUrl.replace(/\/$/, '')}${API_PREFIX}${path}`);
     for (const [name, v] of Object.entries(c.query ?? {})) if (v !== undefined) url.searchParams.set(name, String(v));
     return doFetch(url, {
       method,
       headers: {
+        ...c.headers,
         authorization: `Bearer ${k.token}`,
         ...(c.body !== undefined ? { 'content-type': 'application/json' } : {}),
         ...(c.key ? { 'idempotency-key': c.key } : {}),
@@ -93,9 +98,15 @@ export function cloudApi(o: { key: () => Promise<CloudKey>; fetch?: typeof fetch
     });
   };
   return {
+    async origin() {
+      const k = await key();
+      if (!k.apiUrl) throw new Error('the host gave a key without its API URL');
+      return new URL(k.apiUrl).origin;
+    },
     async call(method, path, c = {}) {
-      let res = await once(method, path, c);
-      if (res.status === 401) (held = undefined), (res = await once(method, path, c));
+      const k = await key();
+      let res = await once(method, path, c, k);
+      if (res.status === 401) res = await once(method, path, c, await key(k.token));
       const text = await res.text();
       let body: any = null;
       try {

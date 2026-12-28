@@ -9,6 +9,13 @@ export function resultTitle(r: ResultRow): string {
   return pr ? `PR #${pr[1]}` : (r.ref.split('/').pop() ?? r.ref)
 }
 
+// Which pull request a result is, "opencomputer #1490", from its URL.
+export function pullRef(r: ResultRow): string | null {
+  if (r.type !== 'pr') return null
+  const m = /\/([^/]+)\/pull\/(\d+)/.exec(r.ref)
+  return m ? `${m[1]} #${m[2]}` : null
+}
+
 // A pull request's state in a word, where there is room for one: nothing while
 // it is open, which is what a pull request is taken to be.
 export function pullState(r: ResultRow, refused = false): string | null {

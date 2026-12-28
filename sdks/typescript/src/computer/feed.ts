@@ -6,6 +6,8 @@
 //   that raced the reply is not lost.
 // - `reset` drops the rows and reads from the cursor it names (a snapshot when null).
 // - On each connection a read catches up from the cursor.
+// - A cursor is a place in the kinds it was read for. Asked for one more, the client reads all of
+//   them again (a snapshot), showing what it holds until that comes.
 
 import { transient, type Ctx, type Op } from "./ctx.js";
 import { emitter } from "./signal.js";
@@ -17,7 +19,7 @@ import type { ServerFrame } from "./socket-frames.js";
 export interface Feed {
   stream(kinds: string[]): Stream<FeedFrame>;
   /** Storage's copy, read at start. */
-  load(cursor: string | null, rows: Row[]): void;
+  load(cursor: string | null, rows: Row[], kinds?: string[]): void;
   /** A new socket: subscribe again and catch up. */
   connected(): void;
   onSocket(f: ServerFrame): void;
@@ -38,11 +40,13 @@ export function createFeed(ctx: Ctx, onFrame: (frame: FeedFrame) => () => void):
   let cursor: string | null = null;
   let version = 0;
   let kinds: string[] = [];
+  /** The kinds the cursor is for. */
+  let readFor: string[] = [];
   let active = false;
   let reading = false;
   let again = false;
 
-  const frameOf = (from: string | null, to: string, r: Row[]): FeedFrame => ({ protocol: 1, org, subject, from, to, more: false, rows: r, gone: [], version });
+  const heldFrame = (to: string, r: Row[]): FeedFrame => ({ protocol: 1, org, subject, from: null, to, more: false, rows: r, gone: [], version, held: true });
 
   function apply(frame: FeedFrame): void {
     const ops: Op[] = [];
@@ -61,6 +65,10 @@ export function createFeed(ctx: Ctx, onFrame: (frame: FeedFrame) => () => void):
     cursor = frame.to;
     version = frame.version;
     ops.push({ put: "feed/cursor", value: cursor });
+    if (frame.from === null) {
+      readFor = kinds;
+      ops.push({ put: "feed/kinds", value: kinds });
+    }
     ctx.write(ops);
     const after = onFrame(frame);
     subs.emit(frame);
@@ -74,7 +82,7 @@ export function createFeed(ctx: Ctx, onFrame: (frame: FeedFrame) => () => void):
     cursor = to;
     version = 0;
     ctx.write([...ops, { put: "feed/cursor", value: cursor }]);
-    if (to !== null) subs.emit(frameOf(null, to, []));
+    if (to !== null) subs.emit(heldFrame(to, []));
   }
 
   function catchUp(): void {
@@ -130,9 +138,10 @@ export function createFeed(ctx: Ctx, onFrame: (frame: FeedFrame) => () => void):
     stream(k) {
       return {
         subscribe(cb) {
-          if (cursor !== null) cb(frameOf(null, cursor, [...rows.values()]));
+          if (cursor !== null) cb(heldFrame(cursor, [...rows.values()]));
           if (subs.add(cb)) {
             kinds = k;
+            if (k.some((x) => !readFor.includes(x))) cursor = null;
             start();
           }
           return () => {
@@ -141,8 +150,9 @@ export function createFeed(ctx: Ctx, onFrame: (frame: FeedFrame) => () => void):
         },
       };
     },
-    load(c, held) {
+    load(c, held, of) {
       cursor = c;
+      readFor = of ?? [];
       for (const r of held) rows.set(`${r.kind}/${r.id}`, r);
     },
     connected() {

@@ -2,36 +2,14 @@
 // credential and resolves it to a Principal, which rides the assertion as the
 // `oc_principal` claim; state and link actors never see a credential.
 //
-// The type is a copy of services/managed-agents/src/actor/principal.ts (the
-// packages share no code); the member id mapping a copy of `memberId` in
-// services/managed-agents/src/ids/session-ids.ts, and the scope reading
-// a copy of `apiScopes` in services/managed-agents/src/computer/keys.ts.
+// The type, the scopes and the ids are managed agents', which reads what this
+// makes: they are imported from its source, never copied.
 
-export const API_SCOPES = [
-  "sessions:read",
-  "sessions:write",
-  "asks:answer",
-  "secrets:write",
-  "terminals",
-  "work:read",
-  "work:write",
-] as const;
-export type ApiScope = (typeof API_SCOPES)[number];
+import { COMPUTER_PRINCIPAL, type Principal } from "../../../services/managed-agents/src/auth/principal.js";
+import { API_SCOPES, type ApiScope, apiScopes } from "../../../services/managed-agents/src/auth/scopes.js";
+import { isSessionId, memberId } from "../../../services/managed-agents/src/ids/session-ids.js";
 
-export interface Principal {
-  org: string;
-  /** `usr_…`; `slack:<team>:<user>`; `cs_…` for an agent; `platform`. */
-  subject: string;
-  kind: "member" | "key" | "agent" | "platform";
-  via: "dashboard" | "app" | "opc" | "api" | "slack" | "agent";
-  scopes: ApiScope[];
-  /** member, key: `['org', 'member:<subject>']`; agent, platform: `[]`. */
-  audiences: string[];
-  /** agent: the session the key is bound to. */
-  session?: string;
-  admin: boolean;
-  credential: { id: string; expiresAt: number | null };
-}
+export { COMPUTER_PRINCIPAL, isSessionId, memberId, type Principal };
 
 /** What a member by the Mac app's token may do: what the surface uses, its secret form included (no terminals). */
 export const MEMBER_SCOPES: readonly ApiScope[] = [
@@ -45,33 +23,6 @@ export const MEMBER_SCOPES: readonly ApiScope[] = [
 
 /** A member by cookie: the web tab is not narrowed (it sets organization secrets). */
 export const DASHBOARD_SCOPES: readonly ApiScope[] = API_SCOPES;
-
-const WORKOS_USER = /^user_([0-9A-HJKMNP-TV-Z]{26})$/;
-
-/** The member id (`usr_…`) of a dashboard user id, as managed agents maps it. */
-export async function memberId(userId: string): Promise<string> {
-  const workos = WORKOS_USER.exec(userId);
-  if (workos) return `usr_${workos[1]!.toLowerCase()}`;
-  const digest = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(userId)),
-  );
-  return `usr_x${[...digest.slice(0, 13)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
-}
-
-const NAMED_ONLY: readonly ApiScope[] = ["secrets:write", "work:read", "work:write"];
-
-/** A key's API scopes: `sandbox:*`, `*` or none mean every scope but NAMED_ONLY. */
-export function apiScopes(raw: readonly string[] | undefined): ApiScope[] {
-  const named = (scope: ApiScope) => raw?.includes(scope) ?? false;
-  const wildcard =
-    !raw || raw.length === 0 || raw.some((s) => s === "*" || s === "sandbox:*");
-  return API_SCOPES.filter(
-    (scope) => named(scope) || (wildcard && !NAMED_ONLY.includes(scope)),
-  );
-}
-
-/** A session id: `cs_` + 16 lowercase Crockford base32. */
-export const SESSION_ID = /^cs_[0-9a-hjkmnp-tv-z]{16}$/;
 
 /** A member by cookie (`dashboard`) or by the Mac app's token (`app`). */
 export async function memberPrincipal(input: {
@@ -94,12 +45,9 @@ export async function memberPrincipal(input: {
   };
 }
 
-/** `created_by` of the one-hour keys a computer session mints (work 080): a reserved id no person has. */
-export const COMPUTER_PRINCIPAL = "computer";
-
 /**
- * An API key. A key whose record names a session (`session_key`, migration
- * 0010, always a `cs_…` id) is that session's agent: `work:read` and
+ * An API key. A key that names a session (a signed session key, session_key.ts,
+ * always a `cs_…` id) is that session's agent: `work:read` and
  * `work:write` are added and `terminals` taken away; its reach is checked by
  * SessionLog and Org, not here. A computer's key without one has no
  * principal (null): it is refused, never read as an organization-wide key.
@@ -119,7 +67,7 @@ export async function keyPrincipal(input: {
 }): Promise<Principal | null> {
   const credential = { id: input.keyId, expiresAt: input.expiresAt };
   if (input.sessionKey || input.createdBy === COMPUTER_PRINCIPAL) {
-    if (!input.sessionKey || !SESSION_ID.test(input.sessionKey)) return null;
+    if (!isSessionId(input.sessionKey)) return null;
     const scopes = new Set<ApiScope>(apiScopes(input.scopes));
     scopes.add("work:read");
     scopes.add("work:write");

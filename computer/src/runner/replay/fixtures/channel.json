@@ -1,0 +1,1334 @@
+{
+ "name": "channel",
+ "source": "fake-client",
+ "kind": "channel",
+ "entries": [
+  {
+   "at": 0,
+   "in": "source",
+   "what": {
+    "act": "send",
+    "text": "why is the build red?",
+    "user": "U1",
+    "mentioned": true
+   }
+  },
+  {
+   "at": 0,
+   "out": "call",
+   "n": 1,
+   "method": "conversations.info",
+   "args": {
+    "channel": "C2"
+   }
+  },
+  {
+   "at": 0,
+   "out": "call",
+   "n": 2,
+   "method": "users.info",
+   "args": {
+    "user": "U1"
+   }
+  },
+  {
+   "at": 40,
+   "out": "result",
+   "n": 1,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "channel": {
+     "name": "eng"
+    }
+   }
+  },
+  {
+   "at": 40,
+   "out": "result",
+   "n": 2,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "user": {
+     "profile": {
+      "display_name": "name-U1",
+      "image_192": "https://img.invalid/U1"
+     }
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": "event",
+   "event": {
+    "id": "ev#1",
+    "seq": 1,
+    "createdAt": "2026-10-26T00:00:00.040Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.received",
+    "actor": {
+     "id": "usr_ann",
+     "name": "Ann",
+     "via": "slack",
+     "client": null
+    },
+    "data": {
+     "input": "[Slack: from name-U1 (<@U1>) in #eng, mentions you]\nwhy is the build red?",
+     "ifBusy": "steer",
+     "delivery": "started",
+     "interruptedTurnIds": [],
+     "declinedAskIds": [],
+     "attachments": [],
+     "surfaceId": "sf_cccccccccccccccc"
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": "event",
+   "event": {
+    "id": "ev#2",
+    "seq": 2,
+    "createdAt": "2026-10-26T00:00:00.040Z",
+    "sessionId": "cs#1",
+    "turnId": null,
+    "type": "session.updated",
+    "actor": null,
+    "data": {
+     "changes": {
+      "model": {
+       "from": null,
+       "to": "claude-opus-5-5"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": "event",
+   "event": {
+    "id": "ev#3",
+    "seq": 3,
+    "createdAt": "2026-10-26T00:00:00.040Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "turn.started",
+    "actor": null,
+    "data": {
+     "cwd": "/tmp/calvin-golden/work",
+     "model": "claude-opus-5-5",
+     "effort": null,
+     "mode": "default",
+     "trigger": "message",
+     "subagentId": null
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": "event",
+   "event": {
+    "id": "ev#4",
+    "seq": 4,
+    "createdAt": "2026-10-26T00:00:00.040Z",
+    "sessionId": "cs#1",
+    "turnId": null,
+    "type": "session.status_changed",
+    "actor": null,
+    "data": {
+     "from": "starting",
+     "to": "running"
+    }
+   }
+  },
+  {
+   "at": 40,
+   "out": "call",
+   "n": 3,
+   "method": "agents.sessions.setStatus",
+   "args": {
+    "channel_id": "C2",
+    "status": "processing",
+    "title": "golden",
+    "initiator_user_id": "U1"
+   }
+  },
+  {
+   "at": 41,
+   "out": "call",
+   "n": 4,
+   "method": "chat.startStream",
+   "args": {
+    "channel": "C2",
+    "recipient_user_id": "U1",
+    "recipient_team_id": "T1",
+    "task_display_mode": "timeline",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#1",
+      "title": "Started",
+      "status": "in_progress"
+     }
+    ]
+   }
+  },
+  {
+   "at": 80,
+   "out": "result",
+   "n": 3,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 81,
+   "out": "result",
+   "n": 4,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "ts": "1.1"
+   }
+  },
+  {
+   "at": 1000,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 1080,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 1080,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1160,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 1240,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": "word0"
+    },
+    "at": 1792972801240,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1240,
+   "out": "call",
+   "n": 5,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C2",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#1",
+      "title": "Started",
+      "status": "complete"
+     },
+     {
+      "type": "markdown_text",
+      "text": "word0"
+     }
+    ]
+   }
+  },
+  {
+   "at": 1280,
+   "out": "result",
+   "n": 5,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 1320,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " word1"
+    },
+    "at": 1792972801320,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1400,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " word2"
+    },
+    "at": 1792972801400,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1480,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " word3"
+    },
+    "at": 1792972801480,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1560,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " word4"
+    },
+    "at": 1792972801560,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1640,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " word5"
+    },
+    "at": 1792972801640,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1720,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " word6"
+    },
+    "at": 1792972801720,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1800,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " word7"
+    },
+    "at": 1792972801800,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1840,
+   "out": "call",
+   "n": 6,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C2",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " word1 word2 word3 word4 word5 word6 word7"
+     }
+    ]
+   }
+  },
+  {
+   "at": 1880,
+   "out": "result",
+   "n": 6,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 1880,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " word8"
+    },
+    "at": 1792972801880,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1960,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " word9"
+    },
+    "at": 1792972801960,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 2040,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " word10"
+    },
+    "at": 1792972802040,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 2120,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " word11"
+    },
+    "at": 1792972802120,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 2200,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 2200,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 2280,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 "
+   }
+  },
+  {
+   "at": 2280,
+   "in": "event",
+   "event": {
+    "id": "ev#6",
+    "seq": 5,
+    "createdAt": "2026-10-26T00:00:02.280Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.completed",
+    "actor": null,
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": "word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 "
+    }
+   }
+  },
+  {
+   "at": 2360,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 2440,
+   "out": "call",
+   "n": 7,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C2",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " word8 word9 word10 word11 "
+     }
+    ]
+   }
+  },
+  {
+   "at": 2440,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_1",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
+   "at": 2440,
+   "in": "delta",
+   "delta": {
+    "type": "tool.preparing",
+    "turnId": "tn#1",
+    "data": {
+     "subagentId": null,
+     "callId": "tu_1",
+     "toolName": "Bash",
+     "path": null,
+     "description": null,
+     "lines": null
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 2480,
+   "out": "result",
+   "n": 7,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 2520,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_1",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 2600,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 2680,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_1",
+    "name": "Bash",
+    "input": {
+     "command": "npm test"
+    }
+   }
+  },
+  {
+   "at": 2680,
+   "in": "event",
+   "event": {
+    "id": "ev#7",
+    "seq": 6,
+    "createdAt": "2026-10-26T00:00:02.680Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.started",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_1",
+     "parentCallId": null,
+     "title": "Bash(npm test)",
+     "input": {
+      "command": "npm test"
+     },
+     "inputTruncated": false
+    }
+   }
+  },
+  {
+   "at": 2760,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_1",
+    "ok": true,
+    "output": "12 passed"
+   }
+  },
+  {
+   "at": 2760,
+   "in": "event",
+   "event": {
+    "id": "ev#8",
+    "seq": 7,
+    "createdAt": "2026-10-26T00:00:02.760Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.completed",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_1",
+     "parentCallId": null,
+     "title": "Bash(npm test)",
+     "output": "12 passed",
+     "outputTruncated": false,
+     "fileChanges": null,
+     "durationMs": 80
+    }
+   }
+  },
+  {
+   "at": 2840,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 2920,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1500,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 2920,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1700
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 3000,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 3040,
+   "out": "call",
+   "n": 8,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C2",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#2",
+      "title": "Bash(npm test) · 12 passed",
+      "status": "complete"
+     }
+    ]
+   }
+  },
+  {
+   "at": 3080,
+   "out": "result",
+   "n": 8,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 3080,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": "more0"
+    },
+    "at": 1792972803080,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 3160,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more1"
+    },
+    "at": 1792972803160,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 3240,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more2"
+    },
+    "at": 1792972803240,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 3320,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more3"
+    },
+    "at": 1792972803320,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 3400,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more4"
+    },
+    "at": 1792972803400,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 3480,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more5"
+    },
+    "at": 1792972803480,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 3560,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more6"
+    },
+    "at": 1792972803560,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 3640,
+   "out": "call",
+   "n": 9,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C2",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#2",
+      "title": "Bash(npm test)",
+      "status": "complete",
+      "output": "12 passed"
+     },
+     {
+      "type": "markdown_text",
+      "text": "more0 more1 more2 more3 more4 more5 more6"
+     }
+    ]
+   }
+  },
+  {
+   "at": 3640,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more7"
+    },
+    "at": 1792972803640,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 3680,
+   "out": "result",
+   "n": 9,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 3720,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more8"
+    },
+    "at": 1792972803720,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 3800,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more9"
+    },
+    "at": 1792972803800,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 3880,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more10"
+    },
+    "at": 1792972803880,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 3960,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more11"
+    },
+    "at": 1792972803960,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4040,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more12"
+    },
+    "at": 1792972804040,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4120,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more13"
+    },
+    "at": 1792972804120,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4200,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more14"
+    },
+    "at": 1792972804200,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4240,
+   "out": "call",
+   "n": 10,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C2",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " more7 more8 more9 more10 more11 more12 more13 more14"
+     }
+    ]
+   }
+  },
+  {
+   "at": 4280,
+   "out": "result",
+   "n": 10,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 4280,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more15"
+    },
+    "at": 1792972804280,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4360,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more16"
+    },
+    "at": 1792972804360,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4440,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more17"
+    },
+    "at": 1792972804440,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4520,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more18"
+    },
+    "at": 1792972804520,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4600,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " more19"
+    },
+    "at": 1792972804600,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4680,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 4680,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4760,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "more0 more1 more2 more3 more4 more5 more6 more7 more8 more9 more10 more11 more12 more13 more14 more15 more16 more17 more18 more19 "
+   }
+  },
+  {
+   "at": 4760,
+   "in": "event",
+   "event": {
+    "id": "ev#10",
+    "seq": 8,
+    "createdAt": "2026-10-26T00:00:04.760Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.completed",
+    "actor": null,
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": "more0 more1 more2 more3 more4 more5 more6 more7 more8 more9 more10 more11 more12 more13 more14 more15 more16 more17 more18 more19 "
+    }
+   }
+  },
+  {
+   "at": 4840,
+   "out": "call",
+   "n": 11,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C2",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " more15 more16 more17 more18 more19 "
+     }
+    ]
+   }
+  },
+  {
+   "at": 4840,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 4880,
+   "out": "result",
+   "n": 11,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 4920,
+   "in": "source",
+   "what": {
+    "t": "turn_ended",
+    "reason": "done",
+    "usage": {
+     "input": 1200,
+     "output": 80
+    },
+    "costTotalUsd": 0.0123
+   }
+  },
+  {
+   "at": 4920,
+   "in": "event",
+   "event": {
+    "id": "ev#11",
+    "seq": 9,
+    "createdAt": "2026-10-26T00:00:04.920Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "usage.recorded",
+    "actor": null,
+    "data": {
+     "model": "claude-opus-5-5",
+     "inputTokens": 1200,
+     "outputTokens": 80,
+     "reasoningTokens": 0,
+     "cachedTokens": 0,
+     "cacheWriteTokens": 0,
+     "costUsd": "0.0123",
+     "firstTokenMs": 1040,
+     "durationMs": null,
+     "usedTokens": 1700,
+     "windowTokens": null
+    }
+   }
+  },
+  {
+   "at": 4920,
+   "in": "event",
+   "event": {
+    "id": "ev#12",
+    "seq": 10,
+    "createdAt": "2026-10-26T00:00:04.920Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "turn.completed",
+    "actor": null,
+    "data": {
+     "text": "word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 \n\nmore0 more1 more2 more3 more4 more5 more6 more7 more8 more9 more10 more11 more12 more13 more14 more15 more16 more17 more18 more19 ",
+     "durationMs": 4880,
+     "silent": false
+    }
+   }
+  },
+  {
+   "at": 4920,
+   "in": "event",
+   "event": {
+    "id": "ev#13",
+    "seq": 11,
+    "createdAt": "2026-10-26T00:00:04.920Z",
+    "sessionId": "cs#1",
+    "turnId": null,
+    "type": "session.status_changed",
+    "actor": null,
+    "data": {
+     "from": "running",
+     "to": "idle"
+    }
+   }
+  },
+  {
+   "at": 4920,
+   "out": "call",
+   "n": 12,
+   "method": "chat.stopStream",
+   "args": {
+    "channel": "C2",
+    "ts": "1.1",
+    "blocks": [
+     {
+      "type": "context",
+      "elements": [
+       {
+        "type": "mrkdwn",
+        "text": "default · default · 5s · ctx 1.7k"
+       }
+      ]
+     }
+    ],
+    "session_status": "active"
+   }
+  },
+  {
+   "at": 4960,
+   "out": "result",
+   "n": 12,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 4960,
+   "out": "call",
+   "n": 13,
+   "method": "agents.conversations.setProperties",
+   "args": {
+    "channel_id": "C2",
+    "code_channel": {
+     "context_bar_items": [
+      {
+       "key": "cwd",
+       "label": "work",
+       "icon": "folder"
+      },
+      {
+       "key": "branch",
+       "label": "main",
+       "icon": "branch"
+      },
+      {
+       "key": "model",
+       "label": "default",
+       "icon": "code"
+      },
+      {
+       "key": "mode",
+       "label": "default",
+       "icon": "terminal"
+      },
+      {
+       "key": "cost",
+       "label": "$0.01 · ctx 1.7k",
+       "icon": "hierarchy"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "at": 5000,
+   "out": "result",
+   "n": 13,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  }
+ ]
+}

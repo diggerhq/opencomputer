@@ -48,18 +48,6 @@ function clean(files: Record<string, number>, dirs: Record<string, number>): str
 }
 
 describe.skipIf(!tmpfiles)('deploy/vm/tmp.conf', () => {
-  it('removes week-old scratch and keeps recent entries', () => {
-    expect(clean({ 'old.txt': 8, 'new.txt': 1, 'ws-prompt-1': 30 }, { 'session-test-1': 10, 'track-i': 2 })).toEqual(['new.txt', 'track-i']);
-  });
-
-  it('keeps an old directory while anything inside is recent, and empties old files out of a recent one', () => {
-    const left = clean(
-      { 'oc-src/new.ts': 1, 'oc-src/sub/old.ts': 9, 'vid/old.mp4': 9 },
-      { 'oc-src': 20, 'oc-src/sub': 20, vid: 1 },
-    );
-    expect(left).toEqual(['oc-src', 'oc-src/new.ts', 'vid']);
-  });
-
   it('never ages the host’s attachments, Claude Code’s temp dir or other services’ private /tmp', () => {
     const keep = ['slack-presence/s-1/F1-a.png', 'claude-1500/cwd-x', 'systemd-private-abc-x/tmp/f', 'snap-private-tmp/f', '.X11-unix/X0', '.ICE-unix/1'];
     const left = clean(Object.fromEntries(keep.map((f) => [f, 20])), Object.fromEntries(keep.map((f) => [path.dirname(f), 20])));

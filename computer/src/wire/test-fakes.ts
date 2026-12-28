@@ -1,5 +1,4 @@
-// Test-only fakes for the relay's tests (relay.test.ts, files.test.ts,
-// relay-telemetry.test.ts): a host wire socket, an in-process writer
+// Test-only fakes for the relay's tests (*.test.ts next to it): a host wire socket, an in-process writer
 // (DialWriter) and a signed WebSocket client.
 // Never imported by the relay itself.
 //

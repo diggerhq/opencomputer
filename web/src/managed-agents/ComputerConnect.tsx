@@ -1,7 +1,8 @@
 import { useContext, useEffect, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Navigate, useSearchParams } from 'react-router-dom'
-import { ExternalLink, Loader2 } from 'lucide-react'
+import { ExternalLink } from 'lucide-react'
+import { Spinner } from '@/components/ui/spinner'
 import { PageHeader } from '@/components/page-header'
 import {
   Panel,
@@ -13,6 +14,7 @@ import {
 } from '@/components/panel'
 import { ServiceLogo } from '@/components/service-logo'
 import { Button } from '@/components/ui/button'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { AuthContext } from '@/hooks/useAuth'
 import { notifyError } from '@/lib/errors'
 import { getManagedAgentConnections, linkManagedAgentConnection } from './api'
@@ -81,7 +83,7 @@ export function ComputerConnect() {
         </Message>
       ) : view.isPending ? (
         <Message>
-          <Loader2 className="size-4 animate-spin" /> Opening the link…
+          <Spinner /> Opening the link…
         </Message>
       ) : view.isError ? (
         <Message>{view.error.message}</Message>
@@ -226,45 +228,54 @@ function GrantForm({
       </PanelHeader>
       {view.connections.length > 0 && (
         <PanelContent className="space-y-5">
-          <fieldset className="space-y-2">
-            <legend className="mb-2 text-sm font-medium">Connection</legend>
-            {view.connections.map((c) => (
-              <label key={c.id} className="flex items-center gap-2 text-sm">
-                <input
-                  type="radio"
-                  name="connection"
-                  value={c.id}
-                  checked={chosen === c.id}
-                  onChange={() => setConnectionId(c.id)}
-                />
-                <span>{c.label}</span>
-                {c.displayName && (
-                  <span className="text-muted-foreground">{c.displayName}</span>
-                )}
-              </label>
-            ))}
-          </fieldset>
-          {view.scopes.length > 1 && (
-            <fieldset className="space-y-2">
-              <legend className="mb-2 text-sm font-medium">For</legend>
-              {(
-                [
-                  ['session', 'This thread'],
-                  ['user', 'All my threads'],
-                ] as const
-              ).map(([value, label]) => (
-                <label key={value} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="radio"
-                    name="scope"
-                    value={value}
-                    checked={scope === value}
-                    onChange={() => setScope(value)}
-                  />
-                  {label}
+          <div>
+            <p id="connect-connection" className="mb-2 text-sm font-medium">
+              Connection
+            </p>
+            <RadioGroup
+              aria-labelledby="connect-connection"
+              value={chosen ?? ''}
+              onValueChange={setConnectionId}
+            >
+              {view.connections.map((c) => (
+                <label key={c.id} className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem value={c.id} />
+                  <span>{c.label}</span>
+                  {c.displayName && (
+                    <span className="text-muted-foreground">
+                      {c.displayName}
+                    </span>
+                  )}
                 </label>
               ))}
-            </fieldset>
+            </RadioGroup>
+          </div>
+          {view.scopes.length > 1 && (
+            <div>
+              <p id="connect-scope" className="mb-2 text-sm font-medium">
+                For
+              </p>
+              <RadioGroup
+                aria-labelledby="connect-scope"
+                value={scope}
+                onValueChange={(value) => setScope(value as typeof scope)}
+              >
+                {(
+                  [
+                    ['session', 'This thread'],
+                    ['user', 'All my threads'],
+                  ] as const
+                ).map(([value, label]) => (
+                  <label
+                    key={value}
+                    className="flex items-center gap-2 text-sm"
+                  >
+                    <RadioGroupItem value={value} />
+                    {label}
+                  </label>
+                ))}
+              </RadioGroup>
+            </div>
           )}
           {grant.isError && (
             <p className="text-destructive text-sm">{grant.error.message}</p>
@@ -277,14 +288,14 @@ function GrantForm({
             onClick={() => grant.mutate()}
             disabled={!chosen || grant.isPending}
           >
-            {grant.isPending && <Loader2 className="size-4 animate-spin" />}
+            {grant.isPending && <Spinner />}
             {scope === 'session'
               ? 'Grant to this thread'
               : 'Grant to all my threads'}
           </Button>
         ) : (
           <Button onClick={() => void connect()} disabled={connecting}>
-            {connecting && <Loader2 className="size-4 animate-spin" />}
+            {connecting && <Spinner />}
             Connect {view.name}
           </Button>
         )}

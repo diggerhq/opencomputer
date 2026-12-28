@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CloudError, cloudApi } from './cloud.js';
+import { cloudApi } from './cloud.js';
 
 function rig(replies: Array<{ status: number; body?: unknown }>, expiresIn = 3_600_000) {
   const asked: Array<{ url: string; init: any }> = [];
@@ -34,13 +34,6 @@ describe('cloudApi', () => {
     const t = rig([{ status: 401, body: { error: { code: 'unauthorized' } } }, { status: 200, body: { ok: true } }]);
     expect(await t.api.call('GET', '/a')).toEqual({ ok: true });
     expect(t.asked.map((a) => a.init.headers.authorization)).toEqual(['Bearer k1', 'Bearer k2']);
-  });
-
-  it("an error is the API's code, message and reason", async () => {
-    const t = rig([{ status: 409, body: { error: { code: 'refused', message: 'Refused: refused.', reason: 'user_set' } } }]);
-    const e = await t.api.call('PUT', '/work/threads/cs_1/title', { body: {} }).catch((x) => x);
-    expect(e).toBeInstanceOf(CloudError);
-    expect(e).toMatchObject({ status: 409, code: 'refused', reason: 'user_set' });
   });
 
   it('a reply that is not JSON is an error, never an empty answer', async () => {

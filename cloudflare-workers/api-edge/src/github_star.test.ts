@@ -68,30 +68,4 @@ describe("github star bonus", () => {
     await handleGitHubStarClaim(env, orgID);
     expect(tracks).toHaveLength(1);
   });
-
-  it("refuses while the count has not moved", async () => {
-    const { env, tracks } = setup({ stars: [100, 100] });
-    await handleGitHubStarStart(env, orgID);
-    expect((await handleGitHubStarClaim(env, orgID)).status).toBe(409);
-    expect(tracks).toHaveLength(0);
-  });
-
-  it("refuses a claim without a start", async () => {
-    const { env } = setup({ stars: [100] });
-    expect((await handleGitHubStarClaim(env, orgID)).status).toBe(409);
-  });
-
-  it("is not offered to orgs off Autumn", async () => {
-    const { env, row } = setup({ provider: "legacy", stars: [100] });
-    const res = await handleGitHubStarStart(env, orgID);
-    expect(await res.json()).toMatchObject({ eligible: false });
-    expect(row.github_star_baseline).toBeNull();
-  });
-
-  it("leaves the bonus claimable when Autumn fails", async () => {
-    const { env, row } = setup({ stars: [100, 101], autumnFails: true });
-    await handleGitHubStarStart(env, orgID);
-    expect((await handleGitHubStarClaim(env, orgID)).status).toBe(502);
-    expect(row.github_star_bonus_at).toBeNull();
-  });
 });

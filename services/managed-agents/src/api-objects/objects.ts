@@ -1,8 +1,8 @@
 // The Computer session API's public objects (work 084; opc docs/api/reference/objects.mdx,
 // events.mdx, errors.mdx). The source of truth is calvin's src/api/schema.ts, published as
-// schema/computer-api.v1.json; these are the shapes blue builds and the schema checks in tests.
+// schema/session-api.v1.json; these are the shapes blue builds and the schema checks in tests.
 // Every documented field is always present, `null` rather than absent. Tests validate bodies
-// against the vendored schema (test/fixtures/calvin/computer-api.v1.json).
+// against that file.
 
 import type { CalvinApiActor, CalvinJournalEvent } from "../host-protocol/api-shapes.js";
 
@@ -14,7 +14,8 @@ export type TurnStatus = "queued" | "running" | "cancelling" | "completed" | "fa
 export type AskStatus = "open" | "answered" | "dismissed" | "declined" | "interrupted";
 export type AskKind = "approval" | "question" | "secret";
 export type IfBusy = "queue" | "steer" | "interrupt";
-export type OriginType = "slack" | "opc" | "dashboard" | "api";
+/** `dashboard`, on sessions created before it was renamed, is `app` (design 022 X14). */
+export type OriginType = "slack" | "opc" | "app" | "api";
 
 export interface Person {
   id: string;
@@ -69,15 +70,19 @@ export interface Turn {
   id: string;
   sessionId: string;
   status: TurnStatus;
-  /** `message`, or `subagent` for a turn the harness started when a background subagent ended (open enum). */
+  /** `message`; `subagent` for a turn the harness started when a background subagent ended; `schedule` for a run of one (open enum). */
   trigger: string;
   /** With `trigger: "subagent"`: the subagent whose end started it. */
   subagentId: string | null;
+  /** With `trigger: "schedule"`: the run this turn is. */
+  runId?: string;
   ifBusy: IfBusy;
   /** null when the turn was not started by a message. */
   input: string | null;
   /** null when no one sent it (`trigger: "subagent"`, or a turn the writer started on its own). */
   author: Actor | null;
+  /** Why it ran (design 026 5.7): `person`, `agent:<session>`, `report:<session>`, `platform:<what>`; absent when not known. */
+  cause?: string;
   steering: Steering[];
   createdAt: string;
   startedAt: string | null;
@@ -91,6 +96,10 @@ export interface Turn {
 
 export interface TurnSummary {
   id: string;
+  /** What caused it, as on `Turn`: whether a thread spoke unasked is read from its last turn's. */
+  cause?: string;
+  /** No person was in it and it ended with nothing to say: `text` is not news to anyone. */
+  silent?: true;
   status: "completed" | "failed" | "cancelled";
   endedAt: string;
   text: string | null;
@@ -109,6 +118,8 @@ export interface Ask {
   closedAt: string | null;
   closedBy: Actor | null;
   answer: unknown;
+  /** A question ask answered in part: the answers so far, in the shape of its `answer`. */
+  given?: unknown;
   approval: Record<string, unknown> | null;
   question: Record<string, unknown> | null;
   secret: Record<string, unknown> | null;
@@ -159,6 +170,16 @@ export interface SessionContext {
   windowTokens: number | null;
 }
 
+/** A surface connected to a session (design 022 3.1): one `app`, one `opc`, one per Slack thread, one per API key. */
+export interface SessionSurface {
+  /** `sf_` + 16, derived (ids/surface-ids.ts). */
+  id: string;
+  kind: "app" | "slack" | "opc" | "api" | (string & {});
+  /** `client`: the API key's id, for kind `api`. */
+  link: { slack: { team: string; channel: string; ts: string } | null; client: string | null };
+  since: string;
+}
+
 export interface Session {
   id: string;
   title: string;
@@ -190,6 +211,12 @@ export interface Session {
   access?: SessionAccess;
   /** Whether the caller may change `access`: the owner, a listed person, or an org admin. Absent from the feed's row. */
   canManageAccess?: boolean;
+  /** The surfaces connected to it, oldest first; `app` is always one (design 022 3.1). This service always sends it. */
+  surfaces?: SessionSurface[];
+  /** The thread it is under, or null (design 027 8.1). This service always sends it. */
+  parent?: string | null;
+  /** The schedule's run it is, or null (design 027 8.1). This service always sends it. */
+  run?: { scheduleId: string; runId: string } | null;
 }
 
 /**
@@ -239,7 +266,3 @@ export interface ApiErrorBody {
     [field: string]: unknown;
   };
 }
-
-/** The API key scopes (authentication.mdx#scopes). */
-export const API_SCOPES = ["sessions:read", "sessions:write", "asks:answer", "secrets:write", "terminals", "work:read", "work:write"] as const;
-export type ApiScope = (typeof API_SCOPES)[number];

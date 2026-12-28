@@ -1,25 +1,23 @@
-import type { ApiEvent, Pending, PendingAttachment, Storage } from '@opencomputer/sdk/computer'
+import type { ApiEvent, Pending, PendingAttachment, SettingsPatch, Storage } from '@opencomputer/sdk/computer'
 import type { Host, Location } from '../host'
 import type { Refusal } from './pulls'
 import type { Rows } from './rows'
 import type { OpenBlock } from './transcript'
-import type { Counts } from './views'
 
 // What the surface's store holds (spec 26.2): what the server last said, the
 // person's unconfirmed writes replayed on top, and what is open on screen.
 
-export type Layout = 'L1' | 'L2' | 'L3'
-// The side pane's tabs on a track page (work 155); the conversation is always
-// the main pane. `thread` is one thread's details, the one in `trackThread`;
-// `device`, one thread's device, the one in `trackDevice`.
-export const TRACK_TABS = ['threads', 'doc', 'results', 'thread', 'device'] as const
-export type TrackTab = (typeof TRACK_TABS)[number]
+// What the server counts and the feed does not carry: the threads under Earlier.
+// `earlier`: aged, not Done. `done`: Done. Top-level threads, not yet read by query.
+export type Counts = { earlier: number; done: number }
 // The side pane's width when nothing was dragged, and its bounds.
-export const SIDE_WIDTH = 440
-export const SIDE_MIN = 320
+export const SIDE_WIDTH = 300
+export const SIDE_MIN = 240
 export type Theme = 'system' | 'light' | 'dark'
 
 export interface Toast {
+  // How long it stays, when not the usual time.
+  ms?: number
   id: string
   text: string
   tone?: 'error'
@@ -28,9 +26,19 @@ export interface Toast {
   action?: { label: string; run: () => void }
 }
 
-export interface Convo {
+// What a bot's page shows above its line (store/above.ts): the bot's own log before it was a bot.
+export interface Above {
   events: ApiEvent[]
-  // The first page has arrived (from storage or the server).
+  // Events exist before the first one held.
+  hasEarlier: boolean
+}
+
+export interface Convo {
+  // The end of the session's log: a window with no gaps (work 139).
+  events: ApiEvent[]
+  // Events exist before the first one held.
+  hasEarlier: boolean
+  // There is enough to draw: a viewport of rows, or all there is.
   loaded: boolean
   // Text still streaming; never stored (spec 26.4).
   open: OpenBlock | null
@@ -39,19 +47,18 @@ export interface Convo {
 // What is kept across reloads, beside the rows.
 export interface Kept {
   loc: Location
-  layout: Record<string, Layout>
-  trackTab: Record<string, TrackTab>
-  // The thread whose details are open in each track's side pane, as a closable tab.
-  trackThread: Record<string, string>
-  // The thread whose device is open in each track's side pane, as a closable tab.
-  trackDevice: Record<string, string>
   listHidden: boolean
-  // The track page's side pane: collapsed to a rail, and its dragged width.
+  // A thread page's side column: collapsed, and its dragged width.
   sideHidden: boolean
   sideWidth: number
-  openTracks: Record<string, boolean>
+  // Things opened in the list to show the threads under them: true open, false closed; unset, open while the open thread is in it.
+  openThings: Record<string, boolean>
+  // The finished threads folded under a thing in the list, shown.
+  finishedOpen: Record<string, boolean>
   earlierOpen: boolean
-  trackEarlierOpen: Record<string, boolean>
+  doneOpen: boolean
+  // Threads whose summary above the box the person collapsed to one line, until they open it.
+  summaryFolded: Record<string, true>
   drafts: Record<string, string>
   // The files attached in each composer, by draft key (work 126): ids of the
   // client's pending attachments. After a reload the ones it no longer holds
@@ -60,17 +67,24 @@ export interface Kept {
   // The session the start box's attachments were uploaded to (D8): made when
   // its first file is attached, and the one `start` then creates.
   startSession: string | null
+  // The model and effort picked in home's box: they stay with its words until those are sent.
+  startSettings: SettingsPatch
   theme: Theme
   reviewMode: 'summary' | 'full'
   // The thread's strip of image and page previews is folded away.
   previewsHidden: boolean
+  // Receipts of messages sent elsewhere that the person dismissed, by op id.
+  routesSeen: string[]
 }
+
+// What stands above the box of the thread the person lands in: this question, of several.
+export type Landing = { need?: string }
 
 export interface State extends Kept {
   me: string
   // Storage has been read: what was seen before is on screen (R43).
   ready: boolean
-  // The server has answered since this page opened.
+  // The server's feed has been read whole since this page opened.
   synced: boolean
   status: 'connecting' | 'online' | 'offline'
   // The feed's rows, then those with Earlier's pages beneath and pending writes on top.
@@ -85,50 +99,64 @@ export interface State extends Kept {
   canAttach: boolean
   counts: Counts
   convos: Record<string, Convo>
+  // By bot: what its page shows above the line, read so far (design 028 8.3).
+  above: Record<string, Above>
+  // The bot whose page shows what it did on its own, in place of the reader's conversation with it.
+  own: string | null
   toasts: Toast[]
   // Why a result's pull request was not merged, and at which head: read with `refusalOf`, which drops it once the pull request moves (work 118).
   unmerged: Record<string, Refusal>
   palette: boolean
   keysSheet: boolean
-  earlierNext: Record<string, string | null | undefined>
+  // Earlier's next page: unset before the first read, null when there is no more.
+  earlierNext: string | null | undefined
+  // The same, of the Done threads out of the snapshot.
+  doneNext: string | null | undefined
   // Threads a link named that the server does not have (spec 26.2): shown as not found.
   missing: Record<string, true>
   // Threads a link named whose read failed otherwise (forbidden, server error):
   // shown as not opened, with Try again.
   unopened: Record<string, true>
-}
-
-// The thread whose details show in the open track's side pane (work 155),
-// while it is still in that track.
-export function detailsOf(s: Pick<State, 'loc' | 'trackTab' | 'trackThread' | 'sideHidden' | 'rows'>): string | null {
-  const tid = s.loc.track
-  if (s.loc.thread || !tid || s.sideHidden || s.trackTab[tid] !== 'thread') return null
-  const sid = s.trackThread[tid]
-  return sid && s.rows.place.get(sid)?.trackId === tid ? sid : null
+  // The last arrival at a place in a thread: the page scrolls there and marks it, once per `n`.
+  arrive: ({ sid: string; at: number | null; call: string | null; q: string | null; n: number } & Landing) | null
+  // Finding in the open thread (work 193): the words; `n` moves when ⌘F asks for the bar again.
+  find: { sid: string; q: string; n: number } | null
+  // Home's box sends to this thing, not to a new thread.
+  scope: string | null
+  // Home's box starts a bot, not a plain thread.
+  startBot: boolean
+  // The device shown in a thread page's side column, in place of its sections: the page's id and the device's session.
+  device: { page: string; sid: string } | null
+  // The page whose side column shows its thing's Doc, in place of its sections.
+  doc: string | null
+  // The schedule shown in a thread page's side column, in place of its sections: the page's id and the schedule's.
+  schedule: { page: string; id: string } | null
+  // A build newer than this page's is on the server: the shell reloads at the next quiet moment.
+  stale: boolean
 }
 
 export const KEPT: (keyof Kept)[] = [
   'loc',
-  'layout',
-  'trackTab',
-  'trackThread',
-  'trackDevice',
   'listHidden',
   'sideHidden',
   'sideWidth',
-  'openTracks',
+  'openThings',
+  'finishedOpen',
   'earlierOpen',
-  'trackEarlierOpen',
+  'doneOpen',
+  'summaryFolded',
   'drafts',
   'draftAttachments',
   'startSession',
+  'startSettings',
   'theme',
   'reviewMode',
   'previewsHidden',
+  'routesSeen',
 ]
 
-export const NO_COUNTS: Counts = { earlier: 0, trackEarlier: {} }
-export const EMPTY_CONVO: Convo = { events: [], loaded: false, open: null }
+export const NO_COUNTS: Counts = { earlier: 0, done: 0 }
+export const EMPTY_CONVO: Convo = { events: [], hasEarlier: false, loaded: false, open: null }
 
 export interface SurfaceOptions {
   host: Host
@@ -136,6 +164,7 @@ export interface SurfaceOptions {
   // Where UI state is kept; localStorage in a browser.
   kept?: { get(): string | null; set(v: string): void }
   visible?: () => boolean
+  focused?: () => boolean
   // Calls back when the network may be back: the browser is online again, or
   // the tab is shown. Default: those two events of the page.
   wake?: (cb: () => void) => () => void

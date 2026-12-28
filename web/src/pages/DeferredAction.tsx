@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Loader2 } from 'lucide-react'
 import posthog from 'posthog-js'
 import { useAuth } from '@/hooks/useAuth'
+import { Spinner } from '@/components/ui/spinner'
 import { Button } from '@/components/ui/button'
 import {
   actionHandlers,
@@ -156,7 +156,7 @@ export default function DeferredAction() {
         </>
       ) : (
         <>
-          <Loader2 className="text-muted-foreground size-5 animate-spin" />
+          <Spinner size={20} className="text-muted-foreground" />
           <span className="text-muted-foreground font-mono text-xs tracking-wide">
             Setting up your agent&hellip;
           </span>

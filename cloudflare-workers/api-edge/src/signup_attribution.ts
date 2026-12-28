@@ -125,7 +125,7 @@ export function readCookie(header: string | null, name: string): string | null {
   return null;
 }
 
-function isPageNavigation(req: Request): boolean {
+export function isPageNavigation(req: Request): boolean {
   if (req.method !== "GET") return false;
   const dest = req.headers.get("sec-fetch-dest");
   if (dest) return dest === "document";

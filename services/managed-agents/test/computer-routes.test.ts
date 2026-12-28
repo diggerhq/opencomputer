@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
 import { randomToken } from "../src/crypto/seal.js";
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
-import { CALVIN_PROTOCOL_VERSION } from "../src/host-protocol/frames.js";
 import { encodeInstallState } from "../src/slack-api/web-api.js";
 import { SLACK_BOT_TOKEN } from "./fixtures/computer-fakes.mjs";
 import { linkSlack } from "./fixtures/computer-link.js";
@@ -234,8 +233,20 @@ describe("computer routes", () => {
     expect((await row())?.state).toBe("parked");
 
     await inside((instance) => void (instance.admission = async () => ({ deliver: true })));
+    // A trial with no plan connected, or billing that cannot answer: asleep too, and said so.
+    await inside((instance) => void (instance.needsSubscription = async () => true));
+    expect(await org().wireWake()).toBe("asleep");
+    await inside((instance) => void (instance.needsSubscription = async () => Promise.reject(new Error("billing down"))));
+    expect(await org().wireWake()).toBe("asleep");
+    expect((await row())?.state).toBe("parked");
+
+    await inside((instance) => void (instance.needsSubscription = async () => false));
     expect(await org().wireWake()).toBe("waking");
     expect((await row())?.state).toBe("waking");
+    // On its way up: in use, so it does not park.
+    await inside((instance) => instance.put("lastActivityAt", "0"));
+    expect(await org().wireWake()).toBe("waking");
+    expect(Number(await inside((instance) => instance.setting("lastActivityAt")))).toBeGreaterThan(0);
   });
 
   it("unpaid (work 086): retries a DM that failed, parks despite preview traffic, counts the VM gone only once it is", async () => {
@@ -386,7 +397,7 @@ describe("computer routes", () => {
     const socket = upgraded.webSocket!;
     socket.accept();
     const first = nextMessage(socket, "welcome");
-    socket.send(JSON.stringify({ t: "hello", protocol: CALVIN_PROTOCOL_VERSION, hostId: ORG, version: "test", sessions: [], journals: [] }));
+    socket.send(JSON.stringify({ t: "hello", protocol: 8, hostId: ORG, version: "test", sessions: [], journals: [] }));
     await first;
 
     // A repository connected later: the refresh's welcome carries the previews key as the first one would.
@@ -413,7 +424,7 @@ describe("computer routes", () => {
     const socket = upgraded.webSocket!;
     socket.accept();
     const first = nextMessage(socket, "welcome");
-    socket.send(JSON.stringify({ t: "hello", protocol: CALVIN_PROTOCOL_VERSION, hostId: ORG, version: "test", sessions: [], journals: [] }));
+    socket.send(JSON.stringify({ t: "hello", protocol: 8, hostId: ORG, version: "test", sessions: [], journals: [] }));
     await first;
 
     // Checked just now: a drain does not look again.

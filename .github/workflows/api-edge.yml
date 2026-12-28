@@ -7,11 +7,15 @@ on:
   pull_request:
     paths:
       - cloudflare-workers/api-edge/**
+      - services/managed-agents/src/auth/**
+      - services/managed-agents/src/ids/**
       - .github/workflows/api-edge.yml
   push:
     branches: [main, tracks-and-threads]
     paths:
       - cloudflare-workers/api-edge/**
+      - services/managed-agents/src/auth/**
+      - services/managed-agents/src/ids/**
       - .github/workflows/api-edge.yml
 
 permissions:

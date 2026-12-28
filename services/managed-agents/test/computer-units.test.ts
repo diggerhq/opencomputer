@@ -723,6 +723,35 @@ describe("thread links (work 049 L3)", () => {
     expect(slack.mock.calls.filter(([method]) => method === "conversations.info")).toHaveLength(2);
     expect(slack.mock.calls.filter(([method]) => method === "users.info")).toHaveLength(1);
   });
+  it("posts at a channel's top level only in a public, unshared channel the app is in, for someone who can see it", async () => {
+    const channels: Record<string, Record<string, unknown>> = {
+      C0PUB: { name: "general", is_channel: true, is_member: true },
+      C0OUT: { name: "outside", is_channel: true, is_member: false },
+      C0PRIV: { name: "secret", is_channel: false, is_group: true, is_private: true, is_member: true },
+      C0EXT: { name: "shared", is_channel: true, is_member: true, is_ext_shared: true },
+    };
+    const posts: Record<string, unknown>[] = [];
+    const slack = vi.fn(async (method: string, body: Record<string, unknown>) => {
+      if (method === "auth.test") return { ok: true, url: "https://acme.slack.com/", team_id: "T0ACME" };
+      if (method === "conversations.info") return channels[body.channel as string] ? { ok: true, channel: channels[body.channel as string] } : { ok: false, error: "channel_not_found" };
+      if (method === "users.info") return { ok: true, user: body.user === "UGUEST" ? { name: "g", is_restricted: true } : { name: "ada" } };
+      if (method === "conversations.members") return { ok: true, members: ["U1"] };
+      if (method === "chat.postMessage") return (posts.push(body), { ok: true, ts: "1700000009.000100" });
+      return { ok: false, error: "unexpected" };
+    });
+    const access = new ThreadAccess(slack as never, "T0ACME");
+    const audience = (owner: string, channel: string) => ({ owner, destination: channel });
+    const posted = await access.postInChannel("C0PUB", audience("U1", "C0PUB"), { text: "news <!channel>", sessionUrl: "https://x/t" });
+    expect(posted).toEqual({ ts: "1700000009.000100", url: "https://acme.slack.com/archives/C0PUB/p1700000009000100" });
+    expect(posts).toEqual([expect.objectContaining({ channel: "C0PUB", text: "news @channel\n_Posted for <@U1> from <https://x/t|this thread>._" })]);
+    expect(posts[0]).not.toHaveProperty("thread_ts");
+    for (const [channel, reason] of [["C0OUT", "the app is not in that channel"], ["C0PRIV", "not a public channel"], ["C0EXT", "shared with another organization"], ["C0GONE", "not found"]] as const) {
+      await expect(access.postInChannel(channel, audience("U1", channel), { text: "x", sessionUrl: null })).rejects.toThrow(reason);
+    }
+    await expect(access.postInChannel("C0PUB", audience("UGUEST", "C0PUB"), { text: "x", sessionUrl: null })).rejects.toThrow("a guest who asked is not in that channel");
+    expect(posts).toHaveLength(1);
+  });
+
   it("with `before`, keeps only the messages above it, and does not call the rest unread", async () => {
     const slack = vi.fn(async (method: string) => {
       if (method === "auth.test") return { ok: true, url: "https://acme.slack.com/", team_id: "T0ACME" };

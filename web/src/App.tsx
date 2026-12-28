@@ -8,12 +8,10 @@ import {
   useSearchParams,
 } from 'react-router-dom'
 import { AuthProvider } from './hooks/auth-provider'
+import Work from './surface/Work'
 import ProtectedRoute from './components/ProtectedRoute'
-import AppShell from './components/app-shell'
 import OldSessionRedirect from './components/old-session-redirect'
-import PublicTemplateRoute from './components/PublicTemplateRoute'
 import PaywallGuard from './components/paywall-guard'
-import { templateDeployPathFromSearch } from './managed-agents/templates'
 import { WorkSkeleton } from './components/work-skeleton'
 import { metaPageView } from './lib/meta-pixel'
 
@@ -23,7 +21,7 @@ const Settings = lazy(() => import('./pages/Settings'))
 const Billing = lazy(() => import('./pages/Billing'))
 const CI = lazy(() => import('./pages/CI'))
 const DeferredAction = lazy(() => import('./pages/DeferredAction'))
-const ManagedAgentsHome = lazy(() => import('./managed-agents/Home'))
+const Home = lazy(() => import('./managed-agents/Home'))
 const ManagedComputerSecrets = lazy(
   () => import('./managed-agents/ComputerSecrets'),
 )
@@ -31,47 +29,16 @@ const ManagedComputerConnect = lazy(
   () => import('./managed-agents/ComputerConnect'),
 )
 const RailLayout = lazy(() => import('./components/rail-layout'))
-// Tracks and threads: its own full-screen surface, with its own navigation inside.
-const WorkSurface = lazy(() => import('./surface/web'))
-const ManagedAgentDetail = lazy(() => import('./managed-agents/Detail'))
-const ManagedProjectDetail = lazy(() => import('./managed-agents/Project'))
-const ManagedSessionDetail = lazy(() => import('./managed-agents/Session'))
 const ManagedAgentConnections = lazy(
   () => import('./managed-agents/Connections'),
 )
-const ManagedProjectOnboarding = lazy(
-  () => import('./managed-agents/ProjectOnboarding'),
-)
-const ManagedTemplateNew = lazy(() => import('./managed-agents/TemplateNew'))
-const ManagedSecurityOnboarding = lazy(
-  () => import('./managed-agents/security/SecurityOnboarding'),
-)
-const ManagedProjectSwarm = lazy(
-  () => import('./managed-agents/security/ProjectSwarm'),
-)
-const ManagedProjectSwarms = lazy(
-  () => import('./managed-agents/security/ProjectSwarms'),
-)
-const ModelAccessCallback = lazy(
-  () => import('./managed-agents/ModelAccessCallback'),
-)
 
-function NewProject() {
-  const [searchParams] = useSearchParams()
-  const templatePath = templateDeployPathFromSearch(searchParams)
-  if (templatePath) return <Navigate to={templatePath} replace />
-  return <ManagedProjectOnboarding />
-}
-
-// `app.opencomputer.dev/?security=1` drops into the independent CVE Swarm
-// onboarding path, and survives the login round-trip via returnTo; `?ci=1`
-// does the same for CI's (work 168): GitHub and Max, no coding agent.
+// `app.opencomputer.dev/?ci=1` drops into CI's onboarding (work 168): GitHub
+// and Max, no coding agent. It survives the login round-trip via returnTo.
 function HomeRoute() {
   const [searchParams] = useSearchParams()
-  if (searchParams.get('security') === '1')
-    return <Navigate to="/security" replace />
   if (searchParams.get('ci') === '1') return <Navigate to="/ci" replace />
-  return <ManagedAgentsHome />
+  return <Home />
 }
 
 // `/computer` and `/computer/status` are gone; their links land home with the
@@ -95,11 +62,6 @@ export default function App() {
         {/* Deferred-action executor — outside ProtectedRoute so the anonymous
             branch can fire analytics + capture returnTo before login. */}
         <Route path="do" element={<DeferredAction />} />
-        {/* Template links are shareable: anonymous visitors see the template
-            and its deploy form, and sign up when they actually deploy. */}
-        <Route element={<PublicTemplateRoute />}>
-          <Route path="template" element={<ManagedTemplateNew />} />
-        </Route>
         <Route element={<ProtectedRoute />}>
           {/* No plan and no live trial: only setup's pay step, Billing and
               Settings open (169). */}
@@ -109,7 +71,7 @@ export default function App() {
             <Route
               index
               element={
-                <Suspense fallback={<WorkSkeleton />}>
+                <Suspense fallback={<WorkSkeleton wait="chunk" />}>
                   <HomeRoute />
                 </Suspense>
               }
@@ -117,7 +79,7 @@ export default function App() {
             <Route
               path="getting-started"
               element={
-                <Suspense fallback={<WorkSkeleton />}>
+                <Suspense fallback={<WorkSkeleton wait="chunk" />}>
                   <HomeRoute />
                 </Suspense>
               }
@@ -128,47 +90,7 @@ export default function App() {
               path="computer/status"
               element={<RetiredComputerRedirect />}
             />
-            <Route element={<AppShell />}>
-              <Route path="security" element={<ManagedSecurityOnboarding />} />
-              {/* Projects keep the old shell for now: their pages lean on its
-                sidebar and environment switcher. */}
-              <Route
-                path="projects/:projectId"
-                element={<ManagedProjectDetail />}
-              />
-              <Route
-                path="projects/:projectId/playground/:projectAgentId"
-                element={<ManagedProjectDetail />}
-              />
-              <Route
-                path="projects/:projectId/sessions/:sessionId"
-                element={<ManagedSessionDetail />}
-              />
-              <Route
-                path="projects/:projectId/swarm"
-                element={<Navigate to="../swarms" replace />}
-              />
-              <Route
-                path="projects/:projectId/swarms"
-                element={<ManagedProjectSwarms />}
-              />
-              <Route
-                path="projects/:projectId/:tab"
-                element={<ManagedProjectDetail />}
-              />
-              <Route
-                path="managed-agents/:agentId"
-                element={<ManagedAgentDetail />}
-              />
-            </Route>
-            <Route
-              path="computer/work/*"
-              element={
-                <Suspense fallback={<WorkSkeleton />}>
-                  <WorkSurface />
-                </Suspense>
-              }
-            />
+            <Route path="computer/work/*" element={<Work />} />
             {/* The old session pages' links (opc prints them). */}
             <Route
               path="computer/sessions/*"
@@ -177,7 +99,7 @@ export default function App() {
             {/* Every other page opens in the same rail. */}
             <Route
               element={
-                <Suspense fallback={<WorkSkeleton />}>
+                <Suspense fallback={<WorkSkeleton wait="chunk" />}>
                   <RailLayout />
                 </Suspense>
               }
@@ -191,20 +113,10 @@ export default function App() {
                 path="computer/connect"
                 element={<ManagedComputerConnect />}
               />
-              <Route path="automations" element={<ManagedAgentsHome list />} />
-              <Route
-                path="model-access/callback"
-                element={<ModelAccessCallback />}
-              />
               <Route
                 path="managed-agents/connections"
                 element={<ManagedAgentConnections />}
               />
-              <Route
-                path="managed-agents/new"
-                element={<Navigate to="/new" replace />}
-              />
-              <Route path="new" element={<NewProject />} />
               <Route path="api-keys" element={<APIKeys />} />
               <Route
                 path="billing"
@@ -216,12 +128,6 @@ export default function App() {
               />
               <Route path="settings" element={<Settings />} />
             </Route>
-            {/* A swarm run is its own full-screen view: no app-shell sidebar, so
-              the mission-control map and report get the whole width. */}
-            <Route
-              path="projects/:projectId/swarms/:runId"
-              element={<ManagedProjectSwarm />}
-            />
           </Route>
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />

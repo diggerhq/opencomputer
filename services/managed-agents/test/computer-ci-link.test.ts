@@ -3,7 +3,8 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import { ComputerCiLink, agreedProtocol, socketProtocol } from "../src/actors/computer/ci-link.js";
+import { actorRefusal, ComputerCiLink, socketProtocol, staleProtocol, standing } from "../src/actors/computer/ci-link.js";
+import { CALVIN_PROTOCOL_VERSION } from "../src/host-protocol/frames.js";
 
 function socket(attachment: Record<string, unknown> | null) {
   const sent: Record<string, unknown>[] = [];
@@ -14,11 +15,34 @@ function socket(attachment: Record<string, unknown> | null) {
 }
 
 describe("ComputerCiLink", () => {
-  it("agrees on min(host, 7); an attachment from before 7 reads as 6", () => {
-    expect(agreedProtocol(6)).toBe(6);
-    expect(agreedProtocol(9)).toBe(7);
-    expect(socketProtocol(socket({ welcomed: true }).ws)).toBe(6);
+  it("reads what nothing says as no protocol, not the minimum", () => {
+    expect(socketProtocol(socket({ welcomed: true }).ws)).toBe(0);
     expect(socketProtocol(socket({ welcomed: true, protocol: 7 }).ws)).toBe(7);
+  });
+
+  it("reads a socket's frames in the format it was welcomed with, and asks again where that is not known", () => {
+    const read = (attachment: Record<string, unknown>) => [socketProtocol(socket(attachment).ws), standing(socket(attachment).ws)];
+    expect(read({ welcomed: true, hostProtocol: 9, format: 9 })).toEqual([9, "usable"]);
+    // Welcomed by a build from before `format`: 6 to 8 say it themselves; a 9 may have been welcomed as an 8.
+    expect(read({ welcomed: true, hostProtocol: 8 })).toEqual([8, "usable"]);
+    expect(read({ welcomed: true, hostProtocol: 9 })).toEqual([0, "unknown"]);
+    // Welcomed by a newer build than this one, since rolled back.
+    expect(read({ welcomed: true, hostProtocol: CALVIN_PROTOCOL_VERSION + 1, format: CALVIN_PROTOCOL_VERSION + 1 })).toEqual([0, "unknown"]);
+    expect(read({ welcomed: true, hostProtocol: 5 })).toEqual([5, "old"]);
+    expect(staleProtocol(socket({ welcomed: true, hostProtocol: 7 }).ws)).toBe(false);
+    // Only what was agreed then is known: the host is asked again, and the actor's turn waits rather than fails.
+    expect(staleProtocol(socket({ welcomed: true, protocol: 7 }).ws)).toBe(true);
+    expect(actorRefusal({ role: { name: "actor" } }, 7, true)).toMatchObject({ code: "computer_unavailable" });
+    expect(actorRefusal({ role: { name: "actor" } }, 8, true)).toBeUndefined();
+    expect(actorRefusal({ role: null }, 6, true)).toBeUndefined();
+  });
+
+  it("gives a person's actor only to a host at 8, which knows the role", () => {
+    const actor = { role: { name: "actor" as const } };
+    expect(actorRefusal(actor, 7)).toMatchObject({ code: "computer_outdated" });
+    expect(actorRefusal(actor, 8)).toBeUndefined();
+    expect(actorRefusal(actor, undefined)).toBeUndefined();
+    expect(actorRefusal({ role: null }, 6)).toBeUndefined();
   });
 
   it("sends nothing to a host below 7, or one not welcomed", async () => {

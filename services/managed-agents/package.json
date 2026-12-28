@@ -8,7 +8,7 @@
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "build": "npm run clean && tsc -p tsconfig.build.json",
-    "check": "tsc --noEmit && npm run check --prefix src/workerd-runtime",
+    "check": "tsc --noEmit && npm run gen:api-schema -- --check && npm run check --prefix src/workerd-runtime",
     "runtime": "tsx src/runtime/local-runtime.ts",
     "test": "vitest run",
     "test:reactive:e2e": "vitest run test/opencode2-reactive-e2e.test.ts",
@@ -22,7 +22,8 @@
     "deploy:dry-run": "wrangler deploy --dry-run",
     "check:startup": "wrangler check startup",
     "telemetry-credential": "tsx scripts/telemetry-credential.mjs",
-    "gen:ci-runner-files": "node scripts/gen-ci-runner-files.mjs"
+    "gen:ci-runner-files": "node scripts/gen-ci-runner-files.mjs",
+    "gen:api-schema": "tsx scripts/api-schema.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1094.0",
@@ -50,6 +51,7 @@
     "@types/node": "^24.0.0",
     "@types/ws": "^8.18.1",
     "trigger.dev": "^4.5.15",
+    "ts-json-schema-generator": "^2.10.0",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0",
     "vitest": "4.1.10",

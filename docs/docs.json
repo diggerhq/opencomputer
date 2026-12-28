@@ -68,11 +68,14 @@
         "pages": [
           "api/overview",
           "api/sessions",
+          "api/bots",
           "api/turns",
           "api/events",
           "api/live",
+          "api/surfaces",
           "api/asks",
           "api/subagents",
+          "api/schedules",
           "api/terminals",
           "api/files",
           "api/cli"
@@ -86,81 +89,6 @@
           "reference/configuration",
           "reference/limits",
           "reference/api-schema"
-        ]
-      },
-      {
-        "group": "Serverless Agents",
-        "pages": [
-          {
-            "group": "Getting started",
-            "pages": [
-              "agents/overview",
-              "agents/mental-model",
-              "agents/quickstart",
-              "agents/projects"
-            ]
-          },
-          {
-            "group": "Concepts",
-            "pages": [
-              "agents/reactive-agents",
-              "agents/sessions",
-              "agents/memory",
-              "agents/database",
-              "agents/schedules",
-              "agents/webhooks",
-              "agents/capabilities",
-              "agents/secrets",
-              "agents/services",
-              "agents/github",
-              "agents/slack",
-              "agents/linear",
-              "agents/byok",
-              "agents/deployments",
-              "agents/regions",
-              "agents/egress"
-            ]
-          },
-          {
-            "group": "Build an application",
-            "pages": [
-              "agents/react",
-              "reference/typescript-sdk/agents",
-              "agents/api",
-              "agents/events"
-            ]
-          },
-          {
-            "group": "Agent API",
-            "pages": [
-              "agents/hooks",
-              "agents/inputs",
-              "agents/models",
-              "agents/tools",
-              "agents/mcp",
-              "agents/skills",
-              "agents/session-data",
-              "agents/document-memory",
-              "agents/memory-providers"
-            ]
-          },
-          {
-            "group": "Test and operate",
-            "pages": [
-              "agents/playground",
-              "agents/logs"
-            ]
-          },
-          {
-            "group": "Examples",
-            "pages": [
-              "agents/examples/gtm-engineer",
-              "agents/examples/feature-flag-hygiene",
-              "agents/examples/slack-coder",
-              "agents/examples/pr-review",
-              "agents/examples/test-coverage"
-            ]
-          }
         ]
       }
     ]
@@ -183,22 +111,6 @@
     {
       "source": "/self-hosting/community-edition",
       "destination": "/self-hosting/single-vm"
-    },
-    {
-      "source": "/agents/examples/exa-research-session",
-      "destination": "/agents/examples/gtm-engineer"
-    },
-    {
-      "source": "/agents/channels",
-      "destination": "/agents/slack"
-    },
-    {
-      "source": "/agents/outboxes",
-      "destination": "/agents/database"
-    },
-    {
-      "source": "/agents/examples/github-actions-triage",
-      "destination": "/agents/webhooks"
     }
   ],
   "appearance": {

@@ -2,6 +2,8 @@ import posthog from 'posthog-js'
 import { z } from 'zod'
 import * as S from './schemas'
 import { ApiError } from './errors'
+import { forgetConversations } from '../surface/store/kept'
+import { forgetSession } from '../lib/held-session'
 
 export { ApiError } from './errors'
 
@@ -19,8 +21,6 @@ export type {
   AutumnAutoTopup,
   AutumnBilling,
   BillingPromo,
-  AgentSessionUsage,
-  AgentSessionUsageRow,
   StripeInvoice,
 } from './schemas'
 
@@ -153,6 +153,8 @@ export async function apiFetch<T>(
 // Sign-out redirect (so we're not instantly re-logged-in). Navigate there.
 // Fall back to /auth/login only when there was no WorkOS session to end.
 export async function logout(): Promise<void> {
+  forgetSession()
+  const forgotten = forgetConversations()
   let dest = '/auth/login'
   try {
     const res = await fetch('/auth/logout', {
@@ -167,6 +169,7 @@ export async function logout(): Promise<void> {
   } catch {
     // ignore — fall back to /auth/login
   }
+  await forgotten
   posthog.reset()
   window.location.replace(dest)
 }
@@ -306,13 +309,6 @@ export const redeemPromoCode = (code: string) =>
 // Autumn prepaid billing API
 export const getAutumnBilling = () =>
   apiFetch('/billing/autumn', {}, S.AutumnBillingSchema)
-
-export const getAgentSessionUsage = (limit = 50) =>
-  apiFetch(
-    `/managed-agents/billing/sessions?limit=${limit}`,
-    {},
-    S.AgentSessionUsageSchema,
-  )
 
 // url is non-null → redirect to a hosted Stripe flow (no card yet); null → the
 // existing card was charged server-side, so just refresh the balance.

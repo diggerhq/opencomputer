@@ -2,6 +2,7 @@
 
 import path from 'node:path';
 import { staleNote } from '../build.js';
+import { PAGE_TOOLS } from './page.js';
 
 const one = (s: unknown, n = 120) => {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -9,7 +10,7 @@ const one = (s: unknown, n = 120) => {
 };
 
 /** Internal plumbing the user doesn't need to watch. */
-export const HIDDEN_TOOLS = new Set(['ToolSearch']);
+export const HIDDEN_TOOLS = new Set<string>(['ToolSearch', ...PAGE_TOOLS]);
 
 export function toolTitle(name: string, input: any, cwd: string): string {
   const rel = (p: unknown) => {
@@ -53,6 +54,8 @@ export function toolTitle(name: string, input: any, cwd: string): string {
       return `New thread: ${one(input.task ?? '', 100)}`;
     case 'mcp__calvin__read_thread':
       return `Read thread ${one(input.thread ?? '', 100)}`;
+    case 'mcp__calvin__links':
+      return input.thread ? `Links of ${one(input.thread, 100)}` : 'Links of this thread';
     case 'mcp__calvin__post_thread':
       return `Post to thread ${one(input.thread ?? '', 100)}`;
     case 'mcp__calvin__request_secret':

@@ -32,12 +32,13 @@
 //   `WriterPort` for whichever writes now, and `follow` is called whenever that
 //   changes.
 
-import { type Attached, apiError, type CallContext, type CallOutcome, callContext, type SubscribeOptions, type Writer } from '../api/writer.js';
+import { type Attached, apiError, type CallContext, type CallOutcome, callContext, PLATFORM_RECORDS, RECORD_METHOD, type SubscribeOptions, type Writer } from '../api/writer.js';
 import { isMethod, WRITER_METHODS } from '../api/schema-methods.js';
-import type { ApiError, GatewayToHost, HostToGateway, JournalDelta, JournalEvent, SubagentProgress } from '../protocol.js';
+import type { ApiError, JournalDelta, JournalEvent, SubagentProgress } from '../protocol.js';
+import type { GatewayToHost, HostToGateway } from '../gateway-protocol.js';
 import { log } from '../log.js';
 import { type DiskRead, Spool, SPOOL_BYTES } from './api-spool.js';
-import { deltaLink } from './delta-link.js';
+import { deltaLink, type OpenBlocks } from './delta-link.js';
 import { unavailable } from './unavailable.js';
 import type { MirrorMeter } from './mirror-meter.js';
 
@@ -106,7 +107,7 @@ export function apiBridge(d: BridgeDeps) {
   const holdBytes = d.holdBytes ?? HOLD_BYTES;
   /** Since when flushes have waited for the socket to drain (0: they do not). */
   let heldSince = 0;
-  const deltas = deltaLink({ send: d.send, buffered: () => d.buffered?.() ?? 0, holdBytes, epoch: (sessionId) => spool.get(sessionId)?.epoch });
+  const deltas = deltaLink({ send: (m) => d.send(m), buffered: () => d.buffered?.() ?? 0, holdBytes });
   /** Per session: the latest progress of each running subagent, whether it changed since the last frame, and when that went. */
   type Progress = { by: Map<string, SubagentProgress>; dirty: boolean; at: number; timer?: NodeJS.Timeout };
   const progress = new Map<string, Progress>();
@@ -121,7 +122,9 @@ export function apiBridge(d: BridgeDeps) {
   function open(sessionId: string, epoch: number, acked: number) {
     const stored = d.acks?.get(sessionId);
     const from = stored?.epoch === epoch ? Math.max(stored.seq, acked) : acked;
-    if (spool.open(sessionId, epoch, from) && follows.get(sessionId)?.sub) void follow(sessionId);
+    if (!spool.open(sessionId, epoch, from)) return;
+    deltas.reset(sessionId); // text of the epoch before never goes up under this one, nor after it
+    if (follows.get(sessionId)?.sub) void follow(sessionId);
   }
 
   /** Send what is unsent, of `only` or of every session; `force`: even over a full socket (a write's own events). */
@@ -176,7 +179,7 @@ export function apiBridge(d: BridgeDeps) {
   }
 
   function progressed(sessionId: string, delta: JournalDelta) {
-    if (delta.type !== 'subagent.progress') return deltas.delta(sessionId, delta);
+    if (delta.type !== 'subagent.progress') return deltas.delta(sessionId, delta, spool.get(sessionId)?.received ?? 0);
     const v = delta.data as SubagentProgress;
     if (typeof v?.subagentId !== 'string') return;
     const p: Progress = progress.get(sessionId) ?? { by: new Map(), dirty: false, at: 0 };
@@ -228,9 +231,9 @@ export function apiBridge(d: BridgeDeps) {
     const w = await d.writer(sessionId, false).catch(() => undefined);
     if (!w || gen !== f.gen) return;
     const after = spool.get(sessionId)?.received ?? d.acks?.get(sessionId)?.seq ?? 0;
-    // Events before the writer said its epoch wait here; a writer at an older epoch than the mirror's is never relabelled.
+    // Events and deltas before the writer said its epoch wait here, in the order they came; a writer at an older epoch than the mirror's is never relabelled.
     let epoch: number | undefined;
-    const early: JournalEvent[] = [];
+    const early: (() => void)[] = [];
     const take = (e: JournalEvent) => {
       if (e.type === 'subagent.ended') progress.get(sessionId)?.by.delete((e.data as { subagent?: { id?: string } })?.subagent?.id ?? '');
       received(sessionId, e);
@@ -242,10 +245,15 @@ export function apiBridge(d: BridgeDeps) {
         mirror: true,
         onEvent: (e) => {
           if (gen !== f.gen) return;
-          if (epoch === undefined) early.push(e);
+          if (epoch === undefined) early.push(() => take(e));
           else take(e);
         },
-        onDelta: (delta) => gen === f.gen && progressed(sessionId, delta),
+        onDelta: (delta) => {
+          if (gen !== f.gen) return;
+          // Text held here is dropped if `open` below follows again (no writer is attached then): the next catch-up says it again.
+          if (epoch === undefined) early.push(() => progressed(sessionId, delta));
+          else progressed(sessionId, delta);
+        },
         onDetached: (reason) => {
           if (gen !== f.gen) return;
           f.sub = undefined;
@@ -274,7 +282,8 @@ export function apiBridge(d: BridgeDeps) {
     epoch = r.attached.epoch;
     // First sight of the session (a rediscovered runner), or a writer that adopted a newer epoch: the mirror takes its epoch.
     if (!s || epoch > s.epoch) open(sessionId, epoch, s ? Math.min(s.acked, after) : after);
-    for (const e of early.splice(0)) take(e);
+    if (gen === f.gen) deltas.attach(sessionId, r.attached);
+    for (const held of early.splice(0)) held();
   }
 
   /** Resolves once the mirror has seen `seq` of the session, or after `ms`. */
@@ -293,7 +302,8 @@ export function apiBridge(d: BridgeDeps) {
   /** Hand the frame to the session's writer, in arrival order per session; the result once its events went up. */
   async function api(m: ApiFrame): Promise<void> {
     const reply = (o: CallOutcome) => void d.send({ t: 'api-result', id: m.id, ...(o.error ? { error: o.error } : { result: o.result }) });
-    if (!isMethod(m.method) || !WRITER_METHODS.has(m.method))
+    const records = m.method === RECORD_METHOD && (m.params as { type?: unknown } | null)?.type === PLATFORM_RECORDS;
+    if (!records && (!isMethod(m.method) || !WRITER_METHODS.has(m.method)))
       return reply({ error: apiError('invalid_request', `${m.method} is not a session writer's method`, 400, { field: 'method' }) });
     const params = withSession(m.params, m.sessionId);
     if ('error' in params) return reply(params);
@@ -350,6 +360,8 @@ export function apiBridge(d: BridgeDeps) {
     /** `watch` and `block` frames (delta-link.ts). */
     watch: deltas.watch,
     block: deltas.block,
+    /** Every open block of the session, from what the host holds; what `open-blocks` answers from host protocol 9 on. */
+    openBlocks: (sessionId: string): OpenBlocks => deltas.openBlocks(sessionId, spool.get(sessionId)?.received ?? 0),
     /** The gateway socket is new (after its hello): everything unacked goes again. */
     relinked() {
       d.meter?.relinked();

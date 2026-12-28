@@ -55,7 +55,7 @@ stateDiagram-v2
 | `failed` | Ended with an `error` (`code`, `message`) | `turn.failed` |
 | `cancelled` | Interrupted or withdrawn. `reason` says which | `turn.cancelled` |
 
-A turn with `trigger: "subagent"` was started by the harness, not by a message; see [Subagents](/api/subagents).
+A turn with `trigger: "subagent"` was started by the harness, not by a message; see [Subagents](/api/subagents). One with `trigger: "schedule"` was started by a [schedule](/api/schedules): it has the `runId`, its `input` is the schedule's instruction, and its `author` is null.
 
 ## Wait for the result
 
@@ -94,4 +94,4 @@ The ended turn carries `text`, `error`, `usage` (tokens and `costUsd`), `started
 | `turnId` given | Does nothing unless that turn is the running one or is queued |
 | Suspended session whose journal shows a started turn (its runner died) | That turn ends as cancelled with `forced: true` |
 
-{/* Sources: computer/schema/computer-api.v1.json (Turn, SendResult, turns.*, sessions.interrupt, turn events); computer/src/runner/api/api.ts (send, steer, interruptWith, cancelQueued, FORCE_CANCEL_MS, QUEUE_MAX); computer/src/runner/api/asks.ts (steer declines asks); computer/src/host/session-writer.ts (queued send, cancelOrphan); computer/src/api/read-methods.ts (turns.get minSeq); opc/src/cmd/follow.rs (turns.get use) */}
+{/* Sources: opc/schema/computer-api.v1.json (Turn, SendResult, turns.*, sessions.interrupt, turn events); computer/src/runner/api/api.ts (send, steer, interruptWith, cancelQueued, FORCE_CANCEL_MS, QUEUE_MAX); computer/src/runner/api/asks.ts (steer declines asks); computer/src/host/session-writer.ts (queued send, cancelOrphan); computer/src/api/read-methods.ts (turns.get minSeq); opc/src/cmd/follow.rs (turns.get use) */}

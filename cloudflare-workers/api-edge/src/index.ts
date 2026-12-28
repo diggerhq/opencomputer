@@ -54,9 +54,7 @@ import {
 export { ManagedAgentBillingService } from "./managed_agent_billing_service";
 import { runRetentionSweep } from "./retention";
 import {
-  COMPUTER_SESSION_KEY_SCOPES,
   KEY_SCOPES,
-  createAPIKey,
   createAPIKeyWithHash,
   hashAPIKey,
 } from "./api_keys";
@@ -80,12 +78,10 @@ import {
   computerApiKey,
   computerApiOriginAllowed,
   computerApiPreflight,
-  computerApiRouteScope,
   COMPUTER_LIVE_SUFFIX,
   LIVE_SUBPROTOCOL,
   liveOffer,
   computerWorkspaceRoute,
-  isComputerApiRoute,
   proxyComputerWorkspace,
   withComputerApiCors,
   COMPUTER_API_PREFIX,
@@ -105,12 +101,14 @@ import {
   memberPrincipal,
   parseCookieCredentialId,
   principalHeaderMatches,
-  SESSION_ID,
+  isSessionId,
   type Principal,
 } from "./principal";
 import { appDeviceLive, appTokenPrincipal, handleAppAuth, verifyAppToken } from "./app_auth";
+import { type SessionKey, isSignedSessionKey, mintSessionKey, sessionKeyIdExpiry, verifySessionKey } from "./session_key";
 import { createdKeyForSync, revokeComputerKey, revokeLiveCredential, syncComputerKey } from "./computer_keys";
 import { mintSessionJWT, SESSION_TTL_SEC, verifySessionJWT } from "./jwt";
+import { fetchAsset, withWhoCookie, withWhoOfSession } from "./page_assets";
 import { FIRST_TOUCH_COOKIE, metaMatchFromRequest, readCookie, recordSignupAttribution, withFirstTouchCookie } from "./signup_attribution";
 import {
   ensureSelfhostOrg,
@@ -184,9 +182,9 @@ interface Caller {
   orgID: string;
   userID: string | null;
   role?: string;
-  // Set only for the organization's computer (work 080): its one-hour keys are
-  // created_by COMPUTER_PRINCIPAL, a reserved id no person has. sessionKey is
-  // the `cs_…` session the key was minted for.
+  // Set only for a computer session's signed key (session_key.ts): userID is
+  // COMPUTER_PRINCIPAL, a reserved id no person has, and sessionKey the `cs_…`
+  // session the key was minted for.
   principal?: "computer";
   sessionKey?: string;
   // The key itself, for the computer API's assertion (work 084): blue records
@@ -202,13 +200,10 @@ interface Caller {
 // One mapping from a key row to a Caller, for every reader (auth, refresh,
 // warm-org), so the cached shapes cannot drift apart.
 function callerFromRow(row: AuthRow): Caller {
-  const computer = row.created_by === COMPUTER_PRINCIPAL;
   return {
     orgID: row.org_id,
     userID: row.created_by,
     ...(row.role ? { role: row.role } : {}),
-    ...(computer ? { principal: "computer" as const } : {}),
-    ...(computer && row.session_key ? { sessionKey: row.session_key } : {}),
     ...(row.key_id && row.key_hash
       ? {
           key: {
@@ -228,6 +223,27 @@ function callerFromRow(row: AuthRow): Caller {
           userEmail: row.user_email ?? null,
         }
       : {}),
+  };
+}
+
+/** The caller of a computer session's signed key (session_key.ts). */
+function callerOfSessionKey(key: SessionKey): Caller {
+  return {
+    orgID: key.orgID,
+    userID: COMPUTER_PRINCIPAL,
+    principal: "computer",
+    sessionKey: key.sessionKey,
+    key: {
+      id: key.id,
+      hash: key.hash,
+      name: "Computer session",
+      kind: "user",
+      scopes: [...key.scopes],
+      expiresAt: epochToISO(key.expiresAt),
+      createdAt: new Date(key.createdAt * 1000).toISOString(),
+    },
+    userName: null,
+    userEmail: null,
   };
 }
 
@@ -316,12 +332,13 @@ function bumpLastUsed(env: Env, hash: string, entry: AuthEntry, nowMs: number): 
 }
 
 // A person's key works only while they are a member of the key's org: removing
-// someone revokes their keys even if a key row outlived the removal. Keys no
-// person holds are the org's own: the computer's one-hour keys and legacy rows
-// with no creator. With no row, auth returns null and the SWR refresh evicts.
-const KEY_HOLDER_IS_MEMBER = `(k.created_by IS NULL OR k.created_by = '${COMPUTER_PRINCIPAL}' OR m.user_id IS NOT NULL)`;
+// someone revokes their keys even if a key row outlived the removal. Legacy rows
+// with no creator are the org's own. A computer session's key is not a row: it
+// is signed (session_key.ts), and a row left from when it was stored matches
+// nothing here. With no row, auth returns null and the SWR refresh evicts.
+const KEY_HOLDER_IS_MEMBER = `(k.created_by IS NULL OR m.user_id IS NOT NULL)`;
 
-const AUTH_KEY_SQL = `SELECT k.org_id, k.created_by, k.expires_at, k.session_key,
+const AUTH_KEY_SQL = `SELECT k.org_id, k.created_by, k.expires_at,
           k.id AS key_id, k.key_hash, k.name AS key_name, k.scopes AS key_scopes,
           k.created_at AS key_created_at, u.name AS user_name, u.email AS user_email,
           CASE WHEN m.role IN ('owner', 'admin') THEN 'admin' ELSE m.role END AS role
@@ -340,7 +357,6 @@ type AuthRow = {
   created_by: string | null;
   expires_at: number | null;
   role: string | null;
-  session_key?: string | null;
   key_id?: string | null;
   key_hash?: string | null;
   key_name?: string | null;
@@ -413,6 +429,12 @@ async function authenticate(req: Request, env: Env, ctx?: ExecutionContext, prob
 }
 
 async function authenticateKey(apiKey: string, env: Env, ctx?: ExecutionContext, probe?: AuthProbe): Promise<Caller | null> {
+  // A session's key says all there is to know of it: no cache, no D1.
+  if (isSignedSessionKey(apiKey)) {
+    const key = await verifySessionKey(env.SESSION_JWT_SECRET, apiKey);
+    if (probe) probe.tier = 0;
+    return key && callerOfSessionKey(key);
+  }
   const tHash = Date.now();
   const hash = await hashAPIKey(apiKey);
   if (probe) probe.hashMs = Date.now() - tHash;
@@ -1590,9 +1612,8 @@ async function computerApiCall(
   facts: EdgeRequestFacts,
 ): Promise<Response> {
   const method = req.method.toUpperCase();
-  if (!isComputerApiRoute(method, suffix)) {
-    return computerApiError(req, 404, "not_found", "No such route.");
-  }
+  // Which routes exist and the scope each needs are managed-agents' (its
+  // route table); the edge asserts who calls and forwards the rest as it came.
 
   // `GET /live` (spec 38): a WebSocket asking for `oc.live.v1`, with a token
   // as a second subprotocol or else the cookie from an exact Origin.
@@ -1730,14 +1751,6 @@ async function computerApiCall(
       "x-oc-principal does not name the credential's principal.",
     );
   }
-  const scope = computerApiRouteScope(method, suffix);
-  if (scope && !principal.scopes.includes(scope)) {
-    facts.auth = "scope";
-    return computerApiError(req, 403, "forbidden", `This credential lacks the ${scope} scope.`, {
-      reason: "missing_scope",
-      scope,
-    });
-  }
   facts.orgId = caller.orgID;
   if (caller.key?.id) facts.keyId = caller.key.id;
   if (!computerEnabledFor(env, caller.orgID)) {
@@ -1803,6 +1816,10 @@ async function authCLIRevoke(req: Request, env: Env, ctx?: ExecutionContext): Pr
   }
   if (!caller) {
     return finish(cliAuthError("missing or invalid API key", 401), "unauthorized");
+  }
+  // Nothing is stored to delete: say so, rather than answer that a key which still works is gone.
+  if (isSignedSessionKey(plainKey)) {
+    return finish(cliAuthError("a session's key ends by itself within the hour", 403), "invalid_request");
   }
   let keyID: string | null = caller.key?.id ?? null;
   try {
@@ -1922,6 +1939,8 @@ async function credentialLive(id: string, env: Env): Promise<boolean> {
       .first<{ ok: number }>();
     return member !== null;
   }
+  const sessionKeyExp = sessionKeyIdExpiry(id);
+  if (sessionKeyExp !== null) return sessionKeyExp > nowSec;
   if (id.startsWith("dev_")) return appDeviceLive(env.OPENCOMPUTER_DB, id);
   // The same holder rule as key auth: a person's key dies with their membership.
   const key = await env.OPENCOMPUTER_DB.prepare(
@@ -2158,7 +2177,7 @@ async function verifyStripeSignature(secret: string, header: string, body: strin
 
 // ── entrypoint ───────────────────────────────────────────────────────────
 
-export default {
+const edge = {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     env = envWithD1Retry(env);
     const url = new URL(req.url);
@@ -2289,7 +2308,7 @@ export default {
       // what a real miss would have written. Drift here would be invisible: the
       // cache would hit and serve a subtly different caller.
       const rows = await env.OPENCOMPUTER_DB.prepare(
-        `SELECT k.key_hash, k.org_id, k.created_by, k.expires_at, k.session_key,
+        `SELECT k.key_hash, k.org_id, k.created_by, k.expires_at,
                 k.id AS key_id, k.name AS key_name, k.scopes AS key_scopes,
                 k.created_at AS key_created_at, u.name AS user_name, u.email AS user_email,
                 CASE WHEN m.role IN ('owner', 'admin') THEN 'admin' ELSE m.role END AS role
@@ -2358,7 +2377,7 @@ export default {
     // (work 067): managed agents mints one when a session runs `opencomputer`,
     // instead of a long-lived key living on the VM. HMAC-auth'd with the scoped
     // OC_MANAGED_CRED_HMAC_SECRET over `${ts}.${body}`. Body: { org_id,
-    // session_key }: the `cs_…` session the key is for, recorded on the key,
+    // session_key }: the `cs_…` session the key is for, signed into the key,
     // which makes it that session's agent (spec 34.3). There is no key
     // without a session: it would reach the whole organization.
     if (path === "/internal/computer-keys" && req.method === "POST") {
@@ -2370,23 +2389,14 @@ export default {
         : false;
       if (!ok) return json({ error: "signature mismatch" }, 401);
       if (Math.abs(Math.floor(Date.now() / 1000) - Number(ts)) > 300) return json({ error: "timestamp out of window" }, 401);
-      const parsed = JSON.parse(body) as { org_id?: string; session_key?: unknown };
-      if (!parsed.org_id) return json({ error: "org_id required" }, 400);
+      const parsed = JSON.parse(body) as { org_id?: unknown; session_key?: unknown };
+      if (typeof parsed.org_id !== "string" || !parsed.org_id) return json({ error: "org_id required" }, 400);
       const sessionKey = parsed.session_key;
-      if (typeof sessionKey !== "string" || !SESSION_ID.test(sessionKey)) {
+      if (!isSessionId(sessionKey)) {
         return json({ error: "session_key must be a cs_ session id" }, 400);
       }
-      const org = await env.OPENCOMPUTER_DB.prepare(`SELECT id FROM orgs WHERE id = ?1`).bind(parsed.org_id).first();
-      if (!org) return json({ error: "org not found" }, 404);
-      const created = await createAPIKey(env, {
-        orgID: parsed.org_id,
-        userID: COMPUTER_PRINCIPAL,
-        name: "Computer session",
-        scopes: COMPUTER_SESSION_KEY_SCOPES,
-        expiresAt: Math.floor(Date.now() / 1000) + 3600,
-        sessionKey,
-      });
-      return json({ key: created.key, expiresAt: created.expiresAt });
+      // The organization is its computer's word, which signed for it: nothing is read to check it.
+      return json(await mintSessionKey(env.SESSION_JWT_SECRET, parsed.org_id, sessionKey));
     }
 
     // Auth flows. CLI device auth is deliberately edge-brokered: WorkOS tokens
@@ -2595,7 +2605,10 @@ export default {
     // "single-page-application" serves index.html for client-side routes.
     // Visitors who land on the app first get the site's first-touch cookie
     // here (work 087).
-    if (env.ASSETS) return withFirstTouchCookie(req, await env.ASSETS.fetch(req));
+    if (env.ASSETS) {
+      const res = withFirstTouchCookie(req, await fetchAsset(req, env.ASSETS));
+      return withWhoCookie(req, res, env.SESSION_JWT_SECRET);
+    }
     return new Response("not found", { status: 404 });
   },
 
@@ -2645,4 +2658,10 @@ export default {
       );
     }
   },
+} satisfies ExportedHandler<Env>;
+
+export default {
+  ...edge,
+  // Around every answer, so that no way of signing in, out or across can leave the page a stale name.
+  fetch: async (req: Request, env: Env, ctx: ExecutionContext) => withWhoOfSession(await edge.fetch(req, env, ctx)),
 } satisfies ExportedHandler<Env>;

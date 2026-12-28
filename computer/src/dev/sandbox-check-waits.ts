@@ -60,7 +60,7 @@ export async function waits(x: Rig, b: T, e: T) {
   const status = (t: T) => t.inspect('{{.State.Status}}');
   const dir = (id: string) => sandboxRunFor(x.run, id);
   const [Y, O, N] = Array.from({ length: 3 }, () => randomBytes(8).toString('hex'));
-  const member = b.owner.userId as string;
+  const member = b.owner.id as string;
   const err = (r: object) => ('error' in r ? (r.error as ApiError | undefined) : undefined);
   const brief = (r: object) => (err(r) ? `${err(r)?.code}: ${err(r)?.message}` : 'answered');
   let holder: ChildProcess | undefined;

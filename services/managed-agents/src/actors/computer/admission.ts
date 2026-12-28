@@ -13,7 +13,8 @@
 //     cannot, and its capped key would only fail the turn, so every
 //     organization out of credits hits the same paywall
 //     (2026-10-15: "when you run out it should make you hit a paywall in
-//     slack");
+//     slack"), unless it connected a healthy fallback of its own (work 164):
+//     its turns run on that (durable-object.ts `onFallbackOnly`, 2026-12-24);
 //   - no binding (development): allowed;
 //   - billing unavailable: throws, and the owed drain retries the message.
 
@@ -58,4 +59,28 @@ export async function refusal(env: AutonomousBillingEnv, organizationId: string)
   } catch (error) {
     return { onPro: false, haltReason: error instanceof AutonomousBillingAdmissionError ? error.haltReason : null };
   }
+}
+
+/**
+ * Why the organization's turns are refused, in one sentence, for a thread that is not in Slack (the app, the
+ * desktop app, the API): the reason Slack's paywall (slack/billing-notices.ts) leads with, without its button; the two change together.
+ */
+export function outOfCreditsReason(onPro = false, haltReason: string | null = null): string {
+  switch (haltReason) {
+    case "trial_days":
+      return "Your 3-day trial has ended.";
+    case "trial_minutes":
+      return "You've used your trial's 600 work minutes.";
+    case "trial_tokens":
+      return "You've used your trial's model credit.";
+    case "credits_empty":
+      return "You've used this month's work minutes and your credits.";
+    case "payment":
+      return "Your last payment didn't go through.";
+    case "no_plan":
+      return "This workspace has no plan yet.";
+    case "lapsed":
+      return "Your plan has ended.";
+  }
+  return onPro ? "You've used this month's Pro credits." : "You've used your free credits.";
 }

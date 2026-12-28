@@ -1,6 +1,6 @@
 # Calvin telemetry: Tinybird project
 
-One datasource of facts, pipes that derive turns from it, and fifteen endpoints
+One datasource of facts, pipes that derive turns from it, and sixteen endpoints
 (work 054, "Tinybird project").
 Built and tested in CI against Tinybird Local, and deployed with
 `tb --cloud deploy` (`TB_TOKEN`, `TB_HOST`).
@@ -32,6 +32,7 @@ tested over real runner facts in a local ClickHouse
 | `kpi_summary` | `since`, `until`, `path?`, `harness?`, `org_id?`, `include_synthetic?` | K1 to K8 per path: p50/p95/p99 and sample counts |
 | `compare` | `since`, `until`, `by` (harness, provider, model, surface, substrate, path, or `ctx`: `ctx_tokens` in 0-100k / 100-150k / 150-200k / 200-300k / 300k+ buckets), `include_synthetic?` | K2 to K5, cache hit ratio, tokens, cost and failure ratio by that dimension |
 | `slack_by_protocol` | `since`, `until`, `org_id?`, `include_synthetic?` | 084 Q1: Slack K1 to K6 per runner protocol (`v3`, `v4`, `v4+client`) and path, with the journal's cost per v4 turn |
+| `slack_chain` | `since`, `until`, `org_id?`, `include_synthetic?` | 029 4.8 (0c): what a person in Slack waits for, each felt moment and each hop, cold, new and warm apart: n, p50/p95/p99, and what is missing, negative or refused |
 | `session_log_cost` | `since`, `until`, `by?` (`org_id`, `session_key`, `surface`), `org_id?` | 084 Q2: journal batches, SessionLog appends, latency, rows, bytes, dupes, refusals, spills |
 | `freshness` | `since`, `until`, `org_id?`, `per_turn?`, `include_synthetic?` | 084 Q3: event age at each hop, host → DO → API → wire → opc |
 | `http_api` | `since`, `until`, `org_id?`, `by_key?`, `include_synthetic?` | 084 Q4: edge and blue requests by route, method, status: latency, DO and log time, 503s, 429s, long-polls; outages |
@@ -42,7 +43,9 @@ tested over real runner facts in a local ClickHouse
 | `keys` | `since`, `until`, `org_id?` | 084 Q9: key syncs, revokes, requests still arriving with a revoked key |
 | `computer_load` | `since`, `until`, `bucket?` (minutes, 5), `org_id?`, `host_id?` | 084 Q10: peak host, journal, mirror and wire gauges per host and bucket |
 | `optimize_checks` | `since`, `until`, `t_<id>?`, `n_<id>?`, `include_synthetic?` | 084 "do we need to optimize?": the four decision checks, value vs threshold and a verdict; defaults from `thresholds.json` `computer_api` |
-| `hot_path` | `since`, `until`, `org_id?`, `include_synthetic?` | 150 piece 1 (022 8.2): the five hot-path measures, app beside Slack (first sign, first text, text lag exact and bucketed, item shown, stalls), Slack's write lag and the app's hops |
+| `hot_path` | `since`, `until`, `org_id?`, `include_synthetic?` | 150 piece 1 (022 8.2): the five hot-path measures, app beside Slack (first sign, first text, text lag exact and bucketed, item shown, stalls), Slack's write lag and the app's hops, and 184's send → answer and → done in a thread that exists |
+| `thread_waits` | `since`, `until`, `org_id?`, `include_synthetic?` | 184: starting a thread (send → answer and → done by whether its typing prepared or woke the computer, its worktrees by where the refs came from) and opening one |
+| `page_loads` | `since`, `until`, `org_id?`, `include_synthetic?` | 178: loading the app, from each load's `app.mark` timestamps: navigation → shell, list and thread painted, each placeholder's wait, each request, and loads that never painted |
 
 Time windows are `since`/`until` (`YYYY-MM-DD hh:mm:ss`, UTC); `from` is a
 reserved word in Tinybird templates. Synthetic (canary) traffic is excluded

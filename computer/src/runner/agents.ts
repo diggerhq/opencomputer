@@ -47,13 +47,26 @@ export class AgentsPanel {
   private timer?: NodeJS.Timeout;
   private ticker?: NodeJS.Timeout;
   private chain: Promise<unknown> = Promise.resolve();
+  /** Its turn may still end silent (silence.ts): nothing is posted until that is known. */
+  private waiting: boolean;
+  /** Its turn ended silent: never posted. */
+  dropped = false;
+  /** Of a panel that waits: its first message is out, or never will be. */
+  readonly posted: Promise<void>;
 
   constructor(
     private client: WebClient,
     private target: Target,
     private stop: (taskId: string) => Promise<void>,
+    after?: Promise<unknown>,
   ) {
     panels.set(this.id, this);
+    this.waiting = !!after;
+    this.posted = (after ?? Promise.resolve(false)).then(async (show) => {
+      this.waiting = false;
+      if (show) await this.write();
+      else this.dropped = !!after;
+    });
   }
 
   get running() {
@@ -135,12 +148,17 @@ export class AgentsPanel {
   }
 
   private render(now = false) {
+    if (this.waiting || this.dropped) return;
     if (now) clearTimeout(this.timer), (this.timer = undefined);
     else if (this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      this.chain = this.chain.then(() => this.send()).catch((e) => log.warn('agents panel', e?.data?.error ?? e?.message ?? e));
+      void this.write();
     }, now ? 0 : RENDER_MS);
+  }
+
+  private write(): Promise<unknown> {
+    return (this.chain = this.chain.then(() => this.send()).catch((e) => log.warn('agents panel', e?.data?.error ?? e?.message ?? e)));
   }
 
   private async send() {
@@ -230,11 +248,6 @@ export class AgentsPanel {
         .open({ trigger_id: triggerId, view: view(parts.map((p) => ({ type: 'section', text: { type: 'mrkdwn', text: p } }))) })
         .catch((e2: any) => log.warn('result modal:', e2?.data?.error ?? e2?.message));
     }
-  }
-
-  dispose() {
-    this.stopTicker();
-    panels.delete(this.id);
   }
 }
 

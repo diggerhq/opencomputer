@@ -8,7 +8,7 @@ export function ProposalButtons({ p }: { p: ProposalRow }) {
   const surface = useSurface()
   return (
     <>
-      <Button size="sm" onClick={() => surface.accept(p.id)}>
+      <Button size="sm" variant="secondary" onClick={() => surface.accept(p.id)}>
         Accept
       </Button>
       <Button

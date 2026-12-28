@@ -8,5 +8,5 @@
     "noEmit": true,
     "esModuleInterop": true
   },
-  "include": ["src"]
+  "include": ["src", "contracts"]
 }

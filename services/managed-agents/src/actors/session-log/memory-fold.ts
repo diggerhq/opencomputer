@@ -8,6 +8,8 @@ import { publicTurn } from "./turns.js";
 
 /** A FoldStore in memory. */
 export class MemoryFoldStore implements FoldStore {
+  /** `causeOf`: why a turn ran, which its events do not say. */
+  constructor(private readonly causeOf: (turnId: string) => string | null = () => null) {}
   readonly turns = new Map<string, TurnRecord>();
   readonly asks = new Map<string, AskRecord>();
   readonly tools = new Map<string, OpenToolCall>();
@@ -16,7 +18,8 @@ export class MemoryFoldStore implements FoldStore {
     return this.turns.get(id);
   }
   putTurn(record: TurnRecord) {
-    this.turns.set(record.turn.id, record);
+    const cause = record.turn.cause === undefined ? this.causeOf(record.turn.id) : null;
+    this.turns.set(record.turn.id, cause === null ? record : { ...record, turn: { ...record.turn, cause } });
   }
   ask(id: string) {
     return this.asks.get(id);
