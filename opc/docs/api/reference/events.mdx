@@ -49,7 +49,7 @@ Deltas reach clients subscribed to a session's `deltas:` stream on [Live](https:
 | --- | --- | --- |
 | `session.created` | Always the first event | `title`, `origin`, `settings` |
 | `session.status_changed` | The [status](/api/model#sessions) changed | `from`, `to` |
-| `session.updated` | Someone changed the title, settings, `archived` or `metadata`, or allowing a plan changed the mode | `changes`: `{ field: { from, to } }` for each changed field |
+| `session.updated` | The title, settings, `archived` or `metadata` changed: through the API, by a command such as `!model` in Slack, or by allowing a plan, which changes the mode. `actor` is who changed it, or `null` when no person did, such as when the session moves to another model because its own was refused | `changes`: `{ field: { from, to } }` for each changed field |
 | `session.compacting` | A compaction started. A delta, not recorded, sent when the agent reports it. | `{}` |
 | `session.compaction_started` | A compaction started inside a turn, which waits for it: over at `session.compacted`, or at the turn's next block, tool call or end when it failed or was stopped | `{}` |
 | `session.compacted` | The conversation was summarized | `beforeTokens`, `afterTokens`, `auto`: `true` when the agent compacted on its own |
@@ -58,11 +58,11 @@ Deltas reach clients subscribed to a session's `deltas:` stream on [Live](https:
 
 | Type | When | `data` |
 | --- | --- | --- |
-| `message.received` | A message was accepted. Recorded before anything runs. | `input`, `ifBusy`, `delivery`, `interruptedTurnIds`: the turns this message interrupted, empty unless it was sent with `interrupt`; `declinedAskIds`: the asks it [declined](/api/model#messages-while-an-ask-is-open), empty unless it was steered while an ask was open; `attachments`: its [files](#files-and-cards), empty when none; `surfaceId`: the surface it was typed on, `null` when no surface sent it |
+| `message.received` | A message was accepted. Recorded before anything runs. | `input`, `ifBusy`, `delivery`, `interruptedTurnIds`: the turns this message interrupted, empty unless it was sent with `interrupt`; `declinedAskIds`: the asks it [declined](/api/model#messages-while-an-ask-is-open), empty unless it was steered while an ask was open; `answeredAskId`: the question it answered, when someone typed the answer in Slack, absent otherwise; `attachments`: its [files](#files-and-cards), empty when none; `surfaceId`: the surface it was typed on, `null` when no surface sent it; `addressed`: `false` when it was said in a Slack conversation but not to the agent, absent otherwise. `inlineMention` is true only for an indirect mention, which brings the speaker into a running turn immediately |
 | `turn.queued` | A new turn waits behind others | `position`: 1 for next |
 | `turn.steered` | The agent took a steered message into the running turn, which is the event's `turnId`. Recorded when the agent reads it, not when it is accepted. | `messageSeq`: the `seq` of the message's `message.received` |
 | `message.withdrawn` | A steered message was taken back before the agent read it ([cancel](/api/http/turns#cancel-a-queued-turn) naming its `messageId`). It leaves the turn as if never sent. | `messageSeq`: the `seq` of the message's `message.received`, `messageId` |
-| `turn.started` | The agent began the turn | `model`, `effort`, `mode`, `trigger`, `subagentId`: as on the [Turn](/api/reference/objects#turn) |
+| `turn.started` | The agent began the turn | `model`, `effort`, `mode`, `trigger`, `subagentId`: as on the [Turn](/api/reference/objects#turn); `cwd`: the absolute path of the directory the agent works in. Turns recorded before the field existed do not have it. |
 | `turn.status_changed` | The turn moved to a status that has no event of its own, such as `cancelling` | `from`, `to` |
 | `turn.completed` | The turn finished | `text`: the agent's last message, `durationMs`, `silent`: `true` when the agent chose not to reply, and `text` is `null` |
 | `turn.failed` | The turn stopped with an error | `error`: a [turn failure](/api/reference/errors#turn-failures) |
@@ -78,8 +78,10 @@ A turn the agent starts because a background subagent ended has no `message.rece
 
 | Type | Recorded | When | `data` |
 | --- | --- | --- | --- |
+| `model.responding` | No | A model call began to answer. A turn makes several calls. | `contextTokens`: the tokens the call read, or `null` when the agent reports them only at its end |
 | `message.delta` | No | The agent wrote more of a message | `blockId`, `parentCallId`, `text`: the new fragment |
 | `message.completed` | Yes | A message is complete | `blockId`, `parentCallId`, `text`: all of it |
+| `reasoning.started` | No | The model began to reason, before the first word of it. When its reasoning is not readable, no `reasoning.delta` follows. | `blockId`, `parentCallId` |
 | `reasoning.delta` | No | The model reasoned further | `blockId`, `parentCallId`, `text` |
 | `reasoning.completed` | Yes | A reasoning block is complete | `blockId`, `parentCallId`, `text`, `redacted`: `true` when the model returned no readable reasoning, `durationMs` |
 
@@ -110,7 +112,7 @@ A turn writes several blocks: text, then tool calls, then more text. `blockId` t
 | Type | When | `data` |
 | --- | --- | --- |
 | `attachment.shared` | The agent sent a file | `attachment`: the file, `caption`: Markdown, `title`, `alt`: a description of an image, `callId`: the tool call that sent it, `subagentId` |
-| `card.posted` | The agent posted a card | `card`: `id` (`cd_…`), `catalog`: the version of the components it was written against, `spec`: the card, `fallback`: the card as text, `callId`, `subagentId` |
+| `card.posted` | The session accepted a card, even if Slack later refused delivery | `card`: `id` (`cd_…`), `catalog`: the version of the components it was written against, `spec`: the card, at most 16 kB, `fallback`: the card as text, `callId`, `subagentId` |
 
 A file, on `attachment.shared` or in a message's `attachments`, is metadata only:
 
@@ -123,11 +125,20 @@ A file, on `attachment.shared` or in a message's `attachments`, is metadata only
 
 The event is recorded before the file's bytes are stored, and is never changed. Whether they can be read yet is the file's state in the session's attachments, not the event. A client that cannot draw a card shows its `fallback`. `callId` and `subagentId` may be `null`. Both events come before the `tool.completed` of their `callId`.
 
+## What could not be shown
+
+| Type | When | `data` |
+| --- | --- | --- |
+| `delivery.failed` | A surface, such as a Slack thread, could not show something of the session's, for good. A failure that was made up for is not recorded | `surfaceId`; `item`: its `kind` (`message`, `file`, `card`, `ask` or `notice`) and its `id`, that of the turn, the attachment, the card or the ask, or `null`; `code`: the surface's own error, or `null`. Optional `noSurface: true` means the platform knows no surface can show the ask. Only then does the ask close |
+
+The agent is told of a file or a card in its running turn, and of a part of its reply with the next message. An ask nobody saw closes as `dismissed`, and the agent goes on without an answer.
+
 ## Asks
 
 | Type | When | `data` |
 | --- | --- | --- |
 | `ask.opened` | The agent raised an ask | `ask`: the [Ask](/api/reference/objects#ask) |
+| `ask.updated` | Someone answered one of several questions, and the ask stays open | `ask`: the Ask, with the answers so far in `given`. The `actor` is who answered. |
 | `ask.closed` | It was answered, dismissed, declined or interrupted | `ask`: the Ask as it closed. The `actor` is who answered, dismissed or declined it. |
 
 ## Subagents

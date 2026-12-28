@@ -14,24 +14,31 @@
 // git on clones a session can write.
 //
 // Invariants: a request fails fast when the gateway is not connected and
-// times out after 15 s; a failed request is not cached. Tokens are never logged.
+// times out after 15 s; a failed request is not cached. A cached OpenComputer key
+// an asker says was refused (`refused`, after a 401) is dropped, only when it is
+// that very key: the next ask mints one, and askers refused together share it.
+// A session cannot make the gateway mint a key per ask: there is one cached key
+// per session whatever else the ask says, and a key younger than a minute is
+// not dropped. Tokens are never logged.
 
 import net from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
-import { type GitHubToken, HOST_RUN, HOST_TOKEN_SOCKET, type HostToGateway, RUNNER_TOKEN_DIR, type TokenKind } from '../protocol.js';
+import { type GitHubToken, HOST_RUN, HOST_TOKEN_SOCKET, RUNNER_TOKEN_DIR, type TokenKind } from '../protocol.js';
+import type { HostToGateway } from '../gateway-protocol.js';
 import { type RunRoot, lines, tokenSocketFor } from '../ipc.js';
 import type { Telemetry } from '../telemetry/emitter.js';
+import { traceFields } from './trace.js';
 
 export interface TokenRelay {
-  /** A token from the gateway, cached until 5 minutes before it expires. */
-  request(sessionKey?: string, repos?: string[], kind?: TokenKind, history?: string): Promise<GitHubToken>;
+  /** A token from the gateway, cached until 5 minutes before it expires. `refused`: a token that no longer works, not given again. */
+  request(sessionId?: string, repos?: string[], kind?: TokenKind, history?: string, refused?: string): Promise<GitHubToken>;
   /** The gateway's `token` answer. */
   answer(m: { id: string; result?: GitHubToken; error?: string }): void;
   /**
-   * Listen on a token socket: one JSON line in ({repos?, kind?}), one out ({token, expiresAt} | {error}).
-   * `session`: the session asking, for a runner's own socket; a `sessionKey` in the request is ignored.
+   * Listen on a token socket: one JSON line in ({repos?, kind?, refused?}), one out ({token, expiresAt} | {error}).
+   * `session`: the session asking, for a runner's own socket; a session named in the request is ignored.
    */
   serve(socket: string, session?: () => string | undefined): net.Server;
   /**
@@ -65,19 +72,25 @@ export function freshTokenDir(run: RunRoot) {
 
 /** Kinds a session may ask for besides GitHub tokens: org-wide credentials the gateway mints for the organization. */
 const ORG_KINDS = new Set<unknown>(['opencomputer', 'automation-repo', 'memory-repo'] satisfies TokenKind[]);
+/** How old a cached key is before `refused` drops it: a key the API still refuses when new is not cured by another. */
+const REFUSED_AFTER_MS = 60_000;
 
-/** `ask` sends to the gateway and returns false when it is not connected. `idOf`: the `cs_` id of the session with this key, which its tokens are kept by. */
-export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => boolean, tm: Telemetry, idOf: (sessionKey: string) => string | undefined = () => undefined): TokenRelay {
+/** `ask` sends to the gateway and returns false when it is not connected. */
+export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => boolean, tm: Telemetry): TokenRelay {
   /** The runners' sockets being served, by path. */
   const served = new Map<string, { close(): void }>();
   const waiters = new Map<string, (m: { result?: GitHubToken; error?: string }) => void>();
   const tokens = new Map<string, Promise<GitHubToken>>();
+  /** The token of each cached answer that has come and when, under the same key: what a `refused` one is compared with. */
+  const values = new Map<string, { token: string; at: number }>();
+  const drop = (k: string) => (values.delete(k), tokens.delete(k));
 
-  function request(sessionKey?: string, repos?: string[], kind: TokenKind = 'github', history?: string): Promise<GitHubToken> {
-    const sessionId = sessionKey && idOf(sessionKey);
-    const names = { session_key: sessionKey, ...(sessionId && { gateway_session_id: sessionId }) };
-    const k = `${kind}|${sessionId ?? sessionKey ?? ''}|${[...(repos ?? [])].sort().join(',')}|${history ?? ''}`;
+  function request(sessionId?: string, repos?: string[], kind: TokenKind = 'github', history?: string, refused?: string): Promise<GitHubToken> {
+    const names = traceFields({ sessionId: sessionId ?? '' });
+    const k = `${kind}|${sessionId ?? ''}|${[...(repos ?? [])].sort().join(',')}|${history ?? ''}`;
     const data = { repos: repos?.length ?? 0, kind };
+    const had = values.get(k);
+    if (refused && had?.token === refused && Date.now() - had.at >= REFUSED_AFTER_MS) drop(k);
     const cached = tokens.get(k);
     if (cached) {
       tm.emit('token.minted', { ...names, duration_ms: 0, data: { ...data, cache_hit: true } });
@@ -95,7 +108,7 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
         waiters.delete(id);
         m.result ? resolve(m.result) : reject(new Error(m.error ?? 'no token'));
       });
-      if (!ask({ t: 'token', id, sessionKey, repos, ...(kind !== 'github' && { kind }), ...(history && { history }) })) {
+      if (!ask({ t: 'token', id, ...(sessionId && { sessionId }), repos, ...(kind !== 'github' && { kind }), ...(history && { history }) })) {
         clearTimeout(timer);
         waiters.delete(id);
         reject(new Error('gateway not connected'));
@@ -105,11 +118,12 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
     p.then(
       (t) => {
         minted.end({ outcome: 'completed' });
-        setTimeout(() => tokens.get(k) === p && tokens.delete(k), Date.parse(t.expiresAt) - Date.now() - 5 * 60_000).unref();
+        values.set(k, { token: t.token, at: Date.now() });
+        setTimeout(() => tokens.get(k) === p && drop(k), Date.parse(t.expiresAt) - Date.now() - 5 * 60_000).unref();
       },
       (e) => {
         minted.end({ outcome: 'failed', error_type: /timed out/.test(String(e?.message)) ? 'timeout' : 'socket' });
-        tokens.delete(k);
+        drop(k);
       },
     );
     return p;
@@ -134,7 +148,12 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
       return handle;
     },
     serve: (socket, session) =>
-      listen(socket, (req) => request(session?.() || undefined, req.repos, ORG_KINDS.has(req.kind) ? req.kind : 'github')),
+      listen(socket, (req) =>
+        // An organization's credential names no repository: one cached answer per session, whatever the ask adds.
+        ORG_KINDS.has(req.kind)
+          ? request(session?.() || undefined, undefined, req.kind, undefined, req.kind === 'opencomputer' ? req.refused : undefined)
+          : request(session?.() || undefined, req.repos),
+      ),
     serveHelper: (socket, allowed, memory = () => false) =>
       listen(socket, async (req) => {
         // The organization's memory (work 170) is org-wide, as the clones of its repositories: never a person's.
@@ -155,11 +174,11 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
       }),
   };
   /** One JSON line in, one out: `answer`'s token, or its error's message. */
-  function listen(socket: string, answer: (req: { repos?: string[]; kind?: TokenKind }) => Promise<GitHubToken>) {
+  function listen(socket: string, answer: (req: { repos?: string[]; kind?: TokenKind; refused?: string }) => Promise<GitHubToken>) {
     rmSync(socket, { force: true });
     const server = net.createServer((sock) => {
       sock.on('error', () => {});
-      lines(sock, async (req: { repos?: string[]; kind?: TokenKind }) => {
+      lines(sock, async (req: { repos?: string[]; kind?: TokenKind; refused?: string }) => {
         const res = await Promise.resolve().then(() => answer(req ?? {})).catch((e) => ({ error: String(e?.message ?? e) }));
         sock.end(JSON.stringify(res) + '\n');
       });

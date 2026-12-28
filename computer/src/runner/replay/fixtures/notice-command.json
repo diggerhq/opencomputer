@@ -13,6 +13,53 @@
   },
   {
    "at": 0,
+   "in": "event",
+   "event": {
+    "id": "ev#1",
+    "seq": 1,
+    "createdAt": "2026-10-26T00:00:00.000Z",
+    "sessionId": "cs#1",
+    "turnId": null,
+    "type": "session.updated",
+    "actor": null,
+    "data": {
+     "changes": {
+      "model": {
+       "from": null,
+       "to": "claude-opus-5-5"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 0,
+   "in": "event",
+   "event": {
+    "id": "ev#2",
+    "seq": 2,
+    "createdAt": "2026-10-26T00:00:00.000Z",
+    "sessionId": "cs#1",
+    "turnId": null,
+    "type": "session.updated",
+    "actor": {
+     "id": "usr_ann",
+     "name": "Ann",
+     "via": "slack",
+     "client": null
+    },
+    "data": {
+     "changes": {
+      "mode": {
+       "from": "default",
+       "to": "plan"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 0,
    "out": "call",
    "n": 1,
    "method": "chat.postMessage",

@@ -176,10 +176,13 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       }
       case "SessionLog.destroy":
         return this.out.log(sessionId).destroy();
+      case "Slack.sessionGone":
+        return this.out.slack().sessionGone(sessionId);
       case "Slack.announce": {
         // A bot is not a thread in Slack (design 028 4.5).
         if (!sessions.announced(sql, sessionId)) return;
         const { threadKey } = await this.out.slack().announce({ sessionId, parent: body.parent as string, brief: body.brief as string });
+        if (threadKey === null) return;
         sessions.setSlackThread(sql, Date.now(), sessionId, threadKey, await slackSurface(sessionId, threadKey));
         this.flush();
         return;

@@ -48,6 +48,32 @@ describe('TurnCloser', () => {
     expect(log).toEqual(['closed', 'status:active', 'closed', 'idle']);
   });
 
+  it('a message for the thread keeps its place among the closes; idle waits for it, and a refusal of it holds nothing up', async () => {
+    for (const refused of [false, true])
+      for (const again of [false, true]) {
+        const { c, log } = closer();
+        const a = slowSegment();
+        let answer!: () => void;
+        const posted = new Promise<void>((ok, no) => (answer = refused ? () => no(new Error('slack refused')) : ok));
+        const later = { empty: false, close: async () => (log.push('next footer'), true), discard: async () => {} } as unknown as Segment;
+        c.finish(a.seg, 'f'); // a turn the harness took down
+        c.next(() => (log.push('warning'), posted));
+        if (again) c.finish(later, 'f'); // the turn a message began meanwhile
+        await tick();
+        expect(log).toEqual([]); // the footer has not landed: the warning is not sent beside it
+        a.release();
+        await tick();
+        expect(log).toEqual(['closed', 'warning']);
+        answer();
+        await c.settled;
+        expect(log).toEqual(['closed', 'warning', ...(again ? ['next footer', 'closed'] : []), 'idle']);
+      }
+    const { c, log } = closer();
+    c.next(async () => void log.push('warning')); // no turn was running: nothing to wait for, and no idle to report
+    await c.settled;
+    expect(log).toEqual(['warning']);
+  });
+
   it('a close that lands while a turn runs puts its working status back, and fires no idle', async () => {
     const { c, log, setBusy } = closer();
     const a = slowSegment();

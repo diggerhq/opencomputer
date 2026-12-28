@@ -62,6 +62,17 @@ const scenarios: Record<string, Scenario> = {
       await pass(3000);
     },
   },
+  'inline-steer': {
+    async run({ T, stream, pass, send, platform }) {
+      const { SILENT } = await import('../system-prompt.js');
+      platform('check the build'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', 'Checking.'), ...T.tool('tu_1', 'Bash', { command: 'make' }));
+      await pass(1000);
+      send("I'll ask the agent later", 'U2', 'inline'), await pass(2000);
+      await stream(80, T.result('tu_1', 'ok'), start, T.first(), ...T.text('0', SILENT), T.done());
+      await pass(3000);
+    },
+  },
   interrupted: {
     async run({ T, stream, pass, send }) {
       send('rebuild everything'), await pass(1000);
@@ -120,6 +131,30 @@ const scenarios: Record<string, Scenario> = {
       await pass(3000);
     },
   },
+  'question-partial': {
+    async run({ T, stream, pass, send, gate, press }) {
+      send('set up the database'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', 'Two things first.'), ...T.tool('tu_q', 'AskUserQuestion', {}), ...T.tool('tu_1', 'Bash', { command: 'ls' }), T.result('tu_1', 'ok'));
+      const options = (...labels: string[]) => labels.map((label) => ({ label }));
+      gate('AskUserQuestion', { questions: [{ question: 'Which database?', header: 'Database', options: options('Postgres', 'SQLite') }, { question: 'Which region?', header: 'Region', options: options('Europe', 'US') }] }, 'tu_q', 'question');
+      await pass(2000);
+      press('0.1', 'U2'), await pass(2000);
+      send('the one nearest to Lisbon'), await pass(1000);
+      await stream(80, T.result('tu_q', 'SQLite, nearest to Lisbon'), start, T.first(), ...T.text('0', 'SQLite, in Europe.'), T.done());
+      await pass(3000);
+    },
+  },
+  'approval-stopped': {
+    async run({ T, stream, pass, send, gate, command }) {
+      send('clean the build directory'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', 'I will remove it.'), ...T.tool('tu_1', 'Bash', { command: 'rm -rf build' }));
+      gate('Bash', { command: 'rm -rf build' }, 'tu_1', 'command', 'Removes every built file');
+      await pass(2000);
+      command('!stop'), await pass(500);
+      await stream(80, { t: 'turn_ended', reason: 'interrupted' });
+      await pass(3000);
+    },
+  },
   file: {
     async run({ T, stream, pass, send, file }) {
       send('show me the chart'), await pass(1000);
@@ -135,7 +170,7 @@ const scenarios: Record<string, Scenario> = {
       send('give me the numbers'), await pass(1000);
       await stream(80, start, T.first(), ...T.text('0', 'The numbers:'), ...T.tool('tu_c', 'mcp__calvin__post_card', {}));
       const spec = { root: 'c', elements: { c: { type: 'Card', props: { title: 'Numbers' }, children: [] } } };
-      card(spec);
+      card(spec, 'tu_c');
       await pass(2000);
       await stream(80, T.result('tu_c', 'Posted'), start, T.first(), ...T.text('0', 'That is all.'), T.done());
       await pass(3000);
@@ -166,6 +201,19 @@ const scenarios: Record<string, Scenario> = {
       send('why is the build red?'), await pass(1000);
       await stream(80, start, T.first(), ...T.text('0', ...words(30)), ...T.tool('tu_1', 'Bash', { command: 'npm test' }), T.result('tu_1', 'ok'));
       await stream(80, start, T.first(), ...T.text('0', ...words(10, 'more')), T.done());
+      await pass(3000);
+    },
+  },
+  // An edited message that waits is written once, and again only when it changed; a refused edit is made again at the next flush.
+  'edit-idle': {
+    script: (m, _a, nth) => (m === 'chat.startStream' ? { error: 'missing_scope' } : m === 'chat.update' && nth === 1 ? { error: 'ratelimited' } : undefined),
+    async run({ T, stream, pass, send }) {
+      send('why is the build red?'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', ...words(12)));
+      await pass(10000);
+      await stream(80, ...T.text('1', ...words(6, 'more')));
+      await pass(10000);
+      await stream(80, ...T.text('2', ...words(6, 'last')), T.done());
       await pass(3000);
     },
   },
@@ -203,6 +251,18 @@ const scenarios: Record<string, Scenario> = {
       await pass(1000);
       send('is it done yet?'), await pass(12000);
       await stream(80, T.result('tu_1', 'completed'), start, T.first(), ...T.text('0', 'It is done.'), T.done());
+      await pass(3000);
+    },
+  },
+  // A message from the web: its turn starts beside the call that shows it in the thread, and what the turn posts goes below it.
+  'web-echo': {
+    script: (method, args) => (method === 'chat.postMessage' && /from the API/.test(String(args.text)) ? { ms: 500 } : undefined),
+    async run({ T, stream, pass, web }) {
+      web('why is the build red?'), await pass(100);
+      await stream(80, start, T.first(), ...T.text('0', ...words(6)), ...T.tool('tu_1', 'Bash', { command: 'npm test' }));
+      await pass(1500);
+      web('and the lint?'), await pass(300);
+      await stream(80, T.result('tu_1', '12 passed'), start, T.first(), ...T.text('0', ...words(8, 'more')), T.done());
       await pass(3000);
     },
   },
@@ -289,6 +349,32 @@ describe('what Slack is sent, beside what the machine reports', () => {
         return;
       }
       expect(got).toEqual(JSON.parse(readFileSync(file, 'utf8')));
+    });
+  }
+});
+
+/** A timeline without the lookups of names, its calls numbered as if there were none. */
+function withoutLookups(entries: Record<string, unknown>[]) {
+  const lookups = new Set(entries.filter((e) => e.out === 'call' && /^(users|conversations)\.info$/.test(String(e.method))).map((e) => e.n));
+  const n = new Map<unknown, number>();
+  const left = entries.filter((e) => !(e.out && lookups.has(e.n)));
+  for (const e of left) if (e.out === 'call') n.set(e.n, n.size + 1);
+  return { asked: lookups.size, entries: left.map((e) => (e.out ? { ...e, n: n.get(e.n) } : e)) };
+}
+
+// The names are asked by the platform before the message reaches the machine (design 029, S5): the wait moves, and
+// nothing else changes.
+describe('the same turns with their messages typed', () => {
+  for (const [name, s] of Object.entries(scenarios)) {
+    if (process.env.RECORD === '1') break;
+    it(name, async () => {
+      const w = await world({ ...s, typed: true });
+      cleanups.push(w.close);
+      await s.run(w);
+      await w.done();
+      const got = withoutLookups(w.R.stable(name, w.tl.entries, s.kind).entries as never);
+      expect(got.asked).toBe(0);
+      expect(got.entries).toEqual(withoutLookups(JSON.parse(readFileSync(path.join(DIR, `${name}.json`), 'utf8')).entries).entries);
     });
   }
 });

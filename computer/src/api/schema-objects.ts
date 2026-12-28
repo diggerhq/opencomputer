@@ -50,6 +50,7 @@ export const Actor = Schema.Struct({
 export const TurnError = Schema.Struct({
   code: open(['model_rejected', 'model_unavailable', 'model_stream_failed', 'context_too_long', 'runtime_lost', 'runtime_failed', 'tool_failed', 'agent_failed']),
   message: Schema.String,
+  detail: Schema.optionalKey(Schema.String.annotate({ description: "The harness's own word for it (`credits`, `error_max_turns`), or for `runtime_failed` the last word of its process (`exit 137`). For a person to read: the words are the harness's, and may change. Absent when it gave none" })),
 }).annotate({ identifier: 'TurnError' });
 
 export const Usage = Schema.Struct({
@@ -109,10 +110,12 @@ export const Approval = Schema.Struct({
   callId: Schema.String,
   input: Json,
   title: Schema.String,
+  description: Schema.optionalKey(Schema.String).annotate({ description: 'What the call does, or why it needs approval, in a line; absent when the harness gives neither' }),
   alwaysAllows: NullString,
 }).annotate({ identifier: 'Approval' });
 
 export const Question = Schema.Struct({
+  callId: Schema.optionalKey(Schema.String).annotate({ description: 'The tool call that asks; absent on an ask from before it was recorded' }),
   questions: Schema.Array(Schema.Struct({
     id: Schema.String,
     header: Schema.String,
@@ -154,6 +157,7 @@ export const Ask = Schema.Struct({
   answer: Schema.NullOr(Json).annotate({
     description: 'ApprovalAnswer, QuestionAnswer, `{ scope }` for a secret ask, or DeclineAnswer when status is `declined`',
   }),
+  given: Schema.optionalKey(QuestionAnswer).annotate({ description: 'A question ask answered one question at a time: the questions answered while it was open. Once `answer` is set, read that' }),
   approval: Schema.NullOr(Approval),
   question: Schema.NullOr(Question),
   secret: Schema.NullOr(SecretRequest),

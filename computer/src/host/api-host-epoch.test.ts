@@ -11,17 +11,20 @@ import { ensureSessionJournalDir, Journal, journalPath, readJournalFile } from '
 import type { ApiClient } from '../api/socket.js';
 import type { SubscribeOptions } from '../api/writer.js';
 import { createTelemetry } from '../telemetry/emitter.js';
-import type { ApiActor, GatewayToHost, HostToGateway, JournalEvent, SessionSpec } from '../protocol.js';
+import type { GatewayToHost, HostToGateway } from '../gateway-protocol.js';
+import type { ApiActor, JournalEvent, SessionSpec } from '../protocol.js';
 import { log } from '../log.js';
+import { storageNames } from '../workspaces/clones.js';
 import { apiHost, type ApiHostDeps, type WireLinkLike } from './api-host.js';
 import { apiMeter } from './api-meter.js';
 import { scanJournals } from './session-writer.js';
 
 const S = 'cs_0000000000000002';
 const actor: ApiActor = { id: 'usr_1', name: 'Ada', via: 'api', client: null };
-const owner = { userId: 'usr_1', name: 'Ada', email: 'ada@example.com', dir: 'user-usr_1', gitName: 'Ada', gitEmail: 'ada@example.com' };
-const spec: SessionSpec = { key: S, kind: 'api', sessionId: S, owner, title: 'hi', mode: 'default' } as SessionSpec;
-const welcome = { t: 'welcome', protocol: 4, credentials: {}, people: [{ ...owner, admin: true }] } as unknown as GatewayToHost;
+const home = { name: 'Ada', email: 'ada@example.com', dir: 'user-usr_1', gitName: 'Ada', gitEmail: 'ada@example.com' };
+const owner = { id: 'usr_1', ...home };
+const spec: SessionSpec = { sessionId: S, storage: storageNames({ key: S }), owner, origin: { type: 'api' }, delivery: { mode: 'plain', generation: 0 }, title: 'hi', mode: 'default' };
+const welcome = { t: 'welcome', protocol: 9, credentials: { slack: null }, people: [home] } as unknown as GatewayToHost;
 const until = async (f: () => boolean, ms = 3000) => {
   for (const end = Date.now() + ms; !f(); ) {
     if (Date.now() > end) throw new Error('timed out');
@@ -208,7 +211,7 @@ describe('epoch adoption (recovery-fix)', () => {
     const sent: HostToGateway[] = [];
     const moves: string[] = [];
     const clock = { now: 1_000_000 };
-    const wire: WireLinkLike = { setKey() {}, setAccess() {}, setAdmins() {}, revoked() {}, moved: (s) => void moves.push(s), close: async () => {} };
+    const wire: WireLinkLike = { setKey() {}, setAccess() {}, revoked() {}, moved: (s) => void moves.push(s), close: async () => {} };
     const a = apiHost({
       dataDir,
       stateDir: path.join(root, 'state'),
@@ -245,11 +248,11 @@ describe('epoch adoption (recovery-fix)', () => {
   };
 
   it('a runner the API side does not hold (kept across a restart) is retired by session, and the epoch is adopted (2026-12-25)', async () => {
-    const asked: [string, string | undefined][] = [];
+    const asked: string[] = [];
     const ref: { t?: Awaited<ReturnType<typeof outage>> } = {};
     const t = (ref.t = await outage({
-      retireSession: async (sessionId, key) => {
-        asked.push([sessionId, key]);
+      retireSession: async (sessionId) => {
+        asked.push(sessionId);
         await ref.t!.runner.gone(), await ref.t!.runner.j.release();
         return ['r0'];
       },
@@ -257,7 +260,7 @@ describe('epoch adoption (recovery-fix)', () => {
     t.a.down('r1'); // the API side lost it; the runner still holds the lock
     t.a.onGateway(t.dO.recover(3));
     await until(() => readJournalFile(t.file, 0).epoch === 2);
-    expect(asked).toEqual([[S, S]]);
+    expect(asked).toEqual([S]);
     expect(readJournalFile(t.file, 0).events).toEqual(t.dO.log);
     await t.a.stop();
   });
@@ -271,7 +274,7 @@ describe('epoch adoption (recovery-fix)', () => {
     const starts: string[] = [];
     const b = apiHost({
       dataDir: t.dataDir, stateDir: path.join(t.dataDir, '..', 'state'), runnersDir: path.join(t.dataDir, '..', 'runners'),
-      send: () => true, start: async (s) => (starts.push(s.key), 'busy'), dial: t.runner.dial, scan: async () => [], flushMs: 1, now: () => clock.now, lockWaitMs: 20, holdAskMs: 10,
+      send: () => true, start: async (s) => (starts.push(s.sessionId), 'busy'), dial: t.runner.dial, scan: async () => [], flushMs: 1, now: () => clock.now, lockWaitMs: 20, holdAskMs: 10,
       retireSession: async () => [],
       stopSandbox: async () => {
         if (++stops === 1) throw new Error('podman timed out');

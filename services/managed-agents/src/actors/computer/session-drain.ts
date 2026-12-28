@@ -27,8 +27,10 @@ import type { ApiOp, ApiReply, ApiRequest, StartSpec } from "./contract.js";
 import type { ApiTelemetry, Prepared } from "./telemetry/api.js";
 import type { RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { type SessionAddress, deliveryRefusal } from "./host-bridge.js";
-import { logOf } from "../addresses.js";
-import { emitter } from "../../telemetry/log-emitter.js";
+import { logOf, threadWriterOf } from "../addresses.js";
+import { ThreadFeed } from "./thread-feed.js";
+import type { SlackThread, ThreadOpen, ThreadWriterRpc } from "../thread-writer/contract.js";
+import { emitter, type Emitter } from "../../telemetry/log-emitter.js";
 import type { Sql } from "../../durable/sql.js";
 import { owed } from "../../durable/outbox.js";
 import type { Ask, LogSummary, SessionSurface } from "../../api-objects/objects.js";
@@ -56,6 +58,11 @@ export const HOST_CALL_TIMEOUT_MS = 15_000;
 export const HOST_CALL_HELD_TIMEOUT_MS = 40_000;
 /** A drain waiting for the host is made due by its `hello`; this is the backstop. */
 export const HOST_AWAITED_MS = 10 * 60_000;
+/**
+ * A drain waiting while the organization's machine will not wake (`planRefusal`: a trial with no plan connected):
+ * the `hello` of the computer it gets once a plan is connected makes it due; this is the backstop.
+ */
+export const PLAN_AWAITED_MS = 24 * 60 * 60_000;
 /** Waits before each retry of a failed `epochTail` read (review r3 P1-1). */
 export const EPOCH_TAIL_RETRY_MS = [250, 1_000, 4_000];
 /** A writer silent this long with a turn open, its runner gone, is lost. */
@@ -87,6 +94,10 @@ const TICKETS_PER_MINUTE = 60;
 /** Who typed while no host was there is told to it at its `hello`, for this long: a page still typing asks again every 45 s. */
 export const PREPARE_WAITS_MS = 5 * 60_000;
 const RETRY_COMPUTER_MS = 5_000;
+
+/** The owed call that says a failed `open` to a thread's writer again (thread-feed.ts). */
+const THREAD_OPEN = "thread.open";
+const openKey = (sessionId: string, surfaceId: string) => `thread-open:${sessionId}:${surfaceId}`;
 
 export interface ApiRow {
   key: string;
@@ -121,6 +132,10 @@ export interface ApiRow {
   codexName: string | null;
   /** The person's folder its workspace is in (`owner.dir` on the spec), kept from its first row on, whoever owns it later. */
   ownerDir: string | null;
+  /** What its runner said it takes (`string[]` as JSON). Null: none is known to run, and the next one has the features of its host. */
+  runnerFeatures: string | null;
+  /** The id of the writer of the session's own Slack thread, from `start` or the Slack object's answer; null: the runner holds the thread. */
+  threadWriter: string | null;
 }
 
 /**
@@ -144,7 +159,7 @@ const ROW_SELECT = `SELECT runner_key AS key, session_id AS sessionId, team_id A
   owner_email AS ownerEmail, title, mode, model, effort, speed, status, origin_type AS originType,
   origin_client AS originClient, metadata, created_at AS createdAt, updated_at AS updatedAt,
   active_turn_id AS activeTurnId, role, sdk_session_id AS sdkSessionId, surfaces,
-  storage_dir AS storageDir, codex_name AS codexName, owner_dir AS ownerDir FROM sessions`;
+  storage_dir AS storageDir, codex_name AS codexName, owner_dir AS ownerDir, runner_features AS runnerFeatures, thread_writer AS threadWriter FROM sessions`;
 
 /**
  * Columns work 084 adds to `sessions` (lifecycle.ts's pattern: added when missing). Objects from before
@@ -173,7 +188,17 @@ const COLUMNS: Array<[string, string]> = [
   ["codex_name", "TEXT"],
   // The person's folder they are in (design 029 3.2): the same, so a thread that gains a member keeps its workspace.
   ["owner_dir", "TEXT"],
+  // Of the runner there is now, and gone with it: what one took says nothing of the next (design 029, S5).
+  ["runner_features", "TEXT"],
+  // The writer of the session's own Slack thread, by id (design 029, S6): the platform's alone, never sent to a host.
+  ["thread_writer", "TEXT"],
 ];
+
+/** What a report says its runner takes, as `runner_features` keeps it: nothing said is nothing taken, and no runner is null. */
+function featuresOf(report: CalvinSessionReport): string | null {
+  if (report.status === "stopped" || report.status === "error") return null;
+  return JSON.stringify(Array.isArray(report.features) ? report.features.filter((f) => typeof f === "string").slice(0, 32) : []);
+}
 
 export interface SessionsApiDeps {
   sql: SqlStorage;
@@ -223,6 +248,10 @@ export interface SessionsApiDeps {
   log?: (sessionId: string) => SessionLogRpc;
   /** The organization's Live (actors/addresses.ts `liveOf`). */
   live: () => LiveRpc;
+  /** A Slack thread's writer, by id (actors/addresses.ts `threadWriterOf`). Absent: the `THREAD_WRITERS` binding. */
+  threadWriter?: (id: string) => ThreadWriterRpc;
+  /** The claim of the writer of a thread a session holds (design 029, S6): its id, the same for everyone who asks; null when the session does not hold the thread. Absent: no session is fed. */
+  threadWriterFor?: (key: string, sessionId: string, emit: Emitter) => Promise<string | null>;
   /** `start`: the session's harness, the spec's or its owner's (model access's `harnessFor`). */
   chooseHarness?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId">, harness?: CalvinHarness) => void;
   /** The Slack user a member linked, for a Slack thread started by one. */
@@ -275,6 +304,40 @@ interface Pending {
 export class ComputerSessionsApi {
   private readonly now: () => number;
   private readonly pending = new Map<string, Pending>();
+  /** What the session's Slack threads are told (thread-feed.ts). */
+  private readonly threads = new ThreadFeed({
+    organizationId: () => this.deps.organizationId(),
+    // A Computer is named by its machine, and bound to that name (durable-object.ts `bind`).
+    machine: () => this.deps.organizationId(),
+    writer: (id) => (this.deps.threadWriter ? this.deps.threadWriter(id) : threadWriterOf(this.deps.env, id)),
+    row: (sessionId) => {
+      const row = [...this.deps.sql.exec(`${ROW_SELECT} WHERE session_id = ?`, sessionId)][0] as unknown as ApiRow | undefined;
+      if (!row) return undefined;
+      const at = addressOf(row);
+      return { surfaces: row.surfaces ?? null, own: at.kind === "thread" && at.channel && at.threadTs ? { channel: at.channel, ts: at.threadTs, ...(at.teamId ? { team: at.teamId } : {}) } : undefined, writer: row.threadWriter ?? null };
+    },
+    bound: (thread: SlackThread, sessionId) => this.deps.threadWriterFor?.(sessionKey(thread.team, thread.channel, thread.ts), sessionId, this.emit) ?? Promise.resolve(null),
+    // One durable counter per Computer. Rebuilding a session row must not let a clock step back
+    // make the next turn look older than an open the writer has already accepted.
+    dispatched: () => {
+      const next = Math.max(this.now(), Number(this.deps.setting("threadDispatched") ?? 0) + 1);
+      this.deps.put("threadDispatched", String(next));
+      return next;
+    },
+    // Never replaced: a bound id is the thread's for good.
+    keep: (sessionId, writer) => void this.deps.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ? AND thread_writer IS NULL", writer, sessionId),
+    // In a group of its own, so it holds up no drain; one slot per surface, so a later turn's replaces it. Not tried at
+    // once: the call just failed.
+    owe: (sessionId, writer, open: ThreadOpen) => owed.add(this.deps.store, { group: `thread-open:${sessionId}`, key: openKey(sessionId, open.surface.id), call: THREAD_OPEN, body: { writer, open }, at: this.now() + 1_000 }),
+    settled: (sessionId, surfaceId) => owed.drop(this.deps.store, { key: openKey(sessionId, surfaceId) }),
+    owed: (sessionId, surfaceId) => (owed.body(this.deps.store, openKey(sessionId, surfaceId)) as { open: ThreadOpen } | undefined)?.open,
+    waitUntil: (promise) => this.deps.waitUntil(promise),
+    now: () => this.now(),
+    watch: (sessionId, until) => {
+      this.feeding.set(sessionId, until);
+      this.watching(sessionId);
+    },
+  });
   private readonly chains = new Map<string, Promise<void>>();
   private readonly tickets = new Map<string, number[]>();
   private gapClosedAt = 0;
@@ -584,6 +647,8 @@ export class ComputerSessionsApi {
 
   /** Watch leases (spec 40.5), in memory only: session → until (ms). */
   private readonly watches = new Map<string, number>();
+  /** The thread feed's lease on a session's live text (thread-feed.ts), beside the browsers': in memory, as theirs. */
+  private readonly feeding = new Map<string, number>();
 
   /**
    * Writes only the runner's row (spec 35.4) and answers; the session's drain is owed with its start: the
@@ -603,8 +668,9 @@ export class ComputerSessionsApi {
       this.deps.sql.exec("UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ? WHERE session_id = ?", ...set, s.id);
     } else if (this.rowByKey(key)) {
       // A Slack thread this Computer already ran: the same row, now named by its session.
+      // A writer belongs to the previous session alone. The new one must claim its own.
       this.deps.sql.exec(
-        "UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, session_id = ?, owner_user_id = COALESCE(?, owner_user_id) WHERE runner_key = ?",
+        "UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, session_id = ?, thread_writer = NULL, owner_user_id = COALESCE(?, owner_user_id) WHERE runner_key = ?",
         ...set, s.id, member, key,
       );
     } else {
@@ -634,12 +700,29 @@ export class ComputerSessionsApi {
     // A start still owed is not sent: the drain stays owed for the entries that wait, if any.
     if (owed.has(this.deps.store, drainKey(sessionId))) this.owe(sessionId);
     this.watches.delete(sessionId);
+    this.feeding.delete(sessionId);
+    this.threads.stopped(sessionId);
     if (!row || !this.v4Host()) return;
     await this.ask({
       t: "api", id: crypto.randomUUID(), sessionId, method: "sessions.suspend", params: { sessionId },
       actor: { id: "platform", name: null, via: "system", client: null },
       member: "platform",
     });
+  }
+
+  /**
+   * A thread's writer says what Slack would not show (contract.ts `record`): the host's writer appends it. Sent to a
+   * host that is there and never wakes one; the host's code is the answer, unchanged, for the caller to try again by.
+   */
+  async record(lost: { idempotencyKey: string; params: { sessionId: string; type: "delivery.failed"; data: Record<string, unknown> } }): Promise<string | undefined> {
+    const { sessionId } = lost.params;
+    const outcome = await this.ask({
+      t: "api", id: crypto.randomUUID(), sessionId, method: "host.record", params: lost.params,
+      actor: { id: "platform", name: null, via: "system", client: null },
+      member: "platform",
+      idempotencyKey: lost.idempotencyKey,
+    });
+    return outcome.error?.code;
   }
 
   /**
@@ -663,6 +746,10 @@ export class ComputerSessionsApi {
   });
 
   private readonly sendOwed = async (call: string, body: unknown): Promise<void> => {
+    if (call === THREAD_OPEN) {
+      const { writer, open } = body as { writer: string | null; open: ThreadOpen };
+      return this.threads.again(open.session, writer, open);
+    }
     if (call !== "drain") return this.deps.sendOwed(call, body);
     const { sessionId, start, token } = body as OwedDrain;
     await this.drainNow(sessionId, start === true, token);
@@ -683,7 +770,11 @@ export class ComputerSessionsApi {
     if (!this.row(sessionId)) return;
     const log = this.log(sessionId);
     let inbox = await this.admit(sessionId, await log.inbox());
-    if (!this.v4Host()) return this.awaitHost(sessionId, start, inbox.entries, token);
+    if (!this.v4Host()) {
+      // Billing is asked before the host is looked at again: a host that says hello meanwhile is drained now.
+      const refused = inbox.entries.length > 0 && (await this.planRefused());
+      if (!this.v4Host()) return this.awaitHost(sessionId, start, inbox.entries, token, refused);
+    }
     if (inbox.entries.length === 0) return start ? this.sendStart(sessionId, inbox, token) : undefined;
     const moving = this.epochSends.get(sessionId);
     if (moving) {
@@ -742,17 +833,26 @@ export class ComputerSessionsApi {
 
   /**
    * No host: the drain stays owed until `hello` makes it due (`helloOwed`), HOST_AWAITED_MS at the latest.
-   * Entries that wait wake the machine, each reported `dispatch.parked` (the no-host alert); a start alone does not.
+   * Entries that wait wake the machine, each reported `dispatch.parked` (the no-host alert); a start alone does not,
+   * nor entries of an organization whose machine will not wake (`planRefusal`), which wait PLAN_AWAITED_MS.
    */
-  private awaitHost(sessionId: string, start: boolean, entries: InboxEntry[], token?: string): void {
+  private awaitHost(sessionId: string, start: boolean, entries: InboxEntry[], token?: string, refused = false): void {
     // A drain owed while this one ran replaces it and runs next, reading the inbox again: it waits and reports, not this one.
     const current = owed.body(this.deps.store, drainKey(sessionId)) as OwedDrain | undefined;
     if (current && current.token !== token) return;
-    this.owe(sessionId, { start, at: Date.now() + HOST_AWAITED_MS });
-    if (entries.length === 0) return;
+    this.owe(sessionId, { start, at: Date.now() + (refused ? PLAN_AWAITED_MS : HOST_AWAITED_MS) });
+    if (entries.length === 0 || refused) return;
     const key = this.row(sessionId)?.key;
     for (const entry of entries) this.emit("dispatch.parked", { ...dispatchOf(entry), session_key: key, method: DRAIN_METHODS[entry.kind] });
     this.wakeHost();
+  }
+
+  /**
+   * The machine will not wake for this organization (2026-12-01, a trial with no plan connected): its waiting entries
+   * wait for the computer a connected plan brings, unreported and waking nothing. Billing that cannot answer is no refusal.
+   */
+  private async planRefused(): Promise<boolean> {
+    return (await this.deps.planRefusal?.().catch(() => undefined)) !== undefined;
   }
 
   /** Throws for a session the host cannot be told of: what waits stays in the inbox and its drain is tried again, and the machine is not woken for it. */
@@ -796,6 +896,9 @@ export class ComputerSessionsApi {
     const method = DRAIN_METHODS[entry.kind];
     const surfaces = row.surfaces ? (JSON.parse(row.surfaces) as CalvinApiSurface[]) : undefined;
     const dims = { ...dispatchOf(entry), session_key: row.key, method };
+    // The session's threads hear of the turn before the host does: their fold is there for its first text. Not waited for.
+    const turnId = entry.kind === "turn" && isId("tn", entry.id) ? entry.id : undefined;
+    this.threads.open(row.sessionId, session, surfaces, inbox, row.threadWriter ?? null, turnId);
     let sentAt: number | undefined;
     const sent = () => {
       sentAt = Date.now();
@@ -807,7 +910,7 @@ export class ComputerSessionsApi {
       sessionId: row.sessionId,
       method: DRAIN_METHODS[entry.kind],
       // One turn id end to end (spec 40.2): the entry's id is the turn's in the log. An id the host would not take is left to it.
-      params: { ...body, sessionId: row.sessionId, ...(entry.kind === "turn" && isId("tn", entry.id) ? { turnId: entry.id } : {}) },
+      params: { ...body, sessionId: row.sessionId, ...(turnId ? { turnId } : {}) },
       ...(Array.isArray(attachments) && attachments.length ? { attachments: attachments as CalvinApiAttachment[] } : {}),
       actor: { id: entry.actor.subject, name: null, via: apiVia(entry.actor.via), client: null },
       member: entry.actor.subject,
@@ -872,10 +975,14 @@ export class ComputerSessionsApi {
     owed.due(this.deps.store);
     this.deps.waitUntil(this.runOwed().catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", event: "computer.drain_failed", message: String(error) }))));
     const now = this.now();
-    for (const [sessionId, until] of this.watches) {
-      if (until <= now) this.watches.delete(sessionId);
-      else this.deps.send({ t: "watch", sessionId, until });
-    }
+    for (const leases of [this.watches, this.feeding]) for (const [sessionId, until] of leases) if (until <= now) leases.delete(sessionId);
+    for (const sessionId of new Set([...this.watches.keys(), ...this.feeding.keys()])) this.watching(sessionId);
+  }
+
+  /** The host is told the later of the two leases, a browser's and the thread feed's: neither shortens the other's. */
+  private watching(sessionId: string): void {
+    const until = Math.max(this.watches.get(sessionId) ?? 0, this.feeding.get(sessionId) ?? 0);
+    if (until > this.now() && this.v4Host()) this.deps.send({ t: "watch", sessionId, until });
   }
 
   /** Spec 40.5: relayed while the lease is later than now; never wakes a machine, never counted by parking. */
@@ -883,7 +990,7 @@ export class ComputerSessionsApi {
     if (!this.hasRow(sessionId)) return;
     if (until <= this.now()) return void this.watches.delete(sessionId);
     this.watches.set(sessionId, until);
-    if (this.v4Host()) this.deps.send({ t: "watch", sessionId, until });
+    this.watching(sessionId);
   }
 
   /** "Send this block so far." */
@@ -960,7 +1067,9 @@ export class ComputerSessionsApi {
           // Each stamped delta notes when it got here (design 022, 8.2).
           const c = Date.now();
           const deltas = frame.deltas.map((d) => (d && typeof d.at === "number" ? { ...d, hops: { ...d.hops, c } } : d));
-          const push = { epoch: frame.epoch, deltas } as unknown as DeltaPush;
+          this.threads.deltas(frame.sessionId, frame.epoch, frame.deltas);
+          // `afterSeq` is the thread writer's: Live's subscribers do not have it yet (design 029, 4.3.1).
+          const push = { epoch: frame.epoch, deltas: deltas.map((d) => (d && typeof d === "object" && "afterSeq" in d ? (({ afterSeq: _, ...delta }) => delta)(d) : d)) } as unknown as DeltaPush;
           this.deps.waitUntil(live.publish(`deltas:${frame.sessionId}`, push).then(() => undefined, () => undefined));
         }
         return true;
@@ -1001,8 +1110,11 @@ export class ComputerSessionsApi {
       }
       // A writer of an older epoch is fenced by the log itself (`stale_epoch`, in `appended`).
       const began = performance.now();
+      // Said beside the append, not after it: what extends a reply that exists is shown without waiting for the log.
+      this.threads.events(sessionId, epoch, events);
       const result = await this.log(sessionId).append({ sessionId, organizationId: this.deps.organizationId() }, epoch, events);
       const answered = performance.now();
+      if (result.ok) this.threads.committed(sessionId, epoch, result.ack);
       this.appended(sessionId, epoch, result);
       const acked = performance.now();
       this.deps.telemetry?.journaled({
@@ -1135,12 +1247,24 @@ export class ComputerSessionsApi {
     this.deps.waitUntil(run);
   }
 
+  /** The runners a host has as it connects: known before its welcome, as input may follow that at once. Any other session has none. */
+  runnersAre(reports: CalvinSessionReport[]): void {
+    const of = Object.fromEntries(reports.map((report) => [report.key, featuresOf(report)]));
+    this.deps.sql.exec(
+      `WITH said AS (SELECT key, value FROM json_each(?))
+       UPDATE sessions SET runner_features = (SELECT value FROM said WHERE key = runner_key)
+       WHERE runner_features IS NOT (SELECT value FROM said WHERE key = runner_key)`,
+      JSON.stringify(of),
+    );
+  }
+
   /** A runner's report: subagents keep the computer busy; a runner that stopped mid-turn is looked at later. */
   reported(report: CalvinSessionReport): void {
     const subagents = typeof report.subagents === "number" && report.subagents > 0 ? Math.floor(report.subagents) : 0;
     this.deps.sql.exec(
-      "UPDATE sessions SET subagents = ? WHERE runner_key = ?",
+      "UPDATE sessions SET subagents = ?, runner_features = ? WHERE runner_key = ?",
       subagents,
+      featuresOf(report),
       report.key,
     );
     if (report.status === "stopped" || report.status === "error") {

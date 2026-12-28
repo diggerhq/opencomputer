@@ -18,7 +18,7 @@ import { routeSlackDashboard } from "../http/slack/webhooks.js";
 import type { SelfhostAccountDurableObject } from "./account.js";
 import { COMPUTER_SLACK_SCOPES, SLACK_CALLBACK_PATH, handleSetup, type SetupDeps } from "./setup.js";
 
-export { ComputerDurableObject, OrgDurableObject, SessionLogDurableObject, SlackDurableObject } from "../edge/index.js";
+export { ComputerDurableObject, OrgDurableObject, SessionLogDurableObject, SlackDurableObject, ThreadWriterDurableObject } from "../edge/index.js";
 export { LiveDurableObject } from "../actors/live/durable-object.js";
 
 export { SelfhostAccountDurableObject } from "./account.js";

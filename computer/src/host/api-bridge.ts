@@ -12,8 +12,9 @@
 // - The mirror is at least once and in seq order per session: a subscription
 //   to the live writer from the last seq seen, a spool (api-spool.ts) of what
 //   the DO has not acked, resent from the ack after every reconnect; never
-//   dropped. Flushed at once on turn ends, `ask.opened` and
-//   `session.status_changed`, else within `flushMs` (100 ms).
+//   dropped. Flushed at once on turn ends, `ask.opened`,
+//   `session.status_changed`, `attachment.shared` and `card.posted`, else
+//   within `flushMs` (100 ms).
 // - Never ahead of the socket (084 perf fix 2): while the gateway socket holds
 //   more than `holdBytes` (1 MiB) unwritten, a flush sends nothing and tries
 //   again in `flushMs`; the spool keeps the events. Frames sent around the
@@ -32,12 +33,13 @@
 //   `WriterPort` for whichever writes now, and `follow` is called whenever that
 //   changes.
 
-import { type Attached, apiError, type CallContext, type CallOutcome, callContext, type SubscribeOptions, type Writer } from '../api/writer.js';
+import { type Attached, apiError, type CallContext, type CallOutcome, callContext, PLATFORM_RECORDS, RECORD_METHOD, type SubscribeOptions, type Writer } from '../api/writer.js';
 import { isMethod, WRITER_METHODS } from '../api/schema-methods.js';
-import type { ApiError, GatewayToHost, HostToGateway, JournalDelta, JournalEvent, SubagentProgress } from '../protocol.js';
+import type { ApiError, JournalDelta, JournalEvent, SubagentProgress } from '../protocol.js';
+import type { GatewayToHost, HostToGateway } from '../gateway-protocol.js';
 import { log } from '../log.js';
 import { type DiskRead, Spool, SPOOL_BYTES } from './api-spool.js';
-import { deltaLink, type OpenBlocks, unplaced } from './delta-link.js';
+import { deltaLink, type OpenBlocks } from './delta-link.js';
 import { unavailable } from './unavailable.js';
 import type { MirrorMeter } from './mirror-meter.js';
 
@@ -95,7 +97,9 @@ type ApiFrame = Extract<GatewayToHost, { t: 'api' }>;
 type AckFrame = Extract<GatewayToHost, { t: 'journal-ack' }>;
 
 /** Events that end a wait somewhere (a turn, an ask, a status): the DO gets them at once. */
-const URGENT = new Set(['turn.completed', 'turn.failed', 'turn.cancelled', 'ask.opened', 'session.status_changed']);
+// A file or a card somebody asked for leaves at once too (design 029, S4): the thread's writer shows it from the
+// journal, and it must not come later than the runner showed it.
+const URGENT = new Set(['turn.completed', 'turn.failed', 'turn.cancelled', 'ask.opened', 'session.status_changed', 'attachment.shared', 'card.posted']);
 
 export function apiBridge(d: BridgeDeps) {
   const spool = new Spool(d.disk, d.spoolBytes ?? SPOOL_BYTES);
@@ -106,7 +110,7 @@ export function apiBridge(d: BridgeDeps) {
   const holdBytes = d.holdBytes ?? HOLD_BYTES;
   /** Since when flushes have waited for the socket to drain (0: they do not). */
   let heldSince = 0;
-  const deltas = deltaLink({ send: (m) => d.send(unplaced(m)), buffered: () => d.buffered?.() ?? 0, holdBytes });
+  const deltas = deltaLink({ send: (m) => d.send(m), buffered: () => d.buffered?.() ?? 0, holdBytes });
   /** Per session: the latest progress of each running subagent, whether it changed since the last frame, and when that went. */
   type Progress = { by: Map<string, SubagentProgress>; dirty: boolean; at: number; timer?: NodeJS.Timeout };
   const progress = new Map<string, Progress>();
@@ -301,7 +305,8 @@ export function apiBridge(d: BridgeDeps) {
   /** Hand the frame to the session's writer, in arrival order per session; the result once its events went up. */
   async function api(m: ApiFrame): Promise<void> {
     const reply = (o: CallOutcome) => void d.send({ t: 'api-result', id: m.id, ...(o.error ? { error: o.error } : { result: o.result }) });
-    if (!isMethod(m.method) || !WRITER_METHODS.has(m.method))
+    const records = m.method === RECORD_METHOD && (m.params as { type?: unknown } | null)?.type === PLATFORM_RECORDS;
+    if (!records && (!isMethod(m.method) || !WRITER_METHODS.has(m.method)))
       return reply({ error: apiError('invalid_request', `${m.method} is not a session writer's method`, 400, { field: 'method' }) });
     const params = withSession(m.params, m.sessionId);
     if ('error' in params) return reply(params);

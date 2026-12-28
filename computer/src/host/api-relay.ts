@@ -11,19 +11,18 @@
 //   not read the previews config keeps the key the relay has, and a later
 //   `previews` frame keys a relay whose welcome carried none.
 
-import type { Person, SessionAccess } from '../protocol.js';
+import type { SessionAccess } from '../protocol.js';
 import { log } from '../log.js';
 import type { WireLink, WireLinkHooks } from './wire-link.js';
 
 /** What the relay's local socket needs from the host, and how the host drives it (wire-link.ts). */
 export type WireHooks = Required<WireLinkHooks>;
-export type WireLinkLike = Pick<WireLink, 'setKey' | 'setAccess' | 'setAdmins' | 'revoked' | 'moved' | 'close'>;
+export type WireLinkLike = Pick<WireLink, 'setKey' | 'setAccess' | 'revoked' | 'moved' | 'close'>;
 
 export function apiRelay(serve: ((hooks: WireHooks) => Promise<WireLinkLike>) | undefined, hooks: WireHooks) {
   let link: WireLinkLike | undefined;
   let starting = false;
   let key: string | null = null;
-  let admins: string[] = [];
   const access = new Map<string, SessionAccess>();
 
   const setKey = (k: string | null) => {
@@ -41,7 +40,6 @@ export function apiRelay(serve: ((hooks: WireHooks) => Promise<WireLinkLike>) | 
         (w) => {
           link = w;
           w.setKey(key);
-          w.setAdmins(admins);
           for (const a of access.values()) w.setAccess(a);
         },
         (e) => log.warn(`wire link not started: ${e?.message ?? e}`),
@@ -54,10 +52,6 @@ export function apiRelay(serve: ((hooks: WireHooks) => Promise<WireLinkLike>) | 
     /** The organization's tunnel config: its previews key is the relay's key. */
     previews(k: string) {
       setKey(k);
-    },
-    people(people: Person[]) {
-      admins = people.flatMap((p) => (p.admin && p.userId ? [p.userId] : []));
-      link?.setAdmins(admins);
     },
     access(a: SessionAccess) {
       access.set(a.sessionId, a);

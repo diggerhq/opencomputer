@@ -16,14 +16,11 @@
 import net from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { lines, send } from '../ipc.js';
-import type { ModelObserved, ModelProfile, ModelRequest, ModelResponse } from '../protocol.js';
-import type { SessionNames } from './session-index.js';
+import type { ModelProfile } from '../protocol.js';
+import type { ModelObserved, ModelRequest, ModelResponse } from '../gateway-protocol.js';
 
-/**
- * A session's name at the proxy (`sessionKey`): still its key. The wire release (work 211, W2) sends its id from here;
- * model-access.ts then releases each live caller and binds it again under the new name.
- */
-export const proxyName = (s: SessionNames): string => s.key;
+/** What an upstream answered, as the proxy says it: `sessionKey` is the name its caller is bound under. */
+export type ProxyObserved = Omit<ModelObserved, 'sessionId'> & { sessionKey: string; caller: string };
 
 export interface ProxyHello {
   version: string;
@@ -60,7 +57,7 @@ export interface ProxyHooks {
   hello(h: ProxyHello): void;
   /** Up or down changed. */
   changed(up: boolean): void;
-  observed(m: ModelObserved & { caller: string }): void;
+  observed(m: ProxyObserved): void;
   event(e: ProxyEvent): void;
 }
 
@@ -88,7 +85,7 @@ type In =
   | ({ t: 'hello' } & ProxyHello)
   | { t: 'bound'; id?: string; caller: string; sessionKey: string; key?: string }
   | { t: 'refused'; id?: string; caller: string; code: string; message: string }
-  | ({ t: 'observed'; caller: string } & ModelObserved)
+  | ({ t: 'observed' } & ProxyObserved)
   | ({ t: 'response' } & ModelResponse)
   | ({ t: 'event' } & ProxyEvent);
 
@@ -149,7 +146,7 @@ export function modelProxy(path: string | undefined, hooks: ProxyHooks, o: Proxy
         case 'observed':
         case 'event': {
           const { t, ...rest } = m;
-          return t === 'observed' ? hooks.observed(rest as ModelObserved & { caller: string }) : hooks.event(rest as ProxyEvent);
+          return t === 'observed' ? hooks.observed(rest as ProxyObserved) : hooks.event(rest as ProxyEvent);
         }
       }
     });

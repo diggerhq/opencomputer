@@ -7,8 +7,7 @@
 // output summary) rides in the title; details and output are sent once the
 // card is final, and later only as an extension of what was already sent.
 
-import type { AnyChunk } from '@slack/types';
-import type { Item, Shown, Task, TaskStatus } from './message-writer.js';
+import type { Chunk, Item, Shown, Task, TaskStatus } from './message-writer.js';
 
 // A task id must never name an inherited property, even after a JSON round trip.
 export const taskKey = (id: string) => `task:${id}`;
@@ -16,7 +15,7 @@ export const taskKey = (id: string) => `task:${id}`;
 export const clip = (s: string | undefined, n: number) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s);
 
 /** A card as a chunk. `sent`: per card, what the message already shows of it, kept up here. */
-export function taskChunk(t: Task, sent: Shown): AnyChunk[] {
+export function taskChunk(t: Task, sent: Shown): Chunk[] {
   const id = t.id;
   const line = (x?: string) => x?.replace(/\s+/g, ' ').trim();
   if (!t.final) {
@@ -67,10 +66,10 @@ export function atBreak(text: string): boolean {
   if (!text.endsWith('\n')) return false;
   let open: { ch: string; n: number } | undefined;
   for (const line of text.split('\n')) {
-    const m = /^\s*(`{3,}|~{3,})/.exec(line);
-    if (!m) continue;
-    const ch = m[1][0];
-    const n = m[1].length;
+    const fence = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (!fence) continue;
+    const ch = fence.charAt(0);
+    const n = fence.length;
     if (!open) open = { ch, n };
     else if (ch === open.ch && n >= open.n) open = undefined;
   }

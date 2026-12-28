@@ -145,6 +145,7 @@ describe("thread mutations: the happy paths", () => {
         const calls = owedCalls(sql);
         expect(calls.some((c) => c.startsWith("Computer.stop"))).toBe(true);
         expect(calls.some((c) => c.startsWith("SessionLog.destroy"))).toBe(true);
+        expect(calls.some((c) => c.startsWith("Slack.sessionGone"))).toBe(true);
       },
     },
   ];

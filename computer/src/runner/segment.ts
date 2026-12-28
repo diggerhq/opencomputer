@@ -1,5 +1,5 @@
 // A Segment is one bot message in Slack that grows while the agent works.
-// What to send and when is decided in message-writer.ts, which makes no call;
+// What to send and when is decided in contracts/slack/message-writer.ts, which makes no call;
 // this file is its driver in the runner: it makes the calls, keeps the timer
 // and the clock, and feeds each call's outcome back.
 //
@@ -27,19 +27,16 @@
 import type { WebClient } from '@slack/web-api';
 import type { KnownBlock } from '@slack/types';
 import { log } from '../log.js';
-import { clip } from './message-render.js';
-import { appendText, cards, endsWithText, type Input, type Intent, isEmpty, isFull, isOpened, type Item, openTasks, step, type Task, type Writer, writer } from './message-writer.js';
+import { historyBlocks, summarize } from '../../contracts/slack/history.js';
+import { appendText, cards, endsWithText, type Input, type Intent, isEmpty, isFull, type Item, openTasks, step, type Task, type Writer, writer } from '../../contracts/slack/message-writer.js';
+import { messageCall, type Target } from '../../contracts/slack/slack-call.js';
 import { placeholderWrites, queuedSince, textQueuedSince, textSources } from './surface-meter.js';
 import { joined, type TextSource } from './text-source.js';
 
-export type { Item, Task, TaskStatus } from './message-writer.js';
+export type { Item, Task, TaskStatus } from '../../contracts/slack/message-writer.js';
 
-export interface Target {
-  channel: string;
-  threadTs?: string; // undefined = top-level (code channel)
-  recipientUserId: string;
-  recipientTeamId?: string;
-}
+export type { Target } from '../../contracts/slack/slack-call.js';
+export { summarize } from '../../contracts/slack/history.js';
 
 const NATIVE_FLUSH_MS = Number(process.env.FLUSH_MS ?? 600);
 
@@ -201,53 +198,29 @@ export class Segment {
     else log.error('segment', (e as { data?: unknown })?.data ?? e);
   }
 
-  /** The call an intent names, to this message's place in Slack. */
+  /** The call an intent names (contracts/slack/slack-call.ts), to this message's place in Slack. */
   private async send(i: Intent): Promise<{ ts?: string } | undefined> {
     await undefined; // a call goes out after what asked for it has returned, as when each waited its turn in a chain
-    const t = this.target;
+    if (i.op === 'stop') this.decided ??= { status: typeof this.status === 'function' ? this.status() : this.status };
+    const { method, args } = messageCall(this.target, i, this.decided?.status);
     const chat = this.client.chat;
-    const again = (args: object) => (e: unknown) => (this.unstamp(args), Promise.reject(e));
-    switch (i.op) {
-      case 'start': {
-        // thread_ts is typed as required; omitting it streams a top-level
-        // message, which Slack allows in code channels.
-        const args = {
-          channel: t.channel,
-          ...((t.threadTs ? { thread_ts: t.threadTs } : {}) as { thread_ts: string }),
-          recipient_user_id: t.recipientUserId,
-          ...(t.recipientTeamId ? { recipient_team_id: t.recipientTeamId } : {}),
-          task_display_mode: 'timeline',
-          chunks: i.chunks,
-        };
-        // Telemetry tells the opening card apart from the first real content (surface-meter.ts).
-        if (i.placeholder) placeholderWrites.add(args);
-        return chat.startStream(this.stamp(args)).catch(again(args));
-      }
-      case 'append': {
-        const args = this.stamp({ channel: t.channel, ts: i.ts, chunks: i.chunks });
-        return chat.appendStream(args).catch(again(args));
-      }
-      case 'stop': {
-        this.decided ??= { status: typeof this.status === 'function' ? this.status() : this.status };
-        const status = this.decided.status;
-        const args = this.stamp({
-          channel: t.channel,
-          ts: i.ts,
-          ...(i.chunks.length ? { chunks: i.chunks } : {}),
-          ...(i.blocks ? { blocks: i.blocks } : {}),
-          ...(status ? { session_status: status } : {}),
-        });
-        return chat.stopStream(args).catch(again(args));
-      }
-      case 'post': {
-        const args = { channel: t.channel, ...(t.threadTs ? { thread_ts: t.threadTs } : {}), text: ' ', blocks: i.blocks };
-        if (i.placeholder) placeholderWrites.add(args);
-        return chat.postMessage(this.stamp(args));
-      }
-      case 'update':
-        return chat.update(this.stamp({ channel: t.channel, ts: i.ts, text: ' ', blocks: i.blocks }));
-      case 'delete':
-        return void (await chat.delete({ channel: t.channel, ts: i.ts }));
+    // Telemetry tells the opening card apart from the first real content (surface-meter.ts).
+    if ((i.op === 'start' || i.op === 'post') && i.placeholder) placeholderWrites.add(args);
+    if (method !== 'chat.delete') this.stamp(args);
+    const again = (e: unknown) => (this.unstamp(args), Promise.reject(e));
+    switch (method) {
+      case 'chat.startStream':
+        return chat.startStream(args as unknown as Parameters<typeof chat.startStream>[0]).catch(again);
+      case 'chat.appendStream':
+        return chat.appendStream(args as unknown as Parameters<typeof chat.appendStream>[0]).catch(again);
+      case 'chat.stopStream':
+        return chat.stopStream(args as unknown as Parameters<typeof chat.stopStream>[0]).catch(again);
+      case 'chat.postMessage':
+        return chat.postMessage(args as unknown as Parameters<typeof chat.postMessage>[0]);
+      case 'chat.update':
+        return chat.update(args as unknown as Parameters<typeof chat.update>[0]);
+      case 'chat.delete':
+        return void (await chat.delete(args as unknown as Parameters<typeof chat.delete>[0]));
     }
   }
 
@@ -273,9 +246,6 @@ export class Segment {
 
 const slackError = (e: unknown) => (e as { data?: { error?: string }; message?: string })?.data?.error ?? (e as Error)?.message;
 
-const HISTORY_CHARS = 1200;
-const HISTORY_LINES = 6;
-
 /**
  * Earlier messages of a long turn, folded into one compact grey block. The
  * first folded message is edited into the history; later ones are deleted and
@@ -300,58 +270,8 @@ export class History {
         if (!seg.ts) return;
         if (!this.ts) this.ts = seg.ts;
         else await this.client.chat.delete({ channel: this.target.channel, ts: seg.ts });
-        await this.client.chat.update({ channel: this.target.channel, ts: this.ts, text: ' ', blocks: this.blocks() });
+        await this.client.chat.update({ channel: this.target.channel, ts: this.ts, text: ' ', blocks: historyBlocks(this.lines) as KnownBlock[] });
       })
       .catch((e) => log.error('history', e?.data ?? e));
   }
-
-  private blocks(): KnownBlock[] {
-    const kept: string[] = [];
-    let len = 0;
-    for (let i = this.lines.length - 1; i >= 0 && kept.length < HISTORY_LINES; i--) {
-      if (len + this.lines[i].length + 1 > HISTORY_CHARS) break;
-      kept.unshift(this.lines[i]);
-      len += this.lines[i].length + 1;
-    }
-    const dropped = this.lines.length - kept.length;
-    if (dropped) kept.unshift(`_… ${dropped} earlier_`);
-    return [{ type: 'context', elements: [{ type: 'mrkdwn', text: kept.join('\n') }] }];
-  }
-}
-
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-/**
- * One line per narration with a count of the steps that followed it:
- * `text · 3 steps`. Step titles stay out; the narration says what happened,
- * and commands are noise once the turn has moved on.
- */
-export function summarize(items: readonly Item[]): string[] {
-  const lines: string[] = [];
-  let steps = 0;
-  let failed = 0;
-  const flush = () => {
-    if (!steps) return;
-    const tag = `${steps} step${steps > 1 ? 's' : ''}${failed ? ` (${failed} failed)` : ''}`;
-    if (lines.length) lines[lines.length - 1] += ` · ${tag}`;
-    else lines.push(tag);
-    steps = failed = 0;
-  };
-  for (const i of items) {
-    if (i.kind === 'text') {
-      const t = i.text.replace(/\s+/g, ' ').trim();
-      if (!t) continue;
-      flush();
-      lines.push(esc(clip(t, 160)!));
-      continue;
-    }
-    const t = i.task;
-    if (isOpened(t)) continue;
-    // A closed multi-step run is "Ran N steps · K failed".
-    const m = /^Ran (\d+) steps(?: · (\d+) failed)?/.exec(t.title);
-    steps += m ? Number(m[1]) : 1;
-    failed += m ? Number(m[2] ?? 0) : t.status === 'error' || t.title.endsWith(' · failed') ? 1 : 0;
-  }
-  flush();
-  return lines;
 }

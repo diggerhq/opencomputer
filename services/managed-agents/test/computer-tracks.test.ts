@@ -90,7 +90,7 @@ async function computer(org: string): Promise<{ stub: Stub; fakes: Fakes }> {
 }
 
 /** A fake host: says hello at `protocol`, collects frames, answers each `api` frame. */
-async function host(org: string, protocol = 6): Promise<{ frames: any[]; socket: WebSocket; closed: Promise<number> }> {
+async function host(org: string, protocol = 6, answer: (frame: any) => Record<string, unknown> = (frame) => ({ result: { accepted: frame.idempotencyKey } })): Promise<{ frames: any[]; socket: WebSocket; closed: Promise<number> }> {
   const upgraded = await SELF.fetch(`${ORIGIN}/v1/computer/host?organizationId=${org}`, {
     headers: { upgrade: "websocket", authorization: `Bearer ${await hostToken(KEY, org)}` },
   });
@@ -101,7 +101,7 @@ async function host(org: string, protocol = 6): Promise<{ frames: any[]; socket:
   socket.addEventListener("message", (event) => {
     const frame = JSON.parse(String(event.data));
     frames.push(frame);
-    if (frame.t === "api") socket.send(JSON.stringify({ t: "api-result", id: frame.id, result: { accepted: frame.idempotencyKey } }));
+    if (frame.t === "api") socket.send(JSON.stringify({ t: "api-result", id: frame.id, ...answer(frame) }));
     if (frame.t === "start") socket.send(JSON.stringify({ t: "started", id: frame.id, sessionId: frame.session.sessionId, status: "idle" }));
   });
   socket.send(JSON.stringify({ t: "hello", protocol, hostId: org, version: "test", sessions: [] }));
@@ -631,6 +631,236 @@ describe("the Computer actor of tracks and threads", () => {
     await until(() => frames, (all) => all.some((frame) => frame.t === "block"), "block frame");
     expect(frames.filter((frame) => frame.t === "watch")).toEqual([{ t: "watch", sessionId: SESSION(1), until: lease }]);
     expect(frames.filter((frame) => frame.t === "block")).toEqual([{ t: "block", sessionId: SESSION(1), blockId: "blk_1" }]);
+  });
+
+  // The thread's writer reads live text as a browser does, and the host sends it only under a watch: the Computer
+  // holds one for a session whose thread is fed, and tells the host the later of it and a browser's.
+  it("watches a session for its thread's writer, and a browser's shorter lease does not cut that short", async () => {
+    const org = "tt-thread-watch";
+    const { stub } = await computer(org);
+    const { frames, socket } = await host(org);
+    const start = slackSpec(org, SESSION(1)) as any;
+    start.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: { team: `T${org}`, channel: "C1", ts: "1.2" }, client: null }, since: new Date().toISOString() }];
+    await stub.start(start);
+    await inside(stub, (instance, state) => {
+      state.storage.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ?", "ab".repeat(32), SESSION(1));
+      const say = () => Promise.resolve();
+      instance.actors.threadWriter = () => ({ open: say, events: say, deltas: say, committed: say });
+    });
+    const watches = () => frames.filter((frame) => frame.t === "watch") as { sessionId: string; until: number }[];
+    const from = Date.now();
+    socket.send(JSON.stringify({ t: "delta", sessionId: SESSION(1), epoch: 3, deltas: [{ type: "message.delta", turnId: "turn_1", data: { blockId: "b1", text: "he" }, offset: 0 }] }));
+    await until(watches, (all) => all.length > 0, "the feed's watch");
+    const fed = watches().at(-1)!;
+    expect(fed.sessionId).toBe(SESSION(1));
+    expect(fed.until).toBeGreaterThanOrEqual(from + 3_600_000);
+    const told = watches().length;
+    // A browser that watches for less, then one that watches for longer.
+    await stub.watch(SESSION(1), Date.now() + 30_000);
+    await until(watches, (all) => all.length > told, "the browser's watch relayed");
+    expect(watches().at(-1)!.until).toBe(fed.until);
+    const longer = fed.until + 600_000;
+    await stub.watch(SESSION(1), longer);
+    await until(watches, (all) => all.length > told + 1, "the longer watch relayed");
+    expect(watches().at(-1)!.until).toBe(longer);
+  });
+
+  // Design 029, S4, decision 4 at the Computer's seam: the thread's writer hears events beside the append and
+  // `committed` only with the log's own answer, and nothing on the journal's path waits for the writer.
+  it("says a batch to the thread's writer beside the append, and `committed` only when the log answered that it holds it", async () => {
+    const org = "tt-thread-feed";
+    const { stub } = await computer(org);
+    const { frames, socket } = await host(org);
+    const thread = { team: `T${org}`, channel: "C1", ts: "1.2" };
+    const start = slackSpec(org, SESSION(1)) as any;
+    start.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: new Date().toISOString() }];
+    await stub.start(start);
+    // The writer's id is in the session's row from its claim (design 029, S6): it is all the feed reaches the writer by.
+    await inside(stub, (_instance, state) => void state.storage.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ?", "ab".repeat(32), SESSION(1)));
+    const said: [string, any][] = [];
+    const answers: ((result: unknown) => void)[] = [];
+    let hang = false;
+    await inside(stub, (instance) => {
+      const log = instance.actors.log();
+      instance.actors.log = () => ({ ...log, append: () => new Promise((resolve) => answers.push(resolve)) });
+      const say = (what: string) => (input: unknown) => (said.push([what, input]), hang ? new Promise<void>(() => undefined) : Promise.resolve());
+      instance.actors.threadWriter = (to: unknown) => (expect(to).toBe("ab".repeat(32)), { open: say("open"), events: say("events"), deltas: say("deltas"), committed: say("committed") });
+    });
+    const event = (seq: number) => ({ id: `ev_${seq}`, seq, createdAt: new Date().toISOString(), sessionId: SESSION(1), turnId: "turn_1", type: "message.completed", actor: null, data: { blockId: `b${seq}`, text: "hello" } });
+    const batch = (epoch: number, ...seqs: number[]) => socket.send(JSON.stringify({ t: "journal", sessionId: SESSION(1), epoch, events: seqs.map(event) }));
+    const summary = { lastSeq: 8, logEpoch: 3, epochStartSeq: 1, status: "idle", title: null, settings: null, activeTurnId: null, queued: [], asks: [], subagents: [], lastTurn: null, lastText: null, context: { usedTokens: null, windowTokens: null }, lastActiveAt: null, syncedAt: null };
+    const acks = () => frames.filter((frame) => frame.t === "journal-ack");
+    // Answered inside the object: a promise made there is settled there.
+    const answer = (result: unknown) => inside(stub, () => answers.shift()!(result));
+
+    // An append that is late: the writer has the events while the log has not answered, and is not told they are held.
+    batch(3, 8);
+    await until(() => said, (all) => all.length === 1, "events said");
+    expect(said[0]).toEqual(["events", { session: SESSION(1), epoch: 3, events: [{ id: "ev_8", seq: 8, type: "message.completed", turnId: "turn_1", actor: null, data: { blockId: "b8", text: "hello" } }] }]);
+    await sleep(40);
+    expect(said).toHaveLength(1);
+    expect(acks()).toEqual([]);
+    await answer({ ok: true, ack: 8, summary });
+    await until(acks, (all) => all.length === 1, "journal-ack");
+    expect(said[1]).toEqual(["committed", { session: SESSION(1), epoch: 3, seq: 8 }]);
+
+    // The batch said again (a host that reconnected, a Computer that restarted): said again, and `committed` is the
+    // log's answer, not the batch's last seq.
+    batch(3, 8, 9);
+    await until(() => said, (all) => all.length === 3, "events said again");
+    await answer({ ok: true, ack: 8, summary });
+    await until(acks, (all) => all.length === 2, "second journal-ack");
+    expect(said[3]).toEqual(["committed", { session: SESSION(1), epoch: 3, seq: 8 }]);
+
+    // An append the log refuses (a writer of an older generation): the events were said, and are never said to be held.
+    batch(2, 9);
+    await until(() => said, (all) => all.length === 5, "refused events said");
+    await answer({ ok: false, reason: "stale_epoch", logEpoch: 3, ack: 8 });
+    await sleep(60);
+    expect(said.map(([what]) => what)).toEqual(["events", "committed", "events", "committed", "events"]);
+    expect(acks()).toHaveLength(2);
+
+    // A writer that never answers holds nothing up: the host has its ack.
+    hang = true;
+    batch(3, 9);
+    await until(() => answers, (all) => all.length === 1, "append asked");
+    await answer({ ok: true, ack: 9, summary: { ...summary, lastSeq: 9 } });
+    await until(acks, (all) => all.length === 3, "ack past a writer that hangs");
+    expect(acks()[2]).toEqual({ t: "journal-ack", sessionId: SESSION(1), epoch: 3, seq: 9 });
+    expect(said.slice(5).map(([what]) => what)).toEqual(["events", "committed"]);
+  });
+
+  it("a child announced in its parent's channel has no thread of its own: no writer hears of it", async () => {
+    const org = "tt-thread-feed-child";
+    const { stub, fakes } = await computer(org);
+    const { frames, socket } = await host(org);
+    const child = slackSpec(org, SESSION(2)) as any;
+    child.session.origin.slack = null;
+    child.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: { team: `T${org}`, channel: "C1", ts: "9.9" }, client: null }, since: new Date().toISOString() }];
+    await stub.start(child);
+    let asked = 0;
+    await inside(stub, (instance) => {
+      const log = instance.actors.log();
+      instance.actors.log = () => ({ ...log, append: async () => ({ ok: false, reason: "stale_epoch", logEpoch: 3, ack: 0 }) });
+      instance.actors.threadWriter = () => (asked++, {});
+    });
+    fakes.entries.push(entry("in_1"));
+    await stub.drain(SESSION(2));
+    await until(() => frames, (all) => all.some((frame) => frame.t === "api"), "the turn at the host");
+    socket.send(JSON.stringify({ t: "journal", sessionId: SESSION(2), epoch: 3, events: [{ id: "ev_1", seq: 1, createdAt: new Date().toISOString(), sessionId: SESSION(2), turnId: "turn_1", type: "message.completed", actor: null, data: { blockId: "b1", text: "hello" } }] }));
+    socket.send(JSON.stringify({ t: "delta", sessionId: SESSION(2), epoch: 3, deltas: [{ type: "message.delta", turnId: "turn_1", data: { blockId: "b2", text: "he" }, offset: 0 }] }));
+    await until(() => fakes.published, (all) => all.length > 0, "delta published");
+    await sleep(60);
+    expect(asked).toBe(0);
+  });
+
+  it("a session whose row has no writer claims it at dispatch and keeps it; an `open` the writer did not get is said again", async () => {
+    const org = "tt-thread-feed-older";
+    const { stub, fakes } = await computer(org);
+    const { frames } = await host(org);
+    const thread = { team: `T${org}`, channel: "C1", ts: "1.2" };
+    const start = slackSpec(org, SESSION(1)) as any;
+    start.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: new Date().toISOString() }];
+    await stub.start(start);
+    const writer = "cd".repeat(32);
+    const asked: unknown[][] = [];
+    const opens: any[] = [];
+    let refuse = 1;
+    await inside(stub, (instance) => {
+      const slack = instance.actors.slack();
+      instance.actors.slack = () => ({ ...slack, threadWriter: async (...args: unknown[]) => (asked.push(args), writer) });
+      instance.actors.threadWriter = (to: unknown) => ({
+        open: async (input: unknown) => {
+          expect(to).toBe(writer);
+          if (refuse-- > 0) throw new Error("the writer is not reached");
+          opens.push(input);
+        },
+        events: async () => undefined,
+        deltas: async () => undefined,
+        committed: async () => undefined,
+      });
+    });
+    fakes.entries.push(entry("in_1"));
+    await stub.drain(SESSION(1));
+    await until(() => frames, (all) => all.some((frame) => frame.t === "api"), "the turn at the host: it waited for neither");
+    const row = () => inside(stub, (_instance, state) => state.storage.sql.exec("SELECT thread_writer FROM sessions WHERE session_id = ?", SESSION(1)).one().thread_writer);
+    await until(row, (id) => id === writer, "the id in the session's row");
+    expect(asked).toEqual([[`T${org}:C1:1.2`, SESSION(1), expect.stringMatching(/^[0-9a-f]{64}$/)]]);
+    // The first `open` failed: it is owed, and the alarm says it again.
+    await until(() => opens, (all) => all.length === 1, "the owed open");
+    expect(opens[0]).toMatchObject({ org, machine: org, session: SESSION(1), surface: { id: "sf_1", thread }, epoch: 3, seq: 7 });
+    expect(opens[0].dispatched).toBe(await inside(stub, (instance) => Number(instance.setting("threadDispatched"))));
+    expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM _owed WHERE call = 'thread.open'").one().n)).toBe(0);
+  });
+
+  it("orders turns with the same log head across a rebuilt session row and a clock step back", async () => {
+    const org = "tt-dispatch-clock";
+    const { stub, fakes } = await computer(org);
+    await host(org);
+    const sid = SESSION(1);
+    const start = slackSpec(org, sid) as any;
+    const thread = { team: `T${org}`, channel: "C1", ts: "1.2" };
+    start.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: new Date().toISOString() }];
+    const opens: { dispatched: number; head: number; turnId?: string }[] = [];
+    const writer = "ab".repeat(32);
+    const clock = Date.now() - 5_000;
+    await inside(stub, (instance) => {
+      instance.api.now = () => clock;
+      instance.actors.threadWriter = () => ({ open: async (input: typeof opens[number]) => void opens.push(input) });
+    });
+    const startRow = async () => {
+      await stub.start(start);
+      await inside(stub, (_, state) => void state.storage.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ?", writer, sid));
+    };
+    const turn = async (n: number) => {
+      fakes.entries.push(entry(`tn_00000000000${n}`));
+      await stub.drain(sid);
+      await until(() => opens, (all) => all.length === n, "writer opened");
+    };
+    await startRow();
+    await turn(1);
+    await turn(2);
+    await inside(stub, (instance, state) => {
+      instance.api.now = () => clock - 1000;
+      state.storage.sql.exec("DELETE FROM sessions WHERE session_id = ?", sid);
+    });
+    await startRow();
+    await turn(3);
+    expect(opens.map((o) => o.head)).toEqual([7, 7, 7]);
+    expect(opens.map((o) => o.turnId)).toEqual(["tn_000000000001", "tn_000000000002", "tn_000000000003"]);
+    expect(opens[1]!.dispatched).toBeGreaterThan(opens[0]!.dispatched);
+    expect(opens[2]!.dispatched).toBeGreaterThan(opens[1]!.dispatched);
+  });
+
+  it("a runner row renamed for another session cannot pass its old writer to that session", async () => {
+    const org = "tt-writer-rename";
+    const { stub } = await computer(org);
+    await stub.start(slackSpec(org, SESSION(1)));
+    await inside(stub, (_, state) => void state.storage.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ?", "ab".repeat(32), SESSION(1)));
+    await stub.start(slackSpec(org, SESSION(2)));
+    expect(await inside(stub, (_, state) => state.storage.sql.exec("SELECT thread_writer FROM sessions WHERE session_id = ?", SESSION(2)).one().thread_writer)).toBeNull();
+  });
+
+  it("asks the host to record what a surface could not show, and answers with the host's own code", async () => {
+    const org = "tt-record-lost";
+    const { stub, fakes } = await computer(org);
+    const lost = { idempotencyKey: "card.1", params: { sessionId: SESSION(3), type: "delivery.failed" as const, data: { surfaceId: "sf_1", item: { kind: "card", id: "cd_1" }, code: "invalid_blocks" } } };
+    // No host: nothing is sent and nothing wakes; the caller tries again.
+    expect(await stub.record(lost)).toBe("computer_unavailable");
+    expect(fakes.wakes).toBe(0);
+    let answer: Record<string, unknown> = {};
+    const { frames } = await host(org, 6, () => answer);
+    const said = async (next: Record<string, unknown>) => {
+      answer = next;
+      const code = await stub.record(lost);
+      return { frame: frames.findLast((f) => f.t === "api"), code };
+    };
+    const first = await said({ result: { seq: 7 } });
+    expect(first.frame).toMatchObject({ sessionId: SESSION(3), method: "host.record", idempotencyKey: "card.1", params: lost.params, member: "platform" });
+    expect(first.code).toBeUndefined();
+    // An older host, and one that does not have the session: its code, unchanged.
+    expect((await said({ error: { code: "invalid_request", message: "host.record is not a session writer's method", status: 400 } })).code).toBe("invalid_request");
+    expect((await said({ error: { code: "session_not_found", message: "no such session", status: 404 } })).code).toBe("session_not_found");
   });
 
   it("takes the Slack actor's interactions as the presser, and forgets a person who left", async () => {

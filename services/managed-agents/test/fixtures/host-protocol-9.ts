@@ -56,7 +56,7 @@ type Carried = {
   profileRoute: Same<Nine.ProfileRoute9, Omit<Extract<ModelRoute, { mode: "profile" }>, "owner">>;
   refuseRoute: Same<Nine.RefuseRoute9, Extract<ModelRoute, { mode: "refuse" }>>;
   observed: Same<Omit<Nine.ModelObserved9, "sessionId">, Omit<ModelObserved, "sessionKey">>;
-  delta: Same<Omit<Nine.Delta9, "afterSeq">, CalvinDelta>;
+  delta: Same<Nine.Delta9, CalvinDelta>;
   token: Same<Omit<From9<"token">, "sessionId">, Omit<Extract<CalvinHostToGateway, { t: "token" }>, "sessionKey">>;
   previewRequest: Same<From9<"preview">["req"], CalvinPreviewRequest>;
   harness: Same<Harness9, CalvinHarness>;
@@ -161,7 +161,7 @@ export const toHost: { [T in ToHost]: Array<Pair<Extract<CalvinGatewayToHost, { 
 
 const observed = { key: "k1", profile: "openrouter", status: 429, headers: { "retry-after": "5" } };
 
-/** `nine` may say more than `eight` can: a report's `delivery` and `features` stay on it, unread; a delta's `afterSeq` is dropped. */
+/** `nine` may say more than `eight` can: a report's `delivery` and `features` stay on it, unread; a delta's `afterSeq` is carried as it is, for the thread writer. */
 export const toGateway: { [T in ToGateway]: Array<Pair<Extract<CalvinHostToGateway, { t: T }>, Extract<HostToGateway9, { t: T }>>> } = {
   hello: [
     {
@@ -188,7 +188,7 @@ export const toGateway: { [T in ToGateway]: Array<Pair<Extract<CalvinHostToGatew
   "model-denied": [{ eight: { t: "model-denied", sessionKey: SLACK_KEY, model: "claude-opus-5-6", fallbackTo: "claude-sonnet-5-6" }, nine: { t: "model-denied", sessionId: SLACK_ID, model: "claude-opus-5-6", fallbackTo: "claude-sonnet-5-6" } }],
   delta: [
     {
-      eight: { t: "delta", sessionId: PLAIN_ID, epoch: 1, deltas: [{ type: "message.delta", sessionId: PLAIN_ID, turnId: "tn_1", data: { blockId: "blk_1", text: "Hel" }, offset: 0 }] },
+      eight: { t: "delta", sessionId: PLAIN_ID, epoch: 1, deltas: [{ type: "message.delta", sessionId: PLAIN_ID, turnId: "tn_1", data: { blockId: "blk_1", text: "Hel" }, offset: 0, afterSeq: 4 }] },
       nine: { t: "delta", sessionId: PLAIN_ID, epoch: 1, deltas: [{ type: "message.delta", sessionId: PLAIN_ID, turnId: "tn_1", data: { blockId: "blk_1", text: "Hel" }, offset: 0, afterSeq: 4 }] },
     },
   ],
