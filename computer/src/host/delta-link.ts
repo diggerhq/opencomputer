@@ -1,11 +1,13 @@
 // The deltas of watched sessions, up the gateway link (work 118, sections 36.3
 // and 40.5): what the mirror's subscription hears of open blocks, merged per
-// block for `mergeMs` (40 ms) and sent as `delta` frames with each delta's
-// `offset`, while someone watches.
+// block and sent as `delta` frames with each delta's `offset`, while someone
+// watches.
 //
 // Invariants:
 // - A watch is a lease: `watch(sessionId, until)` lets the session's deltas go
 //   until `until`, and nothing renews it here. Unwatched, nothing is sent.
+// - The first text after a quiet window goes at once. Space subsequent
+//   text frames by mergeMs. A state-only frame never delays the first text.
 // - Never acknowledged, never resent, never ahead of the journal: a flush that
 //   finds the socket holding more than `holdBytes` (the journal's holding
 //   mark) drops what it had, as does a closed link.
@@ -38,7 +40,9 @@ import { blockKey, ClosedBlocks, ENDS_TURN, endsWithTurn, retiresBlock, textOf }
 import type { HostDelta, OpenBlock } from '../gateway-protocol.js';
 import type { JournalDelta, JournalEvent } from '../protocol.js';
 
-export const MERGE_MS = 40;
+// The runner streams about 38 deltas/s. Pass that through without a wait,
+// but cap bursts of text at 100 frames/s (design 029, S4).
+export const MERGE_MS = 10;
 /** A block's text kept for `block` (the block so far). */
 export const KEEP_BYTES = 2 ** 20;
 
@@ -80,6 +84,8 @@ interface Watched {
   /** The followed writer: its epoch, and its last seq when it was attached. Undefined: none is. */
   writer?: { epoch: number; lastSeq: number };
   blocks: Map<string, Block>;
+  /** Last text frame flushed, including a drop. */
+  lastText: number;
   closed: ClosedBlocks;
   timer?: NodeJS.Timeout;
 }
@@ -96,7 +102,7 @@ export function deltaLink(d: DeltaLinkDeps) {
 
   const of = (sessionId: string): Watched => {
     let s = sessions.get(sessionId);
-    if (!s) sessions.set(sessionId, (s = { until: 0, blocks: new Map(), closed: new ClosedBlocks() }));
+    if (!s) sessions.set(sessionId, (s = { until: 0, blocks: new Map(), closed: new ClosedBlocks(), lastText: -Infinity }));
     return s;
   };
 
@@ -113,18 +119,27 @@ export function deltaLink(d: DeltaLinkDeps) {
     };
   };
 
+  function cancelIfIdle(s: Watched) {
+    if (!s.timer) return;
+    for (const b of s.blocks.values()) if (b.pending) return;
+    clearTimeout(s.timer);
+    s.timer = undefined;
+  }
+
   function flush(sessionId: string) {
     const s = sessions.get(sessionId);
     if (!s) return;
     clearTimeout(s.timer);
     s.timer = undefined;
     const deltas: HostDelta[] = [];
+    const at = now();
     for (const b of s.blocks.values()) {
       if (!b.pending) continue;
+      if (b.pending.text) s.lastText = at;
       deltas.push(frame(b, b.pending.offset, b.pending.text, b.pending.at));
       b.pending = undefined;
     }
-    if (!deltas.length || !s.writer || now() >= s.until || d.buffered() > d.holdBytes) return; // dropped
+    if (!deltas.length || !s.writer || at >= s.until || d.buffered() > d.holdBytes) return; // dropped
     d.send({ t: 'delta', sessionId, epoch: s.writer.epoch, deltas });
   }
 
@@ -157,15 +172,17 @@ export function deltaLink(d: DeltaLinkDeps) {
       const offset = b.length;
       b.length += text.length;
       if (b.text !== undefined) b.text = b.text.length + text.length > keepBytes ? undefined : b.text + text;
-      if (now() >= s.until) return void (b.pending = undefined);
+      const at = now();
+      if (at >= s.until) return void (b.pending = undefined);
       if (b.pending) {
         b.pending.text += text;
         if (delta.at !== undefined) b.pending.at = Math.min(delta.at, b.pending.at ?? delta.at);
       } else b.pending = { offset, text, ...(delta.at !== undefined ? { at: delta.at } : {}) };
-      if (!s.timer) {
-        s.timer = setTimeout(() => flush(sessionId), mergeMs);
-        s.timer.unref?.();
-      }
+      const wait = Math.min(s.lastText + mergeMs - at, mergeMs);
+      if (text && wait <= 0) return flush(sessionId);
+      if (s.timer) return;
+      s.timer = setTimeout(() => flush(sessionId), wait > 0 ? wait : mergeMs);
+      s.timer.unref?.();
     },
 
     /** An event of the session: a completed block (and a turn's text blocks, at its end) is forgotten, its unsent deltas with it. */
@@ -184,7 +201,8 @@ export function deltaLink(d: DeltaLinkDeps) {
           s.blocks.delete(k);
           s.closed.retire(k, e.type);
         }
-      }
+      } else return;
+      cancelIfIdle(s);
     },
 
     /** `block`: the block so far, at once, to every watcher. Nothing for a block that is closed, unknown, too long to keep or a tool's. */
@@ -193,6 +211,7 @@ export function deltaLink(d: DeltaLinkDeps) {
       const b = s && (s.blocks.get(`m:${blockId}`) ?? s.blocks.get(`r:${blockId}`));
       if (!s?.writer || !b || b.text === undefined || now() >= s.until) return;
       b.pending = undefined;
+      cancelIfIdle(s);
       if (d.buffered() > d.holdBytes) return;
       d.send({ t: 'delta', sessionId, epoch: s.writer.epoch, deltas: [frame(b, 0, b.text)] });
     },
@@ -219,6 +238,7 @@ export function deltaLink(d: DeltaLinkDeps) {
       if (!s) return;
       clearTimeout(s.timer);
       s.timer = undefined;
+      s.lastText = -Infinity;
       s.writer = undefined;
       s.blocks.clear();
       s.closed = new ClosedBlocks();

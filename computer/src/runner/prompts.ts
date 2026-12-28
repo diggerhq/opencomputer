@@ -31,6 +31,7 @@ import { POST_THREAD_TOOL } from './threads.js';
 import type { Surface } from './api/surface.js';
 import type { By } from './api/tap.js';
 import type { Reply } from './prompt-replies.js';
+import { unshown } from './api/undelivered.js';
 import { answersByQuestion, type AskAnswer, type Asks, type AskStatus, type DeclineAnswer, type Resolution } from './api/asks.js';
 
 /** What a prompt needs from the session that shows it. */
@@ -246,6 +247,7 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
     host.openPrompt = pid;
     ask.signal.addEventListener('abort', () => void finish({ behavior: 'deny', message: 'aborted' }, 'cancelled'));
     api.bind((r) => {
+      if (r.how === 'unshown') return void finish({ behavior: 'deny', message: unshown(r.code) }, 'could not be shown');
       if (!senderOf(r.actor)) host.silence.joined();
       if (r.how === 'dismissed') return void finish({ behavior: 'deny', message: r.message ? `The user dismissed this and said: ${r.message}` : 'The user denied this action.' }, 'dismissed', undefined, nameOf(r));
       const a = r.answer as Extract<AskAnswer, { decision: unknown }>;
@@ -405,6 +407,7 @@ export async function questionPrompt(
     host.openPrompt = pid;
     signal.addEventListener('abort', () => void finish({ behavior: 'deny', message: 'aborted' }));
     api.bind((r) => {
+      if (r.how === 'unshown') return void finish({ behavior: 'deny', message: unshown(r.code) }, 'could not be shown', 'dismissed');
       if (!senderOf(r.actor)) host.silence.joined();
       const ask = tracked && host.asks?.get(tracked.id);
       if (r.how === 'answered' && ask && 'answers' in r.answer) {

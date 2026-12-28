@@ -29,6 +29,7 @@ import { requestHash } from '../../contracts/host/request.js';
 import type { ApiInput9 } from '../../contracts/host/input.js';
 import type { JournalEvent } from '../protocol.js';
 import { decodeParams, isMethod, type Method, type ParamsOf, WRITER_METHODS, WRITES } from './schema-methods.js';
+import type { IdemRecord } from './journal.js';
 import type { Turn } from './schema-objects.js';
 import type { SessionLog } from './session-log.js';
 import { loadResult } from './subagent-results.js';
@@ -48,13 +49,20 @@ const fail = (code: string, message: string, status: number, extra: Record<strin
   error: apiError(code, message, status, { retryable: status >= 500 || status === 429, ...extra }),
 });
 
-/** `Writer.call` for the session of `log`: reads from the log, writes through `writes`. */
+/** `Writer.call` for the session of `log`: reads from the log, writes through `writes`; `recorded`: told of each event `host.record` appended. */
 export function dispatch(
   log: SessionLog,
   writes: WriteHandlers,
+  recorded?: (e: JournalEvent) => void,
 ): (method: string, params: unknown, ctx: CallContext) => Promise<CallOutcome> {
   return async (method, params, ctx) => {
-    if (method === RECORD_METHOD) return record(log, params, ctx);
+    if (method === RECORD_METHOD) {
+      const p = (params ?? {}) as Record<string, unknown>;
+      // The same session may have two writers projecting into different threads. Their call counters start alike.
+      const surface = (p.data as { surfaceId?: string } | undefined)?.surfaceId;
+      const scope = p.type === 'delivery.failed' && ctx.idempotencyKey ? { ...ctx, idempotencyKey: JSON.stringify([p.type, surface, ctx.idempotencyKey]) } : ctx;
+      return idempotent(log, method, p, scope, async (done) => record(log, params, ctx, recorded, done)).catch((e) => fail('internal', (e as Error).message ?? String(e), 500));
+    }
     if (!isMethod(method) || !WRITER_METHODS.has(method)) return fail('invalid_request', `unknown method ${method}`, 400, { field: 'method' });
     const p = decodeParams(method, params);
     if (!p.ok) return fail('invalid_request', p.message, 400, { field: p.field });
@@ -87,17 +95,20 @@ function repeat(log: SessionLog, method: Method, v: ParamsOf<Method>): CallOutco
 }
 
 /** `host.record`: append one of RECORDABLE with its data decoded strictly, as `ctx.actor`; answers `{seq}`. */
-function record(log: SessionLog, params: unknown, ctx: CallContext): CallOutcome {
+function record(log: SessionLog, params: unknown, ctx: CallContext, recorded?: (e: JournalEvent) => void, done?: Done): CallOutcome {
   const p = (params ?? {}) as { sessionId?: unknown; type?: unknown; data?: unknown };
   if (p.sessionId !== log.sessionId) return fail('session_not_found', `no session ${String(p.sessionId)} here`, 404);
   const type = RECORDABLE.find((t) => t === p.type);
   if (!type) return fail('invalid_request', `cannot record ${String(p.type)}`, 400, { field: 'type' });
+  let data: unknown;
   try {
-    const data = Schema.decodeUnknownSync(EVENT_DATA[type] as Schema.Codec<unknown>)(p.data, { onExcessProperty: 'error' });
-    return ok({ seq: log.append(type, data, { actor: ctx.actor }).seq });
+    data = Schema.decodeUnknownSync(EVENT_DATA[type] as Schema.Codec<unknown>)(p.data, { onExcessProperty: 'error' });
   } catch (e) {
     return fail('invalid_request', (e as Error).message ?? String(e), 400, { field: 'data' });
   }
+  const e = log.append(type, data, { actor: ctx.actor, once: done && ((e) => done({ seq: e.seq }, e.seq)) });
+  recorded?.(e);
+  return ok({ seq: e.seq });
 }
 
 // ---------------------------------------------------------------- reads
@@ -215,7 +226,7 @@ const inflight = new WeakMap<SessionLog, Map<string, Promise<CallOutcome>>>();
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
-function bodyHash(method: Method, params: Record<string, unknown>, input: unknown): string {
+function bodyHash(method: string, params: Record<string, unknown>, input: unknown): string {
   const i = input as ApiInput9 | undefined;
   if (i?.as === 'typed' && method === 'turns.send' && i.requestHash) return i.requestHash;
   const slack = i?.as === 'slack-turn' ? i.turn : i?.as === 'slack-press' ? i.press
@@ -237,13 +248,16 @@ function current(log: SessionLog, result: unknown): unknown {
   return r;
 }
 
-/** Run `run` once per (member, method, key); see the header. */
+/** The record that a call was answered with `result`. */
+type Done = (result: unknown, seq: number) => Omit<IdemRecord, 'at'>;
+
+/** Run `run` once per (member, method, key); see the header. A `run` that writes one event may write `done` with it; else it is written after. */
 export async function idempotent(
   log: SessionLog,
-  method: Method,
+  method: string,
   params: Record<string, unknown>,
   ctx: CallContext,
-  run: () => Promise<CallOutcome>,
+  run: (done?: Done) => Promise<CallOutcome>,
 ): Promise<CallOutcome> {
   const key = ctx.idempotencyKey;
   if (!key) return run();
@@ -258,11 +272,12 @@ export async function idempotent(
     if (seen.hash !== hash) return fail('idempotency_conflict', 'this idempotency key was used for a different request', 409);
     return ok(current(log, seen.result));
   }
-  const p = run();
+  const done: Done = (result, seq) => ({ id, op: method, hash, result, seq });
+  const p = run(done);
   mine.set(id, p);
   try {
     const out = await p;
-    if (!out.error) log.journal.idemPut({ id, op: method, hash, result: out.result, seq: log.lastSeq });
+    if (!out.error && !log.journal.idemGet(id)) log.journal.idemPut(done(out.result, log.lastSeq));
     return out;
   } finally {
     if (mine.get(id) === p) mine.delete(id);

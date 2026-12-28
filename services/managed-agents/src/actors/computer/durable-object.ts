@@ -279,6 +279,11 @@ export interface OperatorComputerStatus {
   lastActivityAt: string | null;
   nextIdleCheckAt: string | null;
   slackTeamName: string | null;
+  /**
+   * What this object stores, in bytes (SQLite `databaseSize`: every page, indexes and freed pages too), so the most a
+   * copy of its tables would carry (design 029). Read from the file's header: it costs nothing on a large object.
+   */
+  storedBytes: number;
   /** Why it is `failed` (work 111), with the error as the cloud gave it; null in any other state. */
   failure: { code: string | null; message: string | null; at: string } | null;
   /** Org's owed calls that ran out of tries (spec 18.6); null when Org could not answer. */
@@ -1181,7 +1186,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const next = [...this.ctx.storage.sql.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM alarms")][0]?.at;
     if (next === null || next === undefined) return;
     const current = await this.ctx.storage.getAlarm();
-    if (current === null || next < current) await this.ctx.storage.setAlarm(next);
+    if (current === null || next < current) await this.setAlarmAt(next);
+  }
+
+  /**
+   * The one place the platform's alarm is set. A stored time that is due, or is zero or less (which
+   * the platform refuses, failing whoever asked), means "now": the alarm runs a moment from here.
+   */
+  private async setAlarmAt(at: number): Promise<void> {
+    await this.ctx.storage.setAlarm(Math.max(at, Date.now() + 1));
   }
 
   override async alarm(): Promise<void> {
@@ -1237,7 +1250,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       this.hostDialed();
     }
     const next = [...this.ctx.storage.sql.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM alarms")][0]?.at;
-    if (next !== null && next !== undefined) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1));
+    if (next !== null && next !== undefined) await this.setAlarmAt(next);
   }
 
   /**
@@ -1876,6 +1889,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       lastActivityAt: iso(Number(this.setting("lastActivityAt") ?? row.updatedAt)),
       nextIdleCheckAt: iso(idleAt),
       slackTeamName: this.setting("slackTeamName") ?? null,
+      storedBytes: this.ctx.storage.sql.databaseSize,
       failure: row.state === "failed" ? { code: row.failureCode, message: row.lastError, at: iso(row.updatedAt)! } : null,
       dead,
     };
