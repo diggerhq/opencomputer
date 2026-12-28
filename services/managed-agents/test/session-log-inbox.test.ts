@@ -10,6 +10,18 @@ import type { Actor } from "../src/api-objects/objects.js";
 
 const turn = (id: string, input = "hello") => ({ id, kind: "turn" as const, body: { input } });
 
+describe("a Slack message delivered twice", () => {
+  const slack = member(OWNER_ID, { via: "slack" });
+  const said = (input: string, named?: object) => ({ id: "tn_s", kind: "turn" as const, body: { input, slack: { userId: "U1", ts: "1.2", files: [], mentioned: true, context: [], linked: [], ...(named ? { named } : {}) } } });
+
+  it("is one turn whatever Slack called its people each time, and another message is not it", async () => {
+    const log = await openLog();
+    expect(await log.stub.accept(slack, said("hello"))).toMatchObject({ ok: true });
+    expect(await log.stub.accept(slack, said("hello", { people: { U1: "Ada" }, where: "#eng" }))).toMatchObject({ ok: true, duplicate: true });
+    expect(await log.stub.accept(slack, said("other", { people: {}, where: "#eng" }))).toEqual({ ok: false, code: "idempotency_conflict" });
+  });
+});
+
 describe("access", () => {
   it("reads Org once when it holds none, and answers not_found when Org has none", async () => {
     const log = await openLog();

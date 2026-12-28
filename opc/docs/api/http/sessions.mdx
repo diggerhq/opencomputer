@@ -135,14 +135,14 @@ curl -s -X PATCH "$API/sessions/cs_7f3a9k2m4q8r1t6v" -H "x-api-key: $OPENCOMPUTE
 | Field | Applies |
 | --- | --- |
 | `title` | At once. 1 to 200 characters. |
-| `model` | From the next turn. Must be in `capabilities.models`. |
-| `effort` | From the next turn. Must be one of the model's `efforts`, which is checked against the new `model` when both are sent. |
-| `speed` | From the next turn. `fast` or `standard`. |
+| `model` | From the next model request for Claude, the next turn for Codex. Must be in `capabilities.models`. |
+| `effort` | From the next model request for Claude, the next turn for Codex. Must be one of the model's `efforts`, which is checked against the new `model` when both are sent. |
+| `speed` | From the next model request for Claude, the next turn for Codex. `fast` or `standard`. |
 | `mode` | At once, to the running turn too. Must be in `capabilities.modes`. |
 | `archived` | At once. `true` hides the session from lists unless they ask for `archived`. A new message sets it back to `false`. |
 | `metadata` | At once. Merged into the session's `metadata`: keys you send are set, a key sent as `null` is removed. Limits as for [create](#create-a-session). |
 
-Fields you leave out are not changed. The response is `{ "session": …, "seq" }` after the change, and a `session.updated` event records who changed what. While your computer is down, a change to `archived` or `metadata` still applies, but records no `session.updated` and does not move `seq`.
+Fields you leave out are not changed. The response is `{ "session": …, "seq" }` after the change, and `session.updated` events, one or more, record who changed what. While your computer is down, a change to `archived` or `metadata` still applies, but records no `session.updated` and does not move `seq`.
 
 Changing `model` resets `effort` to the new model's default when the current effort is not one of its `efforts`. The response shows the result.
 

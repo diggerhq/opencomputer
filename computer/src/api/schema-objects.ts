@@ -110,10 +110,12 @@ export const Approval = Schema.Struct({
   callId: Schema.String,
   input: Json,
   title: Schema.String,
+  description: Schema.optionalKey(Schema.String).annotate({ description: 'What the call does, or why it needs approval, in a line; absent when the harness gives neither' }),
   alwaysAllows: NullString,
 }).annotate({ identifier: 'Approval' });
 
 export const Question = Schema.Struct({
+  callId: Schema.optionalKey(Schema.String).annotate({ description: 'The tool call that asks; absent on an ask from before it was recorded' }),
   questions: Schema.Array(Schema.Struct({
     id: Schema.String,
     header: Schema.String,
@@ -155,6 +157,7 @@ export const Ask = Schema.Struct({
   answer: Schema.NullOr(Json).annotate({
     description: 'ApprovalAnswer, QuestionAnswer, `{ scope }` for a secret ask, or DeclineAnswer when status is `declined`',
   }),
+  given: Schema.optionalKey(QuestionAnswer).annotate({ description: 'A question ask answered one question at a time: the questions answered while it was open. Once `answer` is set, read that' }),
   approval: Schema.NullOr(Approval),
   question: Schema.NullOr(Question),
   secret: Schema.NullOr(SecretRequest),

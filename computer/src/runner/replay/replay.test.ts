@@ -103,7 +103,10 @@ async function replay(fx: Fixture): Promise<Call[]> {
   const prepared = new Set<string>();
   const tasks = new Map<string, string>();
   let cost: number | undefined;
-  let lastCall = '';
+  /** The asks a message answered: it was sent, so nobody pressed. */
+  const typed = new Set<string>();
+  /** The questions whose button was pressed, by ask and question id. */
+  const pressed = new Set<string>();
 
   const fromSource = (s: Source) => {
     if ('act' in s) {
@@ -128,6 +131,7 @@ async function replay(fx: Fixture): Promise<Call[]> {
         if (actor === 'system') return w.platform(d.input);
         const m = /^\[Slack: from [^\n]*?\(<@(\w+)>\)[^\n]*\]\n([\s\S]*)$/.exec(d.input);
         if (!m) throw new Error(`no sender in ${d.input}`);
+        if (d.answeredAskId) typed.add(d.answeredAskId);
         return w.send(m[2], m[1], d.inlineMention ? 'inline' : (d.addressed ?? true));
       }
       case 'model.responding':
@@ -145,7 +149,6 @@ async function replay(fx: Fixture): Promise<Call[]> {
       case 'tool.preparing':
         return prepared.add(d.callId), push({ t: 'block', phase: 'start', id: d.callId, kind: 'tool', name: d.toolName });
       case 'tool.started':
-        lastCall = d.callId;
         if (prepared.delete(d.callId)) push({ t: 'block', phase: 'end', id: d.callId, kind: 'tool' }, { t: 'message' });
         return push({ t: 'tool', id: d.callId, name: d.toolName, input: d.input, ...(d.parentCallId ? { parent: d.parentCallId } : {}) });
       case 'tool.completed':
@@ -181,19 +184,23 @@ async function replay(fx: Fixture): Promise<Call[]> {
         return d.error.code === 'runtime_failed' ? w.crash(d.error.detail) : push({ t: 'turn_ended', reason: 'error', detail: d.error.detail });
       case 'ask.opened': {
         const a = d.ask;
-        if (a.approval) return w.gate(a.approval.toolName, a.approval.input, a.approval.callId, a.approval.toolName === 'Bash' ? 'command' : 'tool');
+        if (a.approval) return w.gate(a.approval.toolName, a.approval.input, a.approval.callId, a.approval.toolName === 'Bash' ? 'command' : 'tool', a.approval.description);
         // biome-ignore lint/suspicious/noExplicitAny: as above
         const questions = a.question.questions.map((q: any) => ({ question: q.text, header: q.header, multiSelect: q.multiSelect, options: q.options.map((o: any) => ({ label: o.label, ...(o.description ? { description: o.description } : {}) })) }));
-        return w.gate('AskUserQuestion', { questions }, lastCall, 'question');
+        return w.gate('AskUserQuestion', { questions }, a.question.callId, 'question');
       }
+      case 'ask.updated':
       case 'ask.closed': {
         const a = d.ask;
-        const told = fact('press.user', at, (x): x is Extract<Act, { act: 'press' }> => 'act' in x && x.act === 'press');
-        const user = told?.user ?? a.closedBy.id;
+        if (a.status === 'interrupted' || typed.has(a.id)) return;
+        const user = fact('press.user', at, (x): x is Extract<Act, { act: 'press' }> => 'act' in x && x.act === 'press')?.user ?? actor;
         if (a.approval) return w.press(a.answer.decision, user);
-        const q = a.question.questions[0];
-        // biome-ignore lint/suspicious/noExplicitAny: as above
-        return w.press(`0.${q.options.findIndex((o: any) => o.label === a.answer.answers[0].choices[0])}`, user);
+        // The one answer this event adds is the button just pressed.
+        const given = (a.answer ?? a.given).answers;
+        const g = given.find((x: { questionId: string }) => !pressed.has(`${a.id} ${x.questionId}`));
+        pressed.add(`${a.id} ${g.questionId}`);
+        const q = a.question.questions.findIndex((x: { id: string }) => x.id === g.questionId);
+        return w.press(`${q}.${a.question.questions[q].options.findIndex((o: { label: string }) => o.label === g.choices[0])}`, user);
       }
       case 'card.posted':
         return w.card(d.card.spec, d.card.callId);

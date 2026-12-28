@@ -17,7 +17,7 @@ import type { GateKind, HarnessEvent } from '../harness/types.js';
 export type Act =
   | { act: 'platform'; text: string }
   | { act: 'send'; text: string; user: string; mentioned: boolean | 'inline' }
-  | { act: 'gate'; name: string; input: Record<string, unknown>; id: string; kind: GateKind }
+  | { act: 'gate'; name: string; input: Record<string, unknown>; id: string; kind: GateKind; description?: string }
   | { act: 'press'; value: string; user: string }
   | { act: 'file'; args: { path: string; comment?: string; title?: string }; callId: string }
   | { act: 'card'; spec: unknown; callId: string }
@@ -51,7 +51,8 @@ export interface Fixture {
 export type Answer = { error?: string; ms?: number };
 export type Script = (method: string, args: Record<string, unknown>, nth: number) => Answer | undefined;
 
-const LATENCY_MS = 40;
+/** What a Slack call takes to answer here. */
+export const LATENCY_MS = 40;
 
 export class Timeline {
   readonly entries: Entry[] = [];

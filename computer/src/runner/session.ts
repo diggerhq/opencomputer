@@ -23,13 +23,14 @@ import { bashDetails, editStats, HIDDEN_TOOLS, fmtBytes, fmtStatus, summarizeOut
 import { gitDiff } from '../workspace.js';
 import { sessionNames } from './spec-view.js';
 import type { Attachment } from './attachments.js';
-import { addresses, labelled, type Mentioned } from './names.js';
+import { addresses, labelled, messageParts, type Mentioned, type Said } from './names.js';
+import type { WithLinked } from '../links.js';
 import { log } from '../log.js';
 import type { PermissionMode } from '../protocol.js';
 import { attends, fromOther, senderOf } from './not-the-persons.js';
 import { fileSender, type FileSender, type FileUpload } from './send-file.js';
 import { cardSender } from './post-card.js';
-import { TIERS, takeTier } from '../tiers.js';
+import { TIERS } from '../tiers.js';
 import { FIRST_THINKING_CARD_MS, OPENING_THINKING_CARD_MS, THINKING_CARD_MS, ThinkingCards } from './thinking.js';
 import { Display } from './display.js';
 import { TextTrail } from './text-source.js';
@@ -39,7 +40,7 @@ import { close, type Compactor, type Gate, type Harness, type HarnessEvent, type
 import { claude } from './harness/claude/harness.js';
 import type { SessionStatus, ThreadInfo } from './thread.js';
 import { isSurface, SlackSurface, type Surface } from './api/surface.js';
-import type { SentFrom } from './api/tap.js';
+import type { By, SentFrom } from './api/tap.js';
 import { FOLD_AT, Timeline, tail } from './timeline.js';
 import { replyToPrompts } from './prompt-replies.js';
 import { permissionPrompt, prompts, questionPrompt } from './prompts.js';
@@ -126,7 +127,7 @@ export class Session {
   constructor(
     public info: SessionInfo,
     client: WebClient | Surface,
-    public persist: () => void,
+    private save: () => void,
     public hooks: SessionHooks = {},
     /** What runs the model: the session spec's harness (work 082), Claude Code by default. */
     readonly kind: HarnessKind = claude,
@@ -178,30 +179,28 @@ export class Session {
   // ---------------------------------------------------------------- input
 
   /**
-   * A person's message. The intro, the names lookup and the attachments run
-   * side by side; the message goes to the model once names and attachments
-   * are in, and output waits for the intro only to be posted below it.
+   * Start the intro, names and attachments together. Only output waits for the intro.
+   * `written`: the message as the platform wrote it (contracts/host/input.ts): nothing is looked up.
    */
-  async send(raw: string, userId: string | undefined, files: Attachment[] | Promise<Attachment[]> = [], mentioned?: Mentioned, from?: SentFrom, role?: 'owner' | 'driver' | 'participant') {
+  async send(message: string | WithLinked, userId: string | undefined, files: Attachment[] | Promise<Attachment[]> = [], mentioned?: Mentioned, from?: SentFrom, role?: 'owner' | 'driver' | 'participant', written?: Said) {
     this.shadow.cancel();
     this.info.userId = userId ?? this.info.userId;
     if (role !== 'participant') this.driver = role === 'driver' ? userId : undefined;
-    const bang = raw.startsWith('!!');
+    const { own: raw, linked } = typeof message === 'string' ? { own: message, linked: '' } : message;
+    const { bang, tier, words: typed, body: modelText } = messageParts(raw, linked);
     const urgent = bang && !(this.busy && this.compaction.running); // a compaction is stopped by a stop only: the message steers
-    const { tier, rest: typed } = takeTier(bang ? raw.slice(2).trim() : raw);
     const intro = this.intro();
     if (tier) {
       await intro; // the model switch answers below the intro
-      await switchModel(this, tier);
-      if (!typed && !(await files).length) return;
+      await switchModel(this, tier, from?.actor ?? userId);
+      if (!(written ? written.input : typed || linked) && !(await files).length) return;
     }
-    const named = mentioned === undefined ? typed : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned));
+    const named = written ?? (mentioned === undefined ? { words: typed, input: modelText } : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned, modelText)));
     const start = this.hooks.start?.read(this.busy && !urgent);
-    const [text, atts] = await Promise.all([named, files]);
-    // What the model reads; the log keeps the text as sent.
+    const [{ words, input: text }, atts] = await Promise.all([named, files]);
     const person = !senderOf(from?.actor);
-    const input = () => (from?.sender ? fromOther(from.sender, text, this.hooks.start?.speaker(from.actor)) : text); // read once `start` is
-    if (await replyToPrompts(this, input(), userId ?? '', from, (declined) => this.hooks.api?.replied(text, userId, declined, from, mentioned) ?? 0)) return void (person && this.silence.joined());
+    const input = () => (from?.sender ? fromOther(from.sender, text, this.hooks.start?.speaker(from.actor)) : text); // what the model reads, read once `start` is; the log keeps the text as sent
+    if (await replyToPrompts(this, { words, input: input() }, userId ?? '', from, (closes) => this.hooks.api?.replied(text, userId, closes, from, mentioned) ?? 0)) return void (person && this.silence.joined());
     // `!! text` is Esc + type: stop what's running, then redirect. The API records the message before the harness stops.
     const stopping = urgent && this.busy;
     if (stopping) this.hooks.api?.sent(text, userId, false, from, mentioned);
@@ -224,11 +223,11 @@ export class Session {
     if (this.addressed) this.timeline.open();
   }
 
-  async command(raw: string, _userId: string) {
+  async command(raw: string, userId: string) {
     this.shadow.cancel();
     const [cmd, ...rest] = raw.slice(1).trim().split(/\s+/);
     // A command that throws answers in the thread; otherwise the gateway would report it as "couldn't reach the session".
-    return runCommand(this, cmd, rest.join(' ')).catch((e) => this.say(`:warning: \`!${cmd}\` failed: ${e?.message ?? e}`));
+    return runCommand(this, cmd, rest.join(' '), userId).catch((e) => this.say(`:warning: \`!${cmd}\` failed: ${e?.message ?? e}`));
   }
 
   /** The session's model, else its harness's default tier (Claude's honours $MODEL). */
@@ -236,8 +235,9 @@ export class Session {
     return this.info.model ?? TIERS[this.kind.id].default;
   }
 
-  async interrupt() {
+  async interrupt(by?: By) {
     this.shadow.cancel();
+    if (by !== undefined) this.hooks.api?.stopping(by);
     for (const p of [...prompts.values()]) if (p.session === this) await p.cancel();
     if (this.busy) await (this.hooks.turns?.interrupting('cancelled'), this.stopTurn());
   }
@@ -249,16 +249,16 @@ export class Session {
   get asks() { return this.hooks.api?.asks; }
 
   /** Stop the running turn; never fails. */
-  private stopTurn() {
-    return this.run && Effect.runPromise(this.run.harness.interrupt);
-  }
+  private stopTurn() { return this.run && Effect.runPromise(this.run.harness.interrupt); }
 
-  async setMode(mode: PermissionMode) {
+  persist(by?: By) { this.hooks.api?.syncSettings(by); this.save(); } // the one way `info` is kept, so no setting changes unlogged
+
+  async setMode(mode: PermissionMode, by?: By) {
+    if (this.run) await Effect.runPromise(this.run.harness.setMode(mode));
     if (mode !== 'plan') this.info.modeBeforePlan = undefined;
     else if (this.info.mode !== 'plan') this.info.modeBeforePlan = this.info.mode;
     this.info.mode = mode;
-    this.persist();
-    if (this.run) await Effect.runPromise(this.run.harness.setMode(mode));
+    this.persist(by);
     if (this.info.kind === 'channel') void this.updateContextBar();
   }
 

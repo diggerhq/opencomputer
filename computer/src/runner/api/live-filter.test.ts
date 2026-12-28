@@ -103,7 +103,7 @@ it('a call whose title is cut through a value shows none of it, in the log or in
 });
 
 it('a call\'s output cut through a value shows none of it, in the log or in Slack', async () => {
-  const { TOOL_JSON_MAX } = await import('./tap.js');
+  const { TOOL_JSON_MAX } = await import('./tool-json.js');
   // The log keeps the output's beginning; of a failed call Slack keeps the last 240 characters, of any other the first
   // 250 of its last lines. Each cut falls inside a value: after its first character, in its middle, before its last.
   for (const ok of [false, true])

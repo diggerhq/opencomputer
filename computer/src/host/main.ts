@@ -346,7 +346,7 @@ setInterval(() => {
 const link = gatewayLink({
   url: () => identity.gatewayUrl,
   token: () => identity.token,
-  hello: () => ({ t: 'hello', protocol: PROTOCOL_VERSION, features: ['previews', 'delivery-handover'], hostId: identity.hostId, version: VERSION,
+  hello: () => ({ t: 'hello', protocol: PROTOCOL_VERSION, features: ['previews', 'delivery-handover', 'typed-input'], hostId: identity.hostId, version: VERSION,
     sessions: [...runners.values()].flatMap((r) => (r.report ? [gatewayReport(r.report)] : [])), profiles: subs.profiles(), journals: api.journals() }),
   message: (m) => void onGateway(m).catch((e) => log.error('gateway message', m.t, e)),
   closed: (code) => void updateOnClose(code, HOST_RUN),

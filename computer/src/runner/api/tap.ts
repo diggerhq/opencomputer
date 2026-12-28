@@ -24,7 +24,7 @@ import type { ApiAttachment } from '../../protocol.js';
 import { mintId } from '../../session-ids.js';
 import { toolTitle } from '../format.js';
 import type { HarnessEvent } from '../harness/types.js';
-import { addresses, type Mentioned } from '../names.js';
+import type { Mentioned } from '../names.js';
 import { Unmarking, unmarked } from '../silence.js';
 import { Anchors } from '../anchor.js';
 import { earlier } from '../earlier.js';
@@ -34,7 +34,10 @@ import { CallRecords } from './call-records.js';
 import { type CardLog, cardLog } from './cards.js';
 import { type FileLog, fileLog } from './files.js';
 import { PreparingCalls } from './preparing.js';
+import { aside, type Closes, messageOrigin } from './received.js';
+import { type Settings, SettingsLog } from './settings-log.js';
 import { Subagents } from './subagents.js';
+import { clip, TOOL_JSON_MAX } from './tool-json.js';
 
 export type IfBusy = 'queue' | 'steer' | 'interrupt';
 
@@ -63,7 +66,7 @@ export interface TapHost {
   cwd(): string;
   /** `s` as it may be shown (display.ts): the records arrive so, a call's input does not. */
   shown(s: string): string;
-  settings(): { model: string | null; effort: string | null; mode: string; speed: string | null };
+  settings(): Settings;
   /** A Slack user as the API names people. */
   actorOf(slackUserId: string | undefined): Actor;
   /** A turn ended (called off Session.endTurn): the api delivers what waits. */
@@ -73,14 +76,21 @@ export interface TapHost {
   copyPersonFiles?(files: Waiting[]): void;
 }
 
+/** Who did it: a Slack user (their Slack id) or an API actor. Absent: the session itself. */
+export type By = string | Actor;
+
 /** SessionHooks.api: what Session calls. */
 export interface SessionTap {
   event(e: HarnessEvent): void;
   /** `mentioned`: how the Slack message names the agent. Absent outside Slack. */
   sent(text: string, slackUser: string | undefined, steer: boolean, from?: SentFrom, mentioned?: Mentioned): void;
-  /** A message sent while prompts are open (prompts.ts replyToPrompts), declining the asks named: its `message.received` seq. */
-  replied(text: string, slackUser: string | undefined, declined: string[], from?: SentFrom, mentioned?: Mentioned): number;
+  /** A message sent while prompts are open (prompt-replies.ts), closing the asks named: its `message.received` seq. */
+  replied(text: string, slackUser: string | undefined, closes: Closes, from?: SentFrom, mentioned?: Mentioned): number;
   began(): void;
+  /** The running turn is asked to stop: it is `cancelling` in the log before anything the stop closes. */
+  stopping(by?: By, reason?: Tap['cancelling']): void;
+  /** `session.updated` for the settings that changed since the log last said. */
+  syncSettings(by?: By): void;
   /** `silent`: as silence.ts judged it. `detail`: the harness's word for the failure, filtered (display.ts). */
   ended(failure?: string, silent?: boolean, detail?: string): void;
   readonly asks: Asks;
@@ -94,8 +104,6 @@ export interface SessionTap {
   earlier(): string;
 }
 
-/** Inline limit of a tool's input or output in an event. */
-export const TOOL_JSON_MAX = 64 * 1024;
 const LAUNCHERS = new Set(['Task', 'Agent']);
 
 interface Call {
@@ -116,26 +124,9 @@ interface OpenTurn {
   error?: Extract<HarnessEvent, { t: 'error' }>; context?: boolean;
 }
 
-const clip = (v: unknown): { value: unknown; truncated: boolean } => {
-  const s = typeof v === 'string' ? v : JSON.stringify(v ?? null);
-  return s.length <= TOOL_JSON_MAX ? { value: v ?? null, truncated: false } : { value: s.slice(0, TOOL_JSON_MAX), truncated: true };
-};
 /** What the agent said in a turn, however it ended. */
 const said = (t: OpenTurn) => t.texts.join('\n\n') || null;
 const count = (n: number | undefined) => Math.max(0, Math.round(n ?? 0));
-
-/**
- * Where a message came from, as its `message.received` records them (design 022 7.1): its files and the surface it was
- * typed on, as the `api` frame carried it. Its files are the session's own uploads, then people's Slack files with
- * `external` (design 022 5.3).
- */
-export const messageOrigin = (from?: Pick<SentFrom, 'attachments' | 'surfaceId' | 'personFiles'>): Pick<EventDataOf<'message.received'>, 'attachments' | 'surfaceId'> => ({
-  attachments: [...(from?.attachments ?? []).map((a) => ({ ...a, external: null })), ...(from?.personFiles ?? []).map((p) => p.ref)],
-  surfaceId: from?.surfaceId ?? null,
-});
-
-/** `message.received.addressed`, written only of a message that does not speak to the agent. */
-const aside = (mentioned?: Mentioned) => (addresses(mentioned) ? {} : { addressed: false, ...(mentioned === 'inline' ? { inlineMention: true } : {}) });
 
 export class Tap implements SessionTap {
   readonly asks: Asks;
@@ -168,8 +159,8 @@ export class Tap implements SessionTap {
   /** A background subagent that ended while no turn ran: the harness may start one for it. */
   private woke?: string;
   private status: string;
-  private settingsNow: Record<string, string | null>;
-  /** Why the running turn is being stopped, where the api asked. */
+  private settings: SettingsLog;
+  /** Why the running turn is being stopped, where a person asked. */
   cancelling?: 'interrupted' | 'withdrawn';
   private steers: { actor: Actor; seq: number; messageId?: string }[] = []; // delivered to the running turn, not yet taken: `turn.steered` waits for the next request
   /** People's Slack files waiting for the agent to take their turn (design 022 5.3). */
@@ -181,7 +172,13 @@ export class Tap implements SessionTap {
   ) {
     this.status = log.fold.status;
     this.anchors = new Anchors(() => this.cur?.id);
-    this.settingsNow = { ...log.fold.session().settings };
+    this.settings = new SettingsLog(log.fold.session().settings, () => h.settings(), (changes, actor) => {
+      // Journal redaction covers data only. Keep identity intact and filter the actor's display strings.
+      const by = actor && { ...actor, name: h.shown(actor.name), client: actor.client && h.shown(actor.client) };
+      // A subscriber can throw after the journal has committed the change.
+      const before = log.lastSeq;
+      return this.append('session.updated', { changes }, null, by) || log.lastSeq - before;
+    });
     this.asks = new Asks({
       sessionId: log.sessionId,
       turnId: () => this.turnId(),
@@ -266,13 +263,18 @@ export class Tap implements SessionTap {
     this.status = to;
   }
 
-  /** `session.updated` for what changed since the journal last said (a Slack `!model`, or an API update). */
-  syncSettings(actor: Actor | null = null): number {
-    const now: Record<string, string | null> = this.h.settings();
-    const changes: Record<string, { from: string | null; to: string | null }> = {};
-    for (const k of ['model', 'effort', 'mode', 'speed']) if (now[k] !== this.settingsNow[k]) changes[k] = { from: this.settingsNow[k] ?? null, to: now[k] };
-    this.settingsNow = now;
-    return Object.keys(changes).length ? this.append('session.updated', { changes }, null, actor) : 0;
+  private actor(by?: By): Actor | null {
+    return typeof by === 'string' ? this.h.actorOf(by) : (by ?? null);
+  }
+
+  syncSettings(by?: By) {
+    this.settings.sync(this.actor(by));
+  }
+
+  stopping(by?: By, reason: Tap['cancelling'] = 'interrupted') {
+    if (!this.cur) return;
+    this.cancelling ??= reason; // a Slack `!!` may have set it: the turn still goes `cancelling`
+    if (this.log.fold.turn(this.cur.id)?.status !== 'cancelling') this.append('turn.status_changed', { from: 'running', to: 'cancelling' }, this.cur.id, this.actor(by));
   }
 
   /** The running turn's id, opening one if none runs (an ask always belongs to a turn). */
@@ -318,10 +320,10 @@ export class Tap implements SessionTap {
     return this.append('message.withdrawn', { messageSeq: s.seq, messageId }, this.cur.id, actor);
   }
 
-  replied(text: string, slackUser: string | undefined, declined: string[], from?: SentFrom, mentioned?: Mentioned): number {
+  replied(text: string, slackUser: string | undefined, closes: Closes, from?: SentFrom, mentioned?: Mentioned): number {
     const actor = from?.actor ?? this.h.actorOf(slackUser);
     const named = from?.turnId ? { messageId: from.turnId } : {};
-    const data = { input: text, ifBusy: from?.ifBusy ?? 'steer', delivery: 'steered' as const, interruptedTurnIds: [], declinedAskIds: declined, ...named, ...messageOrigin(from), ...aside(mentioned) };
+    const data = { input: text, ifBusy: from?.ifBusy ?? 'steer', delivery: 'steered' as const, interruptedTurnIds: [], ...closes, ...named, ...messageOrigin(from), ...aside(mentioned) };
     const seq = this.received(data, this.turnId(), actor, from);
     this.steers.push({ actor, seq });
     return seq;

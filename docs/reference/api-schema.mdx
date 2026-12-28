@@ -110,7 +110,7 @@ Envelope:
 | `session.updated` | `changes`: a map of field name to `{from, to}` |
 | `session.compaction_started` | none |
 | `session.compacted` | `beforeTokens`, `afterTokens`, `auto` |
-| `message.received` | `input`, `ifBusy`, `delivery`, `interruptedTurnIds[]`, `declinedAskIds[]`, `attachments[]` (each `id`, `name`, `mimetype`, `bytes \| null`, `external \| null`), `surfaceId \| null`, `addressed?`, `inlineMention?` |
+| `message.received` | `input`, `ifBusy`, `delivery`, `interruptedTurnIds[]`, `declinedAskIds[]`, `answeredAskId?`, `attachments[]` (each `id`, `name`, `mimetype`, `bytes \| null`, `external \| null`), `surfaceId \| null`, `addressed?`, `inlineMention?` |
 | `turn.queued` | `position`, `trigger`, `subagentId`, `runId?` |
 | `turn.steered` | `messageSeq` |
 | `message.withdrawn` | `messageSeq`, `messageId` |
@@ -129,6 +129,7 @@ Envelope:
 | `attachment.shared` | `subagentId`, `attachment` (as on `message.received`), `caption`, `title`, `alt`, `callId` |
 | `card.posted` | `card` (`id`, `catalog`, `spec`, `fallback`, `callId`, `subagentId`) |
 | `ask.opened` | `ask` |
+| `ask.updated` | `ask` |
 | `ask.closed` | `ask` |
 | `usage.recorded` | `model`, `inputTokens`, `outputTokens`, `reasoningTokens`, `cachedTokens`, `cacheWriteTokens`, `costUsd`, `firstTokenMs`, `durationMs`, `usedTokens`, `windowTokens` |
 | `model.rate_limited` | `model`, `retryAfterMs`, `attempt` |
@@ -174,7 +175,7 @@ Pushed only on a Live `deltas:` stream; see [Live](/api/live#deltas). Each has `
 | TurnCause | What caused the turn (open): `person`; `answer:<id>`, a person's answer to one request; `agent:<session>`, another session's agent; `report:<session>`, a session under this one that finished or asked; `run:<run>`, a schedule's run; `platform:<what>`. Absent when not known |
 | TurnError | `code` (`model_rejected`, `model_unavailable`, `model_stream_failed`, `context_too_long`, `runtime_lost`, `runtime_failed`, `tool_failed`, `agent_failed`), `message`, `detail?` (the agent's own word for it, such as `credits`; for `runtime_failed`, its process's last word) |
 | Usage | `inputTokens`, `outputTokens`, `reasoningTokens`, `cachedTokens`, `cacheWriteTokens`, `costUsd` |
-| Ask | `id` (`ak_` and 12 characters), `sessionId`, `turnId`, `kind` (`approval`, `question`, `secret`), `status` (`open`, `answered`, `dismissed`, `declined`, `interrupted`), `createdAt`, `closedAt`, `closedBy`, `answer`, `approval` (`toolName`, `callId`, `input`, `title`, `alwaysAllows`) or null, `question` (`questions`: each `id`, `header`, `text`, `multiSelect`, `options` of `label` and `description`) or null, `secret` (`name`, `purpose`, `file`) or null |
+| Ask | `id` (`ak_` and 12 characters), `sessionId`, `turnId`, `kind` (`approval`, `question`, `secret`), `status` (`open`, `answered`, `dismissed`, `declined`, `interrupted`), `createdAt`, `closedAt`, `closedBy`, `answer`, `given?`, `approval` (`toolName`, `callId`, `input`, `title`, `description?`, `alwaysAllows`) or null, `question` (`callId?`, `questions`: each `id`, `header`, `text`, `multiSelect`, `options` of `label` and `description`) or null, `secret` (`name`, `purpose`, `file`) or null |
 | ApprovalAnswer | `decision` (`allow`, `deny`, `always`), `message?` (up to 2,000 characters), `mode?` |
 | QuestionAnswer | `answers`: each `questionId`, `choices[]`, `text \| null` |
 | DeclineAnswer | `message`, `messageSeq` |

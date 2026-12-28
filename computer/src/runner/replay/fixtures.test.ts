@@ -131,6 +131,30 @@ const scenarios: Record<string, Scenario> = {
       await pass(3000);
     },
   },
+  'question-partial': {
+    async run({ T, stream, pass, send, gate, press }) {
+      send('set up the database'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', 'Two things first.'), ...T.tool('tu_q', 'AskUserQuestion', {}), ...T.tool('tu_1', 'Bash', { command: 'ls' }), T.result('tu_1', 'ok'));
+      const options = (...labels: string[]) => labels.map((label) => ({ label }));
+      gate('AskUserQuestion', { questions: [{ question: 'Which database?', header: 'Database', options: options('Postgres', 'SQLite') }, { question: 'Which region?', header: 'Region', options: options('Europe', 'US') }] }, 'tu_q', 'question');
+      await pass(2000);
+      press('0.1', 'U2'), await pass(2000);
+      send('the one nearest to Lisbon'), await pass(1000);
+      await stream(80, T.result('tu_q', 'SQLite, nearest to Lisbon'), start, T.first(), ...T.text('0', 'SQLite, in Europe.'), T.done());
+      await pass(3000);
+    },
+  },
+  'approval-stopped': {
+    async run({ T, stream, pass, send, gate, command }) {
+      send('clean the build directory'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', 'I will remove it.'), ...T.tool('tu_1', 'Bash', { command: 'rm -rf build' }));
+      gate('Bash', { command: 'rm -rf build' }, 'tu_1', 'command', 'Removes every built file');
+      await pass(2000);
+      command('!stop'), await pass(500);
+      await stream(80, { t: 'turn_ended', reason: 'interrupted' });
+      await pass(3000);
+    },
+  },
   file: {
     async run({ T, stream, pass, send, file }) {
       send('show me the chart'), await pass(1000);
@@ -313,6 +337,32 @@ describe('what Slack is sent, beside what the machine reports', () => {
         return;
       }
       expect(got).toEqual(JSON.parse(readFileSync(file, 'utf8')));
+    });
+  }
+});
+
+/** A timeline without the lookups of names, its calls numbered as if there were none. */
+function withoutLookups(entries: Record<string, unknown>[]) {
+  const lookups = new Set(entries.filter((e) => e.out === 'call' && /^(users|conversations)\.info$/.test(String(e.method))).map((e) => e.n));
+  const n = new Map<unknown, number>();
+  const left = entries.filter((e) => !(e.out && lookups.has(e.n)));
+  for (const e of left) if (e.out === 'call') n.set(e.n, n.size + 1);
+  return { asked: lookups.size, entries: left.map((e) => (e.out ? { ...e, n: n.get(e.n) } : e)) };
+}
+
+// The names are asked by the platform before the message reaches the machine (design 029, S5): the wait moves, and
+// nothing else changes.
+describe('the same turns with their messages typed', () => {
+  for (const [name, s] of Object.entries(scenarios)) {
+    if (process.env.RECORD === '1') break;
+    it(name, async () => {
+      const w = await world({ ...s, typed: true });
+      cleanups.push(w.close);
+      await s.run(w);
+      await w.done();
+      const got = withoutLookups(w.R.stable(name, w.tl.entries, s.kind).entries as never);
+      expect(got.asked).toBe(0);
+      expect(got.entries).toEqual(withoutLookups(JSON.parse(readFileSync(path.join(DIR, `${name}.json`), 'utf8')).entries).entries);
     });
   }
 });

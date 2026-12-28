@@ -32,6 +32,7 @@ import { computerOf, liveOf, orgOf, slackOf, type ActorEnv } from "../addresses.
 import { emitter } from "../../telemetry/log-emitter.js";
 import { cursor } from "../../durable/cursor.js";
 import { hashOf } from "../../encoding/canonical-json.js";
+import { withoutNames } from "../../slack-api/turn-input.js";
 import { migrate } from "../../durable/migrations.js";
 import { owed, OWED_PURPOSE } from "../../durable/outbox.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
@@ -627,7 +628,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const starts = opts.starts === true && entry.kind === "turn" && this.holdsOnly(entry.id);
     if (!starts && !mayWrite(p, entry.kind, access, sessionId)) return { ok: false, code: isPerson(p) && !knows(p, access, sessionId) ? "not_found" : "forbidden" };
     const body = entry.body ?? null;
-    const hash = await hashOf({ kind: entry.kind, body });
+    const hash = await hashOf({ kind: entry.kind, body: p.via === "slack" ? withoutNames(body) : body });
     const now = Date.now();
     const by = byOf(p);
     const actor = JSON.stringify({ subject: p.subject, kind: p.kind, via: p.via, admin: p.admin });

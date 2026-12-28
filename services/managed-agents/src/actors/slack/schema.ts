@@ -46,4 +46,6 @@ export const STEPS: ((sql: Sql) => void)[] = [
     sql.exec("CREATE TABLE IF NOT EXISTS marks (thread_key TEXT NOT NULL, ts TEXT NOT NULL, eyes INTEGER NOT NULL DEFAULT 0, waits TEXT, message_seq INTEGER, steered_into TEXT, PRIMARY KEY (thread_key, ts))");
     sql.exec("INSERT OR IGNORE INTO marks (thread_key, ts, eyes) SELECT thread_key, ts, 1 FROM acks");
   },
+  // What Slack calls a person (`Ana`) or a conversation (`#eng`), as it last said (names.ts).
+  (sql) => sql.exec("CREATE TABLE IF NOT EXISTS called (id TEXT PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL)"),
 ];
