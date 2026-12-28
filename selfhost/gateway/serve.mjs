@@ -269,9 +269,15 @@ await migrate("SERVERLESS_AGENTS_DB", join(managedAgents, "migrations"), "manage
 await migrate("OPENCOMPUTER_DB", join(apiEdge, "migrations"), "api-edge", join(apiEdge, "schema-snapshots/current_schema.sql"));
 
 // ---- the organization's Computer under the rule's name (design 029; entry.ts moveAtStart): an install
-// from before the rule is moved now, once. A failure leaves it served under its old name; the next start asks again.
+// from before the rule is moved now, once. A move that failed and was taken back is logged by the Worker and
+// served under its old name; the next start moves again. One that could not be taken back leaves the
+// organization served under neither name, so the gateway does not start: it says so and exits.
 const moved = await (await mf.getWorker(name)).scheduled().catch((error) => ({ outcome: String(error) }));
-if (moved.outcome !== "ok") console.error(`computer: the organization was not moved under machine:${org} (${moved.outcome}, logged above); it is served under its old name, and the next start tries again`);
+if (moved.outcome !== "ok") {
+  console.error(`computer: the organization's move under machine:${org} failed midway and could not be taken back (${moved.outcome}, logged above). Nothing is served. Start again to resume the move; the data under ${data} is whole.`);
+  await mf.dispose();
+  process.exit(1);
+}
 
 console.log(`gateway listening on ${url.href} (org ${org}; data ${data})`);
 console.log(`host agent: SP_GATEWAY_URL=${hostUrl}, SP_HOST_TOKEN from ${join(data, "host-token")}`);

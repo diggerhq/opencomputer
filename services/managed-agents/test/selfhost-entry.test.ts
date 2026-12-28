@@ -65,4 +65,47 @@ describe("self-hosted gateway: an install from before the rule's name", () => {
     expect(await moveAtStart({ ...env, BLUE_ACCOUNT_ID: "org_new_install" } as never)).toBe("nothing");
     expect(await inside("machine:org_new_install", (instance) => instance.move.movedTo)).toBeNull();
   });
+  it("a move that fails once the old object froze is taken back, or fails the start; the next start moves", async () => {
+    const computers = (env as unknown as { COMPUTERS: DurableObjectNamespace }).COMPUTERS;
+    const inside = <T,>(name: string, fn: (instance: any, state: DurableObjectState) => T) => runInDurableObject(computers.getByName(name), fn as never) as Promise<T>;
+    const seed = (org: string) =>
+      inside(org, (instance, state) => {
+        instance.bind(org);
+        state.storage.sql.exec("INSERT INTO settings (key, value) VALUES ('kept', 'yes')");
+      });
+    // A page that cannot be written on the new object: the copy fails after the freeze, at this start and any other.
+    const breakPages = (org: string) => inside(`machine:${org}`, (_instance, state) => void state.storage.sql.exec("CREATE TRIGGER page_fails BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT, 'page failed'); END"));
+    const status = (name: string) => (computers.getByName(name) as any).moveStatus();
+
+    const org = "org_start_fails";
+    await seed(org);
+    const install = { ...env, BLUE_ACCOUNT_ID: org } as never;
+    await breakPages(org);
+    expect(await moveAtStart(install)).toBe("back");
+    expect(await status(org)).toMatchObject({ movedTo: null });
+    expect(await status(`machine:${org}`)).toMatchObject({ movedTo: org, arrivingFrom: null });
+    expect(await inside(org, (instance) => instance.setting("kept"))).toBe("yes");
+    // The next start, with the fault gone, moves.
+    await inside(`machine:${org}`, (_instance, state) => void state.storage.sql.exec("DROP TRIGGER page_fails"));
+    expect(await moveAtStart(install)).toBe("moved");
+    expect(await inside(`machine:${org}`, (instance) => [instance.setting("kept"), instance.move.movedTo])).toEqual(["yes", null]);
+
+    // Not taken back either (the old object refuses its thaw): the start fails, and says neither name serves.
+    const stuck = "org_start_stuck";
+    await seed(stuck);
+    await breakPages(stuck);
+    await inside(stuck, (_instance, state) => void state.storage.sql.exec("INSERT INTO _move (key, value) VALUES ('emptiedAt', '1')"));
+    const failed = await moveAtStart({ ...env, BLUE_ACCOUNT_ID: stuck } as never).then(() => "", (error) => String(error));
+    expect(failed).toContain("could not be taken back");
+    expect(await status(stuck)).toMatchObject({ movedTo: `machine:${stuck}` });
+    expect(await status(`machine:${stuck}`)).toMatchObject({ arrivingFrom: stuck });
+    // The next start (a new process: the object is built again) finds the new object arriving and resumes the move.
+    await inside(`machine:${stuck}`, async (_instance, state) => {
+      state.storage.sql.exec("DROP TRIGGER page_fails");
+      await state.storage.sync();
+      state.abort("restarted");
+    }).catch(() => undefined);
+    expect(await moveAtStart({ ...env, BLUE_ACCOUNT_ID: stuck } as never)).toBe("moved");
+    expect(await inside(`machine:${stuck}`, (instance) => instance.setting("kept"))).toBe("yes");
+  });
 });

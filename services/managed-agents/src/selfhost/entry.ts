@@ -168,14 +168,24 @@ function slackOutcomePage(url: URL): Response {
  * At the gateway's start (serve.mjs asks once, through `scheduled`): an install whose organization's
  * Computer is still under its old name is moved under the rule's, `machine:<organization>` (design 029),
  * with the hosted deployment's own move. The host is not connected yet, so a turn the Computer still
- * counts as running does not hold it. A later start empties the old copy, a week after the move. The next
- * release knows the rule's name only, so an install passes through this one; the release after deletes this.
+ * counts as running does not hold it. A later start empties the old copy, a week after the move.
+ *
+ * A move that fails once the old object froze leaves that one forwarding and the new one arriving, and
+ * neither serves. So a failed move is taken back here, and the start goes on only once the old object is
+ * seen in use again (`back`: served under the old name, the next start moves again; a start that finds
+ * the new object arriving, from a start that died midway, goes the same way). When it cannot be taken
+ * back either, this throws and the gateway does not start: an install that answers nothing must say so.
+ *
+ * The release after this one deletes the move. Its start keeps one check in this place: `machine:<org>`
+ * that points back or is arriving is an install that never finished here, and it refuses to start and
+ * names this release, instead of serving an organization it cannot reach.
  */
-export async function moveAtStart(env: SelfhostEnv): Promise<"moved" | "nothing"> {
+export async function moveAtStart(env: SelfhostEnv): Promise<"moved" | "nothing" | "back"> {
   const org = env.BLUE_ACCOUNT_ID;
   const computers = env as unknown as Parameters<typeof computerOf>[0];
+  const status = (name: string) => computerOf(computers, name, true).moveStatus();
   // Made now if it never was, the rule's object asks the old one whether it is in use, and points back at it if so.
-  const at = await computerOf(computers, movedName(org), true).moveStatus();
+  const at = await status(movedName(org));
   if (at.movedTo !== org && at.arrivingFrom !== org) {
     // Moved at an earlier start: the old copy goes once its week is over, and is refused until then.
     await moveOrganization(computers, org, "empty").catch((error) => {
@@ -183,8 +193,24 @@ export async function moveAtStart(env: SelfhostEnv): Promise<"moved" | "nothing"
     });
     return "nothing";
   }
-  await moveOrganization(computers, org, "move", true);
-  return "moved";
+  try {
+    await moveOrganization(computers, org, "move", true);
+    return "moved";
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    const now = await status(movedName(org));
+    // The go-live aborts the instance that was asked: a failure after it is no failure of the move.
+    if (now.arrival && !now.movedTo && !now.arrivingFrom) return "moved";
+    try {
+      if (now.arrivingFrom) await moveOrganization(computers, org, "back");
+      const [rule, old] = [await status(movedName(org)), await status(org)];
+      if (rule.movedTo !== org || rule.arrivingFrom || old.movedTo) throw new Error(`machine:${org} ${JSON.stringify({ movedTo: rule.movedTo, arrivingFrom: rule.arrivingFrom })}, ${org} ${JSON.stringify({ movedTo: old.movedTo })}`);
+    } catch (back) {
+      throw new Error(`the move failed (${why}) and could not be taken back (${back instanceof Error ? back.message : String(back)}): the organization is served under neither name`);
+    }
+    console.error(JSON.stringify({ level: "error", event: "computer.move_at_start_taken_back", organization: org, message: why }));
+    return "back";
+  }
 }
 
 export default {
