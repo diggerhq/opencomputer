@@ -2,6 +2,7 @@ import { getAutumnCustomer } from "./autumn_webhook";
 import { FREE_CREDITS_PAYWALL } from "./billing_onramp";
 import { computerFamily, computerModelFallbacksFamily, computerModelKeyFamily } from "./computer";
 import { computerApiFamily } from "./computer_api";
+import type { EdgeRequestFacts } from "./computer_telemetry";
 import { signJWT } from "./jwt";
 import type { Principal } from "./principal";
 import type { RouteFamily } from "./route_family";
@@ -3116,6 +3117,14 @@ export async function handleManagedGitHubWebhook(
 }
 
 /**
+ * `edge.request`'s `upstream`: blue only once the request is on its way there,
+ * so what the edge refused on its own reads `edge`.
+ */
+function toBlue(facts: EdgeRequestFacts | undefined): void {
+  if (facts) facts.upstream = "blue";
+}
+
+/**
  * A provider's OAuth redirect, forwarded to the backend's callback. The exact
  * public URL is registered with the provider, so the query goes through
  * verbatim and is never reinterpreted. The backend resolves the single-use
@@ -3129,6 +3138,7 @@ async function forwardProviderCallback(
   provider: string,
   /** A small form post is forwarded too (the Slack-native Connect page's button). */
   allowFormPost = false,
+  facts?: EdgeRequestFacts,
 ): Promise<Response> {
   const post = allowFormPost && request.method === "POST";
   if (request.method !== "GET" && !post) {
@@ -3148,6 +3158,7 @@ async function forwardProviderCallback(
       status: 503,
     });
   }
+  toBlue(facts);
   try {
     const upstream = await fetch(
       target,
@@ -3231,12 +3242,15 @@ export async function handleManagedLinearCallback(
 export async function handleComputerSlackCallback(
   request: Request,
   env: ManagedAgentsEnv,
+  facts?: EdgeRequestFacts,
 ): Promise<Response> {
   return forwardProviderCallback(
     request,
     env,
     "/v1/computer/slack/callback",
     "Slack",
+    false,
+    facts,
   );
 }
 
@@ -3248,6 +3262,7 @@ export async function handleComputerSlackCallback(
 export async function handleComputerSlackConnect(
   request: Request,
   env: ManagedAgentsEnv,
+  facts?: EdgeRequestFacts,
 ): Promise<Response> {
   return forwardProviderCallback(
     request,
@@ -3255,6 +3270,7 @@ export async function handleComputerSlackConnect(
     "/v1/computer/connect",
     "The connection",
     true,
+    facts,
   );
 }
 
@@ -3275,6 +3291,7 @@ export async function handleComputerSlackWebhook(
   request: Request,
   env: ManagedAgentsEnv,
   kind: keyof typeof COMPUTER_SLACK_WEBHOOK_PATHS,
+  facts?: EdgeRequestFacts,
 ): Promise<Response> {
   if (request.method !== "POST") {
     return new Response("Method not allowed", { status: 405 });
@@ -3297,6 +3314,7 @@ export async function handleComputerSlackWebhook(
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
+  toBlue(facts);
   try {
     const upstream = await fetch(target, {
       method: "POST",
@@ -3383,6 +3401,7 @@ async function boundedBody(
 export async function handleComputerAgentConnect(
   request: Request,
   env: ManagedAgentsEnv,
+  facts?: EdgeRequestFacts,
 ): Promise<Response> {
   const startedAt = Date.now();
   // In prod the rate limit is meant to be bound; say so when it is not.
@@ -3498,6 +3517,7 @@ export async function handleComputerAgentConnect(
       "not_configured",
     );
   }
+  toBlue(facts);
   try {
     const upstream = await fetch(target, {
       method: "POST",
@@ -3868,6 +3888,7 @@ export async function proxyManagedAgents(
   env: ManagedAgentsEnv,
   caller: ManagedAgentsCaller,
   publicPrefix: string,
+  facts?: EdgeRequestFacts,
 ): Promise<Response> {
   const requestURL = new URL(request.url);
   const requestedSuffix = requestURL.pathname.slice(publicPrefix.length);
@@ -3896,6 +3917,7 @@ export async function proxyManagedAgents(
     caller.principal === "computer" &&
     isGrantRoute(request.method.toUpperCase(), suffix)
   ) {
+    if (facts) facts.auth = "scope";
     return Response.json(
       {
         error: {
@@ -4024,6 +4046,7 @@ export async function proxyManagedAgents(
       "x-opencomputer-agent-token",
       await mintManagedAgentsAssertion(env.OC_MANAGED_AGENTS_SECRET, caller),
     );
+    toBlue(facts);
     try {
       const upstream = await fetch(target, { method: "GET", headers });
       if (upstream.status !== 101 || !upstream.webSocket) {
@@ -4055,6 +4078,7 @@ export async function proxyManagedAgents(
     "x-opencomputer-agent-token",
     await mintManagedAgentsAssertion(env.OC_MANAGED_AGENTS_SECRET, caller),
   );
+  toBlue(facts);
   if (family?.forward) {
     return family.forward({ request, method, suffix, target, headers });
   }
