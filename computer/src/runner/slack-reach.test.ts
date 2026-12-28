@@ -17,6 +17,7 @@ function slack(refuse: () => string | undefined) {
   const client = {
     chat: { startStream: call('chat.startStream'), appendStream: call('chat.appendStream'), stopStream: call('chat.stopStream'), postMessage: call('chat.postMessage') },
     agents: { sessions: { setStatus: call('agents.sessions.setStatus') } },
+    users: { info: call('users.info') },
     conversations: { info: call('conversations.info') },
   } as unknown as WebClient;
   return { sent, client };
@@ -57,6 +58,28 @@ describe('a thread Slack says is gone', () => {
     const r = reaching(client, 'C1', () => {});
     for (let i = 0; i < GONE_AFTER + 1; i++) await r.client.conversations.info({ channel: 'C9' }).catch(() => {});
     expect([sent.length, r.gone()]).toEqual([GONE_AFTER + 1, undefined]);
+  });
+
+  it('a gone channel stops only calls to it: names and other channels still go out', async () => {
+    let refusing = true;
+    const { sent, client } = slack(() => (refusing ? 'channel_not_found' : undefined));
+    const r = reaching(client, 'C1', () => {});
+    for (let i = 0; i < GONE_AFTER; i++) await r.client.chat.postMessage({ channel: 'C1', text: 'x' }).catch(() => {});
+    refusing = false;
+    await r.client.users.info({ user: 'U2' });
+    await r.client.conversations.info({ channel: 'C9' });
+    await expect(r.client.chat.postMessage({ channel: 'C1', text: 'x' })).rejects.toMatchObject({ data: { error: 'channel_not_found' } });
+    expect(sent.slice(GONE_AFTER).map((c) => c.method)).toEqual(['users.info', 'conversations.info']);
+  });
+
+  it("a success elsewhere does not reset the channel's count", async () => {
+    const { sent, client } = slack(() => (sent.at(-1)?.channel === 'C1' ? 'channel_not_found' : undefined));
+    const r = reaching(client, 'C1', () => {});
+    for (let i = 0; i < GONE_AFTER; i++) {
+      await r.client.chat.postMessage({ channel: 'C1', text: 'x' }).catch(() => {});
+      await r.client.users.info({ user: 'U2' });
+    }
+    expect(r.gone()?.code).toBe('channel_not_found');
   });
 
   it('a revoked token latches whatever the call', async () => {

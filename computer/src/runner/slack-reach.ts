@@ -9,8 +9,8 @@
 //
 // Here the session's Slack client counts those refusals. After `GONE_AFTER`
 // in a row for the session's own channel (or for the token, which is all of
-// it), every later call is refused here, with the same error Slack gave, and
-// never sent: the code that handles a refused call runs as it does today, and
+// it), every later call to that channel (or, for the token, every call) is
+// refused here, with the same error Slack gave, and never sent: the code that handles a refused call runs as it does today, and
 // the session goes on working; only its Slack copy stops. The latch is
 // reported once, with its cause.
 //
@@ -60,15 +60,18 @@ const refusal = (g: Gone) =>
   Object.assign(new Error(`An API error occurred: ${g.code}`), { code: 'slack_webapi_platform_error', data: { ok: false, error: g.code } });
 
 /**
- * Wrap the session's Slack client. `channel` is the session's own; refusals
- * for other channels (a link the agent reads) never count. `onGone` is called
- * once per latch.
+ * Wrap the session's Slack client. `channel` is the session's own: a channel
+ * code counts, and once latched refuses, only calls that name it, so names
+ * and other channels (a link the agent reads) still go out; only a success
+ * there resets its count. A token code counts on any call and, latched,
+ * refuses all; any success resets it. `onGone` is called once per latch.
  */
 export function reaching<T extends object>(client: T, channel: string | undefined, onGone: (g: Gone) => void): Reach<T> {
-  let misses = 0;
-  let gone: Gone | undefined;
-  const latch = (g: Gone) => {
-    gone = g;
+  const misses = { channel: 0, token: 0 };
+  const gone: { channel?: Gone; token?: Gone } = {};
+  const own = (args: unknown) => channel !== undefined && channelOf(args) === channel;
+  const latch = (kind: 'channel' | 'token', g: Gone) => {
+    gone[kind] = g;
     try {
       onGone(g);
     } catch {
@@ -76,12 +79,16 @@ export function reaching<T extends object>(client: T, channel: string | undefine
     }
   };
   const settle = (method: string, args: unknown, e?: unknown) => {
-    if (!e) return void (misses = 0);
+    const mine = own(args);
+    if (!e) {
+      misses.token = 0;
+      if (mine) misses.channel = 0;
+      return;
+    }
     const code = codeOf(e);
-    if (!code) return;
-    const counts = TOKEN_GONE.has(code) || (CHANNEL_GONE.has(code) && channel !== undefined && channelOf(args) === channel);
-    if (!counts || gone) return;
-    if (++misses >= GONE_AFTER) latch({ code, method, calls: misses });
+    const kind = code && TOKEN_GONE.has(code) ? 'token' : code && CHANNEL_GONE.has(code) && mine ? 'channel' : undefined;
+    if (!code || !kind || gone[kind]) return;
+    if (++misses[kind] >= GONE_AFTER) latch(kind, { code, method, calls: misses[kind] });
   };
   // biome-ignore lint/suspicious/noExplicitAny: wraps any client namespace or method, untyped by nature
   const wrap = (target: any, name: string, owner?: unknown): any =>
@@ -94,7 +101,8 @@ export function reaching<T extends object>(client: T, channel: string | undefine
         return v;
       },
       apply(f, _this, args) {
-        if (gone) return Promise.reject(refusal(gone));
+        const g = gone.token ?? (own(args[0]) ? gone.channel : undefined);
+        if (g) return Promise.reject(refusal(g));
         let r: unknown;
         try {
           r = Reflect.apply(f, owner, args);
@@ -114,10 +122,10 @@ export function reaching<T extends object>(client: T, channel: string | undefine
     });
   return {
     client: wrap(client, '') as T,
-    gone: () => gone,
+    gone: () => gone.token ?? gone.channel,
     heard() {
-      misses = 0;
-      gone = undefined;
+      misses.channel = misses.token = 0;
+      gone.channel = gone.token = undefined;
     },
   };
 }
