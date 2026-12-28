@@ -25,7 +25,7 @@ export interface FedOptions {
   /** The session's log after a place in it (SessionLog's events read). */
   log(session: string, after: At): ReturnType<FeedOptions["log"]>;
   /** The thread in Slack, for the generation that holds it. `level`: everything asked of it has ended (the dispatch's). */
-  place(state: ThreadState): { dispatch: Sends & Pick<Dispatch, "level" | "unlevel">; slack: Pick<SlackPlace, "upload"> };
+  place(state: ThreadState): { dispatch: Sends & Pick<Dispatch, "level" | "unlevel" | "accounted">; slack: Pick<SlackPlace, "upload"> };
   /** The bytes of one of the session's attachments, or null while they are not stored. */
   stored(state: ThreadState, attachment: string): Promise<ReadableStream | null>;
   /** Tell the session's log that a call failed for good (design 029: `delivery.failed`). */
@@ -92,8 +92,8 @@ export class Fed {
    * through the dispatch. A fold is kept at most once per event and not while a block has live text, so an object
    * that woke may have a stream in Slack its fold does not know; the dispatch's record of what it created is the
    * only place that has it (design 029, S4). Accounted for: a message in `known` (what was kept), and one this
-   * object stopped. Messages are made in order, so a stray was created after the last one that is accounted for,
-   * and since output was last expected and not yet all stored (the dispatch's `ahead` and `level`): a thread at
+   * object stopped. A replay can start another message before the stop of an older stray lands, so a
+   * later known message proves nothing about earlier ones. Only check since the dispatch's `ahead`: a thread at
    * rest has none. A message the fold was through with before it was kept, in a turn that still runs, may be
    * stopped a second time, which Slack refuses and nobody sees. Shadow has no such record and stops nothing.
    *
@@ -110,10 +110,14 @@ export class Fed {
     const made = dispatch.unlevel();
     const names = new Set(making.map((name) => `${now.session}/${name}`));
     const mine = (m: { key: string; id: string }) => known.has(m.id) || this.stopped.has(m.id) || names.has(m.key);
-    const after = made.findLastIndex(mine) + 1;
-    const strays = made.slice(after).filter((m) => m.call.method === "chat.startStream");
+    const strays = made.filter((m) => m.call.method === "chat.startStream" && !mine(m));
     if (strays.length) left?.();
-    await Promise.all(strays.map((m) => dispatch.repeat(messageCall({ channel: now.thread.channel, recipientUserId: "" }, { op: "stop", ts: m.id, chunks: [] }), now.generation)));
+    await Promise.all(
+      strays.map(async (m) => {
+        const outcome = await dispatch.repeat(messageCall({ channel: now.thread.channel, recipientUserId: "" }, { op: "stop", ts: m.id, chunks: [] }), now.generation);
+        if (outcome.type === "done") dispatch.accounted(m.key, m.id);
+      }),
+    );
   }
 
   /** The session is deleted (the object's `erase`): the Feed sends and stores nothing more, and what it held goes. */

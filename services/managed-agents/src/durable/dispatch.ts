@@ -178,7 +178,7 @@ export class Dispatch {
   }
 
   /**
-   * What was created since `ahead` and has an id, oldest first; nothing once it is `level`. It is the only record of
+   * What was created since `ahead` and has an id and still needs accounting for, oldest first; nothing once it is `level`. It is the only record of
    * a message that whoever drives this dispatch made and did not come to keep (the thread writer's `strays`), so
    * `forget` must not take what is younger than the mark.
    */
@@ -186,8 +186,13 @@ export class Dispatch {
     const mark = this.row(AHEAD);
     if (!mark) return [];
     return this.sql
-      .exec<{ key: string; call: string; id: string }>("SELECT key, call, id FROM _created WHERE id IS NOT NULL AND key != ? AND at >= ? ORDER BY at, rowid", AHEAD, mark.at)
+      .exec<{ key: string; call: string; id: string }>("SELECT key, call, id FROM _created WHERE id IS NOT NULL AND key != ? AND at >= ? AND call != '{}' ORDER BY at, rowid", AHEAD, mark.at)
       .map((row) => ({ key: row.key, call: JSON.parse(row.call) as Call, id: row.id }));
+  }
+
+  /** A stray was closed. Keep its identity for replay but release the call that recovery needed. */
+  accounted(key: string, id: string): void {
+    this.sql.exec("UPDATE _created SET call = '{}' WHERE key = ? AND id = ?", key, id);
   }
 
   /** Forget what was created before `before`: a create under its key would make it again. */

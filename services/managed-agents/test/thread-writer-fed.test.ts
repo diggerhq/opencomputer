@@ -6,7 +6,7 @@ import { Fed } from "../src/actors/thread-writer/fed.js";
 import type { At, FedEvent, Kept } from "../src/actors/thread-writer/feed.js";
 import type { Sends } from "../src/actors/thread-writer/show.js";
 import { STEPS, bind, erase, read } from "../src/actors/thread-writer/store.js";
-import type { Call, Dispatch, Outcome } from "../src/durable/dispatch.js";
+import { type Call, Dispatch, type Outcome } from "../src/durable/dispatch.js";
 import { migrate } from "../src/durable/migrations.js";
 import type { Sql } from "../src/durable/sql.js";
 import { sqlite } from "./fixtures/sqlite.js";
@@ -56,17 +56,20 @@ class World {
   }
 
   /** The object evicted and begun again: all it has is its row. */
-  wake() {
+  wake(real?: Dispatch) {
     const answer = (call: Call, id?: string): Promise<Outcome> => {
       this.sent.push(call);
       return new Promise((resolve) => setTimeout(() => resolve({ type: "done", ...(id ? { id } : {}) }), 40));
     };
-    const dispatch: Sends & Pick<Dispatch, "level" | "unlevel"> = {
+    const dispatch: Sends & Pick<Dispatch, "level" | "unlevel" | "accounted"> = {
       level: () => {
         this.levels += 1;
         this.created = [];
       },
       unlevel: () => this.created,
+      accounted: (key, id) => {
+        this.created = this.created.filter((m) => m.key !== key || m.id !== id);
+      },
       create: (_key, call) => {
         const id = `1.${++this.ids}`;
         this.created.push({ key: _key, call, id });
@@ -88,7 +91,7 @@ class World {
         const events = this.log.filter((e) => e.seq > after.seq);
         return { epoch: this.epoch, events, more: false };
       },
-      place: () => (this.placed++, { dispatch, slack: { upload: () => async () => ({ did: "done" }) } }),
+      place: () => (this.placed++, { dispatch: real ?? dispatch, slack: { upload: () => async () => ({ did: "done" }) } }),
       stored: async () => null,
       lost: async () => (this.lost++, { type: "done" }),
       card: () => ({ text: "card", blocks: [] }),
@@ -432,6 +435,85 @@ describe("the feed in the thread writer", () => {
     const statuses = (world: World) => world.sent.flatMap((c) => (c.method === "agents.sessions.setStatus" ? [c.args.status] : c.args.session_status ? [c.args.session_status] : []));
     /** A turn's first batch is said to the writer, and the log never comes to hold it. */
     const unheld = (world: World) => world.fed.events({ session: "ses_a", epoch: 1, events: [{ ...asked, seq: 1, id: "ev_1" }] });
+
+    it("a reset below a busy keep clears the status when the replacement log is empty", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      await world.append([asked]);
+      await tick(2_000);
+      expect(read(world.sql)?.cursor).toBe(1);
+      world.log = [];
+      world.epoch = 2;
+      world.fed.committed({ session: "ses_a", epoch: 2, seq: 0 });
+      await world.alarm();
+      expect(stops(world)).toHaveLength(1);
+      expect(statuses(world).at(-1)).toBe("active");
+    });
+
+    const recover = (world: World) => {
+      const dispatch = new Dispatch(world.sql, {
+        holds: () => true,
+        find: async () => undefined,
+        call: async (call) => {
+          world.sent.push(call);
+          return { did: "done", id: String(world.sent.length) };
+        },
+      });
+      world.wake(dispatch);
+      return dispatch;
+    };
+
+    it("a commit ahead of the wake read prevents a premature stop of its stream", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      const dispatch = recover(world);
+      dispatch.ahead();
+      await dispatch.create("ses_a/t1.1", { method: "chat.startStream", args: {} }, 1);
+      recover(world);
+      const first = world.fed.reread(); // empty snapshot, answer still out
+      world.lose([asked]);
+      world.fed.committed({ session: "ses_a", epoch: 1, seq: 1 });
+      await tick(2_000);
+      await first;
+      expect(statuses(world)).not.toContain("active");
+      expect(stops(world)).toEqual([]);
+      expect(statuses(world).at(-1)).toBe("processing");
+    });
+
+    it("a later recorded start does not hide an earlier refused stream on replay", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      const dispatch = recover(world);
+      dispatch.ahead();
+      const start = { method: "chat.startStream", args: {} };
+      await dispatch.create("ses_a/t1.1", start, 1);
+      // Evicted again after the next start landed but before the queued stop of the first.
+      world.lose([{ ...asked, turnId: "t2" }]);
+      await dispatch.create("ses_a/t2.1", start, 1);
+      recover(world);
+      await world.alarm();
+      expect(stops(world).map((a) => a.ts)).toEqual(["1"]);
+      expect(statuses(world).at(-1)).toBe("processing");
+    });
+
+    it("a second wake with the log still empty does not clear the same stray twice", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      const dispatch = recover(world);
+      dispatch.ahead();
+      await dispatch.create("ses_a/t1.1", { method: "chat.startStream", args: {} }, 1);
+      recover(world);
+      await world.alarm();
+      const next = recover(world);
+      await world.alarm();
+      expect(statuses(world)).toEqual(["active"]);
+      expect(stops(world)).toHaveLength(1);
+      expect(next.created("ses_a/t1.1")).toBe("1");
+    });
 
     it("both are sent on the event", async () => {
       const world = new World();

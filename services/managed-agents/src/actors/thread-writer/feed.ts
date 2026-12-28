@@ -140,7 +140,7 @@ const READ_AGAIN_MOST_MS = 30_000;
 /** Deltas held for an event that has not come, at most. */
 const HELD_MAX = 2_000;
 
-/** A call that only extends or closes a reply that exists: it makes no message, removes none and rewrites none. */
+/** Status and native stream writes may leave before the log acknowledges the event. */
 const early = (call: Call) => call.to === "session" || (call.to === "message" && (call.intent.op === "start" || call.intent.op === "append" || call.intent.op === "stop"));
 /** A call that carries streamed text. */
 const text = (call: Call) => call.to === "message" && (call.intent.op === "start" || call.intent.op === "append" || call.intent.op === "stop");
@@ -467,7 +467,7 @@ export class Feed {
     this.kept = this.keeping(kept);
     this.dirty = false;
     const fold = kept.saved.fold;
-    this.o.keep(JSON.parse(this.kept) as Kept, !kept.owed && kept.saved.calls.length === 0 && !fold.busy && fold.closer.length === 0);
+    this.o.keep(JSON.parse(this.kept) as Kept, !this.moreCommitted() && !kept.owed && kept.saved.calls.length === 0 && !fold.busy && fold.closer.length === 0);
   }
 
   private keeping(kept: Kept): string {
@@ -506,7 +506,12 @@ export class Feed {
           }
           if (page.events.length) this.dirty = true;
         });
-        if (!page.more) return this.rest(), this.reach();
+        // A newer commit can arrive while this snapshot is in flight. Its stream is not a stray.
+        if (!page.more) {
+          if (this.moreCommitted()) return; // behind() takes the next read
+          this.rest();
+          return this.reach();
+        }
       }
     };
     const from = { epoch: this.epoch, seq: this.applied };
@@ -543,6 +548,10 @@ export class Feed {
     });
   }
 
+  private moreCommitted(): boolean {
+    return this.want.epoch > this.epoch || (this.want.epoch === this.epoch && this.want.seq > this.applied);
+  }
+
   /**
    * After a read: the log said it holds more than was read (a `committed` that came while the read was out, or a
    * read that failed). Nothing else would ask again before the session's next event, which may be a turn away.
@@ -551,7 +560,7 @@ export class Feed {
     clearTimeout(this.again);
     this.again = undefined;
     if (moved) this.wait = READ_AGAIN_MS;
-    if (!(this.want.epoch > this.epoch || (this.want.epoch === this.epoch && this.want.seq > this.applied))) return;
+    if (!this.moreCommitted()) return;
     if (moved) return void this.catchUp();
     this.again = setTimeout(() => {
       this.again = undefined;
@@ -642,6 +651,7 @@ export class Feed {
     // One whose first write was out when it was kept is open as well.
     const open = [...new Set([...seen(was.saved.fold).flatMap((m) => (m.open ? [m.message] : [])), ...begins(was.saved)])];
     if (open.length) this.o.turned?.("reset", open);
+    if (this.show.saved().fold.busy) this.thinking = true;
     this.leave();
     const kept: Kept = { ...begun(this.o.fresh(at), at), ...this.owes() };
     this.kept = this.keeping(kept);
