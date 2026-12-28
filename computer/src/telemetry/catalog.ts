@@ -267,10 +267,10 @@ export const CATALOG = {
   // `queued_ms`: how long the oldest content in the write waited before the call (work 082, `client.lag` = queued_ms + duration_ms);
   // absent on a write that carries no new content (a timer tick, a footer). `placeholder`: only the opening card (work 068).
   // `requested_at`: the call was made. Of the model text in a write (runner/text-source.ts): when its first and last deltas were
-  // heard, their blocks' ids in the session's log and offsets, when the first left the filters, and when withholding it ended.
+  // heard, their blocks' ids in the session's log and offsets (shown UTF-16 units, raw when unmarked), when the first left the filters, and when withholding it ended.
   'surface.call': runner(
     'method', 'status', 'rate_limited', 'retry_after_s', 'placeholder', 'queued_ms', 'text_queued_ms',
-    'requested_at', 'first_text_at', 'first_item', 'first_offset', 'last_text_at', 'last_item', 'last_offset', 'released_at', 'withheld_until',
+    'requested_at', 'offset_unit', 'first_text_at', 'first_item', 'first_offset', 'last_text_at', 'last_item', 'last_offset', 'released_at', 'withheld_until',
   ),
   // The runner's event-loop delay over one window while a turn is open or closing (work 082, `loop.lag`): `max_ms` and `mean_ms` of
   // node's delay histogram, `window_ms` its length. Windows, not ticks: a fact per tick would outweigh the turn it measures.

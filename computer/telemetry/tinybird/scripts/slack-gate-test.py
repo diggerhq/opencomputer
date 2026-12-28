@@ -43,7 +43,7 @@ def turn(t, tn, seq, writer=None, more=False):
         ev("turn.started", t + 1000, data=dict(public_turn_id=tn, turn_seq=seq), turn_id=rid),
         ev("input.delivered", t + 1200, data=dict(public_turn_id=tn), turn_id=rid),
         ev("surface.call", t + 3200, data=dict(method="chat.startStream", status="ok", requested_at=BASE + t + 3000, first_text_at=BASE + t + 2800, released_at=BASE + t + 2900,
-                                               first_item="b1", first_offset=0, last_item="b1", last_offset=40), turn_id=rid, duration_ms=200),
+                                               offset_unit="shown", first_item="b1", first_offset=0, last_item="b1", last_offset=40), turn_id=rid, duration_ms=200),
         ev("turn.ended", t + 4000, turn_id=rid, outcome="completed"),
         ev("surface.call", t + 4150, data=dict(method="chat.stopStream", status="ok", requested_at=BASE + t + 4050), turn_id=rid, duration_ms=100),
         ev("turn.closed", t + 4200, turn_id=rid),
@@ -159,6 +159,13 @@ def second(events, text=5, stop=40):
         out.append(e | {"data": json.dumps(d)})
     return out
 
+
+legacy = file([e | {"data": json.dumps({k: v for k, v in json.loads(e["data"]).items() if k != "offset_unit"})}
+               for e in turns(20, (-20, -5), more=True)])
+code, text = run(f"legacy={legacy}")
+check("a legacy cohort holds rather than pairing unlike offsets", code == 1 and "20 runner calls use heard offsets" in text, text)
+code, text = run(f"all={full}", "--aa", f"all={legacy}")
+check("a legacy replay cannot excuse a rise", code == 1 and "A/A mismatch: runner text uses heard offsets" in text, text)
 
 again = file(second(turns(20, name="tm")))
 code, text = run(f"ahead={good}", "--aa", f"ahead={again}")

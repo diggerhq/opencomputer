@@ -40,7 +40,7 @@ def started(turn, ms, seq=2, key=KEY):
 
 
 def runner(turn, ms, method, item=None, offset=0, status="ok", key=KEY):
-    text = {"last_item": item, "last_offset": offset, "first_item": item, "first_offset": 0} if item else {}
+    text = {"offset_unit": "shown", "last_item": item, "last_offset": offset, "first_item": item, "first_offset": 0} if item else {}
     return ev("surface.call", ms + 80, turn=f"r_{turn}" if turn else "", key=key, data={"method": method, "status": status, "requested_at": BASE + ms, **text})
 
 
@@ -210,5 +210,11 @@ same("different intermediate cuts are not final offsets", parity(spanning()), cu
 same("a block named only by first_item stays visible", parity(spanning(leading=False)), cut)
 same("the last block can still differ", parity(spanning(last=7)), cut | {"": (1, 0, 0, 1)})
 same("arrival order does not choose the last block", parity(spanning()[::-1]), cut)
+# Before the runner measured filtered text, even an identical number was not comparable.
+old = apart[1] | {"data": json.dumps({k: v for k, v in json.loads(apart[1]["data"]).items() if k != "offset_unit"})}
+mixed = measures([apart[0], old, identified])
+same("legacy heard offsets cannot produce shown lag or parity",
+     sorted((r["measure"], r["split"], r["n"]) for r in mixed if r["measure"] in ("heard_offset", "ready_lag", "text")),
+     [("heard_offset", "text", 1), ("text", "not compared", 1)])
 print(f"{failed} FAILED" if failed else "all passed")
 sys.exit(1 if failed else 0)

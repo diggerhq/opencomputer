@@ -319,6 +319,7 @@ export class TurnEvents {
         ...(c.retryAfterS ? { retry_after_s: c.retryAfterS } : {}),
         requested_at: c.requestedAt,
         ...(s && {
+          offset_unit: 'shown',
           first_text_at: s.first.at,
           first_offset: s.first.offset,
           last_text_at: s.last.at,

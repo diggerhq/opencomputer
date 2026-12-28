@@ -234,3 +234,30 @@ describe('edit mode after a refusal', () => {
     expect(step(s, { type: 'text', delta: 'five', at: 6002 }).wake).toBe(0);
   });
 });
+
+it('counts the filtered block sent to Slack, including a tail released without another model delta', async () => {
+  const { TextTrail } = await import('./text-source.js');
+  const { textSources } = await import('./surface-meter.js');
+  const trail = new TextTrail();
+  const { client, calls } = recorder();
+  const seg = new Segment(client, target);
+  trail.began('b');
+  trail.heard({ id: 'b', delta: 'the', at: 10 }, 'block');
+  trail.heard({ id: 'b', delta: ' quick', at: 43 }, 'block');
+  trail.heard({ id: 'b', delta: ' brown', at: 77 }, 'block');
+  const first = trail.release(3)!;
+  expect(first.first).toEqual({ at: 10, offset: 0, item: 'block' });
+  expect(first.last).toEqual({ at: 77, offset: 3, item: 'block' });
+  seg.text('the', first);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const tail = ' quick brown';
+  seg.text(tail, trail.release(tail.length));
+  await seg.close();
+  const shown = calls.flatMap(({ args }) => (args.chunks ?? []) as { type: string; text?: string }[]).filter((c) => c.type === 'markdown_text').map((c) => c.text).join('');
+  expect(shown).toBe('the quick brown');
+  expect(textSources.get(calls[0]!.args)?.last.offset).toBe(3);
+  expect(textSources.get(calls.at(-1)!.args)).toMatchObject({ first: { offset: 3 }, last: { offset: shown.length, at: 77 } });
+  trail.began('b');
+  trail.heard({ id: 'b', delta: '😀' }, 'next');
+  expect(trail.release(2)?.last.offset).toBe(2);
+});

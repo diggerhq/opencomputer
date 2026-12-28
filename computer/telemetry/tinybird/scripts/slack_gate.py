@@ -185,6 +185,9 @@ def facts(source: str, since: str, until: str, params: dict):
     calls = {}
     for r in rows:
         if r["event_name"] == "surface.call" and r["_data"].get("status") == "ok" and r.get("turn_id"):
+            if ((r["session_key"], r["turn_id"]) in admitted and r["_data"].get("last_item")
+                    and r["_data"].get("offset_unit") != "shown"):
+                raise ValueError("runner text uses heard offsets")
             calls.setdefault((r["session_key"], r["turn_id"]), []).append(r)
     for of in calls.values():
         of.sort(key=lambda r: r["_data"].get("requested_at", r["_at"]))
@@ -306,6 +309,8 @@ def cohort(name: str, source: str, params: dict, seconds: list[tuple[str, str, s
         holds.append("positive lag within one A/A bar needs an independent repeat")
     par, off = parity(shadow)
     compared = sum(r["n"] - r["missing"] - r["extra"] for r in shadow if r["measure"] == "turns" and r["start"] != "unknown")
+    if legacy := sum(r["n"] for r in shadow if r["measure"] == "heard_offset"):
+        holds.append(f"{legacy} runner calls use heard offsets and cannot be compared")
     if unknown := sum(r["n"] for r in shadow if r["measure"] == "writer_start_unknown"):
         holds.append(f"writer_start_unknown for {unknown} turns")
     if compared and not any(r["measure"] == "ready_lag" for r in shadow):

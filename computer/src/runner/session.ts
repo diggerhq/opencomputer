@@ -463,7 +463,8 @@ export class Session {
     if (t.trim()) this.spoke = true;
     this.timeline.closeRun();
     this.maybeFold();
-    this.out.text(t, this.trail.release());
+    this.out.text(t, this.trail.release(t.length));
+    if (end) this.trail.drop();
   }
 
   /** Subagent lifecycle → the agents panel. Arrives during and after turns. */
