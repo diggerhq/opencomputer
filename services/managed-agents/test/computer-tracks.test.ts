@@ -789,9 +789,55 @@ describe("the Computer actor of tracks and threads", () => {
     // The first `open` failed: it is owed, and the alarm says it again.
     await until(() => opens, (all) => all.length === 1, "the owed open");
     expect(opens[0]).toMatchObject({ org, machine: org, session: SESSION(1), surface: { id: "sf_1", thread }, epoch: 3, seq: 7 });
-    // Its number is kept in the row, so a Computer that is reset numbers the next turn above it.
-    expect(opens[0].dispatched).toBe(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT thread_dispatched FROM sessions WHERE session_id = ?", SESSION(1)).one().thread_dispatched));
+    expect(opens[0].dispatched).toBe(await inside(stub, (instance) => Number(instance.setting("threadDispatched"))));
     expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM _owed WHERE call = 'thread.open'").one().n)).toBe(0);
+  });
+
+  it("orders turns with the same log head across a rebuilt session row and a clock step back", async () => {
+    const org = "tt-dispatch-clock";
+    const { stub, fakes } = await computer(org);
+    await host(org);
+    const sid = SESSION(1);
+    const start = slackSpec(org, sid) as any;
+    const thread = { team: `T${org}`, channel: "C1", ts: "1.2" };
+    start.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: new Date().toISOString() }];
+    const opens: { dispatched: number; head: number }[] = [];
+    const writer = "ab".repeat(32);
+    const clock = Date.now() - 5_000;
+    await inside(stub, (instance) => {
+      instance.api.now = () => clock;
+      instance.actors.threadWriter = () => ({ open: async (input: typeof opens[number]) => void opens.push(input) });
+    });
+    const startRow = async () => {
+      await stub.start(start);
+      await inside(stub, (_, state) => void state.storage.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ?", writer, sid));
+    };
+    const turn = async (n: number) => {
+      fakes.entries.push(entry(`in_${n}`));
+      await stub.drain(sid);
+      await until(() => opens, (all) => all.length === n, "writer opened");
+    };
+    await startRow();
+    await turn(1);
+    await turn(2);
+    await inside(stub, (instance, state) => {
+      instance.api.now = () => clock - 1000;
+      state.storage.sql.exec("DELETE FROM sessions WHERE session_id = ?", sid);
+    });
+    await startRow();
+    await turn(3);
+    expect(opens.map((o) => o.head)).toEqual([7, 7, 7]);
+    expect(opens[1]!.dispatched).toBeGreaterThan(opens[0]!.dispatched);
+    expect(opens[2]!.dispatched).toBeGreaterThan(opens[1]!.dispatched);
+  });
+
+  it("a runner row renamed for another session cannot pass its old writer to that session", async () => {
+    const org = "tt-writer-rename";
+    const { stub } = await computer(org);
+    await stub.start(slackSpec(org, SESSION(1)));
+    await inside(stub, (_, state) => void state.storage.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ?", "ab".repeat(32), SESSION(1)));
+    await stub.start(slackSpec(org, SESSION(2)));
+    expect(await inside(stub, (_, state) => state.storage.sql.exec("SELECT thread_writer FROM sessions WHERE session_id = ?", SESSION(2)).one().thread_writer)).toBeNull();
   });
 
   it("asks the host to record what a surface could not show, and answers with the host's own code", async () => {

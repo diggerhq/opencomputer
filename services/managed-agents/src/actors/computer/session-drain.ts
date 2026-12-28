@@ -187,7 +187,6 @@ const COLUMNS: Array<[string, string]> = [
   ["runner_features", "TEXT"],
   // The writer of the session's own Slack thread, by id (design 029, S6): the platform's alone, never sent to a host.
   ["thread_writer", "TEXT"],
-  ["thread_dispatched", "INTEGER"],
 ];
 
 /** What a report says its runner takes, as `runner_features` keeps it: nothing said is nothing taken, and no runner is null. */
@@ -313,10 +312,12 @@ export class ComputerSessionsApi {
       return { surfaces: row.surfaces ?? null, own: at.kind === "thread" && at.channel && at.threadTs ? { channel: at.channel, ts: at.threadTs, ...(at.teamId ? { team: at.teamId } : {}) } : undefined, writer: row.threadWriter ?? null };
     },
     bound: (thread: SlackThread, sessionId) => this.deps.threadWriterFor?.(sessionKey(thread.team, thread.channel, thread.ts), sessionId, this.emit) ?? Promise.resolve(null),
-    // The clock, so that a row made anew goes on above the last one's; one above the last where the clock did not move.
-    dispatched: (sessionId) => {
-      const now = this.now();
-      return [...this.deps.sql.exec<{ n: number }>("UPDATE sessions SET thread_dispatched = MAX(COALESCE(thread_dispatched, 0) + 1, ?) WHERE session_id = ? RETURNING thread_dispatched AS n", now, sessionId)][0]?.n ?? now;
+    // One durable counter per Computer. Rebuilding a session row must not let a clock step back
+    // make the next turn look older than an open the writer has already accepted.
+    dispatched: () => {
+      const next = Math.max(this.now(), Number(this.deps.setting("threadDispatched") ?? 0) + 1);
+      this.deps.put("threadDispatched", String(next));
+      return next;
     },
     // Never replaced: a bound id is the thread's for good.
     keep: (sessionId, writer) => void this.deps.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ? AND thread_writer IS NULL", writer, sessionId),
@@ -662,8 +663,9 @@ export class ComputerSessionsApi {
       this.deps.sql.exec("UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ? WHERE session_id = ?", ...set, s.id);
     } else if (this.rowByKey(key)) {
       // A Slack thread this Computer already ran: the same row, now named by its session.
+      // A writer belongs to the previous session alone. The new one must claim its own.
       this.deps.sql.exec(
-        "UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, session_id = ?, owner_user_id = COALESCE(?, owner_user_id) WHERE runner_key = ?",
+        "UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, session_id = ?, thread_writer = NULL, owner_user_id = COALESCE(?, owner_user_id) WHERE runner_key = ?",
         ...set, s.id, member, key,
       );
     } else {
