@@ -187,6 +187,9 @@ def facts(source: str, since: str, until: str, params: dict):
     turns = sorted((r for r in rows if r["event_name"] == "turn.started" and r.get("turn_id") and lo <= r["_at"] < hi
                     and r["_data"].get("public_turn_id") and (marked(r) or (
                         r.get("session_key", "").startswith("cs_") and r["_data"]["public_turn_id"] in slack))), key=lambda r: r["_at"])
+    # A title update may land during either replay. Remove it from both the
+    # original rows and synthetic calls here. The real cohort still reports it.
+    rows = [r for r in rows if not (r["event_name"] == "surface.call" and r["_data"].get("method") == "agents.sessions.rename")]
     admitted = {(r["session_key"], r["turn_id"]) for r in turns}
     rows = [r for r in rows if marked(r) or (r.get("session_key"), r.get("turn_id")) in admitted]
     calls = {}
