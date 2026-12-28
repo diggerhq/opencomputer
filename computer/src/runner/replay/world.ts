@@ -9,9 +9,12 @@ import path from 'node:path';
 import { vi } from 'vitest';
 import { openLog, tempSession } from '../../api/testing.js';
 import type { GateKind, HarnessEvent } from '../harness/types.js';
+import type { SessionApiOptions } from '../api/api.js';
 import type { Script } from './record.js';
 
 export const T0 = Date.parse('2026-10-26T00:00:00Z');
+/** The Slack surface its messages come from. */
+const SURFACE = 'sf_cccccccccccccccc';
 const OWNER = { slackUserId: 'U1', userId: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' };
 
 /** A step of fake time, ms. */
@@ -44,7 +47,10 @@ export async function world(o: WorldOptions = {}) {
   writeFileSync(path.join(T.CWD, 'chart.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
   const tmp = tempSession();
   const log = await openLog(tmp.file, tmp.sessionId);
-  const api = new SessionApi(log, sess, { owner: OWNER, suspend: () => {} });
+  // As main.ts hands a Slack message to the session: with who sent it, its turn and its surface.
+  const slack: SessionApiOptions['slack'] = (text, m, from) =>
+    sess.send(text, m.userId, [], m.mentioned && m.mentionedInline ? 'inline' : m.mentioned, from, m.userId === OWNER.slackUserId ? 'owner' : 'driver');
+  const api = new SessionApi(log, sess, { owner: OWNER, slack, suspend: () => {} });
   const sub = log.subscribe({ deltas: true, onEvent: tl.event, onDelta: tl.delta, onDetached: () => {} });
   if ('error' in sub) throw new Error(sub.error.message);
   const pending: Promise<unknown>[] = [];
@@ -84,10 +90,13 @@ export async function world(o: WorldOptions = {}) {
       tl.source({ act: 'platform', text });
       pending.push(sess.send(text, undefined, [], undefined, { actor: { id: 'system', name: 'OpenComputer', via: 'api', client: null }, sender: 'OpenComputer' }));
     },
-    /** A person's message; settled by `done()`. */
+    /** A person's Slack message, by the call the platform makes for one; settled by `done()`. */
     send(text: string, user = 'U1', mentioned: boolean | 'inline' = true) {
       tl.source({ act: 'send', text, user, mentioned });
-      pending.push(sess.send(text, user, [], mentioned));
+      const actor = user === OWNER.slackUserId ? { id: OWNER.userId, name: OWNER.name } : { id: user, name: user };
+      const turn = { userId: user, ts: '1.1', mentioned: !!mentioned, mentionedInline: mentioned === 'inline' };
+      const sent = api.call('turns.send', { sessionId: tmp.sessionId, input: text, slack: turn }, { actor: { ...actor, via: 'slack', client: null }, member: actor.id, surfaceId: SURFACE });
+      pending.push(sent.then((r) => r.error && Promise.reject(new Error(r.error.message))));
     },
     gate(name: string, input: Record<string, unknown>, id: string, kind: GateKind, description?: string) {
       tl.source({ act: 'gate', name, input, id, kind, ...(description ? { description } : {}) });
