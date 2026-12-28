@@ -28,7 +28,7 @@ async function world() {
   const t = T.fakeSession([]);
   const tmp = tempSession();
   const log = await openLog(tmp.file, tmp.sessionId);
-  const api = new SessionApi(log, t.sess, { owner: OWNER, suspend: () => {} });
+  const api = new SessionApi(log, t.sess, { owner: OWNER, ownerSlackId: 'U1', suspend: () => {} });
   cleanups.push(async () => (t.sess.end(), await log.release(), tmp.cleanup()));
   const call = async (method: string, params: Record<string, unknown>) => {
     const p = api.call(method, { sessionId: tmp.sessionId, ...params }, ANN_CTX);
@@ -140,7 +140,7 @@ describe('settings in the session log', () => {
     const log = await openLog(w.tmp.file, w.tmp.sessionId);
     cleanups.unshift(() => log.release());
     const { SessionApi } = await import('./api.js');
-    new SessionApi(log, w.t.sess, { owner: OWNER, suspend: () => {} });
+    new SessionApi(log, w.t.sess, { owner: OWNER, ownerSlackId: 'U1', suspend: () => {} });
     w.t.sess.persist();
     expect(log.lastSeq).toBe(2);
   });

@@ -199,6 +199,16 @@ describe('a typed command and a typed answer', () => {
     expect(w.model()).toHaveLength(1);
   });
 
+  it.each(['!! +smart Europe', '!!Europe', '+smart Europe'])('a typed answer shows its words, without the order to the session: %s', async (original) => {
+    const w = await world();
+    await w.t.sess.ensureHarness();
+    w.t.gate('AskUserQuestion', { questions: [{ question: 'Which region?', header: 'Region', options: [{ label: 'Europe' }, { label: 'Asia' }], multiSelect: false }] }, 'tu_q', 'question');
+    await w.t.settle();
+    const card = vi.spyOn(w.t.sess, 'patchTask');
+    await w.message(original, { words: 'Europe', text: '[header]\nEurope' });
+    expect(card.mock.calls.map(([, p]) => p.details).filter(Boolean)).toEqual(['→ Europe']);
+  });
+
   it('an answer is a press, by whom the prompt waits on', async () => {
     const w = await world();
     const clicks: unknown[] = [];

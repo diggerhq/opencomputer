@@ -601,6 +601,7 @@ export default defineConfig({
             "test/computer-units.test.ts",
             "test/session-fold.test.ts",
             "test/computer-calvin-contract.test.ts",
+            "test/slack-model-text.test.ts",
             "test/host-protocol-9.test.ts",
             "test/host-bridge.test.ts",
             "test/computer-telemetry.test.ts",
