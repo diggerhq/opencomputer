@@ -12,13 +12,11 @@ import { sqlOf, type Sql } from "../../durable/sql.js";
 import type { TelemetryEnv } from "../../telemetry/gateway.js";
 import { emitter } from "../../telemetry/log-emitter.js";
 import { slackOf, type ActorEnv } from "../addresses.js";
-import { THREAD_GROUP, type ThreadOpen, type ThreadPost, type ThreadState, type ThreadWriterRpc } from "./contract.js";
+import { type ThreadOpen, type ThreadPost, type ThreadState, type ThreadWriterRpc } from "./contract.js";
 import { LOST } from "./lost.js";
-import { named, SlackPlace } from "./slack-thread.js";
+import { owePost, sendPost } from "./posts.js";
+import { SlackPlace } from "./slack-thread.js";
 import { STEPS, bind, holds, read } from "./store.js";
-
-/** A post's waits between tries, or Slack's Retry-After when longer: about nine minutes in all, as the Slack actor's. */
-const POST_SCHEDULE = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000];
 
 export class ThreadWriterDurableObject extends DurableObject<ActorEnv & TelemetryEnv> implements ThreadWriterRpc {
   private readonly sql: Sql;
@@ -34,6 +32,8 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     super(ctx, env);
     this.sql = sqlOf(ctx.storage);
     migrate(this.sql, STEPS);
+    // What an instance before this one still owed takes its place before anything new is asked for.
+    if (owed.groups(this.sql).length) ctx.waitUntil(this.sendOwed());
   }
 
   async open(input: ThreadOpen): Promise<void> {
@@ -49,9 +49,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
   }
 
   async post(input: ThreadPost): Promise<void> {
-    const { key, method } = input;
-    if (method === "chat.postMessage" && key === undefined) throw new Error("a posted message needs a key");
-    owed.add(this.sql, { group: THREAD_GROUP, ...(key === undefined ? {} : { key: `post:${key}` }), call: "post", body: input, schedule: POST_SCHEDULE });
+    owePost(this.sql, input);
     this.ctx.waitUntil(this.sendOwed());
   }
 
@@ -70,10 +68,9 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
         async (owes, body) => {
           // The host's build that records `delivery.failed` is not out (029, S3), and an older one refuses it: kept until then.
           if (owes === LOST) throw new Error("no host records delivery.failed yet");
-          const { org, thread, method, args, key } = body as ThreadPost;
-          const call = { method, args };
-          const refused = await this.to(org, thread).dispatch.owed(key === undefined ? call : named(call, `post:${key}`), key === undefined ? undefined : `post:${key}`);
-          if (refused !== undefined) this.emit("thread.post_refused", { method, code: refused }, "warn");
+          const post = body as ThreadPost;
+          const refused = await sendPost(this.to(post.org, post.thread).dispatch, post);
+          if (refused !== undefined) this.emit("thread.post_refused", { method: post.method, code: refused }, "warn");
         },
         Date.now(),
         this.emit,

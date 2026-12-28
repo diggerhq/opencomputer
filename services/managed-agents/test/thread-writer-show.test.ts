@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Heard } from "../../../computer/contracts/slack/thread-fold.js";
+import type { ThreadPost } from "../src/actors/thread-writer/contract.js";
 import { fresh, sender, Show, type Saved, type ShowInput } from "../src/actors/thread-writer/show.js";
 import { LOST, oweLost, type LostRecord } from "../src/actors/thread-writer/lost.js";
+import { owePost, sendPost } from "../src/actors/thread-writer/posts.js";
 import { named, SlackPlace } from "../src/actors/thread-writer/slack-thread.js";
 import { SlackApiError, type slackRequest } from "../src/channels/slack-api.js";
 import { Dispatch, dispatchTable } from "../src/durable/dispatch.js";
 import { migrate } from "../src/durable/migrations.js";
 import { owed } from "../src/durable/outbox.js";
+import type { Sql } from "../src/durable/sql.js";
 import { sqlite } from "./fixtures/sqlite.js";
 
 /**
@@ -168,6 +171,7 @@ class Thread {
   private shows: Show[] = [];
   private show!: Show;
   dispatch!: Dispatch;
+  private mine!: Sql;
   /** The one before went inside a block: its text comes whole with the event. */
   private missed = false;
   /** The next instance leaves an open message as it is until the fold has what it shows. */
@@ -215,6 +219,8 @@ class Thread {
     dispatch.ahead();
     this.dispatch = dispatch;
     this.place = slack;
+    this.mine = sql;
+    if (owed.groups(sql).length) this.tell();
   }
 
   /** A holder of the thread: it takes up what was kept. */
@@ -237,13 +243,21 @@ class Thread {
     this.missed = true;
   }
 
-  /** The object's outbox, on its alarm until it is empty. */
+  /** A post of the platform's own. */
+  post(key: string, text: string) {
+    owePost(this.sql, { org: "org_1", thread, method: "chat.postMessage", args: { channel: "C1", thread_ts: thread.ts, blocks: [text] }, key });
+    this.tell();
+  }
+
+  /** The object's outbox, on its alarm until the session has been told. */
   private tell() {
-    const take = async (_call: string, body: unknown) => {
+    const { dispatch, mine } = this;
+    const take = async (call: string, body: unknown) => {
+      if (call !== LOST) return void (await sendPost(dispatch, body as ThreadPost));
       this.recorded.push(body as LostRecord);
       if (this.deaf-- > 0) throw new Error("invalid_request");
     };
-    void owed.run(this.sql, take, Date.now(), () => {}).then(() => owed.pending(this.sql, LOST) && setTimeout(() => this.tell(), 60_000));
+    void owed.run(mine, take, Date.now(), () => {}).then(() => owed.pending(this.sql, LOST) && setTimeout(() => this.tell(), 60_000));
   }
 
   /** The log as the feed gives it, `ms` apart; then time for all of it to end. */
@@ -470,12 +484,34 @@ describe("a thread, from the log to Slack", () => {
   it("a post of the platform's own goes between, once", async () => {
     const t = new Thread();
     t.slack.faults = { "chat.postMessage": ["lost"] };
-    const call = named({ method: "chat.postMessage", args: { channel: "C1", thread_ts: thread.ts, blocks: ["notice"] } }, "post:n");
-    const post = () => t.dispatch.owed(call, "post:n");
-    const first = post();
-    setTimeout(() => void post(), 10_000);
+    t.post("n", "notice");
+    setTimeout(() => t.post("n", "notice"), 10_000);
     expect(await t.play(turn())).toEqual(["notice", w(1, 20), "a.png", w(21, 40)]);
-    expect(await first).toBeUndefined();
+  });
+
+  for (const [fault, says] of [
+    ["limit", "the first is held back"],
+    ["lost", "the first's answer is lost"],
+    ["evict", "the object goes while the first is out"],
+    ["dropped", "the first never arrives"],
+  ] as const) {
+    it(`two posts and then a turn stay in the order they were asked for: ${says}`, async () => {
+      const t = new Thread();
+      t.slack.faults = { "chat.postMessage": [fault] };
+      t.post("z", "notice");
+      t.post("a", "gone");
+      expect(await t.play(turn())).toEqual(["notice", "gone", w(1, 20), "a.png", w(21, 40)]);
+      expect(t.slack.faults["chat.postMessage"]).toEqual([]);
+    });
+  }
+
+  it("a message that had not been sent when the object went comes below the posts that waited behind it, once", async () => {
+    const t = new Thread();
+    t.slack.faults = { "chat.startStream": ["limit"] };
+    setTimeout(() => t.post("n", "notice"), 200);
+    setTimeout(() => t.slack.on.evict(), 1_000);
+    expect(await t.play(turn())).toEqual(["notice", w(1, 20), "a.png", w(21, 40)]);
+    expect(t.evictions).toBe(1);
   });
 
   it("any run of faults, seeded: the thread ends holding what the log holds, once", async () => {
