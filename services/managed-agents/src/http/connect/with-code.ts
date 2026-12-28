@@ -6,7 +6,7 @@ import { CONNECT_CODE_INVALID, connectCodeHash, connectCodeIndexName, logConnect
 import { json, problem } from "../../edge/http.js";
 import { isPoolId } from "../../ids/computer-names.js";
 import { agentBody, CODEX_BODY_MAX_BYTES } from "../agent-body.js";
-import { computerOf, computers, reservedName } from "../computer-objects.js";
+import { computerOf, reservedName } from "../computer-objects.js";
 
 /**
  * POST /v1/computer/agent/connect (work 082, CLI connect): the CLI's login,
@@ -31,7 +31,7 @@ export async function connectWithCode(request: Request, env: ComputerEdgeEnv): P
     return invalid();
   }
   const hash = await connectCodeHash(code);
-  const accountId = await computers(env).getByName(connectCodeIndexName(hash)).connectCodeAccount(hash);
+  const accountId = await computerOf(env, connectCodeIndexName(hash)).connectCodeAccount(hash);
   if (!accountId || reservedName(accountId) || isPoolId(accountId)) {
     logConnectCode({ action: "refused", reason: "unknown", provider });
     return invalid();

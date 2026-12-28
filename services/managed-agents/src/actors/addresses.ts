@@ -1,5 +1,11 @@
 // How one actor reaches another (spec 17): a typed stub by name. The only place a binding is read.
+//
+// Every Computer and Live is made beside the hosts (deployment-region.ts `besideHosts`).
+// The hint counts when an object is first reached and is ignored ever after, so it is given on every call.
+// A SessionLog is not hinted here: it belongs beside its Computer, and a Computer made before the hint
+// is wherever it was first reached from.
 
+import { besideHosts, type HostRegionEnv } from "../deployment-region.js";
 import type { SessionLogRpc } from "./session-log/contract.js";
 import type { ComputerRpc } from "./computer/contract.js";
 import type { LiveRpc, LiveUpgrade } from "./live/contract.js";
@@ -7,7 +13,7 @@ import type { OrgRpc } from "./org/contract.js";
 import type { SlackRpc } from "./slack/contract.js";
 import type { CiQueueRpc } from "./ci-queue/contract.js";
 
-export interface ActorEnv {
+export interface ActorEnv extends HostRegionEnv {
   /** Bound in every deployment that runs the actors (wrangler.jsonc, wrangler.production.jsonc). */
   ORGS: DurableObjectNamespace;
   SESSION_LOG: DurableObjectNamespace;
@@ -23,17 +29,18 @@ export interface ActorEnv {
   CI_QUEUE?: DurableObjectNamespace;
 }
 
-const stub = <T>(namespace: DurableObjectNamespace, name: string): T => namespace.getByName(name) as unknown as T;
+/** For objects that hold no stream with a host; a Computer or a Live goes through `besideHosts`. */
+const stub = <T>(objects: DurableObjectNamespace, name: string): T => objects.getByName(name) as unknown as T;
 
 export const orgOf = (env: ActorEnv, org: string) => stub<OrgRpc>(env.ORGS, org);
 export const logOf = (env: ActorEnv, sessionId: string) => stub<SessionLogRpc>(env.SESSION_LOG, sessionId);
 /** A machine's Computer. The organization's first machine is named by the organization's id (spec 34.1). */
-export const computerOf = (env: ActorEnv, machine: string) => stub<ComputerRpc>(env.COMPUTERS, machine);
+export const computerOf = (env: ActorEnv, machine: string) => besideHosts(env.COMPUTERS, machine, env) as unknown as ComputerRpc;
 export const slackOf = (env: ActorEnv, org: string) => stub<SlackRpc>(env.SLACK, org);
 /** The organization's CI queue; null where CI_QUEUE is not bound. */
 export const ciQueueOf = (env: ActorEnv, org: string) => (env.CI_QUEUE ? stub<CiQueueRpc>(env.CI_QUEUE, org) : null);
 /** The organization's Live, in the `opencomputer-live` script: its methods, and the socket upgrade (`LiveUpgrade`). */
 export const liveOf = (env: ActorEnv, org: string) => {
   if (!env.LIVE) throw new Error("LIVE is not bound: this deployment has no opencomputer-live Worker");
-  return stub<LiveRpc & LiveUpgrade>(env.LIVE, org);
+  return besideHosts(env.LIVE, org, env) as unknown as LiveRpc & LiveUpgrade;
 };

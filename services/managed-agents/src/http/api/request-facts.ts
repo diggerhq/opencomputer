@@ -100,7 +100,8 @@ export function timedActors<E extends object, C extends object>(bindings: E, com
   const env = { ...bindings } as Record<string, unknown>;
   for (const [key, clock] of [["ORGS", actor], ["COMPUTERS", actor], ["SLACK", actor], ["ACCOUNTS", actor], ["CI_QUEUE", actor], ["SESSION_LOG", log]] as const) {
     const namespace = env[key] as DurableObjectNamespace | undefined;
-    if (namespace) env[key] = { getByName: (name: string) => timedStub(namespace.getByName(name), clock) };
+    // The options go through: a location hint counts at an object's first `get` (deployment-region.ts `hostPlacement`).
+    if (namespace) env[key] = { getByName: (name: string, options?: DurableObjectNamespaceGetDurableObjectOptions) => timedStub(options ? namespace.getByName(name, options) : namespace.getByName(name), clock) };
   }
   return { env: env as E, computer: timedStub(computer, actor) };
 }
