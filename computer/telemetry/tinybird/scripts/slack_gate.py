@@ -206,7 +206,7 @@ def against_itself(first: tuple[str, str, str], second: tuple[str, str, str], pa
 
     def shape(of, names):
         rank = {name: i for i, name in enumerate(names)}
-        return [(d["method"], rank.get(d.get("last_item")), d.get("last_offset")) for d in (c["_data"] for c in of)]
+        return [(d["method"], rank.get(d.get("last_item"))) for d in (c["_data"] for c in of)]  # not where a write was cut: the clock cuts it, so two runs differ
 
     def public(t):
         return t["_data"]["public_turn_id"]

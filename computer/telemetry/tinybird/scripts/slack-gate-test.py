@@ -180,6 +180,9 @@ for fault, events in [
 ]:
     code, text = run(f"replay={slow}", "--aa", f"replay={file(events)}")
     check(f"A/A holds on {fault}", code == 1 and "hold:" in text and "A/A" in text, text)
+cut = [e | {"data": json.dumps(json.loads(e["data"]) | {"last_offset": 37})} if e["turn_id"] == "r_tm3" and "chat.startStream" in e["data"] else e for e in repeat]
+code, text = run(f"replay={slow}", "--aa", f"replay={file(cut)}")
+check("A/A does not hold on a write cut at another place: the clock cuts it", "A/A mismatch" not in text and "A/A over 20 turns" in text, text)
 code, text = run(f"unknown={none}")
 check("the unknown writer start is visible", code == 1 and "writer_start_unknown" in text and "hold:" in text, text)
 code, text = run(f"noisy={slow}", "--aa", f"noisy={file(repeat)}")
