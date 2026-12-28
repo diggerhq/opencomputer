@@ -61,7 +61,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT harness, model, count() AS turns, quantileIf(0.95)(first_visible_ms, outcome != 'silent') AS k2_p95, quantileIf(0.95)(overhead_ms, outcome != 'silent') AS k3_p95,\n  quantile(0.95)(ttft_ms) AS k4_p95, sum(cache_read_tokens) / greatest(sum(input_tokens + cache_read_tokens + cache_creation_tokens), 1) AS cache_hit_ratio,\n  avg(input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens) AS tokens_per_turn, avg(cost_usd) AS cost_per_turn_usd,\n  countIf(outcome = 'failed') / count() AS failed_ratio\nFROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) GROUP BY harness, model ORDER BY turns DESC"
+          "rawSql": "SELECT harness, model, count() AS turns, quantileIf(0.95)(first_visible_ms, outcome != 'silent' AND NOT self_opened) AS k2_p95, quantileIf(0.95)(overhead_ms, outcome != 'silent') AS k3_p95,\n  quantile(0.95)(ttft_ms) AS k4_p95, sum(cache_read_tokens) / greatest(sum(input_tokens + cache_read_tokens + cache_creation_tokens), 1) AS cache_hit_ratio,\n  avg(input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens) AS tokens_per_turn, avg(cost_usd) AS cost_per_turn_usd,\n  countIf(outcome = 'failed') / count() AS failed_ratio\nFROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) GROUP BY harness, model ORDER BY turns DESC"
         }
       ],
       "fieldConfig": {

@@ -1,4 +1,6 @@
 DESCRIPTION >
+    Read from the copies `turn_runner_events` and `turn_trace_events`, not `calvin_events` (work 216 gap 3, switched 12-28). `turns_from_events` keeps the old derivation from `calvin_events` for a week, as the way back, and `turns_copies_diff` compares the two; a change here must be made there too until it is removed.
+
     One row per turn (work 054, "The turn row"), derived from the facts in `calvin_events`: the runner reports what happened and to which turn and trace (runner/turn-events.ts), and every interval, offset and KPI input is computed here. The gateway and host join on `trace_id`. `*_ms` offsets are from `sent_at` and null when the milestone did not happen. Read it like a table: `SELECT … FROM turns WHERE sent_at …`. A dead runner never ends its turn; `turn.abandoned` covers that turn.
 
 TOKEN "calvin_read" READ
@@ -8,9 +10,35 @@ DESCRIPTION >
     Runner facts that belong to a turn, deduplicated (delivery is at least once).
 
 SQL >
-    SELECT *
-    FROM calvin_events
-    WHERE service_name = 'runner' AND turn_id != ''
+    SELECT
+        event_id,
+        event_name,
+        occurred_at,
+        service_version,
+        region,
+        synthetic,
+        trace_id,
+        turn_id,
+        session_key,
+        host_id,
+        org_id,
+        surface,
+        surface_workspace_id,
+        conversation_id,
+        person_id,
+        sent_at,
+        harness,
+        provider,
+        model,
+        tier,
+        substrate,
+        path,
+        tool_call_id,
+        outcome,
+        duration_ms,
+        error_type,
+        data
+    FROM turn_runner_events
     LIMIT 1 BY event_id
 
 NODE blocks
@@ -188,8 +216,9 @@ DESCRIPTION >
 SQL >
     SELECT
         trace_id,
-        anyIf(gateway_version, gateway_version != '') AS gateway_version,
-        anyIf(host_version, host_version != '') AS host_version,
+        -- The first gateway and host that handled the trace: a turn across a deploy has two, and `any` picked either.
+        argMinIf(gateway_version, occurred_at, gateway_version != '') AS gateway_version,
+        argMinIf(host_version, occurred_at, host_version != '') AS host_version,
         -- The gateway stamps receipt before its own lookups and emits the event after them: the span is from `sent_at`.
         anyIf(duration_ms, event_name = 'message.received') AS received_ms,
         minIf(toNullable(occurred_at), event_name = 'dispatch.sent') AS dispatched_at,
@@ -212,13 +241,7 @@ SQL >
                 duration_ms,
                 if(service_name = 'gateway', service_version, '') AS gateway_version,
                 if(service_name = 'host', service_version, '') AS host_version
-            FROM calvin_events
-            WHERE
-                trace_id != ''
-                AND event_name IN (
-                    'message.received', 'dispatch.sent', 'deliver.received', 'runner.ready', 'delivery.received',
-                    'fork.done', 'names.resolved', 'intro.posted', 'attachments.fetched'
-                )
+            FROM turn_trace_events
             LIMIT 1 BY event_id
         )
     GROUP BY trace_id
@@ -366,7 +389,12 @@ SQL >
         tr.intro_ms AS intro_ms,
         if(tr.names_n > 0, tr.names_sum, NULL) AS names_ms,
         tr.attachments_ms AS attachments_ms,
-        dateDiff('millisecond', requested_at, tf.first_token_at) AS ttft_ms,
+        -- The harness opened the turn itself (no message started it): the first token is what opens it, so `turn.started`
+        -- carries the same time and the span is 0 to 1 ms. Real first tokens are never under 50 ms (12-10 to 12-28: one turn
+        -- between 50 and 199 ms, at 53; on 12-27/28 none with a public turn id under 50 ms). Such a turn has no TTFT and no
+        -- K3, and K2 leaves it out; its offsets stay true offsets from its opening, and K5 keeps it. Work 216.
+        ifNull(dateDiff('millisecond', requested_at, tf.first_token_at) < 50, false) AS self_opened,
+        if(self_opened, NULL, dateDiff('millisecond', requested_at, tf.first_token_at)) AS ttft_ms,
         -- Each later request's first token after the tool result before it (work 068, 059 §8): the model's wait between steps.
         arrayFilter(
             g -> g >= 0,
@@ -402,7 +430,7 @@ SQL >
         -- Blank for a turn whose first content landed after `turn.ended` (a held answer): K3 leaves those out, so a release
         -- that pushes more answers past the end loses samples here; watch their share, not this column (work 216).
         if(
-            tf.outcome != 'silent' AND renderable_at IS NOT NULL AND first_content_at IS NOT NULL,
+            tf.outcome != 'silent' AND NOT self_opened AND renderable_at IS NOT NULL AND first_content_at IS NOT NULL,
             model_requested_ms + greatest(0, dateDiff('millisecond', renderable_at, first_content_at)),
             NULL
         ) AS overhead_ms,
@@ -518,7 +546,8 @@ SQL >
         queue_busy_ms,
         shown_source,
         shown_ms,
-        started_by
+        started_by,
+        self_opened
     FROM derived
     UNION ALL
     SELECT
@@ -597,7 +626,8 @@ SQL >
         CAST(NULL, 'Nullable(Int64)') AS queue_busy_ms,
         '' AS shown_source,
         CAST(NULL, 'Nullable(Int64)') AS shown_ms,
-        '' AS started_by
+        '' AS started_by,
+        false AS self_opened
     FROM calvin_turns
     -- No anti-join: a turn is either derived or legacy, never both. Runners from
     -- calvin#49 on write no row, and older ones report no `turn.started`.
