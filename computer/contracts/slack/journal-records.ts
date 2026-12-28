@@ -7,10 +7,12 @@
 // besides (design 029, S3); a caller that has them gives them to the fold
 // itself, and tells this reader of an open reasoning block with `began`.
 //
-// Read so far: a person's message, text, reasoning, tool calls, asks, usage,
-// a turn's end. Not yet: subagents, files, compaction, a harness that died.
+// Read so far: a person's message, text, reasoning, tool calls, asks,
+// subagents, files, cards, usage, a turn's end. Not yet: compaction, a
+// harness that died.
 
 import { SILENT } from './silent.js';
+import type { Block } from './message-writer.js';
 import type { FoldInput, Heard } from './thread-fold.js';
 
 /** A journal event or a live delta, as far as it is read here. */
@@ -40,8 +42,12 @@ export function began(r: Reader, id: string) {
 
 type In = FoldInput extends infer I ? (I extends { at: number } ? Omit<I, 'at'> : never) : never;
 
-/** The fold's inputs for one event or delta, in order; the caller adds the time. */
-export function read(r: Reader, x: Reported): In[] {
+/**
+ * The fold's inputs for one event or delta, in order; the caller adds the
+ * time. `card`: a card's spec as Slack shows it (the runner's `toSlack`,
+ * which needs json-render); without it a card is not read.
+ */
+export function read(r: Reader, x: Reported, o: { card?: (spec: unknown) => { text: string; blocks: Block[] } } = {}): In[] {
   // biome-ignore lint/suspicious/noExplicitAny: journal data is read by its event type, as a client of the wire would
   const d = x.data as any;
   const turn = x.turnId ?? undefined;
@@ -106,6 +112,24 @@ export function read(r: Reader, x: Reported): In[] {
       // A message typed in the thread declined it: it has a place in the journal (`messageSeq`); an API's refusal with words has none.
       return records({ t: 'ask_closed', id: a.id, status: a.status, ...(w.decision ? { decision: w.decision } : {}), ...(w.mode ? { mode: w.mode } : {}), ...answers, ...(by ? { by } : {}), ...(a.status === 'declined' && w.messageSeq ? { typed: true } : {}) });
     }
+    case 'subagent.started': {
+      const a = d.subagent;
+      return records({ t: 'task', id: a.id, state: 'started', title: a.name, ...(a.agentType ? { agentType: a.agentType } : {}), background: a.background });
+    }
+    case 'subagent.progress':
+      return records({ t: 'task', id: d.subagentId, state: 'progress', ...(d.activity ? { doing: d.activity } : {}), tools: d.toolCalls, tokens: d.tokens });
+    case 'subagent.ended': {
+      const a = d.subagent;
+      const state = a.status === 'completed' ? 'done' : a.status === 'stopped' ? 'stopped' : 'failed';
+      return records({ t: 'task', id: a.id, state, background: a.background, ...(a.result ? { result: a.result } : {}), ...(a.error ? { error: a.error.message } : {}), ...(a.durationMs === null ? {} : { durationMs: a.durationMs, tools: a.toolCalls, tokens: a.tokens }) });
+    }
+    case 'attachment.shared': {
+      // A person's file has a place it came from; the agent's own is shown.
+      const a = d.attachment;
+      return a.external ? [] : records({ t: 'file', shared: { attachment: { id: a.id, name: a.name, bytes: a.bytes ?? 0 }, caption: d.caption, title: d.title, alt: d.alt } });
+    }
+    case 'card.posted':
+      return o.card ? records({ t: 'card', ...o.card(d.card.spec) }) : [];
     case 'usage.recorded':
       r.costUsd = d.costUsd === null ? undefined : Number(d.costUsd);
       return d.usedTokens === null ? [] : records({ t: 'request', phase: 'end', usage: { input: d.usedTokens } });

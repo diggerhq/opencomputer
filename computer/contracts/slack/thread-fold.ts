@@ -16,7 +16,7 @@
 //
 // Folded so far: reply text, step cards, thinking cards, a long turn's
 // history, the close and its footer, a message that rotates, the session's
-// status, asks. Not yet: background agents, files, cards, notes, a
+// status, asks, the agents panel, files, cards. Not yet: notes, a
 // compaction's card, a turn no person is in (it is shown as it comes here,
 // never withheld).
 //
@@ -29,7 +29,9 @@
 //   close waits for the close before it, so the thread reads in turn order;
 // - a call's outcome is an input like any other: nothing here waits.
 
+import { type Agent, type AgentRecord, headline, heardOf, panelBlocks, started } from './agents-panel.js';
 import { approvalPrompt, decidedPlan, MODE_LABEL, PLAN_TITLE, previewFor, type Question, questionPrompt } from './ask-prompts.js';
+import type { SlackFile } from './file-calls.js';
 import { historyBlocks, summarize } from './history.js';
 import { taskKey } from './message-render.js';
 import { type Block, cards, endsWithText, type Input as WriterInput, type Intent, isEmpty, isFull, openTasks, step as write, type Task, type Writer, writer } from './message-writer.js';
@@ -43,6 +45,9 @@ export const THINKING_CARD_MS = 1500;
 export const FIRST_THINKING_CARD_MS = 300;
 /** A running step's timer is brought up this often. */
 const TICK_MS = 3000;
+/** The agents panel is written this long after progress, and this often while an agent runs. */
+const PANEL_MS = 2500;
+const PANEL_TICK_MS = 5000;
 const FILE_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Bash']);
 /** Calls the words before are still the reply after. */
 const NO_STEP = new Set<string>([...NOT_WORK, SEND_FILE_TOOL, POST_CARD_TOOL]);
@@ -66,10 +71,19 @@ export type Heard =
   | { t: 'tool'; id: string; name: string; input: unknown; parent?: string }
   | { t: 'tool_result'; id: string; ok: boolean; output: string }
   | { t: 'turn_ended'; reason: 'done' | 'interrupted' | 'error'; detail?: string; costTotalUsd?: number }
+  /** A subagent started, moved on or ended. They outlive the turn that started them. */
+  | ({ t: 'task' } & AgentRecord)
+  /** The agent shared a file (the journal's `attachment.shared`, in its shape). */
+  | { t: 'file'; shared: Shared }
+  /** The agent posted a card, as Slack shows it. */
+  | { t: 'card'; text: string; blocks: Block[] }
   /** An ask was opened (the journal's `ask.opened`; the runner makes it itself): an approval of call `call`, or questions. `remembers`: what `Allow for this session` would allow. */
   | { t: 'ask'; id: string; approval?: { tool: string; call: string; input: unknown; title: string; remembers?: string | null }; questions?: Question[] }
   /** It was closed. `by`: who answered, as the thread names them; `typed`: by a message sent to the thread, which now sits below. */
   | { t: 'ask_closed'; id: string; status: 'answered' | 'dismissed' | 'declined' | 'interrupted'; decision?: 'allow' | 'always' | 'deny'; mode?: string; answers?: string[]; by?: string; typed?: boolean };
+
+/** A shared file: what Slack's calls carry of it, and the id its bytes are stored under. */
+export type Shared = SlackFile & { attachment: { id: string } };
 
 /** What the session is, where a card or the footer says it. */
 export interface SessionFacts {
@@ -91,8 +105,16 @@ export type Status = 'processing' | 'active';
  * message the session is answering (a message's is who it was opened for).
  * `key`, on a call that makes a message: the message's name, and past the
  * first its count (Slack ends a long stream, and the rest goes in another).
+ * `to: 'file'`: `upload` asks Slack for an upload URL and puts the file's
+ * bytes there, and its outcome carries Slack's id of the file; `share` shows
+ * that file (`slack`) in the thread (file-calls.ts has both).
  */
-export type Call = { n: number; person?: string } & ({ to: 'message'; message: string; key?: string; intent: Intent; status?: Status } | { to: 'session'; status: Status });
+export type Call = { n: number; person?: string } & Body;
+type Body =
+  | { to: 'message'; message: string; key?: string; intent: Intent; status?: Status }
+  | { to: 'session'; status: Status }
+  | { to: 'file'; op: 'upload'; file: Shared }
+  | { to: 'file'; op: 'share'; file: Shared; slack: string };
 
 export type FoldInput = { at: number } & (
   /** A person's message went to the model. `person`: who sent it, as Slack knows them; `addressed`: to the agent, not one it may stay silent on. */
@@ -100,8 +122,8 @@ export type FoldInput = { at: number } & (
   | { type: 'record'; turn?: string; record: Heard }
   /** The time `wake` named has come. */
   | { type: 'wake' }
-  /** Call `call` succeeded; `ts`: the message it made. `earlier`: made by an earlier try, so it may hold something else. */
-  | { type: 'done'; call: number; ts?: string; earlier?: true }
+  /** Call `call` succeeded; `ts`: the message it made; `file`: Slack's id of the file it uploaded. `earlier`: made by an earlier try, so it may hold something else. */
+  | { type: 'done'; call: number; ts?: string; file?: string; earlier?: true }
   | { type: 'failed'; call: number; code?: string; message?: string }
   /** No answer says whether call `call`, an append or a stop, took. */
   | { type: 'unknown'; call: number }
@@ -182,9 +204,36 @@ interface Asked {
   end?: Extract<Heard, { t: 'ask_closed' }>;
 }
 
+/**
+ * Subagents, in one message below what the turn had shown when the first of
+ * them started (the runner's AgentsPanel). One call at a time; it leaves the
+ * state when no agent runs and its last call is through.
+ */
+interface Panel {
+  id: string;
+  agents: Agent[];
+  ts?: string;
+  /** A call is out; `again`: and what it shows has changed since. */
+  out: boolean;
+  again: boolean;
+}
+
+/**
+ * A file or a card, shown below what the turn had shown (the runner's
+ * `below`): it waits for that message's close (`after`), a file also for its
+ * bytes to be with Slack (`slack`), which go up meanwhile.
+ */
+interface Below {
+  id: number;
+  after?: string;
+  card?: { text: string; blocks: Block[] };
+  file?: Shared;
+  slack?: string;
+}
+
 interface Timer {
   due: number;
-  kind: 'write' | 'think' | 'tick';
+  kind: 'write' | 'think' | 'tick' | 'panel' | 'panel-tick';
   ref: string;
 }
 
@@ -201,7 +250,7 @@ export interface Fold {
   /** A live message that does not end with text and holds this many step cards is folded before more text is written. */
   foldAt: number;
   /** Who hears of a call's outcome. */
-  out: Record<string, { message?: string; job?: number; past?: number; ask?: string }>;
+  out: Record<string, { message?: string; job?: number; past?: number; ask?: string; panel?: string; below?: number }>;
   timers: Timer[];
   msgs: Record<string, Msg>;
   /** The live message. */
@@ -230,6 +279,9 @@ export interface Fold {
   pasts: Record<string, Past>;
   past?: number;
   asks: Record<string, Asked>;
+  /** The last takes new agents while any of its agents run. */
+  panels: Panel[];
+  below: Below[];
 }
 
 export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: number; foldAt?: number }): Fold {
@@ -260,6 +312,8 @@ export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: 
     jobs: 0,
     pasts: {},
     asks: {},
+    panels: [],
+    below: [],
   };
 }
 
@@ -301,8 +355,6 @@ export function step(f: Fold, i: FoldInput): FoldOut {
 
 // ---- calls, timers, messages ----
 
-type Body = { to: 'message'; message: string; key?: string; intent: Intent; status?: Status } | { to: 'session'; status: Status };
-
 function call(c: Ctx, body: Body, heardBy?: Fold['out'][string]) {
   const f = c.f;
   const n = ++f.n;
@@ -331,6 +383,8 @@ function wake(c: Ctx) {
       const m = f.msgs[t.ref];
       if (m) feed(c, m, { type: 'wake' });
     } else if (t.kind === 'think') showThinking(c, t.ref);
+    else if (t.kind === 'panel') panelSend(c, t.ref);
+    else if (t.kind === 'panel-tick') panelTick(c, t.ref, t.due);
     else {
       arm(f, t.due + TICK_MS, 'tick', '');
       tick(c);
@@ -396,6 +450,7 @@ function sweep(f: Fold) {
     if (Object.values(f.pasts).some((p) => p.queue.some((q) => q.msg === m.name && q.phase === 'closing'))) continue;
     drop(f, m.name);
   }
+  f.panels = f.panels.filter((p) => p.out || p.again || running(p) || f.timers.some((t) => t.kind === 'panel' && t.ref === p.id));
 }
 
 /** Finalize the live message; the next output starts a new one below. */
@@ -493,6 +548,12 @@ function heard(c: Ctx, e: Heard) {
       return onTool(c, e);
     case 'tool_result':
       return onToolResult(c, e);
+    case 'task':
+      return onAgent(c, e);
+    case 'file':
+      return onFile(c, e.shared);
+    case 'card':
+      return onCard(c, e);
     case 'ask':
       return ask(c, e);
     case 'ask_closed':
@@ -600,6 +661,7 @@ function begin(c: Ctx, j: Job) {
 
 /** A message's close is through. `stopped`: a stream was stopped, and carried the session's status. */
 function closed(c: Ctx, m: Msg, stopped: boolean) {
+  released(c, m.name);
   if (folded(c, m)) return;
   const j = c.f.closer[0];
   if (!j || j.msg !== m.name || j.phase !== 'closing') return; // a rotated message: nothing follows
@@ -639,6 +701,8 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' | 'unkno
   delete f.out[`c${i.call}`];
   const head = f.closer[0];
   if (who.past !== undefined) return pastLanded(c, who.past, i.type === 'done');
+  if (who.below !== undefined) return uploaded(c, who.below, i.type === 'done' ? i.file : undefined);
+  if (who.panel !== undefined) return panelLanded(c, who.panel, i.type === 'done' ? i.ts : undefined);
   if (who.ask !== undefined) return askLanded(c, who.ask, i.type === 'done' ? i.ts : undefined);
   if (who.job !== undefined) {
     if (!head || head.id !== who.job) return;
@@ -661,6 +725,119 @@ function woken(c: Ctx) {
     for (const [n, who] of Object.entries(f.out)) if (who.message === m.name) delete f.out[n];
     feed(c, m, { type: 'unknown' });
   }
+}
+
+// ---- files and cards (the runner's Session.below) ----
+
+/** The live message closes and output goes on under what is posted next; the message that post waits for. */
+function under(c: Ctx): string | undefined {
+  const m = live(c.f);
+  rotate(c);
+  return m && c.f.msgs[m.name] && m.w.settled === undefined ? m.name : undefined;
+}
+
+/** The bytes go up while the message before closes; the file is shared only after it, so it lands below. */
+function onFile(c: Ctx, file: Shared) {
+  const f = c.f;
+  const b: Below = { id: ++f.jobs, file };
+  f.below.push(b);
+  call(c, { to: 'file', op: 'upload', file }, { below: b.id });
+  const after = under(c);
+  if (after !== undefined) b.after = after;
+}
+
+function onCard(c: Ctx, e: { text: string; blocks: Block[] }) {
+  const f = c.f;
+  const b: Below = { id: ++f.jobs, card: { text: e.text, blocks: e.blocks } };
+  const after = under(c);
+  if (after !== undefined) b.after = after;
+  f.below.push(b);
+  shown(c);
+}
+
+/** `slack`: Slack's id of the file; none: the upload failed, and the file is not shown. */
+function uploaded(c: Ctx, id: number, slack?: string) {
+  const f = c.f;
+  const b = f.below.find((x) => x.id === id);
+  if (!b) return;
+  if (!slack) return void (f.below = f.below.filter((x) => x !== b));
+  b.slack = slack;
+  shown(c);
+}
+
+function released(c: Ctx, msg: string) {
+  let any = false;
+  for (const b of c.f.below) if (b.after === msg) (b.after = undefined), (any = true);
+  if (any) shown(c);
+}
+
+/** What waits for nothing more is shown, in the order it was asked for. */
+function shown(c: Ctx) {
+  const f = c.f;
+  for (const b of [...f.below]) {
+    if (b.after !== undefined || (b.file && !b.slack)) continue;
+    f.below = f.below.filter((x) => x !== b);
+    if (b.card) call(c, { to: 'message', message: `card.${b.id}`, intent: { op: 'post', text: b.card.text, blocks: b.card.blocks, placeholder: false } });
+    else if (b.file) call(c, { to: 'file', op: 'share', file: b.file, slack: b.slack! });
+  }
+}
+
+// ---- the agents panel (the runner's agents.ts and Session.onTask) ----
+
+const running = (p: Panel) => p.agents.some((a) => a.status === 'running');
+
+function onAgent(c: Ctx, e: AgentRecord) {
+  const f = c.f;
+  const owner = f.panels.find((p) => p.agents.some((a) => a.id === e.id));
+  if (owner) return panelWrite(c, owner, heardOf(owner.agents.find((a) => a.id === e.id)!, e, c.at).now);
+  if (e.state !== 'started') return;
+  let p = f.panels.at(-1);
+  if (!p || !running(p)) {
+    if (f.busy) rotate(c); // the panel is posted below what streamed so far; narration continues under it
+    p = { id: `p${++f.jobs}`, agents: [], out: false, again: false };
+    f.panels.push(p);
+    arm(f, c.at + PANEL_TICK_MS, 'panel-tick', p.id);
+  }
+  p.agents.push(started(e, c.at));
+  panelWrite(c, p, true);
+}
+
+/** `now`: a start or an end is shown at once; progress waits, so a busy agent costs one call in a while. */
+function panelWrite(c: Ctx, p: Panel, now: boolean) {
+  const f = c.f;
+  if (now) {
+    disarm(f, 'panel', p.id);
+    return panelSend(c, p.id);
+  }
+  if (!f.timers.some((t) => t.kind === 'panel' && t.ref === p.id)) arm(f, c.at + PANEL_MS, 'panel', p.id);
+}
+
+function panelSend(c: Ctx, id: string) {
+  const p = c.f.panels.find((x) => x.id === id);
+  if (!p) return;
+  if (p.out) return void (p.again = true);
+  p.out = true;
+  const text = headline(p.agents);
+  const blocks = panelBlocks(p.id, p.agents, c.at);
+  call(c, { to: 'message', message: `agents.${p.id}`, intent: p.ts ? { op: 'update', ts: p.ts, text, blocks } : { op: 'post', text, blocks, placeholder: false } }, { panel: p.id });
+}
+
+/** Elapsed times move while an agent runs. */
+function panelTick(c: Ctx, id: string, due: number) {
+  const p = c.f.panels.find((x) => x.id === id);
+  if (!p || !running(p)) return;
+  arm(c.f, due + PANEL_TICK_MS, 'panel-tick', id);
+  panelWrite(c, p, false);
+}
+
+function panelLanded(c: Ctx, id: string, ts?: string) {
+  const p = c.f.panels.find((x) => x.id === id);
+  if (!p) return;
+  p.out = false;
+  if (ts) p.ts ??= ts;
+  if (!p.again) return;
+  p.again = false;
+  panelSend(c, id);
 }
 
 // ---- asks (the runner's prompts.ts) ----
@@ -738,8 +915,8 @@ function maybeFold(c: Ctx) {
   if (!m || endsWithText(m.w) || openTasks(m.w).length || cards(m.w) < f.foldAt) return;
   f.seg = undefined;
   f.run = undefined; // the run's card belongs to a message that is going away
-  if (f.past === undefined) f.pasts[(f.past = ++f.jobs)] = { lines: [], queue: [] };
-  const p = f.pasts[f.past];
+  if (f.past === undefined) f.past = ++f.jobs;
+  const p = (f.pasts[f.past] ??= { lines: [], queue: [] });
   p.lines.push(...summarize(m.w.items));
   p.queue.push({ msg: m.name, phase: 'closing' });
   feed(c, m, { type: 'close' });
