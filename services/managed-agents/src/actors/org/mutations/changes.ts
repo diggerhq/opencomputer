@@ -12,7 +12,7 @@ import { trackLeft } from "../legacy-projection.js";
 import { descendantsOf, readSession, type SessionRec } from "../records.js";
 import { setRows } from "../sessions.js";
 import { scheduleChanged } from "../schedule-active.js";
-import type { ScheduleRec } from "../schedule-rows.js";
+import { liveSchedules, type ScheduleRec } from "../schedule-rows.js";
 import { summaryOf, working } from "../summary.js";
 import type { Tx } from "../tx.js";
 import { markDone } from "./done.js";
@@ -104,6 +104,9 @@ export class Changes {
           this.conversations.add(c.id);
           this.set("session", c.id, { audience: self.audience, writers: self.writers });
         }
+        // What was scheduled on one while it was a thread of its own ends: a conversation's schedules are its bot's (5.1), and
+        // none could be changed or ended where it stands. Rows of this op, so Undo sets them going again.
+        for (const c of conversationsOf(tx.sql, self)) for (const l of liveSchedules(tx.sql, c.id)) this.set("schedule", l.id, { status: "ended", status_by: this.by, status_reason: null });
         becomeBot(tx, readSession(tx.sql, key)!);
       }
       tx.sendAccess(key);
