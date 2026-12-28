@@ -122,6 +122,36 @@ describe("moving a Computer under the rule's name", () => {
     expect(await computer(`machine:${old}`).moveStatus()).toMatchObject({ movedTo: null, arrival: { outcome: "live" } });
   });
 
+  it("the rule first: a rule's object that exists with nothing stored about whose the organization is asks the old name, however it came to exist", async () => {
+    // Made before the rule came first (a status read, a move refused or taken back): tables, no pointer, no arrival, no answer.
+    const org = "org_rule_unmarked";
+    await seed(org, "idle");
+    await computer(`machine:${org}`).moveStatus();
+    await inside(`machine:${org}`, async (_instance, state) => {
+      state.storage.sql.exec("DELETE FROM _move");
+      await state.storage.sync();
+      state.abort("rebuilt");
+    }).catch(() => undefined);
+    expect(await computer(`machine:${org}`).moveStatus()).toMatchObject({ movedTo: org, arrivingFrom: null });
+    await computerOf(env as never, org).changed("slack");
+    expect(await inside(`machine:${org}`, (instance) => instance.setting("accountId"))).toBeUndefined();
+
+    // A move refused as busy: built again, the rule's object points back, whatever the refusal left stored.
+    const busy = "org_rule_refused";
+    await seed(busy, "busy");
+    expect(await failure(() => arrive(busy))).toContain("move: busy");
+    await inside(`machine:${busy}`, async (_instance, state) => {
+      await state.storage.sync();
+      state.abort("rebuilt");
+    }).catch(() => undefined);
+    expect(await computer(`machine:${busy}`).moveStatus()).toMatchObject({ movedTo: busy, arrivingFrom: null });
+
+    // Told once that the old name holds nothing, it does not ask again: the answer is stored.
+    const fresh = "org_rule_settled";
+    await computerOf(env as never, fresh).changed("slack");
+    expect(await inside(`machine:${fresh}`, (_instance, state) => [...state.storage.sql.exec("SELECT value FROM _move WHERE key = 'settled'")].length)).toBe(1);
+  });
+
   it("refuses while a turn runs and leaves both objects as they were, unless forced", async () => {
     const org = "org_move_busy";
     await seed(org, "busy");
@@ -140,6 +170,7 @@ describe("moving a Computer under the rule's name", () => {
     // The rule first leaves no way to this any more (a new name made beside an old one in use points back); the refusal stays for whatever does.
     await inside("machine:org_move_a", (instance, state) => {
       state.storage.sql.exec("DELETE FROM _move WHERE key = 'movedTo'");
+      state.storage.sql.exec("INSERT INTO _move (key, value) VALUES ('settled', '1')");
       instance.move.movedTo = null;
     });
     await seed("machine:org_move_a", "idle");

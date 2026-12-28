@@ -68,16 +68,20 @@ const write = (sql: SqlStorage, key: string, value: string) =>
 
 /**
  * Read at construction, before anything else touches storage. An object with no table never existed
- * before this instance. Under an old name (`rule` is its rule's name) that is stored, `madeEmpty`, for the
- * new-named object to ask about (`moveInUse`); under the rule's name (`old` is its old one) it is stored
- * as `asking`, kept until the old object answered (`movePointBack`).
+ * before this instance: under an old name (`rule` is its rule's name) that is stored, `madeEmpty`, for the
+ * new-named object to ask about (`moveInUse`). Under the rule's name (`old` is its old one) the object is
+ * `asking` until something stored says whose the organization is: a pointer or an arrival under way, the
+ * arrival of a move, or the old object's answer that it holds none (`settled`, `movePointBack`). Having
+ * tables says nothing: a status read, or a move refused or taken back, makes this object and leaves it
+ * empty, and taken as the real one it would start the organization a second time.
  */
 export function moveState(sql: SqlStorage, rule: string | null = null, old: string | null = null): MoveState & { asking: boolean } {
   const made = ![...sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' LIMIT 1")].length;
   sql.exec("CREATE TABLE IF NOT EXISTS _move (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   if (made && rule) write(sql, "madeEmpty", "1");
-  if (made && old) write(sql, "asking", old);
-  return { movedTo: read(sql, "movedTo"), arrivingFrom: read(sql, "arrivingFrom"), holdsOld: read(sql, "oldEmptied") ? null : read(sql, "arrivedFrom"), asking: !!read(sql, "asking") };
+  const state = { movedTo: read(sql, "movedTo"), arrivingFrom: read(sql, "arrivingFrom"), holdsOld: read(sql, "oldEmptied") ? null : read(sql, "arrivedFrom") };
+  const asking = !!old && !state.movedTo && !state.arrivingFrom && !read(sql, "arrivedFrom") && !read(sql, "settled");
+  return { ...state, asking };
 }
 
 /**
@@ -103,8 +107,9 @@ export async function moveInUse(ctx: DurableObjectState, state: MoveState, to: s
 /**
  * A new-named object made just now points at the old one if that is in use (`inUse` asks it on a fresh
  * stub: the old object aborts its instance when it freezes, which fails the call that asked), until the
- * organization is moved. Runs before the object takes its first call, and again at the next
- * construction if the old object did not answer: until it has, this one serves nothing.
+ * organization is moved; told it is not, that is stored (`settled`) and never asked again. Runs before the
+ * object takes its first call, and again at the next construction if the old object did not answer:
+ * until it has, this one serves nothing.
  */
 export async function movePointBack(ctx: DurableObjectState, state: MoveState, old: string, inUse: () => Promise<boolean>): Promise<void> {
   const sql = ctx.storage.sql;
@@ -122,8 +127,7 @@ export async function movePointBack(ctx: DurableObjectState, state: MoveState, o
   if (used) {
     write(sql, "movedTo", old);
     state.movedTo = old;
-  }
-  sql.exec("DELETE FROM _move WHERE key = 'asking'");
+  } else if (!state.movedTo && !state.arrivingFrom) write(sql, "settled", "1");
 }
 
 /** The door: throws for an object that is frozen or still arriving. */
