@@ -98,3 +98,19 @@ value computed by hand; it also runs every panel and rule query of
 ```bash
 python3 telemetry/tinybird/scripts/computer-api-test.py
 ```
+
+`scripts/slack_gate.py` prints design 029 4.8's gate table per cohort from `slack_chain` and `slack_shadow`, run as
+they are in `endpoints/`: over an events file (a replay's telemetry, in a local ClickHouse) or over production (read
+only, `TINYBIRD_READ_TOKEN`), so replayed and production turns land in the same rows. A rise is a `ready_lag` p50 or
+p95 above the runner's writer against itself in a second run of the same replay (`--aa NAME=SOURCE`), above zero where
+there is none. A positive delay within a single A/A allowance holds. Repeat `--aa NAME=SOURCE` with an independent
+replay to confirm it. Both bars appear in argument order and the stricter one applies. Use identical input order,
+turn sequences and block structure. Mismatched counts or ordering, unknown writer start and incomplete lag all hold.
+It exits non-zero unless every cohort passes (at least 20 turns with calls on both sides, no rise, no
+parity difference, nothing held) and every felt moment has samples across the run (acknowledgment and model receipt use only the runner side). Its check is `scripts/slack-gate-test.py`,
+beside `scripts/slack-shadow-test.py` for the pipe (both need `chdb` and `tornado`):
+
+```bash
+python3 -I telemetry/tinybird/scripts/slack_gate.py --since '2026-12-28 00:00:00' --until '2026-12-29 00:00:00' \
+    warm=warm.ndjson production=production
+```
