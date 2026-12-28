@@ -48,6 +48,10 @@ GATEWAY=https://<the platform> selfhost/replay/all.sh
 That platform sends its Slack calls and its telemetry to this machine's
 stand-in, which must then be reachable from it: behind TLS, under a path
 nobody can guess, though every token in play is made up.
+It also needs the made-up model key this machine's gateway has
+(`COMPUTER_ANTHROPIC_API_KEY=sk-ant-standin-not-a-key`): with no key the
+platform refuses the turn and the runner posts one message, no reply. The
+model itself stays the stand-in on this machine.
 
 A cohort is three runs, labels 1 to 3, taking turns message by message: the
 one judged, and the two extra replays its A/A rows come from. What drifts
