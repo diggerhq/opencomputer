@@ -50,7 +50,7 @@ export function structuredError(error: unknown): StructuredCLIError {
           },
         };
       }
-      // A $200 Pro org that has used its monthly credits gets the plain billing
+      // A Max org that has used its monthly credits gets the plain billing
       // page (no `?plan=`): there is nothing to upgrade to, so don't say so.
       const renewOnly = url !== undefined && !url.includes("?plan=");
       return {
@@ -58,7 +58,7 @@ export function structuredError(error: unknown): StructuredCLIError {
         message,
         hint: renewOnly
           ? `Out of this month's credits \u2014 do not retry. They renew next billing period; the user can review billing at ${url}.`
-          : "Out of credits \u2014 do not retry. Tell the user to upgrade to Pro ($200/mo)" +
+          : "Out of credits \u2014 do not retry. Tell the user to upgrade to Max" +
           (url ? ` at ${url}` : " with `opencomputer upgrade`") +
           " to keep going, then run the command again.",
         details: {

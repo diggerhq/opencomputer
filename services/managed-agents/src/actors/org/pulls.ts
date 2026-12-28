@@ -11,7 +11,9 @@ import { accessOf } from "./access.js";
 import type { MergeMethod, PullRecord } from "./contract.js";
 import { refuse, type MutationRefusal } from "./mutations/outcome.js";
 import { parse } from "./parse-json.js";
-import { readPlace, readSession, type SessionRec } from "./records.js";
+import { readSession, type SessionRec } from "./records.js";
+import { raised } from "./schedule-result.js";
+import { runOnEvent } from "./schedules.js";
 import type { Tx } from "./tx.js";
 import { isMember, seesSession } from "./who-may.js";
 
@@ -86,19 +88,21 @@ export function recordMerge(tx: Tx, r: PullRec, by: string, m: Merged): NonNulla
   const had = pull.merge;
   const fact = { method: m.method ?? had?.method ?? null, base: m.base ?? had?.base ?? null, branchDeleted: m.branchDeleted || had?.branchDeleted === true };
   const args = { resultId: r.id, number: numberOf(r.ref), ...fact };
-  const trackId = readPlace(tx.sql, r.session_id)?.track_id ?? null;
   let op = had?.op;
   if (op === undefined) {
-    op = tx.op({ by, name: "result.merge", args, inverse: null, fields: {}, sessionId: r.session_id, trackId, audience: r.audience });
+    op = tx.op({ by, name: "result.merge", args, inverse: null, fields: {}, sessionId: r.session_id, audience: r.audience });
   } else if (had!.method !== fact.method || had!.base !== fact.base || had!.branchDeleted !== fact.branchDeleted) {
     tx.sql.exec("UPDATE op SET args = ? WHERE id = ?", JSON.stringify(args), op);
     tx.stamp("op", op);
   }
-  if (r.state !== "merged") tx.sql.exec("UPDATE result SET state = 'merged', state_at = ? WHERE id = ?", tx.now, r.id);
+  const news = r.state !== "merged";
+  if (news) tx.sql.exec("UPDATE result SET state = 'merged', state_at = ? WHERE id = ?", tx.now, r.id);
   const merge = { by: had?.by ?? by, at: had?.at ?? tx.now, ...fact, sha: m.sha ?? had?.sha ?? null, op };
   setPull(tx, r.id, { ...pull, merge });
   // The key `acceptPull` writes for the webhook of the same merge: one occurrence between them.
-  tx.occur({ key: `${r.id}:merged`, kind: "result.changed", sessionId: r.session_id, trackId, by, audience: r.audience });
+  tx.occur({ key: `${r.id}:merged`, kind: "result.changed", sessionId: r.session_id, by, audience: r.audience });
+  // The webhook of the same merge finds it merged, and runs nothing again.
+  if (news) runOnEvent(tx, r.session_id, r.id, "pull_request.merged");
   settleReverts(tx, r.ref, by);
   return merge;
 }
@@ -117,22 +121,25 @@ export function recordRevert(tx: Tx, r: PullRec, by: string, v: Reverted): { op:
   const own = tx.sql.exec<{ id: string; state: string | null }>("SELECT id, state FROM result WHERE session_id = ? AND kind = 'pr' AND ref = ?", r.session_id, v.url)[0];
   if (!own) {
     tx.sql.exec(
-      "INSERT INTO result (id, session_id, kind, ref, title, state, state_at, version, audience) VALUES (?, ?, 'pr', ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO result (id, session_id, kind, ref, title, state, state_at, at_seq, created_at, version, audience) VALUES (?, ?, 'pr', ?, ?, ?, ?, ?, ?, ?, ?)",
       crockfordId("res"),
       r.session_id,
       v.url,
       v.title,
       state,
       tx.now,
+      tx.anchorFor(r.session_id).seq,
+      tx.now,
       tx.version(),
       r.audience,
     );
+    raised(tx, r.session_id);
   } else if (v.merged && own.state !== "merged") {
     tx.sql.exec("UPDATE result SET state = 'merged', state_at = ? WHERE id = ?", tx.now, own.id);
     tx.stamp("result", own.id);
+    runOnEvent(tx, r.session_id, own.id, "pull_request.merged");
   }
-  const trackId = readPlace(tx.sql, r.session_id)?.track_id ?? null;
-  tx.occur({ key: `${r.id}:revert:${String(v.number)}:${String(v.merged)}`, kind: "result.changed", sessionId: r.session_id, trackId, by, audience: r.audience });
+  tx.occur({ key: `${r.id}:revert:${String(v.number)}:${String(v.merged)}`, kind: "result.changed", sessionId: r.session_id, by, audience: r.audience });
   return { op: v.merged ? settleReverts(tx, v.url, by) : null };
 }
 
@@ -150,9 +157,8 @@ export function settleReverts(tx: Tx, url: string, by: string): string | null {
       tx.sql.exec("UPDATE op SET undone_by = ? WHERE id = ? AND undone_by IS NULL", by, pull.merge.op);
       tx.stamp("op", pull.merge.op);
     }
-    const trackId = readPlace(tx.sql, r.session_id)?.track_id ?? null;
-    made = tx.op({ by, name: "result.revert", args: { resultId: r.id, number: pull.revert.number, url }, inverse: null, fields: {}, sessionId: r.session_id, trackId, audience: r.audience });
-    tx.occur({ key: `${r.id}:revert:${String(pull.revert.number)}:true`, kind: "result.changed", sessionId: r.session_id, trackId, by, audience: r.audience });
+    made = tx.op({ by, name: "result.revert", args: { resultId: r.id, number: pull.revert.number, url }, inverse: null, fields: {}, sessionId: r.session_id, audience: r.audience });
+    tx.occur({ key: `${r.id}:revert:${String(pull.revert.number)}:true`, kind: "result.changed", sessionId: r.session_id, by, audience: r.audience });
   }
   return made;
 }

@@ -17,7 +17,8 @@ export interface ManagedAgentBillingAdmission {
    * Why the organization is halted: "credits_exhausted" (the credit rule),
    * "trial_days" | "trial_minutes" | "trial_tokens" (the trial ended),
    * "credits_empty" (a plan's minutes and credits are used), "payment" (past
-   * due beyond grace), "lapsed" (no plan). null when not halted. Absent from
+   * due beyond grace), "no_plan" (no paid plan and no trial, work 169; before
+   * it "lapsed"). null when not halted. Absent from
    * billing services that predate it.
    */
   haltReason?: string | null;
@@ -41,8 +42,21 @@ export interface ManagedModelBilling {
   stopped: boolean;
 }
 
+/** CI overflow admission (work 168): credits available and the month's overflow spend under the cap. */
+export interface CiOverflowBillingAdmission {
+  allowed: boolean;
+  /** "insufficient_credits" | "cap_reached" | "halted" when refused; null when allowed. */
+  reason: string | null;
+  /** This calendar month's (UTC) overflow spend, USD. */
+  spentUsd: number;
+}
+
 export interface ManagedAgentBillingService {
   checkAdmission(orgID: string): Promise<ManagedAgentBillingAdmission>;
+  /** Absent from billing services that predate CI overflow. */
+  ciOverflowAdmission?(orgID: string, capUsd: number): Promise<CiOverflowBillingAdmission>;
+  /** This UTC month's CI overflow, for `/ci`. Absent from billing services that predate CI overflow. */
+  ciOverflowUsage?(orgID: string): Promise<{ since: string; overflowMinutes: number; overflowCents: number }>;
 }
 
 export interface AutonomousBillingEnv {

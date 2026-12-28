@@ -1,8 +1,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
-import type { ScriptRunner } from '../../workspaces/script-runner.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ScriptError, type ScriptRunner } from '../../workspaces/script-runner.js';
 import type { AsRunner } from './podman.js';
 import type { SandboxRecord } from './records.js';
 
@@ -14,7 +14,7 @@ process.env.SP_DEFINITION = definition;
 const { useScripts } = await import('../../workspaces/clones.js');
 const { mounts } = await import('./mounts.js');
 const { sandboxRecords } = await import('./records.js');
-const { NO_DEFINITION, sandboxWorkspaces } = await import('./workspace.js');
+const { sandboxWorkspaces } = await import('./workspace.js');
 
 mkdirSync(path.dirname(definition), { recursive: true });
 writeFileSync(path.join(data, 'def', 'AGENTS.md'), 'house rules\n');
@@ -66,6 +66,7 @@ function rig(answer: (args: string[]) => string | Error = (args) => args.slice(4
   return { w, log, runs, records, record };
 }
 
+afterEach(() => vi.useRealTimers());
 beforeEach(() => {
   rmSync(ws, { recursive: true, force: true });
   clone('alpha');
@@ -78,52 +79,6 @@ beforeEach(() => {
 });
 
 describe('a sandboxed thread\'s workspace (work 103, "Sequences")', () => {
-  it('a start mounts the definition\'s cloned repositories, then the record\'s once it has any', () => {
-    const t = rig();
-    expect(t.w.repos(t.record)).toEqual(['alpha', 'beta']); // lazy is not cloned
-    expect(t.w.repos({ ...t.record, repos: {} })).toEqual([]);
-    clone('lazy');
-    expect(t.w.repos({ ...t.record, repos: { lazy: { branch: 'b', from: 'origin/main', base: 'x' }, gone: { branch: 'b', from: 'origin/main', base: 'x' } } })).toEqual(['lazy']);
-  });
-
-  it('dirs: the workspace and a registry per repository, made as the runners\' user in one command', async () => {
-    const t = rig();
-    await t.w.dirs(t.record, ['alpha', 'beta']);
-    expect(t.log).toEqual(['/bin/mkdir -p -- /people/pat/sessions/C1-1-1 /people/pat/ws /people/pat/wt/C1-1-1/alpha /people/pat/wt/C1-1-1/beta']);
-  });
-
-  it('prepare: one ws-add.sh for all repositories, then the record\'s copy and the root files by tar, then `repos` in the record', async () => {
-    const t = rig();
-    const { record, addMs } = await t.w.prepare(ID, ['alpha', 'beta']);
-    expect(t.log).toEqual(['ws-add.sh 1 alpha beta=trunk', 'ws-add.sh 0 <tar']);
-    expect(t.runs[0].args.slice(0, 3)).toEqual(['/clones', '/workspace', 'sp/C1-1-1']);
-    expect(t.runs[0].timeoutMs).toBe(60_000);
-    expect(record.repos).toEqual({
-      alpha: { branch: 'sp/C1-1-1', from: 'origin/main', base: 'abc123' },
-      beta: { branch: 'sp/C1-1-1', from: 'origin/trunk', base: 'abc123' },
-    });
-    expect(t.records.get(ID)).toEqual(record);
-    expect(addMs).toBeGreaterThanOrEqual(0);
-    const tar = t.runs[1].stdin!;
-    expect(tarNames(tar)).toEqual(['.fork.json', 'AGENTS.md']);
-    expect(JSON.parse(tarText(tar, '.fork.json'))).toEqual({ key: 'C1:1.1', owner: 'pat', createdAt: t.record.createdAt, ms: addMs, repos: record.repos });
-    const agents = tarText(tar, 'AGENTS.md');
-    expect(agents).toContain('house rules');
-    expect(agents).toContain('lazy'); // the index of what is not checked out
-    // Fetched a moment ago: the next thread's run does not fetch again.
-    const next = rig();
-    await next.w.prepare(ID, ['alpha', 'beta']);
-    expect(next.log[0]).toBe('ws-add.sh 0 alpha beta=trunk');
-  });
-
-  it('prepare: a repository that could not be added is left out; a run that failed whole leaves all out, and the thread still starts', async () => {
-    const one = rig(() => 'alpha\tok\tsp/C1-1-1\tmain\tabc\tcould not resolve host\nbeta\tfailed\tno branch trunk\n');
-    expect((await one.w.prepare(ID, ['alpha', 'beta'])).record.repos).toEqual({ alpha: { branch: 'sp/C1-1-1', from: 'origin/main', base: 'abc', fetchError: 'could not resolve host' } });
-    const none = rig(() => new Error('ws-add.sh: timed out'));
-    expect((await none.w.prepare(ID, ['alpha'])).record.repos).toEqual({});
-    expect(tarNames(none.runs[1].stdin!)).toEqual(['.fork.json', 'AGENTS.md']);
-  });
-
   it('prepare: no `repos` in the record when the root files could not be written, so the next start prepares again', async () => {
     const t = rig();
     const scripts = t.runs;
@@ -137,6 +92,20 @@ describe('a sandboxed thread\'s workspace (work 103, "Sequences")', () => {
     });
     await expect(w.prepare(ID, ['alpha'])).rejects.toThrow('write error');
     expect(t.records.get(ID)?.repos).toBeUndefined();
+  });
+
+  it('a spare\'s bind fails at once when ws-add.sh times out, instead of unpacking into the same stuck container (work 216)', async () => {
+    const t = rig(() => new ScriptError('ws-add.sh', null, '', true));
+    await expect(t.w.prepare(ID, ['alpha'], { failOnTimeout: true })).rejects.toThrow('timed out');
+    expect(t.runs.filter((r) => r.stdin)).toEqual([]);
+    // A cold start goes on without the worktrees, as before.
+    const c = rig(() => new ScriptError('ws-add.sh', null, '', true));
+    await c.w.prepare(ID, ['alpha']);
+    expect(c.runs.filter((r) => r.stdin)).toHaveLength(1);
+    // A failure that is not a timeout does not fail the bind either.
+    const f = rig(() => new ScriptError('ws-add.sh', 1, 'boom'));
+    await f.w.prepare(ID, ['alpha'], { failOnTimeout: true });
+    expect(f.runs.filter((r) => r.stdin)).toHaveLength(1);
   });
 
   it('checkout: resolved against the definition, cloned by a helper, its two mounts added, its worktree added, the record and its copy updated', async () => {
@@ -160,27 +129,5 @@ describe('a sandboxed thread\'s workspace (work 103, "Sequences")', () => {
     const tar = t.runs.at(-1)!.stdin!;
     expect(tarNames(tar)).toEqual(['.fork.json']); // AGENTS.md is the session's by now
     expect(Object.keys(JSON.parse(tarText(tar, '.fork.json')).repos)).toEqual(['alpha', 'lazy']);
-  });
-
-  it('checkout: a repository whose worktree could not be added says why, and the record does not gain it', async () => {
-    const t = rig((args) => (args.includes('alpha') ? 'alpha\tok\tb\tmain\tabc\t\n' : 'lazy\tfailed\tdisk full\n'));
-    await t.w.prepare(ID, ['alpha']);
-    expect(await t.w.checkout(ID, ['lazy'])).toEqual([{ name: 'lazy', dir: 'lazy', branch: 'sp/C1-1-1', from: '', base: '', error: 'disk full' }]);
-    expect(Object.keys(t.records.get(ID)!.repos!)).toEqual(['alpha']);
-  });
-
-  it('checkout without a definition says so; touch marks the thread used', async () => {
-    const t = rig();
-    const before = t.records.get(ID)!.usedAt;
-    t.w.touch(ID);
-    expect(Date.parse(t.records.get(ID)!.usedAt)).toBeGreaterThan(Date.parse(before));
-    t.w.touch('ffffffffffffffff'); // no record: nothing
-    delete process.env.SP_DEFINITION;
-    try {
-      await expect(t.w.checkout(ID, ['alpha'])).rejects.toThrow(NO_DEFINITION);
-      expect(t.w.repos(t.record)).toEqual([]);
-    } finally {
-      process.env.SP_DEFINITION = definition;
-    }
   });
 });

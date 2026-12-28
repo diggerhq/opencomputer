@@ -1,7 +1,7 @@
 // Ticket v1 (work 084): how a browser, which cannot set headers on an
 // upgrade, opens the wire. blue mints (`POST /tickets`, src/computer/tickets.ts);
 // only the wire Worker verifies. The format is calvin's src/signed-header.ts,
-// reproduced byte for byte (test/fixtures/calvin/wire-auth-vectors.json):
+// reproduced byte for byte (computer/schema/wire-auth-vectors.json):
 //
 //   tk_<b64u(payload JSON)>.<b64u HMAC-SHA256(K, "tk_" + b64u(payload JSON))>
 //   K = HKDF-SHA256(ikm = utf8(WIRE_TICKET_KEY), salt = empty, info = "opc-wire-v1\0"), 32 bytes

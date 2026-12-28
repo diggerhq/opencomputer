@@ -20,6 +20,7 @@ import { selectApplySession } from "../src/edge/index.js";
 import { OPENROUTER_MODEL_CATALOG_CACHE_KEY } from "../src/edge/model-catalog.js";
 import { workerdModelConfiguration } from "../src/edge/deployment-pool-do.js";
 import { hostToolCallId } from "../src/tool-identity.js";
+import { AGENT_GITHUB_PERMISSIONS } from "../src/edge/github.js";
 
 afterEach(async () => {
   vi.unstubAllGlobals();
@@ -9406,6 +9407,133 @@ describe("GitHub repositories and the credential environment", () => {
       ),
     );
     expect(developmentLogs.logs.some((entry) => entry.event === "runtime.log")).toBe(false);
+  });
+
+  describe("the computer's agent token (work 168)", () => {
+    async function installation(id: string, githubInstallationId: number): Promise<void> {
+      await runInDurableObject(env.ACCOUNTS.getByName("local"), (_instance, state) => {
+        const now = new Date().toISOString();
+        state.storage.sql.exec(
+          `INSERT INTO github_installations
+             (id, github_installation_id, account_login, account_type,
+              repository_selection, state, created_at, updated_at)
+           VALUES (?, ?, 'octo-org', 'Organization', 'all', 'active', ?, ?)`,
+          id, githubInstallationId, now, now,
+        );
+      });
+    }
+
+    /** GitHub granting `granted` (until `regrant`), refusing a mint that asks beyond it. */
+    function grantingGitHub(initial: Record<string, string>) {
+      const reads: number[] = [];
+      const mints: Array<{ permissions?: Record<string, string>; repositories?: string[] }> = [];
+      let granted = initial;
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(String(input instanceof Request ? input.url : input));
+        const read = url.pathname.match(/^\/app\/installations\/(\d+)$/);
+        if (read) {
+          reads.push(Number(read[1]));
+          return Response.json({
+            id: Number(read[1]),
+            app_id: 4242,
+            account: { id: 99, login: "octo-org", type: "Organization" },
+            repository_selection: "all",
+            suspended_at: null,
+            permissions: granted,
+          });
+        }
+        if (/^\/app\/installations\/\d+\/access_tokens$/.test(url.pathname)) {
+          const body = JSON.parse(String(init?.body)) as { permissions?: Record<string, string>; repositories?: string[] };
+          mints.push(body);
+          const beyond = Object.keys(body.permissions ?? {}).some((name) => !(name in granted));
+          if (beyond) return Response.json({ message: "permissions not granted" }, { status: 422 });
+          return Response.json({ token: "ghs_agent", expires_at: "2099-01-01T00:00:00Z" }, { status: 201 });
+        }
+        throw new Error(`Unexpected GitHub request: ${url.toString()}`);
+      }));
+      return {
+        reads,
+        mints,
+        regrant(next: Record<string, string>) {
+          granted = next;
+        },
+      };
+    }
+
+    const appGrant = {
+      actions: "write",
+      checks: "write",
+      contents: "write",
+      issues: "write",
+      metadata: "read",
+      pull_requests: "write",
+      workflows: "write",
+    };
+
+    it("asks for the agent permissions the installation grants, never runner or repository administration", async () => {
+      await installation("ghi_agent_runner", 1681);
+      const github = grantingGitHub({ ...appGrant, organization_self_hosted_runners: "write", administration: "write" });
+      const account = env.ACCOUNTS.getByName("local");
+
+      for (let mint = 0; mint < 2; mint++) {
+        await expect(account.mintGitHubInstallationToken({
+          installationId: "ghi_agent_runner",
+          permissionsUpTo: { ...AGENT_GITHUB_PERMISSIONS },
+          repositories: ["service"],
+        })).resolves.toMatchObject({ outcome: "minted", token: "ghs_agent" });
+      }
+      expect(github.mints).toEqual([
+        { permissions: appGrant, repositories: ["service"] },
+        { permissions: appGrant, repositories: ["service"] },
+      ]);
+      // The grant is read once and remembered.
+      expect(github.reads).toEqual([1681]);
+    });
+
+    it("leaves out what an older installation has not granted, at the level it granted", async () => {
+      await installation("ghi_agent_older", 1682);
+      const github = grantingGitHub({ contents: "write", metadata: "read", pull_requests: "read" });
+
+      await expect(env.ACCOUNTS.getByName("local").mintGitHubInstallationToken({
+        installationId: "ghi_agent_older",
+        permissionsUpTo: { ...AGENT_GITHUB_PERMISSIONS },
+      })).resolves.toMatchObject({ outcome: "minted" });
+      expect(github.mints).toEqual([
+        { permissions: { contents: "write", metadata: "read", pull_requests: "read" } },
+      ]);
+    });
+
+    it("reads the grant again when GitHub refuses a remembered one, and mints once more", async () => {
+      await installation("ghi_agent_shrunk", 1683);
+      const github = grantingGitHub(appGrant);
+      const account = env.ACCOUNTS.getByName("local");
+      const mint = () => account.mintGitHubInstallationToken({
+        installationId: "ghi_agent_shrunk",
+        permissionsUpTo: { ...AGENT_GITHUB_PERMISSIONS },
+      });
+
+      await expect(mint()).resolves.toMatchObject({ outcome: "minted" });
+      github.regrant({ contents: "write", metadata: "read" });
+      // The App lost permissions since: the remembered grant is refused, read again, and the mint narrowed.
+      await expect(mint()).resolves.toMatchObject({ outcome: "minted" });
+      expect(github.reads).toEqual([1683, 1683]);
+      expect(github.mints.map((m) => m.permissions)).toEqual([
+        appGrant,
+        appGrant,
+        { contents: "write", metadata: "read" },
+      ]);
+    });
+
+    it("refuses rather than asking for an empty permission set", async () => {
+      await installation("ghi_agent_none", 1684);
+      const github = grantingGitHub({ organization_self_hosted_runners: "write" });
+
+      await expect(env.ACCOUNTS.getByName("local").mintGitHubInstallationToken({
+        installationId: "ghi_agent_none",
+        permissionsUpTo: { ...AGENT_GITHUB_PERMISSIONS },
+      })).resolves.toMatchObject({ outcome: "failed", code: "github_permission_missing" });
+      expect(github.mints).toEqual([]);
+    });
   });
 });
 

@@ -2,6 +2,7 @@ import { getAutumnCustomer } from "./autumn_webhook";
 import { FREE_CREDITS_PAYWALL } from "./billing_onramp";
 import { computerFamily, computerModelFallbacksFamily, computerModelKeyFamily } from "./computer";
 import { computerApiFamily } from "./computer_api";
+import type { EdgeRequestFacts } from "./computer_telemetry";
 import { signJWT } from "./jwt";
 import type { Principal } from "./principal";
 import type { RouteFamily } from "./route_family";
@@ -107,7 +108,7 @@ function byokPlanRequired(): Response {
     {
       error: {
         code: "model_access_plan_required",
-        message: "Upgrade to Pro ($200/mo) to connect or enable a BYOK account.",
+        message: "Upgrade to Max ($20 the first month, then $200/mo) to connect or enable a BYOK account.",
       },
     },
     { status: 403 },
@@ -2376,9 +2377,10 @@ function publicSuccessBody(
     }
     return { url: url.toString(), expiresAt: body.expiresAt };
   }
-  if (method === "POST" && AUTOMATIONS_REPOSITORY_CREDENTIAL_ROUTE.test(suffix)) {
+  if (method === "POST" && REPOSITORY_CREDENTIAL_ROUTE.test(suffix)) {
     // A one-hour push credential for the organization's automations
-    // repository (work 067): the remote carries no credential of its own.
+    // repository (work 067) or memory repository (work 170): the remote
+    // carries no credential of its own.
     const remote =
       typeof body.remoteUrl === "string" ? new URL(body.remoteUrl) : null;
     if (
@@ -2390,7 +2392,7 @@ function publicSuccessBody(
       typeof body.password !== "string" ||
       typeof body.expiresAt !== "string"
     ) {
-      throw new Error("Invalid automations repository credential");
+      throw new Error("Invalid repository credential");
     }
     return {
       remoteUrl: remote.toString(),
@@ -2402,8 +2404,8 @@ function publicSuccessBody(
   throw new Error("Unsupported managed agents response");
 }
 
-const AUTOMATIONS_REPOSITORY_CREDENTIAL_ROUTE =
-  /^\/automations\/repository\/credentials$/;
+const REPOSITORY_CREDENTIAL_ROUTE =
+  /^\/(automations|memory)\/repository\/credentials$/;
 
 function publicWorkspaceFile(value: unknown): Record<string, unknown> {
   const file = record(value) ?? {};
@@ -2515,7 +2517,7 @@ async function publicSuccessResponse(
     suffix.includes("/event-subscriptions") ||
     suffix.startsWith("/channels/slack/setups") ||
     isLinearRouteSuffix(suffix) ||
-    AUTOMATIONS_REPOSITORY_CREDENTIAL_ROUTE.test(suffix)
+    REPOSITORY_CREDENTIAL_ROUTE.test(suffix)
   ) {
     headers.set("cache-control", "no-store");
   }
@@ -2734,6 +2736,7 @@ export function isGrantRoute(method: string, suffix: string): boolean {
   }
   return (
     /^\/projects\/[^/]+\/service-connections$/.test(suffix) ||
+    suffix === "/computer/service-connections" ||
     /^\/(?:projects\/[^/]+\/)?model-access(?:\/|$)/.test(suffix) ||
     isLinearRouteSuffix(suffix) ||
     /^\/channels(?:\/|$)/.test(suffix) ||
@@ -2741,7 +2744,8 @@ export function isGrantRoute(method: string, suffix: string): boolean {
     suffix === "/github/connect" ||
     /^\/projects\/[^/]+\/github(?:\/(?:connect|attach))?$/.test(suffix) ||
     /^\/computer\/model-key\//.test(suffix) ||
-    /^\/computer\/model-fallbacks\//.test(suffix)
+    /^\/computer\/model-fallbacks\//.test(suffix) ||
+    /^\/computer\/connection-link(?:\/|$)/.test(suffix)
   );
 }
 
@@ -2814,7 +2818,7 @@ function isAllowedManagedAgentsRoute(
   if (method === "GET" && /^\/projects\/[^/]+\/source-archive$/.test(suffix)) {
     return true;
   }
-  if (method === "POST" && AUTOMATIONS_REPOSITORY_CREDENTIAL_ROUTE.test(suffix)) {
+  if (method === "POST" && REPOSITORY_CREDENTIAL_ROUTE.test(suffix)) {
     return true;
   }
   if (
@@ -3113,6 +3117,14 @@ export async function handleManagedGitHubWebhook(
 }
 
 /**
+ * `edge.request`'s `upstream`: blue only once the request is on its way there,
+ * so what the edge refused on its own reads `edge`.
+ */
+function toBlue(facts: EdgeRequestFacts | undefined): void {
+  if (facts) facts.upstream = "blue";
+}
+
+/**
  * A provider's OAuth redirect, forwarded to the backend's callback. The exact
  * public URL is registered with the provider, so the query goes through
  * verbatim and is never reinterpreted. The backend resolves the single-use
@@ -3124,9 +3136,17 @@ async function forwardProviderCallback(
   env: ManagedAgentsEnv,
   upstreamPath: string,
   provider: string,
+  /** A small form post is forwarded too (the Slack-native Connect page's button). */
+  allowFormPost = false,
+  facts?: EdgeRequestFacts,
 ): Promise<Response> {
-  if (request.method !== "GET") {
+  const post = allowFormPost && request.method === "POST";
+  if (request.method !== "GET" && !post) {
     return new Response("Method not allowed", { status: 405 });
+  }
+  const form = post ? await request.text() : undefined;
+  if (form !== undefined && form.length > 2048) {
+    return new Response("Request too large", { status: 413 });
   }
   const requestURL = new URL(request.url);
   const base = (
@@ -3138,8 +3158,19 @@ async function forwardProviderCallback(
       status: 503,
     });
   }
+  toBlue(facts);
   try {
-    const upstream = await fetch(target, { redirect: "manual" });
+    const upstream = await fetch(
+      target,
+      form === undefined
+        ? { redirect: "manual" }
+        : {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: form,
+            redirect: "manual",
+          },
+    );
     const headers = new Headers();
     for (const name of [
       "content-type",
@@ -3148,6 +3179,8 @@ async function forwardProviderCallback(
       "referrer-policy",
       "x-content-type-options",
       "x-frame-options",
+      // The Slack Connect post forwards to the service's sign-in with Refresh, not a redirect.
+      "refresh",
     ]) {
       const value = upstream.headers.get(name);
       if (value) headers.set(name, value);
@@ -3209,12 +3242,35 @@ export async function handleManagedLinearCallback(
 export async function handleComputerSlackCallback(
   request: Request,
   env: ManagedAgentsEnv,
+  facts?: EdgeRequestFacts,
 ): Promise<Response> {
   return forwardProviderCallback(
     request,
     env,
     "/v1/computer/slack/callback",
     "Slack",
+    false,
+    facts,
+  );
+}
+
+/**
+ * A Connect link from a Slack thread's Grant button (work 080, Slack-native), opened with no
+ * OpenComputer sign-in. The backend checks the one-time link and forwards to the service's
+ * OAuth with a Refresh header, which passes through as is.
+ */
+export async function handleComputerSlackConnect(
+  request: Request,
+  env: ManagedAgentsEnv,
+  facts?: EdgeRequestFacts,
+): Promise<Response> {
+  return forwardProviderCallback(
+    request,
+    env,
+    "/v1/computer/connect",
+    "The connection",
+    true,
+    facts,
   );
 }
 
@@ -3235,6 +3291,7 @@ export async function handleComputerSlackWebhook(
   request: Request,
   env: ManagedAgentsEnv,
   kind: keyof typeof COMPUTER_SLACK_WEBHOOK_PATHS,
+  facts?: EdgeRequestFacts,
 ): Promise<Response> {
   if (request.method !== "POST") {
     return new Response("Method not allowed", { status: 405 });
@@ -3257,6 +3314,7 @@ export async function handleComputerSlackWebhook(
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
+  toBlue(facts);
   try {
     const upstream = await fetch(target, {
       method: "POST",
@@ -3343,6 +3401,7 @@ async function boundedBody(
 export async function handleComputerAgentConnect(
   request: Request,
   env: ManagedAgentsEnv,
+  facts?: EdgeRequestFacts,
 ): Promise<Response> {
   const startedAt = Date.now();
   // In prod the rate limit is meant to be bound; say so when it is not.
@@ -3458,6 +3517,7 @@ export async function handleComputerAgentConnect(
       "not_configured",
     );
   }
+  toBlue(facts);
   try {
     const upstream = await fetch(target, {
       method: "POST",
@@ -3828,6 +3888,7 @@ export async function proxyManagedAgents(
   env: ManagedAgentsEnv,
   caller: ManagedAgentsCaller,
   publicPrefix: string,
+  facts?: EdgeRequestFacts,
 ): Promise<Response> {
   const requestURL = new URL(request.url);
   const requestedSuffix = requestURL.pathname.slice(publicPrefix.length);
@@ -3856,6 +3917,7 @@ export async function proxyManagedAgents(
     caller.principal === "computer" &&
     isGrantRoute(request.method.toUpperCase(), suffix)
   ) {
+    if (facts) facts.auth = "scope";
     return Response.json(
       {
         error: {
@@ -3873,6 +3935,9 @@ export async function proxyManagedAgents(
     ((family.dashboardOnly &&
       publicPrefix !== DASHBOARD_MANAGED_AGENTS_PREFIX) ||
       (family.apiOnly && publicPrefix === DASHBOARD_MANAGED_AGENTS_PREFIX) ||
+      // The API has one door, `/api/managed-agents/computer` (index.ts
+      // handleComputerApi, with its rate limit); not the generic `/v1` mount.
+      (family.apiOnly && requestedSuffix !== suffix) ||
       family.enabledFor?.(env, caller.orgID) === false)
   ) {
     return Response.json({ error: "route not found" }, { status: 404 });
@@ -3981,6 +4046,7 @@ export async function proxyManagedAgents(
       "x-opencomputer-agent-token",
       await mintManagedAgentsAssertion(env.OC_MANAGED_AGENTS_SECRET, caller),
     );
+    toBlue(facts);
     try {
       const upstream = await fetch(target, { method: "GET", headers });
       if (upstream.status !== 101 || !upstream.webSocket) {
@@ -4012,6 +4078,7 @@ export async function proxyManagedAgents(
     "x-opencomputer-agent-token",
     await mintManagedAgentsAssertion(env.OC_MANAGED_AGENTS_SECRET, caller),
   );
+  toBlue(facts);
   if (family?.forward) {
     return family.forward({ request, method, suffix, target, headers });
   }

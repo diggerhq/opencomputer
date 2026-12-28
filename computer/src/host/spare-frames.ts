@@ -5,7 +5,7 @@
 // session ''. A runner with no record has no thread to ask anything for: its
 // state (`spare`), its telemetry and its replies to the host's calls are read;
 // a request gets its answer with an error, at once, and nothing else is read.
-// From the moment it is bound its key is its record's (start-runner.ts), so
+// From the moment it is bound its session is its record's (start-runner.ts), so
 // what it asks for between the bind and the claim's answer is that thread's.
 
 import type { HostToRunner, RunnerToHost } from '../protocol.js';
@@ -16,10 +16,18 @@ export const NO_THREAD = 'this runner serves no thread';
 const ANSWERS = {
   token: 'token',
   'secret-request': 'secret-asked',
+  'connection-request': 'connection-asked',
   preview: 'previewed',
   unpreview: 'previewed',
   checkout: 'checked-out',
+  'deps-add': 'deps-added',
 } as const;
+
+/**
+ * A runner's request as the gateway gets it (work 080): from the session the host serves on that runner's socket. A
+ * `sessionId` the runner wrote itself is overwritten, so a thread asks for secrets or connections only for itself.
+ */
+export const relayed = <M extends Extract<RunnerToHost, { t: 'secret-request' | 'connection-request' }>>(m: M, sessionId: string) => ({ ...m, sessionId });
 
 /** True for what a runner with no thread is heard on. A `report` is not among them: start-runner.ts stops the runner that sends one. */
 export const spareMay = (m: RunnerToHost) => m.t === 'spare' || m.t === 'telemetry' || m.t === 'reply';

@@ -1,7 +1,7 @@
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import { LIVE_SUBPROTOCOL, PRINCIPAL_HEADER, type LiveAttachment, type Principal, type ServerFrame } from "../src/actors/live/contract.js";
+import { DELTA_BACKLOG_BYTES, LIVE_SUBPROTOCOL, PRINCIPAL_HEADER, type LiveAttachment, type Principal, type ServerFrame } from "../src/actors/live/contract.js";
 import type { LiveDurableObject } from "../src/actors/live/durable-object.js";
 import type { FakeComputer, FakeSessionLog } from "./fixtures/live-test-worker.js";
 
@@ -231,6 +231,51 @@ describe("Live: the feed", () => {
 });
 
 describe("Live: a session", () => {
+  it("retries a failed initial watch once and reconnects only the failed reader", async () => {
+    const org = "org_watch_retry";
+    const live = liveOf(org);
+    const computer = bindings.COMPUTERS.getByName(org);
+    const first = await connect(org);
+    const second = await connect(org);
+    const stream = "deltas:cs_retry";
+    await computer.failWatches(1);
+    first.send({ t: "sub", stream });
+    await first.next("subd");
+    await expect.poll(() => computer.calls()).toHaveLength(2);
+    await computer.failWatches(2);
+    second.send({ t: "sub", stream });
+    await second.next("subd");
+    expect(await second.end()).toMatchObject({ code: 4008 });
+    expect(await computer.calls()).toHaveLength(4);
+    const push = { epoch: 1, deltas: [{ type: "text", turnId: "tn_1", data: { blockId: "b1", text: "x" }, offset: 0 }] };
+    expect(await live.publish(stream, push)).toMatchObject({ watched: true });
+    expect(await first.next("delta")).toMatchObject({ data: { text: "x" } });
+    first.send({ t: "unsub", stream });
+    await first.sync();
+    expect(await live.publish(stream, push)).toMatchObject({ watched: false });
+  });
+
+  it("answers a deltas publish with whether a socket reads the stream", async () => {
+    const org = "org_watched";
+    const live = liveOf(org);
+    await bindings.SESSION_LOG.getByName("cs_w").set({ head: "e1.1.1" });
+    const push = { epoch: 1, deltas: [{ type: "text", turnId: "tn_1", data: { blockId: "b1", text: "x" }, offset: 0 }] };
+    expect(await live.publish("deltas:cs_w", push)).toEqual({ head: "", watched: false });
+    const client = await connect(org);
+    // The events stream alone is not a reader of live text.
+    client.send({ t: "sub", stream: "events:cs_w" });
+    await client.next("subd");
+    expect(await live.publish("deltas:cs_w", push)).toEqual({ head: "", watched: false });
+    client.send({ t: "sub", stream: "deltas:cs_w" });
+    await client.next("subd");
+    // Indexed before the Computer hears the watch: a publish that follows the watch finds the reader.
+    await expect.poll(() => bindings.COMPUTERS.getByName(org).calls()).toHaveLength(1);
+    expect(await live.publish("deltas:cs_w", push)).toEqual({ head: "", watched: true });
+    expect(await live.publish("deltas:cs_other", push)).toEqual({ head: "", watched: false });
+    client.send({ t: "unsub", stream: "deltas:cs_w" });
+    await expect.poll(() => live.publish("deltas:cs_w", push)).toEqual({ head: "", watched: false });
+  });
+
   it("takes the lease, pushes events and deltas, and resumes by cursor after a reconnect", async () => {
     const org = "org_session";
     const live = liveOf(org);
@@ -442,6 +487,100 @@ describe("Live: a session", () => {
   });
 });
 
+describe("Live: a viewer that does not read (design 029, 3.5)", () => {
+  it("sends one gap per skipped block, every event and the requested snapshot without slowing another reader", async () => {
+    const org = "org_backlog";
+    const live = liveOf(org);
+    const slow = await connect(org);
+    // The pinned runtime has no `bufferedAmount`; Cloudflare's has.
+    const holds = (bytes: number) =>
+      runInDurableObject(live, (_o, state) => {
+        const socket = state.getWebSockets().find((s) => (s.deserializeAttachment() as LiveAttachment).c === slowId)!;
+        Object.defineProperty(socket, "bufferedAmount", { value: bytes, configurable: true });
+      });
+    const slowId = (slow.frames.find((f) => f.t === "ready") as { connectionId: string }).connectionId;
+    const healthy = await connect(org);
+    for (const c of [slow, healthy]) {
+      for (const stream of ["deltas:cs_slow", "events:cs_slow"]) {
+        c.send({ t: "sub", stream });
+        await c.next("subd");
+      }
+    }
+    const publish = (offset: number, blockId = "b1", whole = false, text = "x") =>
+      live.publish("deltas:cs_slow", { epoch: 1, deltas: [{ type: "message.delta", turnId: "tn_1", data: { blockId, text }, offset, ...(whole ? { whole: true } : {}) }] });
+    const offsets = async (c: Client) => {
+      await c.sync();
+      return c.frames.flatMap((f) => (f.t === "delta" ? [f.whole ? "whole" : f.offset] : []));
+    };
+
+    await holds(DELTA_BACKLOG_BYTES);
+    await publish(0);
+    await holds(DELTA_BACKLOG_BYTES + 1);
+    await publish(1, "b1", false, "🙂");
+    await holds(1);
+    await publish(3);
+    await live.publish("events:cs_slow", { from: "e1.1.0", to: "e1.1.1", events: events(1) });
+    await slow.next("events");
+    expect(await offsets(slow)).toEqual([0, 3]);
+    // Even if the block falls silent, the end offset (UTF-16) tells the reader to ask.
+    expect(slow.frames.filter((f) => f.t === "delta")[1]).toMatchObject({ data: { blockId: "b1", text: "" } });
+    slow.send({ t: "block", session: "cs_slow", blockId: "b1" });
+    await slow.sync();
+
+    // The same id in another session cannot consume that request.
+    slow.send({ t: "sub", stream: "deltas:cs_other" });
+    await slow.next("subd");
+    await live.publish("deltas:cs_other", { epoch: 1, deltas: [{ type: "message.delta", turnId: "tn_2", data: { blockId: "b1", text: "abc" }, offset: 0, whole: true }] });
+    expect(await offsets(slow)).toEqual([0, 3, 3]);
+    await publish(0, "b1", true, "x🙂x");
+    expect(await offsets(slow)).toEqual([0, 3, 3, "whole"]);
+    await holds(0);
+    await publish(4);
+    expect(await offsets(slow)).toEqual([0, 3, 3, "whole", 4]);
+    expect(await offsets(healthy)).toEqual([0, 1, 3, "whole", 4]);
+
+    // An actual answer does not start a catch-up loop, even for another spectator.
+    healthy.send({ t: "block", session: "cs_slow", blockId: "b1" });
+    await healthy.sync();
+    await publish(0, "b1", true, "x".repeat(10_000));
+    await holds(DELTA_BACKLOG_BYTES + 10_000);
+    await publish(10_000);
+    await holds(DELTA_BACKLOG_BYTES + 11_000);
+    await publish(10_001);
+    expect((await offsets(slow)).slice(5)).toEqual(["whole", 10_000, 10_002]);
+
+    // First fragments are whole too. They must not raise the limit indefinitely.
+    await holds(0);
+    await publish(0, "b2", true, "x".repeat(10_000));
+    await holds(DELTA_BACKLOG_BYTES + 1);
+    await publish(0, "b3", true, "y".repeat(10_000));
+    expect((await offsets(slow)).slice(-2)).toEqual(["whole", 10_000]);
+    expect(slow.frames.at(-2)).toMatchObject({ data: { blockId: "b3", text: "" } });
+    expect(slow.closed).toBeNull();
+  });
+
+  it("bounds notices and unanswered block requests during a long pause", async () => {
+    const live = liveOf("org_paused");
+    const c = await connect("org_paused");
+    c.send({ t: "sub", stream: "deltas:cs_one" });
+    await c.next("subd");
+    await runInDurableObject(live, (_o, state) => {
+      Object.defineProperty(state.getWebSockets()[0]!, "bufferedAmount", { value: DELTA_BACKLOG_BYTES + 1 });
+    });
+    const blocks = Array.from({ length: 150 }, (_, i) => ({
+      type: "message.delta", turnId: "tn_1", data: { blockId: String(i), text: "abc" }, offset: 0, whole: true,
+    }));
+    await live.publish("deltas:cs_one", { epoch: 1, deltas: blocks });
+    await c.sync();
+    expect(c.frames.filter((f) => f.t === "delta")).toHaveLength(128);
+    for (const { data } of blocks) c.send({ t: "block", session: "cs_one", blockId: data.blockId });
+    await c.sync();
+    await live.publish("deltas:cs_one", { epoch: 1, deltas: [blocks[0]!, blocks[149]!] });
+    await c.sync();
+    expect(c.frames.filter((f) => f.t === "delta" && f.whole)).toMatchObject([{ data: { blockId: "149" } }]);
+  });
+});
+
 describe("Live: revoke", () => {
   it("closes the sockets of a revoked credential, by revoke and by the periodic check", async () => {
     const org = "org_revoke";
@@ -478,5 +617,75 @@ describe("Live: revoke", () => {
     await client.sync();
     client.send({ t: "auth", token: "other" });
     expect(await client.end()).toMatchObject({ code: 4003 });
+  });
+});
+
+describe("Live: a client from before threads had parents (org/legacy-projection.ts)", () => {
+  it("a socket that did not announce `things` is sent the range as tracks and places; one that did, as it is", async () => {
+    const live = liveOf("org_legacy");
+    const old = await connect("org_legacy", member("org_legacy"));
+    const response = await upgrade("org_legacy", member("org_legacy"));
+    const now = new Client(response.webSocket!);
+    now.send({ t: "hello", protocol: 1, things: true });
+    expect(await now.next("ready")).toMatchObject({ protocol: 1 });
+    old.send({ t: "sub", stream: "feed", kinds: ["session", "place", "track"] });
+    now.send({ t: "sub", stream: "feed" });
+    await old.next("subd");
+    await now.next("subd");
+    await live.publish("feed", {
+      from: "f1.1",
+      to: "f1.2",
+      rows: [
+        { kind: "session", id: "cs_1", version: 2, audience: "org" },
+        { kind: "need", id: "nd_1", version: 2, audience: "org" },
+      ],
+      gone: [{ kind: "note", id: "nt_1", audience: "org" }],
+      legacy: {
+        rows: [
+          { kind: "session", id: "cs_1", version: 2, audience: "org", role: "track" },
+          { kind: "place", id: "cs_1", version: 2, audience: "org" },
+          { kind: "track", id: "trk_1", version: 2, audience: "org" },
+          { kind: "place", id: "cs_2", version: 2, audience: "member:user_9" },
+          { kind: "doc", id: "trk_1", version: 2, audience: "org" },
+        ],
+        gone: [{ kind: "track", id: "trk_2", audience: "org" }],
+      },
+      version: 2,
+    });
+    expect(await old.next("feed")).toMatchObject({
+      from: "f1.1",
+      to: "f1.2",
+      rows: [
+        { kind: "session", id: "cs_1", version: 2, role: "track" },
+        { kind: "place", id: "cs_1", version: 2 },
+        { kind: "track", id: "trk_1", version: 2 },
+      ],
+      gone: [{ kind: "track", id: "trk_2" }],
+    });
+    const frame = await now.next("feed");
+    expect(frame.rows).toEqual([
+      { kind: "session", id: "cs_1", version: 2 },
+      { kind: "need", id: "nd_1", version: 2 },
+    ]);
+    expect(frame.gone).toEqual([{ kind: "note", id: "nt_1" }]);
+  });
+
+  it("a range with no such copy (Org does not send one yet) goes to both as it is", async () => {
+    const live = liveOf("org_legacy_none");
+    const old = await connect("org_legacy_none", member("org_legacy_none"));
+    const response = await upgrade("org_legacy_none", member("org_legacy_none"));
+    const now = new Client(response.webSocket!);
+    now.send({ t: "hello", protocol: 1, things: true });
+    await now.next("ready");
+    old.send({ t: "sub", stream: "feed" });
+    now.send({ t: "sub", stream: "feed" });
+    await old.next("subd");
+    await now.next("subd");
+    await live.publish("feed", { from: "f1.1", to: "f1.2", rows: [{ kind: "place", id: "cs_1", version: 2, audience: "org" }], gone: [{ kind: "track", id: "trk_2", audience: "org" }], version: 2 });
+    for (const client of [old, now]) {
+      const frame = await client.next("feed");
+      expect(frame.rows).toEqual([{ kind: "place", id: "cs_1", version: 2 }]);
+      expect(frame.gone).toEqual([{ kind: "track", id: "trk_2" }]);
+    }
   });
 });

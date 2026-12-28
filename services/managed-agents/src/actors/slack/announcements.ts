@@ -24,7 +24,7 @@ type History = SlackResult & {
   response_metadata?: { next_cursor?: string };
 };
 
-export async function announce(sql: Sql, slack: Slack, child: { sessionId: string; parent: string; brief: string }): Promise<{ threadKey: string }> {
+export async function announce(sql: Sql, slack: Slack, child: { sessionId: string; parent: string; brief: string }): Promise<{ threadKey: string | null }> {
   const known = threads.keyOf(sql, child.sessionId);
   if (known) return { threadKey: known };
   const parentKey = threads.keyOf(sql, child.parent);
@@ -46,8 +46,8 @@ export async function announce(sql: Sql, slack: Slack, child: { sessionId: strin
     ts = sent.ts;
   }
   const threadKey = sessionKey(parent.teamId, parent.channelId, ts);
-  threads.put(sql, threadKey, child.sessionId);
-  return { threadKey };
+  // Null: a person wrote under the brief before it was recorded, and the session that message started has the thread.
+  return { threadKey: threads.put(sql, threadKey, child.sessionId) === child.sessionId ? threadKey : null };
 }
 
 /** The ts of the brief an earlier try posted for the session, if Slack has it. Throws when the history could not be read. */

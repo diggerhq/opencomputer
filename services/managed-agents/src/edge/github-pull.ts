@@ -69,25 +69,6 @@ export function pullPub(fullName: string, pr: Pull, checks: string | null, at: n
   return { url, state, checks, title: pr.title, at, head, draft: typeof pr.draft === "boolean" ? pr.draft : null, base, sha: merged ? str(pr.merge_commit_sha) : null };
 }
 
-/** A check run's conclusions that do not hold a merge back. */
-const CLEAN = new Set(["success", "neutral", "skipped"]);
-
-/**
- * The check runs of a commit, as a merge takes them: `failing` names the first that did not pass,
- * `running` the first not finished. Read at the click, since what the surface last heard may be of
- * an older commit. `unknown`: GitHub would not say, and its own rules decide.
- */
-export async function checksOf(github: RepoCall, sha: string): Promise<{ state: "clean" | "unknown" } | { state: "failing" | "running"; name: string }> {
-  const response = await github(`/commits/${sha}/check-runs?per_page=100&filter=latest`).catch(() => null);
-  if (!response?.ok) return { state: "unknown" };
-  const runs = ((await response.json().catch(() => null)) as { check_runs?: { name?: string; status?: string; conclusion?: string | null }[] } | null)?.check_runs ?? [];
-  const failing = runs.find((r) => r.status === "completed" && !CLEAN.has(r.conclusion ?? ""));
-  if (failing) return { state: "failing", name: failing.name ?? "a check" };
-  const running = runs.find((r) => r.status !== "completed");
-  if (running) return { state: "running", name: running.name ?? "a check" };
-  return { state: "clean" };
-}
-
 /** The methods in the order tried: the first the repository allows. */
 const METHODS: MergeMethod[] = ["squash", "merge", "rebase"];
 

@@ -98,12 +98,13 @@ RUN : "${GO_VERSION:?}" "${UV_VERSION:?}" "${GH_VERSION:?}" \
 ARG CODEX_VERSION
 ARG CLAUDE_CODE_VERSION
 ARG OPENCOMPUTER_CLI_VERSION
-RUN : "${CODEX_VERSION:?}" "${CLAUDE_CODE_VERSION:?}" "${OPENCOMPUTER_CLI_VERSION:?}" \
+ARG LIM_CLI_VERSION
+RUN : "${CODEX_VERSION:?}" "${CLAUDE_CODE_VERSION:?}" "${OPENCOMPUTER_CLI_VERSION:?}" "${LIM_CLI_VERSION:?}" \
  && npm install -g --no-audit --no-fund \
-      "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@opencomputer/cli@${OPENCOMPUTER_CLI_VERSION}" \
+      "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@opencomputer/cli@${OPENCOMPUTER_CLI_VERSION}" "lim@${LIM_CLI_VERSION}" \
  && npm install -g --prefix /usr/local/lib/codex --no-audit --no-fund "@openai/codex@${CODEX_VERSION}" \
  && rm -rf /root/.npm /root/.cache \
- && claude --version && /usr/local/bin/opencomputer --version && /usr/local/lib/codex/bin/codex --version
+ && claude --version && /usr/local/bin/opencomputer --version && lim --version && /usr/local/lib/codex/bin/codex --version
 
 # ---- user and config
 # agent is uid and gid 1500, as on every computer (`--userns=keep-id` maps the

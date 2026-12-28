@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
 import { randomToken } from "../src/crypto/seal.js";
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
-import { CALVIN_PROTOCOL_VERSION } from "../src/host-protocol/frames.js";
 import { encodeInstallState } from "../src/slack-api/web-api.js";
 import { SLACK_BOT_TOKEN } from "./fixtures/computer-fakes.mjs";
 import { linkSlack } from "./fixtures/computer-link.js";
@@ -108,7 +107,8 @@ describe("computer routes", () => {
     const welcomed = nextMessage(socket, "welcome");
     socket.send(JSON.stringify({ t: "hello", protocol: 6, hostId: ACCOUNT, version: "test", sessions: [] }));
     const welcome = await welcomed;
-    expect(welcome).toMatchObject({ protocol: CALVIN_PROTOCOL_VERSION, people: [], credentials: { slackBotToken: "" } });
+    // A host at protocol 6 is welcomed at 6 (the agreed protocol: min of the two; work 168).
+    expect(welcome).toMatchObject({ protocol: 6, people: [], credentials: { slackBotToken: "" } });
     // No managed key bound for the organization yet: the shared key, on Anthropic.
     expect(welcome.credentials.anthropicBaseUrl).toBeUndefined();
     // Telemetry is off (work 054: no TELEMETRY_SIGNING_KEY): no host credential.
@@ -233,8 +233,20 @@ describe("computer routes", () => {
     expect((await row())?.state).toBe("parked");
 
     await inside((instance) => void (instance.admission = async () => ({ deliver: true })));
+    // A trial with no plan connected, or billing that cannot answer: asleep too, and said so.
+    await inside((instance) => void (instance.needsSubscription = async () => true));
+    expect(await org().wireWake()).toBe("asleep");
+    await inside((instance) => void (instance.needsSubscription = async () => Promise.reject(new Error("billing down"))));
+    expect(await org().wireWake()).toBe("asleep");
+    expect((await row())?.state).toBe("parked");
+
+    await inside((instance) => void (instance.needsSubscription = async () => false));
     expect(await org().wireWake()).toBe("waking");
     expect((await row())?.state).toBe("waking");
+    // On its way up: in use, so it does not park.
+    await inside((instance) => instance.put("lastActivityAt", "0"));
+    expect(await org().wireWake()).toBe("waking");
+    expect(Number(await inside((instance) => instance.setting("lastActivityAt")))).toBeGreaterThan(0);
   });
 
   it("unpaid (work 086): retries a DM that failed, parks despite preview traffic, counts the VM gone only once it is", async () => {
@@ -385,7 +397,7 @@ describe("computer routes", () => {
     const socket = upgraded.webSocket!;
     socket.accept();
     const first = nextMessage(socket, "welcome");
-    socket.send(JSON.stringify({ t: "hello", protocol: CALVIN_PROTOCOL_VERSION, hostId: ORG, version: "test", sessions: [], journals: [] }));
+    socket.send(JSON.stringify({ t: "hello", protocol: 8, hostId: ORG, version: "test", sessions: [], journals: [] }));
     await first;
 
     // A repository connected later: the refresh's welcome carries the previews key as the first one would.
@@ -412,7 +424,7 @@ describe("computer routes", () => {
     const socket = upgraded.webSocket!;
     socket.accept();
     const first = nextMessage(socket, "welcome");
-    socket.send(JSON.stringify({ t: "hello", protocol: CALVIN_PROTOCOL_VERSION, hostId: ORG, version: "test", sessions: [], journals: [] }));
+    socket.send(JSON.stringify({ t: "hello", protocol: 8, hostId: ORG, version: "test", sessions: [], journals: [] }));
     await first;
 
     // Checked just now: a drain does not look again.
@@ -475,6 +487,24 @@ describe("computer routes", () => {
     ]);
   });
 
+
+  it("serves the Slack-native Connect page with no state change, and takes the link only by form post (work 080)", async () => {
+    const page = await SELF.fetch(`${ORIGIN}/v1/computer/connect`);
+    expect(page.status).toBe(200);
+    expect(page.headers.get("cache-control")).toBe("no-store");
+    const csp = page.headers.get("content-security-policy") ?? "";
+    expect(csp).toMatch(/script-src 'nonce-[0-9a-f]{64}'/);
+    expect(csp).toContain("form-action 'self'");
+    expect(await page.text()).toContain("location.hash");
+
+    const post = (body: string) =>
+      SELF.fetch(`${ORIGIN}/v1/computer/connect`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
+    // Malformed, unknown and pool links are refused before any computer is asked.
+    expect((await post("org=local&link=short")).status).toBe(404);
+    expect((await post(`org=local&link=${"a".repeat(43)}`)).status).toBe(404);
+    expect((await post(`org=pool_x&link=${"a".repeat(43)}`)).status).toBe(404);
+    expect((await post("x".repeat(4096))).status).toBe(404);
+  });
 });
 
 /** Another organization with `teamId` linked, approved by `installer`. */

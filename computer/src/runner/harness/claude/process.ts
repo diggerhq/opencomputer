@@ -15,7 +15,7 @@ import { type CanUseTool, type EffortLevel, type HookCallbackMatcher, type HookE
 import type { Inbox } from './inbox.js';
 import { DEFAULT_EFFORT } from '../../../tiers.js';
 import { SYSTEM_APPEND } from '../../system-prompt.js';
-import { READ_THREAD_TOOL } from '../../threads.js';
+import { READ_TOOLS } from '../../threads.js';
 import { workspacePrompt } from './workspace-prompt.js';
 
 export interface HarnessSpec {
@@ -32,13 +32,15 @@ export interface HarnessSpec {
   calvin: McpSdkServerConfigWithInstance;
   /** Compaction's keep-list and summary hooks (compaction.ts). */
   hooks?: Partial<Record<HookEvent, HookCallbackMatcher[]>>;
-  /** A fork of `sdkSessionId` under this new id; the conversation it resumes is left as it was (shadow.ts). */
-  forkTo?: string;
+  /** A conversation under this new id: a fork of `sdkSessionId`, which is left as it was, or without one a new conversation (shadow.ts). */
+  newId?: string;
   /** While true, every permission is denied without asking (a fork nobody watches). */
   deny?: () => boolean;
+  /** Its whole system prompt, with no tool but `calvin`'s and no project settings: a person's actor (../../actor.ts). */
+  only?: string;
 }
 
-const DENIED = { behavior: 'deny', message: 'Not now: this conversation is being compacted.' } as const;
+const DENIED = { behavior: 'deny', message: 'Not now: this session is being compacted.' } as const;
 
 /** What a spare is started with: everything but the session. */
 export type SpareSpec = Pick<HarnessSpec, 'canUseTool' | 'calvin' | 'hooks'>;
@@ -54,6 +56,10 @@ function shared(h: SpareSpec, fast = true): Options {
     allowDangerouslySkipPermissions: true,
     includePartialMessages: true,
     agentProgressSummaries: true,
+    // Every agent has its own stop (the panel's button, `subagents.stop`,
+    // `!stop agents`), so an interrupt stops the turn only: without this
+    // Claude Code kills every background agent with it (work 172).
+    perTaskStopAffordance: true,
     // A spare parks at the default; a claim or `!effort` moves it.
     effort: DEFAULT_EFFORT,
     canUseTool: h.canUseTool,
@@ -81,14 +87,26 @@ function shared(h: SpareSpec, fast = true): Options {
     },
     hooks: h.hooks,
     mcpServers: { calvin: h.calvin },
-    // Reading a thread the gateway already checked never asks (021 D9); posting does, outside bypass.
-    allowedTools: [READ_THREAD_TOOL],
+    // Reading a thread or its links, which the gateway already checked, never asks (021 D9); posting does, outside bypass.
+    allowedTools: [...READ_TOOLS],
+    // Only a person changes a thread's mode. In plan mode Claude Code asks before nearly every command,
+    // and it lets the agent enter it unasked, even from bypass. `!mode plan` still plans.
+    disallowedTools: ['EnterPlanMode'],
   };
 }
+
+/** A new id for the conversation, where the spec names one. */
+const under = ({ newId, sdkSessionId }: HarnessSpec): Pick<Options, 'sessionId' | 'forkSession'> => (newId ? { sessionId: newId, ...(sdkSessionId ? { forkSession: true } : {}) } : {});
 
 export function startHarness(inbox: Inbox, h: HarnessSpec): Query {
   const canUseTool: CanUseTool = h.deny ? async (name, input, opts) => (h.deny!() ? DENIED : h.canUseTool(name, input, opts)) : h.canUseTool;
   const base = shared({ ...h, canUseTool }, h.fast);
+  if (h.only) {
+    return query({
+      prompt: inbox,
+      options: { ...base, systemPrompt: h.only, tools: [], settingSources: [], allowedTools: ['mcp__calvin'], cwd: h.cwd, resume: h.sdkSessionId, ...under(h), permissionMode: h.mode, model: h.model, effort: h.effort },
+    });
+  }
   // The fork's AGENTS.md in the system prompt, where its cache is shared across sessions (workspace-prompt.ts).
   const ws = workspacePrompt(h.cwd);
   return query({
@@ -103,7 +121,7 @@ export function startHarness(inbox: Inbox, h: HarnessSpec): Query {
         : {}),
       cwd: h.cwd,
       resume: h.sdkSessionId,
-      ...(h.forkTo ? { forkSession: true, sessionId: h.forkTo } : {}),
+      ...under(h),
       permissionMode: h.mode,
       // Explicit default: without one the SDK takes the account's default, which
       // for a setup-token on the VM is Sonnet. `!model <id>` or MODEL override it.

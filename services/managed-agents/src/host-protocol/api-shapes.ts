@@ -51,6 +51,8 @@ export interface CalvinDelta {
   data: unknown;
   offset: number;
   whole?: boolean;
+  /** The last seq of the session's journal the runner had reported when it made this: the delta belongs after it (design 029, 4.3.1). */
+  afterSeq?: number;
   /** When the runner made it, and when each hop passed it on (epoch ms; design 022, 8.2). */
   at?: number;
   hops?: { h?: number; c?: number; l?: number };

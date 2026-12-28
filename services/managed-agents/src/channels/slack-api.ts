@@ -84,7 +84,8 @@ export interface SlackConversation {
   isArchived: boolean;
 }
 
-async function slackRequest(
+/** One Slack call. Throws a classified `SlackApiError`, or a plain error when the transport failed or timed out. */
+export async function slackRequest(
   token: string,
   method: string,
   body: Record<string, unknown>,

@@ -32,7 +32,7 @@ if (!port || (key && !cert)) {
 const calls = [];
 /** @type {string[]} */
 const turns = [];
-const ASK = /call ([a-z_]+) (\{[^\n]*\})/;
+const ASK = /call ([a-z_]+) (\{[^\n]*\})/g;
 
 const textOf = (content) =>
   typeof content === 'string' ? content : Array.isArray(content) ? content.map((b) => (b.type === 'text' ? b.text : b.type === 'tool_result' ? textOf(b.content) : '')).join('\n') : '';
@@ -47,7 +47,7 @@ function answer(j) {
     if (call) call.result = textOf(result.content);
     return { text: 'done' };
   }
-  const m = ASK.exec(textOf(last?.content));
+  const m = [...textOf(last?.content).matchAll(ASK)].at(-1); // the last: a session begun anew quotes its earlier messages first
   const tool = m && (j.tools ?? []).find((t) => t.name === m[1] || t.name.endsWith(`__${m[1]}`));
   if (!m || !tool) return { text: 'ok' };
   const call = { id: `toolu_${calls.length + 1}`, tool: tool.name, input: JSON.parse(m[2]) };

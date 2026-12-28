@@ -1593,7 +1593,7 @@ export interface ProjectServiceAttachment {
 
 /**
  * Who a computer grant is for (work 080): one Slack thread
- * (`subject` = its session key), one Slack user (`subject` = their Slack user id),
+ * (`subject` = its session key, or its `cs_` id), one Slack user (`subject` = their Slack user id),
  * or everyone on the organization's computer (`subject` = "").
  */
 export type ComputerGrantScope = "session" | "user" | "everyone";
@@ -1611,6 +1611,17 @@ export interface ComputerServiceAttachment {
   grantedBy: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/** One of a person's connections the computer can use, and where it is granted (`!connections`). */
+export interface OwnComputerConnection {
+  connectionId: string;
+  service: string;
+  label: string;
+  displayName?: string;
+  /** Which of the person's identities owns it: their Slack user (`slack:<id>`) or their dashboard user. */
+  ownerUserId: string;
+  grants: Array<{ scope: ComputerGrantScope; subject: string }>;
 }
 
 // ── Model access (work 011) ─────────────────────────────────────────────────

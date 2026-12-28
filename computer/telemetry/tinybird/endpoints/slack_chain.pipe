@@ -1,0 +1,268 @@
+DESCRIPTION >
+    Design 029 4.8, step 0c: what a person in Slack waits for, `[since, until)`, from raw timestamps. One row per `moment`, `start` and `split`: `n`, p50, p95, p99 and max in ms, and what is not in them: `missing` (a time that should be there is not), `negative` (the clocks disagree: left out of the percentiles), `failed` and `rate_limited` calls. `start` is what the message found: `cold` (no machine to take it: `dispatch.parked`), `new` (the runner's first turn), `warm`, `unknown` (it never reached a runner that says which message it has), `held` (acknowledged twice: it waited for someone to allow its sender, so its times hold that person's wait and stay out of the other rows). The join: a message's `tn_` id is `dispatch_id` on `ack.done` and `dispatch.*` and `public_turn_id` on the runner's `delivery.received`, `prompt.pushed`, `input.delivered` and `turn.started`; `turn_id` joins the turn's writes, files and cards. A steer has the first three alone and starts no turn, so it is in `send_to_input` (`split = steer`) and in no reply moment. Only Slack threads: the gateway's rows by `surface`, the runner's by having the `session_key` of one of those, whatever that key looks like; rows from before 0b by the Slack key all of them had. And for messages only people's: agents and schedules send no Slack message, and an agent's post into another thread (`ack.done` with `by = agent`) is nobody's wait. Felt moments: `send_to_status`, `send_to_input`, `send_to_first_text`, `send_to_final`, `start_to_first_text`, `text_lag` (oldest text in a write heard → confirmed), `end_to_final`, `file_shown` (`split`: size), `card_shown`. Hops, in order: `hop_received`, `hop_accepted`, `hop_sent`, `hop_runner`, `hop_pushed`, `hop_started`, `hop_input`, `hop_first_heard`, `hop_filters`, `hop_flush`, `hop_slack`. `call_*` is every Slack call by kind, whose `event_id` is the operation's id. `one_clock` is false where the two times come from two machines, so the difference carries their clocks' error. Never add percentiles: a longer moment has its own row. Read a window that ended some hours ago, or running turns count as missing. Slack's answer stands for what was shown; when a client painted it is not known. Rows from before the stamps shipped count as missing where they lack one. Synthetic traffic is excluded unless `include_synthetic`.
+
+TOKEN "calvin_read" READ
+
+NODE sc_slack
+DESCRIPTION >
+    The sessions the gateway says are Slack's: the key of each of its rows with `surface = 'slack'`. Every other row is let in by its session being one of these, not by what its key looks like: the runner's key is the same session id after design 029 W1, and it does not know Slack. By the key alone, which the table is sorted by: belonging by a message's `tn_` id is in `data`, and reading that for every row made seven days too slow to answer.
+SQL >
+    %
+    SELECT DISTINCT session_key AS session
+    FROM calvin_events
+    WHERE
+        service_name = 'gateway'
+        AND surface = 'slack'
+        AND session_key != ''
+        AND event_name IN ('ack.done', 'dispatch.parked', 'dispatch.sent')
+        AND occurred_at >= {{ DateTime(since, required=True) }}
+        AND occurred_at < {{ DateTime(until, required=True) }} + INTERVAL 6 HOUR
+        {% if defined(org_id) %} AND org_id = {{ String(org_id) }} {% end %}
+
+NODE sc_events
+DESCRIPTION >
+    The window and six hours after it, for the ends of turns that started in it; what a moment starts at is kept to the window in `sc_units`.
+SQL >
+    %
+    SELECT event_name, toUnixTimestamp64Milli(occurred_at) AS at, dispatch_id, turn_id, duration_ms, outcome, data
+    FROM calvin_events
+    WHERE
+        event_name IN ('ack.done', 'dispatch.parked', 'dispatch.sent', 'delivery.received', 'prompt.pushed', 'input.delivered', 'turn.started', 'turn.ended', 'turn.closed', 'surface.call', 'file.posted', 'card.posted')
+        AND (
+            -- The gateway's rows say it themselves.
+            (service_name = 'gateway' AND surface = 'slack')
+            -- The others belong to a session the gateway named (`sc_slack`): the runner's rows, a write outside any turn, and a send from a gateway before 0b, which had the session id and no `surface`.
+            OR session_key IN (SELECT session FROM sc_slack)
+            -- Rows from before 0b: every service had the Slack key, and the acknowledgement no `tn_` id to belong by. No new row has such a key once the runner's is the session id.
+            OR position(session_key, ':') > 0
+        )
+        AND occurred_at >= {{ DateTime(since, required=True) }}
+        AND occurred_at < {{ DateTime(until, required=True) }} + INTERVAL 6 HOUR
+        {% if defined(org_id) %} AND org_id = {{ String(org_id) }} {% end %}
+        {% if not defined(include_synthetic) %} AND synthetic = false {% end %}
+    LIMIT 1 BY event_id
+
+NODE sc_calls
+SQL >
+    SELECT
+        turn_id,
+        at AS confirmed,
+        ifNull(JSONExtract(data, 'requested_at', 'Nullable(Int64)'), at - toInt64(ifNull(duration_ms, 0))) AS requested,
+        JSONExtractString(data, 'method') AS method,
+        multiIf(method IN ('chat.startStream', 'chat.appendStream', 'chat.stopStream'), 'stream', method IN ('chat.postMessage', 'chat.update'), 'edit', startsWith(method, 'files.'), 'file', method IN ('agents.sessions.setStatus', 'reactions.add'), 'status', 'other') AS kind,
+        JSONExtractString(data, 'status') = 'ok' AS ok,
+        JSONExtractBool(data, 'rate_limited') AS limited,
+        JSONHas(data, 'text_queued_ms') OR JSONHas(data, 'first_text_at') AS has_text,
+        ifNull(JSONExtract(data, 'first_text_at', 'Nullable(Int64)'), requested - JSONExtract(data, 'text_queued_ms', 'Nullable(Int64)')) AS heard,
+        JSONExtract(data, 'released_at', 'Nullable(Int64)') AS released,
+        JSONExtract(data, 'withheld_until', 'Nullable(Int64)') AS withheld_until
+    FROM sc_events
+    WHERE event_name = 'surface.call'
+
+NODE sc_first_text
+SQL >
+    SELECT
+        turn_id,
+        min(confirmed) AS shown,
+        argMin(heard, confirmed) AS heard,
+        argMin(released, confirmed) AS released,
+        argMin(requested, confirmed) AS requested
+    FROM sc_calls
+    WHERE has_text AND ok AND turn_id != ''
+    GROUP BY turn_id
+
+NODE sc_ends
+SQL >
+    SELECT
+        turn_id,
+        minOrNullIf(at, event_name = 'turn.started') AS started,
+        minOrNullIf(at, event_name = 'turn.ended') AS ended,
+        minOrNullIf(at, event_name = 'turn.closed') AS closed,
+        anyIf(outcome, event_name = 'turn.ended') = 'silent' AS silent,
+        anyIf(JSONExtractString(data, 'public_turn_id'), event_name = 'turn.started') AS id,
+        anyIf(JSONExtractInt(data, 'turn_seq'), event_name = 'turn.started') = 1 AS first
+    FROM sc_events
+    WHERE event_name IN ('turn.started', 'turn.ended', 'turn.closed') AND turn_id != ''
+    GROUP BY turn_id
+
+NODE sc_finals
+DESCRIPTION >
+    The last write the thread shows, between the harness's end and the runner's: what makes the reply whole.
+SQL >
+    SELECT c.turn_id AS turn_id, max(c.confirmed) AS final_at
+    FROM sc_calls AS c
+    INNER JOIN sc_ends AS e ON e.turn_id = c.turn_id
+    WHERE c.ok AND c.kind IN ('stream', 'edit') AND c.confirmed >= e.ended AND c.confirmed <= e.closed
+    GROUP BY c.turn_id
+
+NODE sc_parked
+SQL >
+    SELECT DISTINCT dispatch_id AS id FROM sc_events WHERE event_name = 'dispatch.parked' AND JSONExtractString(data, 'method') = 'turns.send' AND dispatch_id != ''
+
+NODE sc_turns
+SQL >
+    SELECT
+        e.turn_id AS turn_id,
+        e.id AS id,
+        e.started AS started,
+        e.ended AS ended,
+        e.silent AS silent,
+        multiIf(e.id != '' AND e.id IN (SELECT id FROM sc_parked), 'cold', e.first, 'new', 'warm') AS start,
+        nullIf(f.shown, 0) AS shown,
+        if(f.shown = 0, NULL, f.heard) AS heard,
+        if(f.shown = 0, NULL, f.released) AS released,
+        nullIf(f.requested, 0) AS requested,
+        nullIf(l.final_at, 0) AS final_at
+    FROM sc_ends AS e
+    LEFT JOIN sc_first_text AS f ON f.turn_id = e.turn_id
+    LEFT JOIN sc_finals AS l ON l.turn_id = e.turn_id
+    WHERE e.started IS NOT NULL
+
+NODE sc_messages
+DESCRIPTION >
+    One row per message of a person, by its `tn_` id; an acknowledgement from before it carried one is its own row (`id` empty), and joins nothing.
+SQL >
+    SELECT
+        id,
+        max(acked) AS acked,
+        max(refused) AS ack_failed,
+        min(sent_at) AS slack_sent,
+        min(received_at) AS received,
+        min(asked_at) AS asked,
+        min(confirmed_at) AS confirmed,
+        min(accepted_at) AS accepted,
+        min(dispatched_at) AS dispatched,
+        min(delivered_at) AS delivered,
+        min(pushed_at) AS pushed,
+        min(input_at) AS input,
+        max(steered) AS steer,
+        max(person) AS by_person,
+        sum(is_ack) > 1 AS held,
+        max(agent_ack) AS by_agent
+    FROM (
+        SELECT
+            event_name,
+            at,
+            if(event_name IN ('ack.done', 'dispatch.sent'), dispatch_id, JSONExtractString(data, 'public_turn_id')) AS id,
+            event_name = 'ack.done' AS acked,
+            acked AND outcome = 'failed' AS refused,
+            if(acked, ifNull(JSONExtract(data, 'slack_sent_at', 'Nullable(Int64)'), at - toInt64(duration_ms)), NULL) AS sent_at,
+            if(acked, JSONExtract(data, 'received_at', 'Nullable(Int64)'), NULL) AS received_at,
+            if(acked, ifNull(JSONExtract(data, 'requested_at', 'Nullable(Int64)'), at - JSONExtractInt(data, 'call_ms')), NULL) AS asked_at,
+            if(acked, at, NULL) AS confirmed_at,
+            if(event_name = 'dispatch.sent', at - JSONExtract(data, 'wait_ms', 'Nullable(Int64)'), NULL) AS accepted_at,
+            if(event_name = 'dispatch.sent', at, NULL) AS dispatched_at,
+            if(event_name = 'delivery.received', at, NULL) AS delivered_at,
+            if(event_name = 'prompt.pushed', at, NULL) AS pushed_at,
+            if(event_name = 'input.delivered', at, NULL) AS input_at,
+            event_name = 'prompt.pushed' AND JSONExtractBool(data, 'steer') AS steered,
+            event_name = 'prompt.pushed' AND JSONExtractString(data, 'by') = 'person' AS person,
+            acked AS is_ack,
+            acked AND JSONExtractString(data, 'by') = 'agent' AS agent_ack
+        FROM sc_events
+        WHERE event_name IN ('ack.done', 'delivery.received', 'prompt.pushed', 'input.delivered') OR (event_name = 'dispatch.sent' AND JSONExtractString(data, 'method') = 'turns.send')
+    )
+    GROUP BY id, if(id = '', toString(at), '')
+    HAVING NOT by_agent AND (acked OR (by_person AND id != ''))
+
+NODE sc_chain
+SQL >
+    SELECT
+        m.*,
+        t.turn_id AS turn_id,
+        t.started AS started,
+        t.silent AS silent,
+        t.shown AS shown,
+        t.heard AS heard,
+        t.final_at AS final_at,
+        multiIf(m.held, 'held', m.id != '' AND m.id IN (SELECT id FROM sc_parked), 'cold', t.turn_id != '', t.start, m.steer, 'warm', 'unknown') AS start,
+        if(m.steer, 'steer', 'turn') AS became
+    FROM sc_messages AS m
+    LEFT JOIN (SELECT * FROM sc_turns WHERE id != '' ORDER BY started LIMIT 1 BY id) AS t ON t.id = m.id
+
+NODE sc_units
+DESCRIPTION >
+    Every pair of times, one row each: `a` → `b`. A silent turn owes no reply, a steer starts none.
+SQL >
+    %
+    SELECT moment, start, split, one_clock, a, b, failed, limited
+    FROM (
+        SELECT u.1 AS moment, start, u.2 AS split, u.3 AS one_clock, u.4 AS a, u.5 AS b, u.6 AS failed, false AS limited, ifNull(slack_sent, pushed) AS anchor
+        FROM sc_chain
+        ARRAY JOIN arrayFilter(x -> x.7, [
+            ('send_to_status', '', false, slack_sent, confirmed, ack_failed, true),
+            ('send_to_input', became, false, slack_sent, input, false, acked),
+            ('send_to_first_text', '', false, slack_sent, shown, false, acked AND NOT steer AND NOT ifNull(silent, false)),
+            ('send_to_final', '', false, slack_sent, final_at, false, acked AND NOT steer AND NOT ifNull(silent, false)),
+            ('hop_received', '', false, slack_sent, received, false, acked),
+            ('hop_accepted', '', false, received, accepted, false, acked),
+            ('hop_sent', '', true, accepted, dispatched, false, true),
+            ('hop_runner', '', false, dispatched, delivered, false, true),
+            ('hop_pushed', '', true, delivered, pushed, false, true),
+            ('hop_started', '', true, pushed, started, false, NOT steer),
+            ('hop_input', became, true, if(steer, pushed, started), input, false, true)
+        ]) AS u
+        UNION ALL
+        SELECT u.1, start, '', true, u.2, u.3, false, false, started
+        FROM sc_turns
+        ARRAY JOIN [
+            ('start_to_first_text', started, shown),
+            ('end_to_final', ended, final_at),
+            ('hop_filters', heard, released),
+            ('hop_flush', released, requested),
+            ('hop_slack', requested, shown)
+        ] AS u
+        WHERE NOT silent
+        UNION ALL
+        SELECT 'hop_first_heard', start, '', true, input, heard, false, false, ifNull(slack_sent, pushed)
+        FROM sc_chain
+        WHERE NOT steer AND turn_id != '' AND NOT silent
+        UNION ALL
+        SELECT 'text_lag', t.start, c.kind, true, ifNull(c.withheld_until, c.heard), if(c.ok, toNullable(c.confirmed), NULL), NOT c.ok, c.limited, c.requested
+        FROM sc_calls AS c
+        LEFT JOIN sc_turns AS t ON t.turn_id = c.turn_id
+        WHERE c.has_text
+        UNION ALL
+        SELECT concat('call_', kind), '', method, true, requested, if(ok, toNullable(confirmed), NULL), NOT ok, limited, requested
+        FROM sc_calls
+        WHERE kind != 'other'
+        UNION ALL
+        SELECT
+            'file_shown',
+            '',
+            multiIf(JSONExtractInt(data, 'bytes') < 1000000, 'under 1 MB', JSONExtractInt(data, 'bytes') < 10000000, '1 to 10 MB', 'over 10 MB'),
+            true,
+            ifNull(JSONExtract(data, 'called_at', 'Nullable(Int64)'), at - toInt64(duration_ms)),
+            if(JSONHas(data, 'called_at'), JSONExtract(data, 'slack_shown_at', 'Nullable(Int64)'), if(duration_ms IS NULL, NULL, at)),
+            false, false, at
+        FROM sc_events WHERE event_name = 'file.posted'
+        UNION ALL
+        SELECT 'file_stored', '', '', true, JSONExtract(data, 'called_at', 'Nullable(Int64)'), JSONExtract(data, 'store_ready_at', 'Nullable(Int64)'), false, false, at
+        FROM sc_events WHERE event_name = 'file.posted'
+        UNION ALL
+        SELECT 'card_shown', '', '', true, JSONExtract(data, 'called_at', 'Nullable(Int64)'), toNullable(at), false, false, at
+        FROM sc_events WHERE event_name = 'card.posted'
+    )
+    WHERE anchor < toUnixTimestamp64Milli(toDateTime64({{ DateTime(until, required=True) }}, 3))
+
+NODE endpoint
+SQL >
+    SELECT
+        moment,
+        if(start = '', 'all', start) AS start,
+        split,
+        any(one_clock) AS one_clock,
+        toInt64(countIf(counted)) AS n,
+        if(n = 0, NULL, quantileExactIf(0.5)(assumeNotNull(ms), counted)) AS p50,
+        if(n = 0, NULL, quantileExactIf(0.95)(assumeNotNull(ms), counted)) AS p95,
+        if(n = 0, NULL, quantileExactIf(0.99)(assumeNotNull(ms), counted)) AS p99,
+        if(n = 0, NULL, maxIf(assumeNotNull(ms), counted)) AS max,
+        toInt64(countIf(ms IS NULL AND NOT bad)) AS missing,
+        toInt64(countIf(ifNull(ms < 0, false) AND NOT bad)) AS negative,
+        toInt64(countIf(bad)) AS failed,
+        toInt64(countIf(limited)) AS rate_limited
+    FROM (SELECT moment, start, split, one_clock, failed AS bad, limited, b - a AS ms, ifNull(ms >= 0, false) AND NOT bad AS counted FROM sc_units)
+    GROUP BY moment, start, split
+    ORDER BY moment, start, split
+
+TYPE ENDPOINT

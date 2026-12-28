@@ -18,7 +18,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import https from 'node:https';
 import path from 'node:path';
 import { modelKey } from '../model-key.js';
-import type { ModelRoute } from '../protocol.js';
+import type { ModelRoutes } from '../gateway-protocol.js';
 
 /** Where the stand-in listens, on the host's loopback. */
 const MODEL_PORT = 18443;
@@ -31,7 +31,7 @@ export interface CheckModel {
   control: string;
   api: string;
   /** The route every session of the check runs on. */
-  route: ModelRoute;
+  route: ModelRoutes['claude'];
   /** The tool calls the stand-in made, with the results it was given. */
   calls(): Promise<ModelCall[]>;
   /** Per turn the stand-in answered, the text of the person's messages it was sent, earlier turns' too. */

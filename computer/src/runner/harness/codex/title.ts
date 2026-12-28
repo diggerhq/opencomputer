@@ -1,9 +1,9 @@
 // A Codex session's display name (work 093), as claude/title.ts is Claude
-// Code's, but in one stage: Codex writes no title of its own over the
-// app-server, so the thread keeps its opening message until people have sent
-// `TITLE_AFTER` messages; then a one-off thread on the same app-server names
-// it, and `thread/name/set` keeps the name in the thread, so a runner that
-// restarts reads it back instead of asking again.
+// Code's: a one-off thread on the same app-server names it after the first
+// turn (work 177), and again once people have sent `TITLE_AFTER` messages,
+// given the name it has to keep if it still fits; `thread/name/set` keeps the
+// final name in the thread, so a runner that restarts reads it back instead
+// of asking again.
 //
 // Invariants:
 // - it never fails: no title is an answer (the one before stays);
@@ -11,7 +11,7 @@
 //   session's model and credentials, has no tools and is let go when done.
 
 import { log } from '../../../log.js';
-import { cleanTitle, conversation, type Naming, type Said, TITLE_AFTER, TITLE_PROMPT } from '../title.js';
+import { askFor, cleanTitle, conversation, type Naming, type Said, TITLE_AFTER, TITLE_PROMPT } from '../title.js';
 import type { Wire } from './app-server.js';
 import { PROVIDER } from './config.js';
 
@@ -39,14 +39,14 @@ export function said(turns: { items?: Item[] }[]): Said[] {
   );
 }
 
-/** `thread`'s title after a turn: its name once it has one, nothing while it is short. Undefined on any failure. */
-export async function nameThread(n: Namer, thread: string): Promise<Naming | undefined> {
+/** `thread`'s title after a turn: a first one after the first turn, its name once it has one. Undefined on any failure. */
+export async function nameThread(n: Namer, thread: string, current?: string): Promise<Naming | undefined> {
   try {
     const { thread: t } = await n.request<{ thread: { name?: string | null; turns?: { items?: Item[] }[] } }>('thread/read', { threadId: thread, includeTurns: true });
     if (t.name) return { title: t.name, done: true };
     const { said: count, text } = conversation(said(t.turns ?? []));
-    if (count < TITLE_AFTER) return { done: false };
-    const title = cleanTitle(await ask(n, text));
+    if (count < TITLE_AFTER) return { title: count === 1 ? cleanTitle(await ask(n, text)) || undefined : undefined, done: false };
+    const title = cleanTitle(await ask(n, askFor(text, current)));
     if (!title) return { done: false };
     await n.request('thread/name/set', { threadId: thread, name: title });
     return { title, done: true };

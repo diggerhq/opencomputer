@@ -100,8 +100,17 @@ export const EAGER_REPO_COUNT = 3;
  * repository (work tracking, design 3.1), marked `role: "knowledge"`. It is
  * always listed and cloned eagerly, outside the cut and the eager count: the
  * host installs its hooks and every session's AGENTS.md names it.
+ *
+ * `memory`: the clone URL of the organization's memory repository (work 170),
+ * listed last as `memory` (`opencomputer-memory` if a GitHub repository took
+ * that name), `role: "memory"`, eager.
  */
-export function workspaceDefinition(name: string, repositories: ComputerRepository[], knowledge?: string): WorkspaceDefinition {
+export function workspaceDefinition(
+  name: string,
+  repositories: ComputerRepository[],
+  knowledge?: string,
+  memory?: string,
+): WorkspaceDefinition {
   const isKnowledge = (repository: ComputerRepository) => !!knowledge && repository.fullName.toLowerCase() === knowledge.toLowerCase();
   const usable = repositories.filter((repository) => !repository.archived && /^[^/]+\/[^/]+$/.test(repository.fullName));
   const byPush = usable
@@ -133,6 +142,10 @@ export function workspaceDefinition(name: string, repositories: ComputerReposito
       ...(repository.pushedAt ? { pushedAt: pushDay(repository) } : {}),
     };
   });
+  if (memory) {
+    const taken = repos.some((repo) => repo.name.toLowerCase() === "memory");
+    repos.push({ name: taken ? "opencomputer-memory" : "memory", remote: memory, branch: "main", role: "memory" });
+  }
   return {
     name: sanitizeRepoName(name) || "organization",
     about: "Your organization's repositories, from the GitHub accounts connected to OpenComputer.",

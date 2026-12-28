@@ -173,6 +173,17 @@ async function renderedInput(sessionId: string, turnId: string): Promise<Record<
   return (rendered.data as { input: Record<string, unknown> }).input;
 }
 
+/** Lets a turn stalled with `[stall until GATE]` go on. */
+async function release(gate: string): Promise<void> {
+  const runtime = (env as unknown as { WORKERD_RUNTIME: Fetcher }).WORKERD_RUNTIME;
+  await json(
+    await runtime.fetch("https://workerd-runtime.invalid/__test/release", {
+      method: "POST",
+      body: JSON.stringify({ gate }),
+    }),
+  );
+}
+
 /** The text the model was given for a turn, as the fake runtime received it. */
 async function modelTextOf(sessionId: string, turnId: string): Promise<string> {
   const runtimeSessionId = await runInDurableObject(env.SESSIONS.getByName(sessionId), (_instance, state) =>
@@ -544,7 +555,7 @@ describe("answers and held inputs", () => {
 
   it("turns queued behind the asking turn wait as steering instead of running", async () => {
     const sessionId = await createWorkerdSession("ask-queued", "2".repeat(64));
-    const asking = await admitted(await postTurn(sessionId, "Plan. [stall 300ms] [ask call-q]", "ask-q"));
+    const asking = await admitted(await postTurn(sessionId, "Plan. [stall until ask-queued] [ask call-q]", "ask-q"));
     await waitForEvents(sessionId, (events) =>
       events.some((event) => event.turnId === asking.turnId && event.type === "turn.started"),
     );
@@ -562,6 +573,7 @@ describe("answers and held inputs", () => {
     );
     expect(channel).toMatchObject({ status: "queued" });
     const channelTurnId = (channel as { turnId: string }).turnId;
+    await release("ask-queued");
     await waitForTurn(sessionId, asking.turnId, "completed");
     const events = await waitForTurn(sessionId, queued.turnId, "cancelled");
     const snapshot = await snapshotOf(sessionId);
@@ -1103,13 +1115,15 @@ describe("outcome subscriptions", () => {
     (await created.json()) as { subscription: EventSubscription };
 
     const turn = await admitted(
-      await postTurn(worker, "Plan. [stall 300ms] [ask-context The plan touches two files.] [ask call-sub]", "worker-ask"),
+      await postTurn(worker, "Plan. [stall until ask-outcomes] [ask-context The plan touches two files.] [ask call-sub]", "worker-ask"),
     );
     await waitForEvents(worker, (events) =>
       events.some((event) => event.turnId === turn.turnId && event.type === "turn.started"),
     );
     // Queued behind the asking turn, then held: subscribed, but owed no outcome.
     const queued = await admitted(await postTurn(worker, "Meanwhile.", "worker-queued"));
+    expect(queued.status).toBe("queued");
+    await release("ask-outcomes");
     await waitForTurn(worker, turn.turnId, "completed");
     await waitForTurn(worker, queued.turnId, "cancelled");
     const questionId = await questionIdFor(turn.turnId, "call-sub");
@@ -1858,7 +1872,7 @@ describe("ask in Slack (slack-ux P2)", () => {
     });
     await until(() => snapshotOf(sessionId), (current) => current.turns.length === 2 && current.turns[1]!.status === "completed", "the answer turn");
     // A turn that works for a while and then asks, and a message written meanwhile.
-    const asking = await typed(stub, connectionId, "queued-ask", "Plan. [stall 300ms] [ask call-second]", `${String(Math.floor(Date.now() / 1000))}.000201`);
+    const asking = await typed(stub, connectionId, "queued-ask", "Plan. [stall until modes-queued] [ask call-second]", `${String(Math.floor(Date.now() / 1000))}.000201`);
     const askingTurnId = (asking as { turnId: string }).turnId;
     await waitForEvents(sessionId, (events) =>
       events.some((event) => event.turnId === askingTurnId && event.type === "turn.started"),
@@ -1866,6 +1880,7 @@ describe("ask in Slack (slack-ux P2)", () => {
     const meanwhile = await typed(stub, connectionId, "queued-meanwhile", "Written while it worked.", `${String(Math.floor(Date.now() / 1000))}.000202`);
     expect(meanwhile).toMatchObject({ status: "queued" });
     const meanwhileId = (meanwhile as { turnId: string }).turnId;
+    await release("modes-queued");
     await waitForTurn(sessionId, askingTurnId, "completed");
     const questionId = await questionIdFor(askingTurnId, "call-second");
     const events = await waitForTurn(sessionId, meanwhileId, "completed");

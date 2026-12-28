@@ -23,6 +23,7 @@ import {
 import { tags } from '@lezer/highlight'
 import { GFM, parser } from '@lezer/markdown'
 import { cn } from '@/lib/utils'
+import { linked } from '../store/passage'
 
 // ---- the composer's text: markdown that formats as it is typed ----
 //
@@ -172,9 +173,16 @@ const wrap = (mark: string) => (view: EditorView) => {
 
 // A link pasted over selected text links that text (Slack's and GitHub's way).
 const url = /^https?:\/\/\S+$/
-function pasteLink(view: EditorView, text: string): boolean {
+function pasteLink(view: EditorView, text: string, nameOf?: (url: string) => string | null): boolean {
   const { state } = view
   const r = state.selection.main
+  // A thread's address pasted on its own becomes that thread's name, linked (work 194).
+  const name = r.empty && state.selection.ranges.length === 1 && url.test(text) && !inCodeBlock(state) ? nameOf?.(text) : null
+  if (name) {
+    const link = linked(name, text)
+    view.dispatch({ changes: { from: r.from, insert: link }, selection: { anchor: r.from + link.length }, userEvent: 'input.paste' })
+    return true
+  }
   if (state.selection.ranges.length > 1 || r.empty || !url.test(text)) return false
   const label = state.sliceDoc(r.from, r.to)
   if (label.includes('\n') || url.test(label)) return false
@@ -257,8 +265,15 @@ const theme = EditorView.theme({
   },
   '.cm-content': { padding: '0 10px', caretColor: 'var(--foreground)', minHeight: 'var(--composer-min, 24px)' },
   '.cm-line': { padding: '0' },
+  // Before a placeholder the browser draws the caret as tall as the line, beside text
+  // only as tall as the font. So that line is about the font's height, and padding
+  // makes up the rest: the caret keeps its size, and the box its height on typing.
+  '.cm-line:has(> .cm-placeholder)': {
+    lineHeight: '1.3',
+    padding: 'calc((var(--text-reading--line-height) - 1.3em) / 2) 0',
+  },
   '.cm-cursor': { borderLeftColor: 'var(--foreground)', borderLeftWidth: '1.5px' },
-  '.cm-placeholder': { color: 'var(--faint)' },
+  '.cm-placeholder': { color: 'var(--faint)', paddingLeft: '1px' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
     backgroundColor: 'color-mix(in oklab, var(--ring) 25%, transparent)',
   },
@@ -280,10 +295,12 @@ export function MarkdownInput({
   onChange,
   onSend,
   onFiles,
+  linkName,
   placeholder,
   draftKey,
   rows = 1,
   focus,
+  returns = false,
   className,
 }: {
   value: string
@@ -292,20 +309,24 @@ export function MarkdownInput({
   onSend: (e: { meta: boolean }) => void
   // Files pasted or dropped on the text: the composer attaches them.
   onFiles?: (files: File[]) => void
+  // The name a pasted address is shown by, when it is one of the app's own (a thread's).
+  linkName?: (url: string) => string | null
   placeholder: string
   draftKey: string
   rows?: number
   // Take the focus when it opens, and on each new draft.
   focus?: boolean
+  // Enter is a new line, not Send.
+  returns?: boolean
   className?: string
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   // The latest props, for handlers made once with the editor.
   const said = useRef(new Compartment())
-  const live = useRef({ onChange, onSend, onFiles })
+  const live = useRef({ onChange, onSend, onFiles, returns, linkName })
   useLayoutEffect(() => {
-    live.current = { onChange, onSend, onFiles }
+    live.current = { onChange, onSend, onFiles, returns, linkName }
   })
 
   useEffect(() => {
@@ -321,7 +342,7 @@ export function MarkdownInput({
         { key: 'Mod-b', run: wrap('**') },
         { key: 'Mod-i', run: wrap('_') },
         { key: 'Mod-e', run: wrap('`') },
-        { key: 'Enter', run: (v) => (inCodeBlock(v.state) ? insertNewline(v) : send(false)()) },
+        { key: 'Enter', run: (v) => (live.current.returns ? continueList(v) || insertNewline(v) : inCodeBlock(v.state) ? insertNewline(v) : send(false)()) },
         // Either ⌘ or Ctrl, on any platform, as the textarea took it.
         { key: 'Meta-Enter', run: send(true) },
         { key: 'Ctrl-Enter', run: send(true) },
@@ -351,7 +372,7 @@ export function MarkdownInput({
         // Files become attachments; CodeMirror would read a dropped file in as text.
         paste: (e, view) => {
           const files = [...(e.clipboardData?.files ?? [])]
-          if (!files.length) return pasteLink(view, e.clipboardData?.getData('text/plain').trim() ?? '')
+          if (!files.length) return pasteLink(view, e.clipboardData?.getData('text/plain').trim() ?? '', live.current.linkName)
           if (!live.current.onFiles) return false
           e.preventDefault()
           live.current.onFiles(files)
@@ -378,7 +399,8 @@ export function MarkdownInput({
     view.current?.dispatch({ effects: said.current.reconfigure(prompt(placeholder)) })
   }, [placeholder])
 
-  // The draft changed from outside (sent, or set by another view): follow it.
+  // The draft changed from outside (sent, or set by another view): follow it. The caret
+  // stays, but goes after text added at the end (a prompt put in the box), to type on from there.
   useEffect(() => {
     const v = view.current
     if (!v) return
@@ -386,7 +408,7 @@ export function MarkdownInput({
     if (doc === value) return
     v.dispatch({
       changes: { from: 0, to: doc.length, insert: value },
-      selection: { anchor: Math.min(v.state.selection.main.head, value.length) },
+      selection: { anchor: value.startsWith(doc) ? value.length : Math.min(v.state.selection.main.head, value.length) },
       annotations: [external.of(true), Transaction.addToHistory.of(false)],
     })
   }, [value])
