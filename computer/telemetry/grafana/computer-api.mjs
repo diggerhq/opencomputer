@@ -395,7 +395,7 @@ export const speedProtocolPanels = (t) => {
 FROM ${TURNS(`$__timeFilter(sent_at) AND ${SLACK} AND path = 'warm'`)} AS t LEFT JOIN ${STARTED()} AS p ON p.turn_id = t.turn_id GROUP BY time, protocol ORDER BY time`;
   const description = 'Work 084 Q1: v3 = no journal (or a runner from before 084), v4 = the runner journals the session, v4+client = an API client (opc) was attached at turn start. Slack turns only. Table form, with K4-K6 and the journal per turn: the Tinybird endpoint `slack_by_protocol`; the verdict: `optimize_checks`.';
   return [
-    ms('Q1 · K2 first visible output p95 by runner protocol · warm Slack', byProtocol('first_visible_ms', "t.outcome != 'silent'"), thr('K2', 'warm'), { description }),
+    ms('Q1 · K2 first visible output p95 by runner protocol · warm Slack', byProtocol('first_visible_ms', "t.outcome != 'silent' AND NOT t.self_opened"), thr('K2', 'warm'), { description }),
     ms('Q1 · K3 Calvin overhead p95 by runner protocol · warm Slack', byProtocol('overhead_ms', "t.outcome != 'silent'"), thr('K3', 'warm'), { description }),
     ms(
       'Q1 · K1 time to acknowledgement p95 by runner protocol',
