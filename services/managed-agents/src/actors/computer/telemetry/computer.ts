@@ -12,6 +12,8 @@
 
 import type { ComputerEdgeEnv } from "../config.js";
 import { isPoolId } from "../../../ids/computer-names.js";
+import { cityHere } from "../../../deployment-region.js";
+import { requestRegion } from "../../../edge/latency.js";
 import type { SubscriptionEventName } from "../../../telemetry/catalog.js";
 import { credentialId, issueTelemetryCredential } from "../../../telemetry/credential.js";
 import type { EventFields } from "../../../telemetry/emitter.js";
@@ -34,6 +36,14 @@ export interface HostAttachment {
   features?: string[];
   /** Work 084: false from the hello until its `welcome` is sent; absent on attachments written before the flag (already welcomed). */
   welcomed?: boolean;
+}
+
+const ENTRY = "entry:";
+
+/** The tag a host socket is accepted with: the Cloudflare city its upgrade request entered at, when the runtime says. */
+export function entryTag(request: Request): string[] {
+  const city = requestRegion(request);
+  return city && /^[A-Z]{3}$/.test(city) ? [`${ENTRY}${city}`] : [];
 }
 
 export interface ComputerTelemetryDeps {
@@ -100,11 +110,29 @@ export class ComputerTelemetry {
     return lifetime;
   }
 
-  /** `host.connected` (after `hello`), with the previous connection's lifetime. */
-  connected(version: string, previous: number | undefined): void {
+  /**
+   * `host.connected` (after `hello`), with the previous connection's lifetime, and the two ends of the path every
+   * frame of this connection takes inside Cloudflare: the city the socket entered at (`tags`, from `entryTag`) and
+   * the city this object runs in. The object's city is asked for after the hello, so the row waits for it and the
+   * host does not.
+   */
+  connected(version: string, previous: number | undefined, tags: string[]): void {
     const t = this.invocation();
-    t.emit("host.connected", { ...(previous !== undefined ? { duration_ms: previous } : {}), data: { host_version: version } });
-    this.send(t);
+    const entry = tags.find((tag) => tag.startsWith(ENTRY))?.slice(ENTRY.length);
+    this.deps.waitUntil(
+      cityHere(this.deps.env).then((city) => {
+        t.emit("host.connected", {
+          ...(previous !== undefined ? { duration_ms: previous } : {}),
+          data: {
+            host_version: version,
+            ...(entry ? { entry_city: entry } : {}),
+            ...(city ? { object_city: city } : {}),
+            ...(entry && city ? { same_city: entry === city } : {}),
+          },
+        });
+        return t.done();
+      }),
+    );
   }
 
   /** `host.disconnected`: a host socket closed, with how long it was connected. */
