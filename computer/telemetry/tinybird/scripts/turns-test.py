@@ -156,7 +156,7 @@ check("front half: nothing waited behind an earlier turn", mine["queue_busy_ms"]
 #   - else a Slack key (`team:channel:thread`, runners before host protocol 9);
 #   - else blank, counted. Since protocol 9 every runner key is `cs_…`, which
 #     proves nothing: a Slack turn that never answered must not read as fast.
-def turn_case(key, gateway_key, by, steer_by=None, busy_ms=0, session_kind=None, surface=None, silent=False, via=None):
+def turn_case(key, gateway_key, by, steer_by=None, busy_ms=0, session_kind=None, surface=None, silent=False, via=None, late=False):
     out = [json.loads(line) for line in (HERE / "fixtures" / "runner-facts.ndjson").read_text().splitlines()]
     out = [{**f, "session_key": key, "surface": ""} for f in out]  # the runner says nothing of its origin unless `surface`
     if silent:  # nothing ever written to Slack
@@ -171,6 +171,12 @@ def turn_case(key, gateway_key, by, steer_by=None, busy_ms=0, session_kind=None,
     # Received 3 s before the turn started; the turn before it ended `busy_ms` after receipt.
     ended1 = next(f for f in out if f["event_name"] == "turn.ended" and f["turn_id"] == t1["turn_id"])
     ended1["occurred_at"] = at(-3000 + busy_ms)
+    if late:  # every Slack write lands after the turn ended, as host protocol 4 streams a finished answer
+        ended2 = next(f for f in out if f["event_name"] == "turn.ended" and f.get("turn_id") == t2["turn_id"])
+        writes = sorted((f for f in out if f["event_name"] == "surface.call" and f.get("turn_id") == t2["turn_id"]), key=lambda f: f["occurred_at"])
+        end = datetime.datetime.fromisoformat(ended2["occurred_at"])
+        for i, f in enumerate(writes):
+            f["occurred_at"] = (end + datetime.timedelta(milliseconds=100 + i)).isoformat(sep=" ", timespec="milliseconds")
     out.append({**t2, "event_id": t2["event_id"][:-4] + "d15f", "event_name": "dispatch.sent", "service_name": "gateway",
                 "session_key": gateway_key, "turn_id": "", "trace_id": "", "dispatch_id": "tn_case0000002",
                 "occurred_at": at(-1000), "data": json.dumps({"wait_ms": 2000, "method": "turns.send", **({"session_kind": session_kind} if session_kind else {}), **({"via": via} if via else {})})})
@@ -196,6 +202,11 @@ check("shown: a person's prompt makes a person's turn", r["started_by"] == "pers
 r, _ = turn_case("T1:C1:1.1", "T1:C1:1.1", "agent")
 check("shown: a Slack key (before protocol 9) shows at Slack's first write", (r["shown_source"], r["shown_ms"]) == ("slack", r["first_visible_ms"] + ms(r["sent_at"]) - ms(r["received_at"])), (r["shown_source"], r["shown_ms"], r["first_visible_ms"]))
 check("shown: an agent's prompt makes an agent's turn", r["started_by"] == "agent", r["started_by"])
+r, _ = turn_case("T1:C1:1.1", "T1:C1:1.1", "agent", late=True)
+check("shown: a Slack answer written only after the turn ended still shows, at its first write",
+      r["ended_ms"] + 100 <= r["first_visible_ms"] < r["ended_ms"] + 200 and r["shown_ms"] == r["first_visible_ms"] + ms(r["sent_at"]) - ms(r["received_at"]),
+      (r["first_visible_ms"], r["ended_ms"], r["shown_ms"]))
+check("shown: writes after the end are not silence", (r["stream_flushes"], r["max_silence_ms"]) == (0, 0), (r["stream_flushes"], r["max_silence_ms"]))
 r, _ = turn_case("T1:C1:1.1", "cs_case00000001", "agent", steer_by="person")
 check("shown: #1696's shape (gateway cs_, runner Slack key) stays Slack", r["shown_source"] == "slack", r["shown_source"])
 check("shown: a person's steer on an agent's turn leaves it the agent's", r["started_by"] == "agent", r["started_by"])
