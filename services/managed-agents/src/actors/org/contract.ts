@@ -40,6 +40,10 @@ export interface SessionRow extends Session {
   keep: boolean;
   /** A bot (design 028): a top-level thread that does not end. */
   bot: boolean;
+  /** The key a conversation is addressed by beneath its bot (design 028 7.5); null for any other thread. */
+  conversation: string | null;
+  /** On a bot: the end of its own log when it became one; null for a bot from its start, and for any other thread. */
+  botFromSeq: number | null;
   /** When a bot is next checked in on, if nothing else wakes it (check-in.ts); null for any other thread, and one that is Done. */
   checkAt: string | null;
   broughtBackAt: string | null;
@@ -95,14 +99,14 @@ export interface CreateSessionBody {
   mode?: string;
   speed?: "fast" | "standard";
   metadata?: Record<string, string>;
+  /** Start it as a bot (design 028): at the top level, also when an agent starts it. Made one once it is there, as `thread.bot` makes one. */
+  bot?: boolean;
   /** `claude` | `codex`: the Slack actor's `!claude` or `!codex` prefix. Absent: the owner's. */
   harness?: string;
   /** The Slack actor only: the thread's origin, as the API shows it. */
   origin?: Origin;
   /** Who may use it (spec 36.2); absent: the organization's default. Not for a Slack or role session. */
   access?: AccessInput;
-  /** Start it as a bot (design 028): at the top level, also when an agent starts it. */
-  bot?: boolean;
 }
 /** `access` of a create or patch: `people` as member ids (`usr_…`), WorkOS user ids or emails. */
 export interface AccessInput {
@@ -272,13 +276,32 @@ export type ThreadLine<R> = {
   results: R;
   /** Not yet ended; `input` cut short. */
   schedules: (Pick<Schedule, "id" | "when" | "status" | "nextAt" | "input"> & { lastRun: RunStatus | null })[];
+  /** Only on a bot's conversation, as its bot is shown it (design 028 6.3): its key, when it was last active, and whether it wrote to the bot and has no word back since. */
+  conversation?: { key: string; spokeAt: string | null; waits: boolean };
 };
+/** A message of a bot's own log from before it was a bot, as a conversation's first block quotes it. `who`: null for the bot itself. */
+export type Quoted = { at: string; who: string | null; text: string };
 export type LineResult = { id: string; type: string; ref: string; title: string | null; state: string | null };
 export type LineResults = LineResult[];
 export type Overview = { tracks: unknown[]; threads: ThreadLine<LineResults>[] };
 /** What a thread's own agent starts from (design 028 5.1), `at` the time it was read. */
 export type Start =
   | { bot: false; summary: string | null }
+  | {
+      /**
+       * A bot's conversation (design 028 6.3): what its bot starts from, from the bot's row, naming no other conversation.
+       * `told`: nothing of it is left to hand up to the bot. `who`: the member's name for a `user:` key, else null.
+       * `earlier`: the last messages of the bot's own log from before it was a bot, oldest first; only while the conversation has said nothing.
+       */
+      bot: false;
+      conversation: { key: string; bot: string; told: boolean; who: string | null };
+      summary: string | null;
+      at: string;
+      doc: { rev: number; by: string | null; text: string; length: number };
+      threads: ThreadLine<number>[];
+      open: number;
+      earlier?: Quoted[];
+    }
   | {
       bot: true;
       summary: string | null;

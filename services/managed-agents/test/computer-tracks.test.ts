@@ -499,6 +499,22 @@ describe("the Computer actor of tracks and threads", () => {
     expect(fakes.delivered).toHaveLength(2);
   });
 
+  it("an idle start sends no start frame, and delivers what was accepted before its row was there (design 028 6.4)", async () => {
+    const { stub, fakes } = await computer("tt-idle");
+    const { frames } = await host("tt-idle");
+    // Nothing waiting: nothing is sent, and no runner is started.
+    await stub.start({ ...(spec("tt-idle", SESSION(1)) as object), idle: true } as never);
+    await sleep(50);
+    expect(frames.filter((frame) => frame.t === "start" || frame.t === "api")).toEqual([]);
+    // The first message's drain came before the row and was dropped; the idle start reads the inbox once.
+    fakes.entries = [entry("in_1")];
+    await stub.drain(SESSION(2));
+    expect(fakes.delivered).toEqual([]);
+    await stub.start({ ...(spec("tt-idle", SESSION(2)) as object), idle: true } as never);
+    await until(() => fakes.delivered, (all) => all.length === 1, "delivered");
+    expect(frames.filter((frame) => frame.t === "api").map((frame) => frame.idempotencyKey)).toEqual(["in_1"]);
+  });
+
   it("a turn entry's id is the turnId the host is sent (spec 40.2): one id from the inbox to the log", async () => {
     const { stub, fakes } = await computer("tt-turn-id");
     const { frames } = await host("tt-turn-id");

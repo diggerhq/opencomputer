@@ -21,6 +21,8 @@ export type StartSpec = {
   scheduledBy?: string;
   harness?: string;
   trace?: string;
+  /** Write its row and start nothing: its runner comes up with the first entry that arrives (design 028 3.4, a bot's conversation). */
+  idle?: true;
 };
 /**
  * What the Slack actor carries over from Computer at cutover (spec 43.1): the install's settings (the bot token

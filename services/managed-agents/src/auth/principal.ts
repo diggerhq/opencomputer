@@ -36,6 +36,8 @@ export interface Access {
   readers: string[];
   machine: string;
   revision: number;
+  /** A bot's own thread (design 028 4.1): it takes no person's turn; they write to their conversation with it. Absent from a log that has not been sent it. */
+  bot?: boolean;
 }
 
 /** A stored `via` as the API says it: `dashboard`, what the app was called before, is `app` (design 022 X14). */

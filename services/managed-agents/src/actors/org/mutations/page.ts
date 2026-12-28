@@ -13,7 +13,7 @@ import { hasLink, linkSummary } from "../links.js";
 import { openNeeds, readNeed, settle, type NeedAnswer } from "../needs.js";
 import { arrangementOf, madeOnPage } from "../page.js";
 import { parse } from "../parse-json.js";
-import { readSession } from "../records.js";
+import { isConversation, readSession } from "../records.js";
 import { isOwnSession, writesSession } from "../who-may.js";
 import { byFor, isSid, isStr } from "./args.js";
 import { Changes } from "./changes.js";
@@ -31,6 +31,8 @@ const say: MutationFn = (tx, p, args) => {
   if (isRefusal(t)) return t;
   const { s } = t;
   if (!ownAgent(p, s)) return refuse("not_found");
+  // The summary is the bot's, kept by its own thread; a conversation reads it (design 028 5.1).
+  if (summary !== undefined && isConversation(tx.sql, s)) return refuse("refused", "is_conversation");
 
   const text = typeof summary === "string" ? summary.trim() : s.page_summary;
   const pressed = replies === undefined ? null : [...new Set((replies as string[]).map((r) => r.replace(/\s+/g, " ").trim()).filter(Boolean))];

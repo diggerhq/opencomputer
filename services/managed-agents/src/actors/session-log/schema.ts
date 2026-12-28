@@ -127,4 +127,6 @@ export const MIGRATIONS: ((sql: Sql) => void)[] = [
     addColumn(sql, "occ_pending", "ask", "TEXT");
     addColumn(sql, "occ_pending", "error", "TEXT");
   },
+  // Design 028 4.1: whether the thread is a bot's self, held with the rest of Org's access row. Null in a row from before it.
+  (sql) => addColumn(sql, "access", "bot", "INTEGER"),
 ];
