@@ -334,6 +334,7 @@ export class Tap implements SessionTap {
     const reason = this.cancelling;
     const cancelled = failure === 'interrupted' || (failure === 'error_during_execution' && (reason || !t.error));
     const ending = !failure ? 'turn.completed' : cancelled ? 'turn.cancelled' : 'turn.failed';
+    for (const id of [...this.unmarking.keys()]) this.rest(id, t.id); // a stopped turn never sees its text block end
     this.settle(t.id, ending);
     if (ending === 'turn.completed')
       this.append('turn.completed', { text: said(t), durationMs: count(this.now() - t.started), silent }, t.id);
@@ -371,6 +372,7 @@ export class Tap implements SessionTap {
     this.cur = this.cancelling = undefined;
     this.steers = []; // not taken before the turn ended: the harness starts the next turn with them
     this.preparing.clear();
+    this.unmarking.clear(); // a turn ended without the harness owes nothing more
     if (!this.next) this.setStatus(this.asks.openIds().length ? 'waiting' : 'idle');
     queueMicrotask(() => this.h.idle());
   }
@@ -415,11 +417,18 @@ export class Tap implements SessionTap {
     return this.blockIdOf('text', id);
   }
 
-  /** What a text block shows of `delta` as it streams. Nothing is owed at its end: `message.completed` has all of it. */
+  /** What a text block shows of `delta` as it streams: what could still be a SILENT waits for `rest`. */
   private streamed(id: string, delta: string): string {
     let block = this.unmarking.get(id);
     if (!block) this.unmarking.set(id, (block = new Unmarking()));
     return block.push(delta);
+  }
+
+  /** What text block `id` held back, given up at its end or its turn's: its deltas add up to its `message.completed`. */
+  private rest(id: string, turnId: string | null) {
+    const text = this.unmarking.get(id)?.push('', true);
+    this.unmarking.delete(id);
+    if (text) this.log.delta({ type: 'message.delta', turnId, data: { blockId: this.blockIdOf('text', id), parentCallId: null, text } });
   }
 
   private callData(c: Call) {
@@ -448,9 +457,9 @@ export class Tap implements SessionTap {
           if (e.kind === 'text') this.unmarking.delete(e.id);
           if (e.kind === 'thinking') this.blocks.set(this.blockIdOf(e.kind, e.id), this.now());
         } else {
+          if (e.kind === 'text') this.rest(e.id, turnId);
           this.lastBlock[e.kind] = this.blockIdOf(e.kind, e.id);
           this.blockIds.delete(`${e.kind}:${e.id}`);
-          if (e.kind === 'text') this.unmarking.delete(e.id);
         }
         return;
       case 'live': {

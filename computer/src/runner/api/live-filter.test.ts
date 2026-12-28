@@ -230,6 +230,22 @@ it('nothing of them is shown wherever a delta ends, and a copy of the prompt is 
     }
 });
 
+it('the deltas of a block add up to its completed text, to its last space', async () => {
+  // What could still be a <no-reply/> waits (silence.ts): a block's end, or a stopped turn's, gives it up.
+  for (const raw of ['Done.\n\n', 'Compare a <no', 'Half a mark <no-rep', 'All of it.\n\n<no-reply/>\n', '<no-reply/>']) {
+    for (const size of [1, 4, 10_000]) {
+      const w = await world();
+      await w.t.feed(open('text'), ...live('text', raw, size), ...close('text', raw), w.T.done());
+      const completed = w.log.journal.read(0, 1000).filter((e) => e.type === 'message.completed').map((e) => (e.data as { text: string }).text).join('');
+      expect(w.shown('message.delta')).toBe(completed);
+      expect(completed).not.toContain('<no-reply/>');
+    }
+  }
+  const w = await world();
+  await w.t.feed(open('text'), ...live('text', 'Stopped at a <no', 4), { t: 'turn_ended', reason: 'interrupted' });
+  expect(w.shown('message.delta')).toBe('Stopped at a <no');
+});
+
 it('a stopped turn shows what its open block still held, and opens no other', async () => {
   for (const forced of [false, true]) {
     const w = await world();
