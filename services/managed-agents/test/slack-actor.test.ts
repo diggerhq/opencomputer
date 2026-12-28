@@ -262,7 +262,7 @@ describe("the Slack actor: the working status", () => {
     await settled(org);
     seen.push(...(await calls()));
     expect(statuses(seen)).toEqual(["processing"]);
-    expect(await inSlack(org, (exec) => exec("SELECT thread_key, ts FROM acks"))).toEqual([{ thread_key: "T1:C1:1100.1", ts: "1100.1" }]);
+    expect(await inSlack(org, (exec) => exec("SELECT thread_key, ts FROM marks"))).toEqual([{ thread_key: "T1:C1:1100.1", ts: "1100.1" }]);
   });
 
   it("acknowledges an inline mention even when Slack needs the eyes fallback", async () => {
@@ -304,7 +304,7 @@ describe("the Slack actor: the working status", () => {
       expect(status).toEqual(["processing", off]);
       expect(seen.filter(([m, b]) => m === "reactions.remove" && b.timestamp === ts).map(([, b]) => b.name)).toEqual(["eyes"]);
     }
-    expect(await inSlack(org, (exec) => exec("SELECT * FROM acks"))).toEqual([]);
+    expect(await inSlack(org, (exec) => exec("SELECT * FROM marks"))).toEqual([]);
   });
 
   it("is not started in a thread nobody addressed, even while an earlier message there is still queued", async () => {
@@ -317,7 +317,7 @@ describe("the Slack actor: the working status", () => {
     await slackOf(org).accept(message({ text: "more chat", ts: "1150.3", thread: "1150.1", mention: false }));
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(statuses(await calls())).toEqual([]);
-    expect(await inSlack(org, (exec) => exec("SELECT * FROM acks"))).toEqual([]);
+    expect(await inSlack(org, (exec) => exec("SELECT * FROM marks"))).toEqual([]);
   });
 
   it("is not started for a command", async () => {
@@ -327,7 +327,90 @@ describe("the Slack actor: the working status", () => {
     await slackOf(org).accept(message({ text: "!stop", ts: "1140.1" }));
     await settled(org);
     expect(statuses(await calls())).toEqual([]);
-    expect(await inSlack(org, (exec) => exec("SELECT * FROM acks"))).toEqual([]);
+    expect(await inSlack(org, (exec) => exec("SELECT * FROM marks"))).toEqual([]);
+  });
+
+  /** A thread whose messages `ts` SessionLog took; `eyes` answers what 👀 did since the last time it was asked. */
+  async function took(org: string, tss: string[], status = true) {
+    await linked(org);
+    const calls = await recordSlack(org, (m, b) => (m === "agents.sessions.setStatus" && !status ? { ok: false, error: "missing_scope" } : people(m, b)));
+    const [root] = tss;
+    const key = `T1:C1:${root}`;
+    const sid = await sessionIdFor(key);
+    for (const ts of tss) {
+      await slackOf(org).accept(message({ text: "hi", ts, ...(ts === root ? {} : { thread: root }) }));
+      await settled(org);
+    }
+    const eyes = async () => {
+      await until(async () => (await inSlack(org, (exec) => exec("SELECT COUNT(*) AS n FROM _owed WHERE call = 'post'")))[0]!.n === 0);
+      return (await calls()).filter(([m]) => m.startsWith("reactions.")).map(([m, b]) => [m.slice("reactions.".length), b.timestamp]);
+    };
+    return { sid, eyes, id: (ts: string) => turnIdFor(key, ts), left: () => inSlack(org, (exec) => exec("SELECT ts FROM marks ORDER BY rowid").map((r) => r.ts)) };
+  }
+
+  it("takes 👀 off when the message's turn begins, once however often it is told, and calls nothing where the status was shown", async () => {
+    const fallback = await took("org_eyes_begin", ["1160.1"], false);
+    const began = [{ is: "began" as const, turnId: await fallback.id("1160.1") }];
+    await slackOf("org_eyes_begin").progress(fallback.sid, began);
+    await slackOf("org_eyes_begin").progress(fallback.sid, began);
+    expect(await fallback.eyes()).toEqual([["add", "1160.1"], ["remove", "1160.1"]]);
+    expect(await fallback.left()).toEqual([]);
+
+    const shown = await took("org_eyes_status", ["1161.1"]);
+    await slackOf("org_eyes_status").progress(shown.sid, [{ is: "began", turnId: await shown.id("1161.1") }]);
+    expect(await shown.eyes()).toEqual([]);
+    expect(await shown.left()).toEqual([]);
+  });
+
+  it("puts 👀 on a steer until the turn reads it, or the next turn begins with it", async () => {
+    const org = "org_eyes_steer";
+    const t = await took(org, ["1170.1", "1170.2", "1170.3"]);
+    await slackOf(org).progress(t.sid, [{ is: "began", turnId: await t.id("1170.1") }]);
+    const steered = [{ is: "steered" as const, id: await t.id("1170.2") }];
+    await slackOf(org).progress(t.sid, steered);
+    await slackOf(org).progress(t.sid, steered);
+    expect(await t.eyes()).toEqual([["add", "1170.2"]]);
+    await slackOf(org).progress(t.sid, [{ is: "read" }, { is: "steered", id: await t.id("1170.3") }]);
+    expect(await t.eyes()).toEqual([["remove", "1170.2"], ["add", "1170.3"]]);
+    // Not read before the turn ended: the next one, from anywhere, takes it in.
+    await slackOf(org).progress(t.sid, [{ is: "began", turnId: "tn_elsewhere" }]);
+    expect(await t.eyes()).toEqual([["remove", "1170.3"]]);
+    expect(await t.left()).toEqual([]);
+  });
+
+  it("keeps 👀 on a queued message until its own turn begins or it is taken back", async () => {
+    const org = "org_eyes_queue";
+    const t = await took(org, ["1180.1", "1180.2", "1180.3", "1180.4"]);
+    const [, b, c, d] = await Promise.all(["1180.1", "1180.2", "1180.3", "1180.4"].map(t.id));
+    await slackOf(org).progress(t.sid, [{ is: "began", turnId: await t.id("1180.1") }, { is: "queued", id: b! }, { is: "queued", id: c! }, { is: "queued", id: d! }]);
+    expect(await t.eyes()).toEqual([["add", "1180.2"], ["add", "1180.3"], ["add", "1180.4"]]);
+    // `!!` puts a later one first: the others still wait.
+    await slackOf(org).progress(t.sid, [{ is: "read" }, { is: "began", turnId: d! }]);
+    expect(await t.eyes()).toEqual([["remove", "1180.4"]]);
+    await slackOf(org).progress(t.sid, [{ is: "over", id: b! }, { is: "began", turnId: c! }]);
+    expect(await t.eyes()).toEqual([["remove", "1180.2"], ["remove", "1180.3"]]);
+  });
+
+  it("takes 👀 off after it lands, when the turn begins while Slack still adds it", async () => {
+    const org = "org_eyes_race";
+    await linked(org);
+    const order: string[] = [];
+    await runInDurableObject(slackOf(org), ((instance: any) => {
+      instance.slack = async (method: string, body: Record<string, unknown>) => {
+        if (method === "agents.sessions.setStatus") return { ok: false, error: "missing_scope" };
+        if (method === "reactions.add") await new Promise((resolve) => setTimeout(resolve, 300));
+        if (method.startsWith("reactions.")) order.push(method);
+        return people(method, body) ?? { ok: true, ts: "9.9" };
+      };
+    }) as never);
+    const key = "T1:C1:1190.1";
+    const sid = await sessionIdFor(key);
+    await slackOf(org).accept(message({ text: "hi", ts: "1190.1" }));
+    await until(async () => (await callsOf(logOf(sid))).length > 0);
+    expect(order).toEqual([]);
+    await slackOf(org).progress(sid, [{ is: "began", turnId: await turnIdFor(key, "1190.1") }]);
+    await until(async () => order.length === 2);
+    expect(order).toEqual(["reactions.add", "reactions.remove"]);
   });
 });
 
