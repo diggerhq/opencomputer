@@ -54,9 +54,7 @@ import {
 export { ManagedAgentBillingService } from "./managed_agent_billing_service";
 import { runRetentionSweep } from "./retention";
 import {
-  COMPUTER_SESSION_KEY_SCOPES,
   KEY_SCOPES,
-  createAPIKey,
   createAPIKeyWithHash,
   hashAPIKey,
 } from "./api_keys";
@@ -107,7 +105,7 @@ import {
   type Principal,
 } from "./principal";
 import { appDeviceLive, appTokenPrincipal, handleAppAuth, verifyAppToken } from "./app_auth";
-import { type SessionKey, isSignedSessionKey, sessionKeyIdExpiry, verifySessionKey } from "./session_key";
+import { type SessionKey, isSignedSessionKey, mintSessionKey, sessionKeyIdExpiry, verifySessionKey } from "./session_key";
 import { createdKeyForSync, revokeComputerKey, revokeLiveCredential, syncComputerKey } from "./computer_keys";
 import { mintSessionJWT, SESSION_TTL_SEC, verifySessionJWT } from "./jwt";
 import { fetchAsset, withWhoCookie, withWhoOfSession } from "./page_assets";
@@ -2382,7 +2380,7 @@ const edge = {
     // (work 067): managed agents mints one when a session runs `opencomputer`,
     // instead of a long-lived key living on the VM. HMAC-auth'd with the scoped
     // OC_MANAGED_CRED_HMAC_SECRET over `${ts}.${body}`. Body: { org_id,
-    // session_key }: the `cs_…` session the key is for, recorded on the key,
+    // session_key }: the `cs_…` session the key is for, signed into the key,
     // which makes it that session's agent (spec 34.3). There is no key
     // without a session: it would reach the whole organization.
     if (path === "/internal/computer-keys" && req.method === "POST") {
@@ -2394,23 +2392,14 @@ const edge = {
         : false;
       if (!ok) return json({ error: "signature mismatch" }, 401);
       if (Math.abs(Math.floor(Date.now() / 1000) - Number(ts)) > 300) return json({ error: "timestamp out of window" }, 401);
-      const parsed = JSON.parse(body) as { org_id?: string; session_key?: unknown };
-      if (!parsed.org_id) return json({ error: "org_id required" }, 400);
+      const parsed = JSON.parse(body) as { org_id?: unknown; session_key?: unknown };
+      if (typeof parsed.org_id !== "string" || !parsed.org_id) return json({ error: "org_id required" }, 400);
       const sessionKey = parsed.session_key;
       if (!isSessionId(sessionKey)) {
         return json({ error: "session_key must be a cs_ session id" }, 400);
       }
-      const org = await env.OPENCOMPUTER_DB.prepare(`SELECT id FROM orgs WHERE id = ?1`).bind(parsed.org_id).first();
-      if (!org) return json({ error: "org not found" }, 404);
-      const created = await createAPIKey(env, {
-        orgID: parsed.org_id,
-        userID: COMPUTER_PRINCIPAL,
-        name: "Computer session",
-        scopes: COMPUTER_SESSION_KEY_SCOPES,
-        expiresAt: Math.floor(Date.now() / 1000) + 3600,
-        sessionKey,
-      });
-      return json({ key: created.key, expiresAt: created.expiresAt });
+      // The organization is its computer's word, which signed for it: nothing is read to check it.
+      return json(await mintSessionKey(env.SESSION_JWT_SECRET, parsed.org_id, sessionKey));
     }
 
     // Auth flows. CLI device auth is deliberately edge-brokered: WorkOS tokens
