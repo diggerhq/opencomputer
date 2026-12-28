@@ -29,10 +29,12 @@
 // - Blocks are kept whether or not anyone watches, so `openBlocks` answers all
 //   of them without the runner. A block past `keepBytes`, and any tool's
 //   output (a catch-up has only its last 4 KiB), is never called whole.
+// - A delta without `text` is the latest state under its key (api/hub.ts): it
+//   goes up as it is, `whole`, and the next one, or the first text, replaces it.
 // - `subagent.progress` is not a block's text and never comes here
 //   (api-bridge.ts sends it as `subagent-progress`).
 
-import { blockKey, COMPLETES, ENDS_TURN, type Keyed } from '../api/hub.js';
+import { blockKey, ClosedBlocks, ENDS_TURN, endsWithTurn, retiresBlock, textOf } from '../api/hub.js';
 import type { HostDelta, OpenBlock } from '../gateway-protocol.js';
 import type { JournalDelta, JournalEvent } from '../protocol.js';
 
@@ -62,7 +64,7 @@ export interface DeltaLinkDeps {
 }
 
 interface Block {
-  /** The block's first delta: its type, turn and ids. */
+  /** The block's first delta: its type, turn and ids; a state, whole. */
   first: JournalDelta;
   /** Its text so far; undefined once past `keepBytes`. */
   text: string | undefined;
@@ -78,15 +80,13 @@ interface Watched {
   /** The followed writer: its epoch, and its last seq when it was attached. Undefined: none is. */
   writer?: { epoch: number; lastSeq: number };
   blocks: Map<string, Block>;
+  closed: ClosedBlocks;
   timer?: NodeJS.Timeout;
 }
 
-const textOf = (d: JournalDelta): string | undefined => {
-  const t = (d.data as { text?: unknown } | null)?.text;
-  return typeof t === 'string' ? t : undefined;
-};
-
-const isTool = (b: Block) => b.first.type.startsWith('tool.');
+const isOutput = (b: Block) => b.first.type === 'tool.delta';
+/** The block's data with `text` as its text; a state has none. */
+const dataOf = (b: Block, text: string) => textOf(b.first) === undefined ? (b.first.data as Record<string, unknown>) : { ...(b.first.data as object), text };
 
 export function deltaLink(d: DeltaLinkDeps) {
   const mergeMs = d.mergeMs ?? MERGE_MS;
@@ -96,7 +96,7 @@ export function deltaLink(d: DeltaLinkDeps) {
 
   const of = (sessionId: string): Watched => {
     let s = sessions.get(sessionId);
-    if (!s) sessions.set(sessionId, (s = { until: 0, blocks: new Map() }));
+    if (!s) sessions.set(sessionId, (s = { until: 0, blocks: new Map(), closed: new ClosedBlocks() }));
     return s;
   };
 
@@ -105,10 +105,10 @@ export function deltaLink(d: DeltaLinkDeps) {
     const { at: _first, ...first } = b.first;
     return {
       ...first,
-      data: { ...(b.first.data as object), text },
+      data: dataOf(b, text),
       offset,
       afterSeq: b.afterSeq,
-      ...(offset === 0 && !isTool(b) ? { whole: true as const } : {}),
+      ...(offset === 0 && !isOutput(b) ? { whole: true as const } : {}),
       ...(at !== undefined ? { at, hops: { h: now() } } : {}),
     };
   };
@@ -141,13 +141,18 @@ export function deltaLink(d: DeltaLinkDeps) {
 
     /** A delta the mirror heard from the attached writer, after its event `afterSeq`. */
     delta(sessionId: string, delta: JournalDelta, afterSeq: number) {
-      const key = blockKey(delta.type, (delta.data ?? {}) as Keyed);
-      const text = textOf(delta);
-      if (!key || text === undefined) return;
+      const key = blockKey(delta);
+      if (!key) return;
       const s = sessions.get(sessionId);
-      if (!s?.writer) return;
+      if (!s?.writer || s.closed.rejects(key, delta)) return;
+      if (delta.type === 'model.responding') s.blocks.delete('compacting');
       let b = s.blocks.get(key);
-      if (!b) s.blocks.set(key, (b = { first: delta, text: '', length: 0, afterSeq }));
+      const more = textOf(delta);
+      if (!b || textOf(b.first) === undefined || more === undefined) {
+        if (b) s.blocks.delete(key); // what replaces a state goes after what the state came before
+        s.blocks.set(key, (b = { first: delta, text: '', length: 0, afterSeq }));
+      }
+      const text = more ?? '';
       b.afterSeq = Math.max(b.afterSeq, afterSeq);
       const offset = b.length;
       b.length += text.length;
@@ -166,12 +171,19 @@ export function deltaLink(d: DeltaLinkDeps) {
     /** An event of the session: a completed block (and a turn's text blocks, at its end) is forgotten, its unsent deltas with it. */
     event(sessionId: string, e: JournalEvent) {
       const s = sessions.get(sessionId);
-      if (!s?.blocks.size) return;
-      if (COMPLETES.has(e.type)) {
-        const k = blockKey(e.type, (e.data ?? {}) as Keyed);
-        if (k) s.blocks.delete(k);
-      } else if (ENDS_TURN.has(e.type) && e.turnId) {
-        for (const [k, b] of s.blocks) if (b.first.turnId === e.turnId && (k.startsWith('m:') || k.startsWith('r:'))) s.blocks.delete(k);
+      if (!s) return;
+      if (retiresBlock(e)) {
+        const k = blockKey(e);
+        if (k) {
+          s.blocks.delete(k);
+          s.closed.retire(k, e.type);
+        }
+      } else if (ENDS_TURN.has(e.type)) {
+        for (const [k, b] of s.blocks) {
+          if (!endsWithTurn(e, b.first)) continue;
+          s.blocks.delete(k);
+          s.closed.retire(k, e.type);
+        }
       }
     },
 
@@ -196,7 +208,7 @@ export function deltaLink(d: DeltaLinkDeps) {
       const blocks = [...s.blocks.values()].flatMap((b): OpenBlock[] => {
         if (!b.first.turnId) return []; // of no turn: its completed event says it
         const text = b.text ?? '';
-        return [{ type: b.first.type, turnId: b.first.turnId, data: { ...(b.first.data as object), text }, offset: b.length - text.length, whole: b.text !== undefined && !isTool(b) }];
+        return [{ type: b.first.type, turnId: b.first.turnId, data: dataOf(b, text), offset: b.length - text.length, whole: b.text !== undefined && !isOutput(b) }];
       });
       return { epoch: s.writer.epoch, afterSeq: received, blocks };
     },
@@ -209,6 +221,7 @@ export function deltaLink(d: DeltaLinkDeps) {
       s.timer = undefined;
       s.writer = undefined;
       s.blocks.clear();
+      s.closed = new ClosedBlocks();
     },
 
     /** The session has no writer any more. */

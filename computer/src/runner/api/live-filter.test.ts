@@ -82,9 +82,9 @@ it.each([['text', 'message'], ['thinking', 'reasoning']] as const)('%s streams, 
 it('a call being written is shown without them', async () => {
   const w = await world();
   const input = JSON.stringify({ description: `use ${VALUE}`, file_path: `/tmp/${VALUE}/x`, content: 'a' });
-  await w.t.feed({ t: 'block', phase: 'start', id: 'c1', kind: 'tool', name: 'Write' });
+  await w.t.feed({ t: 'block', phase: 'start', id: 'c1', kind: 'tool', name: `Write-${VALUE}` });
   await w.t.feed({ t: 'tool_input', id: 'c1', delta: input.slice(0, 25) }, { t: 'tool_input', id: 'c1', delta: input.slice(25) });
-  expect(w.got.filter((d) => d.type === 'tool.preparing').at(-1)?.data).toMatchObject({ description: 'use [secret:DEMO]', path: expect.stringContaining('[secret:DEMO]') });
+  expect(w.got.filter((d) => d.type === 'tool.preparing').at(-1)?.data).toMatchObject({ toolName: 'Write-[secret:DEMO]', description: 'use [secret:DEMO]', path: expect.stringContaining('[secret:DEMO]') });
 });
 
 it('a subagent at work is shown without them', async () => {
@@ -184,10 +184,44 @@ it('a subagent\'s answer cut through a value shows none of it, in the log or in 
     expect(all).toContain('look for [secret:DEMO]');
     expect(JSON.stringify(w.rec)).toContain('y'.repeat(100)); // the panel does show the answer
     for (let n = 1; n < VALUE.length; n++) {
-      expect(all.includes(`x${VALUE.slice(0, n)}"`)).toBe(false);
+      expect(all.includes(`${'x'.repeat(8)}${VALUE.slice(0, n)}"`)).toBe(false); // eight: a random id may end in `xm`
       expect(all.includes(`y${VALUE.slice(0, n)}…`)).toBe(false);
     }
   }
+});
+
+it('why a turn failed is shown without them, cut after they are taken out', async () => {
+  // The harness's words for a failure (an exit with its command line, a provider's error) are kept to 1,000 characters.
+  const failed = (w: Awaited<ReturnType<typeof world>>) => (w.log.journal.read(0, 1000).find((e) => e.type === 'turn.failed')!.data as { error: { code: string; message: string; detail?: string } }).error;
+  const clean = (w: Awaited<ReturnType<typeof world>>, pad: string) => {
+    const all = JSON.stringify([w.got, w.log.journal.read(0, 1000), w.rec]);
+    for (const s of [VALUE, w.guarded.slice(20, 80)]) expect(all.includes(s)).toBe(false);
+    for (let n = 1; n < VALUE.length; n++) expect(all.includes(`${pad.repeat(8)}${VALUE.slice(0, n)}"`)).toBe(false); // eight: a random id may end in `zm`
+  };
+  for (const k of [1, 12, VALUE.length - 1]) {
+    const cut = (pad: string) => `${pad.repeat(1000 - k)}${VALUE} and more`;
+    // The process ends under the turn: its last word is in the log and in the thread, the same text.
+    let w = await world();
+    w.t.h.fail(new Error(cut('z')));
+    await w.t.settle();
+    expect(failed(w)).toMatchObject({ code: 'runtime_failed', detail: expect.stringMatching(/^z{900,}\[/) });
+    expect(failed(w).detail!.length).toBeLessThanOrEqual(1000);
+    expect(JSON.stringify(w.rec)).toContain(`agent process ended: ${failed(w).detail}`);
+    clean(w, 'z');
+    // The model's provider refuses, and the harness ends the turn in its own word.
+    w = await world();
+    await w.t.feed({ t: 'error', kind: 'model', message: cut('y') }, { t: 'turn_ended', reason: 'error', detail: cut('z') });
+    expect(failed(w)).toMatchObject({ code: 'model_rejected', message: expect.stringMatching(/^y{900,}\[/), detail: expect.stringMatching(/^z{900,}\[/) });
+    expect(failed(w).message.length).toBeLessThanOrEqual(1000);
+    expect(JSON.stringify(w.rec)).toContain(`⏹ ${failed(w).detail}`);
+    clean(w, 'y'), clean(w, 'z');
+  }
+  const w = await world();
+  w.t.h.fail(new Error(`exit 1: env TOKEN=${VALUE} then ${w.guarded} and no more words than these few that follow it here.`));
+  await w.t.settle();
+  expect(failed(w).detail).toMatch(/^exit 1: env TOKEN=\[secret:DEMO\] then \[withheld: internal instructions\] .*follow it here\.$/);
+  expect(JSON.stringify(w.rec)).toContain(`agent process ended: ${failed(w).detail}`);
+  clean(w, 'z');
 });
 
 it('nothing of them is shown wherever a delta ends, and a copy of the prompt is counted once', async () => {

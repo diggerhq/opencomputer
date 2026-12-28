@@ -81,8 +81,8 @@ export interface SessionTap {
   /** A message sent while prompts are open (prompts.ts replyToPrompts), declining the asks named: its `message.received` seq. */
   replied(text: string, slackUser: string | undefined, declined: string[], from?: SentFrom, mentioned?: Mentioned): number;
   began(): void;
-  /** `silent`: as silence.ts judged it. */
-  ended(failure?: string, silent?: boolean): void;
+  /** `silent`: as silence.ts judged it. `detail`: the harness's word for the failure, filtered (display.ts). */
+  ended(failure?: string, silent?: boolean, detail?: string): void;
   readonly asks: Asks;
   /** send_file's record (files.ts). */
   readonly files: FileLog;
@@ -340,7 +340,7 @@ export class Tap implements SessionTap {
     this.setStatus(this.asks.openIds().length ? 'waiting' : 'running');
   }
 
-  ended(failure?: string, silent = false) {
+  ended(failure?: string, silent = false, detail?: string) {
     const t = this.cur;
     if (!t) return;
     const reason = this.cancelling;
@@ -351,7 +351,7 @@ export class Tap implements SessionTap {
     if (ending === 'turn.completed')
       this.append('turn.completed', { text: said(t), durationMs: count(this.now() - t.started), silent }, t.id);
     else if (ending === 'turn.cancelled') this.append('turn.cancelled', { reason: reason ?? 'interrupted', forced: false, input: null, text: said(t) }, t.id);
-    else this.append('turn.failed', { error: this.failure(failure!, t), text: said(t) }, t.id);
+    else this.append('turn.failed', { error: { ...this.failure(failure!, t), ...(detail ? { detail } : {}) }, text: said(t) }, t.id);
     this.closeTurn();
   }
 
@@ -455,8 +455,13 @@ export class Tap implements SessionTap {
     switch (e.t) {
       case 'request':
         if (e.usage) this.usedTokens = count(e.usage.input + (e.usage.cacheRead ?? 0) + (e.usage.cacheWrite ?? 0));
-        if (e.phase === 'first_token') this.compacting = undefined; // the next request: one that failed is over too
-        if (e.phase === 'first_token' && t && t.firstTokenMs === null) t.firstTokenMs = count(this.now() - t.started);
+        if (e.phase === 'first_token') {
+          this.compacting = undefined; // the next request: one that failed is over too
+          if (t) {
+            t.firstTokenMs ??= count(this.now() - t.started);
+            this.log.delta({ type: 'model.responding', turnId, data: { contextTokens: e.usage ? this.usedTokens : null } });
+          }
+        }
         // Claude Code says nothing when it takes a steer in (/tmp/build084/claude-steer-signal-noreplay.ndjson): its next request carries it.
         if (e.phase === 'start' && t) for (const s of this.steers.splice(0)) this.append('turn.steered', { messageSeq: s.seq }, t.id, s.actor);
         if (e.phase === 'start' && t) this.personFiles.steeredInto(t.id);
@@ -467,7 +472,11 @@ export class Tap implements SessionTap {
         if (e.phase === 'start') {
           this.blockIds.delete(`${e.kind}:${e.id}`);
           if (e.kind === 'text') this.unmarking.delete(e.id);
-          if (e.kind === 'thinking') this.blocks.set(this.blockIdOf(e.kind, e.id), this.now());
+          if (e.kind === 'thinking') {
+            const blockId = this.blockIdOf(e.kind, e.id);
+            this.blocks.set(blockId, this.now());
+            this.log.delta({ type: 'reasoning.started', turnId, data: { blockId, parentCallId: null } });
+          }
         } else {
           if (e.kind === 'text') this.rest(e.id, turnId);
           this.lastBlock[e.kind] = this.blockIdOf(e.kind, e.id);

@@ -38,10 +38,6 @@ type Source = HarnessEvent | Act;
  * the `[Slack: from …]` line of `input`.
  */
 const FACTS: Record<string, (s: Source) => boolean> = {
-  /** Reasoning began: its card shows before the first word of it. The journal's first sign is the first `reasoning.delta`. */
-  'reasoning.began': (s) => 't' in s && s.t === 'block' && s.phase === 'start' && s.kind === 'thinking',
-  /** The harness's word for why a turn failed ("credits"): the footer shows it; `turn.failed` carries a sentence made from it. */
-  'turn.detail': (s) => 't' in s && s.t === 'turn_ended',
   /** The harness's id of a subagent, which the Stop and result buttons carry; the journal has its own id for it. */
   'task.id': (s) => 't' in s && s.t === 'task',
   /** The agent asked to send a file: `attachment.shared` is written once the file is read, later by the read. */
@@ -50,13 +46,6 @@ const FACTS: Record<string, (s: Source) => boolean> = {
   'press.user': (s) => 'act' in s && s.act === 'press',
   /** A `!command` and its answer in the thread: no journal event at all. */
   'command.given': (s) => 'act' in s && s.act === 'command',
-  /** The harness process ended, and its last word: the thread is told before `turn.failed` is written, which says only that it ended. */
-  'harness.died': (s) => 'act' in s && s.act === 'crash',
-  /**
-   * A model call began to answer, and the context it carried. A step still running then never ran (its call broke off and
-   * was retried) and leaves its card; a compaction's card closes with the context after it (`session.compacted` has `afterTokens` null).
-   */
-  'request.first_token': (s) => 't' in s && s.t === 'request' && s.phase === 'first_token',
 };
 const admitted = new Set(process.env.FACTS === undefined ? Object.keys(FACTS) : process.env.FACTS.split(',').filter(Boolean));
 const has = (fact: string, s: Source) => admitted.has(fact) && FACTS[fact](s);
@@ -120,11 +109,7 @@ async function replay(fx: Fixture): Promise<Call[]> {
     if ('act' in s) {
       if (has('file.asked', s) && s.act === 'file') w.file(s.args, s.callId);
       if (has('command.given', s) && s.act === 'command') w.command(s.raw, s.user);
-      if (has('harness.died', s) && s.act === 'crash') w.crash(s.message);
-      return;
     }
-    if (has('request.first_token', s)) push(s);
-    if (has('reasoning.began', s) && s.t === 'block') (open.thinking = s.id), push(s);
   };
 
   // biome-ignore lint/suspicious/noExplicitAny: journal data is read by its event type here, as a client of the wire would
@@ -145,6 +130,10 @@ async function replay(fx: Fixture): Promise<Call[]> {
         if (!m) throw new Error(`no sender in ${d.input}`);
         return w.send(m[2], m[1], d.inlineMention ? 'inline' : (d.addressed ?? true));
       }
+      case 'model.responding':
+        return push({ t: 'request', phase: 'first_token', ...(d.contextTokens === null ? {} : { usage: { input: d.contextTokens } }) });
+      case 'reasoning.started':
+        return push({ t: 'block', phase: 'start', id: (open.thinking = d.blockId as string), kind: 'thinking' });
       case 'reasoning.delta':
         return live('thinking');
       case 'reasoning.completed':
@@ -188,11 +177,8 @@ async function replay(fx: Fixture): Promise<Call[]> {
         return push({ t: 'compaction', phase: 'start' });
       case 'session.compacted':
         return push({ t: 'compaction', phase: 'end', trigger: d.auto ? 'auto' : 'manual', before: d.beforeTokens ?? undefined });
-      case 'turn.failed': {
-        if (d.error.code === 'runtime_failed') return admitted.has('harness.died') ? undefined : w.crash(d.error.message);
-        const told = fact('turn.detail', at, (x): x is Extract<HarnessEvent, { t: 'turn_ended' }> => 't' in x && x.t === 'turn_ended');
-        return push({ t: 'turn_ended', reason: 'error', detail: told ? told.detail : d.error.message });
-      }
+      case 'turn.failed':
+        return d.error.code === 'runtime_failed' ? w.crash(d.error.detail) : push({ t: 'turn_ended', reason: 'error', detail: d.error.detail });
       case 'ask.opened': {
         const a = d.ask;
         if (a.approval) return w.gate(a.approval.toolName, a.approval.input, a.approval.callId, a.approval.toolName === 'Bash' ? 'command' : 'tool');

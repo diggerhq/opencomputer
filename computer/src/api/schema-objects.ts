@@ -50,6 +50,7 @@ export const Actor = Schema.Struct({
 export const TurnError = Schema.Struct({
   code: open(['model_rejected', 'model_unavailable', 'model_stream_failed', 'context_too_long', 'runtime_lost', 'runtime_failed', 'tool_failed', 'agent_failed']),
   message: Schema.String,
+  detail: Schema.optionalKey(Schema.String.annotate({ description: "The harness's own word for it (`credits`, `error_max_turns`), or for `runtime_failed` the last word of its process (`exit 137`). For a person to read: the words are the harness's, and may change. Absent when it gave none" })),
 }).annotate({ identifier: 'TurnError' });
 
 export const Usage = Schema.Struct({
