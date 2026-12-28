@@ -345,4 +345,85 @@ describe('a message begun again from kept state never gets shorter', () => {
     expect(written.map((c) => c.to === 'message' && c.intent.op)).toEqual(['stop', 'update']);
     expect(text(written[1]!)).toContain(SEEN + LATER + REST);
   });
+  describe('given up (`left`): closed as it stands', () => {
+    const ops = (calls: FoldCall[]) => calls.map((c) => c.to === 'message' && c.intent.op);
+
+    it('a stream is stopped with nothing added, and nothing else is ever asked for', () => {
+      const d = begun(true);
+      d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
+      d.heard({ t: 'live', kind: 'text', id: 'b1', delta: LATER });
+      const from = d.calls.length;
+      d.give({ type: 'left' });
+      const after = d.calls.slice(from);
+      expect(after).toMatchObject([{ to: 'message', message: 'tn_1.1', intent: { op: 'stop', ts: '5.0', chunks: [] } }]);
+      expect(after[0]).not.toHaveProperty('status');
+      d.give({ type: 'done', call: after[0]!.n });
+      d.heard({ t: 'block', phase: 'end', id: 'b1', kind: 'text' });
+      d.heard({ t: 'turn_ended', reason: 'done' });
+      d.pass(60_000);
+      expect(d.calls.length, 'the log it folded is not the log any more').toBe(from + 1);
+    });
+
+    it('a stop whose outcome is not known is made again', () => {
+      const d = begun(true);
+      d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
+      const from = d.calls.length;
+      d.give({ type: 'left' });
+      d.give({ type: 'unknown', call: d.calls.at(-1)!.n });
+      expect(ops(d.calls.slice(from))).toEqual(['stop', 'stop']);
+    });
+
+    it('with its start still out, the stream is stopped once the start has answered', () => {
+      const d = begun(true);
+      const start = toReply(d.calls).at(-1)!;
+      const from = d.calls.length;
+      d.give({ type: 'left' });
+      expect(d.calls.length).toBe(from);
+      d.give({ type: 'done', call: start.n, ts: '5.0' });
+      expect(d.calls.slice(from)).toMatchObject([{ intent: { op: 'stop', ts: '5.0', chunks: [] } }]);
+    });
+
+    it('with an append out, the stop follows it whatever it answered', () => {
+      const d = begun(true);
+      d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
+      d.heard({ t: 'live', kind: 'text', id: 'b1', delta: LATER });
+      d.pass(2_000);
+      const append = d.calls.at(-1)!;
+      expect(ops([append])).toEqual(['append']);
+      const from = d.calls.length;
+      d.give({ type: 'left' });
+      d.give({ type: 'unknown', call: append.n });
+      expect(ops(d.calls.slice(from))).toEqual(['stop']);
+    });
+
+    it('an edited message is left as it is', () => {
+      const d = begun(false);
+      d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
+      d.heard({ t: 'live', kind: 'text', id: 'b1', delta: LATER });
+      const from = d.calls.length;
+      d.give({ type: 'left' });
+      d.pass(60_000);
+      expect(d.calls.slice(from)).toEqual([]);
+    });
+
+    it('a held message is stopped too, and not written', () => {
+      const d = begun(true);
+      d.give({ type: 'done', call: toReply(d.calls).at(-1)!.n, ts: '5.0' });
+      const t = taken(keep(d, []));
+      t.give({ type: 'left' });
+      expect(ops(t.calls)).toEqual(['stop']);
+      t.give({ type: 'done', call: t.calls[0]!.n });
+      expect(ops(t.calls)).toEqual(['stop']);
+    });
+
+    it('a fold that begins after it makes its own messages', () => {
+      const d = driver(fold({ session: { cwd: '/w', mode: 'default' }, from: '2.7' }));
+      d.give({ type: 'message', turn: 'tn_1', person: 'U1', addressed: true });
+      d.heard({ t: 'request', phase: 'start' });
+      d.heard({ t: 'block', phase: 'start', id: 'b1', kind: 'text' });
+      d.heard({ t: 'live', kind: 'text', id: 'b1', delta: SEEN });
+      d.pass(2_000);
+      expect(toReply(d.calls).at(-1)).toMatchObject({ key: 'tn_1.1@2.7', intent: { op: 'start' } });
+    });
+  });
 });

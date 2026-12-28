@@ -102,6 +102,12 @@ export type Input = { at: number } & (
   | { type: 'doubt' }
   /** What this writer has is now at least what the message shows: the stream is ended and the message written whole. */
   | { type: 'sure' }
+  /**
+   * Whoever shows this message gives it up (the log it was written from was replaced under it): it is closed as it
+   * stands. A stream is stopped with nothing added, once the call that is out has answered; nothing is written,
+   * so it does not get shorter.
+   */
+  | { type: 'leave' }
 );
 
 export interface Out {
@@ -124,6 +130,8 @@ export interface Writer {
   gate: 'held' | 'open' | 'dropped';
   /** Held back since a `doubt`: see the input. */
   doubt?: true;
+  /** Given up (`leave`): only its stream is still ended. */
+  left?: true;
   ts?: string;
   size: number;
   items: Item[];
@@ -240,6 +248,16 @@ export function step(s: Writer, i: Input): Out {
     case 'sure':
       if (s.doubt) sure(s, i.at, out);
       break;
+    case 'leave':
+      if (s.left || s.settled !== undefined) break;
+      s.left = s.closed = true;
+      s.doubt = s.due = s.blocks = undefined;
+      s.flushing = false;
+      s.pending = [];
+      s.real = {};
+      if (s.gate === 'held') s.gate = 'dropped';
+      if (!s.call) leave(s, out);
+      break;
     case 'discard':
       if (s.ts && !s.call) emit(s, out, { op: 'delete', ts: s.ts }, { ctx: 'final' });
       break;
@@ -346,6 +364,13 @@ function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' | 'unknow
     return;
   }
   s.call = undefined;
+  if (s.left) {
+    if (c.op === 'delete') return;
+    // A stop can be repeated until it is known to have taken; any other answer leaves only the stream to end.
+    if (c.op === 'stop') return i.type === 'unknown' ? emit(s, out, { op: 'stop', ts: s.ts!, chunks: [] }, { ctx: 'restop' }) : settle(s, true, out);
+    if ((c.op === 'start' || c.op === 'post') && i.type === 'done') s.ts = i.ts;
+    return leave(s, out);
+  }
   const ok = i.type === 'done';
   const back = () => {
     for (const id of c.real ?? []) s.real[taskKey(id)] = true;
@@ -423,6 +448,12 @@ function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' | 'unknow
     case 'delete':
       return;
   }
+}
+
+/** The end of a message that is given up: a stream that may still run is stopped, and nothing is written. */
+function leave(s: Writer, out: Out) {
+  if (s.mode === 'native' && s.ts) emit(s, out, { op: 'stop', ts: s.ts, chunks: [] }, { ctx: 'restop' });
+  else settle(s, false, out);
 }
 
 /**
