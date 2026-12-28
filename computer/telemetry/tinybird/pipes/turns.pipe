@@ -319,8 +319,11 @@ SQL >
             ifNull(tf.thinking_shown_at, toDateTime64('2200-01-01', 3))
         ) AS renderable_raw,
         if(renderable_raw = toDateTime64('2200-01-01', 3), NULL, renderable_raw) AS renderable_at,
+        -- Silence counts writes up to the turn's end; the first write counts whenever it landed. A runner that streams
+        -- the answer only after the model is done (host protocol 4) writes everything after `turn.ended`.
         arrayFilter(v -> v <= toUnixTimestamp64Milli(assumeNotNull(coalesce(tf.ended_at, tf.closed_at))), tf.visible_all) AS visible,
-        if(length(visible) > 0, fromUnixTimestamp64Milli(visible[1]), NULL) AS first_visible_at,
+        if(length(tf.visible_all) > 0, fromUnixTimestamp64Milli(tf.visible_all[1]), NULL) AS first_visible_at,
+        -- K3's first content stays bounded by the end: a held answer's late write would count generation time as ours.
         arrayFilter(v -> v <= toUnixTimestamp64Milli(assumeNotNull(coalesce(tf.ended_at, tf.closed_at))), tf.content_all) AS content,
         if(length(content) > 0, fromUnixTimestamp64Milli(content[1]), NULL) AS first_content_at,
         arrayDifference(visible) AS gaps,
@@ -396,6 +399,8 @@ SQL >
         coalesce(ta.thinking_ms, 0) AS thinking_ms,
         -- K3: ours before the request, plus ours between renderable and its content showing; the model's thinking is not ours.
         -- First content, not first visible: the opening card (work 068) shows before anything is renderable.
+        -- Blank for a turn whose first content landed after `turn.ended` (a held answer): K3 leaves those out, so a release
+        -- that pushes more answers past the end loses samples here; watch their share, not this column (work 216).
         if(
             tf.outcome != 'silent' AND renderable_at IS NOT NULL AND first_content_at IS NOT NULL,
             model_requested_ms + greatest(0, dateDiff('millisecond', renderable_at, first_content_at)),
