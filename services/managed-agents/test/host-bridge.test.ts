@@ -57,6 +57,14 @@ describe("a frame to a host at 9", () => {
     expect(as('["typed-input"]', [], { ...rest, actor: { ...actor, via: "api" } } as CalvinGatewayToHost)).toBeUndefined();
   });
 
+  it("is typed when a button is pressed too, with who pressed it; the old form has no name", () => {
+    const frame = { ...slackApi, params: { sessionId: SLACK_ID, askId: "a1", slack: { userId: "U03ANA", value: "allow", name: "Ana" } } } as CalvinGatewayToHost;
+    const as = (runnerFeatures: string) => (encode(frame, rowsOf({ ...slackRow, runnerFeatures })) as { frame: any }).frame.input;
+    expect(as('["typed-input"]')).toEqual({ authority: "owner", as: "typed", input: { kind: "answer", askId: "a1", value: "allow", sender: { id: "U03ANA", name: "Ana" } } });
+    expect(as("[]")).toEqual({ authority: "owner", as: "slack-press", press: { userId: "U03ANA", value: "allow" } });
+    expect(asSlackHasIt(frame)).toEqual({ ...frame, params: { sessionId: SLACK_ID, askId: "a1", slack: { userId: "U03ANA", value: "allow" } } });
+  });
+
   it("carries no names to a host below 9, whose runner would refuse the message", () => {
     const old = { userId: "U03ANA", ts: "1.2", files: [], mentioned: true, context: [], linked: [] };
     const params = { sessionId: SLACK_ID, input: "look" };

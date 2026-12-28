@@ -34,10 +34,18 @@ function mentionedIn(all: string, from: string): string[] {
   return [...new Set([from, ...[...all.matchAll(MENTION)].map((m) => m[1]!)])].slice(0, MAX_NAMES);
 }
 
+/** Whether a message is only an order to the session, a model tier: there is nothing in it for the model. */
+export function onlyOrders(text: string): boolean {
+  const said = withoutBang(text);
+  return TIER.test(said) && !said.replace(TIER, "");
+}
+
+const withoutBang = (text: string) => (text.startsWith("!!") ? text.slice(2).trim() : text);
+
 /** The whole text. A leading `!!` or model tier is an order to the session, not words for the model: both are read from the original. */
 export function modelText(m: { text: string; from: string; linked: Linked[]; mentioned: Mentioned; names: Record<string, string>; where: string }): string {
   const all = withLinked(m.text, m.linked);
-  const text = (all.startsWith("!!") ? all.slice(2).trim() : all).replace(TIER, "");
+  const text = withoutBang(all).replace(TIER, "");
   const known = new Set(mentionedIn(all, m.from));
   const nameOf = (id: string) => (known.has(id) && Object.hasOwn(m.names, id) ? m.names[id] : undefined);
   const person = (id: string) => (nameOf(id) ? `${nameOf(id)} (<@${id}>)` : `<@${id}>`);

@@ -12,22 +12,28 @@ export interface FileRef9 {
   bytes: number;
 }
 
+/** Who sent it, by the id their surface has of them; who they are on the platform is the frame's `actor`. */
+export interface Sender9 {
+  id: string;
+  name?: string;
+}
+
 /** A message, a command or an answer from any surface, said the same way whichever it was. */
 export type TypedInput9 =
   | {
       kind: 'message';
       /** As the person wrote it. */
       original: string;
-      /** As the model reads it. May be empty when there are files. */
+      /** As the model reads it, whole. Empty: the message was only an order to the session (`+smart`), and the model gets nothing. */
       text: string;
-      /** `addressed`: the message is to the agent, not only said near it. */
-      sender: { id: string; name?: string; addressed: boolean };
+      /** `addressed`: the message is to the agent, not only said near it. `mentionedInline`: it names the agent only mid-message, so perhaps not to it. */
+      sender: Sender9 & { addressed: boolean; mentionedInline?: boolean };
       /** Messages held since the last turn, and ones linked in this one, as other people's words. */
       context?: Array<{ kind: 'held' | 'linked'; author: string | null; text: string; at?: string; files?: FileRef9[] }>;
       files?: FileRef9[];
     }
-  | { kind: 'command'; original: string; name: string; args: string }
-  | { kind: 'answer'; askId: string; value: string };
+  | { kind: 'command'; original: string; name: string; args: string; sender: Sender9 }
+  | { kind: 'answer'; askId: string; value: string; sender: Sender9 };
 
 /** A file of a Slack message, as Slack gives it. */
 type SlackFile9 = Record<string, unknown>;

@@ -19,7 +19,7 @@ import type { CalvinPerson } from "../../host-protocol/person.js";
 import type { CalvinHarness, CalvinRoleSpec, CalvinSessionReport, CalvinSessionSpec } from "../../host-protocol/session.js";
 import { parseSessionKey } from "../../host-protocol/session-key.js";
 import { NO_MODEL_CREDENTIAL } from "./held-for-org/model-access/model-key.js";
-import { slackForm, slackTurnOf, typedForm } from "../../slack-api/turn-input.js";
+import { slackForm, slackTurnOf, typedForm, withoutNames } from "../../slack-api/turn-input.js";
 import type { ApiRow } from "./session-drain.js";
 
 /** What the bridge reads of a session's row. */
@@ -83,11 +83,10 @@ function start(frame: ToHost<"start">, rows: BridgeRows): Encoded {
   return { frame: { ...rest, session: spec, ...(model ? { model: route(model) } : {}) } };
 }
 
-/** A frame for a host below 9: a Slack turn without what its runner does not know, and would refuse the message for. */
+/** A frame for a host below 9: a Slack message or press without what its runner does not know, and would refuse the message for. */
 export function asSlackHasIt(frame: CalvinGatewayToHost): CalvinGatewayToHost {
   if (frame.t !== "api" || !isObject(frame.params)) return frame;
-  const turn = slackTurnOf(frame.params);
-  return turn ? { ...frame, params: { ...frame.params, slack: slackForm(turn) } } : frame;
+  return { ...frame, params: withoutNames(frame.params) };
 }
 
 function api(frame: ToHost<"api">, rows: BridgeRows, hostFeatures: readonly string[]): Encoded {
@@ -107,18 +106,22 @@ function api(frame: ToHost<"api">, rows: BridgeRows, hostFeatures: readonly stri
 }
 
 /**
- * The Slack message or press of an input, with whether its sender has the owner's rights. A message goes typed to a
- * runner that takes it so: the one there is by its own report, and one still to start by its host's.
+ * The Slack message or press of an input, with whether its sender has the owner's rights. It goes typed to a runner that
+ * takes it so: the one there is by its own report, and one still to start by its host's.
  */
 function slackInput(slack: unknown, params: Record<string, unknown>, actorId: string, row: BridgeRow, hostFeatures: readonly string[]): ApiInput9 | undefined {
   if (!isObject(slack) || typeof slack.userId !== "string" || !slack.userId) return undefined;
   const authority = slack.userId === row.ownerId || (row.ownerUserId && actorId === row.ownerUserId) ? "owner" : "driver";
-  if (typeof slack.value === "string") return { authority, as: "slack-press", press: { userId: slack.userId, value: slack.value } };
+  const typed = (row.runnerFeatures === null ? hostFeatures : (JSON.parse(row.runnerFeatures) as string[])).includes("typed-input");
+  if (typeof slack.value === "string") {
+    const { userId, value, name } = slack;
+    if (!typed || typeof params.askId !== "string") return { authority, as: "slack-press", press: { userId, value } };
+    return { authority, as: "typed", input: { kind: "answer", askId: params.askId, value, sender: { id: userId, ...(typeof name === "string" ? { name } : {}) } } };
+  }
   const turn = slackTurnOf({ slack });
   if (!turn) return undefined;
-  const takes = row.runnerFeatures === null ? hostFeatures : (JSON.parse(row.runnerFeatures) as string[]);
-  const typed = takes.includes("typed-input") && typeof params.input === "string" ? typedForm(params.input, turn, authority) : undefined;
-  return typed ? { authority, as: "typed", input: typed } : { authority, as: "slack-turn", turn: slackForm(turn) };
+  const input = typed && typeof params.input === "string" ? typedForm(params.input, turn) : undefined;
+  return input ? { authority, as: "typed", input } : { authority, as: "slack-turn", turn: slackForm(turn) };
 }
 
 /** Why a session cannot be delivered to a host at 9, before anything is sent. Undefined: it can. */

@@ -70,7 +70,7 @@ describe("a Slack turn typed", () => {
   const turn: SlackTurnInput = { userId: "U0SENDER1", ts, files: [], mentioned: true, context: [], linked: [], named: { people, where } };
 
   it("has the original apart from the model's text, its sender, and other people's words by whose they are", () => {
-    const input = typedForm("!! +smart look", { ...turn, mentioned: false, context: [held], linked: [thread, ...refused] }, "driver");
+    const input = typedForm("!! +smart look", { ...turn, mentioned: false, context: [held], linked: [thread, ...refused] });
     expect(input).toMatchObject({
       kind: "message",
       original: "!! +smart look",
@@ -87,25 +87,39 @@ describe("a Slack turn typed", () => {
     expect(JSON.stringify(input)).not.toContain(ts);
   });
 
-  it("is a command when the owner types one, and `!!` is not one", () => {
-    expect(typedForm("!model  opus   high", turn, "owner")).toEqual({ kind: "command", original: "!model  opus   high", name: "model", args: "opus high" });
-    expect(typedForm("!!model", turn, "owner")).toMatchObject({ kind: "message" });
+  it("is a command by who sent it, named or not, and `!!` is not one", () => {
+    const command = { kind: "command", original: "!model  opus   high", name: "model", args: "opus high" };
+    expect(typedForm("!model  opus   high", turn)).toEqual({ ...command, sender: { id: "U0SENDER1", name: "Ada" } });
+    expect(typedForm("!model  opus   high", { ...turn, named: undefined })).toEqual({ ...command, sender: { id: "U0SENDER1" } });
+    expect(typedForm("!!model", turn)).toMatchObject({ kind: "message" });
+  });
+
+  it("says when it names the agent only mid-message", () => {
+    expect(typedForm("look", { ...turn, mentionedInline: true })).toMatchObject({ text: expect.stringContaining("mentions you mid-message]\nlook"), sender: { addressed: true, mentionedInline: true } });
+    expect(typedForm("look", { ...turn, mentioned: false, mentionedInline: true })?.sender).toEqual({ id: "U0SENDER1", name: "Ada", addressed: false });
+  });
+
+  it("has no text when it is only a model tier, which starts no turn; words quoted with one do", () => {
+    for (const only of ["+smart", "!! +FAST "]) {
+      expect(typedForm(only, turn)).toMatchObject({ original: only, text: "" });
+      expect(typedForm(only, { ...turn, context: [held] })).toMatchObject({ text: expect.stringContaining("slack_linked_thread") });
+    }
+    for (const more of ["+smart go", "+smarter", "!!", ""]) expect(typedForm(more, turn)).toMatchObject({ text: expect.stringMatching(/^\[Slack: /) });
   });
 
   it("is not made where it would say less than the message does", () => {
     const file = { id: "F1", name: "a.png" };
     const heldFile: Linked = { url: "", ok: true, where: "", context: true, messages: [{ name: "<@U0HELD001>", ts, text: "", files: ["a.png"], slackFiles: [file as never] }] };
-    expect(typedForm("look", { ...turn, files: [file as never] }, "owner")).toBeUndefined();
-    expect(typedForm("look", { ...turn, context: [heldFile] }, "owner")).toBeUndefined();
-    expect(typedForm("look", { ...turn, mentionedInline: true }, "owner")).toBeUndefined();
-    expect(typedForm("!model opus", turn, "driver")).toBeUndefined();
-    expect(typedForm("look", { ...turn, named: undefined }, "owner")).toBeUndefined();
+    expect(typedForm("look", { ...turn, files: [file as never] })).toBeUndefined();
+    expect(typedForm("look", { ...turn, context: [heldFile] })).toBeUndefined();
+    expect(typedForm("look", { ...turn, named: undefined })).toBeUndefined();
   });
 
   it("keeps the names out of the old form and of what makes two deliveries one", () => {
     const { named: _, ...old } = turn;
     expect(slackForm(turn)).toEqual(old);
     expect(withoutNames({ input: "a", slack: turn })).toEqual({ input: "a", slack: old });
+    expect(withoutNames({ askId: "a", slack: { userId: "U1", value: "x", name: "Ada" } })).toEqual({ askId: "a", slack: { userId: "U1", value: "x" } });
     for (const body of [null, { input: "a" }, { askId: "a", slack: { userId: "U1", value: "x" } }]) expect(withoutNames(body)).toBe(body);
   });
 });

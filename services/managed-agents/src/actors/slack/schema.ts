@@ -1,6 +1,5 @@
 // The Slack actor's storage (tracks and threads, spec 35.4): Computer's Slack tables unchanged,
-// its settings, and the added `link`, `thread`, `meta` and `acks` (the message whose status or 👀 a
-// thread shows, so `notify` can take it off). Slack's event ids go to the shared module's `idem`, so
+// its settings, and the added `link`, `thread`, `meta` and `marks` (marks.ts). Slack's event ids go to the shared module's `idem`, so
 // `slack_events` is not here, and its queue is owed `process` calls, so `slack_queue` is not either.
 // One step until the first deploy: the steps before it were folded in, as nothing had stored them yet.
 
@@ -41,6 +40,11 @@ export const STEPS: ((sql: Sql) => void)[] = [
       CREATE TABLE IF NOT EXISTS acks (thread_key TEXT PRIMARY KEY, user_id TEXT NOT NULL, ts TEXT NOT NULL);
     `.split(";"))
       if (statement.trim()) sql.exec(statement);
+  },
+  // One row a message (marks.ts), in place of `acks`' one a thread. `acks` stays, unused, so that the version before this one still runs.
+  (sql) => {
+    sql.exec("CREATE TABLE IF NOT EXISTS marks (thread_key TEXT NOT NULL, ts TEXT NOT NULL, eyes INTEGER NOT NULL DEFAULT 0, waits TEXT, message_seq INTEGER, steered_into TEXT, PRIMARY KEY (thread_key, ts))");
+    sql.exec("INSERT OR IGNORE INTO marks (thread_key, ts, eyes) SELECT thread_key, ts, 1 FROM acks");
   },
   // What Slack calls a person (`Ana`) or a conversation (`#eng`), as it last said (names.ts).
   (sql) => sql.exec("CREATE TABLE IF NOT EXISTS called (id TEXT PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL)"),

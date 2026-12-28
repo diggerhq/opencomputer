@@ -2,9 +2,9 @@
 // and nothing left to ask Slack; and the message as Slack has it, for a runner that does not take the other. Both are
 // made here from the one value kept in the session's log. The second goes with host protocol 10.
 
-import type { ApiInput9, TypedInput9 } from "../../../../computer/contracts/host/input.js";
+import type { ApiInput9, Sender9, TypedInput9 } from "../../../../computer/contracts/host/input.js";
 import type { CalvinSlackFile } from "../host-protocol/slack-file.js";
-import { modelText } from "./model-text.js";
+import { modelText, onlyOrders } from "./model-text.js";
 import type { Linked } from "./threads.js";
 
 type SlackForm = Extract<ApiInput9, { as: "slack-turn" }>["turn"];
@@ -24,6 +24,13 @@ export interface SlackTurnInput {
   named?: { people: Record<string, string>; where: string };
 }
 
+/** `body.slack` of an answer in the log: who pressed the button, by the name kept of them, if one is. */
+export interface SlackPressInput {
+  userId: string;
+  value: string;
+  name?: string;
+}
+
 /** Of an entry's body. Only the Slack actor writes one, so only its entries are read as one (`via: "slack"`). */
 export function slackTurnOf(body: unknown): SlackTurnInput | undefined {
   const slack = (body as { slack?: Partial<SlackTurnInput> } | null | undefined)?.slack;
@@ -33,7 +40,11 @@ export function slackTurnOf(body: unknown): SlackTurnInput | undefined {
 /** What makes two deliveries of one turn the same: the names are not of it, as Slack may answer the second try and not the first. */
 export function withoutNames(body: unknown): unknown {
   const turn = slackTurnOf(body);
-  return turn?.named ? { ...(body as object), slack: slackForm(turn) } : body;
+  if (turn?.named) return { ...(body as object), slack: slackForm(turn) };
+  const press = (body as { slack?: Partial<SlackPressInput> } | null | undefined)?.slack;
+  if (turn || !press?.name) return body;
+  const { name: _, ...unnamed } = press;
+  return { ...(body as object), slack: unnamed };
 }
 
 /** The message as Slack has it, and no field more: a runner refuses one it does not know. */
@@ -41,34 +52,31 @@ export function slackForm({ named: _, ...turn }: SlackTurnInput): SlackForm {
   return turn as unknown as SlackForm;
 }
 
-/**
- * The turn typed; undefined when that would say less than the message does, and it goes as Slack has it:
- * - with files of its own or of a held message: they have no reference here that lasts yet;
- * - mentioned mid-message: `sender` cannot say so yet;
- * - a command from someone other than the owner, whom its refusal would name: a typed command does not say who sent it;
- * - accepted before names were kept.
- */
-export function typedForm(original: string, turn: SlackTurnInput, authority: ApiInput9["authority"]): TypedInput9 | undefined {
-  const { userId: id, named, mentioned } = turn;
-  if (!named) return undefined;
+/** The turn typed; undefined when that would say less than the message does, and it goes as Slack has it: with files of its own or of a held message, which have no reference here that lasts yet, or accepted before names were kept. */
+export function typedForm(original: string, turn: SlackTurnInput): TypedInput9 | undefined {
+  const { userId, named, mentioned } = turn;
   if (original.startsWith("!") && !original.startsWith("!!")) {
-    if (authority !== "owner") return undefined;
     const [name = "", ...args] = original.slice(1).trim().split(/\s+/);
-    return { kind: "command", original, name, args: args.join(" ") };
+    return { kind: "command", original, name, args: args.join(" "), sender: senderOf(userId, named?.people) };
   }
   const held = turn.context ?? [];
   const linked = [...held, ...(turn.linked ?? [])];
-  if (turn.files?.length || turn.mentionedInline || held.some((l) => l.ok && l.messages.some((m) => m.slackFiles?.length))) return undefined;
-  const name = nameIn(named.people, id);
+  if (!named || turn.files?.length || held.some((l) => l.ok && l.messages.some((m) => m.slackFiles?.length))) return undefined;
+  const inline = mentioned && turn.mentionedInline === true;
   const context = linked.flatMap((l) => (l.ok ? wordsOf(l, named.people) : []));
   return {
     kind: "message",
     original,
-    text: modelText({ text: original, from: id, linked, mentioned, names: named.people, where: named.where }),
-    // Slack's id of them, as the model writes to notify them; who they are on the platform is the frame's `actor`.
-    sender: { id, ...(name ? { name } : {}), addressed: mentioned },
+    text: !linked.length && onlyOrders(original) ? "" : modelText({ text: original, from: userId, linked, mentioned: inline ? "inline" : mentioned, names: named.people, where: named.where }),
+    sender: { ...senderOf(userId, named.people), addressed: mentioned, ...(inline ? { mentionedInline: true } : {}) },
     ...(context.length ? { context } : {}),
   };
+}
+
+/** Slack's id of them, as the model writes to notify them; who they are on the platform is the frame's `actor`. */
+function senderOf(id: string, people: Record<string, string> = {}): Sender9 {
+  const name = nameIn(people, id);
+  return { id, ...(name ? { name } : {}) };
 }
 
 const nameIn = (people: Record<string, string>, id: string) => (Object.hasOwn(people, id) ? people[id] : undefined);

@@ -5,7 +5,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 
-import { type AcceptResult } from "../session-log/contract.js";
+import { type AcceptResult, type MessageProgress } from "../session-log/contract.js";
 import { type SlackEcho } from "../org/contract.js";
 import { type BillingNotice, type BillingNoticeResult, type SlackGrant, type SlackRpc } from "./contract.js";
 import { POSTED_BY, POSTED_FOR } from "../../slack-api/posted-for.js";
@@ -78,10 +78,11 @@ import {
 import type { CalvinSlackFile } from "../../host-protocol/slack-file.js";
 import { findThreadLinks, forwardedLinked, LINK_TIMEOUT_MS, type Linked, MAX_POST_CHARS, neutralizeBroadcasts, ThreadAccess } from "../../slack-api/threads.js";
 import { describeChannel, peopleIn } from "../../slack-api/model-text.js";
-import type { SlackTurnInput } from "../../slack-api/turn-input.js";
+import type { SlackPressInput, SlackTurnInput } from "../../slack-api/turn-input.js";
 import { entryIdFor, sessionIdFor, turnIdFor } from "../../ids/slack-ids.js";
 import { isMemberId, memberId } from "../../ids/session-ids.js";
 import { surfaceIdFor } from "../../ids/surface-ids.js";
+import { marks } from "./marks.js";
 import { Names } from "./names.js";
 import { links, settings, threads } from "./tables.js";
 import { owePost, oweProcess, postGroup, processGroup } from "./outbox.js";
@@ -293,7 +294,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   /**
    * A message owed a `process` call, in the caller's transaction. One that will run as a turn (not a
    * `!` command; addressed to the app, or in a thread that has a session or is about to) is marked
-   * `acked` and recorded in `acks`; the caller starts its working status after the transaction
+   * `acked` and recorded (marks.ts); the caller starts its working status after the transaction
    * (`startAcknowledgement`). The marked job when it is to be acknowledged, else null.
    */
   private oweMessage(job: MessageJob): MessageJob | null {
@@ -308,7 +309,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       return null;
     }
     const marked: MessageJob = { ...plain, acked: true };
-    this.sql.exec("INSERT INTO acks (thread_key, user_id, ts) VALUES (?, ?, ?) ON CONFLICT(thread_key) DO UPDATE SET user_id = excluded.user_id, ts = excluded.ts", key, job.userId, job.messageTs);
+    marks.add(this.sql, key, job.messageTs);
     oweProcess(this.sql, threadKey, marked);
     return marked;
   }
@@ -633,10 +634,11 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     if (!sid || !where) return;
     const p = await this.principal(userId);
     if (!p) return this.ephemeral(where, ONLY_MEMBERS_TEXT);
+    const name = this.names.of([userId], "", true).people[userId];
     const entry =
       prompt.value === "dismiss"
         ? { id: await entryIdFor("ds", id), kind: "dismiss" as const, body: { askId: prompt.promptId } }
-        : { id: await entryIdFor("an", id), kind: "answer" as const, body: { askId: prompt.promptId, slack: { userId, value: prompt.value } } };
+        : { id: await entryIdFor("an", id), kind: "answer" as const, body: { askId: prompt.promptId, slack: { userId, value: prompt.value, ...(name ? { name } : {}) } satisfies SlackPressInput } };
     const r = await logOf(this.env, sid).accept(p, { ...entry, surfaceId: await surfaceIdFor(sid, "slack", prompt.sessionKey) });
     if (r.ok) return;
     if (r.code === "forbidden") return this.ephemeral(where, notAskedText());
@@ -922,7 +924,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     );
   }
 
-  /** In the caller's transaction: the thread's status cleared and, with `ts`, 👀 off that message (its `acks` row gone), owed in the thread's post order. */
+  /** In the caller's transaction: the thread's status cleared and, with `ts`, 👀 off that message (its mark gone), owed in the thread's post order. */
   private oweAckOff(key: string, ts: string | undefined): void {
     const where = parseSessionKey(key);
     if (!where) return;
@@ -930,7 +932,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     owePost(this.sql, key, "agents.sessions.setStatus", { channel_id: where.channelId, thread_ts: where.threadTs, status: threads.sessionOf(this.sql, key) ? "active" : "closed" });
     if (!ts) return;
     owePost(this.sql, key, "reactions.remove", { channel: where.channelId, timestamp: ts, name: "eyes" });
-    this.sql.exec("DELETE FROM acks WHERE thread_key = ? AND ts = ?", key, ts);
+    marks.drop(this.sql, key, ts);
   }
 
   /** The working status on the thread, or 👀 where that is unavailable. */
@@ -940,6 +942,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     let result = await this.slack("agents.sessions.setStatus", { channel_id: job.channelId, thread_ts: job.threadTs, status: "processing", initiator_user_id: job.userId });
     if (!result.ok) {
       indicator = "reaction";
+      marks.eyes(this.sql, key, job.messageTs);
       result = await this.slack("reactions.add", { channel: job.channelId, timestamp: job.messageTs, name: "eyes" });
     }
     // K1: Slack's time for the message → the indicator confirmed.
@@ -1056,12 +1059,34 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     } else if (e.code !== "insufficient_credits" && /^[UW][A-Z0-9]+$/.test(person)) {
       owePost(this.sql, e.threadKey, "chat.postEphemeral", { channel: where.channelId, user: person, thread_ts: where.threadTs, text: e.code === "model_refused" ? REFUSED_TEXT : `${REFUSED_TEXT} (${e.code})` });
     }
-    this.oweAckOff(e.threadKey, this.ackedIn(e.threadKey));
+    // Org names a thread, not the refused message. SessionLog sends its exact id via progress.
+    this.oweAckOff(e.threadKey, undefined);
   }
 
-  /** The message of a thread that has 👀 on it. */
+  /** The thread's latest message whose turn has not begun. */
   private ackedIn(key: string): string | undefined {
-    return this.sql.exec<{ ts: string }>("SELECT ts FROM acks WHERE thread_key = ?", key)[0]?.ts;
+    return marks.in(this.sql, key).at(-1);
+  }
+
+  async progress(sessionId: string, said: MessageProgress[]): Promise<void> {
+    await this.ready();
+    this.org();
+    const key = threads.keyOf(this.sql, sessionId);
+    const where = key ? parseSessionKey(key) : null;
+    if (!key || !where) return;
+    const ids = await marks.ids(this.sql, key);
+    if (!ids.size) return;
+    // 👀 still on its way to Slack lands first, so that it can come off.
+    await Promise.all([...ids.values()].map((ts) => this.acking.get(`${where.channelId}:${ts}`)));
+    this.sql.transaction(() => {
+      for (const one of said) {
+        const { on, off } = marks.apply(this.sql, key, ids, one);
+        for (const ts of on) owePost(this.sql, key, "reactions.add", { channel: where.channelId, timestamp: ts, name: "eyes" });
+        for (const ts of off) owePost(this.sql, key, "reactions.remove", { channel: where.channelId, timestamp: ts, name: "eyes" });
+      }
+    });
+    // Off SessionLog's call: Slack's answers are this actor's to wait for.
+    this.ctx.waitUntil(this.sendPosts([key]));
   }
 
   async held(sessionId: string): Promise<void> {
