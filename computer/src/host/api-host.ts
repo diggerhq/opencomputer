@@ -53,6 +53,7 @@ import { createdOf } from '../api/created.js';
 import { ensureJournalDir, ensureSessionJournalDir, forgetJournalFile, Journal, journalPath, readJournalFile } from '../api/journal.js';
 import { moveFlatJournals, moveFlatSessionLogged } from './journal-flat-move.js';
 import { journalReports } from './journal-reports.js';
+import { specOfStart } from './session-index.js';
 import { type HostWriterOptions, HostSessionWriter, scanJournals } from './session-writer.js';
 import { isSessionId } from '../session-ids.js';
 import { type RunRoot, runnersDir as runnersDirOf } from '../ipc.js';
@@ -238,7 +239,7 @@ export function apiHost(d: ApiHostDeps) {
     async workspace(sessionId) {
       await forking.get(sessionId); // a push right after the create: the fork it goes to is being made
       const spec = specs.get(sessionId);
-      const forkPath = spec && (d.forkPath?.(spec.key) ?? spec.forkPath);
+      const forkPath = spec && (d.forkPath?.(spec) ?? spec.forkPath);
       const owner = spec?.owner.userId;
       if (d.sandbox) {
         const sandbox = spec && (await d.sandbox(spec));
@@ -380,7 +381,8 @@ export function apiHost(d: ApiHostDeps) {
 
   async function start(m: Extract<GatewayToHost, { t: 'start' }>) {
     const sessionId = m.session.sessionId ?? m.session.key;
-    const spec = { ...m.session, role: m.role ?? null };
+    const spec = specOfStart(m);
+    if (!spec) return void d.send({ t: 'started', id: m.id, sessionId, status: 'suspended', error: apiError('invalid_request', 'the start and its session name different roles', 400) });
     seed(spec, spec.sessionId, m.epoch, m.lastSeq);
     const started = startRetrying(() => d.start(spec, { credentials: m.credentials, secrets: m.secrets, model: m.model }), sessionId);
     if (isSessionId(sessionId)) {

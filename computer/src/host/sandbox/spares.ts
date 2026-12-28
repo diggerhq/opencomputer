@@ -308,7 +308,7 @@ export function sandboxSpares(d: SpareDeps) {
     turn: <T>(spec: SessionSpec, fn: () => Promise<T>): Promise<T> => d.locks.run(spec.owner.dir, spec.key, fn),
     /** True when the thread has a record: it resumes, and never takes a spare. */
     // ONE-TIME systemd->podman migration (work 103): a `systemd` fork with no record is migrated by its start, never given a spare. Delete `there` in step 11.
-    known: (spec: SessionSpec) => !!d.records.find(spec.owner.dir, spec.key) || d.workspace.there(spec.owner.dir, spec.key) || !!d.saved?.(spec.owner.dir, spec.key),
+    known: (spec: SessionSpec) => !!d.records.find(spec.owner.dir, spec) || d.workspace.there(spec.owner.dir, spec.key) || !!d.saved?.(spec.owner.dir, spec.key),
     /** A spare's connection closed (it exited, was evicted, the host told it to go): Remove. Nothing for a container that is a thread's. */
     gone: (id: string): Promise<void> => (mine.has(id) || leaving.has(id) ? drop(id) : Promise.resolve()),
     /** A spare that was taken and not claimed: Remove; its record, if written, stays. */

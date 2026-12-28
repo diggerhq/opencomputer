@@ -72,6 +72,7 @@ import { type HostModelAccess, PROXY_DOWN } from './model-access.js';
 import type { Pool } from './pool.js';
 import { callRunner as call } from './runner-call.js';
 import { awaitRunner, launchProcess, launchRunner } from './runner-sockets.js';
+import { type SessionNames, foundNames } from './session-index.js';
 import { refusal, spareMay } from './spare-frames.js';
 import type { SandboxRecord } from './sandbox/records.js';
 import type { Bound, SandboxSpares } from './sandbox/spares.js';
@@ -81,8 +82,10 @@ import type { ColdStart } from './trace.js';
 export interface Runner {
   /** Its socket's name: an id (work 069), or its session key's for runners from before. */
   id: string;
-  /** The session it serves; '' while it is a spare. */
+  /** The session it serves, as protocol 8 and the model proxy name it; '' while it is a spare. */
   key: string;
+  /** Its session's `cs_` id, which the host finds it by (session-index.ts); absent while it is a spare, and for a session with none. */
+  sessionId?: string;
   sock: net.Socket;
   spare?: SpareReport;
   /** The session's owner as last sent, so a `people` update reaches its commits. */
@@ -155,17 +158,23 @@ export function runnerStarts(d: StartDeps) {
   const { tm } = d;
 
   /** Take a connected runner on (adoption.ts): register it as its session's, or as a spare, follow its messages, send it `credentials`.
-   * `key`: the session it was launched for; a verified runner names it in its first report, and one with no session is a spare.
+   * `session`: the session it was launched for; a verified runner names it in its first report, and one with no session is a spare.
    * `first`: the delivery's credentials, sent instead of the welcome ones, since the runner starts its harness with the first it gets. */
-  function adopt(id: string, sock: net.Socket, o: { key?: string; verify?: boolean; first?: HostCredentials; harness?: HarnessName; sandbox?: Sandboxed; run?: RunRoot } = {}): Promise<Runner> {
-    const r: Runner = { id, key: o.sandbox?.record.key ?? o.key ?? '', sock, lastDelivery: Date.now(), connectedAt: Date.now(), calls: new Map(), harness: o.harness, sandbox: o.sandbox };
+  function adopt(id: string, sock: net.Socket, o: { session?: SessionNames; verify?: boolean; first?: HostCredentials; harness?: HarnessName; sandbox?: Sandboxed; run?: RunRoot } = {}): Promise<Runner> {
+    const { key = '', sessionId }: Partial<SessionNames> = o.sandbox?.record ?? o.session ?? {};
+    const r: Runner = { id, key, sessionId, sock, lastDelivery: Date.now(), connectedAt: Date.now(), calls: new Map(), harness: o.harness, sandbox: o.sandbox };
     // Its own token socket names the session it serves now (work 080). A container's is open since before its start (the same one: idempotent).
     // `run`: the run root of a spare in a container, which has no record yet.
-    const tokens = d.serveTokens(o.sandbox?.run ?? o.run ?? d.run, id, () => r.key);
+    /** Its socket serves nobody before the runner is taken on, nor once it is refused: a refused one may take 8 s to go. */
+    let serves = false;
+    const tokens = d.serveTokens(o.sandbox?.run ?? o.run ?? d.run, id, () => {
+      if (!serves) throw new Error('this runner serves no session here');
+      return r.key;
+    });
     sock.once('close', () => tokens.close()); // gone with the runner
     return new Promise((resolve, reject) => {
       const take = (m?: First) => {
-        if (m?.t === 'report') (r.key = m.report.key), (r.harness ??= m.report.harness);
+        if (m?.t === 'report') Object.assign(r, foundNames(m.report.key, m.writes, o.sandbox?.record)), (r.harness ??= m.report.harness);
         if (m?.t === 'spare') r.spare = m.spare;
         // All or nothing: a runner the host cannot have as its session's writer is not its runner either (2026-12-25).
         const no = r.key ? d.register(r, o.verify ? { writes: m?.t === 'report' ? m.writes : undefined } : undefined) : undefined;
@@ -174,6 +183,7 @@ export function runnerStarts(d: StartDeps) {
           if (!d.sandbox) send(sock, { t: 'exit', ms: 8000 } satisfies HostToRunner);
           return stop(no);
         }
+        serves = true;
         if (!r.key) {
           d.pool.add(r);
           d.pool.changed(r);
@@ -188,6 +198,7 @@ export function runnerStarts(d: StartDeps) {
       const stopped = (why: string) => {
         log.warn(`runner ${id}: ${why}; stopping it`);
         refused = true;
+        serves = false;
         if (!d.sandbox) return d.exit(sock);
         sock.destroy();
         void d.stopSandbox?.(id).catch((e) => log.warn(`sandbox ${id} not stopped: ${e?.message ?? e}`));
@@ -204,6 +215,8 @@ export function runnerStarts(d: StartDeps) {
         // Which thread a container serves is the record's word, never the runner's; a spare's container has none until it is bound.
         if (r.sandbox && m.t === 'report' && m.report.key !== r.sandbox.record.key) return stop(`it reports ${m.report.key}, not its record's ${r.sandbox.record.key}`);
         if (d.sandbox && !r.sandbox && m.t === 'report') return stop(`it reports ${m.report.key} and has no record`);
+        // Outside a container the host's word is the session it was launched, claimed or found for; '' until then.
+        if (r.key && m.t === 'report' && m.report.key !== r.key) return stop(`it reports ${m.report.key}, not its session's ${r.key}`);
         // With no record it serves no thread: nothing it asks for is handled, for the session '' or any other (spare-frames.ts).
         if (d.sandbox && !r.sandbox && !spareMay(m)) {
           const no = refusal(m);
@@ -241,6 +254,7 @@ export function runnerStarts(d: StartDeps) {
         // From here on it is the record's thread's: its reports are held to the record, and what it asks for is asked for that thread.
         r.sandbox = { record: b.record, run: b.run };
         r.key = b.record.key;
+        r.sessionId = b.record.sessionId;
         data['container.mount_ms'] = b.mountMs;
         data['container.add_ms'] = b.addMs;
         return WORKSPACE;
@@ -338,6 +352,7 @@ export function runnerStarts(d: StartDeps) {
       if ('runner' in got) {
         const r = got.runner;
         r.key = spec.key;
+        r.sessionId = spec.sessionId;
         r.harness = spec.harness;
         r.lastDelivery = Date.now();
         d.register(r);
@@ -377,7 +392,7 @@ export function runnerStarts(d: StartDeps) {
       },
     });
     if (sock.destroyed) throw new Error('runner exited while its fork was made');
-    const r = await adopt(id, sock, { key: spec.key, first, harness: spec.harness });
+    const r = await adopt(id, sock, { session: spec, first, harness: spec.harness });
     if (runnerApi) send(sock, { t: 'api', api: runnerApi } satisfies HostToRunner); // the token stays out of argv and env
     r.cold = { resumed: !!spec.sdkSessionId };
     return r;
