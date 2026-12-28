@@ -135,6 +135,7 @@ import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, un
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
 import { POOL_OBJECT, isPoolId } from "../../ids/computer-names.js";
 import { besideHosts } from "../../deployment-region.js";
+import { ARRIVING, behindTheDoor, MOVED, moveArrive, moveFreeze, movePage, moveState, moveTables, moveThaw, type Arrival, type MovePage, type MoveSource, type MoveState, type MoveTable } from "./move.js";
 import { ComputerPool, type PoolClaim, type PoolProbeResult, type PoolSlot, type PoolSlotStatus, SLOT_PROBE_TIMEOUT_MS, poolSize } from "../computer-pool/pool.js";
 import { ComputerPreviews } from "./previews.js";
 import { workspaceFile } from "./workspace-file.js";
@@ -432,10 +433,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** The size reconciliation and the billing tick in flight: run off the alarm's path, never twice at once. */
   private reconciling?: Promise<void>;
   private billingRun?: Promise<void>;
+  /** Frozen, arriving or in use (move.ts). Set last in the constructor: the door stays open while the object is built. */
+  private move?: MoveState;
 
   constructor(ctx: DurableObjectState, env: ComputerEdgeEnv) {
     super(ctx, env);
     const sql = ctx.storage.sql;
+    const move = moveState(sql);
     sql.exec(`
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS alarms (purpose TEXT PRIMARY KEY, at INTEGER NOT NULL);
@@ -745,6 +749,79 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     `);
     // A deploy that raises the minimum reaches the sockets that hibernated through it: they are closed here.
     closeOldHosts(ctx.getWebSockets());
+    this.move = move;
+  }
+
+  // ------------------------------------------------------------------ the move (move.ts, design 029)
+
+  /** The names a move may run between: the organization's id, and the rule's name for its machine. */
+  private static movable(from: string, to: string): boolean {
+    return to === `machine:${from}` || from === `machine:${to}`;
+  }
+
+  /**
+   * This object freezes for good and `to` takes its place. Refused while a turn runs or the machine
+   * is between states, unless forced (the proof on our own organization moves mid-turn on purpose).
+   */
+  async moveFreeze(to: string, force = false): Promise<"frozen" | "already"> {
+    const state = this.move!;
+    if (!state.movedTo && !state.arrivingFrom) {
+      if (!ComputerDurableObject.movable(this.ctx.id.name ?? "", to)) throw new Error("move: not this object's other name");
+      const lifecycle = this.lifecycle.row()?.state;
+      if (lifecycle && MOVE_REFUSED_IN.has(lifecycle)) throw new Error(`move: busy (${lifecycle})`);
+      const running = [...this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE status IN ('starting', 'busy') OR subagents > 0")][0]?.n ?? 0;
+      if (running && !force) throw new Error(`move: busy (${running} running)`);
+    }
+    return moveFreeze(this.ctx, state, to);
+  }
+
+  async moveTables(): Promise<MoveTable[]> {
+    if (!this.move!.movedTo) throw new Error("not frozen");
+    return moveTables(this.ctx.storage.sql);
+  }
+
+  async movePage(table: string, after: number, maxBytes: number): Promise<MovePage> {
+    return movePage(this.ctx.storage.sql, this.move!, table, after, maxBytes);
+  }
+
+  /** A freeze taken back while the new object has not gone live. */
+  async moveThaw(): Promise<void> {
+    if (this.move!.movedTo) await moveThaw(this.ctx, this.move!);
+  }
+
+  /**
+   * This object, new and empty, takes the place of `from`. The instance is aborted once it is live,
+   * so what it holds in memory is built again from the copied tables; the caller asks again on a
+   * fresh stub and reads the stored arrival.
+   */
+  async moveArrive(from: string, force = false): Promise<Arrival> {
+    const state = this.move!;
+    const sql = this.ctx.storage.sql;
+    const stored = [...sql.exec<{ value: string }>("SELECT value FROM _move WHERE key = 'arrival'")][0];
+    if (stored) return { ...(JSON.parse(stored.value) as Arrival), outcome: "already" };
+    const self = this.ctx.id.name ?? "";
+    if (!ComputerDurableObject.movable(from, self)) throw new Error("move: not this object's other name");
+    if (!state.arrivingFrom && (this.setting("accountId") || this.lifecycle.row())) throw new Error("move: this object is in use");
+    const namespace = this.env.COMPUTERS as unknown as DurableObjectNamespace<ComputerDurableObject>;
+    const source = (): MoveSource => {
+      const stub = besideHosts(namespace, from, this.env);
+      return { moveFreeze: (to) => stub.moveFreeze(to, force), moveTables: () => stub.moveTables(), movePage: (table, after, max) => stub.movePage(table, after, max) };
+    };
+    const arrival = await moveArrive(this.ctx, state, from, self, source, async () => {
+      // The alarm looks at once: it re-arms from the copied `alarms` and starts the wait for the host's dial.
+      await this.ctx.storage.setAlarm(Date.now() + 1);
+    });
+    sql.exec("INSERT OR REPLACE INTO _move (key, value) VALUES ('arrival', ?)", JSON.stringify(arrival));
+    await this.ctx.storage.sync();
+    this.ctx.abort("computer arrived");
+    return arrival;
+  }
+
+  /** Where this object stands in a move; open to a frozen and an arriving object. */
+  async moveStatus(): Promise<{ movedTo: string | null; arrivingFrom: string | null; arrival: Arrival | null; storedBytes: number }> {
+    const sql = this.ctx.storage.sql;
+    const stored = [...sql.exec<{ value: string }>("SELECT value FROM _move WHERE key = 'arrival'")][0];
+    return { movedTo: this.move!.movedTo, arrivingFrom: this.move!.arrivingFrom, arrival: stored ? (JSON.parse(stored.value) as Arrival) : null, storedBytes: sql.databaseSize };
   }
 
   // ------------------------------------------------------------------ settings
@@ -1185,6 +1262,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   override async alarm(): Promise<void> {
+    // A frozen object deleted its alarm and an arriving one has none yet: one that fires all the same does nothing, and is not retried.
+    if (this.move!.movedTo || this.move!.arrivingFrom) return;
     const now = Date.now();
     const due = [...this.ctx.storage.sql.exec<{ purpose: AlarmPurpose }>("SELECT purpose FROM alarms WHERE at <= ?", now)].map(
       (row) => row.purpose,
@@ -2739,6 +2818,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   /** The host's WebSocket upgrade; routes.ts has checked its token for `organizationId`. */
   override async fetch(request: Request): Promise<Response> {
+    // The host's dial: the route follows `moved` to the new name and waits out `arriving` (http/host/upgrade.ts).
+    if (this.move!.movedTo) return new Response(`${MOVED}${this.move!.movedTo}`, { status: 409 });
+    if (this.move!.arrivingFrom) return new Response(ARRIVING, { status: 409 });
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
       return new Response("WebSocket required", { status: 426 });
     }
@@ -2755,6 +2837,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   override async webSocketMessage(ws: WebSocket, message: ArrayBuffer | string): Promise<void> {
+    // A frame that was on its way when the object froze: not taken; the host sends it again from its journal.
+    if (this.move!.movedTo || this.move!.arrivingFrom) return ws.close(4012, "moved");
     let said: { t: string };
     try {
       said = JSON.parse(typeof message === "string" ? message : new TextDecoder().decode(message)) as { t: string };
@@ -2855,6 +2939,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+    if (this.move!.movedTo || this.move!.arrivingFrom) return;
     this.telemetry.disconnected(ws, code);
     // A replaced socket closing after its successor said hello must not touch
     // what the successor now owns.
@@ -3836,3 +3921,13 @@ function orgModelKeyContext(accountId: string, provider: OrgKeyProvider): string
 function modelKeyContext(accountId: string): string {
   return `${accountId}\0${MANAGED_MODEL_PROVIDER}`;
 }
+
+/** Lifecycle states a move does not start in: the machine is between two states and its rows are changing. */
+const MOVE_REFUSED_IN: ReadonlySet<string> = new Set(["provisioning", "resizing", "parking", "waking", "deleting"]);
+
+// Every method refuses on a frozen or arriving object; these answer for themselves (move.ts).
+behindTheDoor(
+  ComputerDurableObject.prototype,
+  (self) => (self as unknown as { move?: MoveState }).move,
+  ["moveFreeze", "moveTables", "movePage", "moveThaw", "moveArrive", "moveStatus", "alarm", "fetch", "webSocketMessage", "webSocketClose", "webSocketError", "setting"],
+);
