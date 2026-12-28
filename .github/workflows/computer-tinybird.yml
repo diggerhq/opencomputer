@@ -46,3 +46,10 @@ jobs:
         run: for _ in $(seq 1 60); do curl -sf http://localhost:7181/tokens >/dev/null && exit 0; sleep 2; done; exit 1
       - run: tb --local build
       - run: tb --local test run
+      # The `turns` pipe derived in chdb from real Agent SDK facts, and a read
+      # for one turn checked against a full read (work 216). No service needed.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install chdb tornado
+      - run: python -I scripts/turns-test.py
