@@ -2,8 +2,8 @@
 // The SessionLog DO runs it incrementally on every append against its SQL tables (a FoldStore);
 // `foldEvents` (memory-fold.ts) runs it over an array against memory (tests, the Computer DO, a rebuild).
 //
-// Event shapes follow the public schema (opc docs/api/reference/events.mdx, the vendored
-// computer-api.v1.json). Unknown types, and fields the fold does not use, are ignored.
+// Event shapes follow the public schema (opc docs/api/reference/events.mdx;
+// computer/schema/session-api.v1.json). Unknown types, and fields the fold does not use, are ignored.
 //
 // Turns:
 // - `message.received` with delivery `started`/`queued` (or any other) creates its turn, `queued`
@@ -12,6 +12,8 @@
 // - A steered message the turn ends without reading starts a new turn with a new id that has
 //   no `message.received` of its own (`turn.queued`/`turn.started` under an unknown id): it takes the
 //   oldest such message's input and author, and that message leaves the ended turn's `steering`.
+// - `message.withdrawn` (`messageSeq`): a steered message taken back unread leaves its turn's `steering`
+//   and starts no turn.
 // - `usage.recorded` sums into the turn; `Turn.usage` shows the sum once the turn has ended.
 //
 // Subagents (subagents.md): `subagent.started {subagent}` / `subagent.ended {subagent}` carry the whole
@@ -22,7 +24,8 @@
 import type { ApiEvent, Ask, SessionStatus, Steering, Subagent, SubagentStatus, Turn, TurnError, TurnStatus } from "../../api-objects/objects.js";
 import { actorOf, bool, int, normalizeAsk, normalizeSubagent, obj, personOf, str } from "./event-data.js";
 import type { FoldState, FoldStore, TurnRecord } from "./fold-state.js";
-import { SYSTEM_ACTOR } from "./system-actor.js";
+import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
+import { personIn, wrote } from "./turn-cause.js";
 import { addUsage, newTurn, publicTurn, turnSummary } from "./turns.js";
 import { truncateUtf8 } from "./utf8.js";
 
@@ -34,12 +37,27 @@ const ENDED_SUBAGENT_STATUSES = new Set<SubagentStatus>(["completed", "failed", 
 /** The events in which the agent said something to the session's people (spec 35.2, `lastAgentSeq`). */
 const AGENT_SPOKE = new Set(["message.completed", "ask.opened", "turn.completed", "turn.failed"]);
 
+/**
+ * Not the same as a turn's `said` (durable-object.ts, `occ_pending`), which is of a whole turn that completed, whoever was in it, and is
+ * what a schedule's run is judged by. This is of one event, and is what makes a thread unread.
+ *
+ * Whether the event is news to the session's people. In a turn no person is in, only a question is, and its end, unless it
+ * ended silent (design 028 5.4): until then nobody knows whether it has anything to say.
+ */
+function isNews(state: FoldState, store: FoldStore, event: ApiEvent, data: Record<string, unknown>): boolean {
+  if (!AGENT_SPOKE.has(event.type) || (event.type === "message.completed" && data.parentCallId != null)) return false;
+  const turn = event.turnId ? store.turn(event.turnId)?.turn : undefined;
+  if (!turn || personIn(state, turn)) return true;
+  return event.type === "ask.opened" || event.type === "turn.failed" || (event.type === "turn.completed" && !bool(data.silent));
+}
+
 /** Fold one recorded event into `state` and `store`. */
 export function applyEvent(state: FoldState, store: FoldStore, sessionId: string, event: ApiEvent): void {
   state.lastActiveAt = event.createdAt;
   const data = obj(event.data);
   const turnId = event.turnId;
-  if (AGENT_SPOKE.has(event.type) && (event.type !== "message.completed" || data.parentCallId == null)) state.lastAgentSeq = event.seq;
+  const news = isNews(state, store, event, data);
+  if (news) state.lastAgentSeq = event.seq;
   switch (event.type) {
     case "session.created": {
       state.title = str(data.title) ?? state.title;
@@ -73,7 +91,8 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
       return;
     }
     case "usage.recorded": {
-      state.context = { usedTokens: int(data.usedTokens), windowTokens: int(data.windowTokens) };
+      // Null: this turn measured none (a runner that has asked no model yet), so the last measure stands.
+      state.context = { usedTokens: int(data.usedTokens) ?? state.context.usedTokens, windowTokens: int(data.windowTokens) ?? state.context.windowTokens };
       if (turnId) {
         const record = store.turn(turnId);
         if (record) store.putTurn({ ...record, usage: addUsage(record.usage, data) });
@@ -105,6 +124,18 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
       const named = messageSeq === null ? -1 : state.pending.findIndex((p) => p.turnId === turnId && p.seq === messageSeq);
       const i = named >= 0 ? named : state.pending.findIndex((p) => p.turnId === turnId);
       if (i >= 0) state.pending = state.pending.filter((_, j) => j !== i);
+      return;
+    }
+    case "message.withdrawn": {
+      // A steered message taken back before the agent read it: gone from the turn, and it starts no turn later.
+      const messageSeq = typeof data.messageSeq === "number" ? data.messageSeq : null;
+      const i = messageSeq === null ? -1 : state.pending.findIndex((p) => p.turnId === turnId && p.seq === messageSeq);
+      if (i < 0 || !turnId) return;
+      const gone = state.pending[i]!;
+      state.pending = state.pending.filter((_, j) => j !== i);
+      const record = store.turn(turnId);
+      const k = record ? record.turn.steering.findIndex((s) => s.createdAt === gone.createdAt && s.input === gone.input) : -1;
+      if (record && k >= 0) store.putTurn({ ...record, turn: { ...record.turn, steering: record.turn.steering.filter((_, j) => j !== k) } });
       return;
     }
     case "turn.queued":
@@ -156,7 +187,7 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
       if (event.type === "turn.completed") {
         turn.status = "completed";
         turn.text = str(data.text);
-        if (turn.text !== null) state.lastText = turn.text.slice(0, LAST_TEXT_CHARS);
+        if (news && turn.text !== null) state.lastText = turn.text.slice(0, LAST_TEXT_CHARS);
       } else if (event.type === "turn.failed") {
         turn.status = "failed";
         const e = obj(data.error);
@@ -169,13 +200,14 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
       const ended: TurnRecord = { ...record, turn };
       store.putTurn(ended);
       if (state.activeTurnId === turnId) state.activeTurnId = null;
-      state.lastTurn = turnSummary(publicTurn(ended));
+      const last = turnSummary(publicTurn(ended));
+      state.lastTurn = last && event.type === "turn.completed" && !news ? { ...last, silent: true } : last;
       state.orphans = state.pending.filter((p) => p.turnId === turnId);
       state.pending = state.pending.filter((p) => p.turnId !== turnId);
       return;
     }
     case "message.completed": {
-      if (data.parentCallId == null) {
+      if (news) {
         const text = str(data.text);
         if (text !== null) state.lastText = text.slice(0, LAST_TEXT_CHARS);
       }
@@ -200,7 +232,8 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
       if (callId) store.closeTool(callId);
       return;
     }
-    case "ask.opened": {
+    case "ask.opened":
+    case "ask.updated": {
       const ask = normalizeAsk(data.ask, sessionId, turnId, event.createdAt);
       if (!ask.id) return;
       const existing = store.ask(ask.id);
@@ -220,6 +253,7 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
         answer: closed.answer,
       };
       store.putAsk({ ask, seq: existing?.seq ?? event.seq });
+      if (ask.turnId && wrote(ask.closedBy)) state.answeredTurn = ask.turnId;
       return;
     }
     case "subagent.started": {

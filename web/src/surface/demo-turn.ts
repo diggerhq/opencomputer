@@ -1,10 +1,12 @@
-import type { ApiEvent, ServerFrame } from '@opencomputer/sdk/computer'
+import type { ApiEvent, AttachmentRef, ServerFrame } from '@opencomputer/sdk/computer'
 
 // A turn the demo host plays when a message is sent (`?fake`): the events and
 // text deltas a real one sends, in the order the runner's tap writes them
 // (computer/src/runner/api/tap.ts): a passing message that streams and is
 // followed by work, then the answer, streamed, with a step after it the way
 // an agent marks its work ready. Its timing is a real turn's, made shorter.
+// A message that asks for a chart also gets a file sent (design 022 5.1):
+// recorded first, its bytes stored after (host-demo.ts plays the store's row).
 
 type Emit = (f: ServerFrame) => void
 
@@ -26,6 +28,8 @@ export type DemoTurn = {
   // Steers sent, by the seq of their `message.received`, not yet taken.
   steers: number[]
   steer(id: string, input: string): void
+  // Takes back a steer not yet read: false once it was.
+  withdraw(id: string): boolean
   stop(): void
 }
 
@@ -39,8 +43,12 @@ export function playTurn(o: {
   emit: Emit
   // The step that runs long, so a message sent meanwhile waits on it.
   slow?: boolean
+  // Its conversation is compacted first, so a message sent meanwhile waits for that.
+  compact?: boolean
   // A turn started by steers its predecessor left: their messages are already recorded.
   held?: boolean
+  // Sends this file after its steps, as `send_file` does: the event first, the bytes after.
+  file?: AttachmentRef
   // Told the turn has ended, with the steers it did not take.
   ended?: (steers: { id: string; input: string }[]) => void
 }): DemoTurn {
@@ -99,6 +107,13 @@ export function playTurn(o: {
       send({ type: 'message.received', turnId: o.turnId, actor: { id: o.me, name: null, via: null, client: null }, data: { input, ifBusy: 'steer', delivery: 'steered', messageId: id } } as never)
       held.push({ id, input, seq: o.log.seq })
     },
+    withdraw(id) {
+      const i = held.findIndex((h) => h.id === id)
+      if (i < 0) return false
+      const [h] = held.splice(i, 1)
+      send(ev('message.withdrawn', { messageSeq: h.seq, messageId: id }))
+      return true
+    },
     stop() {
       if (stopped) return
       stopped = true
@@ -119,8 +134,23 @@ export function playTurn(o: {
     send(ev('reasoning.completed', { text: '', redacted: true, durationMs: 700 }))
     await stream(NOTE)
     await sleep(80)
+    if (o.compact && !stopped) {
+      send(ev('session.compaction_started'))
+      for (let t = 0; t < 30_000 && !stopped; t += 50) await sleep(50)
+      if (stopped) return
+      send(ev('session.compacted', { beforeTokens: 151_000, afterTokens: null, auto: true }))
+    }
     await step(`${o.turnId}_1`, 'Read `.github/workflows/ci.yml`', 600)
     await step(`${o.turnId}_2`, 'Run `act -j build --dryrun`', o.slow ? 30_000 : 900)
+    if (stopped) return
+    if (o.file) {
+      const callId = `${o.turnId}_f`
+      take()
+      send(ev('tool.started', { callId, toolName: 'mcp__calvin__send_file', title: `Send \`${o.file.name}\``, parentCallId: null }))
+      send(ev('attachment.shared', { attachment: o.file, caption: 'Install time per run, before and after the cache fix.', title: null, alt: 'A bar chart of install time per CI run', callId, subagentId: null }))
+      await sleep(300)
+      send(ev('tool.completed', { callId, toolName: 'mcp__calvin__send_file', title: `Send \`${o.file.name}\``, parentCallId: null }))
+    }
     if (stopped) return
     take()
     send(ev('reasoning.completed', { text: '', redacted: true, durationMs: 400 }))

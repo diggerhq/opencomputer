@@ -8,7 +8,6 @@ import type { Principal } from "../../auth/principal.js";
 import { repoCall, type RepoCall } from "../../edge/github-pull.js";
 import type { GitHubTokenMint } from "../../protocol.js";
 import type { Reply } from "./reply.js";
-import { timedDo } from "./request-facts.js";
 
 /** The actors, and the legacy account object that mints installation tokens. */
 export type PullEnv = ActorEnv & { ACCOUNTS: DurableObjectNamespace };
@@ -34,14 +33,12 @@ export async function pullAccess(env: PullEnv, p: Principal, row: ResultRow | nu
     mintGitHubInstallationToken(input: { installationId: string; repositories?: string[]; permissions?: Record<string, "read" | "write"> }): Promise<GitHubTokenMint>;
   };
   const unavailable = () => out.error(503, "unavailable", "GitHub did not answer. Try again shortly.", { retryAfterMs: 5_000 });
-  const installations: ComputerInstallation[] = (await timedDo(out.facts, account.listGitHubInstallations()))
+  const installations: ComputerInstallation[] = (await account.listGitHubInstallations())
     .filter((i) => i.state === "active")
     .map((i) => ({ id: String(i.id), accountLogin: i.accountLogin }));
   const target = selectTokenTarget([`${owner}/${repo}`], installations, []);
   if (!target.ok) return out.error(409, "github_not_connected", target.error);
-  const minted = await timedDo(out.facts, account.mintGitHubInstallationToken({ installationId: target.installationId, repositories: [repo], permissions }));
+  const minted = await account.mintGitHubInstallationToken({ installationId: target.installationId, repositories: [repo], permissions });
   if (minted.outcome !== "minted") return unavailable();
-  const call = repoCall(minted.token, owner, repo);
-  const github: RepoCall = (path, init) => timedDo(out.facts, call(path, init));
-  return { owner, repo, number, github, unavailable };
+  return { owner, repo, number, github: repoCall(minted.token, owner, repo), unavailable };
 }

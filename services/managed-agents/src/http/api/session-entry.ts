@@ -7,7 +7,6 @@ import { base64url } from "../../encoding/base64url.js";
 import { hashOf } from "../../encoding/canonical-json.js";
 import { crockfordId } from "../../ids/crockford.js";
 import { hostErrorOf, refusalOf, type Reply } from "./reply.js";
-import { timedLog } from "./request-facts.js";
 
 /** `<prefix>_` and `length` Crockford characters: of the hash of `seed` when given (a retry lands on the same id), else random. */
 export async function entryId(prefix: string, length: number, seed?: unknown): Promise<string> {
@@ -21,9 +20,10 @@ type Sent = { delivered: unknown } | { waking: true } | { response: Response };
  * own drain delivers it). Delivered: the host's result (or its refusal); still waiting: waking.
  */
 export async function sendEntry(env: ActorEnv, p: Principal, sessionId: string, entry: { id: string; kind: InboxKind; body: unknown }, trace: string | undefined, out: Reply): Promise<Sent> {
-  const accepted = await timedLog(out.facts, logOf(env, sessionId).accept(p, { ...entry, ...(trace ? { trace } : {}) }, { wait: true }));
+  const accepted = await logOf(env, sessionId).accept(p, { ...entry, ...(trace ? { trace } : {}) }, { wait: true });
   if (!accepted.ok) {
     const code = accepted.code === "forbidden" || accepted.code === "not_found" ? "session_not_found" : accepted.code;
+    if (accepted.code === "refused") return { response: refusalOf(out, { ok: false, code, reason: accepted.reason, message: "A bot's own thread takes no message from a person: write to your conversation with it." }) };
     return { response: refusalOf(out, { ok: false, code, message: code === "session_not_found" ? "No such session." : `Refused: ${code}.` }) };
   }
   if (accepted.duplicate) out.facts.replayed = true;

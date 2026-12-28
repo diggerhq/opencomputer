@@ -63,8 +63,11 @@ export function repoSlug(remote: string) {
 /** The organization's knowledge repository (work tracking): eager whatever its `clone` says. */
 export const isKnowledge = (r: RepoDef) => r.role === 'knowledge';
 
+/** The organization's memory repository (work 170): eager whatever its `clone` says. */
+export const isMemory = (r: RepoDef) => r.role === 'memory';
+
 /** Cloned only when a session checks it out (`checkout_repo`), never in the background. */
-export const isLazy = (r: RepoDef) => r.clone === 'lazy' && !isKnowledge(r);
+export const isLazy = (r: RepoDef) => r.clone === 'lazy' && !isKnowledge(r) && !isMemory(r);
 
 /** A relative path that stays inside its directory: no absolute paths, no `..`. */
 function contained(p: string) {
@@ -86,6 +89,7 @@ export function validateDefinition(raw: unknown, gateway = false): WorkspaceDefi
   if (!Array.isArray(d.repos)) fail('repos is not an array');
   const seen = new Set<string>();
   let knowledge = 0;
+  let memory = 0;
   const repos = (d.repos as unknown[]).map((x): WorkspaceRepo => {
     const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
     const what = `repo ${JSON.stringify(x)}`;
@@ -102,6 +106,7 @@ export function validateDefinition(raw: unknown, gateway = false): WorkspaceDefi
     if (r.clone !== undefined && r.clone !== 'eager' && r.clone !== 'lazy') fail(`${what}: clone is not eager or lazy`);
     // A role this release does not know (a newer server's) is dropped, not fatal: the repository is an ordinary one here.
     if (r.role === 'knowledge' && knowledge++) fail(`${what}: a second knowledge repository`);
+    if (r.role === 'memory' && memory++) fail(`${what}: a second memory repository`);
     for (const k of ['description', 'language', 'pushedAt'] as const)
       if (r[k] !== undefined && typeof r[k] !== 'string') fail(`${what}: ${k} is not a string`);
     return {
@@ -111,7 +116,7 @@ export function validateDefinition(raw: unknown, gateway = false): WorkspaceDefi
       ...(r.setup !== undefined && { setup: r.setup as string[] }),
       ...(r.unpublished !== undefined && { unpublished: r.unpublished as boolean }),
       ...(r.clone !== undefined && { clone: r.clone as 'eager' | 'lazy' }),
-      ...(r.role === 'knowledge' && { role: 'knowledge' as const }),
+      ...((r.role === 'knowledge' || r.role === 'memory') && { role: r.role }),
       // Index text only, but it lands in AGENTS.md: one line, bounded.
       ...(typeof r.description === 'string' && r.description.trim() && { description: oneLine(r.description, 200) }),
       ...(typeof r.language === 'string' && r.language.trim() && { language: oneLine(r.language, 40) }),

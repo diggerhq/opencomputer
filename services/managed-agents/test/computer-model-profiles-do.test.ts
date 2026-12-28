@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
 import { modelKey } from "../src/actors/computer/held-for-org/model-access/model-key.js";
-import { CALVIN_PROTOCOL_VERSION } from "../src/host-protocol/frames.js";
 import { linkSlack } from "./fixtures/computer-link.js";
 
 /**
@@ -82,8 +81,8 @@ describe("a host and its model profiles", () => {
     await account(ORG).bindManagedModelCredential({ provider: "openrouter", key: "sk-or-profiles", orKeyHash: "or-hash-p1", operationId: "op-p1" });
     const stub = await organization(ORG, TEAM);
 
-    const { socket, welcome } = await connect(ORG, { protocol: CALVIN_PROTOCOL_VERSION, profiles: PROFILES });
-    expect(welcome.protocol).toBe(CALVIN_PROTOCOL_VERSION);
+    const { socket, welcome } = await connect(ORG, { protocol: 8, profiles: PROFILES });
+    expect(welcome.protocol).toBe(8);
     expect(welcome.credentials).not.toHaveProperty("anthropicApiKey");
     expect(welcome.credentials).not.toHaveProperty("anthropicBaseUrl");
     expect(welcome.models).toEqual({ claude: await route("openrouter", "sk-or-profiles") });
@@ -109,17 +108,17 @@ describe("a host and its model profiles", () => {
     await account(ORG).bindManagedModelCredential({ provider: "openrouter", key: "sk-or-unlisted", orKeyHash: "or-hash-p2", operationId: "op-p2" });
     await organization(ORG, "T0PROFUNL");
 
-    const listed = await connect(ORG, { protocol: CALVIN_PROTOCOL_VERSION, profiles: [profile("anthropic-key", "claude")] });
+    const listed = await connect(ORG, { protocol: 8, profiles: [profile("anthropic-key", "claude")] });
     expect(listed.welcome.models).toEqual({ claude: { mode: "refuse", reason: "This computer has no model profile `openrouter`." } });
 
     // The same host with its model proxy down says no profiles: the last list stands.
     const again = nextMessage(listed.socket, "welcome");
-    listed.socket.send(JSON.stringify({ t: "hello", protocol: CALVIN_PROTOCOL_VERSION, hostId: ORG, version: "test", sessions: [], journals: [] }));
+    listed.socket.send(JSON.stringify({ t: "hello", protocol: 8, hostId: ORG, version: "test", sessions: [], journals: [] }));
     expect((await again).models.claude.mode).toBe("refuse");
 
     // The proxy back, with the profile: the route.
     const back = nextMessage(listed.socket, "welcome");
-    listed.socket.send(JSON.stringify({ t: "hello", protocol: CALVIN_PROTOCOL_VERSION, hostId: ORG, version: "test", sessions: [], journals: [], profiles: PROFILES }));
+    listed.socket.send(JSON.stringify({ t: "hello", protocol: 8, hostId: ORG, version: "test", sessions: [], journals: [], profiles: PROFILES }));
     expect((await back).models).toEqual({ claude: await route("openrouter", "sk-or-unlisted") });
     listed.socket.close();
   }, 20_000);
@@ -129,10 +128,10 @@ describe("a host and its model profiles", () => {
     const stub = await organization(ORG, "T0PROFHAR");
     const harnesses = () => inside(stub, (instance) => instance.harnesses() as string[]);
 
-    const first = await connect(ORG, { protocol: CALVIN_PROTOCOL_VERSION, profiles: PROFILES });
+    const first = await connect(ORG, { protocol: 8, profiles: PROFILES });
     expect(await harnesses()).toEqual(["claude"]);
     const again = nextMessage(first.socket, "welcome");
-    first.socket.send(JSON.stringify({ t: "hello", protocol: CALVIN_PROTOCOL_VERSION, hostId: ORG, version: "test", sessions: [], journals: [], profiles: [...PROFILES, profile("openai-key", "codex")] }));
+    first.socket.send(JSON.stringify({ t: "hello", protocol: 8, hostId: ORG, version: "test", sessions: [], journals: [], profiles: [...PROFILES, profile("openai-key", "codex")] }));
     await again;
     expect(await harnesses()).toEqual(["claude", "codex"]);
     first.socket.close();

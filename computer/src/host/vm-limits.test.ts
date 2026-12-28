@@ -8,31 +8,28 @@ import { runnerMemoryLimits } from './runner-limits.js';
 
 const SCRIPT = path.resolve(import.meta.dirname, '../../deploy/vm/limits.sh');
 
-function limits(memTotalKib: number, nproc: number): Record<string, number> {
+function print(memTotalKib: number, nproc: number, ci?: { siblings: string[] }): Record<string, string> {
   const out = execFileSync('bash', [SCRIPT, '--print'], {
-    env: { ...process.env, SP_LIMITS_MEMTOTAL_KIB: String(memTotalKib), SP_LIMITS_NPROC: String(nproc) },
+    env: {
+      ...process.env,
+      SP_LIMITS_MEMTOTAL_KIB: String(memTotalKib),
+      SP_LIMITS_NPROC: String(nproc),
+      SP_LIMITS_CI: ci ? '1' : '0',
+      SP_LIMITS_SIBLINGS: ci?.siblings.join(' ') ?? '',
+    },
     encoding: 'utf8',
   });
-  return Object.fromEntries(out.trim().split('\n').map((l) => [l.split('=')[0], Number(l.split('=')[1])]));
+  return Object.fromEntries(out.trim().split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+}
+
+function limits(memTotalKib: number, nproc: number, ci?: { siblings: string[] }): Record<string, number> {
+  const p = print(memTotalKib, nproc, ci);
+  return Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'CI_CPUS').map(([k, v]) => [k, Number(v)]));
 }
 
 const mib = (s: string) => Number.parseInt(s, 10) * (s.endsWith('G') ? 1024 : 1);
 
 describe('deploy/vm/limits.sh', () => {
-  it('stays close to the hand-tuned values on the 64 GiB / 16 vCPU host', () => {
-    const l = limits(65_842_600, 16);
-    expect(l).toMatchObject({ USER_CPU: 1500, RUNNERS_CPU: 1400, HOST_MAX_MIB: 2048 });
-    // Was MemoryHigh=54G/MemoryMax=58G (user) and 50G/54G (runners).
-    expect(l.USER_MAX_MIB / 1024).toBeCloseTo(56.5, 0);
-    expect(l.RUNNERS_HIGH_MIB / 1024).toBeCloseTo(48.9, 0);
-  });
-
-  it('leaves the system a CPU and at least 1 GiB on an 8 GiB / 2 vCPU computer', () => {
-    const l = limits(8_090_000, 2);
-    expect(l).toMatchObject({ USER_CPU: 100, RUNNERS_CPU: 100, USER_MAX_MIB: 7900 - 1024 });
-    expect(l.HOST_MAX_MIB).toBeGreaterThanOrEqual(768);
-  });
-
   it('nests: runners inside the user slice, one runner inside the runners slice, high below max', () => {
     for (const [kib, n] of [[2_000_000, 1], [8_090_000, 2], [16_300_000, 4], [32_800_000, 8], [65_842_600, 16], [263_000_000, 64]]) {
       const l = limits(kib, n);

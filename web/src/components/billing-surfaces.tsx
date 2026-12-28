@@ -1,7 +1,8 @@
+import { Spinner } from '@/components/ui/spinner'
 import { SELFHOST } from '@/lib/selfhost'
 import { useEffect, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { CircleAlert, Loader2 } from 'lucide-react'
+import { CircleAlert } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -20,51 +21,14 @@ import {
   PLAN_NAMES,
   billingActionHref,
   billingOnrampV2Enabled,
-  billingPillText,
   formatMinutes,
   haltNotice,
+  maxPriceText,
   trackPaywallShown,
   trackWarningShown,
   warningNotice,
 } from '@/lib/billing-onramp'
-import { promoHref } from '@/lib/promo'
 import { cn } from '@/lib/utils'
-
-// The app-shell billing surfaces of serverless-agents-ws 086 ("Surfaces"):
-// the header pill, the warning banner and the halt modal. All read the shared
-// 'autumn-billing' poll; legacy orgs 404 there and see none of them.
-
-export const BillingPill = SELFHOST ? () => null : BillingPillImpl
-
-function BillingPillImpl({ className }: { className?: string }) {
-  const { billing } = useCreditState()
-  const { applies: deal } = useBillingPromo()
-  const text = billing ? billingPillText(billing) : null
-  if (!billingOnrampV2Enabled || !text) return null
-  // The trial pill is filled and asks to upgrade, so a trial org can't miss it;
-  // a paid org's stays quiet.
-  const trial = billing?.usagePlan === 'trial' && !billing.isHalted
-  return (
-    <Link
-      to="/billing"
-      className={cn(
-        'rounded-full border font-sans whitespace-nowrap tabular-nums transition-colors',
-        trial
-          ? 'bg-primary text-primary-foreground border-primary inline-flex items-center gap-2 py-1 pr-1 pl-3 text-xs font-medium hover:opacity-90'
-          : 'text-muted-foreground hover:text-foreground hover:border-foreground/30 px-3 py-1 text-[11px]',
-        billing?.isHalted && 'border-destructive/40 text-destructive',
-        className,
-      )}
-    >
-      {text}
-      {trial && (
-        <span className="bg-primary-foreground text-primary rounded-full px-2 py-0.5 font-sans font-semibold">
-          {deal ? 'Upgrade · 50% off' : 'Upgrade'}
-        </span>
-      )}
-    </Link>
-  )
-}
 
 export const BillingWarningBanner = SELFHOST
   ? () => null
@@ -80,10 +44,8 @@ function BillingWarningBannerImpl() {
   }, [warning])
   if (!billingOnrampV2Enabled || !warning || !billing) return null
   const notice = warningNotice(warning, billing)
-  // A trial running out while the deal runs is the best moment to offer it.
-  const pro = promo.pricing('pro')
-  const deal =
-    promo.applies && warning.startsWith('trial_') && pro.normalPriceUsd != null
+  // A trial running out is the moment to name the offer.
+  const offer = warning.startsWith('trial_')
   const urgent = warning === 'payment_failed'
   return (
     <div
@@ -92,25 +54,19 @@ function BillingWarningBannerImpl() {
         'flex items-center justify-center gap-2 border-b px-4 py-2.5 text-center text-sm font-medium sm:px-8',
         urgent
           ? 'border-destructive/40 bg-status-error-bg text-destructive'
-          : 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400',
+          : 'border-status-pending/40 bg-status-pending-bg text-status-pending',
       )}
     >
       <CircleAlert className="size-4 shrink-0" />
       <span>
         {notice.text}{' '}
-        {deal
-          ? `Black Friday: Pro is $${pro.priceUsd}/mo with ${formatMinutes(pro.minutes)}. `
-          : null}
+        {offer ? `Max is ${maxPriceText(promo.firstMonth)}. ` : null}
         {onBilling ? null : (
           <Link
-            to={
-              deal
-                ? promoHref('pro', 'warning')
-                : billingActionHref(notice.action, 'warning')
-            }
+            to={billingActionHref(notice.action, 'warning')}
             className="font-semibold underline underline-offset-2"
           >
-            {deal ? 'Claim the deal' : BILLING_ACTION_LABELS[notice.action]}
+            {BILLING_ACTION_LABELS[notice.action]}
           </Link>
         )}
       </span>
@@ -175,10 +131,7 @@ export function HaltNoticeBody({
   description?: (text: string) => ReactNode
 }) {
   const promo = useBillingPromo()
-  const notice = haltNotice(reason, {
-    pro: promo.pricing('pro').priceUsd,
-    max: promo.pricing('max').priceUsd,
-  })
+  const notice = haltNotice(reason, promo.firstMonth)
   const actions = useBillingActions({ from, usagePlan })
   // Never offer the plan the org is already on (out of credits on Max).
   const plans = PAID_PLANS.filter(
@@ -193,29 +146,28 @@ export function HaltNoticeBody({
       {notice.actions.map((action) => {
         if (action === 'plans' && plans.length > 0) {
           return (
-            <div key={action} className="grid gap-2 sm:grid-cols-2">
+            <div key={action} className="grid gap-2">
               {plans.map((plan) => {
                 const price = promo.pricing(plan)
                 return (
                   <Button
                     key={plan}
-                    className="h-auto flex-col items-start gap-0.5 py-2.5"
-                    variant={plan === 'pro' ? 'default' : 'outline'}
+                    size="row"
+                    className="flex-col items-start gap-0.5"
                     disabled={actions.pending}
                     onClick={() => actions.subscribe.mutate(plan)}
                   >
                     <span>
                       {PLAN_NAMES[plan]} ·{' '}
-                      {price.normalPriceUsd != null ? (
-                        <s className="font-normal opacity-70">
-                          ${price.normalPriceUsd}
-                        </s>
-                      ) : null}{' '}
-                      ${price.priceUsd}/mo
+                      {price.firstMonth
+                        ? `$${price.priceUsd} the first month`
+                        : `$${price.priceUsd}/mo`}
                     </span>
                     <span className="text-xs font-normal opacity-80">
+                      {price.firstMonth
+                        ? `Then $${price.normalPriceUsd}/mo · `
+                        : null}
                       {formatMinutes(price.minutes)} a month
-                      {price.normalPriceUsd != null ? ' · Black Friday' : ''}
                     </span>
                   </Button>
                 )
@@ -251,9 +203,7 @@ export function HaltNoticeBody({
               disabled={actions.pending}
               onClick={() => actions.portal.mutate()}
             >
-              {actions.portal.isPending ? (
-                <Loader2 className="animate-spin" />
-              ) : null}
+              {actions.portal.isPending ? <Spinner /> : null}
               {BILLING_ACTION_LABELS.card}
             </Button>
           )

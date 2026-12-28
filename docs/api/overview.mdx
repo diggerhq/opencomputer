@@ -3,7 +3,7 @@ title: "Overview"
 description: "The Computer API drives the same sessions as Slack threads, over HTTP, with Live to watch them and a WebSocket (JSON-RPC 2.0) to the computer for terminals"
 ---
 
-The schema is `computer/schema/computer-api.v1.json`; [API schema](/reference/api-schema) lists its operations, objects, events and errors. The relay, a process on the computer (`SP_WIRE_LISTEN`, default `127.0.0.1:7071`), serves the WebSocket and the workspace file routes. The client is the [opc CLI](/api/cli).
+The schema is `opc/schema/computer-api.v1.json`: every HTTP route with its scope, and the shapes of the operations. [API schema](/reference/api-schema) lists the session operations, objects, events and errors. The relay, a process on the computer (`SP_WIRE_LISTEN`, default `127.0.0.1:7071`), serves the WebSocket and the workspace file routes. The client is the [opc CLI](/api/cli).
 
 ## Transport
 
@@ -50,8 +50,8 @@ A credential without a scope list has every scope.
 
 | Scope | Operations |
 | --- | --- |
-| `sessions:read` | `sessions.get`, `turns.get`, `events.list`, `asks.list`, `asks.get`, `subagents.list`, `subagents.get`, [Live](/api/live), file listing and download |
-| `sessions:write` | `turns.send`, `turns.cancel`, `sessions.update`, `sessions.interrupt`, `sessions.compact`, `sessions.suspend`, `sessions.resume`, `subagents.stop`, setting a session aside, file upload |
+| `sessions:read` | `sessions.get`, `turns.get`, `events.list`, `asks.list`, `asks.get`, `subagents.list`, `subagents.get`, reading [bots](/api/bots), [schedules](/api/schedules) and their runs, [Live](/api/live), file listing and download |
+| `sessions:write` | `turns.send`, `turns.cancel`, `sessions.update`, `sessions.interrupt`, `sessions.compact`, `sessions.suspend`, `sessions.resume`, `subagents.stop`, writing to bots, setting, changing, running and ending schedules, setting a session aside, file upload |
 | `asks:answer` | `asks.answer`, `asks.dismiss` |
 | `terminals` | `terminals.open`, `terminals.resize`, `terminals.eof`, `terminals.close` |
 
@@ -99,10 +99,10 @@ Over HTTP an API error is `{"error": {...}}` with the matching status; for a rea
 
 | Field | Meaning |
 | --- | --- |
-| `retryable` | True for `rate_limited`, `unavailable`, `computer_unavailable`, `internal` and `queue_full` |
+| `retryable` | True for `rate_limited`, `unavailable`, `computer_unavailable`, `internal`, `queue_full` and `inbox_full` |
 | `retryAfterMs` | How long to wait, when the server knows |
 | `field` | The parameter at fault. An unknown parameter is `invalid_request` |
 
 All codes: [API schema](/reference/api-schema#errors).
 
-{/* Sources: computer/schema/computer-api.v1.json; computer/src/protocol-api.ts; computer/src/wire/main.ts, relay.ts, connection.ts, rpc.ts, limits.ts, edge-auth.ts, files.ts; computer/src/signed-header.ts; computer/src/api/read-methods.ts; computer/src/api/journal.ts (IDEM_TTL_MS); computer/src/runner/api/api.ts; services/managed-agents/src/http/api/route-table.ts (scopes, writes), dispatch.ts (Idempotency-Key), session-routes.ts (events, reset); services/managed-agents/src/actors/session-log (minSeq); opc/src/config.rs (API_PREFIX, OPENCOMPUTER_API_URL); opc/src/http.rs and opc/src/wire/client.rs (x-api-key, opc.v1); opc/src/cmd/auth.rs; work doc 099 section 4 */}
+{/* Sources: opc/schema/computer-api.v1.json; computer/src/protocol-api.ts; computer/src/wire/main.ts, relay.ts, connection.ts, rpc.ts, limits.ts, edge-auth.ts, files.ts; computer/src/signed-header.ts; computer/src/api/read-methods.ts; computer/src/api/journal.ts (IDEM_TTL_MS); computer/src/runner/api/api.ts; services/managed-agents/src/http/api/route-table.ts (scopes, writes), dispatch.ts (Idempotency-Key), session-routes.ts (events, reset); services/managed-agents/src/actors/session-log (minSeq); opc/src/config.rs (API_PREFIX, OPENCOMPUTER_API_URL); opc/src/http.rs and opc/src/wire/client.rs (x-api-key, opc.v1); opc/src/cmd/auth.rs; work doc 099 section 4 */}

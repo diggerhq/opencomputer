@@ -13,13 +13,16 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { Ellipsis, Loader2 } from 'lucide-react'
+import { Ellipsis, Mail } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { sendDesktopLink } from '@/api/client'
 import { ApiError } from '@/api/errors'
+import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyCommand, CopyRow } from '@/components/copy-row'
 import { ServiceLogo } from '@/components/service-logo'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import {
   Dialog,
   DialogContent,
@@ -34,6 +37,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { AuthContext } from '@/hooks/useAuth'
 import { OFFER_CREDITS, TRIAL_CREDITS_USD } from '@/lib/billing-onramp'
 import { SELFHOST } from '@/lib/selfhost'
@@ -44,6 +48,7 @@ import {
   trackAgentConnected,
   trackAgentFailed,
   trackAgentStepShown,
+  trackDesktopLink,
   trackLinked,
   trackLinkShown,
 } from './computer-analytics'
@@ -71,6 +76,7 @@ import {
   type SubscriptionProvider,
 } from './computer-api'
 import { agentSummary, linkedSlackUserLine } from './computer-state'
+import { isHandheld } from './handheld'
 import { OrgCoversYou } from './OrgFallbacks'
 
 /**
@@ -261,6 +267,21 @@ export function AgentSetup({
       0
   const creditsLead =
     !orgCovers && OFFER_CREDITS && !SELFHOST && !agent.subscription
+  // A phone or tablet can't run the connect command: setup offers a link to
+  // finish on a computer, with the usual step a tap away.
+  const [handheld] = useState(isHandheld)
+  const [onComputer, setOnComputer] = useState(false)
+  if (
+    handheld &&
+    !onComputer &&
+    !onDone &&
+    !SELFHOST &&
+    !orgCovers &&
+    !creditsLead &&
+    !agent.subscription
+  ) {
+    return <PhoneHandoff onSkip={() => setOnComputer(true)} />
+  }
 
   return (
     <>
@@ -314,14 +335,14 @@ export function AgentSetup({
             onSelect={() => pick('claude')}
             name="Claude Code"
             plans="Pro or Max"
-            mark={<span className="bg-[#d97757] text-white">✳</span>}
+            mark={<ServiceLogo service="claude" className="size-5" />}
           />
           <AgentOption
             checked={selected === 'codex'}
             onSelect={() => pick('codex')}
             name="Codex"
             plans="ChatGPT Plus or Pro"
-            mark={<span className="bg-foreground text-background">◎</span>}
+            mark={<ServiceLogo service="openai" className="size-5" />}
           />
         </div>
         {selected && !isHarnessAvailable(agent, selected) ? (
@@ -364,6 +385,73 @@ export function AgentSetup({
   )
 }
 
+/**
+ * Step 1 on a phone or tablet: an email with a link to finish on a computer,
+ * where the one connect command runs. "I'm on a computer" shows the usual
+ * step, for a guess that was wrong.
+ */
+function PhoneHandoff({ onSkip }: { onSkip: () => void }) {
+  useEffect(() => {
+    trackDesktopLink('shown')
+  }, [])
+  const send = useMutation({
+    mutationFn: sendDesktopLink,
+    onSuccess: (result) => trackDesktopLink(result.sent ? 'sent' : 'failed'),
+    onError: () => trackDesktopLink('failed'),
+  })
+  const sent = send.data?.sent === true
+  const failed = send.isError || send.data?.sent === false
+  return (
+    <div className="space-y-4">
+      <div>
+        <p className="text-foreground font-semibold">Finish on your computer</p>
+        <p className="mt-1 max-w-prose text-pretty">
+          Your agent runs on your own Claude or ChatGPT plan, connected with one
+          command in a terminal. We&apos;ll email you a link to pick up here on
+          your computer.
+        </p>
+      </div>
+      {sent ? (
+        <p role="status" className="text-foreground">
+          Sent. Open the email on your computer.
+        </p>
+      ) : (
+        <Button
+          size="lg"
+          onClick={() => send.mutate()}
+          disabled={send.isPending}
+        >
+          {send.isPending ? (
+            <Spinner />
+          ) : (
+            <Mail className="size-4" aria-hidden />
+          )}
+          Email me the link
+        </Button>
+      )}
+      {failed && !sent ? (
+        <p role="alert">
+          Couldn&apos;t send the email. Open{' '}
+          <span className="text-foreground font-medium">
+            app.opencomputer.dev
+          </span>{' '}
+          on your computer to finish.
+        </p>
+      ) : null}
+      <Pressable
+        type="button"
+        onClick={() => {
+          trackDesktopLink('skipped')
+          onSkip()
+        }}
+        className="text-muted-foreground decoration-muted-foreground/40 hover:text-foreground block text-sm underline underline-offset-4"
+      >
+        I&apos;m on a computer
+      </Pressable>
+    </div>
+  )
+}
+
 function CreditsButton({
   pending,
   done,
@@ -379,7 +467,7 @@ function CreditsButton({
 }) {
   return (
     <Button size="lg" variant={variant} onClick={onClick} disabled={disabled}>
-      {pending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
+      {pending ? <Spinner /> : null}
       {done ? 'Using OpenComputer credits' : 'Use OpenComputer credits'}
     </Button>
   )
@@ -399,7 +487,7 @@ function AgentOption({
   mark: ReactNode
 }) {
   return (
-    <button
+    <Pressable
       type="button"
       role="radio"
       aria-checked={checked}
@@ -411,10 +499,7 @@ function AgentOption({
           : 'hover:bg-muted/40',
       )}
     >
-      <span
-        className="[&>span]:flex [&>span]:size-6 [&>span]:items-center [&>span]:justify-center [&>span]:rounded-md [&>span]:text-xs"
-        aria-hidden
-      >
+      <span className="flex size-6 items-center justify-center" aria-hidden>
         {mark}
       </span>
       <span className="min-w-0 flex-1">
@@ -428,7 +513,7 @@ function AgentOption({
         )}
         aria-hidden
       />
-    </button>
+    </Pressable>
   )
 }
 
@@ -610,7 +695,7 @@ function SubscriptionConnect({
             <Button
               variant="link"
               size="sm"
-              className="text-muted-foreground h-auto px-0"
+              tone="muted"
               onClick={() => {
                 setPasting(!pasting)
                 setStarted(true)
@@ -748,10 +833,10 @@ function CommandConnect({
         <>
           <p>{lead}</p>
           <div
-            className="bg-panel-2 text-muted-foreground flex items-center gap-2 rounded-md border px-3 py-2 text-[13px]"
+            className="bg-panel-2 text-muted-foreground text-meta flex items-center gap-2 rounded-md border px-3 py-2"
             aria-busy
           >
-            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+            <Spinner size={14} />
             Getting your command…
           </div>
         </>
@@ -763,7 +848,7 @@ function CommandConnect({
           <span aria-live="polite">This command expired.</span>
         ) : (
           <span className="flex items-center gap-1.5" aria-live="polite">
-            <Loader2 className="size-3 animate-spin" aria-hidden />
+            <Spinner size={12} />
             {replacing
               ? 'Waiting for the new sign-in…'
               : 'Waiting for you to sign in…'}
@@ -772,8 +857,8 @@ function CommandConnect({
         {!expired && <span>Works once, for 10 minutes.</span>}
         <Button
           variant="link"
-          size="xs"
-          className="text-foreground h-auto px-0 text-sm underline"
+          tone="strong"
+          className="underline"
           disabled={code.isFetching}
           onClick={renew}
         >
@@ -864,24 +949,24 @@ export function LinkSlack() {
             <>
               <p>{lead}</p>
               <div
-                className="bg-panel-2 text-muted-foreground flex items-center gap-2 rounded-md border px-3 py-2 text-[13px]"
+                className="bg-panel-2 text-muted-foreground text-meta flex items-center gap-2 rounded-md border px-3 py-2"
                 aria-busy
               >
-                <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                <Spinner size={14} />
                 Getting your code…
               </div>
             </>
           )}
           <div className="text-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
             <span className="flex items-center gap-1.5" aria-live="polite">
-              <Loader2 className="size-3 animate-spin" aria-hidden />
+              <Spinner size={12} />
               Waiting for it in Slack…
             </span>
             <span>Works once, for 10 minutes.</span>
             <Button
               variant="link"
-              size="xs"
-              className="text-foreground h-auto px-0 text-sm underline"
+              tone="strong"
+              className="underline"
               disabled={code.isFetching}
               onClick={renew}
             >
@@ -1031,9 +1116,7 @@ function ClaudeConnect({
       ) : null}
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" size="lg" disabled={pending}>
-          {pending ? (
-            <Loader2 className="size-4 animate-spin" aria-hidden />
-          ) : null}
+          {pending ? <Spinner /> : null}
           {pending
             ? slow
               ? 'Still checking…'
@@ -1142,8 +1225,14 @@ export function AgentManage({
           ) : null}
         </div>
       ) : null}
-      <fieldset className="space-y-2" aria-busy={select.isPending}>
-        <legend className="sr-only">Agent for your threads</legend>
+      <RadioGroup
+        aria-label="Agent for your threads"
+        aria-busy={select.isPending}
+        value={agent.subscription?.provider ?? ''}
+        onValueChange={(provider) =>
+          select.mutate(provider as SubscriptionProvider)
+        }
+      >
         {subscriptionProviderSchema.options.map((provider) => (
           <ProviderRow
             key={provider}
@@ -1154,10 +1243,9 @@ export function AgentManage({
             groupName={groupName}
             switching={select.isPending}
             selecting={select.isPending && select.variables === provider}
-            onSelect={() => select.mutate(provider)}
           />
         ))}
-      </fieldset>
+      </RadioGroup>
     </div>
   )
 }
@@ -1170,7 +1258,6 @@ function ProviderRow({
   groupName,
   switching,
   selecting,
-  onSelect,
 }: {
   agent: ComputerAgent
   provider: SubscriptionProvider
@@ -1179,7 +1266,6 @@ function ProviderRow({
   groupName: string
   switching: boolean
   selecting: boolean
-  onSelect: () => void
 }) {
   const { setAgent, reread } = useAgentCache()
   const [connecting, setConnecting] = useState(false)
@@ -1227,18 +1313,13 @@ function ProviderRow({
     >
       <div className="flex items-center gap-2">
         <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 has-disabled:cursor-default">
-          <input
-            type="radio"
-            name={groupName}
+          <RadioGroupItem
             value={provider}
             aria-label={name}
             aria-describedby={`${groupName}-${provider}-status`}
-            checked={runs}
             disabled={
               locked || connecting || switching || !subscription || !available
             }
-            onChange={onSelect}
-            className="accent-foreground focus-visible:outline-ring size-4 shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 disabled:cursor-default"
           />
           <span className="bg-background flex size-9 shrink-0 items-center justify-center rounded-md border">
             <ServiceLogo
@@ -1268,7 +1349,7 @@ function ProviderRow({
             role="status"
             className="text-muted-foreground flex items-center gap-1.5 text-xs"
           >
-            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+            <Spinner size={14} />
             <span className="sr-only sm:not-sr-only">Switching…</span>
           </span>
         ) : null}
@@ -1281,9 +1362,7 @@ function ProviderRow({
                 onClick={() => resume.mutate()}
                 disabled={resume.isPending || switching}
               >
-                {resume.isPending ? (
-                  <Loader2 className="size-4 animate-spin" aria-hidden />
-                ) : null}
+                {resume.isPending ? <Spinner /> : null}
                 Resume
               </Button>
             ) : null}
@@ -1305,7 +1384,6 @@ function ProviderRow({
                   <Button
                     size="icon-sm"
                     variant="ghost"
-                    className="text-muted-foreground"
                     aria-label={`Manage ${name} subscription`}
                     disabled={switching || resume.isPending}
                   >
@@ -1363,12 +1441,7 @@ export function AgentChangeAction({ agent }: { agent: ComputerAgent }) {
   )
   return (
     <>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="text-muted-foreground"
-        onClick={() => setOpen(true)}
-      >
+      <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
         Change
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>

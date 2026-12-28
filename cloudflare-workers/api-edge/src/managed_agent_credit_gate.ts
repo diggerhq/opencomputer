@@ -130,7 +130,7 @@ export async function getManagedAgentBillingAdmission(
   // Autumn projection refines usage_plan to the authoritative pro/max value.
   const paid = isPaidUsagePlan(row?.usage_plan) || row?.plan === "pro";
   // Only a credit-rule halt keeps a paid org on the fallback model; a
-  // work-minute halt (trial over, allowance and credits used, payment, lapsed)
+  // work-minute halt (trial over, allowance and credits used, payment, no_plan)
   // stops it like any other org.
   const fallback = paid && haltKeepsFallback(row?.halt_reason);
   const allowed = !isHalted || fallback;

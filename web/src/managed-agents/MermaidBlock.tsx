@@ -1,8 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Button } from '@/components/ui/button'
-import { CopyLabel } from '@/components/copy-row'
+import { CopyOver } from '@/components/copy-row'
 import { useTheme } from '@/hooks/useTheme'
-import { useCopy } from '@/lib/use-copy'
 import { cachedDiagram, renderDiagram, type Rendered } from './mermaid'
 
 // How long a block's source must hold still before it is drawn, so a burst of
@@ -43,10 +41,9 @@ export function MermaidBlock({
   // is drawn, rather than falling back to code for a moment.
   const result =
     cached ?? (closed && drawn?.source === source ? drawn.result : undefined)
-  const [copied, copy] = useCopy(source.replace(/\n$/, ''))
 
   return (
-    <div className="group/mermaid relative my-3 [&>div:first-child]:my-0">
+    <div className="group/copy relative my-3 [&>div:first-child]:my-0">
       {result && 'svg' in result ? (
         <div
           className="bg-background overflow-x-auto rounded-md border p-3 [&_svg]:mx-auto"
@@ -62,15 +59,7 @@ export function MermaidBlock({
           Couldn't draw this diagram: {result.error}
         </p>
       ) : null}
-      <Button
-        variant="ghost"
-        size="xs"
-        className="bg-background/80 absolute top-1.5 right-1.5 opacity-0 transition-opacity group-hover/mermaid:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
-        onClick={copy}
-        aria-label="Copy diagram source"
-      >
-        <CopyLabel copied={copied} />
-      </Button>
+      <CopyOver value={source.replace(/\n$/, '')} label="Copy diagram source" />
     </div>
   )
 }

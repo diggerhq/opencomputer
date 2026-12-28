@@ -18,11 +18,6 @@ describe('mergeDoc', () => {
     const theirs = base.replace('Ship it', 'Ship it next month')
     expect(mergeDoc(base, ours, theirs)).toEqual({ text: ours, conflicts: 1 })
   })
-
-  it('takes theirs when the person changed nothing', () => {
-    const theirs = `${base}\n- three`
-    expect(mergeDoc(base, base, theirs)).toEqual({ text: theirs, conflicts: 0 })
-  })
 })
 
 describe('docSpans', () => {

@@ -4,9 +4,7 @@
 // Bolt's `KnownBlock`/`View` accept it (access.test.ts checks) and a raw Web
 // API call can send it as is.
 //
-// Pure, and byte-identical in calvin (computer/src/access-views.ts) and in
-// managed-agents (src/computer/access-views.ts), like access.ts. No Buffer:
-// the managed-agents copy runs in a Worker.
+// Pure, like access.ts.
 //
 // Button ids: ac:<base64url(sessionKey)>:<verb>[:<userId>]. `open` (the Access
 // and Change… buttons) carries no user; `allow` and `deny` carry the requester.

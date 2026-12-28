@@ -1,0 +1,38 @@
+DESCRIPTION >
+    The runner's facts that belong to a turn (`turn_id` set), copied from `calvin_events` on insert by `turn_runner_events_mv` and sorted by turn, so `turns` reads 2M rows instead of every event (work 216 gap 3). Only the columns `turns` reads, named (no `SELECT *`), so a column added to `calvin_events` cannot break its inserts; a column `turns` starts reading must be added here, in `turn_runner_events_mv` and in `turns`' `runner_events`, or the build fails. At least once like its source: read with `LIMIT 1 BY event_id`.
+
+TOKEN "calvin_read" READ
+
+SCHEMA >
+    `event_id` String,
+    `event_name` LowCardinality(String),
+    `occurred_at` DateTime64(3),
+    `service_version` LowCardinality(String),
+    `region` LowCardinality(String),
+    `synthetic` Bool,
+    `trace_id` String DEFAULT '',
+    `turn_id` String DEFAULT '',
+    `session_key` String DEFAULT '',
+    `host_id` String DEFAULT '',
+    `org_id` String DEFAULT '',
+    `surface` LowCardinality(String) DEFAULT '',
+    `surface_workspace_id` String DEFAULT '',
+    `conversation_id` String DEFAULT '',
+    `person_id` String DEFAULT '',
+    `sent_at` Nullable(DateTime64(3)),
+    `harness` LowCardinality(String) DEFAULT '',
+    `provider` LowCardinality(String) DEFAULT '',
+    `model` LowCardinality(String) DEFAULT '',
+    `tier` LowCardinality(String) DEFAULT '',
+    `substrate` LowCardinality(String) DEFAULT '',
+    `path` LowCardinality(String) DEFAULT '',
+    `tool_call_id` String DEFAULT '',
+    `outcome` LowCardinality(String) DEFAULT '',
+    `duration_ms` Nullable(UInt32),
+    `error_type` LowCardinality(String) DEFAULT '',
+    `data` String DEFAULT '{}'
+
+ENGINE MergeTree
+ENGINE_PARTITION_KEY toYYYYMM(occurred_at)
+ENGINE_SORTING_KEY turn_id, occurred_at, event_id
+ENGINE_TTL toDateTime(occurred_at) + toIntervalDay(90)

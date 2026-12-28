@@ -68,6 +68,7 @@ function record(socket: WebSocket): any[] {
 async function connectHost(): Promise<{ socket: WebSocket; welcome: any; frames: any[] }> {
   const upgraded = await SELF.fetch(`${ORIGIN}/v1/computer/host?organizationId=${ORG}`, {
     headers: { upgrade: "websocket", authorization: `Bearer ${await hostToken(HOST_KEY, ORG)}` },
+    cf: { colo: "IAD" },
   });
   const socket = upgraded.webSocket!;
   socket.accept();
@@ -96,7 +97,13 @@ describe("computer telemetry", () => {
     });
     expect(welcome.telemetryUrl).toBe("https://telemetry.example");
     const connected = await until(events, (all) => all.some((e) => e.event_name === "host.connected"), "host.connected");
-    expect(connected.find((e) => e.event_name === "host.connected")).toMatchObject({ org_id: ORG, host_id: ORG, service_name: "gateway" });
+    expect(connected.find((e) => e.event_name === "host.connected")).toMatchObject({
+      org_id: ORG,
+      host_id: ORG,
+      service_name: "gateway",
+      // Where the socket entered Cloudflare; the object's own city is only asked for where objects are placed beside hosts.
+      data: JSON.stringify({ host_version: "host-1", entry_city: "IAD" }),
+    });
     // The first hello read the organization's repositories (none connected here), timed by part;
     // its credentials were asked of the account.
     const defined = (await until(events, (all) => all.some((e) => e.event_name === "definition.refreshed"), "definition.refreshed")).find(

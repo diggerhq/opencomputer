@@ -9,6 +9,7 @@ const ICON: Record<string, ReactNode> = {
   preview: I.globe,
   file: I.doc,
   document: I.doc,
+  device: I.device,
 }
 
 // A result's icon; the ring instead while it is what the thread waits on (R20).
@@ -21,7 +22,7 @@ export function ResultIcon({
 }) {
   return ring ? (
     <span className="inline-flex size-3.5 flex-none items-center justify-center">
-      <Mk mark="ready" />
+      <Mk mark="finished" />
     </span>
   ) : (
     <span className="text-muted-foreground inline-flex flex-none">

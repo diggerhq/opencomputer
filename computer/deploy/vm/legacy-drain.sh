@@ -24,7 +24,7 @@
 # - Only the runner units there before the drain are stopped afterwards; the
 #   `podman` host's runners are units of the same name pattern.
 #
-# Seams for tests (src/host/legacy-migration/legacy-drain-sh.test.ts): LEGACY_PROC (/proc), PATH
+# Overrides, to run it against a stand-in host: LEGACY_PROC (/proc), PATH
 # (systemctl, journalctl, runuser), LEGACY_WAIT_S, LEGACY_STEP_S.
 
 LEGACY_UNIT=slack-presence-host.service
@@ -36,10 +36,10 @@ declare -F log >/dev/null || log() { printf '\n==> %s\n' "$*"; }
 declare -F warn >/dev/null || warn() { printf 'WARNING: %s\n' "$*" >&2; }
 declare -F die >/dev/null || die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
-legacy_is_host() { # <pid>: its command line runs src/host/main.ts
+legacy_is_host() { # <pid>: its command line runs src/host/main.ts, or its bundle dist/host.mjs
   local c
   c=$(tr '\0' ' ' < "$LEGACY_PROC/$1/cmdline" 2>/dev/null) || return 1
-  [[ $c == *src/host/main.ts* ]]
+  [[ $c == *src/host/main.ts* || $c == *dist/host.mjs* ]]
 }
 
 legacy_children() { # <pid>: its children's pids, from each process's stat (no CONFIG_PROC_CHILDREN needed)

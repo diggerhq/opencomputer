@@ -2,9 +2,10 @@
 // agent writes about its pull request so a person can read the change as a few parts. Defined once
 // here. Its users take it from this file:
 // - the surface (web/) reads this source, as it reads the rest of this SDK;
-// - Org's `review.save` (services/managed-agents) and the runner's `review_summary` tool (computer/)
-//   ship on their own, so each reads a copy of schema/review.v1.json in its own tree, which
-//   `npm run schema` emits from `reviewJsonSchema()` and tests hold to it.
+// - Org's `review.save` (services/managed-agents) imports schema/review.v1.json, which
+//   `npm run schema` emits from `reviewJsonSchema()`;
+// - the runner's `review_summary` tool (computer/) ships on its own, so it reads a copy of that file
+//   in its own tree, which `npm run schema` writes too and a test holds to it.
 // The descriptions are what the agent reads in the tool's input schema: they say what a good
 // summary is, field by field.
 

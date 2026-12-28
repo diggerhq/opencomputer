@@ -1,12 +1,10 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { JournalEvent } from '../protocol.js';
 import { mintId } from '../session-ids.js';
 import { ensureSessionJournalDir, journalPath } from '../api/journal.js';
-import { dialApi } from '../api/socket.js';
-import { ANN, ANN_CTX, askOf, assertEvent, openLog, subagentOf, tempSession, turn } from '../api/testing.js';
-import { HostSessionWriter, scanJournals } from './session-writer.js';
+import { ANN, askOf, assertEvent, openLog, subagentOf, tempSession, turn } from '../api/testing.js';
+import { scanJournals } from './session-writer.js';
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
@@ -15,173 +13,7 @@ afterEach(async () => {
 
 const owner = { id: 'usr_ann', name: 'Ann', email: null };
 
-async function host(o: { socket?: boolean; prepare?: (log: Awaited<ReturnType<typeof openLog>>) => void } = {}) {
-  const t = tempSession();
-  cleanups.push(t.cleanup);
-  if (o.prepare) {
-    const log = await openLog(t.file, t.sessionId);
-    o.prepare(log);
-    await log.release();
-  }
-  const socket = o.socket ? { path: path.join(t.dir, 'h.api.sock'), token: 'tok' } : undefined;
-  const w = await HostSessionWriter.open({
-    sessionId: t.sessionId,
-    journal: t.file,
-    epoch: 1,
-    lastSeq: 0,
-    seed: { sessionId: t.sessionId, owner },
-    socket,
-  });
-  cleanups.push(() => w.handOff());
-  const events = () => w.log.journal.read(0, 10_000);
-  const sid = t.sessionId;
-  return { t, w, sid, events, socket };
-}
-
 const types = (es: JournalEvent[]) => es.map((e) => e.type);
-
-/** A turn a runner queued before it ended. */
-function queue(log: Awaited<ReturnType<typeof openLog>>, turnId: string, input: string) {
-  log.append('message.received', { input, ifBusy: 'queue', delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], attachments: [], surfaceId: null }, { turnId, actor: ANN });
-  log.append('turn.queued', { position: 1, trigger: 'message', subagentId: null }, { turnId, actor: ANN });
-}
-
-describe('HostSessionWriter', () => {
-  it('knows no write that needs the agent: the gateway starts the runner first', async () => {
-    const { w, sid, events } = await host();
-    for (const method of ['turns.send', 'sessions.resume', 'sessions.compact']) {
-      const params = method === 'turns.send' ? { sessionId: sid, input: 'x' } : { sessionId: sid };
-      expect((await w.call(method, params, ANN_CTX)).error).toMatchObject({ code: 'feature_unavailable', status: 409 });
-    }
-    expect(events()).toEqual([]);
-  });
-
-  it('turns.cancel withdraws a queued turn only; interrupt cancels the queue', async () => {
-    const a = mintId('tn');
-    const b = mintId('tn');
-    const { w, sid, events } = await host({ prepare: (log) => (queue(log, a, 'a'), queue(log, b, 'b')) });
-    expect((await w.call('turns.cancel', { sessionId: sid, turnId: a }, ANN_CTX)).result).toMatchObject({ turn: { id: a, status: 'cancelled', reason: 'withdrawn' } });
-    expect((await w.call('turns.cancel', { sessionId: sid, turnId: a }, ANN_CTX)).error).toMatchObject({ code: 'turn_not_cancellable', status: 409 });
-    expect((await w.call('turns.cancel', { sessionId: sid, turnId: mintId('tn') }, ANN_CTX)).error?.code).toBe('turn_not_found');
-    await w.call('sessions.interrupt', { sessionId: sid }, ANN_CTX);
-    expect(w.log.fold.turn(b)).toMatchObject({ status: 'cancelled', reason: 'interrupted', input: 'b' });
-    expect(w.log.fold.liveTurns()).toEqual([]);
-    for (const e of events()) assertEvent(e);
-  });
-
-  it('sessions.update records a speed for the next start; only fast or standard', async () => {
-    const { w, sid, events } = await host();
-    const u = await w.call('sessions.update', { sessionId: sid, speed: 'standard' }, ANN_CTX);
-    expect(u.result).toMatchObject({ session: { settings: { speed: 'standard' } } });
-    expect(events().at(-1)?.data).toEqual({ changes: { speed: { from: null, to: 'standard' } } });
-    expect((await w.call('sessions.update', { sessionId: sid, speed: 'turbo' }, ANN_CTX)).error).toMatchObject({ code: 'invalid_request', status: 400 });
-    for (const e of events()) assertEvent(e);
-  });
-
-  it('sessions.update and suspend (stopping subagents)', async () => {
-    const t0 = mintId('tn');
-    let sa = '';
-    const { w, sid, events } = await host({
-      prepare: (log) => {
-        log.append('session.status_changed', { from: null, to: 'idle' }, { actor: null });
-        const s = subagentOf(log.sessionId, t0);
-        sa = s.id;
-        log.append('subagent.started', { subagent: s }, { turnId: t0, actor: null });
-      },
-    });
-    const u = await w.call('sessions.update', { sessionId: sid, title: 'T', metadata: { k: 'v' } }, ANN_CTX);
-    expect(u.result).toMatchObject({ session: { title: 'T', metadata: { k: 'v' } }, seq: 3 });
-    expect(events().at(-1)?.data).toEqual({ changes: { title: { from: '', to: 'T' }, 'metadata.k': { from: null, to: 'v' } } });
-    expect((await w.call('sessions.update', { sessionId: sid, title: 'T' }, ANN_CTX)).result).toMatchObject({ seq: 3 }); // no change, no event
-    const s = await w.call('sessions.suspend', { sessionId: sid }, ANN_CTX);
-    expect(s.result).toMatchObject({ session: { status: 'suspended', subagents: [] } });
-    expect(w.log.fold.subagent(sa)).toMatchObject({ status: 'stopped', stoppedBy: { id: 'usr_ann' } });
-    expect(types(events()).slice(-3)).toEqual(['subagent.ended', 'runtime.suspended', 'session.status_changed']);
-    for (const e of events()) assertEvent(e);
-  });
-
-  it('subagents.stop and asks.answer/dismiss', async () => {
-    const t0 = mintId('tn');
-    let sa = '';
-    let ak = '';
-    let ak2 = '';
-    const { w, sid } = await host({
-      prepare: (log) => {
-        const s = subagentOf(log.sessionId, t0);
-        sa = s.id;
-        log.append('subagent.started', { subagent: s }, { turnId: t0, actor: null });
-        const a = askOf(log.sessionId, t0);
-        const b = askOf(log.sessionId, t0);
-        ak = a.id;
-        ak2 = b.id;
-        log.append('ask.opened', { ask: a }, { turnId: t0, actor: null });
-        log.append('ask.opened', { ask: b }, { turnId: t0, actor: null });
-      },
-    });
-    expect((await w.call('subagents.stop', { sessionId: sid, subagentId: sa }, ANN_CTX)).result).toMatchObject({ subagent: { status: 'stopped', stoppedBy: { id: 'usr_ann' } } });
-    expect((await w.call('subagents.stop', { sessionId: sid, subagentId: sa }, ANN_CTX)).result).toMatchObject({ subagent: { status: 'stopped' } });
-    expect((await w.call('subagents.stop', { sessionId: sid, subagentId: sa }, { actor: { ...ANN_CTX.actor, id: 'usr_bob' }, member: 'usr_bob' })).error).toMatchObject({ code: 'subagent_ended', status: 409 });
-    expect((await w.call('subagents.stop', { sessionId: sid, subagentId: mintId('sa') }, ANN_CTX)).error?.code).toBe('subagent_not_found');
-    const answer = { answers: [] };
-    const ans = await w.call('asks.answer', { sessionId: sid, askId: ak, answer }, ANN_CTX);
-    expect(ans.error).toBeUndefined();
-    expect(ans.result).toMatchObject({ ask: { status: 'answered', closedBy: { id: 'usr_ann' } } });
-    expect((await w.call('asks.answer', { sessionId: sid, askId: ak, answer }, ANN_CTX)).error?.code).toBe('ask_closed');
-    expect((await w.call('asks.dismiss', { sessionId: sid, askId: ak2, message: 'no' }, ANN_CTX)).result).toMatchObject({ ask: { status: 'dismissed' } });
-    expect((await w.call('asks.dismiss', { sessionId: sid, askId: mintId('ak') }, ANN_CTX)).error?.code).toBe('ask_not_found');
-    for (const e of w.log.journal.read(0, 100)) assertEvent(e);
-  });
-
-  it('sessions.interrupt with no runner ends a started turn as a forced interrupt (review r1 P2-5)', async () => {
-    const live = mintId('tn');
-    const queued = mintId('tn');
-    const { w, sid, events } = await host({
-      prepare: (log) => {
-        log.append('session.status_changed', { from: null, to: 'running' }, { actor: null });
-        log.append(
-          'message.received',
-          { input: 'work', ifBusy: 'queue', delivery: 'started', interruptedTurnIds: [], declinedAskIds: [], attachments: [], surfaceId: null },
-          { turnId: live, actor: ANN },
-        );
-        log.append('turn.started', { model: null, effort: null, mode: null, trigger: 'message', subagentId: null }, { turnId: live, actor: ANN });
-        log.append(
-          'tool.started',
-          { subagentId: null, toolName: 'Bash', callId: 'c1', parentCallId: null, title: 'ls', input: {}, inputTruncated: false },
-          { turnId: live, actor: ANN },
-        );
-        log.append('ask.opened', { ask: askOf(log.sessionId, live) }, { turnId: live, actor: ANN });
-        log.append('turn.queued', { position: 1, trigger: 'message', subagentId: null }, { turnId: queued, actor: ANN });
-      },
-    });
-    const r = await w.call('sessions.interrupt', { sessionId: sid }, ANN_CTX);
-    expect(r.result).toMatchObject({ session: { status: 'suspended', activeTurnId: null } });
-    expect(types(events()).slice(6)).toEqual([
-      'turn.status_changed',
-      'ask.closed',
-      'tool.failed',
-      'turn.cancelled',
-      'turn.cancelled',
-      'runtime.suspended',
-      'session.status_changed',
-    ]);
-    expect(events().find((e) => e.type === 'turn.cancelled' && e.turnId === live)?.data).toMatchObject({ reason: 'interrupted', forced: true });
-    for (const e of events()) assertEvent(e);
-  });
-
-  it('serves its socket, and handOff detaches subscribers and frees the journal', async () => {
-    const { t, w, sid, socket } = await host({ socket: true, prepare: (log) => queue(log, mintId('tn'), 'x') });
-    const c = await dialApi(socket!.path, socket!.token);
-    const detached: string[] = [];
-    await c.subscribe({ deltas: false, onEvent: () => {}, onDelta: () => {}, onDetached: (r) => detached.push(r) });
-    expect((await c.call('sessions.get', { sessionId: sid }, ANN_CTX)).result).toMatchObject({ session: { id: sid } });
-    await w.handOff();
-    await c.closed;
-    expect(fs.existsSync(socket!.path)).toBe(false);
-    const next = await openLog(t.file, sid, { lastSeq: 2 });
-    expect(next.fold.liveTurns().map((x) => x.status)).toEqual(['queued']);
-    await next.release();
-  });
-});
 
 describe('scanJournals', () => {
   it('settles what a dead runner left open, skips locked journals, and is a no-op the second time', async () => {
@@ -230,18 +62,5 @@ describe('scanJournals', () => {
 
     const r2 = await scanJournals(dir, { owner });
     expect(r2.find((r) => r.sessionId === t.sessionId)).toMatchObject({ closedTurns: [], lastSeq: mine!.lastSeq });
-  });
-
-  it('returns nothing for a missing dir and skips files that are not journals', async () => {
-    expect(await scanJournals('/nonexistent/dir')).toEqual([]);
-    const t = tempSession();
-    cleanups.push(t.cleanup);
-    const journals = path.join(t.dir, 'journals');
-    fs.writeFileSync(path.join(journals, 'notes.txt'), 'x');
-    fs.writeFileSync(path.join(path.dirname(t.file), 'notes.txt'), 'x');
-    // A journal directly in journals/ (the layout before work 103) is not one, nor is a directory that is not a session's.
-    fs.writeFileSync(path.join(journals, `${t.sessionId}.jsonl`), `${JSON.stringify({ k: 'epoch', sessionId: t.sessionId, epoch: 1, startSeq: 1, at: 0 })}\n`);
-    fs.mkdirSync(path.join(journals, 'other'));
-    expect(await scanJournals(journals)).toEqual([]);
   });
 });

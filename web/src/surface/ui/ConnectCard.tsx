@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Loader2 } from 'lucide-react'
+import { Spinner } from '@/components/ui/spinner'
 import { Button } from '@/components/ui/button'
 import { notifyError } from '@/lib/errors'
 import { launchAuthorizationWindow } from '@/managed-agents/authorization-window'
@@ -36,8 +36,7 @@ export function ConnectCard() {
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button
           type="button"
-          size="sm"
-          className="min-h-11"
+          size="touch"
           disabled={starting}
           onClick={() => {
             setStarting(true)
@@ -50,14 +49,13 @@ export function ConnectCard() {
               .finally(() => setStarting(false))
           }}
         >
-          {starting ? <Loader2 className="size-4 animate-spin" /> : null}
+          {starting ? <Spinner /> : null}
           Connect GitHub
         </Button>
         <Button
           type="button"
-          size="sm"
+          size="touch"
           variant="ghost"
-          className="min-h-11"
           onClick={() => setHidden(true)}
         >
           Not now

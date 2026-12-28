@@ -6,12 +6,14 @@
 import { DurableObject } from "cloudflare:workers";
 
 import {
+  CLOSE_BEHIND,
   CLOSE_FORBIDDEN,
   CLOSE_PROTOCOL,
   CLOSE_UNAUTHENTICATED,
   CORE_KINDS,
   type ClientFrame,
   type ComputerWatch,
+  DELTA_BACKLOG_BYTES,
   LEASE_MS,
   LEASE_RENEW_MS,
   LIVE_CHECK_MAX,
@@ -34,8 +36,9 @@ import type { EventPush } from "../session-log/contract.js";
 import type { FeedPush } from "../org/contract.js";
 import type { Principal } from "../../auth/principal.js";
 import { cursor } from "../../durable/cursor.js";
+import { besideHosts, type HostRegionEnv } from "../../deployment-region.js";
 
-export interface LiveEnv {
+export interface LiveEnv extends HostRegionEnv {
   SESSION_LOG: { getByName(name: string): SessionLogWatch };
   COMPUTERS: { getByName(name: string): ComputerWatch };
   /** api-edge's `LiveCredentials` entrypoint, for the credential check. */
@@ -58,6 +61,24 @@ interface LeaseCall {
   sockets: WebSocket[];
   /** The streams it keeps: events and deltas for a lease, deltas for a watch. */
   bits: number;
+}
+
+// The host may have closed a block or stopped keeping it before a request arrives.
+// Bound both unanswered requests and gap notices to four per allowed session on average.
+const MAX_REPAIRS = 4 * MAX_WATCHED_SESSIONS;
+function blockKey(session: string, id: unknown): string | undefined {
+  return typeof id === "string" && id.length <= 128 && session.length <= 128 ? `${session.length}:${session}${id}` : undefined;
+}
+
+interface Backlog {
+  /** Skip ordinary text until the socket drains. */
+  behind: boolean;
+  /** The blocks it asked for whole and was not sent yet. */
+  asked: Set<string>;
+  /** Gaps already announced during this pause. */
+  gaps: Set<string>;
+  /** Credit for block answers, at most the bytes still queued. */
+  wholes: number;
 }
 const encoder = new TextEncoder();
 
@@ -100,7 +121,10 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
   /** LEASE_CALLS_MAX; tests lower it. */
   leaseCallsMax = LEASE_CALLS_MAX;
   private readonly subscribers = new Map<string, Set<WebSocket>>();
+  private readonly backlogs = new WeakMap<WebSocket, Backlog>();
   private readonly heads = new Map<string, string>();
+  /** A failed initial watch may detach only its own subscription, never a later one. */
+  private readonly starting = new WeakMap<WebSocket, Map<string, symbol>>();
   private readonly machines = new Map<string, string>();
 
   constructor(ctx: DurableObjectState, env: LiveEnv) {
@@ -159,7 +183,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
 
   // ---------------------------------------------------------------- publishers
 
-  async publish(stream: string, frame: Push): Promise<{ head: string }> {
+  async publish(stream: string, frame: Push): Promise<{ head: string; watched?: boolean }> {
     if ("head" in frame) {
       this.heads.set(stream, frame.head);
       this.fanOut(stream, () => ({ t: "behind", stream, head: frame.head }));
@@ -181,7 +205,8 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
           ...(typeof delta.at === "number" ? { at: delta.at, hops: { ...delta.hops, l: Date.now() } } : {}),
         }));
       }
-      return { head: "" };
+      // A socket is indexed before its watch is sent to the Computer (`subscribe`), so `false` is never said after that watch left.
+      return { head: "", watched: !!this.subscribers.get(stream)?.size };
     }
     const push = frame as EventPush;
     this.heads.set(stream, push.to);
@@ -198,6 +223,8 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
       const a = this.sockets.get(socket);
       if (!a) continue;
       const sees = (row: { kind: string; audience: string }): boolean => a.p.aud.includes(row.audience) && (!a.k || a.k.includes(row.kind));
+      // A socket that did not announce `things` is sent the range as tracks and places (org/legacy-projection.ts).
+      const of = a.t ? push : (push.legacy ?? push);
       // Every range goes to every subscriber, with no rows when none is theirs, so a filtered
       // reader can still tell a gap from nothing (section 18.4).
       const frame: ServerFrame = {
@@ -205,8 +232,8 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
         from: push.from,
         to: push.to,
         // A row's audience is Live's to filter by, not the client's to read (spec 35.1).
-        rows: push.rows.filter(sees).map(({ audience: _audience, ...row }) => row),
-        gone: push.gone.filter(sees).map(({ kind, id }) => ({ kind, id })),
+        rows: of.rows.filter(sees).map(({ audience: _audience, ...row }) => row),
+        gone: of.gone.filter(sees).map(({ kind, id }) => ({ kind, id })),
         version: push.version,
       };
       const text = JSON.stringify(frame);
@@ -230,7 +257,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     if (frame.t === "ping") return this.send(socket, { t: "pong", now: Date.now(), ...(Number.isSafeInteger(frame.clock) ? { clock: frame.clock } : {}) });
     if (frame.t === "hello") {
       if (frame.protocol !== LIVE_PROTOCOL) return this.close(socket, CLOSE_PROTOCOL, `This is protocol ${LIVE_PROTOCOL}.`);
-      this.save(socket, { ...a, h: true });
+      this.save(socket, { ...a, h: true, ...(frame.things === true ? { t: 1 as const } : {}) });
       return this.send(socket, {
         t: "ready",
         connectionId: a.c,
@@ -249,6 +276,12 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
         return this.unsubscribe(socket, frame.stream);
       case "block": {
         if (typeof frame.session !== "string" || typeof frame.blockId !== "string" || !((a.w[frame.session] ?? 0) & DELTAS)) return;
+        const key = blockKey(frame.session, frame.blockId);
+        if (key) {
+          const { asked } = this.backlog(socket);
+          if (!asked.has(key) && asked.size >= MAX_REPAIRS) asked.delete(asked.values().next().value!);
+          asked.add(key);
+        }
         this.ctx.waitUntil(this.computer(a.p.org, frame.session).block(frame.session, frame.blockId).catch(() => undefined));
         return;
       }
@@ -308,9 +341,31 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     if (!fits(now) || !this.save(socket, { ...now, w: { ...now.w, [sessionId]: ((now.w[sessionId] ?? 0) | bit) as 1 | 2 | 3 } })) return tooMany();
     if (lease.machine) this.machines.set(sessionId, lease.machine);
     if (this.heads.get(`events:${sessionId}`) === before) this.heads.set(`events:${sessionId}`, lease.head);
-    if (bit === DELTAS) this.ctx.waitUntil(this.computer(a.p.org, sessionId).watch(sessionId, until).catch(() => undefined));
+    if (bit === DELTAS) this.ctx.waitUntil(this.startWatch(socket, a.p.org, sessionId, until));
     this.send(socket, { t: "subd", stream, head: this.heads.get(`events:${sessionId}`) ?? lease.head });
     await this.arm();
+  }
+
+  /** A missed watch can leave the Computer suppressing text until renewal. Try a fresh stub
+   * once, off the subscribe path, then let the client reconnect and resubscribe. The SDK ignores a deltas-only detach. */
+  private async startWatch(socket: WebSocket, org: string, sessionId: string, until: number): Promise<void> {
+    const pending = this.starting.get(socket) ?? new Map<string, symbol>();
+    this.starting.set(socket, pending);
+    const token = Symbol();
+    pending.set(sessionId, token);
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await this.computer(org, sessionId).watch(sessionId, until);
+          return;
+        } catch {
+          if (pending.get(sessionId) !== token || !this.attachment(socket)) return;
+        }
+      }
+      this.close(socket, CLOSE_BEHIND, "Live text unavailable. Reconnect to resume.");
+    } finally {
+      if (pending.get(sessionId) === token) pending.delete(sessionId);
+    }
   }
 
   private unsubscribe(socket: WebSocket, stream: string): void {
@@ -331,6 +386,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     const a = this.attachment(socket);
     if (!a || !a.w[sessionId]) return;
     const w = { ...a.w };
+    if (bit === DELTAS) this.starting.get(socket)?.delete(sessionId);
     const left = w[sessionId]! & ~bit;
     if (left) w[sessionId] = left as 1 | 2;
     else delete w[sessionId];
@@ -463,7 +519,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
 
   private computer(org: string, sessionId: string): ComputerWatch {
     // The organization's first machine is named by the organization's id (section 34.1).
-    return this.env.COMPUTERS.getByName(this.machines.get(sessionId) ?? org);
+    return besideHosts(this.env.COMPUTERS, this.machines.get(sessionId) ?? org, this.env);
   }
 
   /** The edge's credential check; null when it cannot be asked. */
@@ -513,11 +569,74 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     }
   }
 
+  private backlog(socket: WebSocket): Backlog {
+    let backlog = this.backlogs.get(socket);
+    if (!backlog) this.backlogs.set(socket, (backlog = { behind: false, asked: new Set(), gaps: new Set(), wholes: 0 }));
+    return backlog;
+  }
+
   private fanOut(stream: string, frame: () => ServerFrame): void {
     const sockets = this.subscribers.get(stream);
-    if (!sockets || sockets.size === 0) return;
-    const text = JSON.stringify(frame());
-    for (const socket of sockets) this.sendText(socket, text);
+    if (!sockets?.size) return;
+    const f = frame();
+    const text = JSON.stringify(f);
+    if (f.t !== "delta") {
+      for (const socket of sockets) this.sendText(socket, text);
+      return;
+    }
+
+    // All watchers get a block answer. Only those replies get extra room: the first
+    // fragment of *every* ordinary block is also marked whole.
+    const data = f.data as { blockId?: string; text?: string } | null;
+    const whole = f.whole && blockKey(f.session, data?.blockId);
+    let replyBytes = 0;
+    if (whole) {
+      for (const socket of sockets) {
+        if (!this.backlogs.get(socket)?.asked.has(whole)) continue;
+        replyBytes = encoder.encode(text).length;
+        break;
+      }
+    }
+    for (const socket of sockets) {
+      // Hibernating Cloudflare sockets expose this. Older self-hosted runtimes do not.
+      const held = (socket as { bufferedAmount?: number }).bufferedAmount ?? 0;
+      let b = this.backlogs.get(socket);
+      if (!b && !replyBytes && held <= DELTA_BACKLOG_BYTES) {
+        this.sendText(socket, text);
+        continue;
+      }
+      b ??= this.backlog(socket);
+      b.wholes = Math.min(b.wholes, held);
+      if (!held) {
+        b.behind = false;
+        b.gaps.clear();
+      } else if (held > DELTA_BACKLOG_BYTES + b.wholes) b.behind = true;
+
+      // A reader waiting for a whole ignores further fragments until that answer.
+      const requested = whole && b.asked.delete(whole);
+      if (requested) b.gaps.delete(whole);
+      if (!b.behind || requested) {
+        b.wholes += replyBytes;
+        this.sendText(socket, text);
+        continue;
+      }
+
+      // This could be the last fragment before a pause. Queue just its end offset
+      // once per block. On reading it the SDK and opc request the whole, even if
+      // no further text arrives. Events and tool output have no such repair.
+      if (typeof data?.text !== "string" || !data.text || b.gaps.size >= MAX_REPAIRS) continue;
+      const key = blockKey(f.session, data.blockId);
+      if (!key || b.gaps.has(key) || b.asked.has(key)) continue;
+      b.gaps.add(key);
+      this.send(socket, {
+        t: "delta",
+        session: f.session,
+        type: f.type,
+        turnId: f.turnId,
+        data: { blockId: data.blockId, text: "" },
+        offset: f.offset + data.text.length,
+      });
+    }
   }
 
   private send(socket: WebSocket, frame: ServerFrame): void {

@@ -1,7 +1,6 @@
 // The page the shell serves until the surface's desktop bundle exists. It is
 // built on the same `Host` the surface will be given, and has one button per
-// thing the bridge does, so the shell can be checked by hand and by the
-// end-to-end test.
+// thing the bridge does, so the shell can be checked by hand.
 import { createDesktopHost } from '../host'
 
 const host = createDesktopHost()

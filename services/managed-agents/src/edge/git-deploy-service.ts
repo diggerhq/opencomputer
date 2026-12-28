@@ -17,6 +17,7 @@ import type {
   RegisterDeploymentInput,
 } from "../protocol.js";
 import { type ActorEnv, orgOf } from "../actors/addresses.js";
+import { type CiWebhookEnv, receiveWorkflowJob } from "./ci-webhook.js";
 import type { PullPub } from "../actors/org/contract.js";
 import { pullPub, readPull, repoCall, type Pull } from "./github-pull.js";
 import type { RequestIdentity } from "./auth.js";
@@ -1210,6 +1211,17 @@ export async function receiveGitHubWebhook(
   ) {
     await purgeGitHubRepositoryCache(env, installation);
     return json({ handled: true });
+  }
+  // CI's runner jobs (work 168) are not deploy sources: the CI router takes
+  // them (ci-webhook.ts), and the source lookup below is skipped.
+  if (event === "workflow_job") {
+    return json(
+      await receiveWorkflowJob(
+        env as unknown as CiWebhookEnv,
+        payload,
+        request.headers.get("x-github-delivery"),
+      ),
+    );
   }
   const repository = webhookRepository(payload.repository);
   if (typeof installation !== "number" || !repository) {

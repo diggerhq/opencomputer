@@ -1,5 +1,5 @@
 #!/bin/sh
-# ws-syncall.sh fetch|forward <clones> <seconds>
+# ws-syncall.sh fetch|forward|refresh <clones> <seconds>
 #
 # ws-sync.sh for many clones of one person in one run (syncAll in
 # src/workspaces/housekeep.ts). On a `podman` host every run is a helper
@@ -21,14 +21,80 @@
 #            `<repo> failed <message>` when the base is not known.
 #            Either mode: `<repo> failed no clone at <repo>` for one that is not there.
 #   forward  ws-sync.sh --only=forward for each: its line.
+#   refresh  a person is about to start a thread (src/workspaces/refresh.ts):
+#            fetch <base> of every clone at the same time, only that branch and
+#            no prune, as ws-add.sh would have. One that fails is tried once
+#            more (another fetch may have held the ref's lock), within the same
+#            <seconds>: `<repo> ok <base> <fetched|failed|timeout> <fetch ms> <why>`.
+#            Lines in the order of the input.
 set -eu
 bin=$(cd "$(dirname "$0")" && pwd)
 . "$bin/ws-lib.sh"
-usage() { echo "usage: ws-syncall.sh fetch|forward <clones> <seconds> < <repo>TAB<base> lines" >&2; exit 2; }
+usage() { echo "usage: ws-syncall.sh fetch|forward|refresh <clones> <seconds> < <repo>TAB<base> lines" >&2; exit 2; }
 [ $# -eq 3 ] || usage
 mode=$1 clones=$2 secs=$3
-case $mode in fetch | forward) ;; *) usage ;; esac
-ms() { date +%s%3N; }
+case $mode in fetch | forward | refresh) ;; *) usage ;; esac
+# Milliseconds of a clock that only goes forward: the wall clock may be stepped during a fetch.
+ms() {
+  read -r up _ </proc/uptime
+  echo "${up%.*}${up#*.}0"
+}
+
+# refresh_one <repo> <base>: its line.
+refresh_one() {
+  repo=$1 b=$2 clone=$clones/$1
+  [ -d "$clone/.git" ] && [ ! -L "$clone/.git" ] || { ws_failed "$repo" "no clone at $repo"; return 0; }
+  if [ -z "$b" ]; then
+    ws_base "$clone" || { ws_failed "$repo" "$(ws_why 'no default branch')"; return 0; }
+    b=$ws_b
+  fi
+  t0=$(ms)
+  fetch=fetched why= rc=0
+  ws_in "$clone" timeout --kill-after=5 "$secs" git fetch --quiet --no-tags origin "$b" >/dev/null || rc=$?
+  left=$((secs - ($(ms) - t0) / 1000))
+  if [ "$rc" != 0 ] && [ "$rc" != 124 ] && [ "$rc" != 137 ] && [ "$left" -gt 0 ]; then
+    rc=0
+    ws_in "$clone" timeout --kill-after=5 "$left" git fetch --quiet --no-tags origin "$b" >/dev/null || rc=$?
+  fi
+  case $rc in
+    0) ;;
+    124 | 137) fetch=timeout why='timed out' ;;
+    *) fetch=failed why=$(ws_why "Command failed: git fetch --quiet --no-tags origin $b") ;;
+  esac
+  ws_ok "$repo" "$b" "$fetch" "$(($(ms) - t0))" "$why"
+}
+
+if [ "$mode" = refresh ]; then
+  # Each repository in its own subshell, as in ws-add.sh; a stopped script stops them all.
+  jobs=
+  ws_cleanup() {
+    [ -n "$jobs" ] || return 0
+    # shellcheck disable=SC2086
+    kill $jobs 2>/dev/null || :
+    wait
+  }
+  n=0
+  while IFS="$ws_tab" read -r repo b || [ -n "${repo:-}" ]; do
+    [ -n "$repo" ] || continue
+    n=$((n + 1))
+    (
+      ws_tmp=$ws_tmp/$n
+      mkdir "$ws_tmp"
+      ws_cleanup() { :; }
+      trap ws_stop TERM INT HUP
+      refresh_one "$repo" "$b"
+    ) >"$ws_tmp/out.$n" </dev/null &
+    jobs="$jobs $!"
+  done
+  i=0
+  for j in $jobs; do
+    i=$((i + 1))
+    wait "$j" || :
+    cat "$ws_tmp/out.$i"
+  done
+  jobs=
+  exit 0
+fi
 
 while IFS="$ws_tab" read -r repo b || [ -n "${repo:-}" ]; do
   [ -n "$repo" ] || continue

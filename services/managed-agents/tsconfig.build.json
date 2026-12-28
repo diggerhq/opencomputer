@@ -3,7 +3,9 @@
   "compilerOptions": {
     "declaration": true,
     "sourceMap": true,
-    "noEmit": false
+    "noEmit": false,
+    "rootDir": "src"
   },
-  "exclude": ["test", "vitest.config.ts", "src/workerd-runtime"]
+  // What the MicroVM image runs from dist/. The Workers are bundled by wrangler, and import from outside src/.
+  "include": ["src/microvm/**/*.ts", "src/runtime/**/*.ts", "worker-configuration.d.ts"]
 }

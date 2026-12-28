@@ -1,18 +1,29 @@
 // Computer's contract (spec 36.3): the RPC methods the other actors call on a machine's Computer, and
 // their values. Implemented in durable-object.ts. Types only; nothing here runs.
 
-import type { SessionSettings } from "../../api-objects/objects.js";
+import type { SessionSettings, SessionSurface } from "../../api-objects/objects.js";
 import type { Access, Principal } from "../../auth/principal.js";
 import type { RoleSpec, SessionRow } from "../org/contract.js";
 import type { AssertedApiKey } from "../../edge/auth.js";
 import type { OrgFallbackKind, OrgKeyProvider } from "./held-for-org/model-access/org-model-key.js";
+import type { CalvinCiSize, CalvinCiStatus } from "../../host-protocol/frames.js";
 
 /** The organization's model fallbacks (work 164), as the dashboard routes name them. */
 export type { OrgFallbackKind, OrgKeyProvider };
 
 // ------------------------------------------------------------------ Computer (36.3)
 
-export type StartSpec = { session: SessionRow; settings: SessionSettings; role: RoleSpec | null; harness?: string; trace?: string };
+export type StartSpec = {
+  session: SessionRow;
+  settings: SessionSettings;
+  role: RoleSpec | null;
+  /** For a scheduled run's thread: the thread its schedule is on, whose connections and secrets it also gets (design 027 5.6). */
+  scheduledBy?: string;
+  harness?: string;
+  trace?: string;
+  /** Write its row and start nothing: its runner comes up with the first entry that arrives (design 028 3.4, a bot's conversation). */
+  idle?: true;
+};
 /**
  * What the Slack actor carries over from Computer at cutover (spec 43.1): the install's settings (the bot token
  * sealed, as stored), the people the machine knows and their links to members. Nothing of a thread or a session.
@@ -37,6 +48,8 @@ export interface ComputerRpc {
   setAccess(sessionId: string, access: Access, admins: string[]): Promise<void>;
   /** Once: the organization's default access as this Computer held it (settings `accessDefault`, `apiAccessDefault`); null where it held none. */
   accessCarry(): Promise<AccessCarry>;
+  /** A session's surfaces (design 022 3.1): kept, and sent with its next `api` frame. */
+  setSurfaces(sessionId: string, surfaces: SessionSurface[]): Promise<void>;
   /** Org: the knowledge repository; Slack: people or credentials. */
   changed(source: "org" | "slack"): Promise<void>;
 
@@ -62,12 +75,21 @@ export interface ComputerRpc {
    */
   command(
     p: Principal,
-    c: { name: "secret" | "var" | "claude" | "codex" | "grant" | "link"; args: string; sessionId?: string; channelId?: string; threadTs?: string; triggerId?: string },
+    c: { name: "secret" | "var" | "claude" | "codex" | "grant" | "link" | "connections"; args: string; sessionId?: string; channelId?: string; threadTs?: string; triggerId?: string },
   ): Promise<{ reply: string; member?: string }>;
   /** Once: spec 43.1. */
   slackCarry(): Promise<SlackCarry>;
   /** Whether this Computer ran the Slack thread `key` (`team:channel:ts`) before the Slack actor knew it: a thread from before tracks and threads. */
   slackThreadRan(key: string): Promise<boolean>;
+
+  // ---------------------------------------------------------------- a Slack thread's writer
+  /**
+   * What a surface could not show, for the session's log (design 029 S3): the machine is the log's one writer, so the
+   * host is asked to record it (`host.record`). Under the same `idempotencyKey` it is recorded once. Answers the
+   * host's own code when it refuses (`invalid_request` from a build that does not know the fact, `session_not_found`),
+   * `computer_unavailable` when no host answers, undefined once it is recorded. Never wakes a machine.
+   */
+  record(lost: { idempotencyKey: string; params: { sessionId: string; type: "delivery.failed"; data: Record<string, unknown> } }): Promise<string | undefined>;
   /**
    * An interaction whose state is Computer's (secret, variable, connection and
    * subscription modals and their buttons: a `view_submission`, `s:`, `cn:`, `v:`, `mc:connect`,
@@ -77,7 +99,51 @@ export interface ComputerRpc {
   interaction(p: Principal, c: { interaction: unknown; sessionId?: string }): Promise<SlackModalReply>;
   /** A person left the workspace, was deactivated or became a guest; their subscriptions go. */
   memberLeft(slackUserId: string): Promise<void>;
+
+  // ---------------------------------------------------------------- connection grants
+  /**
+   * The names one thread's grant may be stored under (design 029 4.2): its runner key, then its `cs_` id. That order is
+   * for a revoke: grants move from the key to the id, so one moved between two deletes is still found by the second.
+   * A name of no session here is only itself.
+   */
+  grantSubjects(subject: string): Promise<string[]>;
+
+  // ---------------------------------------------------------------- the CI queue (work 168)
+  /**
+   * Whether the computer can take CI jobs now. With `wake`, a parked or missing computer is started
+   * (the API's wake path), and the answer is `waking` until its host is welcomed.
+   */
+  ciPrepare(wake: boolean): Promise<CiReadiness>;
+  /** One request to oc-ci on the host (`ci-assign`, `ci-status`, `ci-drain`); never throws. */
+  ciAsk(req: CiAsk): Promise<CiAnswer>;
+  /** CI jobs run here until `until` (epoch ms): the computer is busy (no park, no resize) until then. 0 ends it. */
+  ciLease(until: number): Promise<void>;
 }
+
+/** The CI queue's requests to oc-ci, as the `ci-*` frames without their id. */
+export type CiAsk =
+  | { t: "ci-assign"; jobId: string; size: CalvinCiSize; jitConfig: string; reject?: string }
+  | { t: "ci-status" }
+  | { t: "ci-drain"; cancel?: boolean };
+
+/** oc-ci's answer (`ci-result` without its id); `code` `unavailable` or `timeout` when the host could not be asked. */
+export interface CiAnswer {
+  ok: boolean;
+  code?: string;
+  error?: string;
+  index?: number;
+  status?: CalvinCiStatus;
+  drained?: boolean;
+}
+
+export type CiReadiness =
+  | { state: "ready" }
+  /** Started or waking; ask again. */
+  | { state: "waking" }
+  /** Parked, not asked to wake. */
+  | { state: "asleep" }
+  /** It cannot take CI jobs (a host too old for protocol 7, or a computer that will not wake). */
+  | { state: "unavailable"; reason: string };
 
 /** A Slack modal's answer, as the edge returns it to Slack. */
 export interface SlackModalReply {
@@ -101,9 +167,22 @@ export interface ApiRequest {
   userAgent?: string | null;
 }
 
+/** A thread's connection ask, answered in the app (work 080): its owner's connections, and a grant. */
+export type ConnectionsApiOp =
+  | { op: "connections.session.get"; sessionId: string; service: string }
+  | { op: "connections.session.grant"; sessionId: string; service: string; body: unknown };
+
 export type ApiOp =
   | { op: "me" }
+  /** Work 184: the person is typing a new thread's first message; the machine fetches their clones, woken for it when parked. */
+  | { op: "prepare" }
   | { op: "ticket"; body: unknown };
+
+/** Inspect's computer read (work 026, 7.3): the machine's state and size and the thread's runner, never waking it. */
+export interface SessionComputerOp {
+  op: "session.computer";
+  sessionId: string;
+}
 
 export interface ApiErrorReply {
   code: string;

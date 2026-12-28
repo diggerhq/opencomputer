@@ -5,26 +5,30 @@
 // person's span is unchanged when its lines still appear, in order and together, in the new text;
 // the server then moves the span to where they are. An agent's own lines are not marked.
 
+import { isId } from "../../../ids/session-ids.js";
 import type { Principal } from "../../../auth/principal.js";
 import { crockfordId } from "../../../ids/crockford.js";
 import { isPerson } from "../audience.js";
 import { parse } from "../parse-json.js";
-import { readSession, readTrack } from "../records.js";
+import { readSession, topOf, type SessionRec } from "../records.js";
 import type { Tx } from "../tx.js";
-import { holdsTrack, isMember, ownsTrack, seesSession, seesTrack } from "../who-may.js";
-import { anchorOf } from "./anchor.js";
+import { isMember, isOwnSession, ownsSession, reach, seesSession } from "../who-may.js";
+import { anchorOf, targetThread } from "./anchor.js";
 import { byFor, isBy, isSid, isStr, isTid } from "./args.js";
 import { applied, refuse, refuseKeeping, type MutationFn } from "./outcome.js";
 import type { MutationName } from "./table.js";
 
 export type Span = { from: number; to: number; by: string };
 
+/** Most spans a Doc keeps, so that what is stored can always be sent back. */
+const SPANS_MAX = 1000;
+
 const lines = (text: string): string[] => (text === "" ? [] : text.split("\n"));
 
 function validSpans(v: unknown, count: number): v is Span[] {
   return (
     Array.isArray(v) &&
-    v.length <= 1000 &&
+    v.length <= SPANS_MAX &&
     v.every((s) => typeof s === "object" && s !== null && Number.isInteger(s.from) && Number.isInteger(s.to) && s.from >= 0 && s.from < s.to && s.to <= count && isBy(s.by))
   );
 }
@@ -58,40 +62,120 @@ export function relocate(oldText: string, oldSpans: Span[], text: string): { spa
   return { spans: out, kept };
 }
 
+/** Most pairs of lines a save's change is compared over: 4,000 lines changed against 4,000. A byte each while it is. */
+const AUTHORED_PAIRS_MAX = 16_000_000;
+
+/**
+ * The spans of `text` after `by` saved it over `old` and said nothing of who wrote what (design 028 6.1): every line
+ * that changed is theirs, and each that did not keeps its author. Lines are matched in order (the longest run of them
+ * in common), so one moved counts as written anew. Null when that cannot be told or kept (more changed than
+ * `AUTHORED_PAIRS_MAX`, more than `SPANS_MAX` spans): the save is refused, for no line is given to one who did not write it.
+ */
+export function authored(oldText: string, oldSpans: Span[], text: string, by: string): Span[] | null {
+  const before = lines(oldText);
+  const after = lines(text);
+  const was: (string | null)[] = before.map(() => null);
+  for (const s of oldSpans) for (let i = s.from; i < s.to && i < was.length; i++) was[i] = s.by;
+  const is: (string | null)[] = after.map(() => by);
+  let head = 0;
+  while (head < before.length && head < after.length && before[head] === after[head]) head++;
+  let tail = 0;
+  while (tail < before.length - head && tail < after.length - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  for (let i = 0; i < head; i++) is[i] = was[i]!;
+  for (let i = 1; i <= tail; i++) is[after.length - i] = was[before.length - i]!;
+  // Of the changed middle, only a line that is on both sides can have kept its author.
+  const common = (from: string[], of: string[]): number[] => {
+    const there = new Set(of.slice(head, of.length - tail));
+    return from.flatMap((line, i) => (i >= head && i < from.length - tail && there.has(line) ? [i] : []));
+  };
+  const a = common(before, after);
+  const b = common(after, before);
+  if (a.length * b.length > AUTHORED_PAIRS_MAX) return null;
+  // `run[j]`: the longest run in common of a[i…] and b[j…], for the row in hand. `skip`: whether that run leaves out a[i].
+  const width = b.length;
+  const skip = new Uint8Array(a.length * width);
+  let run = new Uint32Array(width + 1);
+  let below = new Uint32Array(width + 1);
+  for (let i = a.length - 1; i >= 0; i--) {
+    [run, below] = [below, run];
+    const line = before[a[i]!];
+    for (let j = width - 1; j >= 0; j--) {
+      if (line === after[b[j]!]) run[j] = below[j + 1]! + 1;
+      else if (below[j]! >= run[j + 1]!) (run[j] = below[j]!), (skip[i * width + j] = 1);
+      else run[j] = run[j + 1]!;
+    }
+  }
+  for (let i = 0, j = 0; i < a.length && j < width; ) {
+    if (before[a[i]!] === after[b[j]!]) is[b[j++]!] = was[a[i++]!]!;
+    else if (skip[i * width + j] === 1) i++;
+    else j++;
+  }
+  const out: Span[] = [];
+  for (let i = 0; i < is.length; i++) {
+    const who = is[i];
+    if (who === null || who === undefined) continue;
+    const last = out[out.length - 1];
+    if (last && last.to === i && last.by === who) last.to = i + 1;
+    else out.push({ from: i, to: i + 1, by: who });
+  }
+  // More than a save may state would refuse the app's next save of this text.
+  return out.length > SPANS_MAX ? null : out;
+}
+
 /** An open proposal of a kind on a target, voiding older open ones of that kind (spec 39, `proposal.create`). */
 export function openProposal(tx: Tx, o: { id: string; kind: string; target: string; by: string; what: string; args: unknown }): void {
   const anchor = anchorOf(tx, o.target)!;
+  // The proposing call's place in the log (design 026 5.1), when the proposal is on the thread that made it.
+  const call = anchor.sessionId !== null && tx.anchor?.session === anchor.sessionId ? tx.anchorFor(anchor.sessionId) : null;
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ? AND kind = ? AND state = 'open'", o.target, o.kind)) {
     tx.sql.exec("UPDATE proposal SET state = 'void' WHERE id = ?", r.id);
     tx.stamp("proposal", r.id);
   }
   tx.sql.exec(
-    "INSERT INTO proposal (id, kind, target, by, what, args, state, at_seq, version, audience) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)",
+    "INSERT INTO proposal (id, kind, target, by, what, args, state, at_seq, at_call, turn_id, version, audience) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)",
     o.id,
     o.kind,
     o.target,
     o.by,
     o.what,
     o.args === undefined ? null : JSON.stringify(o.args),
-    anchor.atSeq,
+    call?.seq ?? anchor.atSeq,
+    call?.call ?? null,
+    call?.turn ?? null,
     tx.version(),
     anchor.audience,
   );
-  tx.occur({ key: `${o.target}:org:${tx.version()}:proposal.created`, kind: "proposal.created", sessionId: anchor.sessionId, trackId: anchor.trackId, by: o.by, audience: anchor.audience });
+  tx.occur({ key: `${o.target}:org:${tx.version()}:proposal.created`, kind: "proposal.created", sessionId: anchor.sessionId, by: o.by, audience: anchor.audience });
 }
 
 // ------------------------------------------------------------------ doc.save
 
+type DocRec = { track_id: string; session_id: string; rev: number; text: string; spans: string };
+
+/** The Doc of a top-level thread: its row, or what it is before its first save. `key` is what its revisions are stored under. */
+export function docOf(sql: Tx["sql"], top: Pick<SessionRec, "id">): { key: string; rev: number; text: string; spans: string; stored: boolean } {
+  const d = sql.exec<DocRec>("SELECT track_id, session_id, rev, text, spans FROM doc WHERE session_id = ?", top.id)[0];
+  return d ? { key: d.track_id, rev: d.rev, text: d.text, spans: d.spans, stored: true } : { key: top.id, rev: 0, text: "", spans: "[]", stored: false };
+}
+
+/**
+ * `doc.save { sid | tid, baseRev, text, spans }` (design 026 6.3): the Doc belongs to the top-level
+ * thread above `sid`, and is made by its first save. An older client's `tid` names the thread that
+ * track became. The owner, or an agent of a thread in it, may save; of a bot's
+ * Doc, no agent but the bot's own.
+ */
 const docSave: MutationFn = (tx, p, args) => {
-  const { tid, baseRev, text } = args;
-  if (!isTid(tid)) return refuse("invalid_request", "tid");
+  const { baseRev, text } = args;
+  if (!isSid(args.sid) && !isTid(args.tid)) return refuse("invalid_request", "sid");
   if (!Number.isInteger(baseRev)) return refuse("invalid_request", "baseRev");
   if (typeof text !== "string" || text.length > 200_000) return refuse("invalid_request", "text");
-  const t = readTrack(tx.sql, tid);
-  if (!t || !seesTrack(tx.sql, p, t)) return refuse("not_found");
-  if (!(p.kind === "platform" || ownsTrack(p, t) || holdsTrack(p, t))) return refuse("not_found");
-  const doc = tx.sql.exec<{ rev: number; text: string; spans: string }>("SELECT rev, text, spans FROM doc WHERE track_id = ?", tid)[0];
-  if (!doc) return refuse("not_found");
+  const named = targetThread(tx, isSid(args.sid) ? args.sid : (args.tid as string));
+  if (!named || !seesSession(tx.sql, p, named)) return refuse("not_found");
+  const top = topOf(tx.sql, named);
+  if (!(p.kind === "platform" || ownsSession(p, top) || reach(tx.sql, p, named) === "act")) return refuse("not_found");
+  // A bot's Doc is what it is told of itself: an agent under it reports to it, and does not write there (design 028 7).
+  if (p.kind === "agent" && top.bot === 1 && !isOwnSession(p, top.id)) return refuse("refused", "doc_read_only");
+  const doc = docOf(tx.sql, top);
   if (baseRev !== doc.rev) return refuse("conflict", "conflict", { rev: doc.rev, text: doc.text });
   const by = byFor(p, args);
 
@@ -99,21 +183,26 @@ const docSave: MutationFn = (tx, p, args) => {
   if (p.kind === "agent") {
     const moved = relocate(doc.text, parse<Span[]>(doc.spans, []), text);
     if (!moved.kept) {
-      const proposalId = typeof args.proposalId === "string" && /^prp_[0-9A-Za-z]{4,40}$/.test(args.proposalId) ? args.proposalId : crockfordId("prp");
+      const proposalId = isId("prp", args.proposalId) ? args.proposalId : crockfordId("prp");
       return refuseKeeping("refused", "proposed", { proposalId }, (k) =>
-        openProposal(k, { id: proposalId, kind: "edit", target: tid, by, what: "A change to lines you wrote in the Doc", args: { baseRev: doc.rev, text, spans: moved.spans } }),
+        openProposal(k, { id: proposalId, kind: "edit", target: top.id, by, what: "A change to lines you wrote in the Doc", args: { baseRev: doc.rev, text, spans: moved.spans } }),
       );
     }
     spans = moved.spans;
+  } else if (args.spans === undefined) {
+    const told = authored(doc.text, parse<Span[]>(doc.spans, []), text, by);
+    if (!told) return refuse("refused", "too_many_changes");
+    spans = told;
   } else {
     if (!validSpans(args.spans, lines(text).length)) return refuse("invalid_request", "spans");
     spans = args.spans;
   }
 
   const rev = doc.rev + 1;
-  tx.sql.exec("UPDATE doc SET rev = ?, text = ?, spans = ? WHERE track_id = ?", rev, text, JSON.stringify(spans), tid);
-  tx.stamp("doc", tid);
-  tx.sql.exec("INSERT OR REPLACE INTO doc_rev (track_id, rev, by, at, text) VALUES (?, ?, ?, ?, ?)", tid, rev, by, tx.now, text);
+  if (doc.stored) tx.sql.exec("UPDATE doc SET rev = ?, text = ?, spans = ? WHERE session_id = ?", rev, text, JSON.stringify(spans), top.id);
+  else tx.sql.exec("INSERT INTO doc (track_id, session_id, rev, text, spans, version, audience) VALUES (?, ?, ?, ?, ?, ?, ?)", top.id, top.id, rev, text, JSON.stringify(spans), tx.version(), top.audience);
+  tx.stamp("doc", top.id);
+  tx.sql.exec("INSERT OR REPLACE INTO doc_rev (track_id, rev, by, at, text) VALUES (?, ?, ?, ?, ?)", doc.key, rev, by, tx.now, text);
   return applied({ rev });
 };
 

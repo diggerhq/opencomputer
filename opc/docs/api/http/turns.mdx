@@ -133,7 +133,9 @@ Cancels a turn that has not started, and leaves the running turn and the rest of
 
 Returns `200 { "turn": Turn, "seq" }`, with the turn `cancelled` and reason `withdrawn`. A `turn.cancelled` event records it, with the turn's `input` so a client can offer it again. Send an `Idempotency-Key` to make retries safe.
 
+The same route takes back a message sent with `steer` that the agent has not read yet: name it by its `messageId` (the `turnId` its send was given). The running turn goes on; the answer's `turn` is that turn, and a `message.withdrawn` event records it. Once the agent has read the message, the route answers `409`. Only Claude Code sessions can take a steer back; on others the route answers `409` too.
+
 | Status | Code | When |
 | --- | --- | --- |
 | `404` | `turn_not_found` | |
-| `409` | `turn_not_cancellable` | The turn is not `queued`: it started or already ended. To stop a running turn, [interrupt](/api/http/control#interrupt) it. |
+| `409` | `turn_not_cancellable` | The turn is not `queued`: it started or already ended; or the steered message was already read. To stop a running turn, [interrupt](/api/http/control#interrupt) it. |

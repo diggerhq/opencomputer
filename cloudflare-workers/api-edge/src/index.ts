@@ -34,6 +34,7 @@ import {
   createAutumnCustomer,
 } from "./autumn_webhook";
 import { runAutumnMeter } from "./autumn_meter";
+import { ciUsageInternal } from "./ci_usage";
 import { runBillingClock } from "./billing_clock";
 import { PUBLIC_PROMO_PREFIX, handlePublicPromo, runPromoRevertSweep } from "./promo";
 import { handleDesktopRelease, isDesktopReleasePath, type DesktopReleasesEnv } from "./desktop_releases";
@@ -53,9 +54,7 @@ import {
 export { ManagedAgentBillingService } from "./managed_agent_billing_service";
 import { runRetentionSweep } from "./retention";
 import {
-  COMPUTER_SESSION_KEY_SCOPES,
   KEY_SCOPES,
-  createAPIKey,
   createAPIKeyWithHash,
   hashAPIKey,
 } from "./api_keys";
@@ -67,6 +66,7 @@ import {
   handleManagedSlackCallback,
   handleManagedLinearCallback,
   handleComputerSlackCallback,
+  handleComputerSlackConnect,
   handleComputerSlackWebhook,
   handleComputerAgentConnect,
   handleManagedAgentChannelConnection,
@@ -78,12 +78,10 @@ import {
   computerApiKey,
   computerApiOriginAllowed,
   computerApiPreflight,
-  computerApiRouteScope,
   COMPUTER_LIVE_SUFFIX,
   LIVE_SUBPROTOCOL,
   liveOffer,
   computerWorkspaceRoute,
-  isComputerApiRoute,
   proxyComputerWorkspace,
   withComputerApiCors,
   COMPUTER_API_PREFIX,
@@ -92,8 +90,7 @@ import { captureOrgEvent, emitBillingEvent, type BillingEventsEnv } from "./bill
 import { sendLoopsEvent, type LoopsEnv } from "./loops";
 import {
   type EdgeRequestFacts,
-  newEdgeRequestFacts,
-  reportEdgeRequest,
+  reportedEdgeCall,
 } from "./computer_telemetry";
 import { computerEnabledFor } from "./computer";
 import {
@@ -103,13 +100,15 @@ import {
   memberPrincipal,
   parseCookieCredentialId,
   principalHeaderMatches,
-  SESSION_ID,
+  isSessionId,
   type Principal,
 } from "./principal";
 import { appDeviceLive, appTokenPrincipal, handleAppAuth, verifyAppToken } from "./app_auth";
+import { type SessionKey, isSignedSessionKey, mintSessionKey, sessionKeyIdExpiry, verifySessionKey } from "./session_key";
 import { createdKeyForSync, revokeComputerKey, revokeLiveCredential, syncComputerKey } from "./computer_keys";
 import { mintSessionJWT, SESSION_TTL_SEC, verifySessionJWT } from "./jwt";
-import { FIRST_TOUCH_COOKIE, readCookie, recordSignupAttribution, withFirstTouchCookie } from "./signup_attribution";
+import { fetchAsset, withWhoCookie, withWhoOfSession } from "./page_assets";
+import { FIRST_TOUCH_COOKIE, metaMatchFromRequest, readCookie, recordSignupAttribution, withFirstTouchCookie } from "./signup_attribution";
 import {
   ensureSelfhostOrg,
   isSelfhost,
@@ -182,9 +181,9 @@ interface Caller {
   orgID: string;
   userID: string | null;
   role?: string;
-  // Set only for the organization's computer (work 080): its one-hour keys are
-  // created_by COMPUTER_PRINCIPAL, a reserved id no person has. sessionKey is
-  // the `cs_…` session the key was minted for.
+  // Set only for a computer session's signed key (session_key.ts): userID is
+  // COMPUTER_PRINCIPAL, a reserved id no person has, and sessionKey the `cs_…`
+  // session the key was minted for.
   principal?: "computer";
   sessionKey?: string;
   // The key itself, for the computer API's assertion (work 084): blue records
@@ -200,13 +199,10 @@ interface Caller {
 // One mapping from a key row to a Caller, for every reader (auth, refresh,
 // warm-org), so the cached shapes cannot drift apart.
 function callerFromRow(row: AuthRow): Caller {
-  const computer = row.created_by === COMPUTER_PRINCIPAL;
   return {
     orgID: row.org_id,
     userID: row.created_by,
     ...(row.role ? { role: row.role } : {}),
-    ...(computer ? { principal: "computer" as const } : {}),
-    ...(computer && row.session_key ? { sessionKey: row.session_key } : {}),
     ...(row.key_id && row.key_hash
       ? {
           key: {
@@ -226,6 +222,27 @@ function callerFromRow(row: AuthRow): Caller {
           userEmail: row.user_email ?? null,
         }
       : {}),
+  };
+}
+
+/** The caller of a computer session's signed key (session_key.ts). */
+function callerOfSessionKey(key: SessionKey): Caller {
+  return {
+    orgID: key.orgID,
+    userID: COMPUTER_PRINCIPAL,
+    principal: "computer",
+    sessionKey: key.sessionKey,
+    key: {
+      id: key.id,
+      hash: key.hash,
+      name: "Computer session",
+      kind: "user",
+      scopes: [...key.scopes],
+      expiresAt: epochToISO(key.expiresAt),
+      createdAt: new Date(key.createdAt * 1000).toISOString(),
+    },
+    userName: null,
+    userEmail: null,
   };
 }
 
@@ -314,12 +331,13 @@ function bumpLastUsed(env: Env, hash: string, entry: AuthEntry, nowMs: number): 
 }
 
 // A person's key works only while they are a member of the key's org: removing
-// someone revokes their keys even if a key row outlived the removal. Keys no
-// person holds are the org's own: the computer's one-hour keys and legacy rows
-// with no creator. With no row, auth returns null and the SWR refresh evicts.
-const KEY_HOLDER_IS_MEMBER = `(k.created_by IS NULL OR k.created_by = '${COMPUTER_PRINCIPAL}' OR m.user_id IS NOT NULL)`;
+// someone revokes their keys even if a key row outlived the removal. Legacy rows
+// with no creator are the org's own. A computer session's key is not a row: it
+// is signed (session_key.ts), and a row left from when it was stored matches
+// nothing here. With no row, auth returns null and the SWR refresh evicts.
+const KEY_HOLDER_IS_MEMBER = `(k.created_by IS NULL OR m.user_id IS NOT NULL)`;
 
-const AUTH_KEY_SQL = `SELECT k.org_id, k.created_by, k.expires_at, k.session_key,
+const AUTH_KEY_SQL = `SELECT k.org_id, k.created_by, k.expires_at,
           k.id AS key_id, k.key_hash, k.name AS key_name, k.scopes AS key_scopes,
           k.created_at AS key_created_at, u.name AS user_name, u.email AS user_email,
           CASE WHEN m.role IN ('owner', 'admin') THEN 'admin' ELSE m.role END AS role
@@ -338,7 +356,6 @@ type AuthRow = {
   created_by: string | null;
   expires_at: number | null;
   role: string | null;
-  session_key?: string | null;
   key_id?: string | null;
   key_hash?: string | null;
   key_name?: string | null;
@@ -411,6 +428,12 @@ async function authenticate(req: Request, env: Env, ctx?: ExecutionContext, prob
 }
 
 async function authenticateKey(apiKey: string, env: Env, ctx?: ExecutionContext, probe?: AuthProbe): Promise<Caller | null> {
+  // A session's key says all there is to know of it: no cache, no D1.
+  if (isSignedSessionKey(apiKey)) {
+    const key = await verifySessionKey(env.SESSION_JWT_SECRET, apiKey);
+    if (probe) probe.tier = 0;
+    return key && callerOfSessionKey(key);
+  }
   const tHash = Date.now();
   const hash = await hashAPIKey(apiKey);
   if (probe) probe.hashMs = Date.now() - tHash;
@@ -494,7 +517,7 @@ async function authenticateKey(apiKey: string, env: Env, ctx?: ExecutionContext,
 
 // The 402 for a halted Autumn org, so its message fits the org: a work-minute
 // halt names its reason and links Billing; on the credit rule, free gets the
-// paywall, legacy $20 Pro the upgrade to Pro, $200 Pro no upsell. Counted as
+// paywall, Pro the upgrade to Max, Max no upsell. Counted as
 // billing.paywall_shown. Only read on the (rare) halted path, after the
 // self-heal re-projected the row; any failure falls back to the paywall.
 async function haltedOrgResponse(
@@ -828,9 +851,17 @@ async function provisionWorkOSIdentity(
     // home_cell is a legacy NOT NULL column from the sandbox era. A new org has
     // no cell, so it gets '' (no cell); max_concurrent_sandboxes keeps its
     // column default.
+    //
+    // No trial (serverless-agents-ws 169): a new Autumn customer has no plan
+    // (the catalog's trial no longer auto-enables), so the org starts halted
+    // with halt_reason 'no_plan' and no trial_started_at, and nothing runs
+    // until it subscribes to Max. Written here rather than left to the first
+    // projection, since the session gate reads only D1 and an unprojected org
+    // would otherwise run for free.
+    const noPlan = provider === "autumn";
     await env.OPENCOMPUTER_DB.prepare(
-      `INSERT INTO orgs (id, name, slug, plan, home_cell, is_personal, owner_user_id, billing_provider, trial_started_at, created_at, updated_at)
-       VALUES (?1, ?2, ?3, 'free', '', 1, ?4, ?6, ?7, ?5, ?5)`,
+      `INSERT INTO orgs (id, name, slug, plan, home_cell, is_personal, owner_user_id, billing_provider, usage_plan, is_halted, halted_at, halt_reason, created_at, updated_at)
+       VALUES (?1, ?2, ?3, 'free', '', 1, ?4, ?6, 'base', ?7, ?8, ?9, ?5, ?5)`,
     )
       .bind(
         orgID,
@@ -839,8 +870,9 @@ async function provisionWorkOSIdentity(
         userID,
         nowSec,
         provider,
-        // A new Autumn customer starts on the trial plan (autoEnable).
-        provider === "autumn" ? nowSec : null,
+        noPlan ? 1 : 0,
+        noPlan ? nowSec : null,
+        noPlan ? "no_plan" : null,
       )
       .run();
     await env.OPENCOMPUTER_DB.prepare(
@@ -849,6 +881,8 @@ async function provisionWorkOSIdentity(
       .bind(orgID, userID, nowSec)
       .run();
     if (provider === "autumn") {
+      // The funnel's signup event; its name predates 169, when signup started
+      // a trial. Kept so the #signups alert and the funnels keep counting.
       await emitBillingEvent(env, "billing.trial_started", {
         orgId: orgID,
         userId: userID,
@@ -1010,6 +1044,7 @@ async function completeAuthCallback(
       planIntent,
       cookie: readCookie(req.headers.get("cookie"), FIRST_TOUCH_COOKIE),
       workEmail: isWorkEmail(profile.email),
+      meta: metaMatchFromRequest(req),
     });
   }
 
@@ -1542,6 +1577,69 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 // the next one.
 const COMPUTER_API_RATE_LIMIT_RETRY_SEC = 60;
 
+/** The computer's routes under the generic `/api/managed-agents/v1` mount. */
+const V1_COMPUTER = /^\/api\/managed-agents\/v1\/computer(\/|$)/;
+
+/**
+ * The generic `/api/managed-agents/*` mount: an API key, billing admission or
+ * the credit gate, then blue. `facts`, when given, records what the edge
+ * decided; refusals made here stay `upstream: edge`.
+ */
+async function managedAgentsMount(
+  req: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  path: string,
+  facts?: EdgeRequestFacts,
+): Promise<Response> {
+  const caller = await authenticate(req, env, ctx);
+  if (!caller) {
+    if (facts) facts.auth = apiKeyFromRequest(req) ? "invalid" : "missing";
+    return json({ error: "missing or invalid API key" }, 401);
+  }
+  if (facts) {
+    facts.auth = "ok";
+    facts.via = "key";
+    facts.orgId = caller.orgID;
+  }
+  if (isSelfhost(env)) {
+    // No billing on the self-hosted gateway.
+  } else if (path === "/api/managed-agents/sessions" && req.method === "POST") {
+    try {
+      const billing = await enableManagedBilling(env, caller.orgID, (id) =>
+        selfHealHalt(env, id),
+      );
+      if (billing.status === "halted") {
+        return haltedOrgResponse(req, env, ctx, caller.orgID);
+      }
+      if (billing.status !== "active") {
+        return json({ error: "managed model billing is unavailable" }, 503);
+      }
+    } catch (error) {
+      console.error(
+        `managed-agents: model billing admission failed org=${caller.orgID}`,
+        error,
+      );
+      return json({ error: "managed model billing is unavailable" }, 503);
+    }
+  } else {
+    const creditError = await enforceManagedAgentCreditGate(
+      req,
+      env,
+      caller.orgID,
+      (id) => selfHealHalt(env, id),
+      (p) => ctx.waitUntil(p),
+    );
+    if (creditError) return creditError;
+  }
+  const ocPrincipal = caller.ocPrincipal ?? (await principalOfKeyCaller(caller, req));
+  if (!ocPrincipal) {
+    if (facts) facts.auth = "invalid";
+    return json({ error: "missing or invalid API key" }, 401);
+  }
+  return proxyManagedAgents(req, env, { ...caller, ocPrincipal }, "/api/managed-agents", facts);
+}
+
 /**
  * /api/managed-agents/computer/*: authenticates an API key (`x-api-key` or
  * `Authorization: Bearer`) or a dashboard session, then streams the call to
@@ -1558,14 +1656,7 @@ async function handleComputerApi(
   // One `edge.request` per call (work 084 instrumentation), sent off the
   // response path; the duration ends when the response's headers are ready.
   const suffix = path.slice("/api/managed-agents".length);
-  const facts = newEdgeRequestFacts();
-  let response: Response | null = null;
-  try {
-    response = await computerApiCall(req, env, ctx, suffix, facts);
-    return response;
-  } finally {
-    reportEdgeRequest(env, ctx, req, suffix, facts, response);
-  }
+  return reportedEdgeCall(env, ctx, req, suffix, "api", (facts) => computerApiCall(req, env, ctx, suffix, facts));
 }
 
 async function computerApiCall(
@@ -1576,9 +1667,8 @@ async function computerApiCall(
   facts: EdgeRequestFacts,
 ): Promise<Response> {
   const method = req.method.toUpperCase();
-  if (!isComputerApiRoute(method, suffix)) {
-    return computerApiError(req, 404, "not_found", "No such route.");
-  }
+  // Which routes exist and the scope each needs are managed-agents' (its
+  // route table); the edge asserts who calls and forwards the rest as it came.
 
   // `GET /live` (spec 38): a WebSocket asking for `oc.live.v1`, with a token
   // as a second subprotocol or else the cookie from an exact Origin.
@@ -1716,14 +1806,6 @@ async function computerApiCall(
       "x-oc-principal does not name the credential's principal.",
     );
   }
-  const scope = computerApiRouteScope(method, suffix);
-  if (scope && !principal.scopes.includes(scope)) {
-    facts.auth = "scope";
-    return computerApiError(req, 403, "forbidden", `This credential lacks the ${scope} scope.`, {
-      reason: "missing_scope",
-      scope,
-    });
-  }
   facts.orgId = caller.orgID;
   if (caller.key?.id) facts.keyId = caller.key.id;
   if (!computerEnabledFor(env, caller.orgID)) {
@@ -1749,7 +1831,7 @@ async function computerApiCall(
     return proxyComputerWorkspace(req, env, workspace);
   }
   facts.auth = "ok";
-  facts.upstream = "blue";
+  // `upstream` turns `blue` only when the request leaves for blue (proxyManagedAgents).
   // Who asks is the principal alone; the key and the person's name and email are facts of the request.
   return proxyManagedAgents(
     req,
@@ -1763,6 +1845,7 @@ async function computerApiCall(
       ocPrincipal: principal,
     },
     "/api/managed-agents",
+    facts,
   );
 }
 
@@ -1789,6 +1872,10 @@ async function authCLIRevoke(req: Request, env: Env, ctx?: ExecutionContext): Pr
   }
   if (!caller) {
     return finish(cliAuthError("missing or invalid API key", 401), "unauthorized");
+  }
+  // Nothing is stored to delete: say so, rather than answer that a key which still works is gone.
+  if (isSignedSessionKey(plainKey)) {
+    return finish(cliAuthError("a session's key ends by itself within the hour", 403), "invalid_request");
   }
   let keyID: string | null = caller.key?.id ?? null;
   try {
@@ -1908,6 +1995,8 @@ async function credentialLive(id: string, env: Env): Promise<boolean> {
       .first<{ ok: number }>();
     return member !== null;
   }
+  const sessionKeyExp = sessionKeyIdExpiry(id);
+  if (sessionKeyExp !== null) return sessionKeyExp > nowSec;
   if (id.startsWith("dev_")) return appDeviceLive(env.OPENCOMPUTER_DB, id);
   // The same holder rule as key auth: a person's key dies with their membership.
   const key = await env.OPENCOMPUTER_DB.prepare(
@@ -2144,14 +2233,14 @@ async function verifyStripeSignature(secret: string, header: string, body: strin
 
 // ── entrypoint ───────────────────────────────────────────────────────────
 
-export default {
+const edge = {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     env = envWithD1Retry(env);
     const url = new URL(req.url);
     const path = url.pathname;
     if (isSelfhost(env)) {
-      // managed-agents reports runtime usage for billing; accepted and dropped, so it doesn't retry.
-      if (path === "/internal/agent-runtime-usage") return new Response(null, { status: 204 });
+      // managed-agents reports runtime and CI overflow usage for billing; accepted and dropped, so it doesn't retry.
+      if (path === "/internal/agent-runtime-usage" || path === "/internal/ci-usage") return new Response(null, { status: 204 });
       if (selfhostBillingPath(path)) return json({ error: "not found" }, 404);
       if (path.startsWith("/auth/") || path.startsWith("/api/")) env = await withSelfhostSignIn(env);
     }
@@ -2188,6 +2277,11 @@ export default {
     if (path === "/internal/agent-runtime-usage") {
       if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
       return agentRuntimeUsageInternal(req, env);
+    }
+    // CI overflow jobs (work 168), signed like agent runtime usage.
+    if (path === "/internal/ci-usage") {
+      if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+      return ciUsageInternal(req, env);
     }
 
     // Migrate tool: flip D1 billing_provider for one org (EVENT_SECRET HMAC).
@@ -2270,7 +2364,7 @@ export default {
       // what a real miss would have written. Drift here would be invisible: the
       // cache would hit and serve a subtly different caller.
       const rows = await env.OPENCOMPUTER_DB.prepare(
-        `SELECT k.key_hash, k.org_id, k.created_by, k.expires_at, k.session_key,
+        `SELECT k.key_hash, k.org_id, k.created_by, k.expires_at,
                 k.id AS key_id, k.name AS key_name, k.scopes AS key_scopes,
                 k.created_at AS key_created_at, u.name AS user_name, u.email AS user_email,
                 CASE WHEN m.role IN ('owner', 'admin') THEN 'admin' ELSE m.role END AS role
@@ -2339,7 +2433,7 @@ export default {
     // (work 067): managed agents mints one when a session runs `opencomputer`,
     // instead of a long-lived key living on the VM. HMAC-auth'd with the scoped
     // OC_MANAGED_CRED_HMAC_SECRET over `${ts}.${body}`. Body: { org_id,
-    // session_key }: the `cs_…` session the key is for, recorded on the key,
+    // session_key }: the `cs_…` session the key is for, signed into the key,
     // which makes it that session's agent (spec 34.3). There is no key
     // without a session: it would reach the whole organization.
     if (path === "/internal/computer-keys" && req.method === "POST") {
@@ -2351,23 +2445,14 @@ export default {
         : false;
       if (!ok) return json({ error: "signature mismatch" }, 401);
       if (Math.abs(Math.floor(Date.now() / 1000) - Number(ts)) > 300) return json({ error: "timestamp out of window" }, 401);
-      const parsed = JSON.parse(body) as { org_id?: string; session_key?: unknown };
-      if (!parsed.org_id) return json({ error: "org_id required" }, 400);
+      const parsed = JSON.parse(body) as { org_id?: unknown; session_key?: unknown };
+      if (typeof parsed.org_id !== "string" || !parsed.org_id) return json({ error: "org_id required" }, 400);
       const sessionKey = parsed.session_key;
-      if (typeof sessionKey !== "string" || !SESSION_ID.test(sessionKey)) {
+      if (!isSessionId(sessionKey)) {
         return json({ error: "session_key must be a cs_ session id" }, 400);
       }
-      const org = await env.OPENCOMPUTER_DB.prepare(`SELECT id FROM orgs WHERE id = ?1`).bind(parsed.org_id).first();
-      if (!org) return json({ error: "org not found" }, 404);
-      const created = await createAPIKey(env, {
-        orgID: parsed.org_id,
-        userID: COMPUTER_PRINCIPAL,
-        name: "Computer session",
-        scopes: COMPUTER_SESSION_KEY_SCOPES,
-        expiresAt: Math.floor(Date.now() / 1000) + 3600,
-        sessionKey,
-      });
-      return json({ key: created.key, expiresAt: created.expiresAt });
+      // The organization is its computer's word, which signed for it: nothing is read to check it.
+      return json(await mintSessionKey(env.SESSION_JWT_SECRET, parsed.org_id, sessionKey));
     }
 
     // Auth flows. CLI device auth is deliberately edge-brokered: WorkOS tokens
@@ -2449,26 +2534,37 @@ export default {
       path === "/api/managed-agents/computer/slack/callback" &&
       req.method === "GET"
     ) {
-      return handleComputerSlackCallback(req, env);
+      return reportedEdgeCall(env, ctx, req, "/computer/slack/callback", "slack", (f) => handleComputerSlackCallback(req, env, f));
     }
     if (
       path === "/api/managed-agents/computer/slack/events" &&
       req.method === "POST"
     ) {
-      return handleComputerSlackWebhook(req, env, "events");
+      return reportedEdgeCall(env, ctx, req, "/computer/slack/events", "slack", (f) => handleComputerSlackWebhook(req, env, "events", f));
     }
     if (
       path === "/api/managed-agents/computer/slack/interactivity" &&
       req.method === "POST"
     ) {
-      return handleComputerSlackWebhook(req, env, "interactivity");
+      return reportedEdgeCall(env, ctx, req, "/computer/slack/interactivity", "slack", (f) =>
+        handleComputerSlackWebhook(req, env, "interactivity", f),
+      );
     }
     // The CLI's one-command subscription connect (work 082): the
     // dashboard-minted code in the body is the only credential, so it stays
     // above the API-key check. Every method lands here (non-POST is a 405)
     // so the path never falls through to the API-key mount.
+    // A Connect link from a Slack thread's Grant button (work 080, Slack-native): GET is its
+    // page, which changes nothing; the page posts the one-time link (from the URL fragment),
+    // the only credential, and the backend answers with a redirect to the service's OAuth.
+    if (
+      path === "/api/managed-agents/computer/connect" &&
+      (req.method === "GET" || req.method === "POST")
+    ) {
+      return reportedEdgeCall(env, ctx, req, "/computer/connect", "connect", (f) => handleComputerSlackConnect(req, env, f));
+    }
     if (path === "/api/managed-agents/computer/agent/connect") {
-      return handleComputerAgentConnect(req, env);
+      return reportedEdgeCall(env, ctx, req, "/computer/agent/connect", "connect", (f) => handleComputerAgentConnect(req, env, f));
     }
     if (path.startsWith("/api/agent-webhooks/")) {
       return handleAgentWebhookInvocation(req, env);
@@ -2479,47 +2575,17 @@ export default {
     if (path === COMPUTER_API_PREFIX || path.startsWith(`${COMPUTER_API_PREFIX}/`)) {
       return withComputerApiCors(req, env, await handleComputerApi(req, env, ctx, path));
     }
+    // The computer's routes under the generic `/v1` mount answer too (most with a 404:
+    // the API's one door is above); report them as `door: v1`.
+    if (V1_COMPUTER.test(path)) {
+      const suffix = path.slice("/api/managed-agents/v1".length);
+      return reportedEdgeCall(env, ctx, req, suffix, "v1", (f) => managedAgentsMount(req, env, ctx, path, f));
+    }
     if (
       path === "/api/managed-agents" ||
       path.startsWith("/api/managed-agents/")
     ) {
-      const caller = await authenticate(req, env, ctx);
-      if (!caller) {
-        return json({ error: "missing or invalid API key" }, 401);
-      }
-      if (isSelfhost(env)) {
-        // No billing on the self-hosted gateway.
-      } else if (path === "/api/managed-agents/sessions" && req.method === "POST") {
-        try {
-          const billing = await enableManagedBilling(env, caller.orgID, (id) =>
-            selfHealHalt(env, id),
-          );
-          if (billing.status === "halted") {
-            return haltedOrgResponse(req, env, ctx, caller.orgID);
-          }
-          if (billing.status !== "active") {
-            return json({ error: "managed model billing is unavailable" }, 503);
-          }
-        } catch (error) {
-          console.error(
-            `managed-agents: model billing admission failed org=${caller.orgID}`,
-            error,
-          );
-          return json({ error: "managed model billing is unavailable" }, 503);
-        }
-      } else {
-        const creditError = await enforceManagedAgentCreditGate(
-          req,
-          env,
-          caller.orgID,
-          (id) => selfHealHalt(env, id),
-          (p) => ctx.waitUntil(p),
-        );
-        if (creditError) return creditError;
-      }
-      const ocPrincipal = caller.ocPrincipal ?? (await principalOfKeyCaller(caller, req));
-      if (!ocPrincipal) return json({ error: "missing or invalid API key" }, 401);
-      return proxyManagedAgents(req, env, { ...caller, ocPrincipal }, "/api/managed-agents");
+      return managedAgentsMount(req, env, ctx, path);
     }
 
     // /api/whoami — return the authenticated caller's org (+ user). Lets a
@@ -2567,7 +2633,10 @@ export default {
     // "single-page-application" serves index.html for client-side routes.
     // Visitors who land on the app first get the site's first-touch cookie
     // here (work 087).
-    if (env.ASSETS) return withFirstTouchCookie(req, await env.ASSETS.fetch(req));
+    if (env.ASSETS) {
+      const res = withFirstTouchCookie(req, await fetchAsset(req, env.ASSETS));
+      return withWhoCookie(req, res, env.SESSION_JWT_SECRET);
+    }
     return new Response("not found", { status: 404 });
   },
 
@@ -2605,8 +2674,9 @@ export default {
     ctx.waitUntil(
       runBillingClock(env, Date.now()).catch((err) => console.error("billing-clock: run failed", err)),
     );
-    // Promotions whose months are up go back to the catalog plan at the end of
-    // that billing cycle (promo.ts).
+    // Promotions whose months are up go back to the catalog price and minutes
+    // in the last days of that billing cycle, billed from the next renewal
+    // (promo.ts).
     ctx.waitUntil(
       runPromoRevertSweep(env, Date.now()).catch((err) => console.error("promo-revert: run failed", err)),
     );
@@ -2616,4 +2686,10 @@ export default {
       );
     }
   },
+} satisfies ExportedHandler<Env>;
+
+export default {
+  ...edge,
+  // Around every answer, so that no way of signing in, out or across can leave the page a stale name.
+  fetch: async (req: Request, env: Env, ctx: ExecutionContext) => withWhoOfSession(await edge.fetch(req, env, ctx)),
 } satisfies ExportedHandler<Env>;

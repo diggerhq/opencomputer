@@ -15,8 +15,11 @@
 //   GET    /v1/computer/model-key       → { keys: { anthropic, openai } }, each { set, last4?, setAt? }   (the organization's API keys)
 //   PUT    /v1/computer/model-key/{anthropic|openai}  {key} → { key }   admins only; the key is never echoed
 //   DELETE /v1/computer/model-key/{anthropic|openai}  → 204             admins only
-//   GET    /v1/computer/model-fallbacks → { fallbacks: { anthropic, openai }, canManage }, each a list in order (work 164)
+//   GET    /v1/computer/model-fallbacks → { fallbacks: { anthropic, openai }, canManage, connect }, each a list in order
+//                                         (work 164); `connect`: subscriptions can be added by a connect code
 //   POST   /v1/computer/model-fallbacks/{anthropic|openai}  {kind, label?, key} → { fallback }   admins only
+//   POST   /v1/computer/model-fallbacks/{anthropic|openai}/connect-code {label?} → { code, expiresAt }   admins only;
+//                                         `model connect claude|codex --code` adds the login as the next fallback
 //   PUT    /v1/computer/model-fallbacks/{anthropic|openai}/order  {ids} → { fallbacks }    admins only
 //   PATCH  /v1/computer/model-fallbacks/{id}  {label} → { fallback }       admins only
 //   DELETE /v1/computer/model-fallbacks/{id}  → 204                        admins only
@@ -45,14 +48,14 @@ import { type ComputerEdgeEnv } from "../../actors/computer/config.js";
 import type { ComputerOverview } from "../../actors/computer/durable-object.js";
 import type { OrgKeyProvider } from "../../actors/computer/contract.js";
 import { isPoolId } from "../../ids/computer-names.js";
-import { liveOf } from "../../actors/addresses.js";
-import { apiRefusal, type ComputerApiStub, routeComputerApi } from "../api/dispatch.js";
+import { liveOf, orgOf } from "../../actors/addresses.js";
+import { API_SURFACE_HEADER, apiRefusal, type ComputerApiStub, routeComputerApi } from "../api/dispatch.js";
 import { memberId } from "../../ids/session-ids.js";
 import { agentBody, CODEX_BODY_MAX_BYTES } from "../agent-body.js";
 import { computerOf, reservedName } from "../computer-objects.js";
 
 /** The fallback routes (work 164): the list, one provider's (add, `/order`), or one fallback by id. */
-const FALLBACK_ROUTE = /^(GET|POST|PUT|PATCH|DELETE) \/v1\/computer\/model-fallbacks(?:\/(anthropic|openai)(\/order)?|\/(fb_[0-9a-f]{16}))?$/;
+const FALLBACK_ROUTE = /^(GET|POST|PUT|PATCH|DELETE) \/v1\/computer\/model-fallbacks(?:\/(anthropic|openai)(\/order|\/connect-code)?|\/(fb_[0-9a-f]{16}))?$/;
 
 function fallbackRouteOf(route: string): RegExpExecArray | null {
   const match = FALLBACK_ROUTE.exec(route);
@@ -60,8 +63,8 @@ function fallbackRouteOf(route: string): RegExpExecArray | null {
   const [, method, provider, order, id] = match;
   const valid =
     (method === "GET" && !provider && !id) ||
-    (method === "POST" && provider && !order) ||
-    (method === "PUT" && provider && order) ||
+    (method === "POST" && provider && order !== "/order") ||
+    (method === "PUT" && provider && order === "/order") ||
     ((method === "PATCH" || method === "DELETE") && id);
   return valid ? match : null;
 }
@@ -142,7 +145,7 @@ export async function routeComputerDashboard(
   const route = `${request.method} ${url.pathname}`;
   // Work 084: the session API (http/api/dispatch.ts). The opencomputer edge sets the surface header on
   // the routes of its computer mount only, and strips a client's.
-  if (request.headers.get("x-opencomputer-surface") === "api") {
+  if (request.headers.get(API_SURFACE_HEADER) === "api") {
     if (identity.kind !== "user") return apiRefusal(request, 403, "forbidden", "Not a person's credential.");
     if (identity.projectId) return apiRefusal(request, 403, "forbidden", "Project keys cannot use sessions.", { reason: "project_key" });
     if (reservedName(identity.accountId) || isPoolId(identity.accountId)) return apiRefusal(request, 403, "forbidden", "Not an organization.");
@@ -168,6 +171,16 @@ export async function routeComputerDashboard(
     await computer.keysSync(identity.accountId, { ...key, member: await memberId(identity.userId) });
     return new Response(null, { status: 204 });
   }
+  // Design 027 5.1: a member was removed, told by the edge as a key's revocation is.
+  if (route === "POST /v1/computer/members/left") {
+    if (identity.kind !== "user" || identity.projectId || identity.apiKey) return problem(403, "forbidden", "Member events come from the edge");
+    if (reservedName(identity.accountId) || isPoolId(identity.accountId)) return problem(403, "forbidden", "Not an organization");
+    const input = await agentBody(request);
+    if (input instanceof Response) return input;
+    if (typeof input.userId !== "string" || !input.userId) return problem(400, "invalid_request", "userId is required");
+    await orgOf(env, identity.accountId).memberLeft(await memberId(input.userId));
+    return new Response(null, { status: 204 });
+  }
   const known = [
     "GET /v1/computer",
     "POST /v1/computer",
@@ -184,6 +197,8 @@ export async function routeComputerDashboard(
     "DELETE /v1/computer/model-key/anthropic",
     "PUT /v1/computer/model-key/openai",
     "DELETE /v1/computer/model-key/openai",
+    "POST /v1/computer/connection-link",
+    "POST /v1/computer/connection-link/grant",
   ];
   const fallbackRoute = fallbackRouteOf(route);
   if (!known.includes(route) && !fallbackRoute) return null;
@@ -243,6 +258,32 @@ export async function routeComputerDashboard(
     return json({ agent: await computer.agentChoose(accountId, identity.userId, choice as AgentChoice) });
   }
 
+  // Work 080: a Connect link from a Slack thread's Grant button. A person's own sign-in only, never an API key:
+  // the link is bound to the first dashboard user who opens it, and the grant is of their own connection.
+  if (route === "POST /v1/computer/connection-link" || route === "POST /v1/computer/connection-link/grant") {
+    if (identity.apiKey || identity.principal) return problem(403, "forbidden", "Open the link in the dashboard");
+    const input = await agentBody(request);
+    if (input instanceof Response) return input;
+    if (typeof input.link !== "string" || !input.link || input.link.length > 100) return problem(400, "invalid_request", "link is required");
+    if (route === "POST /v1/computer/connection-link") {
+      const r = await computer.connectionLinkView(accountId, identity.userId, identity.userEmail, input.link);
+      return r.ok ? json(r.view) : problem(r.status, "computer_connection_link", r.error);
+    }
+    if (typeof input.connectionId !== "string" || !input.connectionId) return problem(400, "invalid_request", "connectionId is required");
+    if (input.scope !== "session" && input.scope !== "user") return problem(400, "invalid_request", "scope must be session or user");
+    const r = await computer.connectionLinkGrant(accountId, identity.userId, identity.userEmail, input.link, input.connectionId, input.scope);
+    return r.ok ? json({ granted: true }) : problem(r.status, "computer_connection_link", r.error);
+  }
+
+  // The org's model keys and fallbacks are reached through their own api-edge families, not the API's table, so the
+  // key's scopes are read here: listing needs sessions:read, changing sessions:write, as for service connections.
+  if (route.startsWith("GET /v1/computer/model-key") || /^(PUT|DELETE) \/v1\/computer\/model-key\//.test(route) || fallbackRoute) {
+    const scope = route.startsWith("GET ") ? "sessions:read" : "sessions:write";
+    if (identity.ocPrincipal && !identity.ocPrincipal.scopes.includes(scope)) {
+      return problem(403, "forbidden", `This key does not have the ${scope} scope.`);
+    }
+  }
+
   // The organization's API keys (org-model-key.ts), one per provider: every member sees whether each is set and
   // its last four characters; only an admin sets or clears one. The key is in the request body only: never logged,
   // never echoed. An admin's API key (the CLI's) may write too; the computer's own key never does (project keys
@@ -269,13 +310,21 @@ export async function routeComputerDashboard(
     const [, method, provider, order, id] = fallbackRoute as unknown as [string, string, OrgKeyProvider | undefined, string | undefined, string | undefined];
     const admin = (identity.role === "admin" || identity.ocPrincipal?.admin === true) && !identity.principal;
     // `canManage`: whether this caller may change them, so the dashboard shows the controls to admins only.
-    if (method === "GET") return json({ fallbacks: await computer.orgFallbacksView(accountId), canManage: admin });
+    if (method === "GET") {
+      const [fallbacks, connect] = await Promise.all([computer.orgFallbacksView(accountId), computer.orgFallbackCodes()]);
+      return json({ fallbacks, canManage: admin, connect });
+    }
     if (method === "DELETE") {
       const removed = await computer.removeOrgFallback(accountId, admin, id!);
       return removed.ok ? new Response(null, { status: 204 }) : problem(removed.status, removed.code, removed.message);
     }
     const input = await agentBody(request);
     if (input instanceof Response) return input;
+    if (order === "/connect-code") {
+      const result = await computer.orgFallbackConnectCode(accountId, admin, identity.userId, provider!, input.label, identity.userName ?? identity.userEmail);
+      if (!result.ok) return problem(result.status, result.code, result.message);
+      return json({ code: result.code, expiresAt: new Date(result.expiresAt).toISOString() });
+    }
     if (order) {
       const result = await computer.reorderOrgFallbacks(accountId, admin, provider!, input.ids);
       return result.ok ? json({ fallbacks: result.fallbacks }) : problem(result.status, result.code, result.message);

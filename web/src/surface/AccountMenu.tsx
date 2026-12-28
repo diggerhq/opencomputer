@@ -1,8 +1,8 @@
+import { Pressable } from '@/components/ui/pressable'
 import { SELFHOST } from '@/lib/selfhost'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  CalendarClock,
   Check,
   CreditCard,
   KeyRound,
@@ -13,6 +13,7 @@ import {
   Settings,
   SquareKanban,
   Sun,
+  Workflow,
 } from 'lucide-react'
 import { logout } from '@/api/client'
 import {
@@ -55,7 +56,7 @@ export function AccountMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
+        <Pressable
           type="button"
           aria-label="Open account menu"
           className={cn(
@@ -69,7 +70,7 @@ export function AccountMenu({
           {compact ? null : (
             <span className="min-w-0 truncate">{who.split('@')[0]}</span>
           )}
-        </button>
+        </Pressable>
       </DropdownMenuTrigger>
       <DropdownMenuContent side={side} align="start" className="min-w-56">
         <DropdownMenuLabel className="truncate">
@@ -114,18 +115,11 @@ export function AccountMenu({
         ) : null}
         <DropdownMenuSeparator />
         {computer ? (
-          <DropdownMenuItem
-            className="min-h-11"
-            onClick={go('/computer/work')}
-          >
+          <DropdownMenuItem className="min-h-11" onClick={go('/computer/work')}>
             <SquareKanban className="size-4 opacity-60" aria-hidden />
             Work
           </DropdownMenuItem>
         ) : null}
-        <DropdownMenuItem className="min-h-11" onClick={go('/automations')}>
-          <CalendarClock className="size-4 opacity-60" aria-hidden />
-          Automations
-        </DropdownMenuItem>
         {computer ? (
           <DropdownMenuItem
             className="min-h-11"
@@ -142,6 +136,12 @@ export function AccountMenu({
           <Plug className="size-4 opacity-60" aria-hidden />
           Connections
         </DropdownMenuItem>
+        {!SELFHOST && (
+          <DropdownMenuItem className="min-h-11" onClick={go('/ci')}>
+            <Workflow className="size-4 opacity-60" aria-hidden />
+            CI
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem className="min-h-11" onClick={go('/settings')}>
           <Settings className="size-4 opacity-60" aria-hidden />

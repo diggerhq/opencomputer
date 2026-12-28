@@ -12,17 +12,18 @@ export const DEFAULT_EFFORT = 'medium' as const;
 
 export type Tier = 'smart' | 'fast' | 'default';
 
-/** Each harness's model for each tier; Codex's are in its catalog (`model/list`, 0.170.0). */
+/** Each harness's model for each tier; Codex's are in its catalog (`model/list`, 0.179.0). */
 export const TIERS: Record<HarnessName, Record<Tier, string>> = {
   claude: {
     smart: 'claude-fable-5-2',
     fast: 'claude-sonnet-5-5',
     default: process.env.MODEL || DEFAULT_MODEL,
   },
+  // All three are Astra 6.3 for now; `default` comes first so `tierOf` names it.
   codex: {
-    smart: 'gpt-6.2-astra',
-    fast: 'gpt-6-luna',
-    default: 'gpt-6.2-sol',
+    default: 'gpt-6.3-astra',
+    smart: 'gpt-6.3-astra',
+    fast: 'gpt-6.3-astra',
   },
 };
 

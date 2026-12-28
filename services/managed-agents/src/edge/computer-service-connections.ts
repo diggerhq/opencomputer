@@ -7,15 +7,20 @@
  * - POST grants a connection to everyone on the computer: only an organization
  *   admin, and only with a connection of their own. The dashboard has no thread
  *   or Slack user to bind a narrower grant to; those come from Slack.
- * - DELETE revokes a connection's grants (all, or one scope and subject): its
- *   owner or an admin.
+ * - DELETE revokes one grant of a connection, named by its scope and subject
+ *   (none for `everyone`): its owner or an admin. Never all of a connection's
+ *   grants at once, so revoking a thread's grant leaves the others in place.
+ *   A thread's grant goes under either name it is stored by, its runner key or
+ *   its `cs_` id (design 029 4.2): the page may have listed it before it moved.
  *
  * The computer itself never reaches these: it uses grants, a person makes them.
  */
 
 import type { ComputerGrantScope, ComputerServiceAttachment, Connection } from "../protocol.js";
+import { isPerson } from "../auth/principal.js";
 import type { RequestIdentity } from "./auth.js";
 import type { AccountDurableObject } from "./account-do.js";
+import { type ActorEnv, computerOf } from "../actors/addresses.js";
 
 export const COMPUTER_SERVICE_CONNECTIONS = "/v1/computer/service-connections";
 
@@ -23,6 +28,18 @@ const SCOPES: readonly ComputerGrantScope[] = ["session", "user", "everyone"];
 
 interface Env {
   ACCOUNTS: DurableObjectNamespace<AccountDurableObject>;
+  COMPUTERS?: unknown;
+}
+
+/** A thread's names, as its Computer has them. It cannot say: the one given, so that a revoke never waits on a computer. */
+async function threadNames(env: Env, accountId: string, subject: string): Promise<string[]> {
+  if (!env.COMPUTERS) return [subject];
+  try {
+    return await computerOf(env as unknown as ActorEnv, accountId).grantSubjects(subject);
+  } catch (error) {
+    console.warn(JSON.stringify({ level: "warn", event: "computer.grant_subjects_failed", accountId, message: error instanceof Error ? error.message : String(error) }));
+    return [subject];
+  }
 }
 
 type PublicConnection = Omit<Connection, "ownerUserId" | "externalAccountId" | "agentId" | "alias" | "kind">;
@@ -66,11 +83,14 @@ export async function routeComputerServiceConnections(
 ): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname !== COMPUTER_SERVICE_CONNECTIONS) return null;
-  if (identity.principal || identity.kind !== "user" || identity.projectId) {
+  // Requests through the computer API carry who asks only as `ocPrincipal` (no `principal`, no
+  // `role`), so the computer's own key is refused, and admin is read, from it too.
+  const person = !identity.ocPrincipal || isPerson(identity.ocPrincipal);
+  if (identity.principal || !person || identity.kind !== "user" || identity.projectId) {
     return problem(403, "forbidden", "The computer's connections are managed by people, from the dashboard or Slack");
   }
   const account = env.ACCOUNTS.getByName(identity.accountId);
-  const admin = identity.role === "admin";
+  const admin = identity.role === "admin" || identity.ocPrincipal?.admin === true;
 
   if (request.method === "GET") {
     const service = url.searchParams.get("service") ?? undefined;
@@ -109,22 +129,21 @@ export async function routeComputerServiceConnections(
   }
 
   const scope = body?.scope;
-  if (scope !== undefined && !SCOPES.includes(scope as ComputerGrantScope)) {
-    return problem(400, "invalid_scope", "scope must be session, user or everyone");
+  if (!SCOPES.includes(scope as ComputerGrantScope)) {
+    return problem(400, "invalid_scope", "scope must be session, user or everyone: the grant to revoke");
   }
-  const subject = body?.subject;
-  if (subject !== undefined && typeof subject !== "string") {
-    return problem(400, "invalid_subject", "subject must be a string");
+  const subject = scope === "everyone" ? "" : body?.subject;
+  if (typeof subject !== "string" || (scope !== "everyone" && !subject)) {
+    return problem(400, "invalid_subject", `A ${String(scope)} grant is named by its subject: the session key or Slack user ID`);
   }
   const connection = await account.getConnection(connectionId);
   if (!connection || (!admin && connection.ownerUserId !== identity.userId)) {
     return problem(404, "connection_not_found", "Connection not found");
   }
-  const revoked = await account.revokeComputerServiceConnection({
-    connectionId,
-    ...(scope !== undefined ? { scope: scope as ComputerGrantScope } : {}),
-    ...(typeof subject === "string" ? { subject } : {}),
-  });
+  let revoked = 0;
+  for (const name of scope === "session" ? await threadNames(env, identity.accountId, subject) : [subject]) {
+    revoked += await account.revokeComputerServiceConnection({ connectionId, scope: scope as ComputerGrantScope, subject: name });
+  }
   return revoked > 0
     ? new Response(null, { status: 204 })
     : problem(404, "attachment_not_found", "The computer has no such grant");
