@@ -424,6 +424,8 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
         ts: job.messageTs,
         files: job.files ?? [],
         mentioned: job.mentioned || job.channelType === "im",
+        // Named mid-message, maybe not spoken to; in a DM everything is.
+        ...(job.mentionedInline && job.channelType !== "im" ? { mentionedInline: true } : {}),
         context,
         linked,
       },

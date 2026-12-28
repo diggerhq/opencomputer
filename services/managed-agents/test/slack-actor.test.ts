@@ -139,6 +139,22 @@ describe("the Slack actor: accept, the queue, turns", () => {
     expect(await inSlack(org, (exec) => exec("SELECT key, session_id FROM thread"))).toEqual([{ key, session_id: sid }]);
   });
 
+  it("tells the session a mention mid-message from one that opens the message", async () => {
+    const org = "org_inline";
+    await linked(org);
+    const e = message({ text: "", ts: "210.1" });
+    e.body.event.text = "ask <@UBOT> about the build";
+    await slackOf(org).accept(e);
+    const dm = message({ text: "", ts: "211.1", channel: "D1" });
+    dm.body.event.text = "ask <@UBOT> about the build";
+    dm.body.event.channel_type = "im";
+    await slackOf(org).accept(dm);
+    await settled(org);
+    const slackBody = async (key: string) => ((await callsOf(logOf(await sessionIdFor(key))))[0]!.args[1] as { body: { slack: Record<string, unknown> } }).body.slack;
+    expect(await slackBody("T1:C1:210.1")).toMatchObject({ mentioned: true, mentionedInline: true });
+    expect(await slackBody("T1:D1:211.1")).not.toHaveProperty("mentionedInline");
+  });
+
   it("goes on in a thread Computer ran before tracks and threads, unmentioned, and no other", async () => {
     const org = "org_old_thread";
     await linked(org);
