@@ -1,7 +1,8 @@
 // Org's contract (tracks and threads, spec 35 and 36.1): its RPC methods and the values they pass,
 // the session rows and feed rows the edge and other actors hold, and the limits both sides check.
 
-import type { Bot, BotDoc, BotEvent, BotNeed, Conversation, NeedState } from "../../api-objects/bot.js";
+import type { Bot, BotDoc, BotEvent, BotNeed, BotUse, Conversation, NeedState } from "../../api-objects/bot.js";
+import type { UsedEntry } from "./bot-uses.js";
 import type { RunStatus, Schedule, ScheduleRun, ScheduleStatus } from "../../api-objects/schedule.js";
 import type { Origin, Session, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
@@ -489,6 +490,7 @@ export interface OrgRpc {
   botEvents(p: Principal, bot: string, q: BotEventsQuery): Promise<Reply<{ events: BotEvent[]; cursor: string; hasMore: boolean }>>;
   botNeeds(p: Principal, bot: string, conversation?: string): Promise<Reply<{ needs: BotNeed[] }>>;
   botDoc(p: Principal, bot: string): Promise<Reply<{ doc: BotDoc }>>;
+  botUses(p: Principal, bot: string, q: { limit?: number; cursor?: string }): Promise<Reply<{ uses: BotUse[]; nextCursor: string | null; observedSince: string }>>;
   /** Every write of the bots API, under one `Idempotency-Key` rule. */
   writeBot(p: Principal, w: BotWrite, edge: { idem?: string; trace?: string; person?: CreateSession["person"]; analyticsUserId?: string }): Promise<Reply<BotWritten & { replayed: boolean }>>;
 
@@ -505,6 +507,8 @@ export interface OrgRpc {
   forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access; surfaces: SessionSurface[] }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings }>;
   /** SessionLog only: a surface a message was first written from (an API key's, `opc`'s), connected to the session (design 022 3.1). */
   addSurface(sessionId: string, surface: SurfaceSpec): Promise<void>;
+  /** The edge and the Computer: what a session used, once it has. Nothing is written for one that is beneath no bot. */
+  recordUses(sessionId: string, uses: UsedEntry[]): Promise<void>;
   /** The CI queue (work 168) only: the organization's CI settings. */
   ciSettings(): Promise<OrgCiSettings>;
   /** Computer only: whether a member (`usr_…`) is an admin, as Org last saw them (a session secret's owner rule in Slack). */

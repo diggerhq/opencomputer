@@ -80,7 +80,7 @@ import { claimThreadWriter } from "../thread-writer/contract.js";
 import { liveOf, logOf, orgOf, slackOf, threadWriterOf } from "../addresses.js";
 import { DurableObject } from "cloudflare:workers";
 
-import type { ComputerGrantScope, GitHubInstallation, GitHubTokenMint, OwnComputerConnection } from "../../protocol.js";
+import type { ComputerGrantScope, GitHubInstallation, GitHubTokenMint, MintedRepository, OwnComputerConnection } from "../../protocol.js";
 import type { ComputerGrantAudience } from "../../edge/computer-grants.js";
 import { AGENT_GITHUB_PERMISSIONS, listGitHubInstallationRepositories } from "../../edge/github.js";
 import { type BillingWarning, type DeliveryAdmission, admitDelivery, outOfCreditsReason, refusal } from "./admission.js";
@@ -2805,11 +2805,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
                   ? await this.threadMirrorPushCredential(event.repos)
                   : event.kind === "thread-history"
                     ? await this.threadHistoryCredential(event.history)
-                    : await this.mintToken(event.repos);
+                    : await this.mintToken(event.repos, this.keySession(event.sessionKey));
           this.reply(ws, { t: "token", id: event.id, result });
         } catch (error) {
           this.reply(ws, { t: "token", id: event.id, error: errorText(error) });
         }
+        return;
+      case "checked-out":
+        this.ctx.waitUntil(this.recordRepositoryUse(event.sessionId, "checkout", () => this.repositoriesNamed(event.repos)));
         return;
       case "secret-request":
         try {
@@ -3693,6 +3696,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         for (const repository of result.repositories) {
           repositories.push({
             installationId: installation.id,
+            id: repository.id,
             fullName: repository.fullName,
             defaultBranch: repository.defaultBranch,
             archived: repository.archived,
@@ -3780,8 +3784,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * A host's `token`: from the installation that owns the requested
    * repositories, narrowed to them and to what an agent may do
    * (`AGENT_GITHUB_PERMISSIONS`, never the App's runner administration).
+   * `sessionId`: whom the host asks for, when it is a session.
    */
-  private async mintToken(repos: string[] | undefined): Promise<{ token: string; expiresAt: string }> {
+  private async mintToken(repos: string[] | undefined, sessionId: string | undefined): Promise<{ token: string; expiresAt: string }> {
     const installations = await this.installations();
     let target = selectTokenTarget(repos, installations, this.cachedRepositories());
     if (!target.ok && installations.length && repos?.some((repo) => !repo.includes("/"))) {
@@ -3793,10 +3798,36 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       permissionsUpTo: { ...AGENT_GITHUB_PERMISSIONS },
       ...(target.repositories ? { repositories: target.repositories } : {}),
     });
-    if (minted.outcome === "minted") return { token: minted.token, expiresAt: minted.expiresAt };
+    if (minted.outcome === "minted") {
+      const { repositories } = minted;
+      if (sessionId && repositories) this.ctx.waitUntil(this.recordRepositoryUse(sessionId, "mint", () => repositories));
+      return { token: minted.token, expiresAt: minted.expiresAt };
+    }
     if (minted.outcome === "not_connected") throw new Error("the GitHub installation is no longer connected");
     if (minted.outcome === "app_not_configured") throw new Error("the GitHub App is not configured");
     throw new Error(`GitHub token request failed: ${minted.message}`);
+  }
+
+  /**
+   * For the bot a session is beneath (design 031 3.4): what it did with repositories. It never rejects. The host keeps
+   * a token for most of its hour (computer/src/host/tokens.ts), so a mint is not a call per push. The `gh` shim names
+   * no repository, so what it reaches is not known here.
+   */
+  private async recordRepositoryUse(sessionId: string, operation: "checkout" | "mint", repositories: () => MintedRepository[] | Promise<MintedRepository[]>): Promise<void> {
+    try {
+      const used = await repositories();
+      if (used.length) await this.actors.org().recordUses(sessionId, used.map((r) => ({ kind: "repository", id: String(r.id), operation, label: r.fullName })));
+    } catch (error) {
+      console.warn(JSON.stringify({ level: "warn", event: "bot.use_record_failed", kind: "repository", operation, message: errorText(error) }));
+    }
+  }
+
+  /** The repositories with these names, with GitHub's ids: as last listed, else listed now. */
+  private async repositoriesNamed(names: string[]): Promise<MintedRepository[]> {
+    const wanted = new Set(names.map((name) => name.toLowerCase()));
+    const among = (listed: ComputerRepository[]) => listed.flatMap(({ id, fullName }) => (id !== undefined && wanted.has(fullName.toLowerCase()) ? [{ id, fullName }] : []));
+    const known = among(this.cachedRepositories());
+    return known.length === wanted.size ? known : among(await this.refreshRepositories(await this.installations()));
   }
 }
 

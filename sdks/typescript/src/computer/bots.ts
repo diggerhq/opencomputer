@@ -27,6 +27,7 @@ export function createBots(ctx: Ctx): BotsClient {
       list: (bot, q) => read(`${one(bot)}/needs`, { ...q }),
       answer: (bot, need, answer, o) => write("POST", `${one(bot)}/needs/${encodeURIComponent(need)}/answer`, answer, o),
     },
+    uses: (bot, q) => read(`${one(bot)}/uses`, { ...q }),
     doc: {
       get: (bot) => read(`${one(bot)}/doc`),
       put: (bot, body, o) => write("PUT", `${one(bot)}/doc`, body, o),

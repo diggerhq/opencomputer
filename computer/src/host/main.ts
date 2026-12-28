@@ -56,6 +56,7 @@ import type { HostCredentials, HostToRunner, RunnerToHost, SessionSpec } from '.
 import { type DrainState, type GatewayToHost, type HostToGateway, gatewayReport } from '../gateway-protocol.js';
 import {
   applyGatewayDefinition,
+  checkedOutFromGitHub,
   checkoutRepos,
   configureAsRunner,
   prepareInBackground,
@@ -295,7 +296,12 @@ async function onRunner(r: Runner, m: RunnerToHost) {
       if (!r.sandbox && !forkPath) return fail('the session has not reported its fork yet');
       // A container's worktrees are added inside it, from its record (sandbox/workspace.ts); the reported path is never used.
       return (r.sandbox ? sandbox!.checkout(r.id, m.repos) : checkoutRepos(forkPath!, m.repos)).then(
-        (result) => send(r.sock, { t: 'checked-out', id: m.id, result } satisfies HostToRunner),
+        (result) => {
+          send(r.sock, { t: 'checked-out', id: m.id, result } satisfies HostToRunner);
+          // For what a bot is seen to use (design 031 3.4). Said once: with the gateway away, it is not known.
+          const repos = checkedOutFromGitHub(result);
+          if (r.sessionId && repos.length) link.ask({ t: 'checked-out', sessionId: r.sessionId, repos });
+        },
         (e) => fail(String(e?.message ?? e)),
       );
     }

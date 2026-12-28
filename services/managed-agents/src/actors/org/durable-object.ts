@@ -20,6 +20,7 @@ import { type Reply } from "../../durable/rpc-reply.js";
 import { memberId, mintId } from "../../ids/session-ids.js";
 import { begunOf, begunText, begunTold, begunTurn, ROUTE_DUE, routesDue } from "./actor.js";
 import { cursor } from "../../durable/cursor.js";
+import { recordUses, type UsedEntry } from "./bot-uses.js";
 import * as bots from "./bots.js";
 import * as feeds from "./feed.js";
 import * as repositories from "./repository.js";
@@ -668,6 +669,11 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return bots.getDoc(this.sql, p, bot);
   }
 
+  async botUses(p: Principal, bot: string, q: Parameters<OrgRpc["botUses"]>[2]): ReturnType<OrgRpc["botUses"]> {
+    this.seen(p);
+    return bots.listUses(this.sql, p, bot, q);
+  }
+
   async writeBot(p: Principal, w: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
     this.seen(p);
     const hash = await hashOf(w);
@@ -734,6 +740,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async addSurface(sessionId: string, surface: SurfaceSpec): Promise<void> {
     sessions.addSurface(this.sql, Date.now(), sessionId, surface);
     this.flush();
+  }
+
+  async recordUses(sessionId: string, uses: UsedEntry[]): Promise<void> {
+    recordUses(this.sql, Date.now(), sessionId, uses);
   }
 
   async isAdmin(member: string): Promise<boolean> {

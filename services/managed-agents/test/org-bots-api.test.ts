@@ -2,6 +2,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import type { Principal } from "../src/auth/principal.js";
 import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
+import { recordUses, USE_FRESH_MS, type UsedEntry } from "../src/actors/org/bot-uses.js";
 import { conversationId } from "../src/actors/org/conversations.js";
 import { authored } from "../src/actors/org/mutations/doc.js";
 import type { SessionLogDurableObject as SessionLog } from "../src/actors/session-log/durable-object.js";
@@ -162,7 +163,7 @@ describe("a bot", () => {
     const plain = (await w.call("POST", "/sessions", {})).body.session.id;
     const routes: [string, string, object?][] = [
       ["GET", ""], ["PATCH", "", { name: "x" }], ["DELETE", ""], ["POST", "/conversations/a/messages", { text: "x" }], ["GET", "/conversations"], ["GET", "/conversations/a"], ["PUT", "/conversations/a"],
-      ["GET", "/events"], ["GET", "/needs"], ["POST", "/needs/nd_0000000000000000/answer", { text: "x" }], ["GET", "/doc"], ["PUT", "/doc", { text: "x", baseRev: 0 }], ["POST", "/tell", { text: "x" }],
+      ["GET", "/events"], ["GET", "/needs"], ["GET", "/uses"], ["POST", "/needs/nd_0000000000000000/answer", { text: "x" }], ["GET", "/doc"], ["PUT", "/doc", { text: "x", baseRev: 0 }], ["POST", "/tell", { text: "x" }],
     ];
     for (const [method, path, body] of routes) {
       expect([method, path, ...error(await w.call(method, `/bots/${bot.id}${path}`, body, { as: w.person("usr_b") })).slice(0, 2)]).toEqual([method, path, 404, "not_found"]);
@@ -476,6 +477,62 @@ describe("a Doc's save too large to tell its authors", () => {
     const { id, doc } = await w.made({ doc: many.join("\n") });
     expect(error(await w.call("PUT", `/bots/${id}/doc`, { text: many.reverse().join("\n"), baseRev: doc.rev }))).toEqual([409, "refused", "too_many_changes"]);
     expect((await w.call("GET", `/bots/${id}/doc`)).body.rev).toBe(doc.rev);
+  });
+});
+
+describe("what a bot has used", () => {
+  const LINEAR: UsedEntry = { kind: "connection", id: "conn_1", operation: "call", label: "Linear as Dana" };
+  const repo = (operation: "checkout" | "mint", label = "acme/api"): UsedEntry => ({ kind: "repository", id: "101", operation, label });
+  const T = Date.parse("2027-01-01T00:00:00Z");
+
+  it("is one row for each thing done with an entry, by it or beneath it, and nothing of a session beneath no bot", async () => {
+    const w = world();
+    const { id } = await w.made();
+    const talk = (await w.call("PUT", `/bots/${id}/conversations/me`)).body.sessionId;
+    const loose = (await w.call("POST", "/sessions", {})).body.session.id;
+    await w.store((sql) => {
+      recordUses(sql, T, id, [LINEAR]);
+      recordUses(sql, T + 1, talk, [repo("mint")]);
+      recordUses(sql, T + 2, talk, [repo("checkout")]);
+      recordUses(sql, T + 3, loose, [{ ...LINEAR, id: "conn_2" }]);
+      // Again within the window: no write. After it, under the name the repository has since been given.
+      recordUses(sql, T + USE_FRESH_MS - 1, talk, [LINEAR]);
+      recordUses(sql, T + 2 * USE_FRESH_MS, talk, [repo("checkout", "acme/core")]);
+    });
+    const at = (ms: number) => new Date(ms).toISOString();
+    expect(await w.call("GET", `/bots/${id}/uses`)).toEqual({ status: 200, body: {
+      uses: [
+        { kind: "repository", id: "101", label: "acme/core", operation: "checkout", first: at(T + 2), last: at(T + 2 * USE_FRESH_MS), suggested: true },
+        { kind: "repository", id: "101", label: "acme/api", operation: "mint", first: at(T + 1), last: at(T + 1), suggested: false },
+        { kind: "connection", id: "conn_1", label: "Linear as Dana", operation: "call", first: at(T), last: at(T), suggested: false },
+      ],
+      nextCursor: null,
+      observedSince: expect.any(String),
+    } });
+    expect(await w.store((sql) => sql.exec("SELECT COUNT(*) AS n FROM bot_use"))).toEqual([{ n: 3 }]);
+  });
+
+  it("is read in pages, whole when several were last used at once", async () => {
+    const w = world();
+    const { id } = await w.made();
+    const ids = ["a", "b", "c", "d", "e"];
+    await w.store((sql) => recordUses(sql, T, id, ids.map((c) => ({ ...LINEAR, id: c }))));
+    const seen: string[] = [];
+    let next = "";
+    do {
+      const { body } = await w.call("GET", `/bots/${id}/uses?limit=2${next && `&cursor=${next}`}`);
+      seen.push(...body.uses.map((u: any) => u.id));
+      next = body.nextCursor ?? "";
+    } while (next);
+    expect(seen.sort()).toEqual(ids);
+    expect(error(await w.call("GET", `/bots/${id}/uses?cursor=other`))).toEqual([400, "invalid_cursor", undefined]);
+  });
+
+  it("is its owner's to read: refused to another who sees the bot", async () => {
+    const w = world();
+    const { id } = await w.made({ access: { mode: "org" } });
+    await w.store((sql) => recordUses(sql, T, id, [LINEAR]));
+    expect(await w.call("GET", `/bots/${id}/uses`, undefined, { as: w.person("usr_b") })).toMatchObject({ status: 403 });
   });
 });
 
