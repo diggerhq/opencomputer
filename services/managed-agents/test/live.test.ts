@@ -1,7 +1,7 @@
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import { LIVE_SUBPROTOCOL, PRINCIPAL_HEADER, type LiveAttachment, type Principal, type ServerFrame } from "../src/actors/live/contract.js";
+import { DELTA_BACKLOG_BYTES, LIVE_SUBPROTOCOL, PRINCIPAL_HEADER, type LiveAttachment, type Principal, type ServerFrame } from "../src/actors/live/contract.js";
 import type { LiveDurableObject } from "../src/actors/live/durable-object.js";
 import type { FakeComputer, FakeSessionLog } from "./fixtures/live-test-worker.js";
 
@@ -439,6 +439,62 @@ describe("Live: a session", () => {
     // A second stream of a session already watched is not another session.
     client.send({ t: "sub", stream: `deltas:cs_cap_${"0".repeat(22)}` });
     await client.next("subd");
+  });
+});
+
+describe("Live: a viewer that does not read (design 029, 3.5)", () => {
+  it("is sent no deltas until Live holds nothing for it, but every event and the block it asks for; others miss nothing", async () => {
+    const org = "org_backlog";
+    const live = liveOf(org);
+    const slow = await connect(org);
+    // The pinned runtime has no `bufferedAmount`; Cloudflare's has.
+    const holds = (bytes: number) =>
+      runInDurableObject(live, (_o, state) => {
+        const socket = state.getWebSockets().find((s) => (s.deserializeAttachment() as LiveAttachment).c === slowId)!;
+        Object.defineProperty(socket, "bufferedAmount", { value: bytes, configurable: true });
+      });
+    const slowId = (slow.frames.find((f) => f.t === "ready") as { connectionId: string }).connectionId;
+    const healthy = await connect(org);
+    for (const c of [slow, healthy]) {
+      for (const stream of ["deltas:cs_slow", "events:cs_slow"]) {
+        c.send({ t: "sub", stream });
+        await c.next("subd");
+      }
+    }
+    const publish = (offset: number, blockId = "b1", whole = false) =>
+      live.publish("deltas:cs_slow", { epoch: 1, deltas: [{ type: "message.delta", turnId: "tn_1", data: { blockId, text: "x" }, offset, ...(whole ? { whole: true } : {}) }] });
+    const offsets = async (c: Client) => {
+      await c.sync();
+      return c.frames.flatMap((f) => (f.t === "delta" ? [f.whole ? "whole" : f.offset] : []));
+    };
+
+    await holds(DELTA_BACKLOG_BYTES);
+    await publish(0);
+    await holds(DELTA_BACKLOG_BYTES + 1);
+    await publish(1);
+    await holds(1);
+    await publish(2);
+    await live.publish("events:cs_slow", { from: "e1.1.0", to: "e1.1.1", events: events(1) });
+    await slow.next("events");
+    expect(await offsets(slow)).toEqual([0]);
+
+    // It has read everything: deltas again, and the first tells it of the gap.
+    await holds(0);
+    await publish(3);
+    expect(await offsets(slow)).toEqual([0, 3]);
+    slow.send({ t: "block", session: "cs_slow", blockId: "b1" });
+    await slow.sync();
+
+    // Behind again before the answer: that still comes, once; a block another viewer asked for does not.
+    await holds(DELTA_BACKLOG_BYTES + 1);
+    await publish(0, "b2", true);
+    expect(await offsets(slow)).toEqual([0, 3]);
+    await publish(0, "b1", true);
+    await publish(0, "b1", true);
+    expect(await offsets(slow)).toEqual([0, 3, "whole"]);
+
+    expect(await offsets(healthy)).toEqual([0, 1, 2, 3, "whole", "whole", "whole"]);
+    expect(slow.closed).toBeNull();
   });
 });
 

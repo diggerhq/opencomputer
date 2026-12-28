@@ -68,7 +68,7 @@ Hold one cursor per session and compare it for equality only; never read inside 
 {"t":"delta","session":"cs_0123456789abcdef","type":"message.delta","turnId":"tn_...","data":{"blockId":"...","...":"..."},"offset":120}
 ```
 
-`offset` is where `data`'s text starts in its block. When it is not the length you hold, send `{"t":"block","session":"cs_...","blockId":"..."}`: the answer is a delta with `whole: true` whose text replaces the block. Each block's completed event (`message.completed`, `reasoning.completed`, `tool.completed`) carries the whole text, so a client may ignore deltas. Delta types: [API schema](/reference/api-schema#deltas).
+`offset` is where `data`'s text starts in its block. When it is not the length you hold, send `{"t":"block","session":"cs_...","blockId":"..."}`: the answer is a delta with `whole: true` whose text replaces the block. A client that reads too slowly is sent fewer deltas, never fewer events, and finds such a gap when it catches up. Each block's completed event (`message.completed`, `reasoning.completed`, `tool.completed`) carries the whole text, so a client may ignore deltas. Delta types: [API schema](/reference/api-schema#deltas).
 
 ## Close codes
 

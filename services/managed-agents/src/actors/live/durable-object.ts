@@ -19,6 +19,7 @@ import {
   LIVE_SUBPROTOCOL,
   type LiveAttachment,
   type LiveCredentials,
+  DELTA_BACKLOG_BYTES,
   MAX_ATTACHMENT_BYTES,
   MAX_FRAME_BYTES,
   MAX_WATCHED_SESSIONS,
@@ -100,6 +101,9 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
   /** LEASE_CALLS_MAX; tests lower it. */
   leaseCallsMax = LEASE_CALLS_MAX;
   private readonly subscribers = new Map<string, Set<WebSocket>>();
+  /** Sockets sent no deltas until they have read what they have (`keepsUp`), and the blocks each asked for whole. */
+  private readonly behind = new WeakSet<WebSocket>();
+  private readonly asked = new WeakMap<WebSocket, Set<string>>();
   private readonly heads = new Map<string, string>();
   private readonly machines = new Map<string, string>();
 
@@ -170,6 +174,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     if (!watched) return { head: this.heads.get(stream) ?? "" };
     if (watched.bit === DELTAS) {
       for (const delta of (frame as DeltaPush).deltas) {
+        const blockId = delta.whole ? (delta.data as { blockId?: string }).blockId : undefined;
         this.fanOut(stream, () => ({
           t: "delta",
           session: watched.sessionId,
@@ -179,7 +184,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
           offset: delta.offset,
           ...(delta.whole ? { whole: true } : {}),
           ...(typeof delta.at === "number" ? { at: delta.at, hops: { ...delta.hops, l: Date.now() } } : {}),
-        }));
+        }), (socket) => (blockId !== undefined && this.asked.get(socket)?.delete(blockId)) || this.keepsUp(socket));
       }
       return { head: "" };
     }
@@ -251,6 +256,9 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
         return this.unsubscribe(socket, frame.stream);
       case "block": {
         if (typeof frame.session !== "string" || typeof frame.blockId !== "string" || !((a.w[frame.session] ?? 0) & DELTAS)) return;
+        const asked = this.asked.get(socket);
+        if (asked) asked.add(frame.blockId);
+        else this.asked.set(socket, new Set([frame.blockId]));
         this.ctx.waitUntil(this.computer(a.p.org, frame.session).block(frame.session, frame.blockId).catch(() => undefined));
         return;
       }
@@ -515,11 +523,25 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     }
   }
 
-  private fanOut(stream: string, frame: () => ServerFrame): void {
+  /**
+   * Whether to send this socket a delta. One that does not read is not buffered for (design 029, 3.5): past
+   * DELTA_BACKLOG_BYTES it gets none until Live holds nothing for it. The first it then reads does not
+   * follow the text it has, so it asks for the block whole, as after any gap. That answer is always sent:
+   * the client drops the block's deltas until it comes.
+   */
+  private keepsUp(socket: WebSocket): boolean {
+    // On Cloudflare; the open-source runtime has it from a later version than the one pinned here. The types lack it.
+    const held = (socket as { bufferedAmount?: number }).bufferedAmount ?? 0;
+    if (held > DELTA_BACKLOG_BYTES) this.behind.add(socket);
+    else if (held === 0) this.behind.delete(socket);
+    return !this.behind.has(socket);
+  }
+
+  private fanOut(stream: string, frame: () => ServerFrame, to: (socket: WebSocket) => boolean = () => true): void {
     const sockets = this.subscribers.get(stream);
     if (!sockets || sockets.size === 0) return;
     const text = JSON.stringify(frame());
-    for (const socket of sockets) this.sendText(socket, text);
+    for (const socket of sockets) if (to(socket)) this.sendText(socket, text);
   }
 
   private send(socket: WebSocket, frame: ServerFrame): void {
