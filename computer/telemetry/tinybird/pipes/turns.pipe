@@ -188,8 +188,9 @@ DESCRIPTION >
 SQL >
     SELECT
         trace_id,
-        anyIf(gateway_version, gateway_version != '') AS gateway_version,
-        anyIf(host_version, host_version != '') AS host_version,
+        -- The first gateway and host that handled the trace: a turn across a deploy has two, and `any` picked either.
+        argMinIf(gateway_version, occurred_at, gateway_version != '') AS gateway_version,
+        argMinIf(host_version, occurred_at, host_version != '') AS host_version,
         -- The gateway stamps receipt before its own lookups and emits the event after them: the span is from `sent_at`.
         anyIf(duration_ms, event_name = 'message.received') AS received_ms,
         minIf(toNullable(occurred_at), event_name = 'dispatch.sent') AS dispatched_at,
