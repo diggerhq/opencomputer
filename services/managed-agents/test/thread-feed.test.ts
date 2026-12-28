@@ -2,7 +2,7 @@
 // with what the writer's fold needs, and never in the way of the frame that caused it.
 
 import { describe, expect, it } from "vitest";
-import { ThreadFeed, slackThreads } from "../src/actors/computer/thread-feed.js";
+import { OPEN_AGAIN_MS, ThreadFeed, slackThreads } from "../src/actors/computer/thread-feed.js";
 import type { CalvinApiSurface } from "../src/host-protocol/frames.js";
 import type { CalvinSessionSpec } from "../src/host-protocol/session.js";
 import type { SlackThread } from "../src/actors/thread-writer/contract.js";
@@ -96,10 +96,12 @@ describe("the Computer's thread feed", () => {
     w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 });
     w.feed.events("cs_1", 2, [event]);
     await expect(w.settle()).resolves.toBeDefined();
-    expect(w.made()).toBe(1);
+    // The open and the events left on one stub; each open said again made another, as the one before it failed.
+    const made = w.made();
+    expect(made).toBe(1 + OPEN_AGAIN_MS.length);
     w.feed.committed("cs_1", 2, 5);
     await w.settle();
-    expect(w.made(), "a stub whose call failed is not used again").toBe(2);
+    expect(w.made(), "a stub whose call failed is not used again").toBe(made + 1);
   });
 
   it("an open that failed is said again: a writer that was never told of the session would drop its whole turn", async () => {
