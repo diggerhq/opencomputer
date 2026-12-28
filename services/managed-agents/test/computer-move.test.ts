@@ -1,4 +1,4 @@
-import { env, listDurableObjectIds, runInDurableObject } from "cloudflare:test";
+import { env, listDurableObjectIds, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
@@ -233,6 +233,98 @@ describe("moving a Computer under the rule's name", () => {
     await computer(`machine:${org}`).operatorStatus(org);
     for (let tries = 0; tries < 50 && !(await emptied()); tries++) await new Promise((resolve) => setTimeout(resolve, 20));
     expect(await emptied()).toBe(true);
+  });
+
+  it("an interrupted move is finished or taken back by the arriving object's own alarm, with nobody asking", async () => {
+    // A page that cannot be written: the copy fails after the freeze, and neither object serves.
+    const breakPages = (org: string) => inside(`machine:${org}`, (_instance, state) => void state.storage.sql.exec("CREATE TRIGGER page_fails BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'page failed'); END"));
+    const rebuilt = (name: string, fn?: (state: DurableObjectState) => void) =>
+      inside(name, async (_instance, state) => {
+        fn?.(state);
+        await state.storage.sync();
+        state.abort("rebuilt");
+      }).catch(() => undefined);
+    // Going live and pointing back both end the instance, the alarm's own call included: only those are let through.
+    const alarm = (name: string) =>
+      runDurableObjectAlarm(computer(name)).catch((error) => {
+        if (!/computer arrived|move: taken back/.test(String(error))) throw error;
+      });
+    const interrupted = async (org: string) => {
+      await seed(org, "idle");
+      await breakPages(org);
+      expect(await failure(() => arrive(org))).toContain("page failed");
+      expect(await computer(org).moveStatus()).toMatchObject({ movedTo: `machine:${org}` });
+      expect(await computer(`machine:${org}`).moveStatus()).toMatchObject({ arrivingFrom: org, arrival: null });
+      // The watch was set when the move was asked for.
+      expect(await inside(`machine:${org}`, (_instance, state) => state.storage.getAlarm())).not.toBeNull();
+    };
+
+    // The fault gone (the instance that copied died): the alarm asks for the move again, and it goes live.
+    const resumed = "org_move_watch_resume";
+    await interrupted(resumed);
+    const before = await dump(resumed);
+    await rebuilt(`machine:${resumed}`, (state) => void state.storage.sql.exec("DROP TRIGGER page_fails"));
+    await alarm(`machine:${resumed}`);
+    expect(await computer(`machine:${resumed}`).moveStatus()).toMatchObject({ movedTo: null, arrivingFrom: null, arrival: { outcome: "live" } });
+    expect(await dump(`machine:${resumed}`)).toEqual(before);
+
+    // The fault stays: two more tries, then the move is taken back and the old object serves again, whole.
+    const back = "org_move_watch_back";
+    await interrupted(back);
+    const whole = await dump(back);
+    for (let tries = 1; tries <= 2; tries++) {
+      await alarm(`machine:${back}`);
+      expect(await computer(`machine:${back}`).moveStatus()).toMatchObject({ arrivingFrom: back, arrival: null });
+      expect(await computer(back).moveStatus()).toMatchObject({ movedTo: `machine:${back}` });
+    }
+    await alarm(`machine:${back}`);
+    expect(await computer(`machine:${back}`).moveStatus()).toMatchObject({ movedTo: back, arrivingFrom: null });
+    expect(await computer(back).moveStatus()).toMatchObject({ movedTo: null });
+    expect(await dump(back)).toEqual(whole);
+    expect(await computer(back).operatorStatus(back)).toBeNull();
+    // Pointing back, its alarm has nothing left to do.
+    await alarm(`machine:${back}`);
+    expect(await computer(`machine:${back}`).moveStatus()).toMatchObject({ movedTo: back, arrivingFrom: null });
+
+    // A take-back that was begun is finished, never turned into a resume: the old object may be in use again.
+    const begun = "org_move_watch_begun";
+    await interrupted(begun);
+    await rebuilt(`machine:${begun}`, (state) => {
+      state.storage.sql.exec("DROP TRIGGER page_fails");
+      state.storage.sql.exec("INSERT INTO _move (key, value) VALUES ('takingBack', '1')");
+    });
+    await alarm(`machine:${begun}`);
+    expect(await computer(`machine:${begun}`).moveStatus()).toMatchObject({ movedTo: begun, arrivingFrom: null, arrival: null });
+    expect(await computer(begun).moveStatus()).toMatchObject({ movedTo: null });
+  });
+
+  it("an old copy that could not be emptied after a deletion is emptied by the alarm, with no further call", async () => {
+    const org = "org_move_forget_retry";
+    await seed(org, "idle");
+    await inside(org, (_instance, state) => state.storage.sql.exec("INSERT INTO wire_keys (key_id, hash, member, scopes, kind) VALUES ('key_1', 'h', 'm', '[]', 'api')"));
+    await arrive(org);
+    // The old object cannot delete its rows for now.
+    await inside(org, (_instance, state) => void state.storage.sql.exec("CREATE TRIGGER empty_fails BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'empty failed'); END"));
+    const emptied = async () => Object.values(await dump(org)).every((rows) => rows === "[]");
+    const retry = () => inside(`machine:${org}`, (_instance, state) => [...state.storage.sql.exec<{ at: number }>("SELECT at FROM alarms WHERE purpose = 'forget'")][0]?.at ?? null);
+    await computer(`machine:${org}`).keysRevoke(org, "key_1");
+    for (let tries = 0; tries < 50 && (await computer(org).moveStatus()).emptiedAt === null && tries < 10; tries++) await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await emptied()).toBe(false);
+    expect((await computer(org).moveStatus()).emptiedAt).toBeNull();
+    // The retry is stored, and due in a minute.
+    expect(await retry()).toBeGreaterThan(Date.now());
+    // Still failing when the alarm tries: it is set again, later.
+    await inside(`machine:${org}`, (_instance, state) => void state.storage.sql.exec("UPDATE alarms SET at = 0 WHERE purpose = 'forget'"));
+    await runDurableObjectAlarm(computer(`machine:${org}`));
+    expect(await emptied()).toBe(false);
+    expect(await retry()).toBeGreaterThan(Date.now());
+    // The fault gone, the alarm alone empties the old copy.
+    await inside(org, (_instance, state) => void state.storage.sql.exec("DROP TRIGGER empty_fails"));
+    await inside(`machine:${org}`, (_instance, state) => void state.storage.sql.exec("UPDATE alarms SET at = 0 WHERE purpose = 'forget'"));
+    await runDurableObjectAlarm(computer(`machine:${org}`));
+    for (let tries = 0; tries < 50 && !(await emptied()); tries++) await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await emptied()).toBe(true);
+    expect(await retry()).toBeNull();
   });
 
   it("reading a move's status makes no object under the new name", async () => {
