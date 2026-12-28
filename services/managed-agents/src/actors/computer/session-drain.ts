@@ -649,6 +649,14 @@ export class ComputerSessionsApi {
   private readonly watches = new Map<string, number>();
   /** The thread feed's lease on a session's live text (thread-feed.ts), beside the browsers': in memory, as theirs. */
   private readonly feeding = new Map<string, number>();
+  /**
+   * Sessions whose live text Live said no socket reads: once the browser lease ends, skipped until a new `watch` (at each
+   * subscribe and renewal). In memory and with no timer: an object that woke knows of none, publishes, and is told
+   * again. Not read from `watches`, which an eviction empties while the browser still reads.
+   */
+  private readonly unread = new Set<string>();
+  /** Counts `watch` calls: a "nobody reads" that left Live before a watch may arrive after it, and is not believed. */
+  private watched = 0;
 
   /**
    * Writes only the runner's row (spec 35.4) and answers; the session's drain is owed with its start: the
@@ -988,7 +996,11 @@ export class ComputerSessionsApi {
   /** Spec 40.5: relayed while the lease is later than now; never wakes a machine, never counted by parking. */
   watch(sessionId: string, until: number): void {
     if (!this.hasRow(sessionId)) return;
-    if (until <= this.now()) return void this.watches.delete(sessionId);
+    this.watched++;
+    this.unread.delete(sessionId);
+    // Two readers and their renewals can arrive out of order. A late lease must
+    // neither shorten the host's watch nor remove the one replayed on redial.
+    if (until <= this.now() || until <= (this.watches.get(sessionId) ?? 0)) return;
     this.watches.set(sessionId, until);
     this.watching(sessionId);
   }
@@ -1063,14 +1075,29 @@ export class ComputerSessionsApi {
       case "delta": {
         // Never acknowledged, never stored; dropped for a session with no runner row here (spec 36.3).
         if (Array.isArray(frame.deltas) && this.hasRow(frame.sessionId)) {
-          const live = this.deps.live();
+          const { sessionId } = frame;
+          this.threads.deltas(sessionId, frame.epoch, frame.deltas);
+          // The thread feed's watch has the host send a Slack turn's text whether or not a browser reads it.
+          // A browser can resubscribe before its new watch reaches us. While its old lease
+          // still has the host sending, give that browser the same first frame as before.
+          if (this.unread.has(sessionId) && (this.watches.get(sessionId) ?? 0) <= this.now()) {
+            this.deps.telemetry?.liveFrame(sessionId, frame.deltas, true);
+            return true;
+          }
           // Each stamped delta notes when it got here (design 022, 8.2).
           const c = Date.now();
           const deltas = frame.deltas.map((d) => (d && typeof d.at === "number" ? { ...d, hops: { ...d.hops, c } } : d));
-          this.threads.deltas(frame.sessionId, frame.epoch, frame.deltas);
           // `afterSeq` is the thread writer's: Live's subscribers do not have it yet (design 029, 4.3.1).
           const push = { epoch: frame.epoch, deltas: deltas.map((d) => (d && typeof d === "object" && "afterSeq" in d ? (({ afterSeq: _, ...delta }) => delta)(d) : d)) } as unknown as DeltaPush;
-          this.deps.waitUntil(live.publish(`deltas:${frame.sessionId}`, push).then(() => undefined, () => undefined));
+          const asked = this.watched;
+          const published = this.deps.live().publish(`deltas:${sessionId}`, push);
+          const counts = this.deps.telemetry?.liveFrame(sessionId, frame.deltas, false);
+          this.deps.waitUntil(
+            published.then((said) => {
+              if (said?.watched === false && asked === this.watched) this.unread.add(sessionId);
+              if (said?.watched && counts) for (const count of counts) count.watched = true;
+            }, () => undefined),
+          );
         }
         return true;
       }

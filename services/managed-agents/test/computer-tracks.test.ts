@@ -625,12 +625,92 @@ describe("the Computer actor of tracks and threads", () => {
     expect(bad).toBeNull();
     const lease = Date.now() + 60_000;
     await stub.watch(SESSION(1), lease);
+    // Older renewals arriving late cannot shorten the newer lease or erase it on redial.
+    await stub.watch(SESSION(1), lease - 1_000);
     await stub.watch(SESSION(1), Date.now() - 1);
     await stub.watch(SESSION(2), lease);
     await stub.block(SESSION(1), "blk_1");
     await until(() => frames, (all) => all.some((frame) => frame.t === "block"), "block frame");
     expect(frames.filter((frame) => frame.t === "watch")).toEqual([{ t: "watch", sessionId: SESSION(1), until: lease }]);
     expect(frames.filter((frame) => frame.t === "block")).toEqual([{ t: "block", sessionId: SESSION(1), blockId: "blk_1" }]);
+  });
+
+  // The thread feed's watch has the host send a Slack turn's live text with no browser open: Live says nobody reads it,
+  // and the Computer publishes no more of that session until a browser's watch. No timer and nothing kept: an object
+  // that woke publishes once and is told again.
+  it("stops publishing live text Live says nobody reads, until a browser watches", async () => {
+    const { stub, fakes } = await computer("tt-unread");
+    const { socket } = await host("tt-unread");
+    await stub.start(spec("tt-unread", SESSION(1)));
+    await stub.start(spec("tt-unread", SESSION(2)));
+    let watched = false;
+    const answers: (() => void)[] = [];
+    let hold = false;
+    await inside(stub, (instance) => {
+      instance.actors.live = () => ({
+        publish: async (stream: string, frame: unknown) => {
+          fakes.published.push({ stream, frame });
+          // The second session only marks where the frames have got to: it is always read.
+          const said = { head: "", watched: watched || stream === `deltas:${SESSION(2)}` };
+          if (hold) await new Promise<void>((resolve) => answers.push(resolve));
+          return said;
+        },
+      });
+    });
+    const delta = (sessionId: string, text: string) => socket.send(JSON.stringify({ t: "delta", sessionId, epoch: 3, deltas: [{ type: "text", turnId: "turn_1", data: text, offset: 0 }] }));
+    const texts = () => fakes.published.map(({ stream, frame }) => `${stream.slice(-1)}:${frame.deltas[0].data}`);
+    const settled = async () => {
+      delta(SESSION(2), "mark");
+      await until(texts, (all) => all.at(-1) === "2:mark", "frames before the mark handled");
+      await sleep(20);
+      fakes.published.pop();
+    };
+    watched = true;
+    delta(SESSION(1), "a");
+    delta(SESSION(1), "b");
+    await settled();
+    expect(texts()).toEqual(["1:a", "1:b"]);
+    // Nobody reads: the one that learns it is the last.
+    watched = false;
+    delta(SESSION(1), "c");
+    await settled();
+    delta(SESSION(1), "d");
+    delta(SESSION(1), "e");
+    await settled();
+    expect(texts()).toEqual(["1:a", "1:b", "1:c"]);
+    // A browser subscribes: Live sends its watch, and the next text is published.
+    watched = true;
+    await stub.watch(SESSION(1), Date.now() + 60_000);
+    delta(SESSION(1), "f");
+    await settled();
+    expect(texts()).toEqual(["1:a", "1:b", "1:c", "1:f"]);
+    // The browser briefly leaves and returns while its previous host lease still runs.
+    // Its new watch has not arrived yet. Main would have published that first text.
+    watched = false;
+    delta(SESSION(1), "left");
+    await settled();
+    watched = true;
+    delta(SESSION(1), "back");
+    await settled();
+    expect(texts().slice(-2)).toEqual(["1:left", "1:back"]);
+    // A "nobody reads" that left Live before the browser's watch and arrives after it is not believed.
+    watched = false;
+    hold = true;
+    delta(SESSION(1), "g");
+    await until(() => answers, (all) => all.length === 1, "publish held");
+    hold = false;
+    watched = true;
+    await stub.watch(SESSION(1), Date.now() + 60_000);
+    // Answered from inside the object that waits on it.
+    // A stale reply must still be harmless after the lease expires.
+    await inside(stub, (instance) => {
+      instance.api.now = () => Date.now() + 120_000;
+      answers[0]!();
+    });
+    await sleep(20);
+    delta(SESSION(1), "h");
+    await settled();
+    expect(texts()).toEqual(["1:a", "1:b", "1:c", "1:f", "1:left", "1:back", "1:g", "1:h"]);
   });
 
   // The thread's writer reads live text as a browser does, and the host sends it only under a watch: the Computer

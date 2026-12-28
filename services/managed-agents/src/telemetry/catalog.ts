@@ -306,6 +306,9 @@ export const CATALOG = {
   // ---------------------------------------------------------------- computer API: blue and the edge (work 084 instrumentation)
   // blue's own entries in /tmp/build084/instrumentation-catalog.md (v2 "dumb dump", its Changes): one event per unit of
   // work, nothing summed in memory; every aggregate is a Tinybird query. Ids and closed values only.
+  // Live delta frames per turn with text, since this Computer woke (a mid-turn eviction loses earlier counts).
+  // watched: Live confirmed a reader before the end was acked. No answer is awaited for telemetry.
+  'live.turn': gateway('published', 'skipped', 'watched'),
   // One per journal batch the Computer DO appends to a SessionLog (Q2, Q3); duration_ms = append_ms = the DO →
   // SessionLog round trip; store_ms inside the SessionLog; commit_lag_ms_* = now − createdAt of the batch's oldest
   // and newest event at the answer (runner clock vs DO clock); refused: stale_epoch | gap (nothing stored);
