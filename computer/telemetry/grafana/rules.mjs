@@ -225,7 +225,8 @@ HAVING count() >= 100`,
     uid: 'calvin-telemetry-dark-dispatch',
     title: 'Telemetry: dispatches with no runner events',
     // By session, not by message. An API or CLI session's runner writes the session id, so any row of it clears the session.
-    // A Slack thread's runner writes the Slack key until design 029 W1, so there a message's public id is the only join:
+    // A Slack thread's two sides have not always written one key (the runner the session id since protocol 9, the gateway
+    // since design 029 0b, the Slack key before), so across a rollout a message's public id is the only join:
     // one message of the session named by a runner clears it. A runner from before `prompt.pushed` carried
     // `public_turn_id` says nothing of a steer's id, so a Slack session whose only dispatch in the window is such a steer
     // fires falsely (two such steers in production in the 72 h to 2026-12-27; none alone in its window).
