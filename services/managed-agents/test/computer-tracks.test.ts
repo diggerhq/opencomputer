@@ -633,6 +633,38 @@ describe("the Computer actor of tracks and threads", () => {
     expect(frames.filter((frame) => frame.t === "block")).toEqual([{ t: "block", sessionId: SESSION(1), blockId: "blk_1" }]);
   });
 
+  // The thread's writer reads live text as a browser does, and the host sends it only under a watch: the Computer
+  // holds one for a session whose thread is fed, and tells the host the later of it and a browser's.
+  it("watches a session for its thread's writer, and a browser's shorter lease does not cut that short", async () => {
+    const org = "tt-thread-watch";
+    const { stub } = await computer(org);
+    const { frames, socket } = await host(org);
+    const start = slackSpec(org, SESSION(1)) as any;
+    start.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: { team: `T${org}`, channel: "C1", ts: "1.2" }, client: null }, since: new Date().toISOString() }];
+    await stub.start(start);
+    await inside(stub, (instance, state) => {
+      state.storage.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ?", "ab".repeat(32), SESSION(1));
+      const say = () => Promise.resolve();
+      instance.actors.threadWriter = () => ({ open: say, events: say, deltas: say, committed: say });
+    });
+    const watches = () => frames.filter((frame) => frame.t === "watch") as { sessionId: string; until: number }[];
+    const from = Date.now();
+    socket.send(JSON.stringify({ t: "delta", sessionId: SESSION(1), epoch: 3, deltas: [{ type: "message.delta", turnId: "turn_1", data: { blockId: "b1", text: "he" }, offset: 0 }] }));
+    await until(watches, (all) => all.length > 0, "the feed's watch");
+    const fed = watches().at(-1)!;
+    expect(fed.sessionId).toBe(SESSION(1));
+    expect(fed.until).toBeGreaterThanOrEqual(from + 120_000);
+    const told = watches().length;
+    // A browser that watches for less, then one that watches for longer.
+    await stub.watch(SESSION(1), Date.now() + 30_000);
+    await until(watches, (all) => all.length > told, "the browser's watch relayed");
+    expect(watches().at(-1)!.until).toBe(fed.until);
+    const longer = Date.now() + 600_000;
+    await stub.watch(SESSION(1), longer);
+    await until(watches, (all) => all.length > told + 1, "the longer watch relayed");
+    expect(watches().at(-1)!.until).toBe(longer);
+  });
+
   // Design 029, S4, decision 4 at the Computer's seam: the thread's writer hears events beside the append and
   // `committed` only with the log's own answer, and nothing on the journal's path waits for the writer.
   it("says a batch to the thread's writer beside the append, and `committed` only when the log answered that it holds it", async () => {

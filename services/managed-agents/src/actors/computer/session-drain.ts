@@ -326,6 +326,11 @@ export class ComputerSessionsApi {
     settled: (sessionId, surfaceId) => owed.drop(this.deps.store, { key: openKey(sessionId, surfaceId) }),
     owed: (sessionId, surfaceId) => (owed.body(this.deps.store, openKey(sessionId, surfaceId)) as { open: ThreadOpen } | undefined)?.open,
     waitUntil: (promise) => this.deps.waitUntil(promise),
+    now: () => this.now(),
+    watch: (sessionId, until) => {
+      this.feeding.set(sessionId, until);
+      this.watching(sessionId);
+    },
   });
   private readonly chains = new Map<string, Promise<void>>();
   private readonly tickets = new Map<string, number[]>();
@@ -636,6 +641,8 @@ export class ComputerSessionsApi {
 
   /** Watch leases (spec 40.5), in memory only: session → until (ms). */
   private readonly watches = new Map<string, number>();
+  /** The thread feed's lease on a session's live text (thread-feed.ts), beside the browsers': in memory, as theirs. */
+  private readonly feeding = new Map<string, number>();
 
   /**
    * Writes only the runner's row (spec 35.4) and answers; the session's drain is owed with its start: the
@@ -686,6 +693,7 @@ export class ComputerSessionsApi {
     // A start still owed is not sent: the drain stays owed for the entries that wait, if any.
     if (owed.has(this.deps.store, drainKey(sessionId))) this.owe(sessionId);
     this.watches.delete(sessionId);
+    this.feeding.delete(sessionId);
     if (!row || !this.v4Host()) return;
     await this.ask({
       t: "api", id: crypto.randomUUID(), sessionId, method: "sessions.suspend", params: { sessionId },
@@ -945,10 +953,14 @@ export class ComputerSessionsApi {
     owed.due(this.deps.store);
     this.deps.waitUntil(this.runOwed().catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", event: "computer.drain_failed", message: String(error) }))));
     const now = this.now();
-    for (const [sessionId, until] of this.watches) {
-      if (until <= now) this.watches.delete(sessionId);
-      else this.deps.send({ t: "watch", sessionId, until });
-    }
+    for (const leases of [this.watches, this.feeding]) for (const [sessionId, until] of leases) if (until <= now) leases.delete(sessionId);
+    for (const sessionId of new Set([...this.watches.keys(), ...this.feeding.keys()])) this.watching(sessionId);
+  }
+
+  /** The host is told the later of the two leases, a browser's and the thread feed's: neither shortens the other's. */
+  private watching(sessionId: string): void {
+    const until = Math.max(this.watches.get(sessionId) ?? 0, this.feeding.get(sessionId) ?? 0);
+    if (until > this.now() && this.v4Host()) this.deps.send({ t: "watch", sessionId, until });
   }
 
   /** Spec 40.5: relayed while the lease is later than now; never wakes a machine, never counted by parking. */
@@ -956,7 +968,7 @@ export class ComputerSessionsApi {
     if (!this.hasRow(sessionId)) return;
     if (until <= this.now()) return void this.watches.delete(sessionId);
     this.watches.set(sessionId, until);
-    if (this.v4Host()) this.deps.send({ t: "watch", sessionId, until });
+    this.watching(sessionId);
   }
 
   /** "Send this block so far." */

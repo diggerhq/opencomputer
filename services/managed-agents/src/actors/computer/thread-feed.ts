@@ -29,6 +29,11 @@
 //   Slack surface that is another thread (a child announced in its parent's channel) shows nothing of the session
 //   today, and its writer hears nothing.
 // - `committed` is said only with what the log answered (its ack), never with what was sent to it.
+// - The host sends live text only while someone watches the session (computer/src/host/delta-link.ts), and a writer is
+//   a reader of it like a browser: the feed holds a watch (`WATCH_MS`) from a turn's `open`, also while the claim is
+//   out, and renews it from the frames it is handed once less than `WATCH_RENEW_MS` of it is left. A map read and a
+//   compare per frame; no timer and no write. Exposed: a turn that sends no event and no text for `WATCH_MS` loses
+//   the watch until its next event, and the text of a block that began in between shows when the block ends.
 
 import type { SessionFacts } from "../../../../../computer/contracts/slack/thread-fold.js";
 import type { CalvinDelta, CalvinJournalEvent } from "../../host-protocol/api-shapes.js";
@@ -64,7 +69,14 @@ export interface ThreadFeedDeps {
   /** The `open` still owed for a surface of the session, if one is. */
   owed(sessionId: string, surfaceId: string): ThreadOpen | undefined;
   waitUntil(promise: Promise<unknown>): void;
+  now(): number;
+  /** The session's live text is wanted until `until`: the host is told, with the later of this and a browser's. Never wakes a machine. */
+  watch(sessionId: string, until: number): void;
 }
+
+/** How long the host sends a session's live text after the feed last asked, and how much of that is left when it asks again. */
+export const WATCH_MS = 120_000;
+export const WATCH_RENEW_MS = 60_000;
 
 /** The thread a session's runner writes to; `team` when the row knows it. */
 export interface Own {
@@ -108,6 +120,8 @@ export class ThreadFeed {
   private readonly claiming = new Map<string, Claim>();
   /** One stub per writer id. */
   private readonly writers = new Map<string, Writer>();
+  /** Until when each session's live text was last asked of the host. */
+  private readonly watched = new Map<string, number>();
 
   constructor(private readonly deps: ThreadFeedDeps) {}
 
@@ -119,6 +133,7 @@ export class ThreadFeed {
     const own = spec.kind === "thread" && spec.channel && spec.threadTs ? { channel: spec.channel, ts: spec.threadTs, ...(spec.teamId ? { team: spec.teamId } : {}) } : undefined;
     const shown = slackThreads(surfaces, own);
     if (!shown.length) return void this.shown.set(sessionId, null);
+    this.watch(sessionId, true);
     const about = { facts: facts(spec), title: spec.title, starter: spec.owner.slackUserId ?? "" };
     const org = this.deps.organizationId();
     const machine = this.deps.machine();
@@ -249,6 +264,7 @@ export class ThreadFeed {
 
   events(sessionId: string, epoch: number, events: CalvinJournalEvent[]): void {
     const told = this.threads(sessionId);
+    if (told || this.claiming.has(sessionId)) this.watch(sessionId, false);
     if (!told) return;
     const fed = events.map(({ id, seq, type, turnId, actor, data }) => ({ id, seq, type, turnId, actor, data }));
     this.say(sessionId, told.writer, "events", (w) => w.events({ session: sessionId, epoch, events: fed }));
@@ -265,8 +281,9 @@ export class ThreadFeed {
   /** Live text, with `afterSeq`: the writer is its reader (design 029, 4.3.1). */
   deltas(sessionId: string, epoch: number, deltas: CalvinDelta[]): void {
     const told = this.threads(sessionId);
+    const out = told ? undefined : this.claiming.get(sessionId);
+    if (told || out) this.watch(sessionId, false);
     if (told) return this.live(sessionId, told.writer, epoch, deltas);
-    const out = this.claiming.get(sessionId);
     if (!out) return;
     // The turn's alone: text of a turn that is over is in the log, and saying it would be saying what is stale.
     // Read from its text: a subagent's progress carries that subagent's turn, a tool being prepared may carry none.
@@ -289,6 +306,14 @@ export class ThreadFeed {
       else first[1] = first[1].slice(gone);
       out.kept -= gone;
     }
+  }
+
+  /** The host is asked for the session's live text: at an `open` (`anew`), and from a frame once the watch runs low or this object holds none (it woke in the middle of a turn). */
+  private watch(sessionId: string, anew: boolean): void {
+    const now = this.deps.now();
+    if (!anew && (this.watched.get(sessionId) ?? 0) - now >= WATCH_RENEW_MS) return;
+    this.watched.set(sessionId, now + WATCH_MS);
+    this.deps.watch(sessionId, now + WATCH_MS);
   }
 
   private live(sessionId: string, id: string, epoch: number, deltas: CalvinDelta[]): void {

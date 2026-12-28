@@ -2,7 +2,7 @@
 // with what the writer's fold needs, and never in the way of the frame that caused it.
 
 import { describe, expect, it } from "vitest";
-import { LIVE_MOST, ThreadFeed, slackThreads } from "../src/actors/computer/thread-feed.js";
+import { LIVE_MOST, ThreadFeed, slackThreads, WATCH_MS, WATCH_RENEW_MS } from "../src/actors/computer/thread-feed.js";
 import type { CalvinApiSurface } from "../src/host-protocol/frames.js";
 import type { CalvinSessionSpec } from "../src/host-protocol/session.js";
 import type { SlackThread, ThreadOpen } from "../src/actors/thread-writer/contract.js";
@@ -29,6 +29,8 @@ function world(o: { gate?: Promise<void>; row?: string | null; own?: typeof own 
   let dispatches = 0;
   let made = 0;
   let fail = o.fail ?? false;
+  const clock = { now: 1_000_000 };
+  const watched: [string, number][] = [];
   const say = (writer: string, what: string) => async (input: unknown) => {
     if (what === "open" && o.gate) await o.gate;
     if (fail === true || (typeof fail === "function" && fail(input)) || (Array.isArray(fail) && fail.includes(what))) throw new Error("the writer is not reached");
@@ -55,12 +57,14 @@ function world(o: { gate?: Promise<void>; row?: string | null; own?: typeof own 
     settled: (session, surface) => void slots.delete(`${session}:${surface}`),
     owed: (session, surface) => slots.get(`${session}:${surface}`),
     waitUntil: (promise) => void waited.push(promise),
+    now: () => clock.now,
+    watch: (session, until) => void watched.push([session, until]),
   });
   // What is waited for may hand over more to wait for (the answer of the Slack object, then the `open`).
   const settle = async () => {
     for (let n = 0; n < waited.length; n++) await waited[n];
   };
-  return { feed, said, settle, reads: () => reads, made: () => made, kept, owed, slots, asked, mend: () => void (fail = false) };
+  return { feed, said, settle, clock, watched, reads: () => reads, made: () => made, kept, owed, slots, asked, mend: () => void (fail = false) };
 }
 
 const event = { id: "ev_1", seq: 5, createdAt: "2026-12-28T00:00:00Z", sessionId: "cs_1", turnId: "tn_1", type: "message.completed", actor: null, data: { blockId: "b1", text: "hello" } };
@@ -103,6 +107,57 @@ describe("the Computer's thread feed", () => {
     ]);
     expect(w.reads(), "the row is not read for a session that was opened here").toBe(0);
     expect(w.made(), "one stub for the writer, so its calls arrive in the order they were said").toBe(1);
+  });
+
+  // The host sends live text only under a watch (computer/src/host/delta-link.ts). Found on the rig: every test here
+  // hands the feed its deltas, and on a machine none came, because nobody had asked the host for them.
+  it("asks the host for the session's live text from the turn's `open`, and again from its frames when the watch runs low", async () => {
+    const w = world();
+    const delta = { type: "message.delta", turnId: "tn_1", data: { blockId: "b1", text: "he" }, offset: 0 };
+    w.feed.open("cs_1", spec, [web, slack], { epoch: 2, lastSeq: 7 }, W);
+    expect(w.watched).toEqual([["cs_1", 1_000_000 + WATCH_MS]]);
+    // A frame while most of the watch is left asks nothing.
+    w.clock.now += WATCH_MS - WATCH_RENEW_MS;
+    w.feed.events("cs_1", 2, [event]);
+    w.feed.deltas("cs_1", 2, [delta] as never);
+    expect(w.watched).toHaveLength(1);
+    w.clock.now += 1;
+    w.feed.deltas("cs_1", 2, [delta] as never);
+    expect(w.watched[1]).toEqual(["cs_1", w.clock.now + WATCH_MS]);
+    w.clock.now += WATCH_RENEW_MS + 1;
+    w.feed.events("cs_1", 2, [event]);
+    expect(w.watched[2]).toEqual(["cs_1", w.clock.now + WATCH_MS]);
+    // A later turn asks anew, whatever is left: a stopped session's watch was dropped.
+    w.feed.open("cs_1", spec, [web, slack], { epoch: 2, lastSeq: 9 }, W);
+    expect(w.watched).toHaveLength(4);
+    await w.settle();
+  });
+
+  it("asks while the claim is out, so the text kept for the writer is there to keep, and for a session whose object woke in the middle of a turn", async () => {
+    let answer!: (id: string | null) => void;
+    const w = world({ writer: null, bound: [new Promise<string | null>((resolve) => (answer = resolve))] });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 7 }, null);
+    expect(w.watched).toEqual([["cs_1", 1_000_000 + WATCH_MS]]);
+    w.clock.now += WATCH_RENEW_MS + 1;
+    w.feed.events("cs_1", 2, [event]);
+    expect(w.watched).toHaveLength(2);
+    answer(W);
+    await w.settle();
+    // Nothing in memory, the row names the writer: the first frame asks.
+    const woke = world({ row: JSON.stringify([slack]) });
+    woke.feed.events("cs_1", 2, [event]);
+    woke.feed.events("cs_1", 2, [event]);
+    expect(woke.watched).toEqual([["cs_1", 1_000_000 + WATCH_MS]]);
+    await woke.settle();
+  });
+
+  it("asks nothing of the host for a session with no Slack thread of its own", async () => {
+    const w = world({ row: JSON.stringify([web]) });
+    w.feed.open("cs_2", spec, [web, child], { epoch: 1, lastSeq: 0 }, null);
+    w.feed.events("cs_2", 1, [event]);
+    w.feed.deltas("cs_2", 1, [{ type: "message.delta", turnId: "tn_1", data: {}, offset: 0 }]);
+    expect(w.watched).toEqual([]);
+    await w.settle();
   });
 
   it("a session with no Slack thread tells nobody, and its row is read once", async () => {
