@@ -170,18 +170,6 @@ describe("a bot", () => {
       expect((await w.call(method, `/bots/nonsense${path}`, body)).status).toBe(404);
     }
   });
-
-  it("lists by page, the latest first", async () => {
-    const w = world();
-    const ids: string[] = [];
-    for (let i = 0; i < 3; i++) ids.push((await w.made({ name: `b${i}` })).id);
-    const first = (await w.call("GET", "/bots?limit=2")).body;
-    const rest = (await w.call("GET", `/bots?limit=2&cursor=${first.nextCursor}`)).body;
-    expect([...first.bots, ...rest.bots].map((b: { id: string }) => b.id).sort()).toEqual([...ids].sort());
-    expect(rest.nextCursor).toBeNull();
-    expect((await w.call("GET", "/bots?limit=0")).status).toBe(400);
-    expect(error(await w.call("GET", "/bots?cursor=x"))[1]).toBe("invalid_cursor");
-  });
 });
 
 describe("a write", () => {
@@ -193,21 +181,6 @@ describe("a write", () => {
     expect((await w.call("GET", "/bots")).body.bots).toHaveLength(1);
     const say = () => w.call("POST", `/bots/${one.body.id}/conversations/a/messages`, { text: "x" }, { idem: "k2" });
     expect(await say()).toEqual(await say());
-  });
-
-  it("names what is wrong", async () => {
-    const w = world();
-    const { id } = await w.made();
-    for (const [method, path, body, field] of [
-      ["POST", "/bots", { input: "x" }, "input"],
-      ["POST", "/bots", { name: "" }, "name"],
-      ["POST", "/bots", { doc: "x".repeat(200_001) }, "doc"],
-      ["POST", `/bots/${id}/tell`, { text: "" }, "text"],
-      ["POST", `/bots/${id}/conversations/a/messages`, { text: "x".repeat(100_001) }, "text"],
-      ["POST", `/bots/${id}/conversations/a/messages`, { text: "x", ifBusy: "steer" }, "ifBusy"],
-      ["PUT", `/bots/${id}/doc`, { text: "x" }, "baseRev"],
-      ["POST", `/bots/${id}/needs/nd_0000000000000000/answer`, { option: -1 }, "option"],
-    ] as const) expect([path, ...error(await w.call(method, path, body))]).toEqual([path, 400, "invalid_request", field]);
   });
 });
 

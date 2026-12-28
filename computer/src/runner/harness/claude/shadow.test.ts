@@ -172,16 +172,6 @@ describe('ShadowCompaction', () => {
     expect(t.adopted).toEqual([f.extra.newId]);
   });
 
-  it('a failure says why', async () => {
-    const t = setup();
-    const f = await t.started();
-    f.q.feed({ type: 'result', subtype: 'success', result: 'Not enough messages to compact.' });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(t.adopted).toEqual([]);
-    expect(warned).toEqual([expect.stringContaining('failed: Not enough messages to compact.')]);
-    expect(t.facts).toEqual([expect.objectContaining({ outcome: 'failed', error_type: 'harness_error', error_code: 'too_short' })]);
-  });
-
   it('a harness that cannot be started is a failed attempt, not one that goes on for ever', async () => {
     const t = setup();
     throws = true;

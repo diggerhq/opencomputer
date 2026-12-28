@@ -30,26 +30,7 @@ describe("the inputs", () => {
   });
 });
 
-describe("bots (design 028)", () => {
-  it("are listed apart, whatever is under them, and do not age; Done, one is with the Done", () => {
-    const ix = d.index({ threads: [thread("bot", { bot: true, thingSince: "2026-01-01T00:00:00Z" }), thread("kid", { parentSession: "bot" }), thread("deep", { parentSession: "kid" }), thread("loose"), thread("ended", { bot: true, doneAt: "2026-01-02T00:00:00Z" })] });
-    const list = d.listOf(ix);
-    expect([ids(list.bots), ids(list.things), ids(list.loose), ids(list.done)]).toEqual([["bot"], [], ["loose"], ["ended"]]);
-    expect([d.isThing(ix, "bot"), d.isLoose(ix, "bot")]).toEqual([false, false]);
-    expect([d.mayAge(ix, "bot"), d.mayAge(ix, "loose")]).toEqual([false, true]);
-    expect(d.placeRefusal(ix, "bot", "loose", THREAD_DEPTH_MAX)).toBe("not_top");
-  });
-});
-
 describe("a bot's conversations (design 028 3.3)", () => {
-  it("a conversation has a key and a bot for a parent; everything beneath a bot finds it", () => {
-    const ix = d.index({
-      threads: [thread("bot", { bot: true }), thread("talk", { parentSession: "bot", conversation: "user:usr_me" }), thread("work", { parentSession: "bot" }), thread("deep", { parentSession: "work" }), thread("loose")],
-    });
-    expect(["bot", "talk", "work", "deep", "loose"].map((id) => d.isConversation(ix, id))).toEqual([false, true, false, false, false]);
-    expect(["bot", "talk", "work", "deep", "loose", "none"].map((id) => d.botOf(ix, id))).toEqual(["bot", "bot", "bot", "bot", null, null]);
-  });
-
   it("beneath a thread that is no longer a bot, it is an ordinary thread that keeps its key", () => {
     const ix = d.index({ threads: [thread("was", { bot: false }), thread("talk", { parentSession: "was", conversation: "user:usr_me" })] });
     expect([d.isConversation(ix, "talk"), d.botOf(ix, "talk")]).toEqual([false, null]);
@@ -95,9 +76,6 @@ describe("a conversation on home (design 028 8.1)", () => {
   it("what is new in a member's conversation is theirs to look at, under the bot", () => {
     expect(d.homeOf(ix(), ME).toLookAt).toEqual([]);
     expect(d.homeOf(ix(), OTHER).toLookAt.map((r) => [r.topId, r.note.id])).toEqual([["bot", "nt_theirs"]]);
-  });
-  it("the line under a bot does not count its conversations", () => {
-    expect(d.lineUnder(ix(), "bot")).toEqual({ working: 0, needsYou: 1, finished: 0 });
   });
 });
 

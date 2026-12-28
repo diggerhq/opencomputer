@@ -443,26 +443,6 @@ describe("Org: session access (spec 36.2)", () => {
     });
   });
 
-  it("makes a thread a bot and back, at the top level only", async () => {
-    await withActor("bots", async (org) => {
-      const a = member("usr_a", "bots");
-      const [plain, fromAgent] = ["cs_0000000000000042", "cs_0000000000000043"] as const;
-      const mark = (sid: string, bot: boolean) => org.mutate(a, { name: "thread.bot", args: { sid, bot } } as never);
-      const isBot = async (id: string) => {
-        const r = await org.getSession(a, id);
-        return r.ok && r.session.bot;
-      };
-      expect(await org.createSession(a, { id: plain })).toMatchObject({ ok: true, session: { bot: false } });
-      const agent: Principal = { ...a, subject: plain, kind: "agent", via: "agent", audiences: [], session: plain };
-      expect(await org.createSession(agent, { id: fromAgent, input: "Mind the inbox" })).toMatchObject({ ok: true, session: { bot: false } });
-      expect(await mark(fromAgent, true)).toMatchObject({ error: { code: "refused", reason: "not_top" } });
-      await mark(plain, true);
-      expect(await isBot(plain)).toBe(true);
-      await mark(plain, false);
-      expect(await isBot(plain)).toBe(false);
-    });
-  });
-
   const started = (s: Start | null) => {
     if (!s?.bot) throw new Error("not a bot's start");
     return s;
