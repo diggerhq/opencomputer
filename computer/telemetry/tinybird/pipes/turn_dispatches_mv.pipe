@@ -1,7 +1,7 @@
 DESCRIPTION >
     Fills `turn_dispatches` from each `dispatch.sent` the gateway reports with a public turn id. `wait_ms` is from the gateway accepting the message (its dispatch row) to the send.
 
-NODE turn_dispatches_mv
+NODE dispatch_sent
 SQL >
     SELECT
         dispatch_id,
