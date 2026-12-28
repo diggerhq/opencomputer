@@ -118,12 +118,12 @@ check("a pipe parameter reaches the pipe: the turn is the writer's to miss", "| 
 # The gate passes only with every felt moment seen on both sides, in some cohort.
 code, text = run(f"all={full}")
 check("every moment seen, enough turns, no rise, nothing unalike: the one way to pass", code == 0 and "**all: pass: 20 turns compared, 0 `ready_lag` rows rise, 0 parity rows differ.**" in text
-      and "| File asked for → shown, `file_shown` | `file` | 20 | 20 |  |" in text
+      and "| File asked for → shown, `file_shown` | `file` | 20 |  | not compared: the runner uploads, the shadow does not |" in text
       and "| Sent → the model has it, `send_to_input` | no writer call | 20 |  | not compared: no writer call ends it, so it does not depend on the writer |" in text and "**Every felt moment has samples, and each one a writer call ends has them on both sides.**" in text, text)
 ahead = file(turns(20, (-20, -5)))
 code, text = run(f"plain={ahead}")
 check("a passing cohort does not pass the gate over a moment nobody saw", code == 1 and "**plain: pass: 20 turns" in text
-      and "| File asked for → shown, `file_shown` | `file` | 0 | 0 | **evidence gap**: no sample under the runner's writer, no paired call of the thread writer |" in text
+      and "| File asked for → shown, `file_shown` | `file` | 0 |  | **evidence gap**: no sample under the runner's writer |" in text
       and "**2 of 9 felt moments have an evidence gap: the gate is not passed.**" in text, text)
 code, text = run(f"plain={ahead}", f"all={full}@2026-10-14 12:00:00/2026-10-14 12:01:00")
 check("a moment is seen where any cohort saw it; that cohort still holds on one turn", code == 1 and "**Every felt moment has samples, and each one a writer call ends has them on both sides.**" in text and "**all: hold: 1 turns with calls on both sides, fewer than 20." in text, text)
@@ -194,6 +194,38 @@ check("legacy acknowledgments measure status alone", code == 1 and "3 of 9 felt 
 empty = file([])
 code, text = run(f"empty={empty}")
 check("an empty file cannot pass", code == 1 and "hold:" in text and "9 of 9 felt moments" in text, text)
+
+# A file is not compared: in shadow the writer uploads nothing, so its `file` call is another moment than the runner's.
+def shifted(events, by):
+    out = []
+    for e in events:
+        d = json.loads(e["data"])
+        if e["event_name"] == "shadow.call" and d["method"] == "files.completeUploadExternal":
+            e = ev("shadow.call", int(e["occurred_at"][14:16]) * 60000 + int(e["occurred_at"][17:19]) * 1000 + int(e["occurred_at"][20:]) + by, "gateway", d | {"requested_at": d["requested_at"] + by})
+        out.append(e)
+    return out
+
+
+slow_file = file(shifted(turns(20, (-20, -5), more=True), 100))
+code, text = run(f"files={slow_file}")
+check("the writer later with a file neither rises nor holds: the row says it is not compared", code == 0 and "| `file` | file shown | warm | 19 | +90 | +90 | +90 |  |  | not compared: the runner uploads, the shadow does not |" in text
+      and "**files: pass: 20 turns compared, 0 `ready_lag` rows rise" in text, text)
+no_file = file([e for e in turns(20, (-20, -5), more=True) if not (e["event_name"] == "shadow.call" and "files." in e["data"])])
+code, text = run(f"files={no_file}")
+check("a file call the writer did not make is a parity row, not a lag nobody knows", "`ready_lag` is not known" not in text and "| `calls` | warm | files.completeUploadExternal | 19 | 19 |  |  |" in text, text)
+
+# A replay says how many turns it sent: a turn nobody answered is not in the rows, so only the count shows it.
+code, text = run("--turns", "all=20", f"all={full}")
+check("the turns sent are the turns compared: no hold", code == 0 and "**all: pass: 20 turns compared" in text, text)
+code, text = run("--turns", "all=21", f"all={full}")
+check("one turn sent and not compared is a hold, though 20 are enough", code == 1 and "**all: hold: 21 turns sent, 20 with calls on both sides. 20 turns compared" in text, text)
+
+# A replay with no network between host and platform can fail the writer, not pass the gate.
+code, text = run("--lower-bound", "no network between host and platform", f"all={full}")
+check("a lower bound never passes: its heading says why, and a cohort without a rise says so", code == 1 and text.startswith("## Lower bound, no network between host and platform")
+      and "**all: no rise (lower bound): 20 turns compared" in text and "**Lower bound, no network between host and platform: the gate is not passed by these rows.**" in text, text)
+code, text = run("--lower-bound", "no network between host and platform", f"ahead={good}")
+check("a lower bound still fails the writer on a rise", code == 1 and "**ahead: fail:" in text, text)
 
 for pipe in ("slack_chain", "slack_shadow"):
     q = slack_gate.cte(pipe, {"since": "2026-10-14 00:00:00", "until": "2026-10-15 00:00:00"})

@@ -32,6 +32,14 @@ start is unknown, or a runner call the writer's lag is not known for. After the 
 them: a felt moment that the runner's writer has no sample of anywhere, or whose ending call the thread writer has no
 paired sample of anywhere, is an evidence gap, and the gate is not passed with one. The two moments that end before
 either writer has a part (the acknowledgement, the model having the message) are labelled as not compared.
+
+A file is not compared either: outbound files stay on the runner's path, and in shadow the writer uploads nothing, so
+its `file` call is not the moment the runner's is (the runner has posted the bytes by then). The `file` rows are
+printed and said to be not compared; they neither rise nor hold, and a cohort with files is judged on its other moments.
+
+`--turns NAME=N` says how many turns a replay sent in cohort NAME: any other count of turns with calls on both sides
+is a hold, so a turn nobody answered shows. `--lower-bound WHY` heads the table with why it can only fail the writer
+(a replay with no network between host and platform): nothing passes under it, and it never exits zero.
 """
 import argparse
 import datetime
@@ -82,6 +90,8 @@ ENDS = {
     "other": "",
 }
 PARITY = ("turns", "calls", "order", "text")
+# Not compared: the writer uploads nothing in shadow and outbound files stay on the runner's path (029 4.8).
+APART = {"file": "not compared: the runner uploads, the shadow does not"}
 
 
 def cte(name: str, params: dict) -> str:
@@ -222,7 +232,7 @@ def lag(shadow: list[dict], baselines: list[list[dict]]) -> tuple[list[str], int
         aa = [f.get((r["split"], r["start"])) for f in floors]
         rise = []
         for k in ("p50", "p95"):
-            if r[k] is None or r[k] <= 0:
+            if r["split"] in APART or r[k] is None or r[k] <= 0:
                 continue
             # Every independent replay must justify the allowance. A missing row gives no allowance.
             bar = min((max(0, a[k]) if a and a[k] is not None else 0 for a in aa), default=0)
@@ -232,7 +242,7 @@ def lag(shadow: list[dict], baselines: list[list[dict]]) -> tuple[list[str], int
                 pending = True
         rises += bool(rise)
         figures = ", ".join(f"{signed(a['p50'])} / {signed(a['p95'])} (n {a['n']})" if a else "missing" for a in aa)
-        rows.append([f"`{r['split']}`", ENDS.get(r["split"], ""), r["start"], str(r["n"]), signed(r["p50"]), signed(r["p95"]), signed(r["max"]), str(r["missing"] or ""), figures, ", ".join(rise)])
+        rows.append([f"`{r['split']}`", ENDS.get(r["split"], ""), r["start"], str(r["n"]), signed(r["p50"]), signed(r["p95"]), signed(r["max"]), str(r["missing"] or ""), figures, APART.get(r["split"]) or ", ".join(rise)])
     if not rows:
         rows = [["", "", "", "0", "", "", "", "", "", ""]]
     return table(["Writer call (`ready_lag`)", "Ends", "Start", "Samples", "p50", "p95", "max", "Missing", "A/A p50 / p95", "Rise"], rows, 3), rises, pending
@@ -248,7 +258,7 @@ def parity(shadow: list[dict]) -> tuple[list[str], int]:
     return table(["Measure (`slack_shadow`)", "Start", "Split", "n", "Missing", "Extra", "Differ"], rows, 3), off
 
 
-def cohort(name: str, source: str, params: dict, seconds: list[tuple[str, str, str]] | None = None) -> tuple[str, bool, dict]:
+def cohort(name: str, source: str, params: dict, seconds: list[tuple[str, str, str]] | None = None, sent: int | None = None) -> tuple[str, bool, dict]:
     """A cohort's section, whether it passes (enough turns on both sides, no hold, no rise, nothing unalike), and what it saw of each felt moment."""
     read = reader(source)
     chain, shadow = read("slack_chain", params), read("slack_shadow", params)
@@ -284,9 +294,11 @@ def cohort(name: str, source: str, params: dict, seconds: list[tuple[str, str, s
         holds.append("incomplete ready_lag percentiles")
     if compared < ENOUGH:
         holds.append(f"{compared} turns with calls on both sides, fewer than {ENOUGH}")
+    if sent is not None and compared != sent:
+        holds.append(f"{sent} turns sent, {compared} with calls on both sides")
     if any(r["start"] == "unknown" for r in shadow):
         holds.append("writer calls for a turn whose start is unknown (the `unknown` rows)")
-    if unpaired := sum(r["missing"] for r in shadow if r["measure"] == "ready_lag"):
+    if unpaired := sum(r["missing"] for r in shadow if r["measure"] == "ready_lag" and r["split"] not in APART):
         holds.append(f"`ready_lag` is not known for {unpaired} runner calls")
     counts = f"{compared} turns compared, {rises} `ready_lag` rows rise, {off} parity rows differ"
     if compared <= 0 and not unknown and not seconds:
@@ -300,7 +312,7 @@ def cohort(name: str, source: str, params: dict, seconds: list[tuple[str, str, s
     out = [f"### {name}", "", f"{where}, {params['since']} to {params['until']} UTC (exclusive){given}; ms, exact percentiles; {said}.", "",
            *felt(chain), "", *lags, "", *par, "", f"**{name}: {verdict}.**", ""]
     seen = {m: (sum(r["n"] for r in chain if r["moment"] == m),
-                sum(r["n"] - r["missing"] for r in shadow if r["measure"] == "ready_lag" and r["split"] in WRITER[m]) if m in WRITER else None) for m, _ in FELT}
+                sum(r["n"] - r["missing"] for r in shadow if r["measure"] == "ready_lag" and r["split"] in WRITER[m]) if m in WRITER and not set(WRITER[m]) & set(APART) else None) for m, _ in FELT}
     return "\n".join(out), verdict.startswith("pass"), seen
 
 
@@ -310,10 +322,11 @@ def evidence(seen: list[dict]) -> tuple[list[str], int]:
     rows, gaps = [], 0
     for moment, label in FELT:
         old = sum(s[moment][0] for s in seen)
-        new = sum(s[moment][1] for s in seen) if moment in WRITER else None
+        apart = next((APART[k] for k in WRITER.get(moment, ()) if k in APART), None)
+        new = sum(s[moment][1] for s in seen) if moment in WRITER and not apart else None
         gap = [side for side, n in (("no sample under the runner's writer", old), ("no paired call of the thread writer", new)) if n == 0]
         gaps += bool(gap)
-        said = "**evidence gap**: " + ", ".join(gap) if gap else "" if moment in WRITER else "not compared: no writer call ends it, so it does not depend on the writer"
+        said = "**evidence gap**: " + ", ".join(gap) if gap else apart if apart else "" if moment in WRITER else "not compared: no writer call ends it, so it does not depend on the writer"
         rows.append([f"{label}, `{moment}`", ", ".join(f"`{k}`" for k in WRITER.get(moment, ())) or "no writer call", str(old), "" if new is None else str(new), said])
     return table(["Moment", "Ended by", "Samples", "Paired writer calls", "Evidence"], rows, 2), gaps
 
@@ -325,6 +338,8 @@ def main(argv: list[str]) -> int:
     p.add_argument("--param", action="append", default=[], metavar="NAME=VALUE", help="a pipe parameter for both pipes: writer_since, org_id, include_synthetic")
     p.add_argument("cohorts", nargs="+", metavar="NAME=SOURCE[@SINCE/UNTIL]", help="SOURCE: an events file, or `production`")
     p.add_argument("--aa", action="append", default=[], metavar="NAME=SOURCE[@SINCE/UNTIL]", help="a repeat of cohort NAME against itself. Supply twice to confirm positive allowances")
+    p.add_argument("--turns", action="append", default=[], metavar="NAME=N", help="how many turns the replay sent in cohort NAME: another count compared is a hold")
+    p.add_argument("--lower-bound", metavar="WHY", help="why these rows can fail the writer but not pass the gate, e.g. 'no network between host and platform'")
     a = p.parse_args(argv)
     extra = dict(x.split("=", 1) for x in a.param)
 
@@ -342,17 +357,25 @@ def main(argv: list[str]) -> int:
     cohorts = [spec(x) for x in a.cohorts]
     if unknown := set(seconds) - {name for name, *_ in cohorts}:
         p.error(f"--aa names no cohort: {', '.join(sorted(unknown))}")
+    sent = {name: int(n) for name, _, n in (x.partition("=") for x in a.turns)}
+    if unknown := set(sent) - {name for name, *_ in cohorts}:
+        p.error(f"--turns names no cohort: {', '.join(sorted(unknown))}")
     ok, seen = True, []
+    if a.lower_bound:
+        print(f"## Lower bound, {a.lower_bound}\n\nA rise in these rows fails the writer; no rise does not pass the gate. `pass` below reads `no rise`.\n")
     for name, source, since, until in cohorts:
-        text, passed, saw = cohort(name, source, extra | {"since": since, "until": until}, seconds.get(name))
+        text, passed, saw = cohort(name, source, extra | {"since": since, "until": until}, seconds.get(name), sent.get(name))
+        if a.lower_bound:
+            text = text.replace(f"**{name}: pass:", f"**{name}: no rise (lower bound):")
         print(text)
         ok = ok and passed
         seen.append(saw)
     rows, gaps = evidence(seen)
     print("\n".join(["### Evidence, over " + ", ".join(name for name, *_ in cohorts), "", *rows, "",
                      f"**{gaps} of {len(FELT)} felt moments have an evidence gap: the gate is not passed.**" if gaps else "**Every felt moment has samples, and each one a writer call ends has them on both sides.**", ""]))
-    ok = ok and gaps == 0
-    return 0 if ok else 1
+    if a.lower_bound:
+        print(f"**Lower bound, {a.lower_bound}: the gate is not passed by these rows.**\n")
+    return 0 if ok and gaps == 0 and not a.lower_bound else 1
 
 
 if __name__ == "__main__":
