@@ -895,9 +895,11 @@ async function operatorComputer(
 
 /**
  * An operator moves an organization's Computer beside the hosts (design 029), or reads where a move
- * stands. GET: both objects' move status and stored bytes. POST: the new object takes the old one's
- * place; it refuses while a turn runs unless `force=1`, and `back=1` takes back a move that has not
- * gone live. Each step is safe to ask for again.
+ * stands. GET: both objects' move status and stored bytes, the new one "absent" until a move was asked
+ * for (a read makes no object); with `id=1`, only the two objects' ids, to tell from the namespace's
+ * listing which organizations have an object at all. POST: the new object takes the old one's place;
+ * it refuses while a turn runs unless `force=1`; `back=1` takes back a move that has not gone live;
+ * `empty=1` deletes the frozen object's rows, a week after its freeze. Each step is safe to ask for again.
  */
 async function operatorComputerMove(
   request: Request,
@@ -914,16 +916,22 @@ async function operatorComputerMove(
   const admin = { accountId };
   if (!env.COMPUTERS) return problem(503, "not_configured", "Computers are not configured");
   const to = movedName(admin.accountId);
+  if (request.method === "GET" && url.searchParams.get("id") === "1") {
+    const namespace = env.COMPUTERS as unknown as DurableObjectNamespace;
+    return json({ old: namespace.idFromName(admin.accountId).toString(), new: namespace.idFromName(to).toString() });
+  }
   const status = () => moveStatusOf(env, admin.accountId);
   // A read makes nothing: the new name is "absent" until a move was asked for.
   if (request.method === "GET") return json(await status());
   const back = url.searchParams.get("back") === "1";
   if (back && (await status()).new === "absent") return json({ error: "move: not arriving", ...(await status()) }, { status: 409 });
-  if (!back) await computerOf(env, admin.accountId, true).moveAsked(to);
+  const empty = url.searchParams.get("empty") === "1";
+  if (!back && !empty) await computerOf(env, admin.accountId, true).moveAsked(to);
   // Either end aborts its instance once its state is stored, which fails the call that asked: asked again on a fresh stub, it answers what happened.
   for (let tries = 1; ; tries++) {
     try {
-      if (back) await computerOf(env, to, true).moveBack();
+      if (empty) await computerOf(env, admin.accountId, true).moveEmpty();
+      else if (back) await computerOf(env, to, true).moveBack();
       else await computerOf(env, to, true).moveArrive(admin.accountId, url.searchParams.get("force") === "1");
       return json(await status());
     } catch (error) {

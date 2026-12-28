@@ -46,11 +46,15 @@ export interface Arrival {
 /** What an object says of itself in a move. `asked`: a move to that name was asked for on this, the old, object. */
 export interface MoveStatus extends MoveState {
   asked: string | null;
+  /** When this frozen object's copied rows were deleted (`moveEmpty`); after it there is no way back. */
+  emptiedAt: number | null;
   arrival: Arrival | null;
   storedBytes: number;
 }
 
 const PAGE_BYTES = 8 * 1024 * 1024;
+/** How long a frozen object keeps its rows: the one whole copy of the organization as it was, should the new object prove wrong. */
+export const EMPTY_AFTER_MS = 7 * 24 * 3_600_000;
 const FREEZE_TRIES = 4;
 
 const read = (sql: SqlStorage, key: string): string | null => {
@@ -147,8 +151,29 @@ export async function moveFreeze(ctx: DurableObjectState, state: MoveState, to: 
   return "frozen";
 }
 
+/**
+ * A frozen object's rows deleted, the quiet period after its freeze over and the new object live (`live`
+ * asks it). What stays is `_move`: the object goes on answering `moved` until the deploy that stops asking
+ * the old name, after which it is destroyed. Asked again, it answers the time it was emptied.
+ */
+export async function moveEmpty(ctx: DurableObjectState, state: MoveState, live: () => Promise<boolean>, now = Date.now()): Promise<number> {
+  const sql = ctx.storage.sql;
+  if (!state.movedTo) throw new Error("move: not frozen");
+  const emptied = read(sql, "emptiedAt");
+  if (emptied) return Number(emptied);
+  const frozenAt = Number(read(sql, "frozenAt") ?? now);
+  if (now - frozenAt < EMPTY_AFTER_MS) throw new Error(`move: frozen ${Math.floor((now - frozenAt) / 3_600_000)} h ago, emptied after ${EMPTY_AFTER_MS / 3_600_000} h`);
+  if (!(await live())) throw new Error("move: the new object is not live");
+  // Stored first: from here the object cannot be thawed, whether or not every table is yet empty.
+  write(sql, "emptiedAt", String(now));
+  await ctx.storage.sync();
+  for (const table of moveTables(sql)) sql.exec(`DELETE FROM ${quoted(table.name)}`);
+  return now;
+}
+
 /** A freeze taken back, before the new object went live: the old object is in use again. */
 export async function moveThaw(ctx: DurableObjectState, state: MoveState): Promise<void> {
+  if (read(ctx.storage.sql, "emptiedAt")) throw new Error("move: emptied, no way back");
   ctx.storage.sql.exec("DELETE FROM _move WHERE key IN ('movedTo', 'frozenAt')");
   state.movedTo = null;
   await ctx.storage.sync();
@@ -197,7 +222,7 @@ export async function moveArrive(
   if (state.movedTo && state.movedTo !== from) throw new Error(`${MOVED}${state.movedTo}`);
   if (state.movedTo) {
     // A move taken back and asked for again: this object stops pointing at the old one and starts over.
-    sql.exec("DELETE FROM _move WHERE key IN ('movedTo', 'frozenAt')");
+    sql.exec("DELETE FROM _move WHERE key IN ('movedTo', 'frozenAt', 'emptiedAt')");
     state.movedTo = null;
   }
   if (!state.arrivingFrom) {

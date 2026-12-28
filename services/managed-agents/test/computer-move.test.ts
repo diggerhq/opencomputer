@@ -170,6 +170,22 @@ describe("moving a Computer under the rule's name", () => {
     expect(await computer(`machine:${org}`).moveStatus()).toMatchObject({ arrivingFrom: org, arrival: null });
   });
 
+  it("a frozen object is emptied a week after its freeze, once the new one is live, and not before", async () => {
+    const org = "org_move_empty";
+    await seed(org, "idle");
+    await arrive(org);
+    const moved = await dump(`machine:${org}`);
+    expect(await failure(() => computer(org).moveEmpty())).toContain("move: frozen 0 h ago");
+    await inside(org, (_instance, state) => state.storage.sql.exec("UPDATE _move SET value = ? WHERE key = 'frozenAt'", String(Date.now() - 8 * 24 * 3_600_000)));
+    expect(await computer(org).moveEmpty()).toBeGreaterThan(0);
+    const left = await dump(org);
+    expect(Object.values(left).every((rows) => rows === "[]")).toBe(true);
+    // It still answers `moved`, the new object is untouched, and the freeze can no longer be taken back.
+    expect(await failure(() => computer(org).operatorStatus(org))).toContain(`computer_moved:machine:${org}`);
+    expect(await dump(`machine:${org}`)).toEqual(moved);
+    expect(await failure(() => computer(org).moveThaw())).toContain("move: emptied");
+  });
+
   it("reading a move's status makes no object under the new name", async () => {
     const org = "org_move_read";
     await seed(org, "idle");

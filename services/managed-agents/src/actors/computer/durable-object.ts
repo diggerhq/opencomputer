@@ -135,7 +135,7 @@ import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, un
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
 import { POOL_OBJECT, isPoolId } from "../../ids/computer-names.js";
 import { besideHosts } from "../../deployment-region.js";
-import { ARRIVING, behindTheDoor, MOVED, moveArrive, moveBack, moveFreeze, movePage, moveState, moveTables, moveThaw, type Arrival, type MovePage, type MoveSource, type MoveState, type MoveStatus, type MoveTable } from "./move.js";
+import { ARRIVING, behindTheDoor, MOVED, moveArrive, moveBack, moveEmpty, moveFreeze, movePage, moveState, moveTables, moveThaw, type Arrival, type MovePage, type MoveSource, type MoveState, type MoveStatus, type MoveTable } from "./move.js";
 import { ComputerPool, type PoolClaim, type PoolProbeResult, type PoolSlot, type PoolSlotStatus, SLOT_PROBE_TIMEOUT_MS, poolSize } from "../computer-pool/pool.js";
 import { ComputerPreviews } from "./previews.js";
 import { workspaceFile } from "./workspace-file.js";
@@ -798,6 +798,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (this.move!.movedTo) await moveThaw(this.ctx, this.move!);
   }
 
+  /** This frozen object's rows deleted, a week after its freeze and with the new object live (move.ts `moveEmpty`). */
+  async moveEmpty(): Promise<number> {
+    return moveEmpty(this.ctx, this.move!, async () => {
+      const next = await this.exactly(this.move!.movedTo!).moveStatus();
+      return !!next.arrival && !next.movedTo && !next.arrivingFrom;
+    });
+  }
+
   /**
    * This object, new and empty, takes the place of `from`. The instance is aborted once it is live,
    * so what it holds in memory is built again from the copied tables; the caller asks again on a
@@ -851,7 +859,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const sql = this.ctx.storage.sql;
     const stored = (key: string) => [...sql.exec<{ value: string }>("SELECT value FROM _move WHERE key = ?", key)][0]?.value ?? null;
     const arrival = stored("arrival");
-    return { movedTo: this.move!.movedTo, arrivingFrom: this.move!.arrivingFrom, asked: stored("asked"), arrival: arrival ? (JSON.parse(arrival) as Arrival) : null, storedBytes: sql.databaseSize };
+    const emptied = stored("emptiedAt");
+    return { movedTo: this.move!.movedTo, arrivingFrom: this.move!.arrivingFrom, asked: stored("asked"), emptiedAt: emptied ? Number(emptied) : null, arrival: arrival ? (JSON.parse(arrival) as Arrival) : null, storedBytes: sql.databaseSize };
   }
 
   // ------------------------------------------------------------------ settings
@@ -3959,5 +3968,5 @@ const MOVE_REFUSED_IN: ReadonlySet<string> = new Set(["provisioning", "resizing"
 behindTheDoor(
   ComputerDurableObject.prototype,
   (self) => (self as unknown as { move?: MoveState }).move,
-  ["moveAsked", "moveFreeze", "moveTables", "movePage", "moveThaw", "moveArrive", "moveBack", "moveStatus", "exactly", "alarm", "fetch", "webSocketMessage", "webSocketClose", "webSocketError", "setting"],
+  ["moveAsked", "moveEmpty", "moveFreeze", "moveTables", "movePage", "moveThaw", "moveArrive", "moveBack", "moveStatus", "exactly", "alarm", "fetch", "webSocketMessage", "webSocketClose", "webSocketError", "setting"],
 );
