@@ -66,7 +66,7 @@ async function main() {
   console.log(`daily look: ${HOURS} h to ${fmt(end)} UTC`);
   for (const uid of DAILY) {
     const r = rules.get(uid);
-    if (!r) { console.log(`${uid}: not defined in rules.json`); continue; }
+    if (!r) { console.log(`BLIND ${uid}: not defined in rules.json`); continue; }
     const window = r.data[0].relativeTimeRange.from;
     const widen = WIDEN[uid]?.to;
     const step = Math.max(3600, widen ?? window);
@@ -75,7 +75,8 @@ async function main() {
     const limit = ev.params[0] * scale;
     const over = (v) => v !== null && (ev.type === 'gt' ? v > limit : v < limit);
     let n = 0, empty = 0, bad = 0, worst = null, worstAt = null, last = null, errors = 0;
-    for (let at = end.getTime() - Math.floor((HOURS * 3600) / step - 1) * step * 1000; at <= end.getTime(); at += step * 1000) {
+    // Always the point at `end`, even when the check's window is longer than --hours.
+    for (let at = end.getTime() - Math.max(0, Math.floor((HOURS * 3600) / step) - 1) * step * 1000; at <= end.getTime(); at += step * 1000) {
       const t0 = Date.now();
       try {
         const v = await query(asOf(r.data[0].model.rawSql, fmt(new Date(at)), widen));
@@ -93,7 +94,7 @@ async function main() {
     }
     const show = (v) => (v === null ? 'no data' : Number(v.toPrecision(4)));
     console.log(
-      `${bad ? 'OVER ' : errors || empty ? 'BLIND' : 'ok   '}${uid} (${r.title}${widen ? `, window widened to ${widen} s` : ''}): ` +
+      `${bad ? 'OVER  ' : errors || empty || !n ? 'BLIND ' : 'ok    '}${uid} (${r.title}${widen ? `, window widened to ${widen} s` : ''}): ` +
         `${bad}/${n} points ${ev.type === 'gt' ? '>' : '<'} ${limit}; worst ${show(worst)}${worstAt ? ` at ${fmt(new Date(worstAt))}` : ''}; latest ${show(last)}` +
         (empty ? `; no data at ${empty} points (too few rows, or the source is silent)` : '') +
         (errors ? `; ${errors} queries failed` : ''),
