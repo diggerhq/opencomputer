@@ -20,18 +20,20 @@ import net from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
-import { type GitHubToken, HOST_RUN, HOST_TOKEN_SOCKET, type HostToGateway, RUNNER_TOKEN_DIR, type TokenKind } from '../protocol.js';
+import { type GitHubToken, HOST_RUN, HOST_TOKEN_SOCKET, RUNNER_TOKEN_DIR, type TokenKind } from '../protocol.js';
+import type { HostToGateway } from '../gateway-protocol.js';
 import { type RunRoot, lines, tokenSocketFor } from '../ipc.js';
 import type { Telemetry } from '../telemetry/emitter.js';
+import { traceFields } from './trace.js';
 
 export interface TokenRelay {
   /** A token from the gateway, cached until 5 minutes before it expires. */
-  request(sessionKey?: string, repos?: string[], kind?: TokenKind, history?: string): Promise<GitHubToken>;
+  request(sessionId?: string, repos?: string[], kind?: TokenKind, history?: string): Promise<GitHubToken>;
   /** The gateway's `token` answer. */
   answer(m: { id: string; result?: GitHubToken; error?: string }): void;
   /**
    * Listen on a token socket: one JSON line in ({repos?, kind?}), one out ({token, expiresAt} | {error}).
-   * `session`: the session asking, for a runner's own socket; a `sessionKey` in the request is ignored.
+   * `session`: the session asking, for a runner's own socket; a session named in the request is ignored.
    */
   serve(socket: string, session?: () => string | undefined): net.Server;
   /**
@@ -66,17 +68,16 @@ export function freshTokenDir(run: RunRoot) {
 /** Kinds a session may ask for besides GitHub tokens: org-wide credentials the gateway mints for the organization. */
 const ORG_KINDS = new Set<unknown>(['opencomputer', 'automation-repo', 'memory-repo'] satisfies TokenKind[]);
 
-/** `ask` sends to the gateway and returns false when it is not connected. `idOf`: the `cs_` id of the session with this key, which its tokens are kept by. */
-export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => boolean, tm: Telemetry, idOf: (sessionKey: string) => string | undefined = () => undefined): TokenRelay {
+/** `ask` sends to the gateway and returns false when it is not connected. */
+export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => boolean, tm: Telemetry): TokenRelay {
   /** The runners' sockets being served, by path. */
   const served = new Map<string, { close(): void }>();
   const waiters = new Map<string, (m: { result?: GitHubToken; error?: string }) => void>();
   const tokens = new Map<string, Promise<GitHubToken>>();
 
-  function request(sessionKey?: string, repos?: string[], kind: TokenKind = 'github', history?: string): Promise<GitHubToken> {
-    const sessionId = sessionKey && idOf(sessionKey);
-    const names = { session_key: sessionKey, ...(sessionId && { gateway_session_id: sessionId }) };
-    const k = `${kind}|${sessionId ?? sessionKey ?? ''}|${[...(repos ?? [])].sort().join(',')}|${history ?? ''}`;
+  function request(sessionId?: string, repos?: string[], kind: TokenKind = 'github', history?: string): Promise<GitHubToken> {
+    const names = traceFields({ sessionId: sessionId ?? '' });
+    const k = `${kind}|${sessionId ?? ''}|${[...(repos ?? [])].sort().join(',')}|${history ?? ''}`;
     const data = { repos: repos?.length ?? 0, kind };
     const cached = tokens.get(k);
     if (cached) {
@@ -95,7 +96,7 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
         waiters.delete(id);
         m.result ? resolve(m.result) : reject(new Error(m.error ?? 'no token'));
       });
-      if (!ask({ t: 'token', id, sessionKey, repos, ...(kind !== 'github' && { kind }), ...(history && { history }) })) {
+      if (!ask({ t: 'token', id, ...(sessionId && { sessionId }), repos, ...(kind !== 'github' && { kind }), ...(history && { history }) })) {
         clearTimeout(timer);
         waiters.delete(id);
         reject(new Error('gateway not connected'));

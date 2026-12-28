@@ -10,8 +10,8 @@
 // - A runner's caller at the proxy is its runner id (`single` when runners are
 //   not systemd units, `-identity=single`). One caller serves one session from
 //   its bind to its release; a spare's session key is `spare/<id>`.
-// - Sessions are kept by `cs_` id (session-index.ts). The proxy is told
-//   `proxyName` (model-proxy.ts), still the key: what the wire release changes.
+// - Sessions are kept by `cs_` id (session-index.ts), which is also their name
+//   at the proxy (its `sessionKey`).
 // - A caller the proxy holds under another name is released, then bound, on
 //   the same connection: the proxy takes frames in order, holds a request that
 //   falls between the two, and lets a stream in flight end on its credential.
@@ -19,11 +19,10 @@
 //   of its own session, or its own spare name, is released: outside a
 //   container such a runner says itself whether it is a spare and which
 //   session it serves, and one that says another's stays refused
-//   (`caller_in_use`). The gateway's key for a session replaces the one a found
-//   runner said, so a runner cannot keep its name and take another's id.
-// - A session's route is the last one its own `deliver`, `start` or `model`
-//   carried, else `models[harness]` from the last `welcome` or `credentials`,
-//   else none, which is bound as a refusal. Nothing is persisted: a runner
+//   (`caller_in_use`).
+// - A session's route is the last one its own `api`, `start` or `model`
+//   carried (`default` drops it), else `models[harness]` from the last
+//   `welcome` or `credentials`, else none, which is bound as a refusal. Nothing is persisted: a runner
 //   found again after a host restart keeps the binding the proxy holds until
 //   its session's route arrives with a delivery, a `model` frame or a call of
 //   the session API (`called`, which settles it on `models` as a delivery
@@ -50,14 +49,16 @@ import { existsSync } from 'node:fs';
 import type net from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import { MODEL_SOCKET } from '../protocol.js';
-import type { GatewayToHost, HarnessName, HostCredentials, HostToGateway, HostToRunner, ModelProfile, ModelRoute, ModelRoutes } from '../protocol.js';
+import type { HarnessName, HostCredentials, HostToRunner, ModelProfile } from '../protocol.js';
+import type { GatewayToHost, HostToGateway, ModelRoute as SentRoute, ModelRoutes } from '../gateway-protocol.js';
 import { isEventName } from '../telemetry/catalog.js';
 import type { Telemetry } from '../telemetry/emitter.js';
 import { send } from '../ipc.js';
 import { log } from '../log.js';
 import { spareKind } from '../model-key.js';
-import { type ModelProxy, modelProxy, type ProxyBind, type ProxyHello, type ProxyEvent, type ProxyOptions, proxyName } from './model-proxy.js';
-import { type SessionNames, idOf, sessionIndex } from './session-index.js';
+import { type ModelProxy, modelProxy, type ProxyBind, type ProxyHello, type ProxyEvent, type ProxyOptions } from './model-proxy.js';
+import { isSessionId } from '../session-ids.js';
+import { type SessionNames, sessionIndex } from './session-index.js';
 import { traceFields } from './trace.js';
 
 export const NO_MODEL_CREDENTIAL = 'No model credential is configured for this computer.';
@@ -112,12 +113,13 @@ export interface HostModelAccessDeps {
   proxy?: ProxyOptions;
 }
 
+/** A route as the host keeps it: `default` is having none of one's own. */
+type ModelRoute = ModelRoutes[HarnessName];
+
 export type HostModelAccess = ReturnType<typeof hostModelAccess>;
 
 /** Only `c`'s Slack fields, whatever else a gateway sent: no runner gets a model credential's value. */
-export function slackOnly({ slackBotToken, slackBotUserId, teamId }: HostCredentials): HostCredentials {
-  return { slackBotToken, slackBotUserId, ...(teamId !== undefined && { teamId }) };
-}
+export const slackOnly = ({ slack }: HostCredentials): HostCredentials => ({ slack });
 
 /** What the host knows of a session's model. */
 interface ModelSession extends SessionNames {
@@ -125,8 +127,6 @@ interface ModelSession extends SessionNames {
   route?: ModelRoute;
   /** Its runner, found after a host restart, while its route has not arrived yet. */
   found?: string;
-  /** The credentials its runner was last delivered, for a C4 push. */
-  last?: HostCredentials;
 }
 
 /** What the host has bound a caller to. */
@@ -147,12 +147,7 @@ interface Held {
 type Resolved = ({ profile: string; vars: Record<string, string>; key: string } | { mode: 'refuse'; reason: string }) & { switching?: true };
 
 /** Its name at the proxy. */
-const nameOf = (h: Held) => (h.session ? proxyName(h.session) : SPARE + h.id);
-/**
- * Whether the proxy's `name` is `s`'s, whichever of its names a host bound it by: the one before the wire release (its key),
- * or that one, which a rollback leaves behind (its id). The key goes from here once the floor is 9 (W1b).
- */
-const isNameOf = (name: string, s: SessionNames) => name === s.key || name === idOf(s);
+const nameOf = (h: Held) => h.session?.sessionId ?? SPARE + h.id;
 
 export function hostModelAccess(o: HostModelAccessDeps) {
   const sessions = sessionIndex<ModelSession>();
@@ -167,18 +162,11 @@ export function hostModelAccess(o: HostModelAccessDeps) {
   let downLogged = false;
 
   const callerOf = (id: string) => (o.single ? 'single' : id);
-  /**
-   * The session's entry, made when it is new. One found by its key takes the id `s` says: a thread's row can get a new one, and keeps its route.
-   * One found by its id takes the key `s` says, unless `s` is a found runner's own word (`said`): its key may be one a found runner said.
-   */
-  function entry(s: SessionNames, said = false): ModelSession {
-    const x = sessions.find(s) ?? { key: s.key };
-    const id = idOf(s);
-    const rekey = !said && x.key !== s.key;
-    if (sessions.has(x) && (!id || id === idOf(x)) && !rekey) return x;
-    sessions.remove(x);
-    x.sessionId = id;
-    if (rekey) x.key = s.key;
+  /** The session's entry, made when it is new. */
+  function entry({ sessionId }: SessionNames): ModelSession {
+    const known = sessions.find({ sessionId });
+    if (known) return known;
+    const x: ModelSession = { sessionId };
     sessions.add(x);
     return x;
   }
@@ -207,7 +195,7 @@ export function hostModelAccess(o: HostModelAccessDeps) {
     const was = named.get(caller);
     const name = nameOf(h);
     if (was !== undefined && was !== name) {
-      const own = was === SPARE + h.id || (!!h.session && isNameOf(was, h.session));
+      const own = was === SPARE + h.id || was === h.session?.sessionId;
       if (h.found && !o.single && !own) return; // the proxy refuses the bind
       release(caller);
     }
@@ -220,12 +208,11 @@ export function hostModelAccess(o: HostModelAccessDeps) {
     if (!h) return Promise.resolve(false);
     const { switching: _, ...b } = h.refused ? ({ mode: 'refuse', reason: h.refused } as Resolved) : resolve(h.session, h.harness);
     rename(caller, h);
-    const key = h.session?.key; // the gateway's name for what this bind is sent under: the entry's key can change before its answer
     const p = proxy.bind({ caller, sessionKey: nameOf(h), ...b } as ProxyBind).then((a): boolean | Promise<boolean> => {
       if (held.get(caller) !== h) return false;
       if (a.bound) {
         if (h.session) {
-          o.toGateway({ t: 'model-bound', sessionKey: key!, ...('profile' in b ? { mode: 'profile', profile: b.profile, key: b.key } : { mode: 'refuse' }) });
+          o.toGateway({ t: 'model-bound', sessionId: h.session.sessionId, ...('profile' in b ? { mode: 'profile', profile: b.profile, key: b.key } : { mode: 'refuse' }) });
           tell(h.session);
         }
         return 'profile' in b;
@@ -234,7 +221,7 @@ export function hostModelAccess(o: HostModelAccessDeps) {
       if (a.code === 'proxy_unavailable' || a.code === 'timeout') return false;
       if (!('profile' in b)) return log.warn(`caller ${caller}: the model proxy refused to bind ${nameOf(h)} as refused (${a.code})`), false;
       log.warn(`session ${nameOf(h)}: the model proxy refused its credential (${a.code}); its requests are refused`);
-      o.tm.emit('model.profile_refused', { ...(h.session ? traceFields(h.session) : { session_key: nameOf(h) }), provider: b.profile, outcome: 'failed', data: { caller, code: a.code } });
+      o.tm.emit('model.profile_refused', { ...traceFields(h.session ?? { sessionId: '' }), provider: b.profile, outcome: 'failed', data: { caller, code: a.code } });
       h.refused = proxyRefused(a.code);
       return bind(caller).then(() => false);
     });
@@ -263,7 +250,7 @@ export function hostModelAccess(o: HostModelAccessDeps) {
   /** Push `x`'s live runner what it knows of its route now: C4, or why it has none. */
   function tell(x: ModelSession) {
     const l = live(x);
-    const c = l && forRunner(x, x.last ?? o.creds(), l.h.harness);
+    const c = l && forRunner(x, o.creds(), l.h.harness);
     if (c) send(l.r.sock, { t: 'credentials', credentials: c } satisfies HostToRunner);
   }
 
@@ -288,14 +275,15 @@ export function hostModelAccess(o: HostModelAccessDeps) {
     for (const [x, b] of before) changed(x, b);
   }
 
-  /** `x`'s own route arrived (`route` may be absent: a delivery without one, which settles a found runner on `models`). */
-  function routed(x: ModelSession, route: ModelRoute | undefined) {
+  /** `x`'s own route arrived: `default` drops it; absent (a call without one) it stays, and a found runner without any is settled on `models`. */
+  function routed(x: ModelSession, sent: SentRoute | undefined) {
+    const route = sent?.mode === 'default' ? undefined : sent;
     if (x.found !== undefined) {
       x.found = undefined;
-      if (route) x.route = route;
+      if (sent) x.route = route;
       const r = o.runner(x);
       if (r) void hold({ id: r.id, session: x, harness: r.harness ?? 'claude', found: true });
-    } else if (route) update([x], () => (x.route = route));
+    } else if (sent) update([x], () => (x.route = route));
   }
 
   /** The proxy's binding `b` is on `route`'s credential (a refusal is any refusal). */
@@ -314,7 +302,7 @@ export function hostModelAccess(o: HostModelAccessDeps) {
       if (x.found === undefined) continue;
       const r = o.runner(x);
       const b = r && at.get(callerOf(r.id));
-      if (!r || (b && (!isNameOf(b.sessionKey, x) || !on(b, models[r.harness ?? 'claude'])))) continue;
+      if (!r || (b && (b.sessionKey !== x.sessionId || !on(b, models[r.harness ?? 'claude'])))) continue;
       routed(x, undefined);
     }
   }
@@ -329,9 +317,9 @@ export function hostModelAccess(o: HostModelAccessDeps) {
     const r = refused ? { reason: refused } : resolve(x, harness);
     if ('reason' in r) return { ...slack, model: { refused: r.reason } };
     const route = routeOf(x, harness) as Extract<ModelRoute, { mode: 'profile' }>;
-    const { profile, key: k, owner, maxModel } = route;
+    const { profile, key: k, maxModel } = route;
     const h = harnessOf(route, harness);
-    return { ...slack, model: { profile, key: k, harness: h, owner, maxModel, endpoint: { unixSocket: o.modelSocket || MODEL_SOCKET }, placeholder: proxy.hello.placeholder } };
+    return { ...slack, model: { profile, key: k, harness: h, maxModel, endpoint: { unixSocket: o.modelSocket || MODEL_SOCKET }, placeholder: proxy.hello.placeholder } };
   }
 
   function profiles(): ModelProfile[] | undefined {
@@ -349,7 +337,7 @@ export function hostModelAccess(o: HostModelAccessDeps) {
 
   function relay(e: ProxyEvent) {
     const f = proxyEventFields(e);
-    const x = e.session_key === undefined ? undefined : sessions.find({ key: e.session_key });
+    const x = e.session_key === undefined ? undefined : sessions.find({ sessionId: e.session_key });
     if (f) o.tm.emit(e.name as never, { ...f, ...(x && traceFields(x)) } as never, e.at);
   }
 
@@ -374,9 +362,9 @@ export function hostModelAccess(o: HostModelAccessDeps) {
         if (up) downLogged = false;
         recheck();
       },
-      observed({ caller: _, ...m }) {
-        // The gateway's name for it, whichever of its names the proxy holds.
-        if (!m.sessionKey.startsWith(SPARE)) o.toGateway({ t: 'model-observed', ...m, sessionKey: sessions.find({ key: m.sessionKey })?.key ?? m.sessionKey });
+      observed({ caller: _, sessionKey: sessionId, ...m }) {
+        // Not a spare's, nor one still bound under what a release before 9 called its session.
+        if (isSessionId(sessionId)) o.toGateway({ t: 'model-observed', ...m, sessionId });
       },
       event: relay,
     },
@@ -401,7 +389,7 @@ export function hostModelAccess(o: HostModelAccessDeps) {
     profiles,
     /** Runner `id`, on `harness`, now serves session `s`: bind it, unless it was found after a restart (its route comes later). */
     registered(s: SessionNames, id: string, harness: HarnessName = 'claude', found = false) {
-      const x = entry(s, found);
+      const x = entry(s);
       if (found) return void ((x.found = id), settleFound([x]));
       launched.add(id);
       const h = held.get(callerOf(id));
@@ -422,13 +410,12 @@ export function hostModelAccess(o: HostModelAccessDeps) {
       const x = sessions.find(s);
       if (x) await answered(x);
     },
-    /** A delivery's credentials and route for session `s` on `harness`: binds any change, resolves to what its runner gets. */
-    async delivered(s: SessionNames, c: HostCredentials | undefined, route: ModelRoute | undefined, harness: HarnessName = 'claude') {
+    /** The route a start carried for session `s` on `harness`: binds any change, resolves to the credentials its runner gets. */
+    async delivered(s: SessionNames, route: SentRoute | undefined, harness: HarnessName = 'claude') {
       const x = entry(s);
-      if (c) x.last = c;
       routed(x, route);
       await answered(x);
-      return forRunner(x, c, harness);
+      return forRunner(x, o.creds(), harness);
     },
     /** A call of the session API is about to reach the session's live runner, with no delivery: settle a found runner as a delivery without a route would; settles once its bind was answered. */
     async called(s: SessionNames) {
@@ -437,7 +424,7 @@ export function hostModelAccess(o: HostModelAccessDeps) {
       routed(x, undefined);
       await answered(x);
     },
-    /** Credentials as the session's runner (on `harness`, else its live runner's; key '' for a spare) gets them: Slack's, plus C4. */
+    /** Credentials as the session's runner (on `harness`, else its live runner's; '' for a spare) gets them: Slack's, plus C4. */
     forRunner,
     /** The spare kind session `s` on `harness` may take (model-key.ts), if its route has one. */
     kind: (s: SessionNames, harness: HarnessName) => {
@@ -461,7 +448,7 @@ export function hostModelAccess(o: HostModelAccessDeps) {
      * restart is a spare by its own word: it is released only from its spare name, so a session's runner that says it is a spare is refused.
      */
     async claim(id: string, s: SessionNames, harness: HarnessName) {
-      if (!(await hold({ id, session: entry(s), harness, ...(!launched.has(id) && { found: true }) }))) throw new Error(`spare ${id}: the model proxy did not bind it for ${s.key}`);
+      if (!(await hold({ id, session: entry(s), harness, ...(!launched.has(id) && { found: true }) }))) throw new Error(`spare ${id}: the model proxy did not bind it for ${s.sessionId}`);
     },
     /** Gateway frames: `model` and `model-request` are this module's (true); `welcome` and `credentials` are read for `models` and passed on. */
     onGateway(m: GatewayToHost): boolean {
@@ -476,7 +463,7 @@ export function hostModelAccess(o: HostModelAccessDeps) {
           return false;
         }
         case 'model':
-          routed(entry({ key: m.sessionKey }), m.model);
+          routed(entry(m), m.model);
           return true;
         case 'model-request': {
           const { t: _, ...req } = m;

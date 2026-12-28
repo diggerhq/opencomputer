@@ -19,7 +19,7 @@ import type { Harness9, Home9, HostCredentials9, SessionReport9, SessionSpec9 } 
 export const FEATURES_9 = [
   /** A runner: takes `ApiInput9`'s `typed` form (input.ts). */
   'typed-input',
-  /** A runner: sends `afterSeq` on every delta. A host: answers `open-blocks`, of itself, asking no runner. */
+  /** A host: puts `afterSeq` on every delta it sends and answers `open-blocks`, both of itself: no runner says either. */
   'previews',
   /** A runner: lets its delivery go when asked. A host: answers `delivery-drain`. */
   'delivery-handover',
@@ -168,7 +168,8 @@ export interface Delta9 {
   hops?: { h?: number; c?: number; l?: number };
   /**
    * The last journal seq its writer had written, under the frame's `epoch`, before this text: a reader applies the
-   * delta after that event. Two deltas made one take the higher. Always there from a runner with `previews`.
+   * delta after that event. Two deltas made one take the higher. The host's word (delta-link.ts), not the runner's:
+   * always there from a host with `previews`.
    */
   afterSeq?: number;
 }

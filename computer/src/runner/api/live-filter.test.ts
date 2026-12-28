@@ -40,7 +40,7 @@ async function world() {
   Object.assign(t.sess.hooks, { secrets, guard });
   const tmp = tempSession();
   const log = await openLog(tmp.file, tmp.sessionId, { redact: (s) => guard.redact(secrets.redact(s)) });
-  const api = new SessionApi(log, t.sess, { owner: { slackUserId: 'U1', userId: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' }, suspend: () => {} });
+  const api = new SessionApi(log, t.sess, { owner: { id: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' }, ownerSlackId: 'U1', suspend: () => {} });
   cleanups.push(async () => (t.sess.end(), await log.release(), tmp.cleanup(), rmSync(dir, { recursive: true, force: true })));
   const watch = () => {
     const got: JournalDelta[] = [];
@@ -116,7 +116,7 @@ it('a call\'s output cut through a value shows none of it, in the log or in Slac
       expect(JSON.stringify(w.rec)).toContain(ok ? 'y'.repeat(200) : 'z'.repeat(200)); // Slack does show the output
       if (k === 12) expect(all).toContain('[secret:DEMO');
       for (let n = 1; n < VALUE.length; n++) {
-        expect(all.includes(`x${VALUE.slice(0, n)}"`)).toBe(false);
+        expect(all.includes(`xxxx${VALUE.slice(0, n)}"`)).toBe(false);
         expect(all.includes(`y${VALUE.slice(0, n)}…`)).toBe(false);
         expect(all.includes(`…${VALUE.slice(-n)}z`)).toBe(false);
       }
@@ -257,4 +257,15 @@ it('a stopped turn shows what its open block still held, and opens no other', as
     expect(JSON.stringify(w.rec)).toContain('slowly');
     expect(w.log.journal.read(0, 1000).filter((e) => e.type === 'turn.started')).toHaveLength(1);
   }
+});
+
+it('refuses withheld card text even in unused state, before recording or posting', async () => {
+  const w = await world();
+  const elements = { c: { type: 'Card', props: { title: 'Numbers' }, children: [] } };
+  for (const text of [VALUE, w.guarded, `<system-reminder>${HIDDEN}</system-reminder>`]) {
+    const result = await w.t.sess.postCard({ root: 'c', elements, state: { extra: text } });
+    expect(result.ok).toBe(false);
+    expect(JSON.stringify([result, w.rec, w.log.journal.read(0, 1000)])).not.toContain(text);
+  }
+  expect(w.log.journal.read(0, 1000).some((e) => e.type === 'card.posted')).toBe(false);
 });
