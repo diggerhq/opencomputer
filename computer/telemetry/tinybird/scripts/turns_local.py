@@ -53,7 +53,7 @@ def load(events: str, legacy: str | None = None) -> session.Session:
 
 
 def views(s: session.Session, pipe: pathlib.Path) -> str | None:
-    """Keep node names local to the pipe. turns and turns_from_copies use the same names."""
+    """Keep node names local to the pipe. turns and turns_from_events use the same names."""
     *prior, (_, sql) = nodes(pipe)
     if prior:
         sql = "WITH " + ", ".join(f"{node} AS (\n{body}\n)" for node, body in prior) + "\n" + sql

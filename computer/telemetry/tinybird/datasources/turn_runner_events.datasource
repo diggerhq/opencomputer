@@ -1,5 +1,5 @@
 DESCRIPTION >
-    The runner's facts that belong to a turn (`turn_id` set), copied from `calvin_events` on insert by `turn_runner_events_mv` and sorted by turn, so `turns` reads 2M rows instead of every event (work 216 gap 3). Only the columns `turns` reads, named (no `SELECT *`), so a column added to `calvin_events` cannot break its inserts; a column `turns` starts reading must be added here, in `turn_runner_events_mv` and in `turns_from_copies`' `runner_events`, or the build fails. At least once like its source: read with `LIMIT 1 BY event_id`.
+    The runner's facts that belong to a turn (`turn_id` set), copied from `calvin_events` on insert by `turn_runner_events_mv` and sorted by turn, so `turns` reads 2M rows instead of every event (work 216 gap 3). Only the columns `turns` reads, named (no `SELECT *`), so a column added to `calvin_events` cannot break its inserts; a column `turns` starts reading must be added here, in `turn_runner_events_mv` and in `turns`' `runner_events`, or the build fails. At least once like its source: read with `LIMIT 1 BY event_id`.
 
 TOKEN "calvin_read" READ
 
