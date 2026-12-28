@@ -74,7 +74,7 @@ export const CATALOG = {
   'thread.recovered': gateway('found'),
   // A create with a stored send time was retried after two minutes without readable history. A possible duplicate.
   'thread.blind_resend': gateway('method'),
-  // What Slack would not take, not told to its session for good: `reason` gone (the host has no such session) | late
+  // What Slack would not take, not told to its session for good: `reason` gone (the host has not had the session for ten minutes) | late
   // (owed for 23 h: the host may have forgotten the key). And at each retry, what still waits.
   'thread.lost_dropped': gateway('reason', 'kind', 'age_ms'),
   'thread.lost_owed': gateway('count', 'oldest_ms'),
