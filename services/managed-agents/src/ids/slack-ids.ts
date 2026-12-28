@@ -19,7 +19,10 @@ export async function crockford(text: string, n: number): Promise<string> {
 export const crockfordNow = (text: string, n: number): string => encode(createHash("sha256").update(text).digest(), n);
 
 /** A Slack thread's session id, made from its key so a retry makes the same one: `cs_` + 16. */
-export const sessionIdFor = async (key: string): Promise<string> => `cs_${await crockford(`slack-thread\0${key}`, 16)}`;
+export const sessionIdFor = async (key: string): Promise<string> => slackSessionIdNow(key);
+
+/** `sessionIdFor`, at once. */
+export const slackSessionIdNow = (key: string): string => `cs_${crockfordNow(`slack-thread\0${key}`, 16)}`;
 
 /** A Slack message's turn id: `tn_` + 12 of the hash of its thread key and ts. */
 export const turnIdFor = async (key: string, ts: string): Promise<string> => `tn_${await crockford(`${key}\0${ts}`, 12)}`;

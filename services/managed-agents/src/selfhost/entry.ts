@@ -8,7 +8,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import edge from "../edge/index.js";
 import { memberId } from "../ids/session-ids.js";
-import { API_SCOPES } from "../api-objects/objects.js";
+import { API_SCOPES } from "../auth/scopes.js";
 import type { Principal } from "../auth/principal.js";
 import type { LiveCredentials as LiveCredentialsRpc } from "../actors/live/contract.js";
 import { slackOf } from "../actors/addresses.js";
@@ -18,7 +18,7 @@ import { routeSlackDashboard } from "../http/slack/webhooks.js";
 import type { SelfhostAccountDurableObject } from "./account.js";
 import { COMPUTER_SLACK_SCOPES, SLACK_CALLBACK_PATH, handleSetup, type SetupDeps } from "./setup.js";
 
-export { ComputerDurableObject, OrgDurableObject, SessionLogDurableObject, SlackDurableObject } from "../edge/index.js";
+export { ComputerDurableObject, OrgDurableObject, SessionLogDurableObject, SlackDurableObject, ThreadWriterDurableObject } from "../edge/index.js";
 export { LiveDurableObject } from "../actors/live/durable-object.js";
 
 export { SelfhostAccountDurableObject } from "./account.js";

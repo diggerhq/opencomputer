@@ -6,6 +6,7 @@ import type { Principal } from "../../auth/principal.js";
 import { pullAccess, type PullEnv } from "./pull-access.js";
 import type { Reply } from "./reply.js";
 import { PATH_ID } from "./route-table.js";
+import { answerWork } from "./work-operations.js";
 
 /** What the diff reads: the actors, and the legacy account object that mints installation tokens. */
 export type ResultDiffEnv = PullEnv;
@@ -34,7 +35,7 @@ export async function resultDiff(request: Request, env: ResultDiffEnv, p: Princi
   }
   const diff = await github("application/vnd.github.diff").catch(() => null);
   if (!diff?.ok) return unavailable();
-  const response = out.send(200, { protocol: LIVE_PROTOCOL, head, diff: await diff.text() });
+  const response = answerWork(out, "work.diff", { protocol: LIVE_PROTOCOL, head, diff: await diff.text() });
   response.headers.set("etag", etag);
   return response;
 }

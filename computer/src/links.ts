@@ -443,11 +443,14 @@ export function slackLinked(m: { context?: Linked[]; linked?: Linked[] }): Linke
   return [...(m.context ?? []), ...(m.linked ?? [])];
 }
 
-/** The message text with each linked thread (or the reason it isn't shared) after it, for the model. */
-export function withLinked(text: string, linked: Linked[] | undefined): string {
-  const own = defang(text);
-  if (!linked?.length) return own;
-  return [own, ...linked.map((l) => linkedBlock(l))].join('\n\n');
+/** A message and what its links hold. `own` is what its sender wrote; `linked`, for the model only, follows it: each thread, or the reason it isn't shared. */
+export interface WithLinked {
+  own: string;
+  linked: string;
+}
+
+export function withLinked(text: string, linked: Linked[] | undefined): WithLinked {
+  return { own: defang(text), linked: (linked ?? []).map((l) => `\n\n${linkedBlock(l)}`).join('') };
 }
 
 /** `asked`: read on demand with read_thread (work 049 L3) rather than linked in the message. */

@@ -59,6 +59,16 @@ if (PH_TOKEN) {
 
 initMetaPixel()
 
+// `/work/…` links (the Slack gateway's `post_thread` posts wrote them) name
+// `/computer/work/…`. Put right before anything reads the address, so the
+// thread opens and loads warm instead of falling through to home.
+if (/^\/work(\/|$)/.test(location.pathname))
+  history.replaceState(
+    history.state,
+    '',
+    `/computer${location.pathname}${location.search}${location.hash}`,
+  )
+
 notePageLoad()
 // A returning person is drawn from what the device holds; `/me` is asked at
 // once all the same (`updatedAt: 0`) and has the last word. Set as data, not as

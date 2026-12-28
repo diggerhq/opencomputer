@@ -3,22 +3,22 @@
 // every turn; nothing else removes them. pruneFork (prune.ts) calls this
 // once it removed a fork, the point where Calvin decides a session is done.
 //
-// Invariants: it removes only the home named by the session's key
-// (codex-home.ts), as the runners' user (as-runner.ts); a home that does not
+// Invariants: it removes only the home of the name it is given
+// (`storageNames`), as the runners' user (as-runner.ts); a home that does not
 // exist (a Claude session) is not an error; it never throws, it logs.
 
 import { codexHome, codexRoot } from '../codex-home.js';
 import { log } from '../log.js';
 import { rm, runnerHome } from './as-runner.js';
 
-/** Remove the CODEX_HOME of the session `key`; returns the path it removed. */
-export async function removeCodexHome(key: string) {
-  const home = codexHome(codexRoot(runnerHome()), key);
+/** Remove the CODEX_HOME named `codexName`; returns the path it removed. */
+export async function removeCodexHome(codexName: string) {
+  const home = codexHome(codexRoot(runnerHome()), codexName);
   try {
     await rm(home);
     return home;
   } catch (e) {
-    log.warn(`workspaces: codex home of ${key} (${home}) not removed: ${(e as Error)?.message ?? e}`);
+    log.warn(`workspaces: codex home ${home} not removed: ${(e as Error)?.message ?? e}`);
     return undefined;
   }
 }

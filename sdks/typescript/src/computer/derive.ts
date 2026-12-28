@@ -2,8 +2,8 @@
 // needs the person, the state a thread shows, the sections of home, and the order of the list.
 //
 // One module, pure, importing nothing. Org and the web client both compute from it, so the list, home
-// and `list_work` cannot disagree. This file is the source; `sdks/typescript/src/computer/derive.ts`
-// is a copy written by `npm run mutations` there and held equal by a test. Edit here.
+// and `list_work` cannot disagree: Org imports this file
+// (services/managed-agents/src/actors/org/derive.ts).
 //
 // The inputs are the feed's rows in camelCase, named structurally so that a feed row is one and Org
 // can build one from its records. A time is only ever read as set or null, or compared with another
@@ -21,7 +21,7 @@ export interface ThreadIn {
   /** Its running subagents: background ones keep it working after its turn ends. */
   subagents?: readonly unknown[];
   lastTurn: { id: string; status: string; endedAt?: string; error?: unknown } | null;
-  inbox?: readonly { id: string; kind: string; at: string; error: string | null; message?: string | null }[];
+  inbox?: readonly { id: string; kind: string; by?: string; at: string; error: string | null; message?: string | null }[];
   lastAgentSeq?: number;
   parentSession?: string | null;
   position?: number;
@@ -29,6 +29,9 @@ export interface ThreadIn {
   earlierAt?: When | null;
   thingSince?: When | null;
   keep?: boolean;
+  bot?: boolean;
+  /** The key a conversation is addressed by beneath its bot (design 028); null or absent for any other thread. */
+  conversation?: string | null;
 }
 
 export interface NeedIn {
@@ -49,6 +52,18 @@ export interface NoteIn {
   atSeq: number;
   atCall?: string | null;
   createdAt?: When;
+}
+
+/** A schedule of a thread (design 027), as its row has it. */
+export interface ScheduleIn {
+  id: string;
+  sessionId: string;
+  status: string;
+  statusBy?: { via: string } | null;
+  statusReason?: string | null;
+  nextAt?: string | null;
+  createdAt?: string;
+  lastRun?: { status: string; started: { sessionId: string | null } | null } | null;
 }
 
 export interface ProposalIn {
@@ -81,6 +96,7 @@ export interface RowsIn<T extends ThreadIn = ThreadIn> {
   threads: Iterable<T>;
   needs?: Iterable<NeedIn>;
   notes?: Iterable<NoteIn>;
+  schedules?: Iterable<ScheduleIn>;
   proposals?: Iterable<ProposalIn>;
   reads?: Iterable<ReadIn>;
 }
@@ -96,6 +112,8 @@ export interface Index<T extends ThreadIn = ThreadIn> {
   needs: Map<string, NeedIn[]>;
   /** Notes by thread, oldest first. */
   notes: Map<string, NoteIn[]>;
+  /** Schedules not ended, by thread, oldest first. */
+  schedules: Map<string, ScheduleIn[]>;
   /** Open proposals by target. */
   proposals: Map<string, ProposalIn[]>;
   /** `<member>:<sessionId>` to the sequence number that member has read to. */
@@ -150,11 +168,13 @@ export function index<T extends ThreadIn>(rows: RowsIn<T>): Index<T> {
   const notes = new Map<string, NoteIn[]>();
   for (const n of rows.notes ?? NONE) push(notes, n.sessionId, n);
   for (const list of notes.values()) list.sort((a, b) => a.atSeq - b.atSeq || (a.id < b.id ? -1 : 1));
+  const schedules = new Map<string, ScheduleIn[]>();
+  for (const s of rows.schedules ?? NONE) if (s.status !== "ended") push(schedules, s.sessionId, s);
   const proposals = new Map<string, ProposalIn[]>();
   for (const p of rows.proposals ?? NONE) if (p.state === "open") push(proposals, p.target, p);
   const reads = new Map<string, number>();
   for (const r of rows.reads ?? NONE) reads.set(`${r.member}:${r.sessionId}`, r.readSeq);
-  return { threads, children, top, needs, notes, proposals, reads };
+  return { threads, children, top, needs, notes, schedules, proposals, reads };
 }
 
 /**
@@ -173,15 +193,53 @@ export function isTopLevel(ix: Index, id: string): boolean {
   return t !== undefined && parentOf(ix.threads, t) === null;
 }
 
-/** A thing: top-level and `thingSince` is set. Derived, never created. */
-export function isThing(ix: Index, id: string): boolean {
-  const t = ix.threads.get(id);
-  return t !== undefined && isTopLevel(ix, id) && t.thingSince != null;
+/** A bot (design 028): a top-level thread that does not end. The only one of these that somebody says. */
+export function isBot(ix: Index, id: string): boolean {
+  return ix.threads.get(id)?.bot === true && isTopLevel(ix, id);
 }
 
-/** Loose: top-level and not a thing. */
+/**
+ * A conversation of a bot (design 028 3.3): it has a key and its parent is a bot. Beneath a thread that is no
+ * longer a bot it is an ordinary thread that keeps its key.
+ */
+export function isConversation(ix: Index, id: string): boolean {
+  const t = ix.threads.get(id);
+  return t !== undefined && t.conversation != null && t.parentSession != null && isBot(ix, t.parentSession);
+}
+
+/**
+ * The conversation a member has with a bot (design 028 3.3, 8.3): the thread beneath it under the key `user:<member>`,
+ * which is where that person's words go and what the bot's page shows as its chat. Null when they have none yet.
+ */
+export function conversationOf<T extends ThreadIn>(ix: Index<T>, bot: string, member: string): T | null {
+  if (!isBot(ix, bot)) return null;
+  const key = `user:${member}`;
+  return childrenOf(ix, bot).find((c) => c.conversation === key) ?? null;
+}
+
+/**
+ * Whose a thread is on home (design 028 8.1): a conversation under the key `user:<member>` is that member's, though the
+ * bot's owner owns it; any other thread is its owner's.
+ */
+export function holderOf(ix: Index, t: ThreadIn): string {
+  return isConversation(ix, t.id) && t.conversation!.startsWith("user:") ? t.conversation!.slice(5) : t.owner.id;
+}
+
+/** The bot a thread is or is beneath, else null. Whatever is beneath a bot and is no conversation is its work. */
+export function botOf(ix: Index, id: string): string | null {
+  const top = topOf(ix, id);
+  return isBot(ix, top) ? top : null;
+}
+
+/** A thing: top-level, not a bot, and `thingSince` is set. Derived, never created. */
+export function isThing(ix: Index, id: string): boolean {
+  const t = ix.threads.get(id);
+  return t !== undefined && isTopLevel(ix, id) && !isBot(ix, id) && t.thingSince != null;
+}
+
+/** Loose: top-level, and neither a bot nor a thing. */
 export function isLoose(ix: Index, id: string): boolean {
-  return isTopLevel(ix, id) && !isThing(ix, id);
+  return isTopLevel(ix, id) && !isBot(ix, id) && !isThing(ix, id);
 }
 
 /** The threads directly under a thread, in list order. */
@@ -234,10 +292,11 @@ export function depthOf(ix: Index, id: string): number {
 /**
  * Why a thread may not be moved under `parent` (null: to top level), or null when it may
  * (design 026 5.5): `cycle` under itself or a thread under it, `too_deep` when the thread or anything
- * under it would sit deeper than `maxDepth` (`THREAD_DEPTH_MAX`).
+ * under it would sit deeper than `maxDepth` (`THREAD_DEPTH_MAX`), `not_top` for a bot (design 028 7).
  */
-export function placeRefusal(ix: Index, id: string, parent: string | null, maxDepth: number): "cycle" | "too_deep" | null {
+export function placeRefusal(ix: Index, id: string, parent: string | null, maxDepth: number): "cycle" | "too_deep" | "not_top" | null {
   if (parent === null) return null;
+  if (ix.threads.get(id)?.bot) return "not_top";
   if (parent === id || ancestorsOf(ix, parent).some((a) => a.id === id)) return "cycle";
   let height = 1;
   for (const d of descendantsOf(ix, id)) {
@@ -263,10 +322,23 @@ export function failed(t: ThreadIn): boolean {
   return t.lastTurn?.status === "failed";
 }
 
-/** The thread's newest input, when the host refused it (credits, the agent-turn limit): the entry, else null. */
+/** The refusals of an agent's or the platform's turn that are the person's to fix: credits. */
+export const REFUSED_THEIRS = new Set(["insufficient_credits", "http_402"]);
+
+/**
+ * Whether a refused inbox entry is the person's to act on (work 207): their own message, or one of an
+ * agent or the platform refused for a cause only they can fix. Any other refusal of an agent's or the
+ * platform's turn (the computer did not start, no runner came) is the platform's, and the next turn
+ * delivered clears it (session-log `delivered`).
+ */
+export function refusalIsTheirs(e: { by?: string; error: string | null }): boolean {
+  return e.error !== null && (e.by === undefined || e.by.startsWith("user:") || REFUSED_THEIRS.has(e.error));
+}
+
+/** The thread's newest input that waits or was refused for the person to act on, when it was refused: the entry, else null. */
 export function refusedInput<T extends ThreadIn>(t: T): NonNullable<T["inbox"]>[number] | null {
   let newest: NonNullable<T["inbox"]>[number] | null = null;
-  for (const e of t.inbox ?? NONE) if (e.kind === "turn" && (newest === null || e.at >= newest.at)) newest = e;
+  for (const e of t.inbox ?? NONE) if (e.kind === "turn" && (e.error === null || refusalIsTheirs(e)) && (newest === null || e.at >= newest.at)) newest = e;
   return newest !== null && newest.error !== null ? newest : null;
 }
 
@@ -350,14 +422,39 @@ export function stateOf(ix: Index, id: string): ThreadState {
   return "idle";
 }
 
+/** Whether a thread has a schedule still to run, or paused: it is standing, though nothing happens in it. */
+export const hasLiveSchedule = (ix: Index, id: string): boolean => (ix.schedules.get(id)?.length ?? 0) > 0;
+
+/**
+ * The schedules in a person's open threads, those to look at first (design 027 4.2): one the platform paused or whose
+ * last run failed, then one whose last run reported in a thread they have not read, then the next to run.
+ */
+export function scheduledOf(ix: Index, member: string): ScheduleIn[] {
+  const unread = (id: string | null | undefined): boolean => {
+    const t = id == null ? undefined : ix.threads.get(id);
+    return t !== undefined && !isDone(t) && (t.lastAgentSeq ?? 0) > readSeq(ix, member, t.id);
+  };
+  const rank = (s: ScheduleIn): number => {
+    if (s.status === "paused" ? s.statusReason != null && s.statusReason !== "done" : s.lastRun?.status === "failed") return 0;
+    return s.lastRun?.status === "reported" && unread(s.lastRun.started?.sessionId) ? 1 : 2;
+  };
+  const out: { s: ScheduleIn; rank: number; at: number }[] = [];
+  for (const [id, list] of ix.schedules) {
+    const t = ix.threads.get(id);
+    if (!t || t.owner.id !== member || isDone(t)) continue;
+    for (const s of list) out.push({ s, rank: rank(s), at: s.nextAt ? Date.parse(s.nextAt) : Infinity });
+  }
+  return out.sort((a, b) => a.rank - b.rank || (a.at === b.at ? (a.s.id < b.s.id ? -1 : 1) : a.at - b.at)).map((x) => x.s);
+}
+
 /**
  * Whether the shipped ageing rule may age a thread (design 026 5.9), the seven days aside: it is not
- * kept, does not need the person, has no open proposal (its own finish aside when it is a child), is
+ * kept, is not a bot, has no schedule still to run or paused, does not need the person, has no open proposal (its own finish aside when it is a child), is
  * not working, its owner has read its last output, and no open, un-aged thread is under it.
  */
 export function mayAge(ix: Index, id: string): boolean {
   const t = ix.threads.get(id);
-  if (!t || isDone(t) || t.earlierAt != null || t.keep) return false;
+  if (!t || isDone(t) || t.earlierAt != null || t.keep || t.bot || hasLiveSchedule(ix, id)) return false;
   if (needsYou(ix, id) || waitsOnPerson(ix, id) || isWorking(t)) return false;
   const child = !isTopLevel(ix, id);
   if ((ix.proposals.get(id) ?? NONE).some((p) => !(child && p.type === "done" && p.by === `agent:${id}`))) return false;
@@ -377,6 +474,8 @@ export interface UnderLine {
 export function lineUnder(ix: Index, id: string): UnderLine {
   const line: UnderLine = { working: 0, needsYou: 0, finished: 0 };
   for (const d of descendantsOf(ix, id)) {
+    // A conversation is not a thread of the bot's: what waits in one shows on the bot's own row, to whose it is.
+    if (isConversation(ix, d.id)) continue;
     const s = stateOf(ix, d.id);
     if (s === "working") line.working++;
     else if (s === "needs_you") line.needsYou++;
@@ -389,12 +488,13 @@ export function lineUnder(ix: Index, id: string): UnderLine {
 export function lineText(line: UnderLine): string {
   const parts: string[] = [];
   if (line.working) parts.push(`${line.working} working`);
-  if (line.needsYou) parts.push(`${line.needsYou} needs you`);
+  if (line.needsYou) parts.push(`${line.needsYou} ${line.needsYou === 1 ? "needs" : "need"} you`);
   if (line.finished) parts.push(`${line.finished} finished`);
   return parts.join(" · ");
 }
 
 export interface ListView<T extends ThreadIn = ThreadIn> {
+  bots: T[];
   things: T[];
   loose: T[];
   earlier: T[];
@@ -402,15 +502,16 @@ export interface ListView<T extends ThreadIn = ThreadIn> {
 }
 
 /**
- * The list (design 026 4.1): the top-level threads in four groups, each in `position` order. A thread
+ * The list (design 026 4.1): the top-level threads in five groups, each in `position` order. A thread
  * is in exactly one. Pass `owner` to list one person's threads.
  */
 export function listOf<T extends ThreadIn>(ix: Index<T>, owner?: string): ListView<T> {
-  const view: ListView<T> = { things: [], loose: [], earlier: [], done: [] };
+  const view: ListView<T> = { bots: [], things: [], loose: [], earlier: [], done: [] };
   for (const t of ix.top) {
     if (owner !== undefined && t.owner.id !== owner) continue;
     if (isDone(t)) view.done.push(t);
     else if (isEarlier(ix, t.id)) view.earlier.push(t);
+    else if (t.bot) view.bots.push(t);
     else if (t.thingSince != null) view.things.push(t);
     else view.loose.push(t);
   }
@@ -425,10 +526,14 @@ export interface ThreadsUnder<T extends ThreadIn = ThreadIn> {
   done: T[];
 }
 
-/** The threads directly under a thread, as its row in the list and its page's Threads section show them. */
+/**
+ * The threads directly under a thread, as its row in the list and its page's Threads section show them. A bot's
+ * conversations are not among them (design 028 8.1): a conversation is the bot's chat, never a row.
+ */
 export function threadsUnder<T extends ThreadIn>(ix: Index<T>, id: string): ThreadsUnder<T> {
   const under: ThreadsUnder<T> = { open: [], finished: [], done: [] };
   for (const c of childrenOf(ix, id)) {
+    if (isConversation(ix, c.id)) continue;
     if (isDone(c)) under.done.push(c);
     else if (stateOf(ix, c.id) === "finished") under.finished.push(c);
     else under.open.push(c);
@@ -519,7 +624,7 @@ function newer(a: NoteIn, b: NoteIn): boolean {
  * Home for one person (design 026 4.2): three queries over the rows the client already holds.
  *
  * - Needs you: one row for each open need, open harness ask or failure on a thread the person owns,
- *   at any depth. Done threads have none.
+ *   at any depth. Done threads have none. A bot's conversation counts as its member's (`holderOf`).
  * - Suggested: the open proposals on the person's top-level threads. A child's finish is on its
  *   parent's page (`threadsUnder`) and never here.
  * - To look at: one row per top-level thread with unseen notes anywhere under it.
@@ -530,13 +635,15 @@ function newer(a: NoteIn, b: NoteIn): boolean {
 export function homeOf(ix: Index, person: string): HomeView {
   const home: HomeView = { needsYou: [], suggested: [], toLookAt: [] };
   for (const top of ix.top) {
-    const under = [top, ...descendantsOf(ix, top.id)].filter((t) => t.owner.id === person && !isDone(t));
+    const under = [top, ...descendantsOf(ix, top.id)].filter((t) => holderOf(ix, t) === person && !isDone(t));
     for (const t of under) home.needsYou.push(...needsYouRows(ix, t.id));
-    if (top.owner.id !== person || isDone(top)) continue;
-    for (const p of ix.proposals.get(top.id) ?? NONE) home.suggested.push({ proposal: p, threadId: top.id, raisedIn: raisedIn(p) });
+    if (isDone(top)) continue;
+    const mine = top.owner.id === person;
+    if (mine) for (const p of ix.proposals.get(top.id) ?? NONE) home.suggested.push({ proposal: p, threadId: top.id, raisedIn: raisedIn(p) });
     let newest: NoteIn | null = null;
     let count = 0;
-    for (const t of under) {
+    // Under another's bot, only the person's own conversation with it is theirs to look at.
+    for (const t of mine ? under : under.filter((t) => isConversation(ix, t.id))) {
       for (const n of unseenNotes(ix, person, t.id)) {
         count++;
         if (newest === null || newer(n, newest)) newest = n;

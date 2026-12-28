@@ -14,6 +14,7 @@
 // posted back) can be sent, so a prompt cannot talk the agent into posting
 // host files such as credentials into a channel.
 
+import * as tools from '../../contracts/slack/tool-titles.js';
 import { realpath, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,7 +29,7 @@ import { checkAndCopy, dropCopy, type Leaks, type SentMeta, writeMeta } from './
 import { uploadToStore } from './store-upload.js';
 import { tool } from './tool.js';
 
-export const SEND_FILE_TOOL = 'mcp__calvin__send_file';
+export const SEND_FILE_TOOL = tools.SEND_FILE_TOOL;
 /** The store's limit for one file (design 022 5.1); the leak check reads a stream, so size no longer costs memory. */
 const MAX_BYTES = 1024 * 1024 * 1024;
 /** Bounds uploads per runner; a loop that posts files would flood the thread. */
@@ -54,6 +55,8 @@ export interface Posted {
   ms?: number;
   /** Each step's time, ms, for work 150's measures: the copy, each surface's upload, the store's three calls. */
   steps?: Record<string, number>;
+  /** When each happened (epoch ms; design 029, 0c): asked for, checked and copied, shown in Slack, readable from the store. */
+  at?: { called: number; copied?: number; slack_shown?: number; store_ready?: number };
 }
 
 const KINDS: [Posted['kind'], RegExp][] = [
@@ -128,6 +131,7 @@ export function fileSender(d: SendDeps) {
     callId: string | null = null,
   ): Promise<{ ok: boolean; text: string }> => {
     const called = performance.now();
+    const at: NonNullable<Posted['at']> = { called: Date.now() };
     const fail = (text: string) => ({ ok: false, text });
     if (sent >= MAX_FILES) return fail(`this session already sent ${MAX_FILES} files; ask the person before sending more`);
     sent++; // counted before the upload, so concurrent posts cannot pass the limit together
@@ -142,6 +146,7 @@ export function fileSender(d: SendDeps) {
       if ('leaked' in c) return (sent--, fail(`the file contains the value of the secret $${c.leaked}; not posted`));
       const size = c.bytes; // as copied: the size recorded and uploaded is the copy's
       const steps: Record<string, number> = { copy: Math.round(performance.now() - called) };
+      at.copied = Date.now();
       const mimetype = mimeOf(name);
       // Work 150's measure: is tool.started always in the log before the handler runs?
       if (callId && files && !files.started(callId)) log.info(`send_file: ${callId} ran before its tool.started was recorded`);
@@ -157,7 +162,7 @@ export function fileSender(d: SendDeps) {
       const f: FileUpload = { path: c.copy, filename: name, title, comment, altText: alt_text, bytes: size, shared: shared?.data };
       const surfaces: SurfaceUpload[] = [];
       const slack = d.slack;
-      if (slack) surfaces.push({ name: 'Slack', run: () => slackClause(size, () => slack(f), () => d.slackLink?.(f) ?? Promise.resolve(false)) });
+      if (slack) surfaces.push({ name: 'Slack', run: () => slackClause(size, () => slack(f).then(() => void (at.slack_shown = Date.now())), () => d.slackLink?.(f) ?? Promise.resolve(false)) });
       const api = d.api?.();
       // The store's row is settled (stored, or failed with a reason); not when `fail` itself did not land.
       let rowSettled = true;
@@ -168,6 +173,7 @@ export function fileSender(d: SendDeps) {
           run: async () => {
             const o = await uploadToStore(api, files.sessionId, meta, c.copy);
             rowSettled = o.ok || o.rowFailed;
+            if (o.ok) at.store_ready = Date.now();
             if (o.ok) Object.assign(steps, { store_create: o.ms.create, store_bytes: o.ms.bytes, store_complete: o.ms.complete });
             return storeClause(o);
           },
@@ -189,7 +195,7 @@ export function fileSender(d: SendDeps) {
           for (const [i, s] of surfaces.entries()) steps[s.name.toLowerCase()] = all[i].ms;
           if (!all.some((s) => s.ok)) return;
           // "Item shown" is the primary's time, only when the primary showed it.
-          d.posted?.({ kind: kindOf(abs), bytes: size, source, ...(all[0]?.ok ? { ms: steps.copy + all[0].ms } : {}), steps });
+          d.posted?.({ kind: kindOf(abs), bytes: size, source, ...(all[0]?.ok ? { ms: steps.copy + all[0].ms } : {}), steps, at });
         })
         .catch(() => {})
         .finally(() => d.uploading?.(-1));

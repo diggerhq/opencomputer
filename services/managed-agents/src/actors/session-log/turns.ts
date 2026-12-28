@@ -4,6 +4,7 @@ import type { Actor, Turn, TurnStatus, TurnSummary, TurnUsage } from "../../api-
 import { addDecimal } from "./decimal.js";
 import { int, str, type Data } from "./event-data.js";
 import type { TurnRecord } from "./fold-state.js";
+import { sayRun } from "./turn-cause.js";
 
 export const TURN_ENDINGS = new Set(["turn.completed", "turn.failed", "turn.cancelled"]);
 export const ENDED_TURN_STATUSES = new Set<TurnStatus>(["completed", "failed", "cancelled"]);
@@ -54,6 +55,7 @@ export function turnSummary(turn: Turn): TurnSummary | null {
   if (!ENDED_TURN_STATUSES.has(turn.status) || turn.endedAt === null) return null;
   return {
     id: turn.id,
+    ...(turn.cause !== undefined ? { cause: turn.cause } : {}),
     status: turn.status as TurnSummary["status"],
     endedAt: turn.endedAt,
     text: turn.text,
@@ -66,5 +68,5 @@ export function turnSummary(turn: Turn): TurnSummary | null {
 /** The public Turn of a record: usage only once it ended. */
 export function publicTurn(record: TurnRecord): Turn {
   const ended = ENDED_TURN_STATUSES.has(record.turn.status);
-  return ended && record.usage ? { ...record.turn, usage: record.usage } : record.turn;
+  return sayRun(ended && record.usage ? { ...record.turn, usage: record.usage } : record.turn);
 }

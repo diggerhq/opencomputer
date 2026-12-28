@@ -48,8 +48,8 @@ import { type ComputerEdgeEnv } from "../../actors/computer/config.js";
 import type { ComputerOverview } from "../../actors/computer/durable-object.js";
 import type { OrgKeyProvider } from "../../actors/computer/contract.js";
 import { isPoolId } from "../../ids/computer-names.js";
-import { liveOf } from "../../actors/addresses.js";
-import { apiRefusal, type ComputerApiStub, routeComputerApi } from "../api/dispatch.js";
+import { liveOf, orgOf } from "../../actors/addresses.js";
+import { API_SURFACE_HEADER, apiRefusal, type ComputerApiStub, routeComputerApi } from "../api/dispatch.js";
 import { memberId } from "../../ids/session-ids.js";
 import { agentBody, CODEX_BODY_MAX_BYTES } from "../agent-body.js";
 import { computerOf, reservedName } from "../computer-objects.js";
@@ -145,7 +145,7 @@ export async function routeComputerDashboard(
   const route = `${request.method} ${url.pathname}`;
   // Work 084: the session API (http/api/dispatch.ts). The opencomputer edge sets the surface header on
   // the routes of its computer mount only, and strips a client's.
-  if (request.headers.get("x-opencomputer-surface") === "api") {
+  if (request.headers.get(API_SURFACE_HEADER) === "api") {
     if (identity.kind !== "user") return apiRefusal(request, 403, "forbidden", "Not a person's credential.");
     if (identity.projectId) return apiRefusal(request, 403, "forbidden", "Project keys cannot use sessions.", { reason: "project_key" });
     if (reservedName(identity.accountId) || isPoolId(identity.accountId)) return apiRefusal(request, 403, "forbidden", "Not an organization.");
@@ -169,6 +169,16 @@ export async function routeComputerDashboard(
     // The member is the asserted caller's; the body's userId may only repeat it.
     if (key.userId !== null && key.userId !== identity.userId) return problem(403, "forbidden", "key.userId is not the asserted user");
     await computer.keysSync(identity.accountId, { ...key, member: await memberId(identity.userId) });
+    return new Response(null, { status: 204 });
+  }
+  // Design 027 5.1: a member was removed, told by the edge as a key's revocation is.
+  if (route === "POST /v1/computer/members/left") {
+    if (identity.kind !== "user" || identity.projectId || identity.apiKey) return problem(403, "forbidden", "Member events come from the edge");
+    if (reservedName(identity.accountId) || isPoolId(identity.accountId)) return problem(403, "forbidden", "Not an organization");
+    const input = await agentBody(request);
+    if (input instanceof Response) return input;
+    if (typeof input.userId !== "string" || !input.userId) return problem(400, "invalid_request", "userId is required");
+    await orgOf(env, identity.accountId).memberLeft(await memberId(input.userId));
     return new Response(null, { status: 204 });
   }
   const known = [
@@ -263,6 +273,15 @@ export async function routeComputerDashboard(
     if (input.scope !== "session" && input.scope !== "user") return problem(400, "invalid_request", "scope must be session or user");
     const r = await computer.connectionLinkGrant(accountId, identity.userId, identity.userEmail, input.link, input.connectionId, input.scope);
     return r.ok ? json({ granted: true }) : problem(r.status, "computer_connection_link", r.error);
+  }
+
+  // The org's model keys and fallbacks are reached through their own api-edge families, not the API's table, so the
+  // key's scopes are read here: listing needs sessions:read, changing sessions:write, as for service connections.
+  if (route.startsWith("GET /v1/computer/model-key") || /^(PUT|DELETE) \/v1\/computer\/model-key\//.test(route) || fallbackRoute) {
+    const scope = route.startsWith("GET ") ? "sessions:read" : "sessions:write";
+    if (identity.ocPrincipal && !identity.ocPrincipal.scopes.includes(scope)) {
+      return problem(403, "forbidden", `This key does not have the ${scope} scope.`);
+    }
   }
 
   // The organization's API keys (org-model-key.ts), one per provider: every member sees whether each is set and

@@ -1,3 +1,4 @@
+import { Pressable } from '@/components/ui/pressable'
 import { useQuery } from '@tanstack/react-query'
 import type { ResultRow } from '@opencomputer/sdk/computer'
 import { cn } from '@/lib/utils'
@@ -66,7 +67,7 @@ export function Delivered({ results }: { results: ResultRow[] }) {
   if (!shown.length) return null
   return (
     <div className={`${MEASURE} flex flex-none flex-col gap-2 border-b py-2`}>
-      <button
+      <Pressable
         type="button"
         className="text-muted-foreground hover:text-foreground flex items-center gap-1 self-start text-xs"
         aria-expanded={!hidden}
@@ -74,7 +75,7 @@ export function Delivered({ results }: { results: ResultRow[] }) {
       >
         {hidden ? 'Show' : 'Hide'} previews ({shown.length})
         <span className={cn('transition-transform', hidden && '-rotate-90')}>{I.chev}</span>
-      </button>
+      </Pressable>
       {!hidden && (
         <div className="flex gap-2 overflow-x-auto pb-1">
           {shown.map((r) => (

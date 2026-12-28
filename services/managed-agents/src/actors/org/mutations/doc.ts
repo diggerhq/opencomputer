@@ -12,7 +12,7 @@ import { isPerson } from "../audience.js";
 import { parse } from "../parse-json.js";
 import { readSession, topOf, type SessionRec } from "../records.js";
 import type { Tx } from "../tx.js";
-import { isMember, ownsSession, reach, seesSession } from "../who-may.js";
+import { isMember, isOwnSession, ownsSession, reach, seesSession } from "../who-may.js";
 import { anchorOf, targetThread } from "./anchor.js";
 import { byFor, isBy, isSid, isStr, isTid } from "./args.js";
 import { applied, refuse, refuseKeeping, type MutationFn } from "./outcome.js";
@@ -20,12 +20,15 @@ import type { MutationName } from "./table.js";
 
 export type Span = { from: number; to: number; by: string };
 
+/** Most spans a Doc keeps, so that what is stored can always be sent back. */
+const SPANS_MAX = 1000;
+
 const lines = (text: string): string[] => (text === "" ? [] : text.split("\n"));
 
 function validSpans(v: unknown, count: number): v is Span[] {
   return (
     Array.isArray(v) &&
-    v.length <= 1000 &&
+    v.length <= SPANS_MAX &&
     v.every((s) => typeof s === "object" && s !== null && Number.isInteger(s.from) && Number.isInteger(s.to) && s.from >= 0 && s.from < s.to && s.to <= count && isBy(s.by))
   );
 }
@@ -57,6 +60,66 @@ export function relocate(oldText: string, oldSpans: Span[], text: string): { spa
     from = at + block.length;
   }
   return { spans: out, kept };
+}
+
+/** Most pairs of lines a save's change is compared over: 4,000 lines changed against 4,000. A byte each while it is. */
+const AUTHORED_PAIRS_MAX = 16_000_000;
+
+/**
+ * The spans of `text` after `by` saved it over `old` and said nothing of who wrote what (design 028 6.1): every line
+ * that changed is theirs, and each that did not keeps its author. Lines are matched in order (the longest run of them
+ * in common), so one moved counts as written anew. Null when that cannot be told or kept (more changed than
+ * `AUTHORED_PAIRS_MAX`, more than `SPANS_MAX` spans): the save is refused, for no line is given to one who did not write it.
+ */
+export function authored(oldText: string, oldSpans: Span[], text: string, by: string): Span[] | null {
+  const before = lines(oldText);
+  const after = lines(text);
+  const was: (string | null)[] = before.map(() => null);
+  for (const s of oldSpans) for (let i = s.from; i < s.to && i < was.length; i++) was[i] = s.by;
+  const is: (string | null)[] = after.map(() => by);
+  let head = 0;
+  while (head < before.length && head < after.length && before[head] === after[head]) head++;
+  let tail = 0;
+  while (tail < before.length - head && tail < after.length - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  for (let i = 0; i < head; i++) is[i] = was[i]!;
+  for (let i = 1; i <= tail; i++) is[after.length - i] = was[before.length - i]!;
+  // Of the changed middle, only a line that is on both sides can have kept its author.
+  const common = (from: string[], of: string[]): number[] => {
+    const there = new Set(of.slice(head, of.length - tail));
+    return from.flatMap((line, i) => (i >= head && i < from.length - tail && there.has(line) ? [i] : []));
+  };
+  const a = common(before, after);
+  const b = common(after, before);
+  if (a.length * b.length > AUTHORED_PAIRS_MAX) return null;
+  // `run[j]`: the longest run in common of a[i…] and b[j…], for the row in hand. `skip`: whether that run leaves out a[i].
+  const width = b.length;
+  const skip = new Uint8Array(a.length * width);
+  let run = new Uint32Array(width + 1);
+  let below = new Uint32Array(width + 1);
+  for (let i = a.length - 1; i >= 0; i--) {
+    [run, below] = [below, run];
+    const line = before[a[i]!];
+    for (let j = width - 1; j >= 0; j--) {
+      if (line === after[b[j]!]) run[j] = below[j + 1]! + 1;
+      else if (below[j]! >= run[j + 1]!) (run[j] = below[j]!), (skip[i * width + j] = 1);
+      else run[j] = run[j + 1]!;
+    }
+  }
+  for (let i = 0, j = 0; i < a.length && j < width; ) {
+    if (before[a[i]!] === after[b[j]!]) is[b[j++]!] = was[a[i++]!]!;
+    else if (skip[i * width + j] === 1) i++;
+    else j++;
+  }
+  const out: Span[] = [];
+  for (let i = 0; i < is.length; i++) {
+    const who = is[i];
+    if (who === null || who === undefined) continue;
+    const last = out[out.length - 1];
+    if (last && last.to === i && last.by === who) last.to = i + 1;
+    else out.push({ from: i, to: i + 1, by: who });
+  }
+  // More than a save may state would refuse the app's next save of this text.
+  return out.length > SPANS_MAX ? null : out;
 }
 
 /** An open proposal of a kind on a target, voiding older open ones of that kind (spec 39, `proposal.create`). */
@@ -98,7 +161,8 @@ export function docOf(sql: Tx["sql"], top: Pick<SessionRec, "id">): { key: strin
 /**
  * `doc.save { sid | tid, baseRev, text, spans }` (design 026 6.3): the Doc belongs to the top-level
  * thread above `sid`, and is made by its first save. An older client's `tid` names the thread that
- * track became. The owner, or an agent of a thread in it, may save.
+ * track became. The owner, or an agent of a thread in it, may save; of a bot's
+ * Doc, no agent but the bot's own.
  */
 const docSave: MutationFn = (tx, p, args) => {
   const { baseRev, text } = args;
@@ -109,6 +173,8 @@ const docSave: MutationFn = (tx, p, args) => {
   if (!named || !seesSession(tx.sql, p, named)) return refuse("not_found");
   const top = topOf(tx.sql, named);
   if (!(p.kind === "platform" || ownsSession(p, top) || reach(tx.sql, p, named) === "act")) return refuse("not_found");
+  // A bot's Doc is what it is told of itself: an agent under it reports to it, and does not write there (design 028 7).
+  if (p.kind === "agent" && top.bot === 1 && !isOwnSession(p, top.id)) return refuse("refused", "doc_read_only");
   const doc = docOf(tx.sql, top);
   if (baseRev !== doc.rev) return refuse("conflict", "conflict", { rev: doc.rev, text: doc.text });
   const by = byFor(p, args);
@@ -123,6 +189,10 @@ const docSave: MutationFn = (tx, p, args) => {
       );
     }
     spans = moved.spans;
+  } else if (args.spans === undefined) {
+    const told = authored(doc.text, parse<Span[]>(doc.spans, []), text, by);
+    if (!told) return refuse("refused", "too_many_changes");
+    spans = told;
   } else {
     if (!validSpans(args.spans, lines(text).length)) return refuse("invalid_request", "spans");
     spans = args.spans;

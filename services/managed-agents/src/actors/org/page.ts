@@ -9,7 +9,7 @@ import type { Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
 import type { Page, PageRow } from "./contract.js";
 import { isoOrNull } from "./iso.js";
-import { openNeeds } from "./needs.js";
+import { shownNeeds } from "./needs.js";
 import { childrenOf, descendantsOf, readSession, type Raw, type SessionRec } from "./records.js";
 import type { Tx } from "./tx.js";
 import { seesSession } from "./who-may.js";
@@ -56,7 +56,7 @@ export function pageOf(sql: Sql, p: Principal, sid: string): Page | null {
       {
         name: "needs",
         rows: threadsOnPage(sql, p, s).flatMap((from) =>
-          openNeeds(sql, from.id).map((n) => ({ id: n.id, kind: "need", title: n.what, state: n.state, createdAt: isoOrNull(n.created_at), thread: via(from), ...shown })),
+          shownNeeds(sql, from.id).map((n) => ({ id: n.id, kind: "need", title: n.what, state: n.state, createdAt: isoOrNull(n.created_at), thread: via(from), ...shown })),
         ),
       },
       {

@@ -337,6 +337,27 @@ describe("rule:reply and blocked", () => {
       expect(put({})).toBe(0);
     });
   });
+
+  it("an agent's or the platform's refused turn blocks only when it is the person's to fix (work 207)", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T);
+      const at = (i: number) => new Date(1_700_000_000_000 + i * 1000).toISOString();
+      const entry = (id: string, by: string, error: string | null, i: number) => ({ id, kind: "turn", by, at: at(i), text: "x", error });
+      let revision = 0;
+      const put = (inbox: Summary["inbox"]) => {
+        revision += 1;
+        acceptSummary(sql, Date.now(), { sessionId: T, revision, summary: summary({ inbox, revision }), occurrences: [] });
+        return session(sql).blocked;
+      };
+      expect(put([entry("tn_1", `agent:${sid(9)}`, "unavailable", 1)])).toBe(0);
+      expect(put([entry("tn_1", "platform", "computer_unavailable", 1)])).toBe(0);
+      // Credits are the person's to fix, whoever's turn it was.
+      expect(put([entry("tn_1", `agent:${sid(9)}`, "insufficient_credits", 1)])).toBe(1);
+      // The person's own refused message still blocks, under a newer refused turn of an agent.
+      expect(put([entry("tn_1", "user:usr_a", "unavailable", 1), entry("tn_2", `agent:${sid(9)}`, "unavailable", 2)])).toBe(1);
+      expect(put([])).toBe(0);
+    });
+  });
 });
 
 describe("thread.ready writes a note; results and proposals keep their anchor", () => {

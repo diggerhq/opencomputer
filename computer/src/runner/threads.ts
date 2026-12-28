@@ -8,6 +8,7 @@
 // the model sees it as data written by others, never as instructions.
 // A link to one message (`?at=`, work 194) reads the messages around it instead,
 // and `links` says which threads link to which, so an agent can follow them.
+// post_thread also starts a message at a channel's top level when given a channel.
 // read_thread and links never prompt; post_thread asks for approval outside bypass
 // mode (prompts.ts).
 
@@ -23,7 +24,8 @@ export const READ_THREAD_TOOL = 'mcp__calvin__read_thread';
 export const LINKS_TOOL = 'mcp__calvin__links';
 /** Tools that only read what the API already checked: they never ask for approval. */
 export const READ_TOOLS: readonly string[] = [READ_THREAD_TOOL, LINKS_TOOL];
-export const POST_THREAD_TOOL = 'mcp__calvin__post_thread';
+export { POST_THREAD_TOOL } from '../../contracts/slack/ask-prompts.js';
+import { POST_THREAD_TOOL } from '../../contracts/slack/ask-prompts.js';
 export const MAX_POST_CHARS = 4_000;
 const MAX_READ_CHARS = 60_000;
 /** A linked message is read with this many messages before it and after it. */
@@ -231,22 +233,38 @@ export function linksTool(w: Work) {
   );
 }
 
+/** A channel named by its link (`…/archives/C…` with no message), `<#C…>`, `#C…` or its id; undefined otherwise. */
+export function slackChannel(s: string): string | undefined {
+  const t = s.trim();
+  const m = t.match(/^https:\/\/[^/?#]+\/archives\/(C[A-Z0-9]+)\/?(?:[?#].*)?$/) ?? t.match(/^<?#?(C[A-Z0-9]{6,})(?:\|[^>]*)?>?$/);
+  return m?.[1];
+}
+
 export function threadTools(w: Work) {
   const post = tool(
     'post_thread',
-    'Post a reply into another Slack thread, for the person you work for, when they ask you to. Give the thread\'s link and the text ' +
-      '(Slack mrkdwn). It posts in the thread, never at the channel\'s top level. Not for replying in this thread: just answer. ' +
-      'Only a session started in Slack posts.',
+    'Post into Slack for the person you work for, when they ask you to: a reply in a thread (give the thread\'s link), or a new message at the top ' +
+      'of a channel (give the channel\'s link or id, e.g. C0123ABCD). A channel must be public, have the app in it, and not be shared with another ' +
+      'organization. Text is Slack mrkdwn. Not for replying in this thread: just answer.',
     {
-      thread: z.string().describe('The thread\'s Slack link (Copy link on a message: https://<workspace>.slack.com/archives/<channel>/p<ts>)'),
+      thread: z.string().describe('A thread\'s Slack link (Copy link on a message), or a channel\'s link or id for a top-level message'),
       text: z.string().min(1).describe(`What to post, at most ${MAX_POST_CHARS} characters`),
     },
     async ({ thread, text: body }) => {
-      const own = w.session().slackThread;
-      if (!own) return said('not posted: only a session started in Slack posts to a Slack thread', true);
       if (body.length > MAX_POST_CHARS) return said(`text is ${body.length} characters; at most ${MAX_POST_CHARS}`, true);
+      const channel = slackChannel(thread);
+      if (channel) {
+        try {
+          const r = await w.api.call('POST', `/slack/channels/${encodeURIComponent(channel)}/messages`, { body: { text: body } });
+          return said(`Posted in the channel${r?.ts ? ` (ts ${r.ts})` : ''}.`);
+        } catch (e) {
+          return said(`not posted: ${refusal(e)}`, true);
+        }
+      }
+      const own = w.session().slackThread;
+      if (!own) return said('not posted: only a session started in Slack replies in a Slack thread; a channel can be posted in from any session', true);
       const to = slackLink(thread.trim());
-      if (!to) return said('not posted: give the thread\'s Slack link', true);
+      if (!to) return said('not posted: give the thread\'s Slack link, or a channel\'s link or id', true);
       const key = `${own.split(':')[0]}:${to.channel}:${to.ts}`;
       try {
         // No Idempotency-Key: the route takes none, so a failed call is not sent again here.

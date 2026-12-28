@@ -1,0 +1,15 @@
+DESCRIPTION >
+    Fills `turn_prompts` from each prompt the runner pushed that started a turn (no `turn_id`: steers carry theirs) and names its public turn id.
+
+NODE prompt_pushed
+SQL >
+    SELECT
+        JSONExtractString(data, 'public_turn_id') AS public_turn_id,
+        event_id,
+        occurred_at AS pushed_at,
+        JSONExtractString(data, 'by') AS by
+    FROM calvin_events
+    WHERE service_name = 'runner' AND event_name = 'prompt.pushed' AND turn_id = '' AND public_turn_id != ''
+
+TYPE materialized
+DATASOURCE turn_prompts

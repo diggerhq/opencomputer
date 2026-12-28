@@ -1,9 +1,10 @@
 // The computer's session API (serverless-agents-ws work 084): the public
 // `/api/managed-agents/computer/*` routes, for API keys and dashboard
 // sessions. Blue serves them at `/v1/computer/*` and already speaks the
-// public contract (objects, errors, `Server-Timing`), so the edge only
-// allows the documented routes, asserts who is calling and streams both
-// ways: no body is rebuilt or buffered (long-polls hold for up to 60 s).
+// public contract (objects, errors, `Server-Timing`) and owns its route
+// table and scopes, so the edge asserts who is calling, bills, and streams
+// every `/computer/*` call both ways as it came: no body is rebuilt or
+// buffered (long-polls hold for up to 60 s).
 //
 // Workspace files are the exception: `…/workspace/{archive,file,files}` go
 // to the wire Worker, which checks the key itself, rather than through blue.
@@ -13,7 +14,6 @@
 
 import { computerEnabledFor } from "./computer";
 import type { ManagedAgentsEnv } from "./managed_agents";
-import type { ApiScope } from "./principal";
 import type { RouteFamily } from "./route_family";
 
 export const COMPUTER_API_PREFIX = "/api/managed-agents/computer";
@@ -25,166 +25,6 @@ const COMPUTER_ROUTE = /^\/computer(?:\/|$)/;
 // id, a foreign `toolu_…`) or a secret name. No dots first, no slashes, no
 // percent-escapes, so nothing reaches blue that it would read as another path.
 const SEG = "[A-Za-z0-9_][A-Za-z0-9._~:-]{0,199}";
-
-const route = (pattern: string) => new RegExp(`^/computer${pattern}$`);
-
-/**
- * The documented routes (opc docs/api/http/*.mdx), method by method. A route
- * of tracks and threads (spec 37) names the scope it needs, which the edge
- * checks against the principal; the others leave scopes to blue.
- */
-const COMPUTER_API_ROUTES: ReadonlyArray<{
-  methods: ReadonlySet<string>;
-  pattern: RegExp;
-  scope?: ApiScope;
-}> = [
-  { methods: new Set(["GET"]), pattern: route("/me") },
-  { methods: new Set(["GET"]), pattern: route("/capabilities") },
-  { methods: new Set(["POST"]), pattern: route("/tickets") },
-  // The organization's API settings: apiAccessDefault (docs/api/sessions.mdx).
-  { methods: new Set(["GET", "PATCH"]), pattern: route("/settings") },
-  // The organization's CI runners: queue, overflow use, GitHub runner permission (work 168).
-  { methods: new Set(["GET"]), pattern: route("/ci") },
-  { methods: new Set(["GET", "POST"]), pattern: route("/sessions") },
-  { methods: new Set(["GET", "PATCH"]), pattern: route(`/sessions/${SEG}`) },
-  {
-    methods: new Set(["GET"]),
-    pattern: route(`/sessions/${SEG}/capabilities`),
-  },
-  // Set aside (docs/api/sessions.mdx).
-  { methods: new Set(["PUT", "DELETE"]), pattern: route(`/sessions/${SEG}/aside`) },
-  {
-    methods: new Set(["POST"]),
-    pattern: route(`/sessions/${SEG}/(?:interrupt|compact|suspend|resume)`),
-  },
-  { methods: new Set(["GET", "POST"]), pattern: route(`/sessions/${SEG}/turns`) },
-  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/turns/${SEG}`) },
-  {
-    methods: new Set(["POST"]),
-    pattern: route(`/sessions/${SEG}/turns/${SEG}/cancel`),
-  },
-  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/events`) },
-  // Inspect's reads (work 026, 7.3): tokens per turn; the machine's state, never waking it.
-  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/usage`) },
-  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/computer`) },
-  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/asks`) },
-  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/asks/${SEG}`) },
-  {
-    methods: new Set(["POST"]),
-    pattern: route(`/sessions/${SEG}/asks/${SEG}/(?:answer|dismiss)`),
-  },
-  // Attachments (work 126, section 4): blue judges the scope per route, so a
-  // cookie, an app token and a key all pass. The file itself never comes
-  // here: `PUT` makes the row and answers a signed URL of the store, and
-  // `/url` answers one to read it from.
-  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/attachments`) },
-  { methods: new Set(["GET", "PUT", "DELETE"]), pattern: route(`/sessions/${SEG}/attachments/${SEG}`) },
-  // `/fail` is the session's own agent's (design 022, 5.1): its file could not be stored.
-  { methods: new Set(["POST"]), pattern: route(`/sessions/${SEG}/attachments/${SEG}/(?:complete|fail)`) },
-  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/attachments/${SEG}/url`) },
-  // Subagents (docs/api/http/subagents.mdx).
-  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/subagents`) },
-  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/subagents/${SEG}`) },
-  {
-    methods: new Set(["POST"]),
-    pattern: route(`/sessions/${SEG}/subagents/${SEG}/stop`),
-  },
-  // A session's connection ask (work 080): the caller's connections for a service, and a grant of one.
-  { methods: new Set(["GET", "POST"]), pattern: route(`/sessions/${SEG}/connections/${SEG}`) },
-  // Secrets (docs/api/http/secrets.mdx).
-  { methods: new Set(["GET"]), pattern: route("/secrets") },
-  { methods: new Set(["GET"]), pattern: route(`/secrets/${SEG}/events`) },
-  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/secrets`) },
-  {
-    methods: new Set(["PUT", "DELETE"]),
-    pattern: route(`/(?:sessions/${SEG}|me|organization)/secrets/${SEG}`),
-  },
-  // Connections granted to the computer (serverless-agents-ws work 080):
-  // people list, grant and revoke; computer keys only list (isGrantRoute).
-  {
-    methods: new Set(["GET", "POST", "DELETE"]),
-    pattern: route("/service-connections"),
-  },
-  // The Work API (work tracking tech design 3.10).
-  { methods: new Set(["GET", "PUT"]), pattern: route("/work/repository") },
-  { methods: new Set(["GET"]), pattern: route("/work/repositories") },
-
-  // Tracks and threads (spec 37.1): reads. `GET /live` is the socket.
-  { methods: new Set(["GET"]), pattern: route("/feed"), scope: "sessions:read" },
-  { methods: new Set(["POST"]), pattern: route("/feed/mismatch"), scope: "sessions:read" },
-  { methods: new Set(["GET"]), pattern: route("/occurrences"), scope: "sessions:read" },
-  { methods: new Set(["GET"]), pattern: route("/live"), scope: "sessions:read" },
-  // The app's own measurements (design 022, 8.2; work 184): `app.turn` per turn a page painted, `app.open` per thread opened.
-  { methods: new Set(["POST"]), pattern: route("/telemetry"), scope: "sessions:read" },
-  // The app says a person is typing a new thread's first message, so its repositories are fetched meanwhile (work 184).
-  { methods: new Set(["POST"]), pattern: route("/prepare"), scope: "sessions:write" },
-  { methods: new Set(["GET"]), pattern: route("/work/threads"), scope: "work:read" },
-  { methods: new Set(["GET"]), pattern: route("/work/overview"), scope: "work:read" },
-  { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}/page`), scope: "work:read" },
-  { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}/links`), scope: "work:read" },
-  {
-    methods: new Set(["GET"]),
-    pattern: route(`/work/tracks/${SEG}/doc(?:/revisions(?:/${SEG})?)?`),
-    scope: "work:read",
-  },
-  { methods: new Set(["GET"]), pattern: route(`/work/results/${SEG}/review`), scope: "work:read" },
-  { methods: new Set(["GET"]), pattern: route(`/work/results/${SEG}/diff`), scope: "work:read" },
-  // A file or page the agent recorded on a thread (no Slack upload). The
-  // dashboard cookie reads it here; blue signs the wire call. This is not
-  // `/sessions/…/workspace/file`, which the wire accepts only with an API key.
-  { methods: new Set(["GET"]), pattern: route(`/work/results/${SEG}/file`), scope: "work:read" },
-  { methods: new Set(["GET"]), pattern: route("/work/search"), scope: "work:read" },
-  // 37.2: the new turns and sessions routes.
-  { methods: new Set(["POST"]), pattern: route("/work/tell-track"), scope: "work:write" },
-  {
-    methods: new Set(["POST"]),
-    pattern: route(`/slack/threads/${SEG}/messages`),
-    scope: "sessions:write",
-  },
-  // 37.3: the mutations, each its own request, all `work:write`.
-  {
-    methods: new Set(["PUT"]),
-    pattern: route(`/work/threads/${SEG}/(?:title|track|keep|ready|attention|writers|page)`),
-    scope: "work:write",
-  },
-  { methods: new Set(["POST"]), pattern: route(`/work/threads/${SEG}/page/dismiss`), scope: "work:write" },
-  { methods: new Set(["PUT", "DELETE"]), pattern: route(`/work/threads/${SEG}/done`), scope: "work:write" },
-  { methods: new Set(["DELETE"]), pattern: route(`/work/threads/${SEG}`), scope: "work:write" },
-  { methods: new Set(["POST"]), pattern: route("/work/tracks"), scope: "work:write" },
-  {
-    methods: new Set(["PUT"]),
-    pattern: route(`/work/tracks/${SEG}/(?:name|stand|keep|doc)`),
-    scope: "work:write",
-  },
-  { methods: new Set(["PUT", "DELETE"]), pattern: route(`/work/tracks/${SEG}/done`), scope: "work:write" },
-  { methods: new Set(["POST"]), pattern: route(`/work/tracks/${SEG}/dissolve`), scope: "work:write" },
-  { methods: new Set(["DELETE"]), pattern: route(`/work/tracks/${SEG}`), scope: "work:write" },
-  { methods: new Set(["PUT"]), pattern: route(`/work/reads/${SEG}`), scope: "work:write" },
-  { methods: new Set(["PUT"]), pattern: route(`/work/prefs/${SEG}`), scope: "work:write" },
-  // A session's cloud device (Limrun): the key stays on Blue's edge, which creates and deletes instances.
-  { methods: new Set(["POST"]), pattern: route("/work/devices"), scope: "work:write" },
-  { methods: new Set(["DELETE"]), pattern: route(`/work/devices(?:/${SEG})?`), scope: "work:write" },
-  { methods: new Set(["PUT"]), pattern: route(`/work/results/${SEG}`), scope: "work:write" },
-  { methods: new Set(["PUT"]), pattern: route(`/work/results/${SEG}/review`), scope: "work:write" },
-  // A person merges a thread's pull request, and reverts the merge (work 118); stops the device a device result shows.
-  { methods: new Set(["POST"]), pattern: route(`/work/results/${SEG}/(?:merge|revert|stop)`), scope: "work:write" },
-  { methods: new Set(["POST"]), pattern: route("/work/proposals"), scope: "work:write" },
-  {
-    methods: new Set(["POST"]),
-    pattern: route(`/work/proposals/${SEG}/(?:accept|dismiss)`),
-    scope: "work:write",
-  },
-  { methods: new Set(["POST"]), pattern: route(`/work/ops/${SEG}/undo`), scope: "work:write" },
-  // Design 026, 7.2: a thread's own document, a need's answer, and a line to the organisation.
-  { methods: new Set(["PUT"]), pattern: route(`/work/threads/${SEG}/doc`), scope: "work:write" },
-  { methods: new Set(["POST"]), pattern: route(`/work/needs/${SEG}/(?:answer|withdraw)`), scope: "work:write" },
-  // A passage marked in a thread, or unmarked (work 194).
-  { methods: new Set(["PUT"]), pattern: route(`/work/highlights/${SEG}`), scope: "work:write" },
-  { methods: new Set(["POST"]), pattern: route("/work/say"), scope: "work:write" },
-  // A message sent elsewhere, and what a person's actor arranges (work 182).
-  { methods: new Set(["POST"]), pattern: route(`/work/routes/${SEG}/(?:answer|confirm|correct)`), scope: "work:write" },
-  { methods: new Set(["POST"]), pattern: route("/work/edits"), scope: "work:write" },
-];
 
 /** The socket of tracks and threads (spec 38), relative to the mount. */
 export const COMPUTER_LIVE_SUFFIX = "/computer/live";
@@ -224,21 +64,6 @@ export function computerWorkspaceRoute(
     return { sessionID, op };
   }
   return null;
-}
-
-export function isComputerApiRoute(method: string, suffix: string): boolean {
-  if (computerWorkspaceRoute(method, suffix)) return true;
-  return COMPUTER_API_ROUTES.some(
-    (entry) => entry.methods.has(method) && entry.pattern.test(suffix),
-  );
-}
-
-/** The scope a listed route needs at the edge; null when blue alone decides. */
-export function computerApiRouteScope(method: string, suffix: string): ApiScope | null {
-  const entry = COMPUTER_API_ROUTES.find(
-    (candidate) => candidate.methods.has(method) && candidate.pattern.test(suffix),
-  );
-  return entry?.scope ?? null;
 }
 
 // ── errors and request ids ───────────────────────────────────────────────
@@ -381,9 +206,9 @@ export const computerApiFamily: RouteFamily = {
   owns: (suffix) => COMPUTER_ROUTE.test(suffix),
   // The workspace routes are allowed on the mount but never reach blue: the
   // index routes them to the wire Worker first (proxyComputerWorkspace).
-  allows: (method, suffix) =>
-    !computerWorkspaceRoute(method, suffix) &&
-    isComputerApiRoute(method, suffix),
+  // Which routes exist, and the scope each needs, is managed-agents' route
+  // table (services/managed-agents/src/http/api/route-table.ts), not ours.
+  allows: (method, suffix) => !computerWorkspaceRoute(method, suffix),
   dashboardOnly: false,
   apiOnly: true,
   enabledFor: computerEnabledFor,

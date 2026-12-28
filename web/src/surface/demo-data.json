@@ -2980,6 +2980,55 @@
    "syncedAt": "2026-11-26T18:44:49.313Z",
    "cursor": "e1.0.8",
    "earlierTurns": []
+  },
+  "/work/results/res_vmzk5sz6fq7y6w60/diff": {
+   "head": "5c1e0f7",
+   "diff": "diff --git a/src/billing/BillingPage.tsx b/src/billing/BillingPage.tsx\nnew file mode 100644\n--- /dev/null\n+++ b/src/billing/BillingPage.tsx\n@@ -0,0 +1,14 @@\n+import { Card } from './Card'\n+import { Invoices } from './Invoices'\n+import { Plan } from './Plan'\n+\n+export function BillingPage() {\n+  return (\n+    <main className=\"mx-auto max-w-2xl space-y-8 py-10\">\n+      <h1 className=\"text-xl font-semibold\">Billing</h1>\n+      <Plan />\n+      <Invoices limit={12} />\n+      <Card />\n+    </main>\n+  )\n+}\ndiff --git a/src/routes.tsx b/src/routes.tsx\n--- a/src/routes.tsx\n+++ b/src/routes.tsx\n@@ -18,5 +18,5 @@\n   { path: '/settings', element: <Settings /> },\n   { path: '/members', element: <Members /> },\n-  { path: '/billing', element: <ComingSoon /> },\n+  { path: '/billing', element: <BillingPage /> },\n   { path: '/usage', element: <Usage /> },\n ]\ndiff --git a/src/nav.ts b/src/nav.ts\n--- a/src/nav.ts\n+++ b/src/nav.ts\n@@ -7,2 +7,3 @@\n   { label: 'Members', to: '/members' },\n+  { label: 'Billing', to: '/billing', role: 'owner' },\n   { label: 'Usage', to: '/usage' },\n"
+  },
+  "/work/results/res_vmzk5sz6fq7y6w60/review": {
+   "review": {
+    "resultId": "res_vmzk5sz6fq7y6w60",
+    "head": "5c1e0f7",
+    "parts": [
+     {
+      "title": "The billing page",
+      "claim": "Plan, invoices and card, in that order, on one page.",
+      "files": [
+       {
+        "path": "src/billing/BillingPage.tsx",
+        "note": "Shows the last twelve invoices; the rest are a click away."
+       }
+      ],
+      "excerpts": [
+       {
+        "path": "src/billing/BillingPage.tsx",
+        "start": 5,
+        "end": 14,
+        "why": "The order of the three sections."
+       }
+      ]
+     },
+     {
+      "title": "The way to it",
+      "claim": "`/billing` opens the page instead of the placeholder, and owners see it in the sidebar.",
+      "files": [
+       {
+        "path": "src/routes.tsx"
+       },
+       {
+        "path": "src/nav.ts"
+       }
+      ],
+      "eye": [
+       {
+        "text": "Members who are not owners can still open `/billing` by its address.",
+        "path": "src/routes.tsx",
+        "line": 20
+       }
+      ]
+     }
+    ]
+   }
   }
  }
 }

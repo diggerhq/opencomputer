@@ -1,14 +1,17 @@
 import type { ApiEvent, Ask, NeedRow, Pending, ProposalRow, ResultRow, SessionRow } from '@opencomputer/sdk/computer'
 import { mergeable } from './pulls'
+import type { Refused } from './transcript'
 import type { ThreadView } from './views'
 
 // What stands above a thread's text box (design 026 4.3, work 189): the agent's summary, then one
 // next step. The app works the step out from the records, first match: a tool call the turn is paused
-// on (an approval), a question that waits on the person, a suggestion to accept (a move), a pull request that can merge, and last the
+// on (an approval), the person's own message the host refused (it did not go, and they may think it
+// did), a question that waits on the person, a suggestion to accept (a move), a pull request that can merge, and last the
 // replies the agent suggests. A proposed Done is not here: the line under the box offers Done (work 198).
 
 export type NextStep =
   | { kind: 'approval'; ask: Ask }
+  | { kind: 'unsent'; refused: Refused[] }
   | { kind: 'need'; need: NeedRow; at: number; of: number }
   | { kind: 'proposal'; proposal: ProposalRow }
   | { kind: 'merge'; pull: ResultRow }
@@ -21,10 +24,12 @@ export function onlyMergeable(results: ResultRow[]): ResultRow | null {
 }
 
 /** `shown`: the question the person turned to, when there are several; else the oldest. */
-export function nextStep(thread: ThreadView, shown?: string | null): NextStep | null {
+/** `refused`: the person's refused messages still to act on (`refusedNow`). */
+export function nextStep(thread: ThreadView, shown?: string | null, refused: Refused[] = []): NextStep | null {
   const { needs, proposals, results, session } = thread
   // The turn stands still until it is answered, so it comes before anything else.
   if (thread.ask?.kind === 'approval') return { kind: 'approval', ask: thread.ask }
+  if (refused.length) return { kind: 'unsent', refused }
   if (needs.length) {
     const at = Math.max(0, needs.findIndex((n) => n.id === shown))
     return { kind: 'need', need: needs[at], at, of: needs.length }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import posthog from 'posthog-js'
 import { getMe, refreshSession, switchOrg as switchOrgApi } from '../api/client'
@@ -91,6 +91,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     [queryClient, refetch],
   )
+
+  // `?org=<id>`: a page opened from the desktop app, on the org the app is
+  // in. A member of it lands there; the parameter goes either way.
+  const wanted = useRef(new URLSearchParams(window.location.search).get('org'))
+  useEffect(() => {
+    const org = wanted.current
+    if (!org || !user) return
+    wanted.current = null
+    const url = new URL(window.location.href)
+    url.searchParams.delete('org')
+    window.history.replaceState(window.history.state, '', url)
+    if (org !== user.orgId && user.orgs?.some((o) => o.id === org)) {
+      void switchOrg(org).catch(() => {})
+    }
+  }, [user, switchOrg])
 
   // A 401 is an expected unauthenticated state, not a surfaced error.
   const error =

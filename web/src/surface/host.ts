@@ -1,7 +1,13 @@
-import type { Channel, Principal, UploadRequest } from '@opencomputer/sdk/computer'
+import type {
+  Channel,
+  Principal,
+  UploadRequest,
+} from '@opencomputer/sdk/computer'
 
 // What the surface is given by whatever it runs in (spec section 25). The web
-// tab and the Mac app differ only behind this.
+// tab, the Mac app and the phone app (work 195) differ only behind this.
+
+export type Pane = 'threads' | 'side' | 'search'
 
 export type Location = {
   thread: string | null
@@ -16,6 +22,10 @@ export type Location = {
   result: string | null
   // Home with its box focused (`/new`).
   start: boolean
+  // The person's schedules (`/scheduled`, design 027 4.3), in home's place.
+  scheduled: boolean
+  // On a phone, what is over the place: the list of threads, what is in the open one, or search (`?pane=`).
+  pane: Pane | null
 }
 
 // A newer desktop app than the one running: a restart installs it, or, for an
@@ -27,8 +37,19 @@ export type AppUpdate = {
   behind: number | null
 }
 
+// One of the member's orgs; `current` is the one the surface is in.
+export type OrgChoice = {
+  id: string
+  name: string
+  personal: boolean
+  current: boolean
+}
+
 export interface Host {
-  platform: 'web' | 'desktop'
+  platform: 'web' | 'desktop' | 'mobile'
+  // Recorded data, not a live account (`?fake`, VITE_PREVIEW): a demo to
+  // look at, so the tab title stays plain.
+  demo?: boolean
   principal: Principal
   // The person's name, where the host knows it.
   name?: string
@@ -68,6 +89,16 @@ export interface Host {
     on(cb: (u: AppUpdate | null) => void): () => void
     install(): void
   }
+  // The member's orgs, moving to another, and the web app's pages, where the
+  // host owns the session and the dashboard is elsewhere (desktop, shell API 3).
+  account?: {
+    // Null when they could not be read.
+    orgs(): Promise<OrgChoice[] | null>
+    // The host reloads the surface as the new principal; rejects with why it did not.
+    switchOrg(org: string): Promise<void>
+    // A page of the web app (`/settings`), opened on the org the app is in.
+    web(path: string): string
+  }
   // Where the person adds credits, where the host has such a page.
   billing?: string
   // Where the organization connects its own model keys and subscriptions (its
@@ -90,13 +121,20 @@ export interface Host {
     read(what: 'queue' | 'drafts'): Promise<Uint8Array | null>
     write(what: 'queue' | 'drafts', v: Uint8Array): Promise<void>
   }
+  // The small knock a phone gives when something was taken, where it can.
+  tick?(): void
+  // Whether the system goes back itself when a finger is drawn from the screen's edge, and draws that move.
+  backSwipe?: boolean
   // The address of a thread or track to paste elsewhere: the web tab's URL,
-  // which opens only for someone who could open it anyway. None in the Mac
-  // app, whose addresses are its own.
+  // which opens only for someone who could open it anyway. The Mac and phone
+  // apps give the web app's address, since their own open nowhere else.
   link?(loc: Location): string
   // Opens Inspect (work 026, 4.4), on a thread when one is given, at the call
   // or the event named: the web tab's own page. None in the Mac app.
-  inspect?(threadId: string | null, at?: { seq?: number | null; call?: string | null }): void
+  inspect?(
+    threadId: string | null,
+    at?: { seq?: number | null; call?: string | null },
+  ): void
   // The shell's own build (web only): whether the server now serves a newer one, and loading it.
   build?: {
     newer(): Promise<boolean>
@@ -107,6 +145,8 @@ export interface Host {
     get(): Location
     set(loc: Location, o?: { replace?: boolean }): void
     onChange(cb: (loc: Location) => void): () => void
+    // One step back in the host's own history, when it keeps one (the browser's): false when there is none.
+    back?(): boolean
   }
 }
 
@@ -118,4 +158,6 @@ export const NOWHERE: Location = {
   q: null,
   result: null,
   start: false,
+  scheduled: false,
+  pane: null,
 }

@@ -7,8 +7,7 @@ import type { ApiRequest } from "../src/actors/computer/contract.js";
 import { credentialHint, parseVariableCommand } from "../src/actors/computer/held-for-org/secrets/variables.js";
 import { secretNameProblem } from "../src/actors/computer/held-for-org/secrets/secrets.js";
 import type { SlackResult } from "../src/slack-api/web-api.js";
-import { driversCommandText } from "../src/actors/computer/copied/access.js";
-import { LOOKUP_FAILED_TEXT, ThreadAccess } from "../src/slack-api/threads.js";
+import { LOOKUP_FAILED_TEXT, ThreadAccess, driversCommandText } from "../src/slack-api/threads.js";
 import { sqlStorage } from "./fixtures/computer-sql.js";
 
 const KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
@@ -119,6 +118,10 @@ describe("computer session secrets (ported from dash-cal)", () => {
     ]);
     expect(await s.forSession("T1:C1:999.9", "U_OWNER")).toContainEqual({ name: "API", value: "mine-value", scope: "user" });
     expect(await s.forSession("T1:C1:999.9", "U_SOMEONE")).toContainEqual({ name: "API", value: "ws-value-1", scope: "workspace" });
+    // A scheduled run (design 027 5.6) gets its schedule's thread's too, before its owner's; its own still win.
+    expect(await s.forSession("cs_run", "U_OWNER", SESSION.key)).toContainEqual({ name: "API", value: "sess-value", scope: "session" });
+    await submit(submission("API", "run-value", "session", { k: OWNERLESS.key, ch: "C2", th: "400.1" }), "U_OTHER");
+    expect(await s.forSession(OWNERLESS.key, "U_OWNER", SESSION.key)).toContainEqual({ name: "API", value: "run-value", scope: "session" });
     // The thread hears who set what, never the value.
     const notes = calls.filter((c) => c.method === "chat.postMessage").map((c) => String(c.body.text));
     expect(notes.join("\n")).not.toMatch(/value/);

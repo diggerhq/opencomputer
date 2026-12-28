@@ -1,3 +1,4 @@
+import { Pressable } from '@/components/ui/pressable'
 import type { ReactElement, ReactNode } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
@@ -24,14 +25,13 @@ export function Hint({ label, k, children, side = 'top' }: { label: ReactNode; k
 
 // On a message, ink alone.
 const INK =
-  'text-muted-foreground hover:text-foreground focus-visible:focus-ring grid h-4 w-6 flex-none cursor-pointer place-items-center rounded-sm outline-none transition-colors duration-100 [&_svg]:size-3.5'
+  'text-muted-foreground hover:text-foreground focus-visible:focus-ring hover:bg-foreground/6 active:bg-foreground/10 grid h-6 w-7 flex-none cursor-pointer place-items-center rounded-md outline-none transition-colors duration-100 [&_svg]:size-3.5'
 
 // A part of the bar, filling its height and meeting its neighbours; the bar's own edge clips it.
 const PART =
   'text-muted-foreground hover:text-foreground hover:bg-foreground/6 active:bg-foreground/10 focus-visible:bg-foreground/8 focus-visible:text-foreground grid h-8 flex-none cursor-pointer place-items-center outline-none transition-colors duration-100 [@media(pointer:coarse)]:h-10'
 
-// The acts on a whole message: icons, shown under a passing pointer. They stand under it, and their
-// names open below them, clear of its words.
+// The acts on a whole message: icons, shown beside it under a passing pointer.
 export function MessageActs({ sid, target }: { sid: string; target: () => Target | null }) {
   const surface = useSurface()
   const point = usePoint(sid)
@@ -42,16 +42,16 @@ export function MessageActs({ sid, target }: { sid: string; target: () => Target
   return (
     <>
       {surface.canLink && (
-        <Hint label="Copy link to message" side="bottom">
-          <button type="button" data-act="copy" aria-label="Copy link to this message" className={INK} onClick={run(point.copy)}>
+        <Hint label="Copy link to message">
+          <Pressable type="button" data-act="copy" aria-label="Copy link to this message" className={INK} onClick={run(point.copy)}>
             {I.link}
-          </button>
+          </Pressable>
         </Hint>
       )}
-      <Hint label="Look at this" side="bottom">
-        <button type="button" data-act="look" aria-label="Look at this message" className={INK} onClick={run(point.look)}>
+      <Hint label="Look at this">
+        <Pressable type="button" data-act="look" aria-label="Look at this message" className={INK} onClick={run(point.look)}>
           {I.look}
-        </button>
+        </Pressable>
       </Hint>
     </>
   )
@@ -82,7 +82,7 @@ export function PassageActs({
   return (
     <>
       <Hint label={name} k={keys ? 'H' : undefined} side={side}>
-        <button type="button" data-act={lit ? 'unmark' : 'mark'} aria-label={name} aria-pressed={lit} className={cn(icon, 'group/dot')} onClick={onMark}>
+        <Pressable type="button" data-act={lit ? 'unmark' : 'mark'} aria-label={name} aria-pressed={lit} className={cn(icon, 'group/dot')} onClick={onMark}>
           <span className={cn('relative grid place-items-center rounded-full p-[2px]', lit && 'ring-foreground/45 ring-1 group-hover/dot:ring-transparent')}>
             {I.swatch}
             {lit && (
@@ -91,25 +91,25 @@ export function PassageActs({
               </svg>
             )}
           </span>
-        </button>
+        </Pressable>
       </Hint>
       {surface.canLink && (
         <Hint label="Copy link" k={keys ? 'C' : undefined} side={side}>
-          <button type="button" data-act="copy" aria-label="Copy link to this passage" className={icon} onClick={onCopy}>
+          <Pressable type="button" data-act="copy" aria-label="Copy link to this passage" className={icon} onClick={onCopy}>
             {I.link}
-          </button>
+          </Pressable>
         </Hint>
       )}
       <span className="bg-foreground/10 w-px flex-none" />
-      <button
+      <Pressable
         type="button"
         data-act="look"
-        className={cn(PART, 'text-foreground flex items-center gap-1.5 px-3 text-[13px] font-medium whitespace-nowrap')}
+        className={cn(PART, 'text-foreground flex items-center gap-1.5 px-3 text-meta font-medium whitespace-nowrap')}
         onClick={onLook}
       >
         Look at this
-        {keys && <span className="text-muted-foreground/70 translate-y-[0.5px] text-[11px] leading-none font-normal [@media(pointer:coarse)]:hidden">L</span>}
-      </button>
+        {keys && <span className="text-muted-foreground/70 translate-y-[0.5px] text-2xs leading-none font-normal [@media(pointer:coarse)]:hidden">L</span>}
+      </Pressable>
     </>
   )
 }

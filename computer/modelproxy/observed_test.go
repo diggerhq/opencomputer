@@ -8,7 +8,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 // scripted answers each request with the next status (the last one again),
@@ -90,69 +89,6 @@ func (s *sink) send(v any) {
 	}
 }
 
-func (s *sink) take() []observedMsg {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := s.msgs
-	s.msgs = nil
-	return out
-}
-
-// What is sent of a steady state: never one message per request.
-func TestObserverDedupe(t *testing.T) {
-	out := &sink{}
-	o := NewObserver(out)
-	now := time.Unix(1_800_000_000, 0)
-	o.now = func() time.Time { return now }
-	prof := &profile{name: "p", report: []string{"x-quota-*"}}
-	a, b := subject{prof: prof, sessionKey: "s1", caller: testCaller, key: "A"}, subject{prof: prof, sessionKey: "s2", caller: altCaller, key: "B"}
-	hdr := func(v string) http.Header { return http.Header{"X-Quota-Used": {v}, "X-Other": {v + "!"}} }
-	step := func(what string, want int, f func()) {
-		t.Helper()
-		f()
-		if got := out.take(); len(got) != want {
-			t.Fatalf("%s: %d messages, want %d: %+v", what, len(got), want, got)
-		}
-	}
-	step("first ok", 1, func() { o.response(a, 200, hdr("1"), nil) })
-	step("ok again, other figures", 0, func() { o.response(a, 200, hdr("2"), nil) })
-	step("another key", 1, func() { o.response(b, 200, hdr("1"), nil) })
-	now = now.Add(observedEvery)
-	step("ok a minute on", 1, func() { o.response(a, 200, hdr("3"), nil) })
-	step("a failure", 1, func() { o.response(a, 429, hdr("100"), []byte("x")) })
-	step("the same failure", 0, func() { o.response(a, 429, hdr("100"), nil) })
-	step("other headers within the burst", 0, func() { o.response(a, 429, hdr("101"), nil) })
-	now = now.Add(observedBurst)
-	step("other headers after it", 1, func() { o.response(a, 429, hdr("101"), nil) })
-	step("an unreported header differs", 0, func() { o.response(a, 429, http.Header{"X-Quota-Used": {"101"}, "X-Other": {"z"}}, nil) })
-	now = now.Add(observedEvery)
-	step("the same failure a minute on", 1, func() { o.response(a, 429, hdr("101"), nil) })
-	step("another status", 1, func() { o.response(a, 500, nil, nil) })
-	step("a transport error", 1, func() { o.transport(a, "connect") })
-	step("the same error", 0, func() { o.transport(a, "connect") })
-	step("a cancelled request", 0, func() { o.transport(a, "canceled") })
-	step("ok after a failure", 1, func() { o.response(a, 200, nil, nil) })
-	step("alternating answers", 1, func() {
-		for range 20 {
-			o.response(a, 429, nil, nil)
-			o.response(a, 200, nil, nil)
-		}
-	})
-	now = now.Add(observedBurst)
-	step("the change back, a second on", 1, func() { o.response(a, 200, nil, nil) })
-	step("every 401", 3, func() {
-		for range 3 {
-			o.response(a, 401, nil, nil)
-		}
-	})
-	step("no key", 0, func() { o.response(subject{prof: prof}, 500, nil, nil); o.transport(subject{prof: prof}, "connect") })
-
-	o.response(a, 400, hdr("1"), []byte(strings.Repeat("b", observedBody+100)))
-	if got := out.take(); len(got) != 1 || len(got[0].Body) != observedBody || len(got[0].Headers) != 1 || got[0].Headers["x-quota-used"] != "1" {
-		t.Fatalf("message %+v", got)
-	}
-}
-
 type slowBody struct {
 	chunks chan []byte
 	closed chan struct{}
@@ -172,67 +108,3 @@ func (b *slowBody) Read(p []byte) (int, error) {
 }
 
 func (b *slowBody) Close() error { b.once.Do(func() { close(b.closed) }); return nil }
-
-// headBody reports once, with at most its limit: at the limit, at the end,
-// at close, or after errorBodyWait when the body stalls. It reads nothing
-// itself and passes every byte on.
-func TestHeadBody(t *testing.T) {
-	old := errorBodyWait
-	errorBodyWait = 50 * time.Millisecond
-	defer func() { errorBodyWait = old }()
-	newBody := func() (*slowBody, *headBody, chan string) {
-		got := make(chan string, 4)
-		src := &slowBody{chunks: make(chan []byte, 4), closed: make(chan struct{})}
-		return src, newHeadBody(src, 8, func(b []byte) { got <- string(b) }), got
-	}
-	one := func(got chan string) string {
-		t.Helper()
-		select {
-		case s := <-got:
-			return s
-		case <-time.After(2 * time.Second):
-			t.Fatal("no report")
-			return ""
-		}
-	}
-	buf := make([]byte, 64)
-
-	src, hb, got := newBody() // larger than the limit
-	src.chunks <- []byte("0123456789abcdef")
-	if n, _ := hb.Read(buf); string(buf[:n]) != "0123456789abcdef" {
-		t.Fatalf("read %q", buf[:n])
-	}
-	if s := one(got); s != "01234567" {
-		t.Fatalf("head %q", s)
-	}
-	hb.Close()
-
-	src, hb, got = newBody() // shorter: reported at its end
-	src.chunks <- []byte("abc")
-	close(src.chunks)
-	hb.Read(buf)
-	hb.Read(buf)
-	if s := one(got); s != "abc" {
-		t.Fatalf("head %q", s)
-	}
-	hb.Close()
-
-	src, hb, got = newBody() // stalled after a start: reported with what arrived
-	src.chunks <- []byte("ab")
-	hb.Read(buf)
-	if s := one(got); s != "ab" {
-		t.Fatalf("head %q", s)
-	}
-	hb.Close()
-
-	_, hb, got = newBody() // closed unread
-	hb.Close()
-	if s := one(got); s != "" {
-		t.Fatalf("head %q", s)
-	}
-	select {
-	case s := <-got:
-		t.Fatalf("reported twice: %q", s)
-	case <-time.After(100 * time.Millisecond):
-	}
-}

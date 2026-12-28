@@ -27,6 +27,7 @@ import type { SurfaceCall } from './surface-meter.js';
 import type { CompactionFact } from './compaction.js';
 import type { HarnessEvent, HarnessStartup } from './harness/types.js';
 import type { LoopLag } from './loop-lag.js';
+import type { StartRead } from './start-block.js';
 
 export interface TurnEventsContext {
   /** The model id in effect (it changes with `!model` and at init). */
@@ -36,6 +37,8 @@ export interface TurnEventsContext {
   provider(): string | undefined;
   /** While this runner writes the session's journal (work 084): the API clients attached now, the host's mirror excluded. */
   apiClients?(): number | undefined;
+  /** The harness takes a steer into its running turn and reports no request that carries it (Codex): when the model got it is unknown. */
+  steersUnreported?(): boolean;
 }
 
 export type Part = 'names' | 'intro' | 'attachments';
@@ -71,6 +74,8 @@ export class TurnEvents {
   private seq = 0;
   private ending?: 'cancelled' | 'interrupted';
   private crashed = false;
+  /** The API's ids of messages pushed and not yet in a request to the model. */
+  private undelivered = new Set<string>();
   /** The harness process is up: Claude Code repeats its `session` record every turn, but it starts once. */
   private harnessUp = false;
   private result?: Extract<HarnessEvent, { t: 'turn_ended' }>;
@@ -86,8 +91,8 @@ export class TurnEvents {
 
   // ---------------------------------------------------------------- what Session and the runner report
 
-  /** A delivery arrived. False: a duplicate of one already handled; ignore it. */
-  delivered(trace?: TraceContext): boolean {
+  /** A delivery arrived; `publicId` as `pushed` has it. False: a duplicate of one already handled; ignore it. */
+  delivered(trace?: TraceContext, publicId?: string): boolean {
     if (trace) {
       if (this.seen.has(trace.id)) {
         this.t.emit('telemetry.dropped', { trace_id: trace.id, data: { reason: 'duplicate_delivery', count: 1 } });
@@ -97,7 +102,7 @@ export class TurnEvents {
       if (this.seen.size > SEEN_TRACES) this.seen.delete(this.seen.values().next().value!);
     }
     this.current = trace;
-    this.t.emit('delivery.received', traceFields(trace));
+    this.t.emit('delivery.received', { ...traceFields(trace), ...(publicId ? { data: { public_turn_id: publicId } } : {}) });
     return true;
   }
 
@@ -112,15 +117,30 @@ export class TurnEvents {
     }
   }
 
-  /** The current delivery went into the inbox: a steer joins the running turn, anything else waits for one. `by`: who wrote it (026 5.7); `publicId`: the turn's API id. */
+  /** The current delivery waits on the start block from now: reports the asking it waited on, with the moment the wait began. Raw times; nothing asked, nothing said. */
+  async awaited(reading: Promise<StartRead | undefined> | undefined): Promise<void> {
+    const trace = this.current;
+    const waited_at = this.wall();
+    const read = await reading;
+    if (read) this.t.emit('start.read', { ...traceFields(trace), data: { ...read, waited_at } });
+  }
+
+  /** The current delivery went into the inbox: a steer joins the running turn, anything else waits for one. `by`: who wrote it (026 5.7); `publicId`: the API's id of the message, which is the turn's it starts. */
   pushed(steer: boolean, by: 'person' | 'agent' = 'person', publicId?: string) {
     const trace = this.current;
     this.current = undefined;
     const joins = steer && this.turn ? this.turn : undefined;
-    this.t.emit('prompt.pushed', { ...traceFields(trace), ...(joins ? { turn_id: joins.id } : {}), data: { steer: !!joins, by } });
-    if (joins) return void this.steers.push({ trace });
+    this.t.emit('prompt.pushed', { ...traceFields(trace), ...(joins ? { turn_id: joins.id } : {}), data: { steer: !!joins, by, ...(publicId ? { public_turn_id: publicId } : {}) } });
+    // An unknown time is left out: the next request this harness reports is the next turn's, long after the model read the steer.
+    if (publicId && !(joins && this.ctx.steersUnreported?.())) this.undelivered.add(publicId);
+    if (joins) return void this.steers.push({ trace, publicId });
     this.queue.push({ trace, publicId });
     if (!this.turn) this.begin();
+  }
+
+  /** The harness gave back a steer the model never read (Session.withdraw). */
+  withdrawn(publicId: string) {
+    this.undelivered.delete(publicId);
   }
 
   /** Session is about to interrupt the running turn: the stop button / `!stop`, or `!!`. */
@@ -169,6 +189,7 @@ export class TurnEvents {
   /** The harness process went away; the next one reports its start again. */
   harnessEnded() {
     this.harnessUp = false;
+    this.undelivered.clear(); // what it had not read went with it: a later request carries none of it
   }
 
   /** Session's endTurn: `silent` is the stayed-silent branch, `failure` the result subtype. */
@@ -212,9 +233,9 @@ export class TurnEvents {
   }
 
   /** Claude Code compacted the conversation (compaction.ts): the turn it paused, if any; a fork's (shadow.ts) belongs to none. */
-  compacted({ duration_ms, between_turns, ...data }: CompactionFact) {
+  compacted({ duration_ms, between_turns, error_type, error_code, ...data }: CompactionFact) {
     const turn = between_turns ? undefined : this.turn;
-    this.t.emit('context.compacted', { ...(turn ? this.fields(turn) : {}), duration_ms, data });
+    this.t.emit('context.compacted', { ...(turn ? this.fields(turn) : {}), duration_ms, ...(error_type ? { error_type, error_code } : {}), data });
   }
 
   /** Session finished one turn's end-of-turn work (final flush, footer, status), in the order the turns ended. */
@@ -235,8 +256,7 @@ export class TurnEvents {
         this.result = e;
         return;
       case 'request':
-        if (e.phase !== 'start') this.onStream(e);
-        return;
+        return e.phase === 'start' ? this.onRequest() : this.onStream(e);
       case 'block':
       case 'live':
         return this.onStream(e);
@@ -254,7 +274,7 @@ export class TurnEvents {
    * With exactly one tool call running, the file names it: the call that
    * rendered and posted. The `visuals` pipe ends an episode here (work 063).
    */
-  filePosted(p: { kind: string; bytes: number; source: string; ms?: number; steps?: Record<string, number> }) {
+  filePosted(p: { kind: string; bytes: number; source: string; ms?: number; steps?: Record<string, number>; at?: Record<string, number> }) {
     const turn = this.turn ?? this.closing[0];
     if (!turn) return;
     const [call, second] = this.open;
@@ -262,9 +282,15 @@ export class TurnEvents {
       ...this.fields(turn),
       ...(call && !second ? { tool_call_id: call } : {}),
       ...(p.ms !== undefined ? { duration_ms: p.ms } : {}),
-      // Each step's ms as `<step>_ms` (copy, slack, app, store_create, store_bytes, store_complete): work 150's measures.
-      data: { kind: p.kind, bytes: p.bytes, source: p.source, ...Object.fromEntries(Object.entries(p.steps ?? {}).map(([k, v]) => [`${k}_ms`, v])) },
+      // Each step's ms as `<step>_ms` (copy, slack, app, store_create, store_bytes, store_complete): work 150's measures; when each happened as `<what>_at`.
+      data: { kind: p.kind, bytes: p.bytes, source: p.source, ...Object.fromEntries(Object.entries(p.steps ?? {}).map(([k, v]) => [`${k}_ms`, v])), ...Object.fromEntries(Object.entries(p.at ?? {}).map(([k, v]) => [`${k}_at`, v])) },
     });
+  }
+
+  /** Slack took a card (post_card), asked for at `calledAt`. */
+  cardPosted(calledAt: number) {
+    const turn = this.turn ?? this.closing[0];
+    this.t.emit('card.posted', { ...(turn ? this.fields(turn) : {}), data: { called_at: calledAt } });
   }
 
   /** A copy of Calvin's own prompt was withheld (prompt-guard.ts): how many words, and where it was caught. */
@@ -273,9 +299,10 @@ export class TurnEvents {
     this.t.emit('prompt.withheld', { ...(turn ? this.fields(turn) : {}), data: { words, where } });
   }
 
-  /** Every frontend call, with its own duration: visible writes are what the person saw and when. */
+  /** Every frontend call, with its own duration; its `event_id` is the operation's id: visible writes are what the person saw and when. */
   surfaceCall(c: SurfaceCall) {
     const turn = this.turn ?? this.closing[0];
+    const s = c.source;
     this.t.emit('surface.call', {
       ...(turn ? this.fields(turn) : {}),
       duration_ms: c.ms,
@@ -290,6 +317,17 @@ export class TurnEvents {
         ...(c.queuedMs !== undefined ? { queued_ms: c.queuedMs } : {}),
         ...(c.textQueuedMs !== undefined ? { text_queued_ms: c.textQueuedMs } : {}),
         ...(c.retryAfterS ? { retry_after_s: c.retryAfterS } : {}),
+        requested_at: c.requestedAt,
+        ...(s && {
+          first_text_at: s.first.at,
+          first_offset: s.first.offset,
+          last_text_at: s.last.at,
+          last_offset: s.last.offset,
+          released_at: s.releasedAt,
+          ...(s.first.item ? { first_item: s.first.item } : {}),
+          ...(s.last.item ? { last_item: s.last.item } : {}),
+          ...(s.withheldUntil !== undefined ? { withheld_until: s.withheldUntil } : {}),
+        }),
       },
     });
   }
@@ -311,6 +349,12 @@ export class TurnEvents {
     const clients = this.ctx.apiClients?.();
     const api = clients !== undefined; // splits K1-K6 by protocol and attached clients (Q1)
     this.t.emit('turn.started', { ...this.fields(turn), data: { turn_seq: turn.seq, host_protocol: api ? 4 : 3, api, api_clients: clients ?? 0, ...(publicId ? { public_turn_id: publicId } : {}) } });
+  }
+
+  /** A request to the model started: it carries every message pushed before it. */
+  private onRequest() {
+    for (const id of this.undelivered) this.t.emit('input.delivered', { ...(this.turn ? this.fields(this.turn) : {}), data: { public_turn_id: id } });
+    this.undelivered.clear();
   }
 
   /** Model output: a turn is open from here on. */

@@ -8,7 +8,7 @@ import type { LogSummary, TurnStatus } from "../../api-objects/objects.js";
 import type { Principal } from "../../auth/principal.js";
 import { cursor } from "../../durable/cursor.js";
 import { firstTurnId, isId, isSessionId, mintId } from "../../ids/session-ids.js";
-import { slackPost, tellTrack } from "./agent-posts.js";
+import { slackChannelPost, slackPost, tellTrack } from "./agent-posts.js";
 import { ciStatus } from "./ci-status.js";
 import { endSessionDevices, startDevice, stopDevice, stopDeviceResult, stopSessionDevices, type DevicesEnv } from "./devices.js";
 import { resultMerge, resultRevert, seedPull } from "./result-merge.js";
@@ -23,6 +23,8 @@ import { entryId, sendEntry } from "./session-entry.js";
 import { attachmentRoute, type AttachmentsEnv } from "./attachment-routes.js";
 import { checkAttachments, createInput, listQuery, writeParams } from "./session-input.js";
 import { patchSession } from "./session-patch.js";
+import { botRoute } from "./bot-routes.js";
+import { scheduleRoute } from "./schedule-routes.js";
 import { orgRoute } from "./work-routes.js";
 
 const ID = /^[a-z]{2,4}_[0-9a-z]{4,40}$/;
@@ -105,14 +107,20 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
     if (create.input === undefined) {
       return out.send(made.duplicate ? 200 : 201, { session, turn: null, delivery: null, duplicate: made.duplicate, seq: session.lastSeq });
     }
-    // Org owed the first turn with the session; accepting it again (the same id and body, so a duplicate) waits for it.
-    const sent = await sendEntry(env, p, session.id, { id: create.turnId ?? firstTurnId(session.id), kind: "turn", body: { input: create.input, ifBusy: "queue", ...(attachments ? { attachments } : {}) } }, trace, out);
+    // Org owed the first turn with the session, and sends it. One who may not act on the thread they started does not wait for it.
+    const firstTurn = create.turnId ?? firstTurnId(session.id);
+    if (made.acts === false) return out.send(202, { accepted: true, id: firstTurn, session });
+    // Accepting it again (the same id and body, so a duplicate) waits for it.
+    const sent = await sendEntry(env, p, session.id, { id: firstTurn, kind: "turn", body: { input: create.input, ifBusy: "queue", ...(attachments ? { attachments } : {}) } }, trace, out);
     if ("response" in sent) return sent.response;
-    if ("waking" in sent) return out.send(202, { accepted: true, id: create.turnId ?? firstTurnId(session.id), session });
+    if ("waking" in sent) return out.send(202, { accepted: true, id: firstTurn, session });
     const result = (asObject(sent.delivered) ?? {}) as { turn?: unknown; delivery?: unknown; seq?: number; duplicate?: boolean };
     const duplicate = made.duplicate && result.duplicate !== false;
     return out.send(duplicate ? 200 : 201, { session, turn: result.turn ?? null, delivery: result.delivery ?? null, duplicate, seq: result.seq ?? session.lastSeq });
   }
+
+  if (route.op.startsWith("bots.")) return botRoute(request, env, p, person, route, query, idem, trace, analyticsUserId, org, out);
+  if (route.op.startsWith("schedules.")) return scheduleRoute(request, p, person, route, query, idem, trace, org, out);
 
   switch (route.op) {
     case "live":
@@ -138,6 +146,8 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       return resultFile(request, env, p, route.sub!, org, out);
     case "slack.post":
       return slackPost(request, env, p, route.sub!, out);
+    case "slack.post_channel":
+      return slackChannelPost(request, env, p, route.sub!, out);
     case "settings.get":
       return out.send(200, { settings: await org().settings(p) });
     case "ci.get":

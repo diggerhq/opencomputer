@@ -1,8 +1,8 @@
 // The Computer session API's public objects (work 084; opc docs/api/reference/objects.mdx,
 // events.mdx, errors.mdx). The source of truth is calvin's src/api/schema.ts, published as
-// schema/computer-api.v1.json; these are the shapes blue builds and the schema checks in tests.
+// schema/session-api.v1.json; these are the shapes blue builds and the schema checks in tests.
 // Every documented field is always present, `null` rather than absent. Tests validate bodies
-// against the vendored schema (test/fixtures/calvin/computer-api.v1.json).
+// against that file.
 
 import type { CalvinApiActor, CalvinJournalEvent } from "../host-protocol/api-shapes.js";
 
@@ -70,10 +70,12 @@ export interface Turn {
   id: string;
   sessionId: string;
   status: TurnStatus;
-  /** `message`, or `subagent` for a turn the harness started when a background subagent ended (open enum). */
+  /** `message`; `subagent` for a turn the harness started when a background subagent ended; `schedule` for a run of one (open enum). */
   trigger: string;
   /** With `trigger: "subagent"`: the subagent whose end started it. */
   subagentId: string | null;
+  /** With `trigger: "schedule"`: the run this turn is. */
+  runId?: string;
   ifBusy: IfBusy;
   /** null when the turn was not started by a message. */
   input: string | null;
@@ -94,6 +96,10 @@ export interface Turn {
 
 export interface TurnSummary {
   id: string;
+  /** What caused it, as on `Turn`: whether a thread spoke unasked is read from its last turn's. */
+  cause?: string;
+  /** No person was in it and it ended with nothing to say: `text` is not news to anyone. */
+  silent?: true;
   status: "completed" | "failed" | "cancelled";
   endedAt: string;
   text: string | null;
@@ -112,6 +118,8 @@ export interface Ask {
   closedAt: string | null;
   closedBy: Actor | null;
   answer: unknown;
+  /** A question ask answered in part: the answers so far, in the shape of its `answer`. */
+  given?: unknown;
   approval: Record<string, unknown> | null;
   question: Record<string, unknown> | null;
   secret: Record<string, unknown> | null;
@@ -205,6 +213,10 @@ export interface Session {
   canManageAccess?: boolean;
   /** The surfaces connected to it, oldest first; `app` is always one (design 022 3.1). This service always sends it. */
   surfaces?: SessionSurface[];
+  /** The thread it is under, or null (design 027 8.1). This service always sends it. */
+  parent?: string | null;
+  /** The schedule's run it is, or null (design 027 8.1). This service always sends it. */
+  run?: { scheduleId: string; runId: string } | null;
 }
 
 /**
@@ -254,7 +266,3 @@ export interface ApiErrorBody {
     [field: string]: unknown;
   };
 }
-
-/** The API key scopes (authentication.mdx#scopes). */
-export const API_SCOPES = ["sessions:read", "sessions:write", "asks:answer", "secrets:write", "terminals", "work:read", "work:write"] as const;
-export type ApiScope = (typeof API_SCOPES)[number];

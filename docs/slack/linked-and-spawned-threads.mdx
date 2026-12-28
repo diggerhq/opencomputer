@@ -66,7 +66,7 @@ Not in one-machine mode. Parameters: Agent tools.
 | Session directory | Its own, starting from each repository's default branch |
 | Context | The task and the pushed brief only |
 
-- 8 starts per runner, and at most 10 open threads started by one session.
+- 8 starts per runner, and at most 100 open threads started by one session.
 - `start_thread` returns the new session's id. The parent is not told when the child finishes; it can read the child with `read_thread`.
 - Steer or stop the child in its own thread. Stopping the parent does not stop it.
 

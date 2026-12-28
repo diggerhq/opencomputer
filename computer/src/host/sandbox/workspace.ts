@@ -26,7 +26,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { log } from '../../log.js';
 import type { CheckoutResult } from '../../protocol.js';
 import {
-  cloneRepo, errText, fetchSucceeded, holding, isClone, prepareInBackground, safeKey, serial, workspacePrepared,
+  cloneRepo, errText, fetchSucceeded, holding, isClone, prepareInBackground, serial, storageNames, workspacePrepared,
 } from '../../workspaces/clones.js';
 import { type Definition, isLazy, loadDefinition, workspacesEnabled } from '../../workspaces/definition.js';
 import { findRepo, type ForkInfo } from '../../workspaces/fork.js';
@@ -97,7 +97,7 @@ function rootFiles(def: Definition, checkedOut: string[]): TarFile[] {
 
 export function sandboxWorkspaces(d: WorkspaceDeps) {
   const { mounts: m } = d;
-  const branchOf = (r: SandboxRecord) => `sp/${safeKey(r.key)}`;
+  const branchOf = (r: SandboxRecord) => `sp/${storageNames(r).dir}`;
   const need = (id: string) => {
     const r = d.records.get(id);
     if (!r) throw new Error(`no sandbox record ${id}`);
@@ -179,7 +179,7 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
 
   /** The session's copy of the record, in the shape a fork's record has always had. */
   const forkFile = (r: SandboxRecord, all: Repos, ms: number): TarFile => {
-    const info: ForkInfo = { key: r.key, owner: r.person, createdAt: r.createdAt, ms, repos: all };
+    const info: ForkInfo = { key: r.key, ...(r.codexName && { codexName: r.codexName }), owner: r.person, createdAt: r.createdAt, ms, repos: all };
     return { name: FORK_FILE, text: JSON.stringify(info, null, 2) + '\n' };
   };
   /** Files into the workspace's root: unpacked in the thread's container, as the session's user. */

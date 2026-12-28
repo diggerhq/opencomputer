@@ -1,6 +1,6 @@
 // Test support: the edge's D1 as node:sqlite over the real schema (the
-// snapshot, then every migration statement it does not already contain), as
-// signup_attribution.test.ts builds it. Only tests import this.
+// snapshot, then every migration statement it does not already contain). Only
+// tests import this.
 
 interface SqliteStatement {
   get(...params: unknown[]): unknown;

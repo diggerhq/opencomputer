@@ -1,4 +1,5 @@
 import type { HighlightRow, OpRow, ProposalRow, Row, ServerFrame, SessionRow } from '@opencomputer/sdk/computer'
+import type { DemoSchedules } from './demo-schedules'
 
 // The person's actor in the demo host (work 182): what is sent Elsewhere is placed by a word or two of
 // it, and the feed says where, as the server's `route` op does. Nothing here is a rule of the server.
@@ -26,6 +27,8 @@ export function demoActor(o: {
   emit: (f: ServerFrame) => void
   // Plays a turn in a thread, for the words that reach it.
   play: (sid: string, turnId: string, input: string) => void
+  // `?fake=schedules`: what it has, once the host is made.
+  schedules: () => DemoSchedules | null
 }) {
   let version = FIRST
   let at = o.feed.to
@@ -96,6 +99,11 @@ export function demoActor(o: {
   return {
     // The reply to a write it knows; null for another.
     write(method: string, path: string, body: Record<string, unknown>): Record<string, unknown> | null {
+      const scheduled = o.schedules()?.write(path, body, next)
+      if (scheduled) {
+        queueMicrotask(() => push(scheduled.rows, scheduled.gone))
+        return scheduled.reply
+      }
       const pref = /^\/work\/prefs\/(.+)$/.exec(path)
       if (pref && method === 'PUT') {
         const v = next()
@@ -142,6 +150,27 @@ export function demoActor(o: {
           else deliver(id, null, null, 'Nothing open covers it')
         }, ASKED_MS)
         return { opId: id, version: v }
+      }
+      // A message with "fail" in it is refused by the host, as when no runner came: it waits in the
+      // session's inbox with the error, until sent again or dismissed.
+      const turn = /^\/sessions\/([^/]+)\/turns$/.exec(path)
+      const held = turn && sessions.get(turn[1])
+      if (held && /fail/i.test(String(body.input))) {
+        const entry = { id: String(body.id), kind: 'turn', by: `user:${ME}`, at: new Date().toISOString(), text: String(body.input), error: 'unavailable', message: 'The agent could not be started: no runner came.' }
+        setTimeout(() => {
+          const s = { ...sessions.get(held.id)!, version: next(), inbox: [...(sessions.get(held.id)!.inbox ?? []), entry] }
+          sessions.set(s.id, s)
+          push([s])
+        }, 400)
+        return {}
+      }
+      const gone = /^\/sessions\/([^/]+)\/asks\/([^/]+)\/dismiss$/.exec(path)
+      const from = gone && sessions.get(gone[1])
+      if (from && from.inbox?.some((i) => i.id === gone[2])) {
+        const s = { ...from, version: next(), inbox: from.inbox.filter((i) => i.id !== gone[2]) }
+        sessions.set(s.id, s)
+        queueMicrotask(() => push([s]))
+        return {}
       }
       const undo = /^\/work\/ops\/([^/]+)\/undo$/.exec(path)
       if (undo && inverse.has(undo[1])) {

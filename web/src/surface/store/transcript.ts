@@ -20,6 +20,8 @@ export type Item =
       text: string
       author: string | null
       via?: string
+      // A schedule's instruction (design 027), which its run began with: no person's message.
+      run?: string
       at: string
       state?: Delivery
       reason?: string
@@ -33,7 +35,8 @@ export type Item =
   // (see placed). `since`: when it began, moved on by what it waited for the
   // person; `ms`: how long it worked, once settled. Either is null when that
   // is not known. `whole`: the turn's start is here, so nothing is missing.
-  | { kind: 'work'; key: string; entries: Entry[]; settled: boolean; whole: boolean; since: string | null; ms: number | null; at: string }
+  // `silent`: it ended with nothing to say (design 028 5.4), so what it wrote is among its entries only.
+  | { kind: 'work'; key: string; entries: Entry[]; settled: boolean; whole: boolean; since: string | null; ms: number | null; at: string; silent?: true }
   | { kind: 'ask'; key: string; ask: Ask; at: string }
   // A file the agent sent (design 022 5.1), drawn where it was sent; one from a
   // subagent names its run. Whether its bytes can be read is the store's row.
@@ -43,6 +46,9 @@ export type Item =
   | { kind: 'subagents'; key: string; subs: SubRow[]; at: string }
   // A message the person sent Elsewhere from here (work 182): it stays, and says where it went (store/routes.ts).
   | { kind: 'sent'; key: string; op: OpRow; at: string }
+  // What another agent sent this thread (`from`: its thread), drawn as one line that opens to the whole of it:
+  // it is written for the agent here, not for the person (G4).
+  | { kind: 'passed'; key: string; text: string; from: string | null; at: string }
   // A line that is not a message: a structural change, "Stopped", a failure.
   | { kind: 'line'; key: string; text: string; tone: 'muted' | 'error'; at: string; undo?: string; undone?: boolean; fix?: Fix; open?: string }
 
@@ -59,7 +65,8 @@ export type Fix = 'credits' | 'keys'
 export type Delivery = 'sending' | 'queued' | 'waiting' | 'next' | 'failed'
 
 // What a waiting message waits behind: the step running longest, and since when.
-export type Behind = { title: string; since: string }
+// `compacting`: the conversation being compacted, which only Stop stops.
+export type Behind = { title: string; since: string; compacting?: true }
 
 // A subagent: its latest state, and its steps so far. `activity`: what it is
 // doing now, while it runs.
@@ -70,22 +77,25 @@ type Lone = SubRow & { kind: 'subagent' }
 type Built = Item | Lone
 
 // What is known of a turn while its events are read. Places are indexes into
-// the items: `answer` of its last message, `end` of where it ended.
+// the items: `said` of its messages, the last its answer; `end` of where it ended.
 type Turn = {
   id: string
   entries: Entry[]
   // Its first event is here, and when that was.
   whole: boolean
   from: string
-  answer: number | null
-  end: { at: string; place: number; completed: boolean; ms: number | null } | null
+  said: number[]
+  end: { at: string; place: number; completed: boolean; silent: boolean; ms: number | null } | null
   // How long it waited for the person, and since when it does now.
   waited: number
   asks: Set<string>
   asking: string | null
+  // The compaction it waits for now.
+  compacting: Step | null
 }
 
-export type Step = { kind: 'step'; key: string; title: string; status: 'running' | 'done' | 'failed' }
+// `since`: when it began, for one whose time is shown while it runs.
+export type Step = { kind: 'step'; key: string; title: string; status: 'running' | 'done' | 'failed'; since?: string }
 
 // `text` of thinking is empty when the model hid it. `said`: where a message
 // of the turn, drawn in the conversation, falls among its steps.
@@ -117,6 +127,10 @@ const PAGE_TOOL = /(?:^|_|\.|\/)page_(?:edit|read)$/
 
 const withoutSlackHeader = (text: string | null): string | null =>
   text && text.replace(/^\[Slack: from [^\n]*\]\n?/gm, '').trim()
+
+// Only a message the agent will read later can be taken back: one still
+// sending, or waiting on the computer to start, has no turn to leave yet.
+export const takesBack = (i: Item): i is Extract<Item, { kind: 'user' }> => i.kind === 'user' && (i.state === 'waiting' || i.state === 'next')
 
 // One rule for what a turn shows (work 133, 187): every message the agent
 // writes stays in view, in order, from its first streamed token; what it does
@@ -169,11 +183,20 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
     const id = e.turnId ?? ''
     let t = turns.get(id)
     if (!t) {
-      for (const o of turns.values()) o.end ??= { at: e.createdAt, place: items.length, completed: false, ms: null }
-      t = { id, entries: [], whole: begun.has(id), from: e.createdAt, answer: null, end: null, waited: 0, asks: new Set(), asking: null }
+      for (const o of turns.values()) o.end ??= { at: e.createdAt, place: items.length, completed: false, silent: false, ms: null }
+      t = { id, entries: [], whole: begun.has(id), from: e.createdAt, said: [], end: null, waited: 0, asks: new Set(), asking: null, compacting: null }
       turns.set(id, t)
     }
     return t
+  }
+  // The turn's compaction is over. Without its `session.compacted` it was stopped, or failed and the turn went on.
+  const compacted = (t: Turn | undefined, how: 'done' | 'stopped' | 'failed') => {
+    if (!t?.compacting) return
+    Object.assign(t.compacting, {
+      title: how === 'done' ? 'Compacted the conversation' : how === 'stopped' ? 'Compacting stopped before it finished' : 'Compact the conversation',
+      status: how === 'failed' ? 'failed' : 'done',
+    })
+    t.compacting = null
   }
   const resume = (t: Turn, at: string) => {
     if (t.asking) t.waited += Date.parse(at) - Date.parse(t.asking)
@@ -182,35 +205,40 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
   const settle = (e: ApiEvent, ms: number | null = null) => {
     const id = e.turnId ?? ''
     if (!ended.has(id)) ended.set(id, e.createdAt)
-    const t = turns.get(id)
+    const silent = (e.data as { silent?: unknown } | null)?.silent === true
+    // One that ended silent has its line, also when nothing else of it is here.
+    const t = silent ? turnOf(e) : turns.get(id)
     if (!t || t.end) return
+    compacted(t, e.type === 'turn.cancelled' ? 'stopped' : 'failed')
     resume(t, e.createdAt)
-    t.end = { at: e.createdAt, place: items.length, completed: e.type === 'turn.completed', ms }
+    t.end = { at: e.createdAt, place: items.length, completed: e.type === 'turn.completed', silent, ms }
   }
   for (const e of events) {
     const d = (e.data ?? {}) as Record<string, unknown>
     switch (e.type) {
       case 'message.received': {
         // Input the platform writes is not drawn as a message (R15).
-        if (e.actor?.via === 'platform' || e.actor?.id === 'platform') break
-        const said = withoutSlackHeader(str(d.input)) ?? ''
+        // A schedule's run is: the person wrote its words.
+        const run = str(d.runId) ?? undefined
+        if (!run && (e.actor?.via === 'platform' || e.actor?.id === 'platform')) break
+        const said = run ? (str(d.input) ?? '') : (withoutSlackHeader(str(d.input)) ?? '')
         const text = answered?.get(said) ?? said
         // The event's own array is kept: an unchanged item compares equal by field.
         const attachments = Array.isArray(d.attachments) && d.attachments.length ? (d.attachments as ItemAttachment[]) : undefined
         // Journals before the computer stopped using the git author name carry " via Computer".
         const name = e.actor?.name?.replace(/ via Computer$/, '')
         if (!text && !attachments) break
-        // What another agent passes to a thread is a marked line, not the person speaking (G4).
         if (e.actor?.via === 'agent') {
-          if (text) items.push({ kind: 'line', key: messageKey(e), text, tone: 'muted', at: e.createdAt })
+          if (text) items.push({ kind: 'passed', key: messageKey(e), text, from: e.actor.id ?? null, at: e.createdAt })
         } else {
           const item: User = {
             kind: 'user',
             key: messageKey(e),
             text,
-            author: name && name !== e.actor?.id && e.actor?.id !== me ? name : null,
+            author: !run && name && name !== e.actor?.id && e.actor?.id !== me ? name : null,
             via: e.actor?.via && VIA[e.actor.via],
             at: e.createdAt,
+            ...(run && { run }),
             ...(attachments && { attachments }),
           }
           const delivery = str(d.delivery)
@@ -227,7 +255,8 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         if (!text) break
         const item: Agent = { kind: 'agent', key: str(d.blockId) ?? e.id, text, at: e.createdAt }
         const turn = turnOf(e)
-        turn.answer = items.length
+        compacted(turn, 'failed')
+        turn.said.push(items.length)
         turn.entries.push({ kind: 'said', key: `said-${item.key}`, text })
         items.push(item)
         break
@@ -245,6 +274,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         if (!sub && (d.parentCallId || d.subagentId)) break
         const turn = sub ? null : turnOf(e)
         const callId = str(d.callId) ?? e.id
+        if (turn && e.type === 'tool.started') compacted(turn, 'failed')
         const status = e.type === 'tool.started' ? 'running' : e.type === 'tool.completed' ? 'done' : 'failed'
         if (!sub && status === 'running') running.set(callId, { title: str(d.title) ?? str(d.toolName) ?? 'Tool', since: e.createdAt, turnId: e.turnId ?? '' })
         else running.delete(callId)
@@ -312,9 +342,21 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       }
       case 'reasoning.completed': {
         if (d.parentCallId) break
+        compacted(turnOf(e), 'failed')
         turnOf(e).entries.push({ kind: 'thinking', key: e.id, text: str(d.text) ?? '', ms: typeof d.durationMs === 'number' ? d.durationMs : null })
         break
       }
+      // The turn waits while its conversation is compacted.
+      case 'session.compaction_started': {
+        const turn = turnOf(e)
+        if (turn.compacting || turn.end) break
+        turn.compacting = { kind: 'step', key: `compact-${e.id}`, title: 'Compacting the conversation', status: 'running', since: e.createdAt }
+        turn.entries.push(turn.compacting)
+        break
+      }
+      case 'session.compacted':
+        compacted(turns.get(e.turnId ?? ''), 'done')
+        break
       // Written by a track's agent before tracks went (design 026): old journals still hold them.
       case 'track.note': {
         const text = str(d.text)
@@ -333,14 +375,29 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         read((u) => !u.queued && u.turnId === e.turnId, e.createdAt)
         break
       }
-      case 'turn.cancelled':
+      case 'turn.cancelled': {
         settle(e)
+        // Taken back before it started: its message goes, with no line for it.
+        if (d.reason === 'withdrawn') {
+          const i = unread.findIndex((u) => u.queued && u.turnId === e.turnId)
+          if (i >= 0) {
+            unread.splice(i, 1)
+            break
+          }
+        }
         // A queued message whose turn is withdrawn before it starts comes
         // first; steers the stopped turn did not take start the next one.
         read((u) => u.queued && u.turnId === e.turnId, e.createdAt)
         items.push({ kind: 'line', key: e.id, text: 'Stopped', tone: 'muted', at: e.createdAt })
         read((u) => u.turnId === e.turnId, e.createdAt)
         break
+      }
+      // A steer taken back unread: it goes.
+      case 'message.withdrawn': {
+        const i = unread.findIndex((u) => u.seq === d.messageSeq)
+        if (i >= 0) unread.splice(i, 1)
+        break
+      }
       case 'turn.completed':
         settle(e, typeof d.durationMs === 'number' ? d.durationMs : null)
         read((u) => !u.queued && u.turnId === e.turnId, e.createdAt)
@@ -367,9 +424,11 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
   const launches = new Set([...subs.values()].map((s) => `step-${s.sub.callId}`))
   const out = placed(items, [...turns.values()], launches, events[events.length - 1]?.createdAt ?? '')
   // Not read yet: last, with where each waits.
+  const compacting = [...turns.values()].find((t) => t.compacting && !t.end)?.compacting
   for (const u of unread) {
     let behind: Behind | undefined
-    if (!u.queued)
+    if (compacting) behind = { title: compacting.title, since: compacting.since!, compacting: true }
+    else if (!u.queued)
       for (const r of running.values()) if (r.turnId === u.turnId && (!behind || r.since < behind.since)) behind = { title: r.title, since: r.since }
     out.push({ ...u.item, state: u.queued ? 'next' : 'waiting', ...(behind ? { behind } : {}) })
   }
@@ -385,8 +444,12 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
 // A turn that only talked has no line, nor does one that only thought and
 // keeps those thoughts hidden. One whose start is not here has a line, since
 // what it did may be up there: it must not appear between items already drawn.
+//
+// A turn that ended silent is that line alone, where it ended: what it wrote was
+// to itself, and is read by opening it. The files, asks and subagents of it stay.
 function placed(items: Built[], turns: readonly Turn[], launches: ReadonlySet<string>, last: string): Built[] {
   const before = new Map<number, Item[]>()
+  const unsaid = new Set<number>()
   for (const t of turns) {
     // What waits for the person, if nothing came after it.
     let asked = items.length
@@ -394,17 +457,19 @@ function placed(items: Built[], turns: readonly Turn[], launches: ReadonlySet<st
       for (let it = items[asked - 1]; it?.kind === 'ask' && it.ask.status === 'open'; it = items[asked - 1]) asked--
     const ask = asked < items.length ? items[asked] : undefined
     const settled = !!t.end || !!ask
+    const silent = !!t.end?.silent
+    if (silent) for (const i of t.said) unsaid.add(i)
     const did = t.entries.some((en) => en.kind === 'step' || (en.kind === 'thinking' && en.text))
-    if (settled && t.whole && !did) continue
+    if (settled && t.whole && !did && !silent) continue
     // A launch is its subagent's row, so it is not also a step; what was said
     // last divides nothing.
     let entries = t.entries.filter((en) => !launches.has(en.key))
-    while (entries[entries.length - 1]?.kind === 'said') entries = entries.slice(0, -1)
+    while (!silent && entries[entries.length - 1]?.kind === 'said') entries = entries.slice(0, -1)
     if (t.end) entries = entries.map((en) => (en.kind === 'step' && en.status === 'running' ? { ...en, status: 'done' } : en))
     const from = t.whole ? t.from : null
     const until = t.end?.at ?? ask?.at
     const span = from && until ? Date.parse(until) - Date.parse(from) : (t.end?.ms ?? null)
-    const place = !t.end ? asked : t.end.completed ? (t.answer ?? t.end.place) : t.end.place
+    const place = !t.end ? asked : t.end.completed && !silent ? (t.said[t.said.length - 1] ?? t.end.place) : t.end.place
     before.set(place, [
       ...(before.get(place) ?? []),
       {
@@ -417,6 +482,7 @@ function placed(items: Built[], turns: readonly Turn[], launches: ReadonlySet<st
         ms: settled && span !== null ? Math.max(0, span - t.waited) : null,
         // Where it is drawn: items are put in order by their time.
         at: place < items.length ? items[place].at : (t.end?.at ?? last),
+        ...(silent && { silent }),
       },
     ])
   }
@@ -424,7 +490,7 @@ function placed(items: Built[], turns: readonly Turn[], launches: ReadonlySet<st
   const out: Built[] = []
   for (let i = 0; i <= items.length; i++) {
     out.push(...(before.get(i) ?? []))
-    if (i < items.length) out.push(items[i])
+    if (i < items.length && !unsaid.has(i)) out.push(items[i])
   }
   return out
 }
@@ -501,9 +567,14 @@ export function unsent(
   }
   for (const i of inbox) {
     if (i.kind !== 'turn' || mine.has(i.id) || !i.text) continue
-    if (i.by.startsWith('agent:') || i.by === 'platform') continue
     const reason = i.error ? sayFailure({ code: i.error, reason: i.message ?? '' }) : undefined
     const fix: Fix | undefined = i.error && OUT_OF_CREDITS.has(i.error) ? 'credits' : undefined
+    if (i.by.startsWith('agent:') || i.by === 'platform') {
+      // An agent's or the platform's turn refused is not sent again, so it says so here. Only one refused
+      // for credits also makes the thread need the person (derive.ts `refusalIsTheirs`, work 207).
+      if (i.error) out.push({ kind: 'line', key: `${i.id}:refused`, text: `A message from ${i.by === 'platform' ? 'OpenComputer' : 'an agent'} was not taken on · ${reason}`, tone: 'error', at: i.at, fix })
+      continue
+    }
     // Already drawn as received (a Slack message is, before admission): say
     // under it that the agent never took it on, or nothing would (work 164).
     if (seen.has(i.id)) {
@@ -514,6 +585,40 @@ export function unsent(
     out.push({ kind: 'user', key: i.id, text: i.text, author: null, at: i.at, state: i.error ? 'failed' : 'queued', reason, fix })
   }
   return out
+}
+
+// The person's own refused messages that are still theirs to act on (the thread's next step, by
+// its box): refused by the host, never drawn as received, and nothing of theirs sent since. One
+// they moved on from stays in the conversation as history. `me`: the person's user id.
+export type Refused = { id: string; text: string; at: string; reason: string; fix?: Fix }
+export function refusedNow(
+  events: readonly ApiEvent[],
+  pending: readonly Pending[],
+  inbox: readonly InboxEntry[],
+  sid: string,
+  me: string,
+): Refused[] {
+  const seen = new Set<string>()
+  let since = ''
+  for (const e of events)
+    if (e.type === 'message.received') {
+      seen.add(messageKey(e))
+      if (e.actor?.id === me && e.actor.via !== 'agent' && e.createdAt > since) since = e.createdAt
+    }
+  for (const p of pending) {
+    if ((p.kind === 'turn' || p.kind === 'session') && p.sessionId === sid) {
+      const at = new Date(p.at).toISOString()
+      if (at > since) since = at
+    }
+  }
+  for (const i of inbox) if (i.kind === 'turn' && !i.error && i.by === `user:${me}` && i.at > since) since = i.at
+  const out: Refused[] = []
+  for (const i of inbox) {
+    if (i.kind !== 'turn' || !i.error || !i.text || i.by !== `user:${me}` || seen.has(i.id) || i.at <= since) continue
+    const fix: Fix | undefined = OUT_OF_CREDITS.has(i.error) ? 'credits' : undefined
+    out.push({ id: i.id, text: i.text, at: i.at, reason: sayFailure({ code: i.error, reason: i.message ?? '' }), fix })
+  }
+  return out.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
 }
 
 export function formatDuration(ms: number): string {
@@ -536,7 +641,7 @@ function pageLine(args: OpRow['args']): string | null {
 }
 
 // One line per structural change an agent made, with its Undo (A18, R15):
-// "Moved under X · Undo", "Renamed from X · Undo".
+// "Moved under X · Undo", "Renamed from X · Undo", "Made a bot · Undo".
 export function opLines(
   ops: Iterable<OpRow>,
   where: { sessionId: string },
@@ -593,6 +698,7 @@ export function opLines(
     let text: string | null = null
     if (op.name === 'thread.place' && 'parent' in a) text = a.parent ? `Moved under **${names.thread(a.parent)}**` : 'Moved out to the top'
     else if (op.name === 'thread.rename' && before?.title) text = `Renamed from **${before.title}**`
+    else if (op.name === 'thread.bot') text = (op.args as MutationArgs['thread.bot']).bot ? 'Made a bot' : 'Made an ordinary thread again'
     else if (op.name === 'page.set') text = pageLine(op.args)
     if (!text) continue
     out.push({
@@ -640,3 +746,7 @@ export function anchorKey(items: readonly Item[], events: readonly ApiEvent[], a
   for (const i of items) if (i.at <= e.createdAt) best = i.key
   return best ?? items[0]?.key ?? null
 }
+
+/** Whether the turn running now is compacting the conversation: a message waits for that, and only Stop stops it. */
+export const isCompacting = (events: readonly ApiEvent[]) =>
+  buildTranscript(events).some((i) => i.kind === 'work' && !i.settled && i.entries.some((e) => e.kind === 'step' && e.status === 'running' && !!e.since))

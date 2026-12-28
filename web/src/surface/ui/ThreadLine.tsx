@@ -1,12 +1,13 @@
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
-import { useSurface } from '../hooks'
-import type { ThreadView } from '../store/views'
+import { useS, useSurface } from '../hooks'
+import { pinsOf, type ThreadView } from '../store/views'
 import { I } from './icons'
 import { Mk } from './Mark'
 import { MenuButton, type MenuItem } from './MenuButton'
 import { UNDER } from './pane-classes'
+import { keepItem } from './thread-acts'
 
 // Under the text box: what is done with the thread itself, apart from the next message, whose own
 // controls are in the box (design 026 4.3, work 198). Done is quiet here, also when the agent thinks
@@ -14,29 +15,40 @@ import { UNDER } from './pane-classes'
 // are in the menu (`WIDE`, `NARROW`).
 
 // Shown on the line from here up, and in its menu below.
-const WIDE = 'max-[700px]:hidden'
-export const NARROW = 'min-[701px]:hidden'
+export const WIDE = 'phone:hidden'
+export const NARROW = 'wide:hidden'
 
-const ACT = 'text-muted-foreground hover:text-foreground text-meta h-7 gap-1.5 px-2 font-normal pointer-coarse:min-h-11'
+// In a phone's foot (work 195): on the box's edges, the foot's own space under it, and out of the way of the keyboard.
+const IN_FOOT = 'in-data-[foot]:mx-0 in-data-[foot]:mt-0.5 in-data-[foot]:-mb-1.5 in-data-[foot]:in-data-[keyboard]:hidden'
+
+// The line is as tall as its buttons before it has one: Done giving way to Stop must not let the
+// conversation above grow and shrink back, which takes a reader at its end off it.
+const TALL = 'pointer-coarse:min-h-11'
 
 export function ThreadLine({
   thread,
   working,
   menu,
   onDone,
+  onStop,
 }: {
   thread: ThreadView
   working: boolean
   menu: () => MenuItem[]
   onDone: () => void
+  // Stops the agent the page talks to: on a bot's page that is the reader's conversation, never the bot itself.
+  onStop: () => void
 }) {
   const surface = useSurface()
+  // Read here so the button follows a pin made elsewhere, on another device too.
   const sid = thread.id
+  const pinned = useS((s) => pinsOf(s.rows, s.me).includes(sid))
+  const keep = keepItem(surface, thread)
   const proposed = thread.proposals.some((p) => p.type === 'done')
   return (
-    <div role="group" aria-label="This thread" className={UNDER} data-thread-line>
+    <div role="group" aria-label="This thread" className={cn(UNDER, TALL, IN_FOOT)} data-thread-line>
       {thread.done ? (
-        <Button key="back" variant="ghost" className={ACT} onClick={() => surface.reopen(sid)}>
+        <Button key="back" variant="ghost" size="meta" onClick={() => surface.reopen(sid)}>
           {I.reopen}Bring back
         </Button>
       ) : working ? (
@@ -46,15 +58,15 @@ export function ThreadLine({
             <Mk mark="working" small />
             Working
           </span>
-          <Button key="stop" variant="ghost" className={ACT} onClick={() => surface.stop(sid)}>
+          <Button key="stop" variant="ghost" size="meta" onClick={onStop}>
             {I.stop}Stop
           </Button>
         </>
       ) : (
         <>
-          <Button key="done" variant="ghost" className={cn(ACT, proposed && 'text-foreground font-medium')} onClick={onDone}>
+          <Button key="done" variant="ghost" size="meta" tone={proposed ? 'strong' : undefined} onClick={onDone}>
             {I.check}Done
-            <Kbd className="pointer-coarse:hidden @max-[25rem]:hidden">⌘E</Kbd>
+            <Kbd className="phone:hidden pointer-coarse:hidden @max-[25rem]:hidden">⌘E</Kbd>
           </Button>
           {proposed && (
             <span className="text-faint min-w-0 truncate">
@@ -65,14 +77,14 @@ export function ThreadLine({
         </>
       )}
       <span className="flex-1" />
-      {!thread.done && (
-        <Button variant="ghost" className={cn(ACT, WIDE)} onClick={() => surface.keep(sid, !thread.keep)}>
-          {I.keep}
-          {thread.keep ? 'Stop keeping' : 'Keep in list'}
+      {keep && (
+        <Button variant="ghost" size="meta" className={WIDE} onClick={keep.onSelect}>
+          {pinned ? I.unpin : I.keep}
+          {keep.label}
         </Button>
       )}
       {surface.canLink && (
-        <Button variant="ghost" className={cn(ACT, WIDE)} onClick={() => surface.copyLink({ thread: sid })}>
+        <Button variant="ghost" size="meta" className={WIDE} onClick={() => surface.copyLink({ thread: sid })}>
           {I.link}Copy link
         </Button>
       )}

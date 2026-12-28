@@ -4,9 +4,9 @@
 // message is still waiting behind a running step after HELD_STEER_MS, the
 // thread says what it waits on and how to break in.
 
-import { fmtDuration } from './format.js';
+import { HELD_STEER_MS, stillIn } from '../../contracts/slack/step-cards.js';
 
-export const HELD_STEER_MS = 8_000;
+export { HELD_STEER_MS };
 
 export interface HeldSteerDeps {
   /** The step running longest; undefined when nothing runs (the model is writing, and reads it soon). */
@@ -33,6 +33,6 @@ export class HeldSteer {
   private fire() {
     const step = this.deps.running();
     if (!step) return void (this.timer = undefined);
-    void this.deps.say(`Still in \`${step.title}\` (${fmtDuration(step.ms)}). I'll read your message when it finishes; start a message with \`!!\` to stop it now.`);
+    void this.deps.say(stillIn(step.title, step.ms));
   }
 }

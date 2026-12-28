@@ -1,0 +1,4447 @@
+{
+ "name": "multi-block",
+ "source": "fake-client",
+ "entries": [
+  {
+   "at": 0,
+   "in": "source",
+   "what": {
+    "act": "send",
+    "text": "walk me through it",
+    "user": "U1",
+    "mentioned": true
+   }
+  },
+  {
+   "at": 0,
+   "out": "call",
+   "n": 1,
+   "method": "conversations.info",
+   "args": {
+    "channel": "C1"
+   }
+  },
+  {
+   "at": 0,
+   "out": "call",
+   "n": 2,
+   "method": "users.info",
+   "args": {
+    "user": "U1"
+   }
+  },
+  {
+   "at": 40,
+   "out": "result",
+   "n": 1,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "channel": {
+     "name": "eng"
+    }
+   }
+  },
+  {
+   "at": 40,
+   "out": "result",
+   "n": 2,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "user": {
+     "profile": {
+      "display_name": "name-U1",
+      "image_192": "https://img.invalid/U1"
+     }
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": "event",
+   "event": {
+    "id": "ev#1",
+    "seq": 1,
+    "createdAt": "2026-10-26T00:00:00.040Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.received",
+    "actor": {
+     "id": "usr_ann",
+     "name": "Ann",
+     "via": "slack",
+     "client": null
+    },
+    "data": {
+     "input": "[Slack: from name-U1 (<@U1>) in #eng, mentions you]\nwalk me through it",
+     "ifBusy": "steer",
+     "delivery": "started",
+     "interruptedTurnIds": [],
+     "declinedAskIds": [],
+     "attachments": [],
+     "surfaceId": "sf_cccccccccccccccc"
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": "event",
+   "event": {
+    "id": "ev#2",
+    "seq": 2,
+    "createdAt": "2026-10-26T00:00:00.040Z",
+    "sessionId": "cs#1",
+    "turnId": null,
+    "type": "session.updated",
+    "actor": null,
+    "data": {
+     "changes": {
+      "model": {
+       "from": null,
+       "to": "claude-opus-5-5"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": "event",
+   "event": {
+    "id": "ev#3",
+    "seq": 3,
+    "createdAt": "2026-10-26T00:00:00.040Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "turn.started",
+    "actor": null,
+    "data": {
+     "cwd": "/tmp/calvin-golden/work",
+     "model": "claude-opus-5-5",
+     "effort": null,
+     "mode": "default",
+     "trigger": "message",
+     "subagentId": null
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": "event",
+   "event": {
+    "id": "ev#4",
+    "seq": 4,
+    "createdAt": "2026-10-26T00:00:00.040Z",
+    "sessionId": "cs#1",
+    "turnId": null,
+    "type": "session.status_changed",
+    "actor": null,
+    "data": {
+     "from": "starting",
+     "to": "running"
+    }
+   }
+  },
+  {
+   "at": 40,
+   "out": "call",
+   "n": 3,
+   "method": "agents.sessions.setStatus",
+   "args": {
+    "channel_id": "C1",
+    "status": "processing",
+    "thread_ts": "1.0",
+    "title": "golden",
+    "initiator_user_id": "U1"
+   }
+  },
+  {
+   "at": 41,
+   "out": "call",
+   "n": 4,
+   "method": "chat.startStream",
+   "args": {
+    "channel": "C1",
+    "thread_ts": "1.0",
+    "recipient_user_id": "U1",
+    "recipient_team_id": "T1",
+    "task_display_mode": "timeline",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#1",
+      "title": "Started",
+      "status": "in_progress"
+     }
+    ]
+   }
+  },
+  {
+   "at": 80,
+   "out": "result",
+   "n": 3,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 81,
+   "out": "result",
+   "n": 4,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "ts": "1.1"
+   }
+  },
+  {
+   "at": 1000,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 1080,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 1080,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1160,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 1240,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": "part0-0"
+    },
+    "at": 1792972801240,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1240,
+   "out": "call",
+   "n": 5,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#1",
+      "title": "Started",
+      "status": "complete"
+     },
+     {
+      "type": "markdown_text",
+      "text": "part0-0"
+     }
+    ]
+   }
+  },
+  {
+   "at": 1280,
+   "out": "result",
+   "n": 5,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 1320,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " part0-1"
+    },
+    "at": 1792972801320,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1400,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " part0-2"
+    },
+    "at": 1792972801400,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1480,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " part0-3"
+    },
+    "at": 1792972801480,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1560,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " part0-4"
+    },
+    "at": 1792972801560,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1640,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " part0-5"
+    },
+    "at": 1792972801640,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1720,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 1720,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1800,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part0-0 part0-1 part0-2 part0-3 part0-4 part0-5 "
+   }
+  },
+  {
+   "at": 1800,
+   "in": "event",
+   "event": {
+    "id": "ev#6",
+    "seq": 5,
+    "createdAt": "2026-10-26T00:00:01.800Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.completed",
+    "actor": null,
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": "part0-0 part0-1 part0-2 part0-3 part0-4 part0-5 "
+    }
+   }
+  },
+  {
+   "at": 1840,
+   "out": "call",
+   "n": 6,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " part0-1 part0-2 part0-3 part0-4 part0-5 "
+     }
+    ]
+   }
+  },
+  {
+   "at": 1880,
+   "out": "result",
+   "n": 6,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 1880,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 1960,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_0",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
+   "at": 1960,
+   "in": "delta",
+   "delta": {
+    "type": "tool.preparing",
+    "turnId": "tn#1",
+    "data": {
+     "subagentId": null,
+     "callId": "tu_0",
+     "toolName": "Bash",
+     "path": null,
+     "description": null,
+     "lines": null
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 2040,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_0",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 2120,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 2200,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_0",
+    "name": "Bash",
+    "input": {
+     "command": "step 0"
+    }
+   }
+  },
+  {
+   "at": 2200,
+   "in": "event",
+   "event": {
+    "id": "ev#7",
+    "seq": 6,
+    "createdAt": "2026-10-26T00:00:02.200Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.started",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_0",
+     "parentCallId": null,
+     "title": "Bash(step 0)",
+     "input": {
+      "command": "step 0"
+     },
+     "inputTruncated": false
+    }
+   }
+  },
+  {
+   "at": 2280,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_0",
+    "ok": true,
+    "output": "ok"
+   }
+  },
+  {
+   "at": 2280,
+   "in": "event",
+   "event": {
+    "id": "ev#8",
+    "seq": 7,
+    "createdAt": "2026-10-26T00:00:02.280Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.completed",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_0",
+     "parentCallId": null,
+     "title": "Bash(step 0)",
+     "output": "ok",
+     "outputTruncated": false,
+     "fileChanges": null,
+     "durationMs": 80
+    }
+   }
+  },
+  {
+   "at": 2440,
+   "out": "call",
+   "n": 7,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#2",
+      "title": "Bash(step 0) · ok",
+      "status": "complete"
+     }
+    ]
+   }
+  },
+  {
+   "at": 2480,
+   "out": "result",
+   "n": 7,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 3860,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 3940,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 3940,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4020,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 4100,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": "part1-0"
+    },
+    "at": 1792972804100,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4100,
+   "out": "call",
+   "n": 8,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#2",
+      "title": "Bash(step 0)",
+      "status": "complete",
+      "output": "ok"
+     },
+     {
+      "type": "markdown_text",
+      "text": "part1-0"
+     }
+    ]
+   }
+  },
+  {
+   "at": 4140,
+   "out": "result",
+   "n": 8,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 4180,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " part1-1"
+    },
+    "at": 1792972804180,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4260,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " part1-2"
+    },
+    "at": 1792972804260,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4340,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " part1-3"
+    },
+    "at": 1792972804340,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4420,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " part1-4"
+    },
+    "at": 1792972804420,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4500,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " part1-5"
+    },
+    "at": 1792972804500,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4580,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 4580,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4660,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part1-0 part1-1 part1-2 part1-3 part1-4 part1-5 "
+   }
+  },
+  {
+   "at": 4660,
+   "in": "event",
+   "event": {
+    "id": "ev#10",
+    "seq": 8,
+    "createdAt": "2026-10-26T00:00:04.660Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.completed",
+    "actor": null,
+    "data": {
+     "blockId": "ev#9",
+     "parentCallId": null,
+     "text": "part1-0 part1-1 part1-2 part1-3 part1-4 part1-5 "
+    }
+   }
+  },
+  {
+   "at": 4700,
+   "out": "call",
+   "n": 9,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " part1-1 part1-2 part1-3 part1-4 part1-5 "
+     }
+    ]
+   }
+  },
+  {
+   "at": 4740,
+   "out": "result",
+   "n": 9,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 4740,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 4820,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_1",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
+   "at": 4820,
+   "in": "delta",
+   "delta": {
+    "type": "tool.preparing",
+    "turnId": "tn#1",
+    "data": {
+     "subagentId": null,
+     "callId": "tu_1",
+     "toolName": "Bash",
+     "path": null,
+     "description": null,
+     "lines": null
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 4900,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_1",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 4980,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 5060,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_1",
+    "name": "Bash",
+    "input": {
+     "command": "step 1"
+    }
+   }
+  },
+  {
+   "at": 5060,
+   "in": "event",
+   "event": {
+    "id": "ev#11",
+    "seq": 9,
+    "createdAt": "2026-10-26T00:00:05.060Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.started",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_1",
+     "parentCallId": null,
+     "title": "Bash(step 1)",
+     "input": {
+      "command": "step 1"
+     },
+     "inputTruncated": false
+    }
+   }
+  },
+  {
+   "at": 5140,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_1",
+    "ok": true,
+    "output": "ok"
+   }
+  },
+  {
+   "at": 5140,
+   "in": "event",
+   "event": {
+    "id": "ev#12",
+    "seq": 10,
+    "createdAt": "2026-10-26T00:00:05.140Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.completed",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_1",
+     "parentCallId": null,
+     "title": "Bash(step 1)",
+     "output": "ok",
+     "outputTruncated": false,
+     "fileChanges": null,
+     "durationMs": 80
+    }
+   }
+  },
+  {
+   "at": 5300,
+   "out": "call",
+   "n": 10,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#3",
+      "title": "Bash(step 1) · ok",
+      "status": "complete"
+     }
+    ]
+   }
+  },
+  {
+   "at": 5340,
+   "out": "result",
+   "n": 10,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 6720,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 6800,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 6800,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 6880,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 6960,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#13",
+     "parentCallId": null,
+     "text": "part2-0"
+    },
+    "at": 1792972806960,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 6960,
+   "out": "call",
+   "n": 11,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#3",
+      "title": "Bash(step 1)",
+      "status": "complete",
+      "output": "ok"
+     },
+     {
+      "type": "markdown_text",
+      "text": "part2-0"
+     }
+    ]
+   }
+  },
+  {
+   "at": 7000,
+   "out": "result",
+   "n": 11,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 7040,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#13",
+     "parentCallId": null,
+     "text": " part2-1"
+    },
+    "at": 1792972807040,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 7120,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#13",
+     "parentCallId": null,
+     "text": " part2-2"
+    },
+    "at": 1792972807120,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 7200,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#13",
+     "parentCallId": null,
+     "text": " part2-3"
+    },
+    "at": 1792972807200,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 7280,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#13",
+     "parentCallId": null,
+     "text": " part2-4"
+    },
+    "at": 1792972807280,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 7360,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#13",
+     "parentCallId": null,
+     "text": " part2-5"
+    },
+    "at": 1792972807360,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 7440,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 7440,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#13",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 7520,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part2-0 part2-1 part2-2 part2-3 part2-4 part2-5 "
+   }
+  },
+  {
+   "at": 7520,
+   "in": "event",
+   "event": {
+    "id": "ev#14",
+    "seq": 11,
+    "createdAt": "2026-10-26T00:00:07.520Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.completed",
+    "actor": null,
+    "data": {
+     "blockId": "ev#13",
+     "parentCallId": null,
+     "text": "part2-0 part2-1 part2-2 part2-3 part2-4 part2-5 "
+    }
+   }
+  },
+  {
+   "at": 7560,
+   "out": "call",
+   "n": 12,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " part2-1 part2-2 part2-3 part2-4 part2-5 "
+     }
+    ]
+   }
+  },
+  {
+   "at": 7600,
+   "out": "result",
+   "n": 12,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 7600,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 7680,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_2",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
+   "at": 7680,
+   "in": "delta",
+   "delta": {
+    "type": "tool.preparing",
+    "turnId": "tn#1",
+    "data": {
+     "subagentId": null,
+     "callId": "tu_2",
+     "toolName": "Bash",
+     "path": null,
+     "description": null,
+     "lines": null
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 7760,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_2",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 7840,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 7920,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_2",
+    "name": "Bash",
+    "input": {
+     "command": "step 2"
+    }
+   }
+  },
+  {
+   "at": 7920,
+   "in": "event",
+   "event": {
+    "id": "ev#15",
+    "seq": 12,
+    "createdAt": "2026-10-26T00:00:07.920Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.started",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_2",
+     "parentCallId": null,
+     "title": "Bash(step 2)",
+     "input": {
+      "command": "step 2"
+     },
+     "inputTruncated": false
+    }
+   }
+  },
+  {
+   "at": 8000,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_2",
+    "ok": true,
+    "output": "ok"
+   }
+  },
+  {
+   "at": 8000,
+   "in": "event",
+   "event": {
+    "id": "ev#16",
+    "seq": 13,
+    "createdAt": "2026-10-26T00:00:08.000Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.completed",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_2",
+     "parentCallId": null,
+     "title": "Bash(step 2)",
+     "output": "ok",
+     "outputTruncated": false,
+     "fileChanges": null,
+     "durationMs": 80
+    }
+   }
+  },
+  {
+   "at": 8160,
+   "out": "call",
+   "n": 13,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#4",
+      "title": "Bash(step 2) · ok",
+      "status": "complete"
+     }
+    ]
+   }
+  },
+  {
+   "at": 8200,
+   "out": "result",
+   "n": 13,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 9580,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 9660,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 9660,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 9740,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 9820,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#17",
+     "parentCallId": null,
+     "text": "part3-0"
+    },
+    "at": 1792972809820,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 9820,
+   "out": "call",
+   "n": 14,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#4",
+      "title": "Bash(step 2)",
+      "status": "complete",
+      "output": "ok"
+     },
+     {
+      "type": "markdown_text",
+      "text": "part3-0"
+     }
+    ]
+   }
+  },
+  {
+   "at": 9860,
+   "out": "result",
+   "n": 14,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 9900,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#17",
+     "parentCallId": null,
+     "text": " part3-1"
+    },
+    "at": 1792972809900,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 9980,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#17",
+     "parentCallId": null,
+     "text": " part3-2"
+    },
+    "at": 1792972809980,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 10060,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#17",
+     "parentCallId": null,
+     "text": " part3-3"
+    },
+    "at": 1792972810060,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 10140,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#17",
+     "parentCallId": null,
+     "text": " part3-4"
+    },
+    "at": 1792972810140,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 10220,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#17",
+     "parentCallId": null,
+     "text": " part3-5"
+    },
+    "at": 1792972810220,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 10300,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 10300,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#17",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 10380,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part3-0 part3-1 part3-2 part3-3 part3-4 part3-5 "
+   }
+  },
+  {
+   "at": 10380,
+   "in": "event",
+   "event": {
+    "id": "ev#18",
+    "seq": 14,
+    "createdAt": "2026-10-26T00:00:10.380Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.completed",
+    "actor": null,
+    "data": {
+     "blockId": "ev#17",
+     "parentCallId": null,
+     "text": "part3-0 part3-1 part3-2 part3-3 part3-4 part3-5 "
+    }
+   }
+  },
+  {
+   "at": 10420,
+   "out": "call",
+   "n": 15,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " part3-1 part3-2 part3-3 part3-4 part3-5 "
+     }
+    ]
+   }
+  },
+  {
+   "at": 10460,
+   "out": "result",
+   "n": 15,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 10460,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 10540,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_3",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
+   "at": 10540,
+   "in": "delta",
+   "delta": {
+    "type": "tool.preparing",
+    "turnId": "tn#1",
+    "data": {
+     "subagentId": null,
+     "callId": "tu_3",
+     "toolName": "Bash",
+     "path": null,
+     "description": null,
+     "lines": null
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 10620,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_3",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 10700,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 10780,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_3",
+    "name": "Bash",
+    "input": {
+     "command": "step 3"
+    }
+   }
+  },
+  {
+   "at": 10780,
+   "in": "event",
+   "event": {
+    "id": "ev#19",
+    "seq": 15,
+    "createdAt": "2026-10-26T00:00:10.780Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.started",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_3",
+     "parentCallId": null,
+     "title": "Bash(step 3)",
+     "input": {
+      "command": "step 3"
+     },
+     "inputTruncated": false
+    }
+   }
+  },
+  {
+   "at": 10860,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_3",
+    "ok": true,
+    "output": "ok"
+   }
+  },
+  {
+   "at": 10860,
+   "in": "event",
+   "event": {
+    "id": "ev#20",
+    "seq": 16,
+    "createdAt": "2026-10-26T00:00:10.860Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.completed",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_3",
+     "parentCallId": null,
+     "title": "Bash(step 3)",
+     "output": "ok",
+     "outputTruncated": false,
+     "fileChanges": null,
+     "durationMs": 80
+    }
+   }
+  },
+  {
+   "at": 11020,
+   "out": "call",
+   "n": 16,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#5",
+      "title": "Bash(step 3) · ok",
+      "status": "complete"
+     }
+    ]
+   }
+  },
+  {
+   "at": 11060,
+   "out": "result",
+   "n": 16,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 12440,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 12520,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 12520,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 12600,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 12680,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#21",
+     "parentCallId": null,
+     "text": "part4-0"
+    },
+    "at": 1792972812680,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 12680,
+   "out": "call",
+   "n": 17,
+   "method": "chat.stopStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#5",
+      "title": "Bash(step 3)",
+      "status": "complete",
+      "output": "ok"
+     }
+    ]
+   }
+  },
+  {
+   "at": 12680,
+   "out": "call",
+   "n": 18,
+   "method": "chat.startStream",
+   "args": {
+    "channel": "C1",
+    "thread_ts": "1.0",
+    "recipient_user_id": "U1",
+    "recipient_team_id": "T1",
+    "task_display_mode": "timeline",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": "part4-0"
+     }
+    ]
+   }
+  },
+  {
+   "at": 12720,
+   "out": "result",
+   "n": 17,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 12720,
+   "out": "call",
+   "n": 19,
+   "method": "chat.update",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "text": " ",
+    "blocks": [
+     {
+      "type": "context",
+      "elements": [
+       {
+        "type": "mrkdwn",
+        "text": "part0-0 part0-1 part0-2 part0-3 part0-4 part0-5 · 1 step\npart1-0 part1-1 part1-2 part1-3 part1-4 part1-5 · 1 step\npart2-0 part2-1 part2-2 part2-3 part2-4 part2-5 · 1 step\npart3-0 part3-1 part3-2 part3-3 part3-4 part3-5 · 1 step"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "at": 12720,
+   "out": "result",
+   "n": 18,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "ts": "1.2"
+   }
+  },
+  {
+   "at": 12760,
+   "out": "result",
+   "n": 19,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 12760,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#21",
+     "parentCallId": null,
+     "text": " part4-1"
+    },
+    "at": 1792972812760,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 12840,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#21",
+     "parentCallId": null,
+     "text": " part4-2"
+    },
+    "at": 1792972812840,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 12920,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#21",
+     "parentCallId": null,
+     "text": " part4-3"
+    },
+    "at": 1792972812920,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 13000,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#21",
+     "parentCallId": null,
+     "text": " part4-4"
+    },
+    "at": 1792972813000,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 13080,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#21",
+     "parentCallId": null,
+     "text": " part4-5"
+    },
+    "at": 1792972813080,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 13160,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 13160,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#21",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 13240,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part4-0 part4-1 part4-2 part4-3 part4-4 part4-5 "
+   }
+  },
+  {
+   "at": 13240,
+   "in": "event",
+   "event": {
+    "id": "ev#22",
+    "seq": 17,
+    "createdAt": "2026-10-26T00:00:13.240Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.completed",
+    "actor": null,
+    "data": {
+     "blockId": "ev#21",
+     "parentCallId": null,
+     "text": "part4-0 part4-1 part4-2 part4-3 part4-4 part4-5 "
+    }
+   }
+  },
+  {
+   "at": 13280,
+   "out": "call",
+   "n": 20,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " part4-1 part4-2 part4-3 part4-4 part4-5 "
+     }
+    ]
+   }
+  },
+  {
+   "at": 13320,
+   "out": "result",
+   "n": 20,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 13320,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 13400,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_4",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
+   "at": 13400,
+   "in": "delta",
+   "delta": {
+    "type": "tool.preparing",
+    "turnId": "tn#1",
+    "data": {
+     "subagentId": null,
+     "callId": "tu_4",
+     "toolName": "Bash",
+     "path": null,
+     "description": null,
+     "lines": null
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 13480,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_4",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 13560,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 13640,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_4",
+    "name": "Bash",
+    "input": {
+     "command": "step 4"
+    }
+   }
+  },
+  {
+   "at": 13640,
+   "in": "event",
+   "event": {
+    "id": "ev#23",
+    "seq": 18,
+    "createdAt": "2026-10-26T00:00:13.640Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.started",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_4",
+     "parentCallId": null,
+     "title": "Bash(step 4)",
+     "input": {
+      "command": "step 4"
+     },
+     "inputTruncated": false
+    }
+   }
+  },
+  {
+   "at": 13720,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_4",
+    "ok": true,
+    "output": "ok"
+   }
+  },
+  {
+   "at": 13720,
+   "in": "event",
+   "event": {
+    "id": "ev#24",
+    "seq": 19,
+    "createdAt": "2026-10-26T00:00:13.720Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.completed",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_4",
+     "parentCallId": null,
+     "title": "Bash(step 4)",
+     "output": "ok",
+     "outputTruncated": false,
+     "fileChanges": null,
+     "durationMs": 80
+    }
+   }
+  },
+  {
+   "at": 13880,
+   "out": "call",
+   "n": 21,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#6",
+      "title": "Bash(step 4) · ok",
+      "status": "complete"
+     }
+    ]
+   }
+  },
+  {
+   "at": 13920,
+   "out": "result",
+   "n": 21,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 15300,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 15380,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 15380,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 15460,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 15540,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#25",
+     "parentCallId": null,
+     "text": "part5-0"
+    },
+    "at": 1792972815540,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 15540,
+   "out": "call",
+   "n": 22,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#6",
+      "title": "Bash(step 4)",
+      "status": "complete",
+      "output": "ok"
+     },
+     {
+      "type": "markdown_text",
+      "text": "part5-0"
+     }
+    ]
+   }
+  },
+  {
+   "at": 15580,
+   "out": "result",
+   "n": 22,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 15620,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#25",
+     "parentCallId": null,
+     "text": " part5-1"
+    },
+    "at": 1792972815620,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 15700,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#25",
+     "parentCallId": null,
+     "text": " part5-2"
+    },
+    "at": 1792972815700,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 15780,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#25",
+     "parentCallId": null,
+     "text": " part5-3"
+    },
+    "at": 1792972815780,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 15860,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#25",
+     "parentCallId": null,
+     "text": " part5-4"
+    },
+    "at": 1792972815860,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 15940,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#25",
+     "parentCallId": null,
+     "text": " part5-5"
+    },
+    "at": 1792972815940,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 16020,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 16020,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#25",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 16100,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part5-0 part5-1 part5-2 part5-3 part5-4 part5-5 "
+   }
+  },
+  {
+   "at": 16100,
+   "in": "event",
+   "event": {
+    "id": "ev#26",
+    "seq": 20,
+    "createdAt": "2026-10-26T00:00:16.100Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.completed",
+    "actor": null,
+    "data": {
+     "blockId": "ev#25",
+     "parentCallId": null,
+     "text": "part5-0 part5-1 part5-2 part5-3 part5-4 part5-5 "
+    }
+   }
+  },
+  {
+   "at": 16140,
+   "out": "call",
+   "n": 23,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " part5-1 part5-2 part5-3 part5-4 part5-5 "
+     }
+    ]
+   }
+  },
+  {
+   "at": 16180,
+   "out": "result",
+   "n": 23,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 16180,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 16260,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_5",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
+   "at": 16260,
+   "in": "delta",
+   "delta": {
+    "type": "tool.preparing",
+    "turnId": "tn#1",
+    "data": {
+     "subagentId": null,
+     "callId": "tu_5",
+     "toolName": "Bash",
+     "path": null,
+     "description": null,
+     "lines": null
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 16340,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_5",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 16420,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 16500,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_5",
+    "name": "Bash",
+    "input": {
+     "command": "step 5"
+    }
+   }
+  },
+  {
+   "at": 16500,
+   "in": "event",
+   "event": {
+    "id": "ev#27",
+    "seq": 21,
+    "createdAt": "2026-10-26T00:00:16.500Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.started",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_5",
+     "parentCallId": null,
+     "title": "Bash(step 5)",
+     "input": {
+      "command": "step 5"
+     },
+     "inputTruncated": false
+    }
+   }
+  },
+  {
+   "at": 16580,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_5",
+    "ok": true,
+    "output": "ok"
+   }
+  },
+  {
+   "at": 16580,
+   "in": "event",
+   "event": {
+    "id": "ev#28",
+    "seq": 22,
+    "createdAt": "2026-10-26T00:00:16.580Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.completed",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_5",
+     "parentCallId": null,
+     "title": "Bash(step 5)",
+     "output": "ok",
+     "outputTruncated": false,
+     "fileChanges": null,
+     "durationMs": 80
+    }
+   }
+  },
+  {
+   "at": 16740,
+   "out": "call",
+   "n": 24,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#7",
+      "title": "Bash(step 5) · ok",
+      "status": "complete"
+     }
+    ]
+   }
+  },
+  {
+   "at": 16780,
+   "out": "result",
+   "n": 24,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 18160,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 18240,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 18240,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 18320,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 18400,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#29",
+     "parentCallId": null,
+     "text": "part6-0"
+    },
+    "at": 1792972818400,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 18400,
+   "out": "call",
+   "n": 25,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#7",
+      "title": "Bash(step 5)",
+      "status": "complete",
+      "output": "ok"
+     },
+     {
+      "type": "markdown_text",
+      "text": "part6-0"
+     }
+    ]
+   }
+  },
+  {
+   "at": 18440,
+   "out": "result",
+   "n": 25,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 18480,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#29",
+     "parentCallId": null,
+     "text": " part6-1"
+    },
+    "at": 1792972818480,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 18560,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#29",
+     "parentCallId": null,
+     "text": " part6-2"
+    },
+    "at": 1792972818560,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 18640,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#29",
+     "parentCallId": null,
+     "text": " part6-3"
+    },
+    "at": 1792972818640,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 18720,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#29",
+     "parentCallId": null,
+     "text": " part6-4"
+    },
+    "at": 1792972818720,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 18800,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#29",
+     "parentCallId": null,
+     "text": " part6-5"
+    },
+    "at": 1792972818800,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 18880,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 18880,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#29",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 18960,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part6-0 part6-1 part6-2 part6-3 part6-4 part6-5 "
+   }
+  },
+  {
+   "at": 18960,
+   "in": "event",
+   "event": {
+    "id": "ev#30",
+    "seq": 23,
+    "createdAt": "2026-10-26T00:00:18.960Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.completed",
+    "actor": null,
+    "data": {
+     "blockId": "ev#29",
+     "parentCallId": null,
+     "text": "part6-0 part6-1 part6-2 part6-3 part6-4 part6-5 "
+    }
+   }
+  },
+  {
+   "at": 19000,
+   "out": "call",
+   "n": 26,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " part6-1 part6-2 part6-3 part6-4 part6-5 "
+     }
+    ]
+   }
+  },
+  {
+   "at": 19040,
+   "out": "result",
+   "n": 26,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 19040,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 19120,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_6",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
+   "at": 19120,
+   "in": "delta",
+   "delta": {
+    "type": "tool.preparing",
+    "turnId": "tn#1",
+    "data": {
+     "subagentId": null,
+     "callId": "tu_6",
+     "toolName": "Bash",
+     "path": null,
+     "description": null,
+     "lines": null
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 19200,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_6",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 19280,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 19360,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_6",
+    "name": "Bash",
+    "input": {
+     "command": "step 6"
+    }
+   }
+  },
+  {
+   "at": 19360,
+   "in": "event",
+   "event": {
+    "id": "ev#31",
+    "seq": 24,
+    "createdAt": "2026-10-26T00:00:19.360Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.started",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_6",
+     "parentCallId": null,
+     "title": "Bash(step 6)",
+     "input": {
+      "command": "step 6"
+     },
+     "inputTruncated": false
+    }
+   }
+  },
+  {
+   "at": 19440,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_6",
+    "ok": true,
+    "output": "ok"
+   }
+  },
+  {
+   "at": 19440,
+   "in": "event",
+   "event": {
+    "id": "ev#32",
+    "seq": 25,
+    "createdAt": "2026-10-26T00:00:19.440Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.completed",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_6",
+     "parentCallId": null,
+     "title": "Bash(step 6)",
+     "output": "ok",
+     "outputTruncated": false,
+     "fileChanges": null,
+     "durationMs": 80
+    }
+   }
+  },
+  {
+   "at": 19600,
+   "out": "call",
+   "n": 27,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#8",
+      "title": "Bash(step 6) · ok",
+      "status": "complete"
+     }
+    ]
+   }
+  },
+  {
+   "at": 19640,
+   "out": "result",
+   "n": 27,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 21020,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 21100,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 21100,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 21180,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 21260,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#33",
+     "parentCallId": null,
+     "text": "part7-0"
+    },
+    "at": 1792972821260,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 21260,
+   "out": "call",
+   "n": 28,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#8",
+      "title": "Bash(step 6)",
+      "status": "complete",
+      "output": "ok"
+     },
+     {
+      "type": "markdown_text",
+      "text": "part7-0"
+     }
+    ]
+   }
+  },
+  {
+   "at": 21300,
+   "out": "result",
+   "n": 28,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 21340,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#33",
+     "parentCallId": null,
+     "text": " part7-1"
+    },
+    "at": 1792972821340,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 21420,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#33",
+     "parentCallId": null,
+     "text": " part7-2"
+    },
+    "at": 1792972821420,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 21500,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#33",
+     "parentCallId": null,
+     "text": " part7-3"
+    },
+    "at": 1792972821500,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 21580,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#33",
+     "parentCallId": null,
+     "text": " part7-4"
+    },
+    "at": 1792972821580,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 21660,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#33",
+     "parentCallId": null,
+     "text": " part7-5"
+    },
+    "at": 1792972821660,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 21740,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 21740,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#33",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 21820,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part7-0 part7-1 part7-2 part7-3 part7-4 part7-5 "
+   }
+  },
+  {
+   "at": 21820,
+   "in": "event",
+   "event": {
+    "id": "ev#34",
+    "seq": 26,
+    "createdAt": "2026-10-26T00:00:21.820Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.completed",
+    "actor": null,
+    "data": {
+     "blockId": "ev#33",
+     "parentCallId": null,
+     "text": "part7-0 part7-1 part7-2 part7-3 part7-4 part7-5 "
+    }
+   }
+  },
+  {
+   "at": 21860,
+   "out": "call",
+   "n": 29,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " part7-1 part7-2 part7-3 part7-4 part7-5 "
+     }
+    ]
+   }
+  },
+  {
+   "at": 21900,
+   "out": "result",
+   "n": 29,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 21900,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 21980,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_7",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
+   "at": 21980,
+   "in": "delta",
+   "delta": {
+    "type": "tool.preparing",
+    "turnId": "tn#1",
+    "data": {
+     "subagentId": null,
+     "callId": "tu_7",
+     "toolName": "Bash",
+     "path": null,
+     "description": null,
+     "lines": null
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 22060,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_7",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 22140,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 22220,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_7",
+    "name": "Bash",
+    "input": {
+     "command": "step 7"
+    }
+   }
+  },
+  {
+   "at": 22220,
+   "in": "event",
+   "event": {
+    "id": "ev#35",
+    "seq": 27,
+    "createdAt": "2026-10-26T00:00:22.220Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.started",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_7",
+     "parentCallId": null,
+     "title": "Bash(step 7)",
+     "input": {
+      "command": "step 7"
+     },
+     "inputTruncated": false
+    }
+   }
+  },
+  {
+   "at": 22300,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_7",
+    "ok": true,
+    "output": "ok"
+   }
+  },
+  {
+   "at": 22300,
+   "in": "event",
+   "event": {
+    "id": "ev#36",
+    "seq": 28,
+    "createdAt": "2026-10-26T00:00:22.300Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.completed",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_7",
+     "parentCallId": null,
+     "title": "Bash(step 7)",
+     "output": "ok",
+     "outputTruncated": false,
+     "fileChanges": null,
+     "durationMs": 80
+    }
+   }
+  },
+  {
+   "at": 22460,
+   "out": "call",
+   "n": 30,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#9",
+      "title": "Bash(step 7) · ok",
+      "status": "complete"
+     }
+    ]
+   }
+  },
+  {
+   "at": 22500,
+   "out": "result",
+   "n": 30,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 23880,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 23960,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 23960,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 24040,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 24120,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#37",
+     "parentCallId": null,
+     "text": "part8-0"
+    },
+    "at": 1792972824120,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 24120,
+   "out": "call",
+   "n": 31,
+   "method": "chat.stopStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#9",
+      "title": "Bash(step 7)",
+      "status": "complete",
+      "output": "ok"
+     }
+    ]
+   }
+  },
+  {
+   "at": 24120,
+   "out": "call",
+   "n": 32,
+   "method": "chat.startStream",
+   "args": {
+    "channel": "C1",
+    "thread_ts": "1.0",
+    "recipient_user_id": "U1",
+    "recipient_team_id": "T1",
+    "task_display_mode": "timeline",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": "part8-0"
+     }
+    ]
+   }
+  },
+  {
+   "at": 24160,
+   "out": "result",
+   "n": 31,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 24160,
+   "out": "call",
+   "n": 33,
+   "method": "chat.delete",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2"
+   }
+  },
+  {
+   "at": 24160,
+   "out": "result",
+   "n": 32,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "ts": "1.3"
+   }
+  },
+  {
+   "at": 24200,
+   "out": "result",
+   "n": 33,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 24200,
+   "out": "call",
+   "n": 34,
+   "method": "chat.update",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "text": " ",
+    "blocks": [
+     {
+      "type": "context",
+      "elements": [
+       {
+        "type": "mrkdwn",
+        "text": "_… 2 earlier_\npart2-0 part2-1 part2-2 part2-3 part2-4 part2-5 · 1 step\npart3-0 part3-1 part3-2 part3-3 part3-4 part3-5 · 1 step\npart4-0 part4-1 part4-2 part4-3 part4-4 part4-5 · 1 step\npart5-0 part5-1 part5-2 part5-3 part5-4 part5-5 · 1 step\npart6-0 part6-1 part6-2 part6-3 part6-4 part6-5 · 1 step\npart7-0 part7-1 part7-2 part7-3 part7-4 part7-5 · 1 step"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "at": 24200,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#37",
+     "parentCallId": null,
+     "text": " part8-1"
+    },
+    "at": 1792972824200,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 24240,
+   "out": "result",
+   "n": 34,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 24280,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#37",
+     "parentCallId": null,
+     "text": " part8-2"
+    },
+    "at": 1792972824280,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 24360,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#37",
+     "parentCallId": null,
+     "text": " part8-3"
+    },
+    "at": 1792972824360,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 24440,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#37",
+     "parentCallId": null,
+     "text": " part8-4"
+    },
+    "at": 1792972824440,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 24520,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#37",
+     "parentCallId": null,
+     "text": " part8-5"
+    },
+    "at": 1792972824520,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 24600,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 24600,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#37",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 24680,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part8-0 part8-1 part8-2 part8-3 part8-4 part8-5 "
+   }
+  },
+  {
+   "at": 24680,
+   "in": "event",
+   "event": {
+    "id": "ev#38",
+    "seq": 29,
+    "createdAt": "2026-10-26T00:00:24.680Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.completed",
+    "actor": null,
+    "data": {
+     "blockId": "ev#37",
+     "parentCallId": null,
+     "text": "part8-0 part8-1 part8-2 part8-3 part8-4 part8-5 "
+    }
+   }
+  },
+  {
+   "at": 24720,
+   "out": "call",
+   "n": 35,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.3",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " part8-1 part8-2 part8-3 part8-4 part8-5 "
+     }
+    ]
+   }
+  },
+  {
+   "at": 24760,
+   "out": "result",
+   "n": 35,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 24760,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 24840,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_8",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
+   "at": 24840,
+   "in": "delta",
+   "delta": {
+    "type": "tool.preparing",
+    "turnId": "tn#1",
+    "data": {
+     "subagentId": null,
+     "callId": "tu_8",
+     "toolName": "Bash",
+     "path": null,
+     "description": null,
+     "lines": null
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 24920,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_8",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 25000,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 25080,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_8",
+    "name": "Bash",
+    "input": {
+     "command": "step 8"
+    }
+   }
+  },
+  {
+   "at": 25080,
+   "in": "event",
+   "event": {
+    "id": "ev#39",
+    "seq": 30,
+    "createdAt": "2026-10-26T00:00:25.080Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.started",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_8",
+     "parentCallId": null,
+     "title": "Bash(step 8)",
+     "input": {
+      "command": "step 8"
+     },
+     "inputTruncated": false
+    }
+   }
+  },
+  {
+   "at": 25160,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_8",
+    "ok": true,
+    "output": "ok"
+   }
+  },
+  {
+   "at": 25160,
+   "in": "event",
+   "event": {
+    "id": "ev#40",
+    "seq": 31,
+    "createdAt": "2026-10-26T00:00:25.160Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.completed",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_8",
+     "parentCallId": null,
+     "title": "Bash(step 8)",
+     "output": "ok",
+     "outputTruncated": false,
+     "fileChanges": null,
+     "durationMs": 80
+    }
+   }
+  },
+  {
+   "at": 25320,
+   "out": "call",
+   "n": 36,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.3",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#10",
+      "title": "Bash(step 8) · ok",
+      "status": "complete"
+     }
+    ]
+   }
+  },
+  {
+   "at": 25360,
+   "out": "result",
+   "n": 36,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 26740,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 26820,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 26820,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 26900,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 26980,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#41",
+     "parentCallId": null,
+     "text": "part9-0"
+    },
+    "at": 1792972826980,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 26980,
+   "out": "call",
+   "n": 37,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.3",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#10",
+      "title": "Bash(step 8)",
+      "status": "complete",
+      "output": "ok"
+     },
+     {
+      "type": "markdown_text",
+      "text": "part9-0"
+     }
+    ]
+   }
+  },
+  {
+   "at": 27020,
+   "out": "result",
+   "n": 37,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 27060,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#41",
+     "parentCallId": null,
+     "text": " part9-1"
+    },
+    "at": 1792972827060,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 27140,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#41",
+     "parentCallId": null,
+     "text": " part9-2"
+    },
+    "at": 1792972827140,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 27220,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#41",
+     "parentCallId": null,
+     "text": " part9-3"
+    },
+    "at": 1792972827220,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 27300,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#41",
+     "parentCallId": null,
+     "text": " part9-4"
+    },
+    "at": 1792972827300,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 27380,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#41",
+     "parentCallId": null,
+     "text": " part9-5"
+    },
+    "at": 1792972827380,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 27460,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 27460,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#41",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 27540,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "part9-0 part9-1 part9-2 part9-3 part9-4 part9-5 "
+   }
+  },
+  {
+   "at": 27540,
+   "in": "event",
+   "event": {
+    "id": "ev#42",
+    "seq": 32,
+    "createdAt": "2026-10-26T00:00:27.540Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.completed",
+    "actor": null,
+    "data": {
+     "blockId": "ev#41",
+     "parentCallId": null,
+     "text": "part9-0 part9-1 part9-2 part9-3 part9-4 part9-5 "
+    }
+   }
+  },
+  {
+   "at": 27580,
+   "out": "call",
+   "n": 38,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.3",
+    "chunks": [
+     {
+      "type": "markdown_text",
+      "text": " part9-1 part9-2 part9-3 part9-4 part9-5 "
+     }
+    ]
+   }
+  },
+  {
+   "at": 27620,
+   "out": "result",
+   "n": 38,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 27620,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 27700,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_9",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
+   "at": 27700,
+   "in": "delta",
+   "delta": {
+    "type": "tool.preparing",
+    "turnId": "tn#1",
+    "data": {
+     "subagentId": null,
+     "callId": "tu_9",
+     "toolName": "Bash",
+     "path": null,
+     "description": null,
+     "lines": null
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 27780,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_9",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 27860,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 27940,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_9",
+    "name": "Bash",
+    "input": {
+     "command": "step 9"
+    }
+   }
+  },
+  {
+   "at": 27940,
+   "in": "event",
+   "event": {
+    "id": "ev#43",
+    "seq": 33,
+    "createdAt": "2026-10-26T00:00:27.940Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.started",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_9",
+     "parentCallId": null,
+     "title": "Bash(step 9)",
+     "input": {
+      "command": "step 9"
+     },
+     "inputTruncated": false
+    }
+   }
+  },
+  {
+   "at": 28020,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_9",
+    "ok": true,
+    "output": "ok"
+   }
+  },
+  {
+   "at": 28020,
+   "in": "event",
+   "event": {
+    "id": "ev#44",
+    "seq": 34,
+    "createdAt": "2026-10-26T00:00:28.020Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.completed",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_9",
+     "parentCallId": null,
+     "title": "Bash(step 9)",
+     "output": "ok",
+     "outputTruncated": false,
+     "fileChanges": null,
+     "durationMs": 80
+    }
+   }
+  },
+  {
+   "at": 28180,
+   "out": "call",
+   "n": 39,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.3",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#11",
+      "title": "Bash(step 9) · ok",
+      "status": "complete"
+     }
+    ]
+   }
+  },
+  {
+   "at": 28220,
+   "out": "result",
+   "n": 39,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 29600,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 29680,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 29680,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 29760,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 29840,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#45",
+     "parentCallId": null,
+     "text": "Done."
+    },
+    "at": 1792972829840,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 29840,
+   "out": "call",
+   "n": 40,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.3",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#11",
+      "title": "Bash(step 9)",
+      "status": "complete",
+      "output": "ok"
+     },
+     {
+      "type": "markdown_text",
+      "text": "Done."
+     }
+    ]
+   }
+  },
+  {
+   "at": 29880,
+   "out": "result",
+   "n": 40,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 29920,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 30000,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "Done."
+   }
+  },
+  {
+   "at": 30000,
+   "in": "event",
+   "event": {
+    "id": "ev#46",
+    "seq": 35,
+    "createdAt": "2026-10-26T00:00:30.000Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.completed",
+    "actor": null,
+    "data": {
+     "blockId": "ev#45",
+     "parentCallId": null,
+     "text": "Done."
+    }
+   }
+  },
+  {
+   "at": 30080,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 30160,
+   "in": "source",
+   "what": {
+    "t": "turn_ended",
+    "reason": "done",
+    "usage": {
+     "input": 1200,
+     "output": 80
+    },
+    "costTotalUsd": 0.0123
+   }
+  },
+  {
+   "at": 30160,
+   "in": "event",
+   "event": {
+    "id": "ev#47",
+    "seq": 36,
+    "createdAt": "2026-10-26T00:00:30.160Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "usage.recorded",
+    "actor": null,
+    "data": {
+     "model": "claude-opus-5-5",
+     "inputTokens": 1200,
+     "outputTokens": 80,
+     "reasoningTokens": 0,
+     "cachedTokens": 0,
+     "cacheWriteTokens": 0,
+     "costUsd": "0.0123",
+     "firstTokenMs": 1040,
+     "durationMs": null,
+     "usedTokens": 1200,
+     "windowTokens": null
+    }
+   }
+  },
+  {
+   "at": 30160,
+   "in": "event",
+   "event": {
+    "id": "ev#48",
+    "seq": 37,
+    "createdAt": "2026-10-26T00:00:30.160Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "turn.completed",
+    "actor": null,
+    "data": {
+     "text": "part0-0 part0-1 part0-2 part0-3 part0-4 part0-5 \n\npart1-0 part1-1 part1-2 part1-3 part1-4 part1-5 \n\npart2-0 part2-1 part2-2 part2-3 part2-4 part2-5 \n\npart3-0 part3-1 part3-2 part3-3 part3-4 part3-5 \n\npart4-0 part4-1 part4-2 part4-3 part4-4 part4-5 \n\npart5-0 part5-1 part5-2 part5-3 part5-4 part5-5 \n\npart6-0 part6-1 part6-2 part6-3 part6-4 part6-5 \n\npart7-0 part7-1 part7-2 part7-3 part7-4 part7-5 \n\npart8-0 part8-1 part8-2 part8-3 part8-4 part8-5 \n\npart9-0 part9-1 part9-2 part9-3 part9-4 part9-5 \n\nDone.",
+     "durationMs": 30120,
+     "silent": false
+    }
+   }
+  },
+  {
+   "at": 30160,
+   "in": "event",
+   "event": {
+    "id": "ev#49",
+    "seq": 38,
+    "createdAt": "2026-10-26T00:00:30.160Z",
+    "sessionId": "cs#1",
+    "turnId": null,
+    "type": "session.status_changed",
+    "actor": null,
+    "data": {
+     "from": "running",
+     "to": "idle"
+    }
+   }
+  },
+  {
+   "at": 30160,
+   "out": "call",
+   "n": 41,
+   "method": "chat.stopStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.3",
+    "blocks": [
+     {
+      "type": "context",
+      "elements": [
+       {
+        "type": "mrkdwn",
+        "text": "default · default · 30s · ctx 1.2k"
+       }
+      ]
+     }
+    ],
+    "session_status": "active"
+   }
+  },
+  {
+   "at": 30200,
+   "out": "result",
+   "n": 41,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  }
+ ]
+}

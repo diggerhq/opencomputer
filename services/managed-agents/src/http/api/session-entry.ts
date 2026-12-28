@@ -23,6 +23,7 @@ export async function sendEntry(env: ActorEnv, p: Principal, sessionId: string, 
   const accepted = await logOf(env, sessionId).accept(p, { ...entry, ...(trace ? { trace } : {}) }, { wait: true });
   if (!accepted.ok) {
     const code = accepted.code === "forbidden" || accepted.code === "not_found" ? "session_not_found" : accepted.code;
+    if (accepted.code === "refused") return { response: refusalOf(out, { ok: false, code, reason: accepted.reason, message: "A bot's own thread takes no message from a person: write to your conversation with it." }) };
     return { response: refusalOf(out, { ok: false, code, message: code === "session_not_found" ? "No such session." : `Refused: ${code}.` }) };
   }
   if (accepted.duplicate) out.facts.replayed = true;

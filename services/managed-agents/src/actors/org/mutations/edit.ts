@@ -20,7 +20,7 @@ import { Changes } from "./changes.js";
 import { openProposal } from "./doc.js";
 import { applied, refuse, type MutationFn } from "./outcome.js";
 import { WORK_EDIT_MAX, type MutationName, type WorkEditItem, type WorkEditResult } from "./table.js";
-import { reopenChain } from "./thread.js";
+import { reopenChain } from "./done.js";
 
 type Change = WorkEditResult["change"];
 /** What came of one change: done, waiting for the person's word, or not to be done. */
@@ -94,6 +94,7 @@ function setEarlier(ch: Changes, s: SessionRec, earlier: boolean): Outcome {
     }
     return ok;
   }
+  if (s.bot === 1) return no("is_bot");
   const all = [s, ...descendantsOf(sql, s.id)].filter((t) => t.done_at === null && t.owner === s.owner);
   if (all.some((t) => t.blocked === 1)) return no("waits_on_them");
   if (all.some((t) => working(summaryOf(t)))) return no("working");
@@ -169,6 +170,10 @@ const LEFT: Record<string, string> = {
   done: "it is done",
   too_deep: "threads go three deep",
   cycle: "it would be under itself",
+  not_top: "a bot is not put under another thread",
+  is_conversation: "a bot's conversation stays where it is, with nothing under it",
+  conversation_taken: "another thread has the id its owner's conversation with it would have",
+  is_bot: "a bot stays in the list",
   under_done: "that thread is done",
   not_found: "it is not one of your threads",
   under_not_found: "there is no such thread to put it under",

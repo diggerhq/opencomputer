@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { gapAbove, type RowKind } from './spacing'
 
-const KINDS: RowKind[] = ['user', 'agent', 'work', 'ask', 'file', 'subagents', 'sent', 'line', 'day']
+const KINDS: RowKind[] = ['user', 'agent', 'work', 'ask', 'file', 'subagents', 'sent', 'passed', 'line', 'day']
 
 describe('the space above a row', () => {
   it('a work line sits nearer its answer than the messages before it', () => {
@@ -26,11 +26,5 @@ describe('the space above a row', () => {
   it('a first message of the person keeps its space when earlier rows land above it', () => {
     for (const prev of ['agent', 'work', 'line'] as const)
       expect(gapAbove(undefined, 'user')).toBe(gapAbove(prev, 'user'))
-  })
-
-  it('leaves room under a message for the icons that show there (MsgActs, 12px)', () => {
-    for (const prev of ['agent', 'user'] as const)
-      for (const row of KINDS)
-        expect(gapAbove(prev, row)).toBeGreaterThanOrEqual(12)
   })
 })

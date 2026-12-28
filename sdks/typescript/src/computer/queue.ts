@@ -150,6 +150,7 @@ export function createQueue(ctx: Ctx, feed: FeedView, attachments: Attachments):
   let last = 0;
   let sender: "idle" | "waiting" | "holding" = "idle";
   let release = () => {};
+  const askAgain = ctx.backoff();
   const lanes = () => [...new Set(entries.map((e) => lane(e.p)))];
   let nudging = false;
 
@@ -219,12 +220,15 @@ export function createQueue(ctx: Ctx, feed: FeedView, attachments: Attachments):
     const run = () =>
       new Promise<void>((resolve) => {
         sender = "holding";
+        askAgain.reset();
         release = resolve;
         startLanes();
         if (!running.size) resolve();
       });
     void (ctx.o.lock ? ctx.o.lock("oc-queue", run) : run())
-      .catch(() => {})
+      // Refused, the lock is asked for later: a page being left is refused at once, every time, and
+      // Safari cannot leave a page that asks again without a pause.
+      .catch(() => (sender === "waiting" ? askAgain.wait() : undefined))
       .finally(() => {
         sender = "idle";
         pump();

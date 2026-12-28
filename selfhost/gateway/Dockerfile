@@ -10,15 +10,22 @@ FROM docker.io/library/node:24-bookworm-slim AS build
 WORKDIR /src/services/managed-agents
 COPY services/managed-agents/package.json services/managed-agents/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
+# Contracts it imports from the SDK's source: the mutation table, derive.ts, the review schema.
+COPY sdks/typescript/src/computer/ /src/sdks/typescript/src/computer/
+COPY sdks/typescript/schema/ /src/sdks/typescript/schema/
+# And from the computer's: the host contract.
+COPY computer/contracts/ /src/computer/contracts/
 COPY services/managed-agents/ ./
 RUN WRANGLER_SEND_METRICS=false npx wrangler deploy --dry-run --config wrangler.selfhost.jsonc --outdir /bundle
 
-# ---- api-edge: its bundle (it imports ../shared).
+# ---- api-edge: its bundle (it imports ../shared, and the principal from managed-agents).
 FROM docker.io/library/node:24-bookworm-slim AS edge
 WORKDIR /src/cloudflare-workers/api-edge
 COPY cloudflare-workers/api-edge/package.json cloudflare-workers/api-edge/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY cloudflare-workers/shared/ /src/cloudflare-workers/shared/
+COPY services/managed-agents/src/auth/ /src/services/managed-agents/src/auth/
+COPY services/managed-agents/src/ids/ /src/services/managed-agents/src/ids/
 COPY cloudflare-workers/api-edge/ ./
 RUN mkdir -p assets && WRANGLER_SEND_METRICS=false npx wrangler deploy --dry-run --outdir /edge-bundle
 

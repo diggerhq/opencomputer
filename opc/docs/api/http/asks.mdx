@@ -5,7 +5,7 @@ description: "List, answer and dismiss approvals, questions and secret requests.
 
 An open ask blocks its turn until a person answers it. Read [Asks in the model](/api/model#asks) for how they close, and [Ask](/api/reference/objects#ask) for their fields.
 
-Asks arrive as `ask.opened` events and close as `ask.closed`, each with the [Ask](/api/reference/objects#ask). The session's `asks` lists those that are open. A program that only reads over HTTP can check `status == "waiting"` on the session.
+Asks arrive as `ask.opened` events and close as `ask.closed`, each with the [Ask](/api/reference/objects#ask). A question ask with several questions can be answered one at a time in Slack: each answer but the last is an `ask.updated`. The session's `asks` lists those that are open. A program that only reads over HTTP can check `status == "waiting"` on the session.
 
 Every ask has the same fields, and one sub-object named after its `kind` with what is particular to it. The other two are `null`:
 

@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import * as d from "./derive.js";
 import type { NeedRow, NoteRow, PlaceRow, ProposalRow, ReadRow, SessionRow } from "./feed-rows.js";
@@ -21,12 +19,7 @@ const read = (sessionId: string, readSeq: number, member = ME): d.ReadIn => ({ m
 const failedTurn = { id: "turn_f", status: "failed", endedAt: "2026-01-02T00:00:00Z" };
 const ids = (ts: readonly { id: string }[]) => ts.map((t) => t.id);
 
-describe("the copy", () => {
-  it("is the server's (npm run mutations)", () => {
-    const server = path.resolve(import.meta.dirname, "../../../../services/managed-agents/src/actors/org/derive.ts");
-    expect(readFileSync(path.resolve(import.meta.dirname, "derive.ts"), "utf8")).toBe(readFileSync(server, "utf8"));
-  });
-
+describe("the inputs", () => {
   it("takes the feed's rows as they are", () => {
     const rows = (s: SessionRow[], needs: NeedRow[], notes: NoteRow[], proposals: ProposalRow[], reads: ReadRow[]) => d.index({ threads: s, needs, notes, proposals, reads });
     const ix = rows([], [], [], [], []);
@@ -34,6 +27,55 @@ describe("the copy", () => {
     expect(back).toBeUndefined();
     const place = (s: SessionRow, p: PlaceRow): SessionRow => d.placed(s, p);
     expect(typeof place).toBe("function");
+  });
+});
+
+describe("a bot's conversations (design 028 3.3)", () => {
+  it("beneath a thread that is no longer a bot, it is an ordinary thread that keeps its key", () => {
+    const ix = d.index({ threads: [thread("was", { bot: false }), thread("talk", { parentSession: "was", conversation: "user:usr_me" })] });
+    expect([d.isConversation(ix, "talk"), d.botOf(ix, "talk")]).toEqual([false, null]);
+  });
+
+  it("a member's conversation is the one under their key, and no conversation is listed under the bot (8.1)", () => {
+    const ix = d.index({
+      threads: [
+        thread("bot", { bot: true }),
+        thread("mine", { parentSession: "bot", conversation: "user:usr_me" }),
+        thread("theirs", { parentSession: "bot", conversation: "user:usr_other" }),
+        thread("work", { parentSession: "bot" }),
+        thread("plain"),
+        thread("kept", { parentSession: "plain", conversation: "user:usr_me" }),
+      ],
+    });
+    expect(d.conversationOf(ix, "bot", "usr_me")?.id).toBe("mine");
+    expect(d.conversationOf(ix, "bot", "usr_none")).toBeNull();
+    expect(d.conversationOf(ix, "plain", "usr_me")).toBeNull();
+    expect(d.threadsUnder(ix, "bot").open.map((t) => t.id)).toEqual(["work"]);
+    // Beneath a thread that is not a bot it is an ordinary thread, and listed.
+    expect(d.threadsUnder(ix, "plain").open.map((t) => t.id)).toEqual(["kept"]);
+  });
+});
+
+describe("a conversation on home (design 028 8.1)", () => {
+  // The bot's owner owns every conversation; whose it is on home is its key's member.
+  const ix = () =>
+    d.index({
+      threads: [
+        thread("bot", { bot: true }),
+        thread("mine", { parentSession: "bot", conversation: `user:${ME}` }),
+        thread("theirs", { parentSession: "bot", conversation: `user:${OTHER}`, status: "running" }),
+        thread("work", { parentSession: "bot" }),
+      ],
+      needs: [need("nd_mine", "mine"), need("nd_theirs", "theirs"), need("nd_work", "work")],
+      notes: [note("nt_theirs", "theirs", 4)],
+    });
+  it("a need in a member's conversation is on that member's home, not on the owner's", () => {
+    expect(d.homeOf(ix(), ME).needsYou.map((r) => r.id).sort()).toEqual(["nd_mine", "nd_work"]);
+    expect(d.homeOf(ix(), OTHER).needsYou.map((r) => r.id)).toEqual(["nd_theirs"]);
+  });
+  it("what is new in a member's conversation is theirs to look at, under the bot", () => {
+    expect(d.homeOf(ix(), ME).toLookAt).toEqual([]);
+    expect(d.homeOf(ix(), OTHER).toLookAt.map((r) => [r.topId, r.note.id])).toEqual([["bot", "nt_theirs"]]);
   });
 });
 
@@ -80,6 +122,19 @@ describe("things and threads (3.2)", () => {
 
 describe("needs you and the state shown (3.2)", () => {
   const working = { status: "running" };
+
+  it("an agent's or the platform's refused turn needs you only when it is yours to fix (work 207)", () => {
+    const e = (id: string, by: string, error: string | null, s: number) => ({ id, kind: "turn", by, at: `2026-01-01T00:00:0${s}Z`, error });
+    const ix = d.index({
+      threads: [
+        thread("agent", { inbox: [e("in_1", "agent:cs_x", "unavailable", 1)] }),
+        thread("platform", { inbox: [e("in_1", "platform", "computer_unavailable", 1)] }),
+        thread("credits", { inbox: [e("in_1", "agent:cs_x", "insufficient_credits", 1)] }),
+        thread("person_under", { inbox: [e("in_1", "user:usr_me", "unavailable", 1), e("in_2", "agent:cs_x", "unavailable", 2)] }),
+      ],
+    });
+    expect(["agent", "platform", "credits", "person_under"].map((id) => d.needsYou(ix, id))).toEqual([false, false, true, true]);
+  });
 
   it("needs you: an open need, an open harness ask, a failed last turn, a refused newest input", () => {
     const refused = [{ id: "in_1", kind: "turn", at: "2026-01-01T00:00:01Z", error: "credits" }];

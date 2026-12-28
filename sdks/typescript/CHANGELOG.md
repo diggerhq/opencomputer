@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- `@opencomputer/sdk/computer`: `client.bots`, the bots API (`/bots`): make
+  one, open a conversation with it by a key of yours or `me`, send messages,
+  read its feed from a cursor, answer what it asks and read or write its Doc.
+  An ended bot can still be read (`Bot.endedAt`; `list({ archived })`).
+  A session that is a conversation says its key (`Session.conversation`).
+- Breaking: removed the `@opencomputer/sdk/agents` entry point (the
+  Serverless Agents management client). `@opencomputer/sdk/computer` is
+  unchanged. Code that needs `/agents` pins 3.9.0 or earlier.
+- `@opencomputer/sdk/computer`: schedules (design 027), an instruction a
+  session runs at set times. `client.schedules` sets, lists, changes, ends and
+  runs them (`Schedule`, `ScheduleRun`); the feed has a new kind, `schedule`
+  (`ScheduleRow`), and `SessionRow.runOf` names the run a session was started
+  for. A turn a schedule started has the cause `run:<id>`.
 - `@opencomputer/sdk/computer`: a thread's page can be arranged (design 026
   4.3). Mutation `page.set` (`PUT /work/threads/{sid}/page`) takes
   `items`, which set what is `visible` on it, and the new row `arrangement` (`ArrangementRow`) says how a

@@ -36,7 +36,7 @@ Once answered, the prompt message is deleted and the step card shows the outcome
 
 ## Plans
 
-In `plan` mode the agent presents its plan as a message titled "Plan ready for review".
+In `plan` mode the agent presents its plan as a message titled "Plan ready for review". Only a person starts `plan` mode, with `!mode plan`; the agent cannot enter it by itself.
 
 <Frame>
   <img src="/images/slack/plan.png" alt="A plan titled Plan ready for review with the buttons Approve · auto-accept edits, Approve · ask before edits and Keep planning" />
@@ -44,8 +44,9 @@ In `plan` mode the agent presents its plan as a message titled "Plan ready for r
 
 | Answer | Effect |
 | --- | --- |
-| Approve · auto-accept edits | The plan is approved and the session's mode becomes `acceptEdits`. |
-| Approve · ask before edits | The plan is approved; edits ask for approval. The footer and `!status` still show `plan`. |
+| Approve | Shown when the session was in `bypassPermissions` before the plan. The plan is approved and the session goes back to it: nothing asks. |
+| Approve · auto-accept edits | Shown otherwise. The plan is approved and the session's mode becomes `acceptEdits`. |
+| Approve · ask before edits | Shown otherwise. The plan is approved and the session's mode becomes `default`. |
 | Keep planning | The plan is rejected and the agent continues planning. |
 | Typed reply | Declines the plan; the agent gets your text as the change you want. |
 

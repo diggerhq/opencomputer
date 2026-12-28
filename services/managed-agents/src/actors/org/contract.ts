@@ -1,6 +1,8 @@
 // Org's contract (tracks and threads, spec 35 and 36.1): its RPC methods and the values they pass,
 // the session rows and feed rows the edge and other actors hold, and the limits both sides check.
 
+import type { Bot, BotDoc, BotEvent, BotNeed, Conversation, NeedState } from "../../api-objects/bot.js";
+import type { RunStatus, Schedule, ScheduleRun, ScheduleStatus } from "../../api-objects/schedule.js";
 import type { Origin, Session, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
 import type { Access, Principal } from "../../auth/principal.js";
@@ -16,8 +18,13 @@ export { AGENT_FIELDS, completeRefused, notCreator, urlRefused } from "./attachm
 export { ATTACHMENT_BYTES_MAX } from "./limits.js";
 export { attachmentKey, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
 
+/** Who a caller is and the keys conversations go by, which the bots routes check before they ask Org. */
+export { areFeedTypes } from "./bot-feed.js";
+export { isClientKey, personKey } from "./conversations.js";
+export { isMember } from "./who-may.js";
+
 /** The mutation table: the API's `/work` routes match it (org/mutations/table.ts, which the SDK copies). */
-export { EDGE_MUTATIONS, matchMutation } from "./mutations/table.js";
+export { EDGE_MUTATIONS, matchMutation, type MutationArgs, type MutationName, type MutationValues } from "./mutations/table.js";
 
 /** The `session` feed row and the API's object (spec 35.1): today's `Session` and Org's fields. */
 export interface SessionRow extends Session {
@@ -37,6 +44,14 @@ export interface SessionRow extends Session {
   doneBy: string | null;
   outcome: string | null;
   keep: boolean;
+  /** A bot (design 028): a top-level thread that does not end. */
+  bot: boolean;
+  /** The key a conversation is addressed by beneath its bot (design 028 7.5); null for any other thread. */
+  conversation: string | null;
+  /** On a bot: the end of its own log when it became one; null for a bot from its start, and for any other thread. */
+  botFromSeq: number | null;
+  /** When a bot is next checked in on, if nothing else wakes it (check-in.ts); null for any other thread, and one that is Done. */
+  checkAt: string | null;
   broughtBackAt: string | null;
   earlierAt: string | null;
   /** Since when this top-level thread has had a thread or a result under it. */
@@ -45,6 +60,8 @@ export interface SessionRow extends Session {
   wasTrack: string | null;
   /** What stands above its text box (mutations/page.ts); `at`: when the agent last said the summary holds; `hiddenAt`: since when a person has put it away. */
   page: { summary: string | null; at: string | null; replies: string[]; hiddenAt: string | null };
+  /** The schedule and run this thread is a run of (design 027); null for any other. */
+  runOf: { scheduleId: string; runId: string } | null;
 }
 
 /** A feed row: `{ kind, id, version, …the table's fields in camelCase }`. `audience` only between actors. */
@@ -124,6 +141,36 @@ export type CreateSession = CreateSessionBody & {
   /** With `input`: the first turn's attachments, reserved by the edge (`attachmentReserve`) before the create; what the turn carries. */
   attachments?: AttachmentMeta[];
 };
+/** A read of a bot's feed: after a cursor, or before one with the newest first (`before: "latest"`: from the end). `types`: whole, or a prefix and `*`. */
+export interface BotEventsQuery {
+  after?: string;
+  before?: string;
+  limit?: number;
+  conversation?: string;
+  types?: string[];
+}
+
+export type BotWrite =
+  | { op: "create"; body: Pick<CreateSessionBody, "title" | "model" | "effort" | "mode" | "speed" | "metadata" | "access">; doc?: string }
+  | { op: "from"; from: string }
+  | { op: "update"; bot: string; patch: Pick<SessionPatch, "title" | "metadata" | "access"> & { settings?: SettingsEntry["body"] } }
+  | { op: "delete"; bot: string }
+  | { op: "conversation"; bot: string; key: string }
+  | { op: "message"; bot: string; key: string; text: string }
+  | { op: "answer"; bot: string; need: string; option?: number; text?: string }
+  | { op: "doc"; bot: string; baseRev: number; text: string }
+  | { op: "tell"; bot: string; text: string };
+
+export type BotWritten =
+  | { op: "bot"; bot: Bot; made: boolean }
+  | { op: "deleted" }
+  | { op: "conversation"; conversation: Conversation; made: boolean }
+  /** The caller sends it under `messageId`. `owed`: Org does too, with the conversation it made, and the log takes it once. */
+  | { op: "message"; conversation: string; sessionId: string; messageId: string; cursor: string; owed: boolean }
+  | { op: "answer"; state: NeedState; turnId?: string }
+  | { op: "doc"; rev: number }
+  | { op: "told"; turnId: string };
+
 export interface SessionPatch {
   title?: string;
   archived?: boolean;
@@ -241,9 +288,62 @@ export type MergeFacts = { number: number; base: string; head: string; method: M
 export type RevertFacts = { number: number; url: string; title: string; merged: boolean; why: string | null };
 export type MutateReply =
   /** `version`: the feed version that holds the effect; a client's feed that reached it shows it. */
-  | { protocol: 1; version: number; value?: unknown; opId?: string }
+  /** `replayed`: the reply an earlier request with this `Idempotency-Key` got; nothing was done now. */
+  | { protocol: 1; version: number; value?: unknown; opId?: string; replayed?: true }
   | { error: { code: "refused" | "not_found" | "taken" | "conflict" | "idempotency_conflict" | "invalid_request" | "forbidden"; message?: string; reason?: string; [field: string]: unknown } };
-export type Overview = { tracks: unknown[]; threads: unknown[] };
+/** Whose schedules, and which: `status` defaults to those not ended. `owner`: `me`, `anyone` or a member. */
+export type SchedulesQuery = { session?: string; owner?: string; status?: ScheduleStatus[]; limit?: number; cursor?: string };
+export type RunsQuery = { status?: RunStatus[]; limit?: number; cursor?: string };
+/** A thread as list_work and the start block say it. */
+export type ThreadLine<R> = {
+  id: string;
+  title: string;
+  parent: string | null;
+  state: "done" | "needs_you" | "finished" | "working" | "earlier" | "idle";
+  outcome: string | null;
+  status: string;
+  /** The open ones a person sees. */
+  needs: { id: string; what: string }[];
+  results: R;
+  /** Not yet ended; `input` cut short. */
+  schedules: (Pick<Schedule, "id" | "when" | "status" | "nextAt" | "input"> & { lastRun: RunStatus | null })[];
+  /** Only on a bot's conversation, as its bot is shown it (design 028 6.3): its key, when it was last active, and whether it wrote to the bot and has no word back since. */
+  conversation?: { key: string; spokeAt: string | null; waits: boolean };
+};
+/** A message of a bot's own log from before it was a bot, as a conversation's first block quotes it. `who`: null for the bot itself. */
+export type Quoted = { at: string; who: string | null; text: string };
+export type LineResult = { id: string; type: string; ref: string; title: string | null; state: string | null };
+export type LineResults = LineResult[];
+export type Overview = { tracks: unknown[]; threads: ThreadLine<LineResults>[] };
+/** What a thread's own agent starts from (design 028 5.1), `at` the time it was read. */
+export type Start =
+  | { bot: false; summary: string | null }
+  | {
+      /**
+       * A bot's conversation (design 028 6.3): what its bot starts from, from the bot's row, naming no other conversation.
+       * `told`: nothing of it is left to hand up to the bot. `who`: the member's name for a `user:` key, else null.
+       * `earlier`: the last messages of the bot's own log from before it was a bot, oldest first; only while the conversation has said nothing.
+       */
+      bot: false;
+      conversation: { key: string; bot: string; told: boolean; who: string | null };
+      summary: string | null;
+      at: string;
+      doc: { rev: number; by: string | null; text: string; length: number };
+      threads: ThreadLine<number>[];
+      open: number;
+      earlier?: Quoted[];
+    }
+  | {
+      bot: true;
+      summary: string | null;
+      at: string;
+      /** `by`: who saved `rev` (`agent:cs_…` for an agent), null before the first save. `text`: its beginning, of `length` characters. */
+      doc: { rev: number; by: string | null; text: string; length: number };
+      /** The bot itself, then those open beneath it: waiting on the person first, then the latest active. `results`: how many. */
+      threads: ThreadLine<number>[];
+      /** How many are open beneath it, listed here or not. */
+      open: number;
+    };
 /** A thread's page, section by section, in the order it shows them. */
 export type Page = { id: string; title: string; sections: { name: "needs" | "threads" | "made"; rows: PageRow[] }[] };
 /** `thread`: the one it is from when that is not the page's own. `setBy`: who last set `visible`; null when nobody has. */
@@ -272,9 +372,38 @@ export type SummaryPub = {
   sessionId: string;
   revision: number;
   summary: Summary;
-  /** `cause`: of a turn's end or a question, why that turn ran (design 026 5.7). */
-  occurrences: { epoch: number; seq: number; kind: string; by: string | null; at: number; cause?: string | null }[];
+  occurrences: SummaryOccurrence[];
 };
+/**
+ * One event of a log's journal that Org is told of. `cause`: of a turn's end or a question, why that turn ran (design 026 5.7).
+ * `turnId`: the turn it is of, from a log that says it. `said`: of a completed turn, 1 when it said something, 0 when it ended
+ * silent or without a word.
+ *
+ * Its words (design 028 6.2), absent from a log that predates them. `text`: a received message's input, or what a turn
+ * said by its end; cut to FEED_TEXT_CHARS, and `truncated` is then 1. `messageId`: of a message received or withdrawn,
+ * the id its sender was answered with. `personIn`: of a turn's end, 1 when a person was in the turn, 0 when none.
+ * `ask`: of `ask.opened` and `ask.closed`, the Ask as the log folds it, as JSON; without its content when that was too long to
+ * carry, and `truncated` is then 1.
+ */
+export type SummaryOccurrence = {
+  epoch: number;
+  seq: number;
+  kind: string;
+  by: string | null;
+  at: number;
+  cause?: string | null;
+  turnId?: string | null;
+  said?: number | null;
+  text?: string | null;
+  truncated?: number | null;
+  messageId?: string | null;
+  personIn?: number | null;
+  ask?: string | null;
+  /** Of a failed turn: `{code, message}` as JSON. */
+  error?: string | null;
+};
+/** Text on the feed is whole to this many characters (design 028 7.3); the whole is in the session's journal. */
+export const FEED_TEXT_CHARS = 100_000;
 export type MachinePub = {
   machine: string;
   revision: number;
@@ -306,7 +435,8 @@ export interface OrgRpc {
    */
   exportStore(limit?: number): Promise<OrgExport | OrgExportTooLarge>;
   // the directory
-  createSession(p: Principal, body: CreateSession): Promise<Reply<{ session: SessionRow; place: null; duplicate: boolean }>>;
+  /** `acts`: whether the caller may act on it. An agent may start a thread it then may not: at the top level, or under a thread it is not above. */
+  createSession(p: Principal, body: CreateSession): Promise<Reply<{ session: SessionRow; place: null; duplicate: boolean; acts: boolean }>>;
   getSession(p: Principal, id: string): Promise<Reply<{ session: SessionRow }>>;
   /** Owner first (spec 36.1): only the owner changes anything of it; one it is shared with gets `owner_only`, anyone else `session_not_found`. */
   patchSession(p: Principal, id: string, patch: SessionPatch): Promise<Reply<{ session: SessionRow }>>;
@@ -330,6 +460,8 @@ export interface OrgRpc {
   /** The merge (of `head`) or revert `p` is about to ask GitHub for, so the webhook of it is theirs and nobody else begins one; null: GitHub refused, it is off. */
   mergeIntent(p: Principal, id: string, intent: { head: string } | "revert" | null): Promise<Reply<object>>;
   overview(p: Principal): Promise<Overview>;
+  /** What `sessionId` starts from; null unless `p` is its own agent. */
+  start(p: Principal, sessionId: string): Promise<Start | null>;
   /** A thread's page as a person sees it (design 026 4.3); null when `p` may not see the thread. */
   page(p: Principal, sessionId: string): Promise<Page | null>;
   /** The links in a thread and to it, and its highlights (links.ts); null when `p` may not see the thread. */
@@ -340,6 +472,25 @@ export interface OrgRpc {
   doc(p: Principal, id: string): Promise<Row | null>;
   docRevisions(p: Principal, id: string, rev?: number): Promise<DocRev[]>;
   review(p: Principal, resultId: string): Promise<ReviewRow | null>;
+
+  // schedules (design 027 8.3)
+  listSchedules(p: Principal, q: SchedulesQuery): Promise<Reply<{ schedules: Schedule[]; nextCursor: string | null }>>;
+  getSchedule(p: Principal, sessionId: string, id: string): Promise<Reply<{ schedule: Schedule }>>;
+  listRuns(p: Principal, sessionId: string, id: string, q: RunsQuery): Promise<Reply<{ runs: ScheduleRun[]; nextCursor: string | null }>>;
+  getRun(p: Principal, sessionId: string, id: string, runId: string): Promise<Reply<{ run: ScheduleRun }>>;
+  /** The edge only: a member left the organization, and the schedules in their threads stop. */
+  memberLeft(member: string): Promise<void>;
+
+  // bots (design 028 7)
+  listBots(p: Principal, q: { limit?: number; cursor?: string; archived?: boolean | "all" }): Promise<Reply<{ bots: Bot[]; nextCursor: string | null }>>;
+  getBot(p: Principal, id: string): Promise<Reply<{ bot: Bot }>>;
+  listConversations(p: Principal, bot: string, q: { limit?: number; cursor?: string }): Promise<Reply<{ conversations: Conversation[]; nextCursor: string | null }>>;
+  getConversation(p: Principal, bot: string, key: string): Promise<Reply<{ conversation: Conversation }>>;
+  botEvents(p: Principal, bot: string, q: BotEventsQuery): Promise<Reply<{ events: BotEvent[]; cursor: string; hasMore: boolean }>>;
+  botNeeds(p: Principal, bot: string, conversation?: string): Promise<Reply<{ needs: BotNeed[] }>>;
+  botDoc(p: Principal, bot: string): Promise<Reply<{ doc: BotDoc }>>;
+  /** Every write of the bots API, under one `Idempotency-Key` rule. */
+  writeBot(p: Principal, w: BotWrite, edge: { idem?: string; trace?: string; person?: CreateSession["person"]; analyticsUserId?: string }): Promise<Reply<BotWritten & { replayed: boolean }>>;
 
   // the occurrence stream
   occurrences(p: Principal, q: { after?: string; limit?: number }): Promise<{ entries: Occurrence[]; to: string } | { reset: true; cursor: null }>;

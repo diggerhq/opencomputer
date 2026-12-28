@@ -13,7 +13,17 @@ export type { OrgFallbackKind, OrgKeyProvider };
 
 // ------------------------------------------------------------------ Computer (36.3)
 
-export type StartSpec = { session: SessionRow; settings: SessionSettings; role: RoleSpec | null; harness?: string; trace?: string };
+export type StartSpec = {
+  session: SessionRow;
+  settings: SessionSettings;
+  role: RoleSpec | null;
+  /** For a scheduled run's thread: the thread its schedule is on, whose connections and secrets it also gets (design 027 5.6). */
+  scheduledBy?: string;
+  harness?: string;
+  trace?: string;
+  /** Write its row and start nothing: its runner comes up with the first entry that arrives (design 028 3.4, a bot's conversation). */
+  idle?: true;
+};
 /**
  * What the Slack actor carries over from Computer at cutover (spec 43.1): the install's settings (the bot token
  * sealed, as stored), the people the machine knows and their links to members. Nothing of a thread or a session.
@@ -71,6 +81,15 @@ export interface ComputerRpc {
   slackCarry(): Promise<SlackCarry>;
   /** Whether this Computer ran the Slack thread `key` (`team:channel:ts`) before the Slack actor knew it: a thread from before tracks and threads. */
   slackThreadRan(key: string): Promise<boolean>;
+
+  // ---------------------------------------------------------------- a Slack thread's writer
+  /**
+   * What a surface could not show, for the session's log (design 029 S3): the machine is the log's one writer, so the
+   * host is asked to record it (`host.record`). Under the same `idempotencyKey` it is recorded once. Answers the
+   * host's own code when it refuses (`invalid_request` from a build that does not know the fact, `session_not_found`),
+   * `computer_unavailable` when no host answers, undefined once it is recorded. Never wakes a machine.
+   */
+  record(lost: { idempotencyKey: string; params: { sessionId: string; type: "delivery.failed"; data: Record<string, unknown> } }): Promise<string | undefined>;
   /**
    * An interaction whose state is Computer's (secret, variable, connection and
    * subscription modals and their buttons: a `view_submission`, `s:`, `cn:`, `v:`, `mc:connect`,
@@ -80,6 +99,14 @@ export interface ComputerRpc {
   interaction(p: Principal, c: { interaction: unknown; sessionId?: string }): Promise<SlackModalReply>;
   /** A person left the workspace, was deactivated or became a guest; their subscriptions go. */
   memberLeft(slackUserId: string): Promise<void>;
+
+  // ---------------------------------------------------------------- connection grants
+  /**
+   * The names one thread's grant may be stored under (design 029 4.2): its runner key, then its `cs_` id. That order is
+   * for a revoke: grants move from the key to the id, so one moved between two deletes is still found by the second.
+   * A name of no session here is only itself.
+   */
+  grantSubjects(subject: string): Promise<string[]>;
 
   // ---------------------------------------------------------------- the CI queue (work 168)
   /**

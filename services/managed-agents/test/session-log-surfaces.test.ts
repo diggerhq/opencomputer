@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { INBOX_MAX_WAITING } from "../src/actors/session-log/durable-object.js";
+import { INBOX_MAX_WAITING } from "../src/actors/session-log/contract.js";
 import { surfaceIdFor } from "../src/ids/surface-ids.js";
 import { member, openLog, platform } from "./session-log-kit.js";
 

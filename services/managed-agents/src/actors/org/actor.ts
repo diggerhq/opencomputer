@@ -10,7 +10,6 @@
 
 import { fromJson, type Json } from "./actor-json.js";
 import { accessRows, audienceOf, sharedWith } from "./audience.js";
-import { appSurfaceNow } from "../../ids/surface-ids.js";
 import { crockfordId } from "../../ids/crockford.js";
 import { isMemberId, mintId } from "../../ids/session-ids.js";
 import type { Principal } from "../../auth/principal.js";
@@ -20,11 +19,12 @@ import type { LogSummary } from "../../api-objects/objects.js";
 import type { Sql } from "../../durable/sql.js";
 import { BEGAN_DEBOUNCE_MS, NOTICE_RETRY_MS, ROUTE_DEADLINE_MS } from "./limits.js";
 import { placeRefusal } from "./placement.js";
-import { chainOf, descendantsOf, readSession, type SessionRec } from "./records.js";
+import { IS_CONVERSATION, chainOf, descendantsOf, isConversation, readSession, type SessionRec } from "./records.js";
+import { conversationFree, conversationOf, isSelf, personKey } from "./conversations.js";
 import type { Summary } from "../session-log/contract.js";
 import { emptySummary, summaryOf, working } from "./summary.js";
-import { connectNew } from "./surfaces.js";
-import type { Tx } from "./tx.js";
+import { startThread } from "./start-thread.js";
+import type { NewSession, Tx } from "./tx.js";
 
 /** The alarm at which a route nobody answered goes to a new thread. */
 export const ROUTE_DUE = "routeDue";
@@ -96,7 +96,7 @@ function ensureActor(tx: Tx, owner: string, person: Person): SessionRec {
   const held = actorOf(tx.sql, owner);
   const there = held ? readSession(tx.sql, held) : null;
   if (there) return there;
-  const s = tx.addSession({
+  const actor: NewSession = {
     id: mintId("cs"),
     owner,
     ownerName: person.name,
@@ -108,11 +108,9 @@ function ensureActor(tx: Tx, owner: string, person: Person): SessionRec {
     summary: emptySummary(MODEL, null),
     audience: `actor:${owner}`,
     role: "actor",
-  });
+  };
+  const s = startThread(tx, actor, { harness: "claude" }); // the one harness that can take its shell and files away
   tx.sql.exec("INSERT OR REPLACE INTO actor (owner, session_id) VALUES (?, ?)", owner, s.id);
-  connectNew(tx, s.id, [appSurfaceNow(s.id)]);
-  tx.start(s.id, { harness: "claude" }); // the one harness that can take its shell and files away
-  tx.sendAccess(s.id);
   return s;
 }
 
@@ -150,7 +148,7 @@ export function correction(tx: Tx, owner: string, what: string): void {
 /** The person's open threads, the latest first. */
 function catalogue(sql: Sql, owner: string): string {
   const rows = sql.exec<SessionRec>(
-    "SELECT * FROM session WHERE owner = ? AND role IS NULL AND done_at IS NULL AND earlier_at IS NULL ORDER BY COALESCE(last_active_at, created_at) DESC LIMIT ?",
+    `SELECT * FROM session s WHERE owner = ? AND role IS NULL AND done_at IS NULL AND earlier_at IS NULL AND NOT ${IS_CONVERSATION("s")} ORDER BY COALESCE(last_active_at, created_at) DESC LIMIT ?`,
     owner,
     CATALOGUE_MAX,
   );
@@ -305,10 +303,10 @@ export function routesDue(tx: Tx): void {
 /** The message was about the person's threads themselves: what was done is its answer. */
 export const arranged = (tx: Tx, r: Route, edit: RouteEdit, why: string | null): void => update(tx, r, { state: "arranged", why, edit });
 
-/** A thread of the person's; never the actor. */
+/** A thread of the person's; never the actor, and never a bot's conversation: the actor is shown the bot (design 028 6.1). */
 export function targetOf(sql: Sql, owner: string, id: unknown): SessionRec | null {
   const s = typeof id === "string" ? readSession(sql, id) : null;
-  return s && s.owner === owner && s.role === null ? s : null;
+  return s && s.owner === owner && s.role === null && !isConversation(sql, s) ? s : null;
 }
 
 /** More people read the chosen thread, which cannot be taken back: the person says go before it gets this. */
@@ -360,13 +358,20 @@ export function changesReaders(sql: Sql, s: SessionRec, parent: SessionRec): boo
   return [s, ...descendantsOf(sql, s.id)].some((t) => above.some((up) => (othersRead(t, s.owner) || othersRead(up, s.owner)) && !sameReaders(t, up)));
 }
 
+/**
+ * Whether a route's words cannot go `to` this thread: it is a bot, and another thread has the id this person's
+ * conversation with it would have (a client chose it). Asked before `deliver`, which is refused nothing.
+ */
+export const conversationTaken = (sql: Sql, owner: string, to: SessionRec): boolean => isSelf(to) && !conversationFree(sql, to, personKey(owner));
+
 /** Deliver a route's words, as the person, to a thread or to a new one; and tell its agent where they came from. */
 export function deliver(tx: Tx, r: Route, where: { to: SessionRec } | { under: SessionRec | null }, why: string | null): void {
   const turnId = crockfordId("tn", 12);
   let to: SessionRec;
   let waits = false;
   if ("to" in where) {
-    to = where.to;
+    // What is placed on a bot lands in that person's conversation with it: its own thread takes no turn of a person.
+    to = isSelf(where.to) ? conversationOf(tx, where.to, personKey(r.owner)).s : where.to;
     waits = working(summaryOf(to));
     tx.accept(to.id, { id: turnId, kind: "turn", body: { input: r.args.text, ifBusy: "queue" } }, r.as);
   } else {
@@ -386,7 +391,7 @@ function newThread(tx: Tx, r: Route, under: SessionRec | null, turnId: string): 
     ? { audience: under.audience ?? audienceOf(r.owner, origin), writers: fromJson(under.writers as Json<"members" | string[]>) }
     : newRows(tx.sql, r);
   const title = line(r.args.text, 60);
-  const s = tx.addSession({
+  const thread: NewSession = {
     id: mintId("cs"),
     owner: r.owner,
     ownerName: r.person.name,
@@ -400,13 +405,8 @@ function newThread(tx: Tx, r: Route, under: SessionRec | null, turnId: string): 
     parentSession: under?.id ?? null,
     // Not the person's own choice of place, so an agent may still move it.
     placedBy: null,
-  });
-  connectNew(tx, s.id, [appSurfaceNow(s.id)]);
-  tx.start(s.id, { firstInput: r.args.text, turnId, as: r.as });
-  tx.sendAccess(s.id);
-  if (under) tx.sendAccess(under.id);
-  tx.owe({ group: `usage:${s.id}`, call: "usage.created", body: { sessionId: s.id, createdAt: tx.now } });
-  return s;
+  };
+  return startThread(tx, thread, { firstInput: r.args.text, turnId, as: r.as });
 }
 
 /**

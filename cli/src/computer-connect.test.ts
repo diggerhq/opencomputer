@@ -52,10 +52,10 @@ test("model connect parses --code and --token-stdin", () => {
     tokenStdin: true,
   });
   assert.deepEqual(parse("codex", ["--code", CODE]), { code: CODE, tokenStdin: false });
-  // codex without a code is left to the serverless-agent connect.
-  const rest = ["--project", "demo"];
-  assert.deepEqual(parse("codex", rest), { code: undefined, tokenStdin: false });
-  assert.deepEqual(rest, ["--project", "demo"]);
+  assert.throws(
+    () => parse("codex", []),
+    (error: unknown) => error instanceof CLIError && error.code === "connect_code_required",
+  );
 });
 
 test("connect codes are trimmed, accepted in any case, and read I/L as 1 and O as 0", () => {
@@ -124,12 +124,7 @@ test("model, models and model-access are the same command", async (context) => {
     const requests: Request[] = [];
     context.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
       requests.push(new Request(input, init));
-      return Response.json({ data: [] });
-    });
-    const writes: string[] = [];
-    context.mock.method(process.stdout, "write", (chunk: string) => {
-      writes.push(String(chunk));
-      return true;
+      return Response.json({});
     });
     for (const noun of ["model", "models", "model-access"]) {
       await assert.rejects(
@@ -138,19 +133,10 @@ test("model, models and model-access are the same command", async (context) => {
       );
       await assert.rejects(
         runCommand(noun, ["bogus"], { json: false }),
-        /Use `opencomputer model-access connect\|list\|disconnect`/,
+        /Usage: opencomputer model connect claude\|codex --code <code>/,
       );
-      await runCommand(noun, ["list"], { json: false, apiKey: "osb_test" });
     }
-    assert.equal(requests.length, 3);
-    for (const request of requests) {
-      assert.equal(
-        request.url,
-        "https://app.opencomputer.dev/api/managed-agents/model-access/connections",
-      );
-      assert.equal(request.headers.get("x-api-key"), "osb_test");
-    }
-    assert.deepEqual(writes, Array(3).fill("No model access connections.\n"));
+    assert.equal(requests.length, 0);
   });
 });
 

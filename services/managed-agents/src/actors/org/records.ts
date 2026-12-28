@@ -35,6 +35,20 @@ export interface SessionRec {
   done_by: string | null;
   outcome: string | null;
   keep: number;
+  /** 1 for a bot (design 028): a top-level thread that does not end. */
+  bot: number;
+  /** Who last set `bot`, either way; null while nobody did. */
+  bot_by: string | null;
+  /** The key a conversation is addressed by beneath its bot (design 028 3.2); null for any other thread. Set at insert, never changed. */
+  conversation_key: string | null;
+  /** On a bot's row: the `n` of `bot_event` its own thread holds up to, and the `n` the one outstanding hand-up ends at. */
+  told: number | null;
+  telling: number | null;
+  /** On a bot's row: the end of its own log when it became a bot (`becomeBot`); null for one that was a bot from its start. Written once. */
+  bot_from_seq: number | null;
+  /** When it was last checked in on, and how many times since anything else ran in it (check-in.ts). */
+  checked_at: number | null;
+  checks: number;
   brought_back_at: number | null;
   earlier_at: number | null;
   /** Since when this top-level thread has had a thread or a result under it; set once. */
@@ -50,6 +64,11 @@ export interface SessionRec {
   page_replies: string | null;
   page_replies_at: number | null;
   page_hidden_at: number | null;
+  /** The run of a schedule this thread is (design 027); null for any other. */
+  run_of: string | null;
+  /** What waited in a thread the removed limit on unattended turns held, JSON, until it is let go (unattended.ts); `lifts` is unused. */
+  held: string | null;
+  lifts: number;
 }
 
 export type Raw = Record<string, unknown> & { version: number; audience: string };
@@ -74,6 +93,23 @@ export function chainOf(sql: Sql, s: SessionRec): SessionRec[] {
 }
 /** The top-level thread above a thread, or itself. */
 export const topOf = (sql: Sql, s: SessionRec): SessionRec => chainOf(sql, s).at(-1)!;
+/** The bot a thread is or is beneath (design 028 3.3): the top-level thread above it, when that is a bot. */
+export function botOf(sql: Sql, s: SessionRec): SessionRec | null {
+  const top = topOf(sql, s);
+  return top.bot === 1 && top.parent_session === null ? top : null;
+}
+/** A conversation: it has a key and its parent is a bot. Beneath a thread that is no longer a bot it is an ordinary thread that keeps its key. */
+export function isConversation(sql: Sql, s: SessionRec): boolean {
+  if (s.conversation_key === null || s.parent_session === null) return false;
+  const parent = readSession(sql, s.parent_session);
+  return parent !== null && parent.bot === 1 && parent.parent_session === null;
+}
+/** A member's name, as the threads they own have it; null when Org has none. */
+export const nameOfMember = (sql: Sql, id: string): string | null =>
+  sql.exec<{ owner_name: string | null }>("SELECT owner_name FROM session WHERE owner = ? AND owner_name IS NOT NULL LIMIT 1", id)[0]?.owner_name ?? null;
+/** `isConversation` in SQL, of the session row aliased `a`. */
+export const IS_CONVERSATION = (a: string): string =>
+  `(${a}.conversation_key IS NOT NULL AND EXISTS (SELECT 1 FROM session b_ WHERE b_.id = ${a}.parent_session AND b_.bot = 1 AND b_.parent_session IS NULL))`;
 /** Every thread under one, nearest first. */
 export function descendantsOf(sql: Sql, id: string): SessionRec[] {
   const out: SessionRec[] = [];

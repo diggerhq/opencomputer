@@ -117,5 +117,102 @@ for r in rows3:
     check(f"{tag}: client lag is the content write's wait plus its call, not the opening card's", r["client_lag_max_ms"] == 350, r["client_lag_max_ms"])
     check(f"{tag}: loop lag is the worst window", r["loop_lag_max_ms"] == 40, r["loop_lag_max_ms"])
 
+# Work 216 gap 2: the front half joins by the public turn id. Give the first
+# turn a `tn_` id and the gateway's `dispatch.sent` for it, 2 s before the turn
+# started, 500 ms after the gateway accepted the message.
+facts4 = [json.loads(line) for line in (HERE / "fixtures" / "runner-facts.ndjson").read_text().splitlines()]
+first = min((f for f in facts4 if f["event_name"] == "turn.started"), key=lambda f: f["occurred_at"])
+d = json.loads(first["data"] or "{}")
+first["data"] = json.dumps({**d, "public_turn_id": "tn_gap2test0001"})
+start = datetime.datetime.fromisoformat(first["occurred_at"])
+facts4.append({**first, "event_id": first["event_id"][:-4] + "d15e", "event_name": "dispatch.sent", "service_name": "gateway",
+               "service_version": "gw-test", "turn_id": "", "trace_id": "", "dispatch_id": "tn_gap2test0001",
+               "occurred_at": (start - datetime.timedelta(seconds=2)).isoformat(sep=" ", timespec="milliseconds"),
+               "data": json.dumps({"wait_ms": 500, "method": "turns.send"})})
+with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as out:
+    out.write("\n".join(json.dumps(f) for f in facts4))
+s4 = load(out.name)
+pathlib.Path(out.name).unlink()
+rows4 = {r["turn_id"]: r for r in (json.loads(line) for line in s4.query("SELECT * FROM turns", "JSONEachRow").bytes().decode().splitlines())}
+before = {r["turn_id"]: r for r in rows}
+mine = rows4[first["turn_id"]]
+check("front half: received is the send minus its wait", mine["received_at"] is not None and ms(mine["received_at"]) == ms(first["occurred_at"]) - 2500, mine["received_at"])
+check("front half: dispatched at the send", mine["dispatched_at"] is not None and ms(mine["dispatched_at"]) == ms(first["occurred_at"]) - 2000, mine["dispatched_at"])
+check("front half: queue is receipt to start", mine["queue_ms"] == 2500, mine["queue_ms"])
+check("front half: gateway version from the send", mine["gateway_version"] == "gw-test", mine["gateway_version"])
+check("front half: sent_at and its offsets unchanged",
+      all(mine[k] == before[first["turn_id"]][k] for k in ("sent_at", "first_visible_ms", "overhead_ms", "max_silence_ms", "dispatched_ms")), mine)
+check("front half: turns without a tn_ id have none", all(r["queue_ms"] is None and r["received_at"] is None for t, r in rows4.items() if t != first["turn_id"]), rows4)
+
+check("front half: nothing waited behind an earlier turn", mine["queue_busy_ms"] == 0, mine["queue_busy_ms"])
+
+# Where the person sees the answer, by what proves where the turn came from
+# (work 216), never by what is missing:
+#   - the gateway's `via` on `dispatch.sent`: a message from Slack → Slack's
+#     writes, also into a session started elsewhere and bound to its thread;
+#   - else its `session_kind` (where the session is rendered): thread → Slack's
+#     writes, api → the first shown block;
+#   - else the runner's own `surface` = slack (#1744) → Slack's writes;
+#   - else a Slack key (`team:channel:thread`, runners before host protocol 9);
+#   - else blank, counted. Since protocol 9 every runner key is `cs_…`, which
+#     proves nothing: a Slack turn that never answered must not read as fast.
+def turn_case(key, gateway_key, by, steer_by=None, busy_ms=0, session_kind=None, surface=None, silent=False, via=None):
+    out = [json.loads(line) for line in (HERE / "fixtures" / "runner-facts.ndjson").read_text().splitlines()]
+    out = [{**f, "session_key": key, "surface": ""} for f in out]  # the runner says nothing of its origin unless `surface`
+    if silent:  # nothing ever written to Slack
+        out = [f for f in out if f["event_name"] != "surface.call"]
+    starts = sorted((f for f in out if f["event_name"] == "turn.started"), key=lambda f: f["occurred_at"])
+    t1, t2 = starts[0], starts[1]
+    t2["data"] = json.dumps({**json.loads(t2["data"] or "{}"), "public_turn_id": "tn_case0000002"})
+    if surface:
+        t2["surface"] = surface
+    begin = datetime.datetime.fromisoformat(t2["occurred_at"])
+    at = lambda dt: (begin + datetime.timedelta(milliseconds=dt)).isoformat(sep=" ", timespec="milliseconds")
+    # Received 3 s before the turn started; the turn before it ended `busy_ms` after receipt.
+    ended1 = next(f for f in out if f["event_name"] == "turn.ended" and f["turn_id"] == t1["turn_id"])
+    ended1["occurred_at"] = at(-3000 + busy_ms)
+    out.append({**t2, "event_id": t2["event_id"][:-4] + "d15f", "event_name": "dispatch.sent", "service_name": "gateway",
+                "session_key": gateway_key, "turn_id": "", "trace_id": "", "dispatch_id": "tn_case0000002",
+                "occurred_at": at(-1000), "data": json.dumps({"wait_ms": 2000, "method": "turns.send", **({"session_kind": session_kind} if session_kind else {}), **({"via": via} if via else {})})})
+    for f in out:
+        if f["event_name"] == "prompt.pushed" and f["occurred_at"] == t2["occurred_at"]:
+            f["data"] = json.dumps({"steer": False, "by": by, "public_turn_id": "tn_case0000002"})
+    if steer_by:
+        out.append({**t2, "event_id": t2["event_id"][:-4] + "57ee", "event_name": "prompt.pushed", "occurred_at": at(5),
+                    "data": json.dumps({"steer": True, "by": steer_by, "public_turn_id": "tn_case0000003"})})
+    with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as o:
+        o.write("\n".join(json.dumps(f) for f in out))
+    sc = load(o.name)
+    pathlib.Path(o.name).unlink()
+    got = {r["turn_id"]: r for r in (json.loads(line) for line in sc.query("SELECT * FROM turns", "JSONEachRow").bytes().decode().splitlines())}
+    shown = min(ms(f["occurred_at"]) for f in out if f["event_name"] == "model.block_started" and f["turn_id"] == t2["turn_id"]
+                and not json.loads(f["data"]).get("hidden"))
+    return got[t2["turn_id"]], shown - (ms(t2["occurred_at"]) - 3000)
+
+
+r, shown = turn_case("cs_case00000001", "cs_case00000001", "person", session_kind="api")
+check("shown: a session the gateway sent as api shows at its first shown block", (r["shown_source"], r["shown_ms"]) == ("session", shown), (r["shown_source"], r["shown_ms"], shown))
+check("shown: a person's prompt makes a person's turn", r["started_by"] == "person", r["started_by"])
+r, _ = turn_case("T1:C1:1.1", "T1:C1:1.1", "agent")
+check("shown: a Slack key (before protocol 9) shows at Slack's first write", (r["shown_source"], r["shown_ms"]) == ("slack", r["first_visible_ms"] + ms(r["sent_at"]) - ms(r["received_at"])), (r["shown_source"], r["shown_ms"], r["first_visible_ms"]))
+check("shown: an agent's prompt makes an agent's turn", r["started_by"] == "agent", r["started_by"])
+r, _ = turn_case("T1:C1:1.1", "cs_case00000001", "agent", steer_by="person")
+check("shown: #1696's shape (gateway cs_, runner Slack key) stays Slack", r["shown_source"] == "slack", r["shown_source"])
+check("shown: a person's steer on an agent's turn leaves it the agent's", r["started_by"] == "agent", r["started_by"])
+r, _ = turn_case("cs_case00000001", "cs_case00000001", "person", silent=True)
+check("shown: a cs_ key alone proves nothing (protocol 9): blank", (r["shown_source"], r["shown_ms"]) == ("", None), (r["shown_source"], r["shown_ms"]))
+r, _ = turn_case("cs_case00000001", "cs_case00000001", "person", session_kind="thread", silent=True)
+check("shown: a Slack turn under a cs_ key that never answered has no shown time", (r["shown_source"], r["shown_ms"]) == ("slack", None), (r["shown_source"], r["shown_ms"]))
+r, _ = turn_case("cs_case00000001", "cs_case00000001", "person", session_kind="api", via="slack", silent=True)
+check("shown: a Slack reply to an api session bound to its thread waits in Slack, unanswered", (r["shown_source"], r["shown_ms"]) == ("slack", None), (r["shown_source"], r["shown_ms"]))
+r, shown = turn_case("cs_case00000001", "cs_case00000001", "person", session_kind="api", via="app")
+check("shown: an app message to an api session shows at its first shown block", (r["shown_source"], r["shown_ms"]) == ("session", shown), (r["shown_source"], r["shown_ms"], shown))
+r, _ = turn_case("cs_case00000001", "cs_case00000001", "person", surface="slack", silent=True)
+check("shown: the runner's surface proves Slack without the gateway's kind", (r["shown_source"], r["shown_ms"]) == ("slack", None), (r["shown_source"], r["shown_ms"]))
+r, _ = turn_case("k", "k", "", busy_ms=1200)
+check("shown: unknown origin is blank, not guessed", (r["shown_source"], r["shown_ms"]) == ("", None), (r["shown_source"], r["shown_ms"]))
+check("shown: unknown sender is blank", r["started_by"] == "", r["started_by"])
+check("queue: the wait behind the previous turn is split out", (r["queue_ms"], r["queue_busy_ms"]) == (3000, 1200), (r["queue_ms"], r["queue_busy_ms"]))
+
 print(f"{failed} FAILED" if failed else "all passed")
 sys.exit(1 if failed else 0)

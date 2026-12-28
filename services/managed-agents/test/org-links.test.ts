@@ -175,7 +175,7 @@ describe("the links of a thread's messages", () => {
       sql.exec("UPDATE session SET page_summary = ?, page_summary_at = 5 WHERE id = ?", `About ${to(U)}`, T);
       sql.exec("DROP TABLE link");
       sql.exec("DROP TABLE linked");
-      STEPS.at(-1)!(sql);
+      STEPS.find((step) => step.name === "linkTables")!(sql);
       const logs = new Logs();
       logs.say(T, { seq: 1, by: A, text: to(U) });
       logs.say(U);
