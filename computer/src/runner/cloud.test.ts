@@ -1,6 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import http from 'node:http';
-import type { AddressInfo, Socket } from 'node:net';
+import net, { type AddressInfo, type Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cloudApi, keptFetch } from './cloud.js';
 
@@ -152,11 +151,24 @@ describe('keptFetch', () => {
     expect(dead.seen).toHaveLength(2);
   });
 
-  // The pool is Node's own, reached by a name Node does not document (cloud.ts): a Node without it would silently keep 4 s.
-  // In a process of its own, where nothing has used `fetch` before: the handle is not there until something has.
-  it('finds the pool of this Node\'s fetch in a process that has fetched nothing', () => {
-    const src = "import('./src/runner/cloud.ts').then(async (m) => console.log(typeof (await m.keptPool(1000))?.dispatch))";
-    expect(execFileSync(process.execPath, ['--import', 'tsx', '-e', src], { encoding: 'utf8' }).trim()).toBe('function');
+  // A server that names no idle time, as the edge: what decides is the pool's own, not Node's 4 s (an HTTP server of Node's names one).
+  it('keeps a connection whose server names no idle time, past the idle time it was given by no one', async () => {
+    let connections = 0;
+    const server = net.createServer((c) => (connections++, c.on('error', () => {}).on('data', () => c.write('HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{}'))));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      for (const [idle, expected] of [[5_000, 1], [40, 2]]) {
+        connections = 0;
+        const a = api(url, keptFetch(idle));
+        await a.call('GET', '/a');
+        await new Promise((r) => setTimeout(r, 200));
+        await a.call('GET', '/a');
+        expect(connections).toBe(expected);
+      }
+    } finally {
+      server.close();
+    }
   });
 
   it('gives up at the time limit, a resent call within the same one', async () => {

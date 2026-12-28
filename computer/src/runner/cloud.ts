@@ -12,15 +12,18 @@
 //
 // The connection to the API is kept between calls (`keptFetch`): a turn's
 // start reads Org through it, and a new TCP and TLS connection cost that read
-// about 40 ms each turn (work 211). It is Node's own `fetch` with Node's own
-// connection pool, told only to keep an unused connection longer than its 4 s.
+// about 40 ms each turn (work 211). It is undici's `fetch` on undici's `Agent`
+// (the library Node's own `fetch` is, here as the package so that its pool can
+// be told an idle time; Node's keeps 4 s and names no way to change it).
+// Loading the package costs a runner about 17 ms at its start, no turn anything.
 // Invariants of the kept connection: it is this side that closes an unused
-// one, before the edge would; a call whose connection was reset before any
+// one, before the edge would; a call whose connection was closed before any
 // answer is sent once more, only when sending twice cannot land twice (a GET,
 // or a write with its Idempotency-Key), and within the same time limit, so it
 // never waits longer.
 
 import net from 'node:net';
+import { Agent, fetch as poolFetch } from 'undici';
 
 /** The public API's prefix on the key's `apiUrl`, the edge's `COMPUTER_API_PREFIX` (spec 34.2). */
 const API_PREFIX = '/api/managed-agents/computer';
@@ -88,36 +91,21 @@ export const KEPT_IDLE_MS = 300_000;
 /** The connection was closed by the other side before it answered: `fetch`'s `cause.code`. */
 const GONE = new Set(['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET']);
 
-/**
- * The connection pool of Node's own `fetch`, made again with another idle time. Node bundles undici and gives no
- * documented name for its `Agent`; the one `fetch` uses is on this symbol once a `fetch` has been made (of anything:
- * here of an empty `data:` URL, which touches no network). The package from npm is no substitute: its `Agent` is
- * refused by Node's `fetch` when their versions differ, and loading its own `fetch` costs each runner about 30 ms.
- * Undefined when a Node has no such handle: `fetch` then keeps its 4 s (cloud.test.ts fails on that Node).
- */
-export async function keptPool(idleMs: number): Promise<object | undefined> {
-  try {
-    await fetch('data:,');
-    const Agent = (globalThis as Record<symbol, any>)[Symbol.for('undici.globalDispatcher.1')]?.constructor;
-    if (typeof Agent !== 'function' || Agent === Object) return undefined;
-    // `keepAliveMaxTimeout`: a server that names its own idle time is believed only up to ours.
-    return new Agent({ keepAliveTimeout: idleMs, keepAliveMaxTimeout: idleMs });
-  } catch {
-    return undefined;
-  }
-}
-
-/** Node's `fetch` on a pool that keeps an unused connection `idleMs`, with the one resend described at the top. */
+/** undici's `fetch` on a pool that keeps an unused connection `idleMs`, with the one resend described at the top. */
 export function keptFetch(idleMs = KEPT_IDLE_MS): typeof fetch {
-  let pool: Promise<object | undefined> | undefined; // made at the first call: a runner that calls nothing makes none
+  // `keepAliveMaxTimeout`: a server that names its own idle time is believed only up to ours.
+  const dispatcher = new Agent({ keepAliveTimeout: idleMs, keepAliveMaxTimeout: idleMs });
+  const send = poolFetch as unknown as (url: URL, o: RequestInit & { dispatcher: Agent }) => Promise<Response>;
   return (async (url: URL, init: RequestInit = {}) => {
-    const o = { ...init, dispatcher: await (pool ??= keptPool(idleMs)) } as RequestInit;
+    const headers = (init.headers ?? {}) as Record<string, string>;
+    // It names itself as Node's `fetch` does: the edge has seen no other from a runner.
+    const o = { ...init, headers: { 'user-agent': 'node', ...headers }, dispatcher };
     try {
-      return await fetch(url, o);
+      return await send(url, o);
     } catch (e: any) {
-      const safe = init.method === 'GET' || 'idempotency-key' in ((init.headers ?? {}) as Record<string, string>);
+      const safe = init.method === 'GET' || 'idempotency-key' in headers;
       if (!safe || init.signal?.aborted || !GONE.has(e?.cause?.code)) throw e;
-      return fetch(url, o);
+      return send(url, o);
     }
   }) as typeof fetch;
 }
