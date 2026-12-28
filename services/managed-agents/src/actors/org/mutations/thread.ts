@@ -18,7 +18,7 @@ import { byFor, isSid, isStr, isTid, optStr } from "./args.js";
 import { Changes } from "./changes.js";
 import { finishOf, markDone, reopenChain } from "./done.js";
 import { removeSession } from "./remove-session.js";
-import { applied, refuse, type MutationFn, type MutationRefusal } from "./outcome.js";
+import { applied, refuse, type MutationFn, type MutationOutcome, type MutationRefusal } from "./outcome.js";
 import { NEED_OPTIONS_MAX, NEEDS_OPEN_MAX, type MutationName, type NeedOption } from "./table.js";
 import { addNeed, addNote, closeNeeds, openNeeds } from "../needs.js";
 
@@ -170,7 +170,11 @@ const threadKeep: MutationFn = (tx, p, args) => {
  * nothing else of it changes. Its owner, its own agent, or the agent that started it, which does not otherwise
  * see a top-level thread. What a person set, either way, no agent changes.
  */
-const threadBot: MutationFn = (tx, p, args) => {
+/**
+ * The one way a thread becomes a bot or stops being one. `creating`: it is made one as it is created (sessions.ts), which
+ * is not an act to undo: no op is recorded, as none was for the create.
+ */
+export const makeBot = (tx: Tx, p: Principal, args: Record<string, unknown>, creating = false): MutationOutcome => {
   if (!isSid(args.sid)) return refuse("invalid_request", "sid");
   if (typeof args.bot !== "boolean") return refuse("invalid_request", "bot");
   const s = readSession(tx.sql, args.sid);
@@ -188,12 +192,13 @@ const threadBot: MutationFn = (tx, p, args) => {
   const ch = new Changes(tx, by);
   if (args.bot) startCheckIns(tx, s.id);
   // Becoming one gives it its owner's conversation, and those it had the last time (changes.ts, `becomeBot`). They are not
-  // rows of the op: an Undo leaves them beneath it, threads with a key, as un-making it does.
+  // rows of the op, but for whether each is ended: an Undo leaves them beneath it, threads with a key, as un-making it does.
   ch.set("session", s.id, { bot: args.bot ? 1 : 0, bot_by: by, ...(args.bot && s.done_at === null ? { earlier_at: null } : {}) });
   // It said it had finished, before it was one that does not.
   if (args.bot) {
     for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ? AND kind = 'done' AND state = 'open' AND by = ?", s.id, `agent:${s.id}`)) ch.set("proposal", r.id, { state: "void" });
   }
+  if (creating) return applied();
   const op = ch.op({ name: "thread.bot", args: { sid: s.id, bot: args.bot }, sessionId: s.id, audience: s.audience });
   // Its person pressed a button in a conversation it already had: nothing else would start a turn in it as the bot it now is.
   if (args.bot && isPerson(by) && s.done_at === null && summaryOf(s).lastTurn !== null) {
@@ -201,6 +206,7 @@ const threadBot: MutationFn = (tx, p, args) => {
   }
   return applied({ op });
 };
+const threadBot: MutationFn = (tx, p, args) => makeBot(tx, p, args as Record<string, unknown>);
 
 // ------------------------------------------------------------------ ready, attention (the agent's own)
 
@@ -329,6 +335,8 @@ const threadDelete: MutationFn = (tx, p, args) => {
     const all = descendantsOf(tx.sql, t.s.id).filter((d) => d.conversation_key === null);
     const going = new Set([t.s.id, ...all.filter((d) => seesSession(tx.sql, p, d)).map((d) => d.id)]);
     for (const d of all) if (!going.has(d.id) && d.parent_session !== null && going.has(d.parent_session)) top(d);
+    // Each thread that goes takes the keyed threads beneath it along, wherever in the tree it is.
+    for (const d of all) if (going.has(d.id)) for (const c of childrenOf(tx.sql, d.id)) if (c.conversation_key !== null) deleteThread(tx, c);
     for (const d of all.reverse()) if (going.has(d.id)) deleteThread(tx, d);
   } else {
     for (const c of under) top(c);

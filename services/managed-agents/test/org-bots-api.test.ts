@@ -91,6 +91,8 @@ describe("a bot", () => {
       expect(row).toEqual({ bot: 1, bot_by: `user:${ME}`, checked_at: expect.any(Number), parent_session: null });
       expect((await w.call("GET", `/bots/${id}/conversations/me`)).status).toBe(200);
     }
+    // Only one that was a thread before can be that again: a bot made new has no op to undo.
+    expect(await w.store((sql) => sql.exec("SELECT session_id FROM op WHERE name = 'thread.bot'"))).toEqual([{ session_id: plain }]);
     expect(error(await w.call("POST", "/sessions", { bot: true }))).toEqual([400, "invalid_request", "bot"]);
   });
 

@@ -26,6 +26,7 @@ import { iso, isoOrNull } from "./iso.js";
 import { IDEM_TTL_MS } from "./limits.js";
 import { docOf } from "./mutations/doc.js";
 import { runMutation } from "./mutations/run.js";
+import { makeBot } from "./mutations/thread.js";
 import { readNeed, shownNeeds } from "./needs.js";
 import { parse } from "./parse-json.js";
 import { descendantsOf, isConversation, readSession, topOf, type SessionRec } from "./records.js";
@@ -148,7 +149,7 @@ export function listBots(sql: Sql, p: Principal, q: BotsQuery): Reply<{ bots: Bo
   const where = ["bot = 1", "parent_session IS NULL", "slack_thread_key IS NULL", "role IS NULL"];
   if (archived !== "all") where.push(`done_at IS ${archived ? "NOT NULL" : "NULL"}`);
   const sees = seesSql(sql, p, () => sql.exec<SessionRec>(`SELECT * FROM session WHERE ${where.join(" AND ")}`));
-  const page = pageOf(sql, `bots:${archived}`, [...where, ...(sees ? [sees.sql] : [])].join(" AND "), sees?.args ?? [], "COALESCE(last_active_at, created_at)", q);
+  const page = pageOf(sql, `bots:${archived}`, [...where, sees.sql].join(" AND "), sees.args, "COALESCE(last_active_at, created_at)", q);
   return isRefusal(page) ? page : { ok: true, bots: page.rows.map((s) => botView(sql, s)), nextCursor: page.nextCursor };
 }
 
@@ -161,7 +162,7 @@ export function readFeed(sql: Sql, p: Principal, id: string, q: BotEventsQuery):
   const bot = botFor(sql, p, id);
   if (isRefusal(bot)) return bot;
   // Seeing the bot is not seeing all beneath it: work there may be its owner's alone, and access is as it is now.
-  return feedOf(sql, bot.id, q, seesSql(sql, p, () => [bot, ...descendantsOf(sql, bot.id)]) ?? undefined);
+  return feedOf(sql, bot.id, q, seesSql(sql, p, () => [bot, ...descendantsOf(sql, bot.id)]));
 }
 
 export function listConversations(sql: Sql, p: Principal, id: string, q: PageQuery): Reply<{ conversations: Conversation[]; nextCursor: string | null }> {
@@ -171,7 +172,7 @@ export function listConversations(sql: Sql, p: Principal, id: string, q: PageQue
   if (bot.done_at === null) where.push("done_at IS NULL");
   const sees = seesSql(sql, p, () => conversationsOf(sql, bot));
   // One nobody has written in comes after every one somebody has.
-  const page = pageOf(sql, `conversations:${bot.id}`, [...where, ...(sees ? [sees.sql] : [])].join(" AND "), [bot.id, ...(sees?.args ?? [])], `COALESCE(${LAST_MESSAGE}, created_at - 1000000000000000)`, q);
+  const page = pageOf(sql, `conversations:${bot.id}`, [...where, sees.sql].join(" AND "), [bot.id, ...sees.args], `COALESCE(${LAST_MESSAGE}, created_at - 1000000000000000)`, q);
   return isRefusal(page) ? page : { ok: true, conversations: page.rows.map((s) => conversationView(sql, bot, s)), nextCursor: page.nextCursor };
 }
 
@@ -307,7 +308,9 @@ function create(tx: Tx, p: Principal, w: Extract<BotWrite, { op: "create" }>, ed
   const made = createSession(sql, tx.now, p, { ...w.body, id: edge.id, ...(edge.person ? { person: edge.person } : {}), ...(edge.trace ? { trace: edge.trace } : {}) }, "", edge.machine, edge.surfaces);
   if (!made.ok) return made;
   const bot = readSession(sql, made.session.id)!;
-  const refused = mutation(tx, p, "thread.bot", { sid: bot.id, bot: true }) ?? (w.doc ? saveDoc(tx, p, bot, docOf(sql, bot).rev, w.doc) : null);
+  // Not as an op: it was never a thread that an Undo could bring back.
+  const bound = makeBot(tx, p, { sid: bot.id, bot: true }, true);
+  const refused = (bound.ok ? null : refusedAs(bound)) ?? (w.doc ? saveDoc(tx, p, bot, docOf(sql, bot).rev, w.doc) : null);
   if (refused) return refused;
   return { ok: true, op: "bot", bot: botView(sql, readSession(sql, bot.id)!), made: true };
 }

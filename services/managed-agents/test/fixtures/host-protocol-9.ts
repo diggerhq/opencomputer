@@ -64,7 +64,7 @@ type Carried = {
   status: Same<SessionStatus9, CalvinSessionStatus>;
 };
 
-export const SLACK_KEY = "T01ACME:C02GENERAL:1791000000.000100";
+export const SLACK_KEY = "T01ACME:C0GENERAL1:1791000000.000100";
 export const SLACK_ID = "cs_4k7m2p9q3r8s5t6v";
 export const PLAIN_ID = "cs_8h3j6n2w7x4y9z5b";
 
@@ -75,23 +75,23 @@ const unlinked9: Home9 = { dir: "slack-u04bo", gitName: "Computer", gitEmail: "u
 const member: CalvinPerson = { slackUserId: "", userId: "usr_cy", name: "Cy", email: "cy@example.com", dir: "user-usr_cy", gitName: "Cy via Computer", gitEmail: "cy@example.com" };
 const member9: Home9 = { name: "Cy", email: "cy@example.com", dir: "user-usr_cy", gitName: "Cy via Computer", gitEmail: "cy@example.com" };
 
-const slackOrigin: SessionSpec9["origin"] = { type: "slack", slack: { teamId: "T01ACME", channelId: "C02GENERAL", channelName: null, threadTs: "1791000000.000100", url: null } };
+const slackOrigin: SessionSpec9["origin"] = { type: "slack", slack: { teamId: "T01ACME", channelId: "C0GENERAL1", channelName: null, threadTs: "1791000000.000100", url: null } };
 
 /** Every kind of spec: a linked owner's thread, an unlinked owner's, a session with none, and a Slack thread's child, which has its origin and no thread. */
 export const specs: Record<"slack" | "unlinked" | "plain" | "child", Pair<CalvinSessionSpec, SessionSpec9>> = {
   slack: {
-    eight: { key: SLACK_KEY, kind: "thread", channel: "C02GENERAL", threadTs: "1791000000.000100", teamId: "T01ACME", sessionId: SLACK_ID, origin: { type: "slack" }, owner: linked, title: "Fix login", mode: "bypassPermissions", metadata: {}, sdkSessionId: "sdk-1" },
+    eight: { key: SLACK_KEY, kind: "thread", channel: "C0GENERAL1", threadTs: "1791000000.000100", teamId: "T01ACME", sessionId: SLACK_ID, origin: { type: "slack" }, owner: linked, title: "Fix login", mode: "bypassPermissions", metadata: {}, sdkSessionId: "sdk-1" },
     nine: {
-      sessionId: SLACK_ID, storage: { dir: "T01ACME-C02GENERAL-1791000000-000100", codexName: "07d1cd1ef3e4b4f556aa06ad" }, origin: slackOrigin, owner: { id: "usr_ana", ...linked9 },
-      delivery: { mode: "slack", generation: 0, surfaceId: "sf_1", team: "T01ACME", channel: "C02GENERAL", threadTs: "1791000000.000100", buttonAddress: SLACK_KEY, ownerSlackId: "U03ANA" },
+      sessionId: SLACK_ID, storage: { dir: "T01ACME-C0GENERAL1-1791000000-000100", codexName: "6e347c13a480b49f700e7ec0" }, origin: slackOrigin, owner: { id: "usr_ana", ...linked9 },
+      delivery: { mode: "slack", generation: 0, surfaceId: "sf_1", team: "T01ACME", channel: "C0GENERAL1", threadTs: "1791000000.000100", buttonAddress: SLACK_KEY, ownerSlackId: "U03ANA" },
       title: "Fix login", mode: "bypassPermissions", metadata: {}, sdkSessionId: "sdk-1",
     },
   },
   unlinked: {
-    eight: { key: SLACK_KEY, kind: "thread", channel: "C02GENERAL", threadTs: "1791000000.000100", teamId: "T01ACME", sessionId: SLACK_ID, origin: { type: "slack" }, owner: unlinked, title: "Fix login", mode: "plan" },
+    eight: { key: SLACK_KEY, kind: "thread", channel: "C0GENERAL1", threadTs: "1791000000.000100", teamId: "T01ACME", sessionId: SLACK_ID, origin: { type: "slack" }, owner: unlinked, title: "Fix login", mode: "plan" },
     nine: {
-      sessionId: SLACK_ID, storage: { dir: "T01ACME-C02GENERAL-1791000000-000100", codexName: "07d1cd1ef3e4b4f556aa06ad" }, origin: slackOrigin, owner: { id: "slack:T01ACME:U04BO", ...unlinked9 },
-      delivery: { mode: "slack", generation: 0, surfaceId: "sf_1", team: "T01ACME", channel: "C02GENERAL", threadTs: "1791000000.000100", buttonAddress: SLACK_KEY, ownerSlackId: "U04BO" },
+      sessionId: SLACK_ID, storage: { dir: "T01ACME-C0GENERAL1-1791000000-000100", codexName: "6e347c13a480b49f700e7ec0" }, origin: slackOrigin, owner: { id: "slack:T01ACME:U04BO", ...unlinked9 },
+      delivery: { mode: "slack", generation: 0, surfaceId: "sf_1", team: "T01ACME", channel: "C0GENERAL1", threadTs: "1791000000.000100", buttonAddress: SLACK_KEY, ownerSlackId: "U04BO" },
       title: "Fix login", mode: "plan",
     },
   },
@@ -112,7 +112,7 @@ const noRoute = { mode: "refuse" as const, reason: "No model credential is confi
 /** The Slack thread's surfaces: two, so the one written to has to be found. */
 export const surfaces = [
   { id: "sf_0", kind: "app", link: { slack: null, client: "app" }, since: "2026-12-27T00:00:00.000Z" },
-  { id: "sf_1", kind: "slack", link: { slack: { team: "T01ACME", channel: "C02GENERAL", ts: "1791000000.000100" }, client: null }, since: "2026-12-27T00:00:00.000Z" },
+  { id: "sf_1", kind: "slack", link: { slack: { team: "T01ACME", channel: "C0GENERAL1", ts: "1791000000.000100" }, client: null }, since: "2026-12-27T00:00:00.000Z" },
 ];
 const slackActor = { id: "usr_ana", name: null, via: "slack", client: null };
 const turn = { userId: "U03ANA", ts: "1791000001.000200", files: [{ id: "F1", name: "a.png" }], mentioned: true };
@@ -176,7 +176,7 @@ export const toGateway: { [T in ToGateway]: Array<Pair<Extract<CalvinHostToGatew
     { eight: { t: "token", id: "r5", sessionKey: SLACK_KEY, kind: "opencomputer" }, nine: { t: "token", id: "r5", sessionId: SLACK_ID, kind: "opencomputer" } },
     // A shared helper: no session, before or after.
     { eight: { t: "token", id: "r6", repos: ["acme/web"] }, nine: { t: "token", id: "r6", repos: ["acme/web"] } },
-    { eight: { t: "token", id: "r7", kind: "thread-history", history: "slack-u03ana/T01ACME-C02GENERAL-1791000000-000100/turns.json" }, nine: { t: "token", id: "r7", kind: "thread-history", history: "slack-u03ana/T01ACME-C02GENERAL-1791000000-000100/turns.json" } },
+    { eight: { t: "token", id: "r7", kind: "thread-history", history: "slack-u03ana/T01ACME-C0GENERAL1-1791000000-000100/turns.json" }, nine: { t: "token", id: "r7", kind: "thread-history", history: "slack-u03ana/T01ACME-C0GENERAL1-1791000000-000100/turns.json" } },
   ],
   preview: [{ eight: { t: "preview", id: "r8", from: PLAIN_ID, req: { port: 3000 } }, nine: { t: "preview", id: "r8", sessionId: PLAIN_ID, req: { port: 3000 } } }],
   unpreview: [{ eight: { t: "unpreview", id: "r9", from: SLACK_KEY, req: { name: "demo" } }, nine: { t: "unpreview", id: "r9", sessionId: SLACK_ID, req: { name: "demo" } } }],

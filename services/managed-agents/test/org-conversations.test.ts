@@ -195,6 +195,8 @@ describe("a bot's conversations", () => {
       const turns = fakes.calls.filter((c) => c[0] === "SessionLog.accept" && (c[1] as { kind: string }).kind === "turn") as unknown as [string, { session?: string; body: { input: string } }, Principal, ...unknown[]][];
       // The person's turn is in their conversation, never at the self; the self's is the platform's, saying what was answered.
       const theirs = turns.filter((c) => c[2].kind !== "platform");
+      // It answers that need alone: one open in the conversation is not closed by it (feed.ts reads the cause).
+      expect((theirs[0]![1] as unknown as { cause?: string }).cause).toBe(`answer:${need.id}`);
       const told = turns.filter((c) => c[2].kind === "platform");
       expect(theirs.map((c) => c[1].body.input)).toEqual([
         "An answer to a need on the bot's own thread, given from its card and delivered here, to this person's conversation:\nThe question: Ship it?\nThe choice pressed: Yes\nWhat they typed: On Friday",
@@ -268,8 +270,44 @@ describe("a bot's conversations", () => {
     });
   });
 
+  it("opens a bot that was Done before it had conversations with its owner's, deletes keyed threads with whatever they are beneath, and undoes a change of writers on every conversation", async () => {
+    await withActor("conv-late", async (org, _fakes, sql) => {
+      const a = member("usr_a", "conv-late");
+      // A bot from before the change, Done: no conversation. Reopened, it has its owner's at once.
+      await org.createSession(a, { id: BOT });
+      sql.exec("UPDATE session SET bot = 1, done_at = 5, done_by = 'user:usr_a' WHERE id = ?", BOT);
+      const mine = conversationId(BOT, personKey("usr_a"));
+      expect(await org.mutate(a, { name: "thread.reopen", args: { sid: BOT }, idem: "o1" })).not.toHaveProperty("error");
+      expect(row(sql, mine)).toMatchObject({ parent_session: BOT, done_at: null });
+
+      // Writers granted, a conversation made meanwhile, the grant undone: no conversation keeps the writer.
+      const granted = await org.mutate(a, { name: "thread.writers", args: { sid: BOT, writers: ["user:usr_a", "user:usr_b"] }, idem: "w1" });
+      const later = transact(sql, Date.now(), (tx) => conversationOf(tx, row(sql, BOT), "user:usr_b")).s.id;
+      expect(row(sql, later).writers).toBe(row(sql, BOT).writers);
+      expect(await org.mutate(a, { name: "undo", args: { opId: (granted as { opId: string }).opId }, idem: "u1" })).not.toHaveProperty("error");
+      expect([mine, later].map((id) => row(sql, id).writers)).toEqual(Array(2).fill(row(sql, BOT).writers));
+      expect(row(sql, BOT).writers).not.toContain("usr_b");
+
+      // Un-made with a restricted writer on an org audience, a conversation set otherwise meanwhile: made a bot again, it is as its bot is, exactly.
+      await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: false }, idem: "b2" });
+      sql.exec("UPDATE session SET audience = 'org', writers = '[\"user:usr_a\",\"user:usr_c\"]' WHERE id = ?", BOT);
+      await org.mutate(a, { name: "thread.done", args: { sid: mine }, idem: "d1" });
+      const remade = await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b3" });
+      expect(row(sql, mine)).toMatchObject({ audience: "org", writers: '["user:usr_a","user:usr_c"]', done_at: null });
+      // Undo of re-making gives the keyed thread back as it was: ended.
+      expect(await org.mutate(a, { name: "undo", args: { opId: (remade as { opId: string }).opId }, idem: "u2" })).not.toHaveProperty("error");
+      expect([row(sql, BOT).bot, row(sql, mine).done_at !== null]).toEqual([0, true]);
+
+      // The former bot, with its keyed threads, placed under another thread that is then deleted with what is beneath it.
+      await org.createSession(a, { id: PLAIN });
+      expect(await org.mutate(a, { name: "thread.place", args: { sid: BOT, parent: PLAIN }, idem: "p1" })).not.toHaveProperty("error");
+      expect(await org.mutate(a, { name: "thread.delete", args: { sid: PLAIN, threads: "delete" }, idem: "x1" })).not.toHaveProperty("error");
+      expect([PLAIN, BOT, mine, later].map((id) => readSession(sql, id))).toEqual(Array(4).fill(null));
+    });
+  });
+
   it("quotes the talk from before only to the owner's conversation, and takes no reserved word for a key", async () => {
-    await withActor("conv-earlier", async (org, _fakes, sql) => {
+    await withActor("conv-earlier", async (org, fakes, sql) => {
       const a = member("usr_a", "conv-earlier");
       await org.createSession(a, { id: BOT });
       sql.exec("UPDATE session SET summary = json_set(summary, '$.lastSeq', 41) WHERE id = ?", BOT);
@@ -279,6 +317,11 @@ describe("a bot's conversations", () => {
       expect(earlierFrom(sql, conversationId(BOT, personKey("usr_a")))).toEqual({ bot: BOT, seq: 41 });
       expect([earlierFrom(sql, other), earlierFrom(sql, theirs)]).toEqual([null, null]);
       expect(await org.start(agentOf(a, other), other)).not.toHaveProperty("earlier");
+      // What people said and what it answered is quoted; what an agent or the platform sent it is nobody's words.
+      const said = (seq: number, via: string, name: string, input: string) => ({ seq, type: "message.received", createdAt: "2027-01-04T08:00:00.000Z", actor: { id: name, name, via, client: null }, data: { input } });
+      fakes.events = async () => ({ ok: true, events: [said(1, "app", "Ada", "Hello"), said(2, "agent", "cs_x", "A thread reports"), said(3, "system", "OpenComputer", "A notice"), { seq: 4, type: "turn.completed", createdAt: "2027-01-04T08:01:00.000Z", actor: null, data: { text: "Hi Ada" } }] }) as never;
+      const mine = conversationId(BOT, personKey("usr_a"));
+      expect(((await org.start(agentOf(a, mine), mine)) as { earlier?: { who: string | null; text: string }[] }).earlier?.map((q) => [q.who, q.text])).toEqual([["Ada", "Hello"], [null, "Hi Ada"]]);
       expect(["me", ".", "..", "", "a b", "x".repeat(129)].map(isClientKey)).toEqual(Array(6).fill(false));
       expect(["me2", "ticket-41", "a.b_c"].map(isClientKey)).toEqual(Array(3).fill(true));
     });

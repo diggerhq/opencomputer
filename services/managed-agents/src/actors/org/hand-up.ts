@@ -26,6 +26,7 @@ import type { Sql } from "../../durable/sql.js";
 import { cutText } from "../../encoding/cut-text.js";
 import { crockfordId } from "../../ids/crockford.js";
 import { isPerson } from "./audience.js";
+import { isSelf } from "./conversations.js";
 import { feedRows, type BotEventRec, type BotNeed } from "./bot-feed.js";
 import { iso } from "./iso.js";
 import { parse } from "./parse-json.js";
@@ -55,7 +56,7 @@ export const handUpId = (bot: string, told: number, telling: number): string => 
 /** A bot a hand-up can be sent to: a self that is not Done. */
 function tellable(sql: Sql, id: string): SessionRec | null {
   const s = readSession(sql, id);
-  return s && s.bot === 1 && s.parent_session === null && s.done_at === null ? s : null;
+  return s && isSelf(s) && s.done_at === null ? s : null;
 }
 
 /**

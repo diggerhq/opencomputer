@@ -9,14 +9,14 @@ import type { Reply, Refusal } from "../../durable/rpc-reply.js";
 import { cursor } from "../../durable/cursor.js";
 import { apiVia, byOf, mayWrite, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
-import { runMutation } from "./mutations/run.js";
+import { runMutation, type MutationOutcome } from "./mutations/run.js";
 import { fullName, storedRepository } from "./repository.js";
 import { FEED_TABLES, type FeedTable } from "./schema.js";
 import { accessOf } from "./access.js";
 import { slackFilesSetting } from "./attachments.js";
 import { applyCiPatch, checkCiPatch, ciSettings } from "./ci-settings.js";
 import { recheckSources } from "./actor.js";
-import { accessRows, accessView, audienceOf } from "./audience.js";
+import { accessRows, audienceOf } from "./audience.js";
 import { sessionRow } from "./feed-rows.js";
 import { AGENT_THREADS_MAX } from "./limits.js";
 import { agentsOf, conversationsOf, isSelf, selfOf } from "./conversations.js";
@@ -117,13 +117,18 @@ function setAccess(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
 
 /** `s` is shared as `as` is: the conversation that stayed beneath a thread while it was no bot (conversations.ts `follow`). */
 export function shareAs(tx: Tx, s: SessionRec, as: SessionRec): void {
-  setAccessOf(tx, s, accessView(as));
+  setRows(tx, s, { audience: as.audience, writers: as.writers });
 }
 
 /** One session's access: its `writers`, and when the audience changes, its rows under the new one with `gone` to the old (spec 18.7). */
 function setAccessOf(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
   const rows = accessRows(s.owner, { mode: wanted.mode, people: wanted.people.filter((m) => m !== s.owner) });
-  tx.sql.exec("UPDATE session SET writers = ? WHERE id = ?", JSON.stringify(rows.writers), s.id);
+  setRows(tx, s, { audience: rows.audience, writers: JSON.stringify(rows.writers) });
+}
+
+/** The same for the rows as stored: the audience, and `writers` as its JSON, exactly. */
+function setRows(tx: Tx, s: SessionRec, rows: { audience: string; writers: string }): void {
+  tx.sql.exec("UPDATE session SET writers = ? WHERE id = ?", rows.writers, s.id);
   tx.stamp("session", s.id);
   if (rows.audience !== s.audience) {
     const moves: [FeedTable, string][] = [["session", "id"], ["result", "session_id"], ["op", "session_id"], ["proposal", "target"], ["need", "session_id"], ["note", "session_id"], ["highlight", "session_id"], ["arrangement", "session_id"], ["schedule", "session_id"]];
@@ -346,8 +351,8 @@ const WORDS: Record<string, string> = {
 };
 
 /** A mutation run for the session API (spec 37.2): its refusal as the API's. */
-function mutation(tx: Tx, p: Principal, name: string, args: Record<string, unknown>): Refusal | null {
-  const out = runMutation(tx, p, name, args);
+const mutation = (tx: Tx, p: Principal, name: string, args: Record<string, unknown>): Refusal | null => refusalFrom(runMutation(tx, p, name, args));
+function refusalFrom(out: MutationOutcome): Refusal | null {
   if (out.ok) return null;
   if (out.code === "not_found") return notFound();
   const { ok: _ok, code, reason, ...more } = out;
