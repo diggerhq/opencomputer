@@ -14,7 +14,7 @@ node telemetry/grafana/render.mjs --check   # CI: fails when stale or a threshol
 
 1. Install the ClickHouse data source plugin (`grafana-clickhouse-datasource`) and, for the trace gantt, `marcusolsson-gantt-panel`.
 2. Add a ClickHouse data source whose UID is the value of `DATASOURCE_UID` in `rules.mjs` (the rules refer to it by UID): server `clickhouse.<region>.tinybird.co`, port 443, protocol HTTP, secure; user and password as in [Tinybird's Grafana guide](https://www.tinybird.co/docs/forward/guides/connect-grafana), with the read-only Grafana token (see `../tinybird/README.md`, "Tokens") as the password.
-3. Import `dashboards/*.json` (Dashboards → Import); choose that data source for `$datasource`.
+3. Load `dashboards/*.json` with `load-dashboards.mjs` (a fresh stack: import them through Dashboards → Import and choose that data source for `$datasource`). Change dashboards in `dashboards.mjs` or `render.mjs`, not in Grafana: the loader refuses a dashboard changed there since its last load, until the change is carried here and it is loaded with `--take-over`.
 4. Load the rules and their delivery with `provision.mjs` (below), not by hand.
 
 ## Alerts live (work 216)
