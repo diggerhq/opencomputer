@@ -2,8 +2,10 @@ name: Computer Tinybird
 
 # The Tinybird project of computer's telemetry, built and tested against
 # Tinybird Local. Its own workflow because pulling tinybird-local takes a few
-# minutes, which other changes shouldn't wait on. Nothing here deploys, and no
-# job has a secret.
+# minutes, which other changes shouldn't wait on. The scripts beside the project
+# run its SQL in chdb, so an expectation that a pipe change left behind fails
+# here rather than on someone's laptop later. Nothing here deploys, and no job
+# has a secret.
 
 on:
   pull_request:
@@ -46,3 +48,12 @@ jobs:
         run: for _ in $(seq 1 60); do curl -sf http://localhost:7181/tokens >/dev/null && exit 0; sleep 2; done; exit 1
       - run: tb --local build
       - run: tb --local test run
+      - name: Install chdb and tornado for the scripts
+        run: python3 -m venv "$RUNNER_TEMP/scripts" && "$RUNNER_TEMP/scripts/bin/pip" install --quiet chdb tornado
+      - name: Run the scripts' checks
+        run: |
+          for script in computer-api-test turns-test slack-shadow-test slack-gate-test visuals-test; do
+            echo "::group::$script"
+            "$RUNNER_TEMP/scripts/bin/python" -I "scripts/$script.py"
+            echo "::endgroup::"
+          done
