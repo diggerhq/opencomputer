@@ -110,7 +110,8 @@ export class Feed {
     this.kept = JSON.stringify(kept);
     ({ epoch: this.epoch, reader: this.r } = clone(kept));
     this.applied = this.held = kept.cursor;
-    this.show = this.begin(clone(kept.saved));
+    // Begun from what an earlier object kept: text of an open block may be in Slack that this state lacks.
+    this.show = this.begin(clone(kept.saved), true);
   }
 
   /** The epoch and seq the stored state stands at. */
@@ -183,9 +184,10 @@ export class Feed {
 
   // ---- folding ----
 
-  private begin(saved: Saved): Show {
+  private begin(saved: Saved, hold = false): Show {
     const life = ++this.life;
     return new Show(saved, {
+      hold,
       send: (call) => this.send(call, life),
       gave: () => life === this.life && this.settle(),
       now: this.now,

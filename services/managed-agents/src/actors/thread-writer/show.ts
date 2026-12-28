@@ -4,7 +4,7 @@
 // What is sent before the fold is kept is not lost with the object. `saved` is what to keep: the fold and the calls
 // that are out. A Show made from it takes up where that one stood, and is then given the log from the kept cursor.
 
-import { fold as begin, step, type Call, type Fold, type FoldInput } from "../../../../../computer/contracts/slack/thread-fold.js";
+import { fold as begin, step, type Call, type Fold, type FoldInput, type Lost } from "../../../../../computer/contracts/slack/thread-fold.js";
 import { barCall } from "../../../../../computer/contracts/slack/context-bar.js";
 import { fileCalls } from "../../../../../computer/contracts/slack/file-calls.js";
 import { messageCall, noteCall, statusCall, type SlackCall } from "../../../../../computer/contracts/slack/slack-call.js";
@@ -30,6 +30,8 @@ export interface ShowOptions {
   idle?(): void;
   /** An input was folded and its calls sent: the end of each `give`. */
   gave?(): void;
+  /** The state was kept before text that may have gone out since: open messages are left as they are until the fold has what they show (the fold's `woken`, `hold`). */
+  hold?: boolean;
   now?: () => number;
 }
 
@@ -51,7 +53,7 @@ export class Show {
     this.wasIdle = false;
     // Appends and stops cannot be sent twice: the fold ends those streams and writes the messages whole.
     for (const call of saved.calls) if (!(call.to === "message" && (call.intent.op === "append" || call.intent.op === "stop"))) this.send(call);
-    this.give({ type: "woken" });
+    this.give({ type: "woken", ...(o.hold ? { hold: true as const } : {}) });
   }
 
   give(input: ShowInput): void {
@@ -105,10 +107,12 @@ export interface SenderOptions {
   generation: number;
   /** The bytes of one of the session's attachments, or null while they are not stored. */
   stored(attachment: string): Promise<ReadableStream | null>;
+  /** Tell the session's log, once under `key`, that a call failed for good and what it carried is not shown. */
+  lost(key: string, lost: Lost): Promise<Outcome>;
 }
 
 /** Send the fold's calls to the thread. */
-export function sender({ dispatch, slack, thread, session, generation, stored }: SenderOptions): (call: Call) => Promise<Outcome> {
+export function sender({ dispatch, slack, thread, session, generation, stored, lost }: SenderOptions): (call: Call) => Promise<Outcome> {
   const place = { channel: thread.channel, threadTs: thread.ts };
   /** Count what was said of the session's status and shown in its bar: only the latest is worth repeating. */
   let said = 0;
@@ -117,6 +121,7 @@ export function sender({ dispatch, slack, thread, session, generation, stored }:
     const { id, title, starter } = session();
     /** The fold names things within its session; the thread may show another later. */
     const keyed = (name: string) => `${id}/${name}`;
+    if (call.to === "log") return lost(keyed(call.key), call.lost);
     if (call.to === "file") {
       const { file } = call;
       if (call.op === "upload") return dispatch.apart(slack.upload(file, () => stored(file.attachment.id)), generation);

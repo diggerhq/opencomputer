@@ -121,8 +121,17 @@ export type Status = 'processing' | 'active';
  * bytes there, and its outcome carries Slack's id of the file; `share` shows
  * that file (`slack`) in the thread (file-calls.ts has both). `to: 'channel'`:
  * a code channel's context bar (context-bar.ts). `to: 'thread'`: a note, as
- * plain text in the thread; it has a `key` too.
+ * plain text in the thread; it has a `key` too. `to: 'log'`: not Slack: a
+ * call failed for good and what it carried is not shown; the session's log
+ * is told, under the lost call's key, so the agent hears of it.
  */
+export interface Lost {
+  what: 'reply' | 'file' | 'card' | 'ask' | 'note';
+  /** Slack's error, or the exception's words when Slack gave none. */
+  code?: string;
+  /** Which one: a file's attachment id, an ask's id. */
+  ref?: string;
+}
 export type Call = { n: number; person?: string } & Body;
 type Body =
   | { to: 'message'; message: string; key?: string; intent: Intent; status?: Status }
@@ -130,7 +139,8 @@ type Body =
   | { to: 'thread'; key: string; text: string }
   | { to: 'channel'; bar: ContextBarItem[] }
   | { to: 'file'; op: 'upload'; file: Shared }
-  | { to: 'file'; op: 'share'; file: Shared; slack: string };
+  | { to: 'file'; op: 'share'; file: Shared; slack: string }
+  | { to: 'log'; key: string; lost: Lost };
 
 export type FoldInput = { at: number } & (
   /**
@@ -150,8 +160,11 @@ export type FoldInput = { at: number } & (
   /**
    * This state was kept, and whoever drove it is gone: appends and stops may have gone out that it does not know of.
    * The driver sends the other calls that were out again; their outcomes come as they would have.
+   * `hold`: the state was kept before text that may have gone out since (a block was open), and that text is still
+   * to come: an open message is left as it is, so that it never gets shorter, until the block it may be in has
+   * ended, a tool begins, or the message closes; then it is written whole. Without it, it is written whole now.
    */
-  | { type: 'woken' }
+  | { type: 'woken'; hold?: true }
 );
 
 export interface FoldOut {
@@ -278,7 +291,7 @@ export interface Fold {
   /** A live message that does not end with text and holds this many step cards is folded before more text is written. */
   foldAt: number;
   /** Who hears of a call's outcome. */
-  out: Record<string, { message?: string; job?: number; past?: number; ask?: string; panel?: string; below?: number; rotate?: true }>;
+  out: Record<string, { message?: string; job?: number; past?: number; ask?: string; panel?: string; below?: number; rotate?: true; lost?: { key: string; what: Lost['what']; ref?: string } }>;
   timers: Timer[];
   msgs: Record<string, Msg>;
   /** The live message. */
@@ -385,7 +398,7 @@ export function step(f: Fold, i: FoldInput): FoldOut {
       landed(c, i);
       break;
     case 'woken':
-      woken(c);
+      woken(c, i.hold === true);
       break;
   }
   sweep(f);
@@ -624,6 +637,7 @@ function heard(c: Ctx, e: Heard) {
       if (e.phase === 'end') {
         emit(c, '', true);
         f.block = undefined;
+        if (e.kind === 'text') sure(c);
         return stopThinking(c, e.id);
       }
       if (e.kind === 'thinking') startThinking(c, e.id, opening(f) ? 0 : f.turn.addressed && !live(f) && !f.turn.spoke ? FIRST_THINKING_CARD_MS : THINKING_CARD_MS);
@@ -631,6 +645,7 @@ function heard(c: Ctx, e: Heard) {
         if (HIDDEN_TOOLS.has(e.name)) f.hidden[taskKey(e.id)] = true;
         else {
           f.turn.spoke = true;
+          sure(c);
           setTask(c, { id: e.id, name: e.name, title: `${e.name}…`, status: 'in_progress' });
         }
       } else if (e.kind === 'text') f.block = held();
@@ -824,32 +839,55 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' | 'unkno
   if (!who) return;
   delete f.out[`c${i.call}`];
   const head = f.closer[0];
+  // A call that carried something to show, and failed for good: said to the log before it is forgotten.
+  const lost = (key: string, what: Lost['what'], ref?: string) => {
+    if (i.type !== 'failed') return;
+    const code = i.code ?? i.message;
+    call(c, { to: 'log', key, lost: { what, ...(code === undefined ? {} : { code }), ...(ref === undefined ? {} : { ref }) } });
+  };
+  if (who.lost) return lost(who.lost.key, who.lost.what, who.lost.ref);
   if (who.rotate) return rotate(c);
   if (who.past !== undefined) return pastLanded(c, who.past, i.type === 'done');
-  if (who.below !== undefined) return uploaded(c, who.below, i.type === 'done' ? i.file : undefined);
+  if (who.below !== undefined) {
+    lost(`file.${who.below}`, 'file', f.below.find((x) => x.id === who.below)?.file?.attachment.id);
+    return uploaded(c, who.below, i.type === 'done' ? i.file : undefined);
+  }
   if (who.panel !== undefined) return panelLanded(c, who.panel, i.type === 'done' ? i.ts : undefined);
-  if (who.ask !== undefined) return askLanded(c, who.ask, i.type === 'done' ? i.ts : undefined);
+  if (who.ask !== undefined) {
+    lost(`ask.${who.ask}`, 'ask', who.ask);
+    return askLanded(c, who.ask, i.type === 'done' ? i.ts : undefined);
+  }
   if (who.job !== undefined) {
+    if (head?.id === who.job && head.kind === 'say') lost(`note.${head.id}`, 'note');
     if (!head || head.id !== who.job) return;
     return head.phase === 'active' ? working(c, head) : finished(c, head);
   }
   const m = who.message === undefined ? undefined : f.msgs[who.message];
   if (!m) return;
-  if (i.type === 'done' && (m.w.call?.op === 'start' || m.w.call?.op === 'post')) m.made = (m.made ?? 0) + 1;
+  const op = m.w.call?.op;
+  const open = m.w.settled === undefined;
+  if (i.type === 'done' && (op === 'start' || op === 'post')) m.made = (m.made ?? 0) + 1;
   if (i.type === 'unknown') feed(c, m, { type: 'unknown' });
   else feed(c, m, i.type === 'done' ? { type: 'done', ...(i.ts === undefined ? {} : { ts: i.ts }), ...(i.earlier ? { earlier: true } : {}) } : { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }), ...(i.message === undefined ? {} : { message: i.message }) });
+  // The message ended on a write that failed (a stop or a delete carries nothing): its text is not shown.
+  if (open && m.w.settled === false && op !== 'stop' && op !== 'delete') lost(m.name, 'reply');
   if (head && head.msg === m.name && head.phase === 'deleting' && !m.w.call) status(c, head, false);
 }
 
 /** What an open stream shows is in doubt: each is ended and its message written whole. */
-function woken(c: Ctx) {
+function woken(c: Ctx, hold: boolean) {
   const f = c.f;
   for (const m of Object.values(f.msgs)) {
     const op = m.w.call?.op;
     if (op !== undefined && op !== 'append' && op !== 'stop') continue; // sent again by the driver
     for (const [n, who] of Object.entries(f.out)) if (who.message === m.name) delete f.out[n];
-    feed(c, m, { type: 'unknown' });
+    feed(c, m, { type: hold ? 'doubt' : 'unknown' });
   }
+}
+
+/** What the fold has of each held message is now what the log has: see `woken`. */
+function sure(c: Ctx) {
+  for (const m of Object.values(c.f.msgs)) if (m.w.doubt) feed(c, m, { type: 'sure' });
 }
 
 // ---- a compaction's card (the runner's compaction.ts) ----
@@ -930,8 +968,8 @@ function shown(c: Ctx) {
   for (const b of [...f.below]) {
     if (b.after !== undefined || (b.file && !b.slack)) continue;
     f.below = f.below.filter((x) => x !== b);
-    if (b.card) call(c, { to: 'message', message: `card.${b.id}`, intent: { op: 'post', text: b.card.text, blocks: b.card.blocks, placeholder: false } });
-    else if (b.file) call(c, { to: 'file', op: 'share', file: b.file, slack: b.slack! });
+    if (b.card) call(c, { to: 'message', message: `card.${b.id}`, intent: { op: 'post', text: b.card.text, blocks: b.card.blocks, placeholder: false } }, { lost: { key: `card.${b.id}`, what: 'card' } });
+    else if (b.file) call(c, { to: 'file', op: 'share', file: b.file, slack: b.slack! }, { lost: { key: `file.${b.id}`, what: 'file', ref: b.file.attachment.id } });
   }
 }
 

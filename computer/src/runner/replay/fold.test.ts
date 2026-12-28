@@ -49,7 +49,8 @@ const writes = (entries: Entry[]) => numbered(entries.flatMap((e) => ('out' in e
 
 type In = FoldInput extends infer I ? (I extends { at: number } ? Omit<I, 'at'> : never) : never;
 
-function run(fx: Fixture): Call[] {
+/** `lost`: what the fold said to the log; `fail`: Slack refuses these calls, whatever the recording says. */
+function run(fx: Fixture, lost: string[] = [], fail?: (method: string, args: Record<string, unknown>) => string | undefined): Call[] {
   // What Slack answered to the nth call of a method, and after how long.
   const answers = new Map<string, { ms: number; error?: string }[]>();
   for (const e of fx.entries) {
@@ -75,13 +76,18 @@ function run(fx: Fixture): Call[] {
   const give = (at: number, input: In, timed: boolean) => {
     const out = step(f, { ...input, at } as FoldInput);
     for (const c of out.calls) {
+      if (c.to === 'log') {
+        lost.push(`${c.key}: ${c.lost.what} ${c.lost.code ?? ''}`);
+        continue;
+      }
       const person = c.person ?? 'U1';
       const { method, args } = c.to === 'thread' ? noteCall(place(fx), c.text) : c.to === 'channel' ? barCall(place(fx).channel, c.bar) : c.to === 'file' ? fileCalls(c.file, place(fx), c.op === 'share' ? c.slack : '')[c.op === 'upload' ? 0 : 1] : c.to === 'session' ? statusCall({ ...place(fx), title: 'golden', userId: person }, c.status) : messageCall({ ...place(fx), recipientUserId: person, recipientTeamId: 'T1' }, c.intent, c.status);
       made.push({ at, method, args });
       const k = (nth.get(method) ?? 0) + 1;
       nth.set(method, k);
       const a = answers.get(method)?.[k - 1];
-      landing.push({ at: at + (a?.ms ?? LATENCY_MS), seq: ++seq, call: c, method, ...(a?.error ? { error: a.error } : {}) });
+      const error = fail?.(method, args as Record<string, unknown>) ?? a?.error;
+      landing.push({ at: at + (a?.ms ?? LATENCY_MS), seq: ++seq, call: c, method, ...(error ? { error } : {}) });
     }
     if (out.wake === undefined) wake = undefined;
     else if (out.wake !== wake?.due) wake = { due: out.wake, at: out.wake > at ? out.wake : timed ? at + 1 : at, seq: ++seq };
@@ -166,4 +172,32 @@ describe('Slack, folded from what the machine reported', () => {
     } else if (FOLDED.has(name)) it(name, () => expect(run(fx)).toEqual(writes(fx.entries)));
     else it.todo(name);
   }
+});
+
+describe('a Slack call that fails for good is said to the log', () => {
+  const fixture = (name: string): Fixture => JSON.parse(readFileSync(path.join(DIR, `${name}.json`), 'utf8'));
+  const lostIn = (name: string, fail?: (method: string) => string | undefined) => {
+    const lost: string[] = [];
+    run(fixture(name), lost, fail);
+    return lost;
+  };
+  const refuse = (...methods: string[]) => (method: string) => (methods.some((m) => method.startsWith(m)) ? 'refused_here' : undefined);
+
+  it('nothing is lost in what was recorded, where every refusal is recovered from', () => {
+    for (const file of readdirSync(DIR).filter((f) => f.endsWith('.json'))) expect(lostIn(file.replace('.json', '')), file).toEqual([]);
+  });
+  it('a file whose bytes do not go up, or that cannot be shown', () => {
+    expect(lostIn('file', refuse('files.getUploadURLExternal'))).toEqual([expect.stringMatching(/^file\.\d+: file refused_here$/)]);
+    expect(lostIn('file', refuse('files.completeUploadExternal'))).toEqual([expect.stringMatching(/^file\.\d+: file refused_here$/)]);
+  });
+  it('a card, a question, a note, and a reply no write of which takes', () => {
+    expect(lostIn('card', refuse('chat.postMessage'))).toContainEqual(expect.stringMatching(/^card\.\d+: card refused_here$/));
+    expect(lostIn('question', refuse('chat.postMessage'))).toContainEqual(expect.stringMatching(/^ask\..+: ask refused_here$/));
+    const notes = readdirSync(DIR).flatMap((f) => lostIn(f.replace('.json', ''), refuse('chat.postMessage')).filter((l) => /^note\..+: note refused_here$/.test(l)));
+    expect(notes.length).toBeGreaterThan(0);
+    expect(lostIn('normal', refuse('chat.startStream', 'chat.postMessage'))).toEqual([expect.stringMatching(/: reply refused_here$/)]);
+  });
+  it('status, the context bar and a step that only ends a stream are not', () => {
+    expect(lostIn('channel', refuse('assistant.threads.setStatus', 'bookmarks', 'conversations', 'chat.stopStream'))).toEqual([]);
+  });
 });

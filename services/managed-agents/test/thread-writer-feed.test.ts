@@ -56,6 +56,7 @@ class Slack {
   }
 
   private land(call: Call): Outcome {
+    if (call.to === "log") return { type: "done" };
     if (call.to === "session") return (this.status = call.status), { type: "done" };
     if (call.to === "channel") return (this.bar = call.bar), { type: "done" };
     if (call.to === "thread") return this.make(call.key, { text: call.text });
@@ -390,11 +391,19 @@ describe("the feed: Slack ends holding what the log holds", () => {
     const world = await begun2();
     await world.append([...tool(1)]);
     await world.stream("b2", words(11, 15));
+    await tick(2_000);
+    const seen = world.slack.shown.join(" ");
+    expect(seen).toContain(w(11, 15));
     world.wake();
     // Deltas go on from where the host is; the one who took them is gone.
     await world.stream("b2", words(16, 18), words(11, 15).join("").length);
-    expect(world.slack.shown.join(" ")).not.toContain("w16");
-    await world.append([said("b2", 11, 18), done]);
+    await tick(5_000);
+    // What a person has seen does not get shorter: the message stands as it was until the block is whole.
+    expect(world.slack.shown.join(" ")).toEqual(seen);
+    await world.append([said("b2", 11, 18)]);
+    await tick(5_000);
+    expect(world.slack.shown.join(" ")).toContain(w(11, 18));
+    await world.append([done]);
     expect(await world.settle()).toEqual(await fromLog(world.log));
     expect(world.slack.shown.join(" ")).toContain(w(11, 18));
   });

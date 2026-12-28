@@ -193,6 +193,7 @@ class Thread {
       session: () => ({ id: "ses_a", title: "Work", starter: "U1" }),
       generation: this.generation,
       stored: async () => (this.stored ? new Response("bytes").body : null),
+      lost: async () => ({ type: "done" }),
     });
     this.show = new Show(JSON.parse(this.kept.saved) as Saved, { send });
     this.shows.push(this.show);
