@@ -23,6 +23,7 @@ import { entryId, sendEntry } from "./session-entry.js";
 import { attachmentRoute, type AttachmentsEnv } from "./attachment-routes.js";
 import { checkAttachments, createInput, listQuery, writeParams } from "./session-input.js";
 import { patchSession } from "./session-patch.js";
+import { botRoute } from "./bot-routes.js";
 import { scheduleRoute } from "./schedule-routes.js";
 import { orgRoute } from "./work-routes.js";
 
@@ -118,6 +119,7 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
     return out.send(duplicate ? 200 : 201, { session, turn: result.turn ?? null, delivery: result.delivery ?? null, duplicate, seq: result.seq ?? session.lastSeq });
   }
 
+  if (route.op.startsWith("bots.")) return botRoute(request, env, p, person, route, query, idem, trace, analyticsUserId, org, out);
   if (route.op.startsWith("schedules.")) return scheduleRoute(request, p, person, route, query, idem, trace, org, out);
 
   switch (route.op) {

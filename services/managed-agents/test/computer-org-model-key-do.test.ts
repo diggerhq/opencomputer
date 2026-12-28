@@ -9,7 +9,6 @@ import {
   modelKey,
   orgCodexRoute,
 } from "../src/actors/computer/held-for-org/model-access/model-key.js";
-import { CALVIN_PROTOCOL_VERSION } from "../src/host-protocol/frames.js";
 import { linkSlack } from "./fixtures/computer-link.js";
 import { memberId } from "../src/ids/session-ids.js";
 
@@ -168,7 +167,7 @@ describe("the organization's Anthropic API key", () => {
     socket.send(
       JSON.stringify({
         t: "hello",
-        protocol: CALVIN_PROTOCOL_VERSION,
+        protocol: 8,
         hostId: ORG,
         version: "test",
         sessions: [],
@@ -470,7 +469,7 @@ describe("the organization's Anthropic API key", () => {
     socket.send(
       JSON.stringify({
         t: "hello",
-        protocol: CALVIN_PROTOCOL_VERSION,
+        protocol: 8,
         hostId: org,
         version: "test",
         sessions: [],

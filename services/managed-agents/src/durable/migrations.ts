@@ -15,6 +15,9 @@ CREATE TABLE IF NOT EXISTS _idem (key TEXT PRIMARY KEY, hash TEXT NOT NULL, resu
 CREATE INDEX IF NOT EXISTS _idem_expires ON _idem (expires);
 `;
 
+/** Whether an object has stored anything yet: its tables come first. */
+export const migrated = (sql: Sql): boolean => sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_migrations'").length > 0;
+
 /**
  * Apply the steps not yet applied, in order, each in its own transaction with the count. The
  * module's own tables come first, so step 0 of an actor may already use them. Never reorder or

@@ -13,6 +13,8 @@ RUN npm ci --ignore-scripts --no-audit --no-fund
 # Contracts it imports from the SDK's source: the mutation table, derive.ts, the review schema.
 COPY sdks/typescript/src/computer/ /src/sdks/typescript/src/computer/
 COPY sdks/typescript/schema/ /src/sdks/typescript/schema/
+# And from the computer's: the host contract.
+COPY computer/contracts/ /src/computer/contracts/
 COPY services/managed-agents/ ./
 RUN WRANGLER_SEND_METRICS=false npx wrangler deploy --dry-run --config wrangler.selfhost.jsonc --outdir /bundle
 
@@ -47,7 +49,7 @@ COPY --from=edge /edge-bundle /app/edge-bundle
 COPY cloudflare-workers/api-edge/migrations /app/api-edge/migrations
 COPY cloudflare-workers/api-edge/schema-snapshots /app/api-edge/schema-snapshots
 COPY --from=web /src/web/dist /app/web
-COPY selfhost/gateway/serve.mjs /app/selfhost/gateway/serve.mjs
+COPY selfhost/gateway/serve.mjs selfhost/gateway/seams.mjs selfhost/gateway/slack-egress.mjs /app/selfhost/gateway/
 ENV GATEWAY_BUNDLE=/app/bundle/entry.js \
     MANAGED_AGENTS_DIR=/app/managed-agents \
     EDGE_BUNDLE=/app/edge-bundle/index.js \

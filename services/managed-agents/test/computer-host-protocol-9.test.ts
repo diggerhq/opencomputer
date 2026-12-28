@@ -1,0 +1,302 @@
+import { env, evictDurableObject, runInDurableObject, SELF } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+
+import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
+import { hostToken } from "../src/actors/computer/host-link/host-token.js";
+import type { DeliveredOutcome, InboxEntry } from "../src/actors/session-log/contract.js";
+import { linkSlack } from "./fixtures/computer-link.js";
+
+/**
+ * A host at protocol 9 against the real Computer (design 029, 4.3.1): what the socket does around the bridge, whose
+ * translation test/host-bridge.test.ts holds. A session run twice, or a turn lost, is what a mistake here costs.
+ */
+
+const ORIGIN = "https://managedagents.test";
+const KEY = "test-computer-host-token-key";
+type Stub = DurableObjectStub<ComputerDurableObject>;
+const inside = <T,>(stub: Stub, fn: (instance: any, state: DurableObjectState) => T) => runInDurableObject(stub, fn as never) as Promise<T>;
+
+async function until<T>(read: () => T | Promise<T>, done: (value: T) => boolean, what: string): Promise<T> {
+  for (let i = 0; i < 150; i += 1) {
+    const value = await read();
+    if (done(value)) return value;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(`${what} not reached`);
+}
+
+const ID = "cs_00000000000000000000000001";
+const keyOf = (org: string) => `T${org}:C1:1.2`;
+
+/** An organization's Computer with one Slack thread's session, whose id is not its key's hash, and one message waiting. */
+async function computer(org: string) {
+  const stub = (env as unknown as { COMPUTERS: DurableObjectNamespace<ComputerDurableObject> }).COMPUTERS.getByName(org);
+  await linkSlack(stub, org, { teamId: `T${org}`, teamName: "Nine", botUserId: "UBOT", botToken: "xoxb-nine" });
+  const fakes = { entries: [] as InboxEntry[], delivered: [] as { id: string; outcome: DeliveredOutcome }[], wakes: 0 };
+  await inside(stub, (instance) => {
+    instance.actors.log = () => ({
+      inbox: async () => ({ entries: fakes.entries.slice(), epoch: 3, lastSeq: 7 }),
+      delivered: async (id: string, outcome: DeliveredOutcome) => {
+        fakes.delivered.push({ id, outcome });
+        fakes.entries = fakes.entries.filter((entry) => entry.id !== id);
+      },
+      epochTail: async () => null,
+    });
+    instance.actors.live = () => ({ publish: async () => ({ head: "1" }) });
+    instance.actors.org = () => ({ forHost: async () => ({ sessions: [], admins: [], knowledge: null }), acceptMachine: async () => ({ accepted: true }) });
+    instance.actors.slack = () => ({ forHost: async () => ({ people: [], slack: null }), import: async () => undefined, billing: async () => "shown" });
+    instance.admission = async () => ({ deliver: true });
+    instance.wakeForApi = async () => void fakes.wakes++;
+    instance.api.deps.routeSession = async (session: unknown) => ({ session, model: { mode: "managed" } });
+  });
+  const now = new Date().toISOString();
+  const settings = { model: null, effort: null, mode: "auto", speed: null };
+  await stub.start({
+    session: {
+      id: ID, title: "A thread", status: "idle", archived: false, owner: { id: `slack:T${org}:U1`, name: "Ada", email: null },
+      origin: { type: "slack", client: null, slack: { teamId: `T${org}`, channelId: "C1", channelName: null, threadTs: "1.2", url: "https://slack.test/t" } },
+      settings, metadata: {}, machine: org, role: null, createdAt: now, lastActiveAt: now,
+    },
+    settings, role: null,
+  } as never);
+  expect(await inside(stub, (instance) => instance.api.row(ID).key)).toBe(keyOf(org));
+  const waiting = (id: string) =>
+    (fakes.entries = [{ id, kind: "turn", body: { input: "go", turnId: `turn_${id}` }, by: "user:usr_1", actor: { subject: "usr_1", kind: "member", via: "api", admin: false }, trace: "req_1", at: Date.now(), surfaceId: null }]);
+  return { stub, fakes, waiting, status: () => inside(stub, (instance) => instance.api.row(ID).status as string) };
+}
+
+/** A fake host: `hello` at `protocol`, answering each start and api frame. */
+async function host(org: string, protocol: number, hello: Record<string, unknown> = {}) {
+  const upgraded = await SELF.fetch(`${ORIGIN}/v1/computer/host?organizationId=${org}`, { headers: { upgrade: "websocket", authorization: `Bearer ${await hostToken(KEY, org)}` } });
+  const socket = upgraded.webSocket!;
+  socket.accept();
+  const frames: any[] = [];
+  const closed = new Promise<number>((resolve) => socket.addEventListener("close", (event) => resolve(event.code)));
+  const say = (frame: unknown) => socket.send(JSON.stringify(frame));
+  socket.addEventListener("message", (event) => {
+    const frame = JSON.parse(String(event.data));
+    frames.push(frame);
+    if (frame.t === "api") say({ t: "api-result", id: frame.id, result: { accepted: frame.idempotencyKey } });
+    if (frame.t === "start") say({ t: "started", id: frame.id, sessionId: frame.session.sessionId, status: "idle" });
+  });
+  const greet = (more: Record<string, unknown> = hello) => say({ t: "hello", protocol, hostId: org, version: "test", sessions: [], ...(protocol >= 9 ? { features: [] } : {}), ...more });
+  const heard = (t: string, count = 1) => until(() => frames.filter((frame) => frame.t === t), (all) => all.length >= count, `${count} ${t}`);
+  greet();
+  return { frames, socket, closed, say, greet, heard };
+}
+
+describe("a host at protocol 9", () => {
+  it("runs a Slack thread's turn by the session's id alone, and its reports are taken by it", async () => {
+    const org = "nine-turn";
+    const { stub, fakes, waiting, status } = await computer(org);
+    waiting("in_1");
+    const { heard, say, greet } = await host(org, 9, { sessions: [{ sessionId: ID, status: "busy" }] });
+    const [welcome] = await heard("welcome");
+    expect(welcome).toMatchObject({ protocol: 9, credentials: { slack: null } });
+    // What it reported at its hello is known by the row, whose key it never said.
+    await until(status, (now) => now === "busy", "the hello's report");
+
+    await stub.drain(ID);
+    await until(() => fakes.delivered, (all) => all.length === 1, "delivered");
+    const [api] = await heard("api");
+    expect(api).toMatchObject({ sessionId: ID, idempotencyKey: "in_1", session: { sessionId: ID, delivery: { mode: "slack", team: `T${org}`, channel: "C1", threadTs: "1.2" } } });
+    for (const old of ["key", "kind", "channel"]) expect(api.session).not.toHaveProperty(old);
+
+    // A second hello on the same socket is read the same way.
+    greet({ sessions: [{ sessionId: ID, status: "idle" }] });
+    await heard("welcome", 2);
+    await until(status, (now) => now === "idle", "the second hello's report");
+
+    // A request for a session this computer has not is told so.
+    say({ t: "token", id: "q1", sessionId: "cs_unknown" });
+    expect((await heard("token"))[0]).toMatchObject({ id: "q1", error: expect.any(String) });
+  });
+
+  // The bridge drops `params.slack` and vouches for it as `input` only beside the session's spec (host-bridge.ts `api`):
+  // a press delivered without the spec would reach the runner as nobody's. The drain sends the spec with every call.
+  it("delivers a Slack press with the session's spec, so what the gateway vouches for of it arrives", async () => {
+    const org = "nine-press";
+    const { stub, fakes } = await computer(org);
+    const from = (subject: string, id: string): InboxEntry =>
+      ({ id, kind: "answer", body: { askId: "ask_1", slack: { userId: subject, value: "allow" } }, by: `slack:${subject}`, actor: { subject, kind: "slack", via: "slack", admin: false }, trace: "req_1", at: Date.now(), surfaceId: null }) as never;
+    const { heard } = await host(org, 9);
+    await heard("welcome");
+    for (const [subject, id, authority] of [["U1", "in_owner", "owner"], ["U2", "in_other", "driver"]] as const) {
+      fakes.entries = [from(subject, id)];
+      await stub.drain(ID);
+      await until(() => fakes.delivered, (all) => all.some((d) => d.id === id), `${id} delivered`);
+      const api = (await heard("api")).find((frame) => frame.idempotencyKey === id);
+      expect(api).toMatchObject({ method: "asks.answer", session: { sessionId: ID, delivery: { mode: "slack" } }, input: { authority, as: "slack-press", press: { userId: subject, value: "allow" } } });
+      expect(api.params).toEqual({ askId: "ask_1", sessionId: ID });
+    }
+  });
+
+  it("types a Slack message by what the runner there is takes, known before anything follows the welcome", async () => {
+    const org = "nine-typed";
+    const { stub, fakes } = await computer(org);
+    const slack = { userId: "U1", ts: "1.2", files: [], mentioned: true, context: [], linked: [], named: { people: { U1: "Ada" }, where: "#eng" } };
+    const actor = { subject: `slack:T${org}:U1`, kind: "member" as const, via: "slack" as const, admin: false };
+    const write = (id: string) => (fakes.entries = [{ id, kind: "turn", body: { input: "go", slack }, by: `user:${actor.subject}`, actor, trace: null, at: Date.now(), surfaceId: null }] as never);
+    const features = () => inside(stub, (instance) => instance.api.row(ID).runnerFeatures as string | null);
+    const sent = async (id: string, from: { frames: any[] }) => {
+      write(id);
+      await stub.drain(ID);
+      return (await until(() => from.frames.filter((frame) => frame.t === "api" && frame.idempotencyKey === id), (all) => all.length > 0, id))[0].input.as as string;
+    };
+    const takes = { features: ["typed-input"] };
+
+    // The runner it kept is from before its update.
+    const first = await host(org, 9, { ...takes, sessions: [{ sessionId: ID, status: "idle" }] });
+    await first.heard("welcome");
+    expect(await features()).toBe("[]");
+    expect(await sent("in_1", first)).toBe("slack-turn");
+
+    // It stopped: the next is the host's own. Then that one reports.
+    first.say({ t: "session", report: { sessionId: ID, status: "stopped" } });
+    await until(features, (now) => now === null, "the stop");
+    expect(await sent("in_2", first)).toBe("typed");
+    first.say({ t: "session", report: { sessionId: ID, status: "idle", ...takes } });
+    await until(features, (now) => now === '["typed-input"]', "its report");
+    expect(await sent("in_3", first)).toBe("typed");
+
+    // A host back without it, itself older: what the last runner took is not kept.
+    const second = await host(org, 9);
+    await second.heard("welcome");
+    expect(await features()).toBeNull();
+    expect(await sent("in_4", second)).toBe("slack-turn");
+  });
+
+  it("is refused above what this gateway speaks, before anything it says is taken, and leaves the host there is", async () => {
+    const org = "nine-ahead";
+    const { status } = await computer(org);
+    const today = await host(org, 8);
+    await today.heard("welcome");
+    const ahead = await host(org, 10, { sessions: [{ sessionId: ID, status: "busy" }] });
+    expect(await ahead.closed).toBe(4012);
+    expect(ahead.frames).toEqual([]);
+    expect(await status()).not.toBe("busy");
+    today.say({ t: "session", report: { key: keyOf(org), sessionId: ID, status: "busy" } });
+    await until(status, (now) => now === "busy", "the first host still heard");
+  });
+
+  // A real eviction, as across a deploy: the object's memory goes and its sockets hibernate. It waits out what a hello
+  // left running, about fifteen seconds here, so the three are evicted together.
+  it("keeps each host's format through an eviction, and asks again where none was kept", { timeout: 60_000 }, async () => {
+    /** A welcomed host at `protocol`; `written` is what an earlier build left on its socket, where that differs. */
+    const welcomed = async (org: string, protocol: number, written?: Record<string, unknown>) => {
+      const { stub, status } = await computer(org);
+      const connected = await host(org, protocol);
+      await connected.heard("welcome");
+      if (written) await inside(stub, (_instance, state) => state.getWebSockets().forEach((ws) => ws.serializeAttachment(written)));
+      return { stub, status, before: await inside(stub, (instance) => instance), ...connected };
+    };
+    const org = "eight-woke";
+    const nine = await welcomed("nine-woke", 9);
+    // The build before this one kept no format on a socket it welcomed at 8.
+    const eight = await welcomed(org, 8, { hostId: org, version: "test", connectedAt: 1, hostProtocol: 8, welcomed: true });
+    const lost = await welcomed("nine-woke-lost", 9, { welcomed: true, hostProtocol: 9 });
+    await Promise.all([nine, eight, lost].map(({ stub }) => evictDurableObject(stub)));
+    for (const { stub, before } of [nine, eight, lost]) expect(await inside(stub, (instance) => instance === before)).toBe(false);
+
+    nine.say({ t: "session", report: { sessionId: ID, status: "busy" } });
+    await until(nine.status, (now) => now === "busy", "a report after the eviction");
+
+    // Both directions stay the old host's own frames, and it is not welcomed again.
+    eight.say({ t: "session", report: { key: keyOf(org), sessionId: ID, status: "busy" } });
+    await until(eight.status, (now) => now === "busy", "an old host's report after the eviction");
+    const model = { t: "model", sessionKey: keyOf(org), model: { mode: "managed", baseUrl: "https://models.test", token: "t" } };
+    expect(await inside(eight.stub, (instance) => instance.send(model))).toBe(true);
+    expect((await eight.heard("model"))[0]).toEqual(model);
+    expect(eight.frames.filter((frame) => frame.t === "welcome")).toHaveLength(1);
+
+    expect(await lost.closed).toBe(4011);
+  });
+
+  it("does not take the hello of a socket replaced while its welcome was made", async () => {
+    const org = "nine-replaced";
+    const { stub, status } = await computer(org);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let holding = false;
+    await inside(stub, (instance) => {
+      const make = instance.hostCredentials.bind(instance);
+      instance.hostCredentials = async (...args: unknown[]) => {
+        if (!holding) {
+          holding = true;
+          await held;
+        }
+        return make(...args);
+      };
+    });
+    const first = await host(org, 9, { sessions: [{ sessionId: ID, status: "busy" }] });
+    await until(() => holding, Boolean, "the first welcome under way");
+    // Nothing goes to a socket that is not welcomed yet.
+    expect(await inside(stub, (instance) => instance.send({ t: "people", people: [] }))).toBe(false);
+    const second = await host(org, 9, { sessions: [{ sessionId: ID, status: "idle" }] });
+    await second.heard("welcome");
+    await until(status, (now) => now === "idle", "the second host's report");
+    release();
+    expect(await first.closed).toBe(4001);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(first.frames).toEqual([]);
+    expect(await status()).toBe("idle");
+  });
+
+  it("hands over from 9 to an old host that comes back, in the old host's own frames", async () => {
+    const org = "nine-back";
+    const { stub, fakes, waiting } = await computer(org);
+    await (await host(org, 9)).heard("welcome");
+    const old = await host(org, 8);
+    expect((await old.heard("welcome"))[0]).toMatchObject({ protocol: 8, credentials: { slackBotToken: "" } });
+    waiting("in_1");
+    await stub.drain(ID);
+    await until(() => fakes.delivered, (all) => all.length === 1, "delivered");
+    expect((await old.heard("api"))[0].session).toMatchObject({ key: keyOf(org), kind: "thread", channel: "C1" });
+  });
+
+  it("keeps a message it cannot address truthfully, tells its thread once, and delivers it to a host that can take it", async () => {
+    const org = "nine-blocked";
+    const { stub, fakes, waiting } = await computer(org);
+    await inside(stub, (_i, state) => state.storage.sql.exec("UPDATE sessions SET team_id = 'TOTHER' WHERE session_id = ?", ID));
+    const told: string[] = [];
+    await inside(stub, (instance) => {
+      const slack = instance.actors.slack();
+      // The first call fails: it is owed, so it is made again.
+      let calls = 0;
+      instance.actors.slack = () => ({ ...slack, held: async (id: string) => { if (++calls === 1) throw new Error("slack is away"); told.push(id); } });
+    });
+    const nine = await host(org, 9);
+    await nine.heard("welcome");
+    // A start alone holds nobody's message.
+    await stub.drain(ID).catch(() => undefined);
+    expect(await inside(stub, (_i, state) => [...state.storage.sql.exec("SELECT 1 FROM settings WHERE key LIKE 'held:%'")])).toEqual([]);
+    waiting("in_1");
+    await stub.drain(ID).catch(() => undefined);
+    await stub.drain(ID).catch(() => undefined);
+    await until(() => told, (all) => all.length > 0, "the thread told");
+    await stub.drain(ID).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(nine.frames.filter((frame) => frame.t === "api" || frame.t === "start")).toEqual([]);
+    expect([fakes.entries.length, fakes.delivered.length, fakes.wakes]).toEqual([1, 0, 0]);
+    expect(told).toEqual([ID]);
+    await (await host(org, 8)).heard("welcome");
+    await until(() => fakes.delivered, (all) => all.length === 1, "delivered to the old host");
+  });
+
+  it("releases a removed sandbox's preview only while it is still that one", async () => {
+    const org = "nine-previews";
+    const { stub } = await computer(org);
+    const released: string[] = [];
+    await inside(stub, (instance, state) => {
+      instance.previews.names = () => ({ getByName: (name: string) => ({ release: async () => void released.push(name) }) });
+      for (const [name, port, session] of [["mine", 30001, keyOf(org)], ["by-port", 30002, "gone"], ["taken", 30003, "another"]] as const)
+        state.storage.sql.exec("INSERT INTO previews (name, port, session, created_at) VALUES (?, ?, ?, 0)", name, port, session);
+    });
+    const { say, heard } = await host(org, 9);
+    await heard("welcome");
+    const asks = [["mine", { sessionId: ID }], ["by-port", { port: 30002 }], ["taken", { runnerKey: keyOf(org) }], ["taken", null], ["never", null]] as const;
+    asks.forEach(([name, registered], i) => say({ t: "preview-cleanup", id: `p${i}`, name, registered }));
+    expect(Object.fromEntries((await heard("preview-cleaned", asks.length)).map((frame) => [frame.id, frame.outcome]))).toEqual({ p0: "released", p1: "released", p2: "kept", p3: "kept", p4: "gone" });
+    expect(released.sort()).toEqual(["by-port", "mine"]);
+  });
+});

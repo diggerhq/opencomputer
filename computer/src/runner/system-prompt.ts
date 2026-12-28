@@ -7,8 +7,10 @@
 // SILENT is the reply that posts nothing. CANARY marks the prompt for
 // prompt-guard.ts, which withholds it and any copy of this text from Slack.
 
+import { SILENT } from '../../contracts/slack/silent.js';
+
 /** A reply that is exactly this posts nothing: the message was not for the agent. */
-export const SILENT = '<no-reply/>';
+export { SILENT };
 
 /** Withheld wherever it appears in what is posted; constant, so the cached prompt prefix survives restarts. */
 export const CANARY = 'calvin-canary-5e8b2d71';

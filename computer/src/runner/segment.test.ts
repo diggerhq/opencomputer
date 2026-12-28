@@ -113,3 +113,124 @@ describe('Segment: startStream refused', () => {
     expect(calls).not.toContain('postMessage');
   });
 });
+
+describe('Slack calls across a close', () => {
+  it('extends the same final card even when the id names an Object property', async () => {
+    const { calls, client } = recorder();
+    const seg = new Segment(client, target);
+    const task = { id: '__proto__', title: 'Build', final: true, status: 'complete' as const };
+    seg.task({ ...task, details: 'one' });
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    seg.task({ ...task, details: 'one two' });
+    await seg.close();
+    expect(calls.map(({ args }) => args.chunks)).toEqual([
+      [{ type: 'task_update', id: task.id, title: task.title, status: task.status, details: 'one' }],
+      [{ type: 'task_update', id: task.id, title: task.title, status: task.status, details: ' two' }],
+    ]);
+  });
+
+  it('discards only after the outstanding start and the final stop, even with a late wake', async () => {
+    vi.useFakeTimers();
+    try {
+      let release!: (v: { ts: string }) => void;
+      const start = new Promise<{ ts: string }>((resolve) => (release = resolve));
+      const calls: string[] = [];
+      const client = { chat: {
+        startStream: () => (calls.push('start'), start),
+        stopStream: async () => (calls.push('stop'), { ok: true }),
+        delete: async () => (calls.push('delete'), { ok: true }),
+      } } as unknown as WebClient;
+      const seg = new Segment(client, target);
+      seg.text('one');
+      await vi.advanceTimersByTimeAsync(1);
+      seg.text(' two');
+      const discarded = seg.discard();
+      await vi.advanceTimersByTimeAsync(1201);
+      expect(calls).toEqual(['start']);
+      release({ ts: '1.1' });
+      await discarded;
+      await vi.advanceTimersByTimeAsync(1201);
+      expect(calls).toEqual(['start', 'stop', 'delete']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+it('restores the writer between inputs, including while a refused append is outstanding', async () => {
+  const { writer, step, isFull } = await import('../../contracts/slack/message-writer.js');
+  let state = writer({ streaming: true, flushMs: 600, gated: false });
+  const send = (input: Parameters<typeof step>[1]) => {
+    const out = step(state, input);
+    state = JSON.parse(JSON.stringify(state));
+    return out;
+  };
+  expect(send({ type: 'text', delta: 'x'.repeat(9000), at: 0 }).wake).toBe(0);
+  expect(isFull(state)).toBe(false);
+  expect(send({ type: 'wake', at: 1 }).intent?.op).toBe('start');
+  send({ type: 'done', ts: '1', at: 2 });
+  expect(send({ type: 'text', delta: '\n', at: 3 }).wake).toBe(598);
+  expect(isFull(state)).toBe(true);
+  expect(send({ type: 'wake', at: 601 }).intent?.op).toBe('append');
+  expect(send({ type: 'close', at: 602 }).intent).toBeUndefined();
+  expect(send({ type: 'failed', code: 'message_not_in_streaming_state', at: 603 }).intent).toEqual({
+    op: 'start', placeholder: false, chunks: [{ type: 'markdown_text', text: '\n' }],
+  });
+  expect(send({ type: 'done', ts: '2', at: 604 }).intent).toEqual({ op: 'stop', ts: '2', chunks: [] });
+  expect(send({ type: 'done', at: 605 }).settled).toBe(true);
+  expect(send({ type: 'wake', at: 606 })).toEqual({});
+});
+
+it('keeps the 1200 ms edit interval and cancels the wake on close', async () => {
+  const { writer, step } = await import('../../contracts/slack/message-writer.js');
+  const state = writer({ streaming: false, flushMs: 600, gated: false });
+  step(state, { type: 'text', delta: 'one', at: 0 });
+  expect(step(state, { type: 'wake', at: 1 }).intent?.op).toBe('post');
+  step(state, { type: 'done', ts: '1', at: 2 });
+  step(state, { type: 'text', delta: ' two', at: 2 });
+  expect(state.due).toBe(1202);
+  expect(step(state, { type: 'close', at: 1201 }).intent?.op).toBe('update');
+  expect(step(state, { type: 'wake', at: 1202 })).toEqual({});
+});
+
+describe('edit mode after a refusal', () => {
+  it('a refused opening card waits for the retry interval even though first text would normally go immediately', async () => {
+    const { writer, step } = await import('../../contracts/slack/message-writer.js');
+    const s = writer({ streaming: false, flushMs: 600, gated: false });
+    step(s, { type: 'task', task: { id: 'open', opening: true, status: 'in_progress', title: 'Started' }, at: 0 });
+    expect(step(s, { type: 'wake', at: 1 }).intent?.op).toBe('post');
+    expect(step(s, { type: 'failed', at: 50 }).wake).toBe(1200);
+  });
+
+  it('retries a refused fallback post without needing another delta', async () => {
+    const { writer, step } = await import('../../contracts/slack/message-writer.js');
+    const s = writer({ streaming: true, flushMs: 600, gated: false });
+    step(s, { type: 'text', delta: 'one', at: 0 });
+    step(s, { type: 'wake', at: 1 });
+    const post = step(s, { type: 'failed', code: 'missing_scope', at: 40 }).intent;
+    expect(post?.op).toBe('post');
+    expect(step(s, { type: 'failed', at: 80 }).wake).toBe(1200);
+    expect(step(s, { type: 'wake', at: 1280 }).intent).toEqual(post);
+    expect(step(s, { type: 'done', ts: '1', at: 1320 }).wake).toBeUndefined();
+  });
+
+  it('times retries from the response and renders text received in flight exactly once', async () => {
+    const { writer, step } = await import('../../contracts/slack/message-writer.js');
+    const s = writer({ streaming: false, flushMs: 600, gated: false });
+    step(s, { type: 'text', delta: 'one', at: 0 });
+    step(s, { type: 'wake', at: 1 });
+    step(s, { type: 'text', delta: ' two', at: 2 });
+    expect(step(s, { type: 'failed', at: 100 }).wake).toBe(1200);
+    expect(step(s, { type: 'wake', at: 1300 }).intent).toMatchObject({ op: 'post', blocks: [{ text: 'one two' }] });
+    step(s, { type: 'text', delta: ' three', at: 1350 });
+    expect(step(s, { type: 'done', ts: '1', at: 1400 }).wake).toBe(1200);
+    expect(step(s, { type: 'wake', at: 2600 }).intent?.op).toBe('update');
+    step(s, { type: 'text', delta: ' four', at: 2650 });
+    expect(step(s, { type: 'failed', at: 2700 }).wake).toBe(1200);
+    expect(step(s, { type: 'wake', at: 3900 }).intent).toMatchObject({ op: 'update', ts: '1', blocks: [{ text: 'one two three four' }] });
+    expect(step(s, { type: 'done', at: 4000 }).wake).toBeUndefined();
+    expect(step(s, { type: 'text', delta: ' ', at: 6000 }).wake).toBe(0);
+    expect(step(s, { type: 'wake', at: 6001 }).intent).toBeUndefined();
+    expect(step(s, { type: 'text', delta: 'five', at: 6002 }).wake).toBe(0);
+  });
+});

@@ -17,13 +17,10 @@ vi.mock('./computer-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./computer-api')>()),
   ...computerApi,
 }))
-const projectsApi = vi.hoisted(() => ({
-  getManagedProjects: vi.fn(),
-  archiveManagedProject: vi.fn(),
-  restoreManagedProject: vi.fn(),
+const managedApi = vi.hoisted(() => ({
   addManagedGitHubConnection: vi.fn(),
 }))
-vi.mock('./api', () => projectsApi)
+vi.mock('./api', () => managedApi)
 const capture = vi.hoisted(() => vi.fn())
 vi.mock('posthog-js', () => ({ default: { capture } }))
 // Billing (the setup paywall, 169). Unset, it fails like a legacy org's 404:
@@ -40,25 +37,20 @@ vi.mock('@/api/client', async (importOriginal) => ({
 
 const { default: ComputerPage } = await import('./Computer')
 const { AuthContext } = await import('@/hooks/useAuth')
-import type { AuthUser } from '@/hooks/useAuth'
-const authWith = (
-  computerEnabled: boolean,
-  onboardingExperience?: AuthUser['onboardingExperience'],
-) =>
+const authWith = (computerEnabled: boolean) =>
   ({
     user: {
       id: 'u1',
       email: 'a@b.c',
       orgId: 'org_1',
       computerEnabled,
-      onboardingExperience,
     },
     loading: false,
     error: null,
     switchOrg: async () => {},
     refreshUser: async () => {},
   }) as const
-const { default: ProjectsHome } = await import('./Home')
+const { default: Home } = await import('./Home')
 
 const empty = {
   computer: null,
@@ -133,7 +125,7 @@ describe('Computer page', () => {
     })
     for (const fn of [
       ...Object.values(computerApi),
-      ...Object.values(projectsApi),
+      ...Object.values(managedApi),
       ...Object.values(billingApi),
       capture,
     ]) {
@@ -155,18 +147,16 @@ describe('Computer page', () => {
 
   function render(
     url: string,
-    experience?: AuthUser['onboardingExperience'],
     computerEnabled = true,
   ) {
     act(() => {
       root.render(
-        <AuthContext.Provider value={authWith(computerEnabled, experience)}>
+        <AuthContext.Provider value={authWith(computerEnabled)}>
           <QueryClientProvider client={client}>
             <MemoryRouter initialEntries={[url]}>
               <Routes>
-                <Route index element={<ProjectsHome />} />
-                <Route path="getting-started" element={<ProjectsHome />} />
-                <Route path="automations" element={<ProjectsHome list />} />
+                <Route index element={<Home />} />
+                <Route path="getting-started" element={<Home />} />
                 <Route path="computer" element={<ComputerPage />} />
                 <Route path="computer/work/*" element={<div />} />
                 <Route path="computer/work/new" element={<div />} />
@@ -209,13 +199,6 @@ describe('Computer page', () => {
     expect(container.textContent).toContain('Give it its first task')
     expect(container.textContent).not.toContain('Start your first session')
     expect(container.querySelector('textarea')).toBeNull()
-    // Projects are a side door.
-    expect(container.querySelector('a[href="/new"]')?.textContent).toContain(
-      'Set it up on OpenComputer infrastructure',
-    )
-    expect(container.querySelector('footer')?.textContent).toContain(
-      'Building your own agent?',
-    )
     expect(container.textContent).not.toMatch(/vCPU|GiB/)
     expect(container.textContent).not.toMatch(/azure|region|instance/i)
 
@@ -375,7 +358,6 @@ describe('Computer page', () => {
         billing({ isHalted: true, haltReason: 'no_plan' }),
       )
       billingApi.autumnSubscribeUsagePlan.mockReturnValue(new Promise(() => {}))
-      projectsApi.getManagedProjects.mockResolvedValue([])
       computerApi.getComputer.mockResolvedValue(empty)
       localStorage.setItem('computer.setup.githubSkipped', '1')
 
@@ -411,7 +393,6 @@ describe('Computer page', () => {
 
     it("moves on from Stripe's return once the plan is in", async () => {
       billingApi.getAutumnBilling.mockResolvedValue(billing())
-      projectsApi.getManagedProjects.mockResolvedValue([])
       computerApi.getComputer.mockResolvedValue(empty)
       localStorage.setItem('computer.setup.githubSkipped', '1')
 

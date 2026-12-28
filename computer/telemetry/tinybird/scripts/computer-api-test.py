@@ -432,8 +432,8 @@ check("Q9: revoke reached the host", one(ky, what="revoked").get("host_told") ==
 check("Q9: refused after revoke, and how long after", (lambda r: (r.get("n"), r.get("failed"), r.get("max")))(one(ky, what="refused after revoke (edge)")) == (1, 1, 1000), ky)
 check("Q9: the wire refused it too", one(ky, what="refused after revoke (wire)").get("max") == 3000, ky)
 
-cl = rows("computer_load")
-check("Q10: peak gauges per host and bucket", (lambda r: (r.get("open_journals"), r.get("journal_bytes"), r.get("held_frames"), r.get("busy_runners")))(one(cl, host_id="h1", time="2026-10-14 03:20:00")) == (5, 12000, 2, 2), cl)
+cl = [dict(r, time=parse(r["time"])) for r in rows("computer_load")]
+check("Q10: peak gauges per host and bucket", (lambda r: (r.get("open_journals"), r.get("journal_bytes"), r.get("held_frames"), r.get("busy_runners")))(one(cl, host_id="h1", time=parse("2026-10-14 03:20:00"))) == (5, 12000, 2, 2), cl)
 
 hpr = rows("hot_path", org_id="o150", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
 hpv = lambda surface, metric, *keys: tuple(one(hpr, surface=surface, metric=metric).get(k) for k in keys)  # noqa: E731

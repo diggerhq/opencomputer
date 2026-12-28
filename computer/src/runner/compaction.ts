@@ -17,7 +17,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DataOf } from '../telemetry/catalog.js';
 import type { ErrorType } from '../telemetry/envelope.js';
-import { fmtDuration } from './format.js';
+import { COMPACTING, compactedTitle } from '../../contracts/slack/tool-titles.js';
 import type { HarnessEvent } from './harness/types.js';
 import type { TaskSink } from './thinking.js';
 
@@ -45,8 +45,6 @@ interface Active {
   summaryChars?: number;
 }
 
-const kTokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
-
 export class Compaction {
   private active?: Active;
 
@@ -57,6 +55,11 @@ export class Compaction {
     private busy: () => boolean,
     private now: () => number = Date.now,
   ) {}
+
+  /** One is running: a message waits for it, as stopping it would only start it again (`!!`, the API's `interrupt`). */
+  get running(): boolean {
+    return !!this.active && this.active.before === undefined;
+  }
 
   /** Every harness record, before Session handles it. */
   observe(e: HarnessEvent) {
@@ -79,7 +82,7 @@ export class Compaction {
     this.active = a;
     if (!a.paused) return;
     this.sink.closeRun(); // its own card, not a step of the tool calls before it
-    this.sink.setTask({ id: a.id, title: 'Compacting the conversation…', status: 'in_progress' });
+    this.sink.setTask({ id: a.id, title: COMPACTING, status: 'in_progress' });
   }
 
   private boundary(end: { trigger?: string; before?: number; durationMs?: number }) {
@@ -101,9 +104,8 @@ export class Compaction {
     }
     const ms = this.now() - a.started;
     if (a.paused) {
-      const tokens = after ? `${kTokens(a.before)} → ${kTokens(after)}` : kTokens(a.before);
       // Replaced whole: the running timer goes; a closed card shows its title, so the time is in it.
-      this.sink.setTask({ id: a.id, title: `Compacted ${tokens} tokens in ${fmtDuration(ms)}`, status: 'complete' });
+      this.sink.setTask({ id: a.id, title: compactedTitle(a.before, after, ms), status: 'complete' });
       this.sink.closeRun();
     }
     this.report({

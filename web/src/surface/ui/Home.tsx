@@ -20,7 +20,7 @@ import { TitleMk } from './Mark'
 import { COMPOSER, IN, MEASURE } from './pane-classes'
 import { SettingsPickers } from './SettingsPickers'
 import { StartAs } from './StartAs'
-import { BOT_PLACEHOLDER } from './start-thread'
+import { BOT_PLACEHOLDER, tellPlaceholder } from './start-thread'
 
 // Home (design 026 4.2): what waits for the person as small rows, and at the foot the box, placed
 // and drawn as a thread's is. A row opens the conversation where it came from; its chevron opens
@@ -146,14 +146,14 @@ function Box() {
     <Composer
       draftKey="new"
       placeholder={
-        target ? `Tell ${target.title || 'it'}…` : bot ? BOT_PLACEHOLDER : 'A question, a fix, or something bigger'
+        target ? tellPlaceholder(target.title) : bot ? BOT_PLACEHOLDER : 'A question, a fix, or something bigger'
       }
       className={COMPOSER}
       // The start box is its composer: New lands in it.
       // eslint-disable-next-line jsx-a11y/no-autofocus
       autoFocus
       onSend={(text) => {
-        if (!target) return void surface.start(text, { open: true, draftKey: 'new', bot, settings })
+        if (!target) return void (bot ? surface.startBot(text, { settings }) : surface.start(text, { open: true, draftKey: 'new', settings }))
         // The files of the start box were uploaded for a new thread: the send takes them to this one.
         surface.send(target.id, text, { draftKey: 'new' })
         surface.toast({ text: `Sent to ${target.title || 'the thread'}` })

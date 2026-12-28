@@ -26,7 +26,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { log } from '../../log.js';
 import type { CheckoutResult } from '../../protocol.js';
 import {
-  cloneRepo, errText, fetchSucceeded, holding, isClone, prepareInBackground, safeKey, serial, workspacePrepared,
+  cloneRepo, errText, fetchSucceeded, holding, isClone, prepareInBackground, serial, storageNames, workspacePrepared,
 } from '../../workspaces/clones.js';
 import { type Definition, isLazy, loadDefinition, workspacesEnabled } from '../../workspaces/definition.js';
 import { findRepo, type ForkInfo } from '../../workspaces/fork.js';
@@ -34,7 +34,7 @@ import { FORK_FILE } from '../../workspaces/idle.js';
 import { memorySection } from '../../workspaces/memory.js';
 import { refsForStart, type StartRefs } from '../../workspaces/refresh.js';
 import { repoIndex } from '../../workspaces/repo-index.js';
-import { rows, type ScriptRunner } from '../../workspaces/script-runner.js';
+import { rows, ScriptError, type ScriptRunner } from '../../workspaces/script-runner.js';
 import { CLONES, type Mounts, WORKSPACE } from './mounts.js';
 import type { AsRunner } from './podman.js';
 import type { Bind } from './podman-args.js';
@@ -97,7 +97,7 @@ function rootFiles(def: Definition, checkedOut: string[]): TarFile[] {
 
 export function sandboxWorkspaces(d: WorkspaceDeps) {
   const { mounts: m } = d;
-  const branchOf = (r: SandboxRecord) => `sp/${safeKey(r.key)}`;
+  const branchOf = (r: SandboxRecord) => `sp/${storageNames(r).dir}`;
   const need = (id: string) => {
     const r = d.records.get(id);
     if (!r) throw new Error(`no sandbox record ${id}`);
@@ -140,7 +140,7 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
   const mount = (id: string, pid: number, person: string, b: Bind[]) => m.applyMounts(id, pid, person, b);
 
   /** One run of ws-add.sh in the thread's container for all of `names`: what was added, why the rest was not, and the refs it was made from. Never rejects. */
-  async function add(r: SandboxRecord, id: string, names: string[], def: Definition): Promise<{ added: Repos; failed: Map<string, string>; refs?: StartRefs }> {
+  async function add(r: SandboxRecord, id: string, names: string[], def: Definition): Promise<{ added: Repos; failed: Map<string, string>; refs?: StartRefs; timedOut?: boolean }> {
     const added: Repos = {};
     const failed = new Map<string, string>();
     if (!names.length) return { added, failed };
@@ -160,7 +160,7 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
         out = rows(await d.scripts(id).run('ws-add.sh', [CLONES, WORKSPACE, branchOf(r), fetch ? '1' : '0', ...args], { timeoutMs: ADD_TIMEOUT_MS }));
       } catch (e) {
         for (const name of names) failed.set(name, errText(e));
-        return { added, failed, refs };
+        return { added, failed, refs, timedOut: e instanceof ScriptError && e.killed };
       }
       for (const [name, clone] of clones) {
         const [status, ...f] = out.get(name) ?? [];
@@ -179,7 +179,7 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
 
   /** The session's copy of the record, in the shape a fork's record has always had. */
   const forkFile = (r: SandboxRecord, all: Repos, ms: number): TarFile => {
-    const info: ForkInfo = { key: r.key, owner: r.person, createdAt: r.createdAt, ms, repos: all };
+    const info: ForkInfo = { key: r.key, ...(r.codexName && { codexName: r.codexName }), owner: r.person, createdAt: r.createdAt, ms, repos: all };
     return { name: FORK_FILE, text: JSON.stringify(info, null, 2) + '\n' };
   };
   /** Files into the workspace's root: unpacked in the thread's container, as the session's user. */
@@ -191,7 +191,7 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
    * `names` (those `repos` gave this start, mounted already), then `.fork.json` and the root files. Resolves with the
    * record, now with `repos`, and how the worktrees were made. Rejects when the root files could not be written.
    */
-  async function prepare(id: string, names: string[]): Promise<{ record: SandboxRecord; times: AddTimes }> {
+  async function prepare(id: string, names: string[], o: { failOnTimeout?: boolean } = {}): Promise<{ record: SandboxRecord; times: AddTimes }> {
     return serial(`sandbox:${id}`, async () => {
       const r = need(id);
       const def = loadDefinition();
@@ -199,9 +199,13 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
       // Nothing here waits on a clone (work 056): eager repositories still missing are cloned in the background.
       if (!workspacePrepared(person) || def.repos.some((x) => !x.unpublished && !isLazy(x) && !cloned(r.person, x.name))) prepareInBackground(person);
       const t0 = Date.now();
-      const { added, failed, refs } = await add(r, id, names, def);
+      const { added, failed, refs, timedOut } = await add(r, id, names, def);
       const addMs = Date.now() - t0;
       for (const [name, why] of failed) log.warn(`workspaces: ${name} left out of ${r.key}: ${why}`);
+      // Work 216: ws-add ran out its time in this container, so the unpack below (the same script) would most likely too,
+      // holding the turn another ADD_TIMEOUT_MS. A spare's bind fails now (`failOnTimeout`): its caller discards the spare and
+      // starts the thread cold at once. A cold start has nothing to fall back to, so it goes on without the worktrees, as before.
+      if (timedOut && o.failOnTimeout) throw new Error(`worktrees for ${r.key} timed out after ${addMs} ms; not unpacking into the same container`);
       // A thread whose workspace was pruned (work 183): its worktrees as they were after its last turn.
       if (d.restore && Object.keys(added).length) await d.restore(id, r, Object.keys(added));
       await unpack(id, r, [forkFile(r, added, addMs), ...rootFiles(def, Object.keys(added))]);

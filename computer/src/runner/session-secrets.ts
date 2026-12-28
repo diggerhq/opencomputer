@@ -30,7 +30,7 @@ import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs
 import path from 'node:path';
 import { tool } from './tool.js';
 import { z } from 'zod';
-import type { SecretRequest, SessionSecret } from '../protocol.js';
+import type { SecretRequest, SessionSecret, SessionSpec } from '../protocol.js';
 import { secretNameProblem } from '../secret-names.js';
 import { errorText } from '../log.js';
 
@@ -43,12 +43,12 @@ const MIN_LINE = 16;
 
 /**
  * The session's own variables, for `base`: commits authored by its initiator
- * (the app identity commits them), its key, and SP_SESSION_ID, its public id
- * (the key while it has none, as host/api-host.ts names it), which the knowledge
- * repository's hooks/knowledge/prepare-commit-msg puts in a `Session:` trailer.
+ * (the app identity commits them), and SP_SESSION_ID, its public id, which the
+ * knowledge repository's hooks/knowledge/prepare-commit-msg puts in a `Session:`
+ * trailer. SP_SESSION_KEY is the same id under its old name, for scripts that read it.
  */
-export function sessionVars(s: { key: string; sessionId?: string; owner: { gitName: string; gitEmail: string } }): Record<string, string> {
-  return { GIT_AUTHOR_NAME: s.owner.gitName, GIT_AUTHOR_EMAIL: s.owner.gitEmail, SP_SESSION_KEY: s.key, SP_SESSION_ID: s.sessionId ?? s.key };
+export function sessionVars(s: SessionSpec): Record<string, string> {
+  return { GIT_AUTHOR_NAME: s.owner.gitName, GIT_AUTHOR_EMAIL: s.owner.gitEmail, SP_SESSION_KEY: s.sessionId, SP_SESSION_ID: s.sessionId };
 }
 
 const quote = (v: string) => `'${v.replaceAll("'", `'\\''`)}'`;
@@ -161,15 +161,6 @@ export class SessionSecrets {
     let n = 0;
     for (const s of this.current) if (!s.variable) n = Math.max(n, Buffer.byteLength(s.value.trim()));
     return n;
-  }
-
-  private streaming?: ReturnType<SessionSecrets['stream']>;
-
-  /** Streamed text, redacted; a tail that could start a value waits for the next delta, or for `end`. */
-  filter(text: string, end: boolean): string {
-    this.streaming ??= this.stream();
-    const out = this.streaming.push(text);
-    return end ? out + this.streaming.flush() : out;
   }
 
   /** A filter for streamed text: redacts, and holds back a tail that could be the start of a value. */

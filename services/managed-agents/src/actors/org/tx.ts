@@ -26,10 +26,11 @@ import type { Sql } from "../../durable/sql.js";
 import { owed, type Owed } from "../../durable/outbox.js";
 import { FEED_TABLES, type FeedTable } from "./schema.js";
 import { NOTICE_RETRY_MS, WAKE_DEBOUNCE_MS } from "./limits.js";
-import { readSession, type Raw, type SessionRec } from "./records.js";
+import { isConversation, readSession, type Raw, type SessionRec } from "./records.js";
 import { audienceOf } from "./audience.js";
 import { summaryOf } from "./summary.js";
 import { refusalIsTheirs } from "./derive.js";
+import { HANDUP_CALL, HANDUP_CAUSE, handUpAhead } from "./hand-up.js";
 import { rowOf } from "./feed-rows.js";
 import { nameTrack } from "./legacy-projection.js";
 
@@ -78,8 +79,15 @@ export interface StartInput {
   /** Whose words the first input is. Default: the platform. */
   as?: Principal;
   attachments?: AttachmentMeta[];
+  /** Why the first input's turn runs, when it is not just its sender's message: a need's answer (`answer:<need>`). */
+  cause?: string;
   /** The run of a schedule the first input is of (design 027): its cause, and what its sender writes back to. */
   runId?: string;
+  /**
+   * Its row on its computer and nothing more: no runner comes up until an entry arrives. How a bot's conversation
+   * is made (design 028 3.4), which may be for a person who never writes to it.
+   */
+  idle?: true;
 }
 
 export interface NewSession {
@@ -114,6 +122,8 @@ export interface NewSession {
   runOf?: string | null;
   /** A bot (design 028). */
   bot?: boolean;
+  /** The key it is addressed by beneath its bot (design 028 3.2): a conversation. */
+  conversationKey?: string | null;
 }
 
 /** The body of the owed `Live.publish`: the range of feed versions. */
@@ -248,8 +258,8 @@ export class Tx {
     this.sql.exec(
       `INSERT INTO session (id, owner, owner_name, owner_email, origin, slack_thread_key, machine, role, created_at, created_by, title, title_by,
          writers, aside, metadata, blocked, revision, summary, create_hash, last_active_at, version, audience,
-         parent_session, position, placed_by, done_at, run_of, bot, bot_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         parent_session, position, placed_by, done_at, run_of, bot, bot_by, conversation_key)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       n.id,
       n.owner,
       n.ownerName ?? null,
@@ -278,6 +288,7 @@ export class Tx {
       n.runOf ?? null,
       n.bot ? 1 : 0,
       n.bot ? n.createdBy : null,
+      n.conversationKey ?? null,
     );
     if (n.parentSession) this.thing(n.parentSession);
     return readSession(this.sql, n.id)!;
@@ -337,9 +348,9 @@ export class Tx {
     if (extra.firstInput !== undefined) {
       // The same body the edge's own `accept` of this turn sends (http/api/session-routes.ts), so a duplicate's hash matches.
       const turn = { input: extra.firstInput, ifBusy: "queue", ...(extra.attachments?.length ? { attachments: extra.attachments } : {}) };
-      this.accept(sessionId, { id: extra.turnId ?? firstTurnId(sessionId), kind: "turn", body: turn, trace: extra.trace, runId: extra.runId, starts: true }, extra.as);
+      this.accept(sessionId, { id: extra.turnId ?? firstTurnId(sessionId), kind: "turn", body: turn, trace: extra.trace, runId: extra.runId, cause: extra.cause, starts: true }, extra.as);
     }
-    this.owe({ group: sessionId, key: `start:${sessionId}`, call: "Computer.start", body: { sessionId, harness: extra.harness, trace: extra.trace } });
+    this.owe({ group: sessionId, key: `start:${sessionId}`, call: "Computer.start", body: { sessionId, harness: extra.harness, trace: extra.trace, ...(extra.idle ? { idle: true } : {}) } });
   }
 
   /**
@@ -348,12 +359,16 @@ export class Tx {
    * `runId`: the run of a schedule it is the turn of. It goes on its own, not behind what else is owed the thread,
    * tried for less than RUN_PENDING_MAX_MS, and the sender writes back what became of it (schedule-result.ts).
    * `starts`: it is what the thread was started with, so its log takes it from whoever started it.
+   * `apart`: it goes in a line of its own, so that waiting for room in the inbox it holds nothing else owed the thread.
    */
-  accept(sessionId: string, entry: { id: string; kind: string; body: unknown; trace?: string; cause?: string; runId?: string; starts?: boolean }, as?: Principal): void {
+  accept(sessionId: string, entry: { id: string; kind: string; body: unknown; trace?: string; cause?: string; runId?: string; starts?: boolean; apart?: boolean }, as?: Principal): void {
     const run = entry.runId === undefined ? null : `run:${entry.runId}`;
     const cause = run ?? entry.cause;
+    const group = run ?? (entry.apart ? `apart:${sessionId}` : sessionId);
+    // Another turn for a bot's own thread while its feed holds what it was not told (design 028 4.2): that goes first.
+    if (entry.kind === "turn" && entry.cause !== HANDUP_CAUSE && handUpAhead(this, sessionId)) this.owe({ group, call: HANDUP_CALL, body: { sessionId, ahead: true } });
     this.owe({
-      group: run ?? sessionId,
+      group,
       ...(run === null ? {} : { key: run, schedule: NOTICE_RETRY_MS }),
       call: "SessionLog.accept",
       body: { sessionId, id: entry.id, kind: entry.kind, body: entry.body, ...(entry.trace ? { trace: entry.trace } : {}), ...(cause ? { cause } : {}), ...(entry.runId ? { runId: entry.runId } : {}), ...(entry.starts ? { starts: true } : {}), ...(as ? { principal: as } : {}) },
@@ -437,6 +452,8 @@ function wakeTargets(sql: Sql, n: number): string[] {
   const child = o?.session_id ? readSession(sql, o.session_id) : null;
   const parent = child?.parent_session ? readSession(sql, child.parent_session) : null;
   if (!o || !parent || parent.id === child!.id || parent.done_at !== null || o.by === `agent:${parent.id}`) return [];
+  // A conversation's turns reach its bot by the hand-up (design 028 4.2), not one wake each.
+  if (isConversation(sql, child!)) return [];
   return [parent.id];
 }
 

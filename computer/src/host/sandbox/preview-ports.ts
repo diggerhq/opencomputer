@@ -21,9 +21,13 @@
 //   previewed" until their sessions call `preview` again.
 // - `owed` are the names of removed sandboxes the gateway has not been heard
 //   to take away yet (previews.ts `forget`), each with the thread it was
-//   for: kept in the same file, so neither a gateway that is away nor a host
-//   restart leaves a public name behind. A name given to an entry again is
-//   not owed any more.
+//   for and the number it was registered with: kept in the same file, so
+//   neither a gateway that is away nor a host restart leaves a public name
+//   behind. A name given to an entry again is not owed any more.
+// - The number is what proves an owed name is still that registration
+//   (`registration`), also when the sandbox had no record left. An entry from
+//   before it was kept has only the thread, or nothing; the release before
+//   this one reads `name` and `from` and drops the number.
 // - The range holds none of the host's own ports (preview-proxy.ts
 //   `HOST_PORTS`); the unit test asserts it.
 
@@ -57,15 +61,29 @@ export interface PreviewPorts {
   /** Free every entry of a sandbox (Remove); how many there were. */
   releaseAll(id: string): number;
   all(): PreviewEntry[];
-  /** The gateway is to be told `name` is gone, for the thread `from` ('' when there was no record). */
+  /** The gateway is to be told `name` is gone, for the thread `from` ('' when there was no record). Called before the entry that holds `name` is freed: its number is kept. */
   owe(name: string, from: string): void;
   /** The gateway heard it, or the name is some entry's again. */
   settle(name: string): void;
   owed(): Owed[];
 }
 
-/** A removed sandbox's preview name, and the thread to say it for. */
-export interface Owed { name: string; from: string }
+/** A removed sandbox's preview name, the thread to say it for (its key or its `cs_` id; '' when there was no record), and the number the name was registered with. */
+export interface Owed { name: string; from: string; virtual?: number }
+
+/** What the host knows of whose an owed name was: `preview-cleanup`'s `registered` (protocol 9). */
+export type Registration = { port: number } | { sessionId: string } | { runnerKey: string } | null;
+
+/**
+ * The best proof there is of an owed name's registration. Its number first: the host gave it to that sandbox alone, while a
+ * session may have registered the name again since. `null`: nothing proves it, and the gateway keeps the name.
+ */
+export function registration(x: Owed): Registration {
+  if (x.virtual !== undefined) return { port: x.virtual };
+  // Entries from before the number was kept. W1b (design 029) removes these: every host has settled its own by then.
+  if (!x.from) return null;
+  return x.from.startsWith('cs_') ? { sessionId: x.from } : { runnerKey: x.from };
+}
 
 const inRange = (n: unknown, r: { first: number; last: number }): n is number => Number.isInteger(n) && (n as number) >= r.first && (n as number) <= r.last;
 
@@ -84,7 +102,7 @@ function read(file: string, range: { first: number; last: number }): { next: num
       if (!inRange(e?.virtual, range) || typeof e.id !== 'string' || !inRange(e.port, { first: 1, last: 65535 })) throw new Error('a bad entry');
       entries.push({ virtual: e.virtual, id: e.id, port: e.port, ...(typeof e.name === 'string' && { name: e.name }) });
     }
-    const owed = (Array.isArray(j.owed) ? (j.owed as Partial<Owed>[]) : []).flatMap((x) => (typeof x?.name === 'string' && typeof x.from === 'string' ? [{ name: x.name, from: x.from }] : []));
+    const owed = (Array.isArray(j.owed) ? (j.owed as Partial<Owed>[]) : []).flatMap((x) => (typeof x?.name === 'string' && typeof x.from === 'string' ? [{ name: x.name, from: x.from, ...(inRange(x.virtual, range) && { virtual: x.virtual }) }] : []));
     return { next: inRange(j.next, range) ? j.next : range.first, entries, owed };
   } catch (e) {
     log.warn(`preview ports: ${file} not read (${(e as Error)?.message ?? e}); starting empty`);
@@ -99,12 +117,11 @@ export function previewPorts(file: string, range: { first: number; last: number 
   let next = loaded.next;
   const byVirtual = new Map<number, PreviewEntry>();
   for (const e of loaded.entries) byVirtual.set(e.virtual, e);
-  const owed = new Map(loaded.owed.map((x) => [x.name, x.from]));
-  const list = () => [...owed].map(([name, from]) => ({ name, from }));
+  const owed = new Map(loaded.owed.map((x) => [x.name, x]));
 
   function save() {
     const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ next, entries: [...byVirtual.values()], ...(owed.size > 0 && { owed: list() }) }, null, 1) + '\n', { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify({ next, entries: [...byVirtual.values()], ...(owed.size > 0 && { owed: [...owed.values()] }) }, null, 1) + '\n', { mode: 0o600 });
     renameSync(tmp, file);
   }
   const find = (f: (e: PreviewEntry) => boolean) => [...byVirtual.values()].find(f);
@@ -150,12 +167,13 @@ export function previewPorts(file: string, range: { first: number; last: number 
     },
     all: () => [...byVirtual.values()],
     owe(name, from) {
-      owed.set(name, from);
+      const virtual = find((e) => e.name === name)?.virtual;
+      owed.set(name, { name, from, ...(virtual !== undefined && { virtual }) });
       save();
     },
     settle(name) {
       if (owed.delete(name)) save();
     },
-    owed: list,
+    owed: () => [...owed.values()],
   };
 }

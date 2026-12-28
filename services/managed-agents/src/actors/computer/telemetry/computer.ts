@@ -24,8 +24,10 @@ export interface HostAttachment {
   version?: string;
   /** When its hello arrived (work 054: a connection's lifetime). */
   connectedAt?: number;
-  /** The hello's `protocol`, as the host said it: what is agreed is worked out when read, by the build that reads it (ci-link.ts `socketProtocol`). */
+  /** The hello's `protocol`, as the host said it. */
   hostProtocol?: number;
+  /** The protocol this socket's frames are in, fixed at its hello for as long as it lives: a later build reads them by this, not by what it speaks itself. Absent: from before 9 (ci-link.ts `socketProtocol`). */
+  format?: number;
   /** Written before `hostProtocol`: what the build of that time agreed on, which may be less than the host speaks. */
   protocol?: number;
   /** The hello's `features` (work 077: 2, `model-proxy`). */

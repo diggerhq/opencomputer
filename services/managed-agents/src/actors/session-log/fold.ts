@@ -232,7 +232,8 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
       if (callId) store.closeTool(callId);
       return;
     }
-    case "ask.opened": {
+    case "ask.opened":
+    case "ask.updated": {
       const ask = normalizeAsk(data.ask, sessionId, turnId, event.createdAt);
       if (!ask.id) return;
       const existing = store.ask(ask.id);

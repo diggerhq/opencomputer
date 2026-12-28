@@ -1,6 +1,6 @@
 // The API's reads of schedules and their runs (design 027 8.3). Who reads a thread reads them.
 
-import { byOf, type Principal } from "../../auth/principal.js";
+import type { Principal } from "../../auth/principal.js";
 import type { RunStatus, Schedule, ScheduleRun, ScheduleStatus } from "../../api-objects/schedule.js";
 import { cursor } from "../../durable/cursor.js";
 import type { Refusal, Reply } from "../../durable/rpc-reply.js";
@@ -9,7 +9,7 @@ import type { RunsQuery, SchedulesQuery } from "./contract.js";
 import { readSession } from "./records.js";
 import { readRun, readSchedule, runObject, scheduleObject, type RunRec, type ScheduleRec } from "./schedule-rows.js";
 import { refusal } from "./sessions.js";
-import { seesSession } from "./who-may.js";
+import { memberSees, seesSession } from "./who-may.js";
 
 const STATUSES: ScheduleStatus[] = ["active", "paused", "ended"];
 const RUN_STATUSES: RunStatus[] = ["pending", "running", "quiet", "reported", "failed", "skipped", "missed"];
@@ -54,8 +54,9 @@ export function listSchedules(sql: Sql, p: Principal, q: SchedulesQuery): Reply<
     where.push("s.id IN (WITH RECURSIVE under(id) AS (SELECT ? UNION SELECT c.id FROM session c JOIN under ON c.parent_session = under.id) SELECT id FROM under)");
     args.push(p.session ?? "");
   } else if (p.kind !== "platform") {
-    where.push("(s.audience = 'org' OR s.owner = ? OR EXISTS (SELECT 1 FROM json_each(s.writers) WHERE value = ?))");
-    args.push(p.subject, byOf(p));
+    const sees = memberSees(p, "s");
+    where.push(sees.sql);
+    args.push(...sees.args);
   }
   if (q.owner !== undefined && q.owner !== "anyone") {
     if (q.owner !== "me" && !/^usr_[0-9a-z]{1,64}$/.test(q.owner)) return invalid("owner", "owner is me, anyone or a member id.");

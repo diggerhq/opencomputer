@@ -153,7 +153,7 @@ describe('Session with the fork compaction', () => {
 
   it('a new conversation is resumed only once it has begun: before that there is nothing under its id', async () => {
     const turn = { saved: false, over: false, message: async () => 'Write your Doc.' } as unknown as DocTurn;
-    const none = { read: async () => {}, before: (t: string) => t, lost() {}, docTurn: () => turn, stillBot: async () => true };
+    const none = { read: async () => {}, before: (t: string) => t, lost() {}, is: 'self', docTurn: () => turn, mayStartAnew: async () => 'yes' };
     const { s, live, fork, settle } = await setup({ start: none as unknown as StartBlockType });
     await s.send('do it', 'U');
     live().feed(start(5_000));

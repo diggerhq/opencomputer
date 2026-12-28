@@ -10,7 +10,8 @@
 import { randomUUID } from 'node:crypto';
 import { CloudError, type CloudApi, type CloudCall } from './cloud.js';
 import { type MutationArgs, type MutationName, mutationRequest } from './mutation-table.js';
-import { isSlackSpec, type RoleSpec, type SessionSpec } from '../protocol.js';
+import type { RoleSpec, SessionSpec } from '../protocol.js';
+import { renderTarget } from './spec-view.js';
 import type { ToolCall, ToolResult } from './tool.js';
 
 export interface WorkSession {
@@ -23,8 +24,9 @@ export interface WorkSession {
 
 /** The session a runner is bound to, as its tools speak for it. */
 export function workSession(s: SessionSpec | undefined): WorkSession {
-  if (!s?.sessionId) throw new Error('this session has no id on the API yet');
-  return { id: s.sessionId, role: s.role, ...(isSlackSpec(s) && s.teamId && s.threadTs && { slackThread: `${s.teamId}:${s.channel}:${s.threadTs}` }) };
+  if (!s) throw new Error('this session has no id on the API yet');
+  const to = renderTarget(s);
+  return { id: s.sessionId, role: s.role, ...(to && { slackThread: `${to.team}:${to.channel}:${to.threadTs}` }) };
 }
 
 export interface Work {

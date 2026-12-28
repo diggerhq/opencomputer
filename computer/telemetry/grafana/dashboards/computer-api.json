@@ -77,6 +77,7 @@
           "rawSql": "SELECT * FROM (\nSELECT $__timeInterval(occurred_at) AS time, if(event_name = 'sessionlog.append', 'DO time per journal batch p95', 'DO time per API write p95') AS metric, quantile(0.95)(if(event_name = 'sessionlog.append', JSONExtractInt(data, 'do_ack_ms'), JSONExtractInt(data, 'do_ms'))) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('sessionlog.append', 'computer.write') LIMIT 1 BY event_id) WHERE (event_name = 'sessionlog.append' AND JSONHas(data, 'do_ack_ms')) OR (event_name = 'computer.write' AND JSONHas(data, 'do_ms')) GROUP BY time, metric\nUNION ALL\nSELECT toStartOfHour(occurred_at) AS time, if(event_name = 'dispatch.sent', 'Slack dispatch wait p95: busy − quiet (hourly)', 'K1 p95: busy − quiet (hourly)') AS metric,\n  if(countIf(busy) > 0 AND countIf(NOT busy) > 0, quantileIf(0.95)(ms, busy) - quantileIf(0.95)(ms, NOT busy), NULL) AS value\nFROM (SELECT occurred_at, event_name, if(event_name = 'dispatch.sent', JSONExtractInt(data, 'wait_ms'), toInt64(duration_ms)) AS ms,\n  (org_id, toStartOfMinute(occurred_at)) IN (SELECT DISTINCT org_id, toStartOfMinute(occurred_at) FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('sessionlog.append') LIMIT 1 BY event_id) WHERE org_id != '') AS busy FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('dispatch.sent', 'ack.done') AND NOT synthetic LIMIT 1 BY event_id))\nGROUP BY time, metric\n) ORDER BY time"
         }
       ],
+      "interval": "1h",
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
@@ -89,6 +90,10 @@
             },
             "thresholdsStyle": {
               "mode": "line+area"
+            },
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
             }
           },
           "thresholds": {
@@ -105,7 +110,127 @@
             ]
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p\\d+"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warm"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* resume"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p50.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       },
       "description": "Optimize the Computer DO when any line stays above 100 ms (n ≥ 50 batches, 20 writes, 20 dispatches per side over 3 h; the same verdict: Tinybird `optimize_checks`). Why 100 ms: the host flushes a streaming session's journal every 100 ms, so a DO that spends 100 ms or more on each batch (`do_ack_ms`: frame received → ack sent) or API write (`do_ms`) is handling them back to back and starts to queue everything else, including Slack. The busy − quiet lines are the direct test: p95 Slack dispatch wait (`dispatch.sent` wait_ms) and K1 in org-minutes when journal batches reached that org's DO, minus minutes when none did, per hour (both sides need samples in the hour); 100 ms (K1: 100 ms) is 10% of the K1 budget (1 s). Caveat: Workers clocks stand still during synchronous code, so do_* counts awaits (storage, the SessionLog RPC, the per-session chain), not CPU; DO CPU is Cloudflare's GraphQL analytics (the manual CPU check in the 084 instrumentation answers). Busy ms per org-minute (threshold 30000) and the span breakdown are in the DO load row below."
     },
@@ -136,6 +261,7 @@
           "rawSql": "SELECT * FROM (\nSELECT $__timeInterval(occurred_at) AS time, 'SessionLog append p95 (append_ms)' AS metric, quantile(0.95)(JSONExtractInt(data, 'append_ms')) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('sessionlog.append') LIMIT 1 BY event_id) WHERE JSONExtractString(data, 'refused') = '' GROUP BY time, metric\nUNION ALL\nSELECT $__timeInterval(occurred_at) AS time, 'commit lag p95: host sent → journal-ack (commit_ms)' AS metric, quantile(0.95)(JSONExtractInt(data, 'commit_ms')) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('mirror.ack') LIMIT 1 BY event_id) WHERE 1 GROUP BY time, metric\n) ORDER BY time"
         }
       ],
+      "interval": "1h",
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
@@ -148,6 +274,10 @@
             },
             "thresholdsStyle": {
               "mode": "line+area"
+            },
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
             }
           },
           "thresholds": {
@@ -164,7 +294,127 @@
             ]
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p\\d+"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warm"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* resume"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p50.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       },
       "description": "Optimize the SessionLog append path when either line stays above 200 ms (n ≥ 50 over 3 h; commit uses 200 ms). Why: 200 ms is two 100 ms flush windows. While an append takes longer than that, the host has the next batch ready before the last one is acknowledged, so batches pile up per session and every API reader and wire client sees events late. `append_ms` is the DO → SessionLog round trip (refused appends excluded); `commit_ms` is the host's view: oldest covered batch sent → journal-ack received."
     },
@@ -254,6 +504,7 @@
           "rawSql": "SELECT * FROM (\nSELECT $__timeInterval(occurred_at) AS time, 'urgent batches: newest event age at send p95' AS metric, quantile(0.95)(JSONExtractInt(data, 'newest_age_ms')) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('mirror.batch') LIMIT 1 BY event_id) WHERE JSONExtractBool(data, 'urgent') GROUP BY time, metric\nUNION ALL\nSELECT $__timeInterval(occurred_at) AS time, 'flushed batches: oldest event age at send p95' AS metric, quantile(0.95)(JSONExtractInt(data, 'oldest_age_ms')) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('mirror.batch') LIMIT 1 BY event_id) WHERE NOT JSONExtractBool(data, 'urgent') GROUP BY time, metric\n) ORDER BY time"
         }
       ],
+      "interval": "1h",
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
@@ -266,6 +517,10 @@
             },
             "thresholdsStyle": {
               "mode": "line+area"
+            },
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
             }
           },
           "thresholds": {
@@ -282,7 +537,127 @@
             ]
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p\\d+"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warm"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* resume"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p50.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       },
       "description": "Optimize the runner's journal writer when the urgent line stays above 50 ms (n ≥ 50 over 3 h). Urgent batches (turn end, ask, status) skip the 100 ms flush wait, so their newest event's age at send is the runner's append + fold + outbox + host hop with no deliberate delay; 50 ms is an eighth of the K3 warm budget (400 ms). The flushed line includes up to 100 ms of intended wait and is context only. Not in production telemetry: the runner's own append and fold time per turn; that cost is measured by CI `npm run perf-check` (turn CPU v3 vs v4 vs v4 with a client), whose gate is the Slack-visible p50, not CPU."
     },
@@ -326,6 +701,7 @@
           "rawSql": "SELECT $__timeInterval(minute) AS time, quantile(0.95)(busy_ms) AS `busy ms per org-minute p95`, max(busy_ms) AS `max` FROM (\n  SELECT org_id, toStartOfMinute(occurred_at) AS minute,\n    sumIf(greatest(JSONExtractInt(data, 'do_ack_ms') - JSONExtractInt(data, 'do_chain_wait_ms'), 0), event_name = 'sessionlog.append') + sumIf(JSONExtractInt(data, 'do_ms'), event_name = 'computer.write') AS busy_ms\n  FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('sessionlog.append', 'computer.write') LIMIT 1 BY event_id) WHERE org_id != '' GROUP BY org_id, minute)\nGROUP BY time ORDER BY time"
         }
       ],
+      "interval": "1h",
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
@@ -338,6 +714,10 @@
             },
             "thresholdsStyle": {
               "mode": "line+area"
+            },
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
             }
           },
           "thresholds": {
@@ -354,7 +734,127 @@
             ]
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p\\d+"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warm"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* resume"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p50.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       },
       "description": "Above 30000 ms (half of every minute) one org's DO spends most of its time awaiting journal and write work. Await time, not CPU (see check 1)."
     },
@@ -385,6 +885,7 @@
           "rawSql": "SELECT $__timeInterval(occurred_at) AS time, avg(JSONExtractInt(data, 'do_chain_wait_ms')) AS chain_wait, avg(JSONExtractInt(data, 'do_pre_ms')) AS pre, avg(JSONExtractInt(data, 'append_ms')) AS append,\n  avg(JSONExtractInt(data, 'do_post_ms')) AS post FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('sessionlog.append') LIMIT 1 BY event_id) GROUP BY time ORDER BY time"
         }
       ],
+      "interval": "1h",
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
@@ -394,10 +895,134 @@
             "fillOpacity": 40,
             "stacking": {
               "mode": "normal"
+            },
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p\\d+"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warm"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* resume"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p50.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       },
       "description": "chain_wait: behind the session's earlier batches; pre: received → append RPC sent; append: the SessionLog round trip; post: answered → row updated and ack sent."
     },
@@ -428,6 +1053,7 @@
           "rawSql": "SELECT toStartOfHour(occurred_at) AS time, if(event_name = 'dispatch.sent', 'Slack dispatch wait p95: busy − quiet (hourly)', 'K1 p95: busy − quiet (hourly)') AS metric,\n  if(countIf(busy) > 0 AND countIf(NOT busy) > 0, quantileIf(0.95)(ms, busy) - quantileIf(0.95)(ms, NOT busy), NULL) AS value\nFROM (SELECT occurred_at, event_name, if(event_name = 'dispatch.sent', JSONExtractInt(data, 'wait_ms'), toInt64(duration_ms)) AS ms,\n  (org_id, toStartOfMinute(occurred_at)) IN (SELECT DISTINCT org_id, toStartOfMinute(occurred_at) FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('sessionlog.append') LIMIT 1 BY event_id) WHERE org_id != '') AS busy FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('dispatch.sent', 'ack.done') AND NOT synthetic LIMIT 1 BY event_id))\nGROUP BY time, metric"
         }
       ],
+      "interval": "1h",
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
@@ -440,6 +1066,10 @@
             },
             "thresholdsStyle": {
               "mode": "line+area"
+            },
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
             }
           },
           "thresholds": {
@@ -456,7 +1086,127 @@
             ]
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p\\d+"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warm"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* resume"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p50.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -499,6 +1249,7 @@
           "rawSql": "SELECT $__timeInterval(occurred_at) AS time, quantile(0.5)(JSONExtractInt(data, 'append_ms')) AS p50, quantile(0.95)(JSONExtractInt(data, 'append_ms')) AS p95, max(JSONExtractInt(data, 'append_ms')) AS max\nFROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('sessionlog.append') LIMIT 1 BY event_id) GROUP BY time ORDER BY time"
         }
       ],
+      "interval": "1h",
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
@@ -508,10 +1259,134 @@
             "fillOpacity": 0,
             "stacking": {
               "mode": "none"
+            },
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p\\d+"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warm"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* resume"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p50.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -672,6 +1547,7 @@
           "rawSql": "SELECT * FROM (\nSELECT $__timeInterval(occurred_at) AS time, '1 host sent (oldest in batch)' AS metric, quantile(0.95)(JSONExtractInt(data, 'oldest_age_ms')) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('mirror.batch') LIMIT 1 BY event_id) WHERE 1 GROUP BY time, metric\nUNION ALL\nSELECT $__timeInterval(occurred_at) AS time, '2 DO committed (newest acked)' AS metric, quantile(0.95)(JSONExtractInt(data, 'age_ms')) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('mirror.ack') LIMIT 1 BY event_id) WHERE 1 GROUP BY time, metric\nUNION ALL\nSELECT $__timeInterval(occurred_at) AS time, '2b blue commit lag (max per append)' AS metric, quantile(0.95)(JSONExtractInt(data, 'commit_lag_ms_max')) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('sessionlog.append') LIMIT 1 BY event_id) WHERE 1 GROUP BY time, metric\nUNION ALL\nSELECT $__timeInterval(occurred_at) AS time, '3 API reader (oldest delivered)' AS metric, quantile(0.95)(JSONExtractInt(data, 'oldest_age_ms')) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('httpapi.request') LIMIT 1 BY event_id) WHERE JSONExtractInt(data, 'events') > 0 GROUP BY time, metric\nUNION ALL\nSELECT $__timeInterval(occurred_at) AS time, '4 wire socket (oldest written)' AS metric, quantile(0.95)(JSONExtractInt(data, 'oldest_age_ms')) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('wire.flush') LIMIT 1 BY event_id) WHERE 1 GROUP BY time, metric\n) ORDER BY time"
         }
       ],
+      "interval": "1h",
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
@@ -684,6 +1560,10 @@
             },
             "thresholdsStyle": {
               "mode": "line+area"
+            },
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
             }
           },
           "thresholds": {
@@ -700,7 +1580,127 @@
             ]
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p\\d+"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warm"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* resume"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p50.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       },
       "description": "Each hop's p95 age of an event (now − its createdAt on the runner). Runner and Cloudflare clocks differ, so blue-side ages carry the skew. The alert fires when the DO-committed or wire-socket p95 is above 2000 ms for 15 min. Per turn: the `freshness` endpoint with `per_turn`."
     },
@@ -786,6 +1786,7 @@
           "rawSql": "SELECT * FROM (\nSELECT $__timeInterval(occurred_at) AS time, concat('edge ', JSONExtractString(data, 'route')) AS metric, quantile(0.95)(duration_ms) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('edge.request') AND NOT synthetic LIMIT 1 BY event_id) WHERE 1 GROUP BY time, metric\nUNION ALL\nSELECT $__timeInterval(occurred_at) AS time, concat('blue DO ', JSONExtractString(data, 'route')) AS metric, quantile(0.95)(JSONExtractInt(data, 'do_ms')) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('httpapi.request') AND NOT synthetic LIMIT 1 BY event_id) WHERE JSONHas(data, 'do_ms') GROUP BY time, metric\n) ORDER BY time"
         }
       ],
+      "interval": "1h",
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
@@ -795,10 +1796,134 @@
             "fillOpacity": 0,
             "stacking": {
               "mode": "none"
+            },
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p\\d+"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warm"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* resume"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p50.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -959,6 +2084,7 @@
           "rawSql": "SELECT * FROM (\nSELECT $__timeInterval(occurred_at) AS time, 'relay attach (request → attached queued)' AS metric, quantile(0.95)(JSONExtractInt(data, 'attach_ms')) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('wire.attach') LIMIT 1 BY event_id) WHERE 1 GROUP BY time, metric\nUNION ALL\nSELECT $__timeInterval(occurred_at) AS time, 'opc attach (socket open → first frame drawn)' AS metric, quantile(0.95)(JSONExtractInt(data, 'attach_ms')) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('cli.attach') LIMIT 1 BY event_id) WHERE 1 GROUP BY time, metric\nUNION ALL\nSELECT $__timeInterval(occurred_at) AS time, 'opc reconnect gap' AS metric, quantile(0.95)(JSONExtractInt(data, 'gap_ms')) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('cli.attach') LIMIT 1 BY event_id) WHERE JSONExtractBool(data, 'reconnect') GROUP BY time, metric\nUNION ALL\nSELECT $__timeInterval(occurred_at) AS time, 'ticket mint' AS metric, quantile(0.95)(duration_ms) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('ticket.minted') LIMIT 1 BY event_id) WHERE 1 GROUP BY time, metric\n) ORDER BY time"
         }
       ],
+      "interval": "1h",
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
@@ -968,10 +2094,134 @@
             "fillOpacity": 0,
             "stacking": {
               "mode": "none"
+            },
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p\\d+"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warm"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* resume"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p50.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -1230,6 +2480,7 @@
           "rawSql": "SELECT $__timeInterval(occurred_at) AS time, JSONExtractString(data, 'client_version') AS metric, quantile(0.95)(JSONExtractInt(data, 'first_output_ms')) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('cli.turn') LIMIT 1 BY event_id) WHERE JSONHas(data, 'first_output_ms') GROUP BY time, metric"
         }
       ],
+      "interval": "1h",
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
@@ -1239,10 +2490,134 @@
             "fillOpacity": 0,
             "stacking": {
               "mode": "none"
+            },
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p\\d+"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warm"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* resume"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p50.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -1272,6 +2647,7 @@
           "rawSql": "SELECT * FROM (\nSELECT $__timeInterval(occurred_at) AS time, concat('round trip ', JSONExtractString(data, 'kind')) AS metric, quantile(0.95)(JSONExtractInt(data, 'round_trip_ms')) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('cli.control') LIMIT 1 BY event_id) WHERE 1 GROUP BY time, metric\nUNION ALL\nSELECT $__timeInterval(occurred_at) AS time, concat('applied ', JSONExtractString(data, 'kind')) AS metric, quantile(0.95)(JSONExtractInt(data, 'applied_ms')) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('cli.control') LIMIT 1 BY event_id) WHERE JSONHas(data, 'applied_ms') GROUP BY time, metric\nUNION ALL\nSELECT $__timeInterval(occurred_at) AS time, 'render lag (slow draws)' AS metric, quantile(0.95)(JSONExtractInt(data, 'lag_ms')) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('cli.render') LIMIT 1 BY event_id) WHERE 1 GROUP BY time, metric\n) ORDER BY time"
         }
       ],
+      "interval": "1h",
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
@@ -1281,10 +2657,134 @@
             "fillOpacity": 0,
             "stacking": {
               "mode": "none"
+            },
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p\\d+"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warm"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* resume"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p50.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -1395,6 +2895,7 @@
           "rawSql": "SELECT $__timeInterval(occurred_at) AS time, concat(surface, ' ', JSONExtractString(data, 'method')) AS metric, quantile(0.95)(duration_ms) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('api.write') LIMIT 1 BY event_id) WHERE 1 GROUP BY time, metric"
         }
       ],
+      "interval": "1h",
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
@@ -1404,10 +2905,134 @@
             "fillOpacity": 0,
             "stacking": {
               "mode": "none"
+            },
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p\\d+"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warm"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* resume"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p50.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -1437,6 +3062,7 @@
           "rawSql": "SELECT $__timeInterval(occurred_at) AS time, JSONExtractString(data, 'method') AS metric, quantile(0.95)(duration_ms) AS value FROM (SELECT * FROM calvin_events WHERE $__timeFilter(occurred_at) AND event_name IN ('computer.write') LIMIT 1 BY event_id) WHERE 1 GROUP BY time, metric"
         }
       ],
+      "interval": "1h",
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
@@ -1446,10 +3072,134 @@
             "fillOpacity": 0,
             "stacking": {
               "mode": "none"
+            },
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p\\d+"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warm"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* resume"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "p50.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "n"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "n"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       }
     },
     {

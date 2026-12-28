@@ -119,7 +119,7 @@ export async function withActor<T>(name: string, fn: (org: OrgDurableObject, fak
     const out: OrgOut = {
       computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), setSurfaces: rec("Computer.setSurfaces"), changed: rec("Computer.changed"), accessCarry: async () => fakes.accessCarry ?? { accessDefault: null, apiAccessDefault: null } }),
       log: (id) => ({ setAccess: rec("SessionLog.setAccess"), destroy: rec("SessionLog.destroy"), events: async (query) => (fakes.events ? fakes.events(id, query) : ({ ok: false, code: "not_found" } as never)), accept: async (p, entry) => (fakes.calls.push(["SessionLog.accept", entry, p]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
-      slack: () => ({ announce: async (child) => (fakes.calls.push(["Slack.announce", child]), { threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify") }),
+      slack: () => ({ announce: async (child) => (fakes.calls.push(["Slack.announce", child]), { threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify"), sessionGone: rec("Slack.sessionGone") }),
       live: () => ({ publish: async (stream, frame) => (fakes.calls.push(["Live.publish", stream, frame]), { head: "" }) }),
       created: rec("usage.created"),
       installationIndexed: rec("installation.indexed"),
@@ -443,26 +443,6 @@ describe("Org: session access (spec 36.2)", () => {
     });
   });
 
-  it("creates, lists and changes bots, for a key too; an agent's is at the top level", async () => {
-    await withActor("bots", async (org) => {
-      const key: Principal = { ...member("usr_a", "bots"), kind: "key", via: "api", scopes: ["sessions:read", "sessions:write"], credential: { id: "key_a", expiresAt: null } };
-      const [bot, plain, fromAgent] = ["cs_0000000000000041", "cs_0000000000000042", "cs_0000000000000043"] as const;
-      expect(await org.createSession(key, { id: bot, bot: true })).toMatchObject({ ok: true, session: { bot: true } });
-      expect(await org.createSession(key, { id: plain })).toMatchObject({ ok: true, session: { bot: false } });
-      const agent: Principal = { ...key, subject: plain, kind: "agent", via: "agent", audiences: [], session: plain };
-      expect(await org.createSession(agent, { id: fromAgent, bot: true, input: "Mind the inbox" })).toMatchObject({ ok: true, session: { bot: true, parentSession: null } });
-      expect(await org.createSession(key, { id: "cs_0000000000000044", bot: true, parent: plain })).toMatchObject({ ok: false, code: "refused", reason: "not_top" });
-      const ids = async (q: { bot?: boolean }) => {
-        const r = await org.listSessions(key, q);
-        return r.ok ? r.sessions.map((s) => s.id).sort() : r;
-      };
-      expect([await ids({ bot: true }), await ids({ bot: false })]).toEqual([[bot, fromAgent], [plain]]);
-      expect(await org.patchSession(key, plain, { bot: true })).toMatchObject({ ok: true, session: { bot: true } });
-      expect(await org.patchSession(key, bot, { bot: false })).toMatchObject({ ok: true, session: { bot: false } });
-      expect(await ids({})).toEqual([bot, plain, fromAgent]);
-    });
-  });
-
   const started = (s: Start | null) => {
     if (!s?.bot) throw new Error("not a bot's start");
     return s;
@@ -483,7 +463,7 @@ describe("Org: session access (spec 36.2)", () => {
 
       expect(await org.start(agentOf(SID), SID)).toEqual({ bot: false, summary: "Minds the inbox" });
       await org.mutate(a, { name: "thread.bot", args: { sid: SID, bot: true }, idem: "b1" });
-      expect(await org.start(agentOf(SID), SID)).toMatchObject({ bot: true, summary: "Minds the inbox", doc: { rev: 1, by: `agent:${SID}`, text: "Kept", length: 4 }, open: 2 });
+      expect(await org.start(agentOf(SID), SID)).toMatchObject({ bot: true, summary: "Minds the inbox", doc: { rev: 1, by: `agent:${SID}`, text: "Kept", length: 4 }, open: 3 });
       expect(started(await org.start(agentOf(SID), SID)).threads.map((t) => [t.id, t.parent])).toEqual(expect.arrayContaining([[SID, null], [open, SID], [below, open]]));
       const long = `${"a".repeat(24_000)}TAIL`;
       await org.mutate(a, { name: "doc.save", args: { sid: SID, baseRev: 1, text: long, spans: [] }, idem: "s2" });

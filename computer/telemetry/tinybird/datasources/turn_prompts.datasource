@@ -1,0 +1,15 @@
+DESCRIPTION >
+    Who sent the message that started each turn: the runner's `prompt.pushed` with a public turn id (`tn_…`) and no `turn_id` (a steer has the turn's id, and is left out), kept apart from `calvin_events` so `turns` can join it without reading `data` across every event (work 216). `by` is `person` or `agent` (runner/not-the-persons.ts); the id is on it from 2026-12-27. Filled by `turn_prompts_mv` on insert. At least once like its source: read with `LIMIT 1 BY event_id` or take the earliest per `public_turn_id`.
+
+TOKEN "calvin_read" READ
+
+SCHEMA >
+    `public_turn_id` String,
+    `event_id` String,
+    `pushed_at` DateTime64(3),
+    `by` LowCardinality(String)
+
+ENGINE MergeTree
+ENGINE_PARTITION_KEY toYYYYMM(pushed_at)
+ENGINE_SORTING_KEY public_turn_id, pushed_at
+ENGINE_TTL toDateTime(pushed_at) + toIntervalDay(90)

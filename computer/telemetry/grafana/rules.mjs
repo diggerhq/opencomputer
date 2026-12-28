@@ -4,19 +4,22 @@
 // (work 084) come from computer-api.mjs and thresholds.json `computer_api`.
 //
 // Invariants: every query returns one numeric `value` (or one per `host_id`);
-// percentile rules return 0 below their minimum sample count so low volume
-// never fires them; absence rules treat no data as firing and also notify by
-// email (label `email: "true"`), since Slack is the product's own frontend.
+// percentile and ratio rules return no row below their minimum sample count
+// (no data, state OK: a gap that alerts nobody, not a healthy-looking 0); absence rules treat no data as firing and also notify by
+// email (label `email: "true"`), since the SRE bot they go to runs on the product. Rules only the SRE bot can act on
+// carry `route: "bot"`: never emailed (provision.mjs).
 
 import { computerApiRules } from './computer-api.mjs';
-import { EVENTS, kpiRuleSql, KPI, TURNS } from './sql.mjs';
+import { deliveryRules, outsideRules } from './delivery.mjs';
+import { fillSql } from './copies.mjs';
+import { EVENTS, kpiRuleSql, KPI } from './sql.mjs';
 
 export const DATASOURCE_UID = 'calvin-tinybird';
 const DASH = '/d/calvin-speed';
 const TRACES = '/d/calvin-traces';
 
 const H = (h) => h * 3600;
-export function rule({ uid, title, sql, op = 'gt', value, window = H(1), forDur = '0s', noData = 'OK', email = false, summary, panel = DASH }) {
+export function rule({ uid, title, sql, op = 'gt', value, window = H(1), forDur = '0s', noData = 'OK', email = false, botOnly = false, summary, panel = DASH }) {
   return {
     uid,
     title,
@@ -43,7 +46,7 @@ export function rule({ uid, title, sql, op = 'gt', value, window = H(1), forDur 
       description: `Value {{ $values.B.Value }}. Slowest traces: ${TRACES}; runbook: work 054, "Operator runbook"`,
       __dashboardUid__: panel.replace('/d/', ''),
     },
-    labels: { team: 'calvin', ...(email ? { email: 'true' } : {}) },
+    labels: { team: 'calvin', ...(email ? { email: 'true' } : {}), ...(botOnly ? { route: 'bot' } : {}) },
   };
 }
 
@@ -66,9 +69,12 @@ const fixedRules = () => [
   rule({
     uid: 'calvin-k7-failures',
     title: 'K7 turn failures > 1%',
-    sql: `SELECT if(t.n + a.n >= 20, (t.failed + a.n) / (t.n + a.n), 0) AS value FROM
-  (SELECT count() AS n, countIf(outcome = 'failed') AS failed FROM ${TURNS('sent_at > now() - INTERVAL 1 HOUR')}) AS t,
-  (SELECT count() AS n FROM ${EVENTS(['turn.abandoned'], recent(60))}) AS a`,
+    // From `turn.ended` events, not the `turns` pipe: `turns` derives every turn ever before filtering (~9 vCPU-s and 4 GB per
+    // evaluation, 2026-12-28); this reads one hour of events. Same firing hours as the `turns` form on 2026-12-14 to 12-28.
+    sql: `SELECT (t.failed + a.n) / (t.n + a.n) AS value FROM
+  (SELECT count() AS n, countIf(outcome = 'failed') AS failed FROM ${EVENTS(['turn.ended'], recent(60))}) AS t,
+  (SELECT count() AS n FROM ${EVENTS(['turn.abandoned'], recent(60))}) AS a
+WHERE t.n + a.n >= 20`,
     value: 0.01,
     forDur: '1h',
     summary: 'More than 1% of turns failed or were abandoned in the last hour.',
@@ -90,6 +96,8 @@ const fixedRules = () => [
 WHERE parked > toDateTime64(0, 3) AND sent < parked AND parked < now() - INTERVAL 60 SECOND`,
     value: 0,
     window: 900,
+    // Also by email: the SRE bot's own turns wait in the same queue when its host is gone.
+    email: true,
     summary: 'A message is waiting for a host that is not connected (dispatch.parked without a later dispatch.sent within 60 s).',
   }),
   rule({
@@ -104,10 +112,73 @@ WHERE parked > toDateTime64(0, 3) AND sent < parked AND parked < now() - INTERVA
   rule({
     uid: 'calvin-k8-errors',
     title: 'K8 frontend API errors > 1%',
-    sql: `SELECT if(sum(surface_calls) >= 100, sum(surface_errors) / sum(surface_calls), 0) AS value FROM ${TURNS('sent_at > now() - INTERVAL 1 HOUR')}`,
+    // Errors from at least two sessions: one session whose channel is gone (channel_not_found on every post) otherwise holds it
+    // firing for hours (replay 2026-12-14 to 12-28: 8 episodes; 1 with this, two sessions of one org).
+    // From `surface.call` events, not `turns` (see K7 failures).
+    sql: `SELECT countIf(error) / count() AS value FROM
+  (SELECT session_key, JSONExtractString(data, 'status') = 'error' AS error FROM ${EVENTS(['surface.call'], recent(60))})
+HAVING count() >= 100 AND uniqExactIf(session_key, error) >= 2`,
     value: 0.01,
     forDur: '30m',
     summary: 'More than 1% of frontend API calls failed in the last hour.',
+  }),
+  // Telemetry coverage (work 216): fields that came back with reply speed on 2026-12-28 14:03 UTC must stay filled.
+  // A turn counts only once the gateway's dispatch matched it (`dispatched_at`): turns the harness opens by itself have
+  // no dispatch and are blank on purpose, and so is `shown_ms` on a turn that never answered, so it is not watched.
+  rule({
+    uid: 'calvin-coverage-blank-fields',
+    title: 'Coverage: dispatched turns with blank shown_source or started_by > 10%',
+    // Reads `turns` (~9 s per evaluation): hourly group. Dry run 2026-12-28 14:03-14:15: 25 dispatched turns, 0 blank.
+    sql: `SELECT countIf(shown_source = '' OR started_by = '') / count() AS value FROM
+  (SELECT shown_source, started_by FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND sent_at > '2026-12-28 14:03:00'
+    AND dispatched_at IS NOT NULL ORDER BY sent_at DESC LIMIT 1 BY turn_id)
+HAVING count() >= 20`,
+    value: 0.1,
+    window: H(3),
+    botOnly: true,
+    summary: 'More than 10% of dispatched turns in the last 3 h have no shown_source or started_by.',
+  }),
+  // The blank-fields rule's blind spots: if the dispatch join breaks, or the runner stops sending `public_turn_id`, it has
+  // no turns and goes quiet. Both from raw events (0.5 s per evaluation).
+  rule({
+    uid: 'calvin-coverage-dispatch-join',
+    title: 'Coverage: started turns with no matching dispatch > 20%',
+    // Dry run 2026-12-26 14:00 to 12-28 14:15, hourly: 3,560 ids, 2 orphans, never more than 1 in an hour.
+    sql: `SELECT countIf(id NOT IN (SELECT dispatch_id FROM ${EVENTS(['dispatch.sent'], recent(120))})) / count() AS value FROM
+  (SELECT DISTINCT JSONExtractString(data, 'public_turn_id') AS id FROM ${EVENTS(['turn.started'], recent(60))}
+    WHERE JSONExtractString(data, 'public_turn_id') != '')
+HAVING count() >= 20`,
+    value: 0.2,
+    botOnly: true,
+    summary: 'More than 20% of turns started in the last hour have no gateway dispatch.sent with their public_turn_id.',
+  }),
+  rule({
+    uid: 'calvin-coverage-public-turn-id',
+    title: 'Coverage: started turns without public_turn_id > 50%',
+    // Normal share ~16% (harness-opened turns). Dry run 2026-12-26 14:00 to 12-28 14:15, hourly with >= 20 starts: max 34%.
+    sql: `SELECT countIf(JSONExtractString(data, 'public_turn_id') = '') / count() AS value FROM ${EVENTS(['turn.started'], recent(60))}
+HAVING count() >= 20`,
+    value: 0.5,
+    botOnly: true,
+    summary: 'More than half of the turns started in the last hour carry no public_turn_id.',
+  }),
+  // `turns` reads copies its materialized views fill (work 216 gap 3). A view that stops copying leaves `turns` quiet, not
+  // broken, and the rules on `turns` see no data (state OK). The filters come from the views (copies.mjs). No sample
+  // minimum: copies hold exactly their source, and the trace copy sees a few rows an hour. Always one row: 1 when no
+  // copy had a source row, so no data means the query failed. ~0.3 s per evaluation (2026-12-28).
+  // Dry run 2026-12-21 15:00 to 12-28 15:00, hourly, any source row: every copy held every source row, never fired.
+  rule({
+    uid: 'calvin-copies-fill',
+    title: 'Copies: a copy turns reads holds < 95% of its source rows in the last hour',
+    sql: `SELECT if(count() = 0, 1, min(copied / source)) AS value FROM
+  (SELECT copy, sum(source) AS source, sum(copied) AS copied FROM (${fillSql('occurred_at > now() - INTERVAL 60 MINUTE')}) GROUP BY copy HAVING source > 0)`,
+    op: 'lt',
+    value: 0.95,
+    forDur: '15m',
+    noData: 'Alerting',
+    botOnly: true,
+    summary:
+      "A copy `turns` reads (turn_runner_events, turn_trace_events, turn_dispatches, turn_origins, turn_prompts) is missing over 5% of the last hour's events: its view stopped copying, and `turns` looks quiet. Find it with the copies_fill endpoint.",
   }),
   rule({
     uid: 'calvin-canary-missing',
@@ -131,8 +202,9 @@ WHERE parked > toDateTime64(0, 3) AND sent < parked AND parked < now() - INTERVA
   rule({
     uid: 'calvin-telemetry-drops',
     title: 'Telemetry loss > 1% of events',
-    sql: `SELECT if(count() >= 100, sumIf(JSONExtractUInt(data, 'count'), event_name = 'telemetry.dropped' AND JSONExtractString(data, 'reason') != 'duplicate_delivery') / count(), 0) AS value
-FROM (SELECT * FROM calvin_events WHERE ${recent(60)} LIMIT 1 BY event_id)`,
+    sql: `SELECT sumIf(JSONExtractUInt(data, 'count'), event_name = 'telemetry.dropped' AND JSONExtractString(data, 'reason') != 'duplicate_delivery') / count() AS value
+FROM (SELECT * FROM calvin_events WHERE ${recent(60)} LIMIT 1 BY event_id)
+HAVING count() >= 100`,
     value: 0.01,
     forDur: '15m',
     summary: 'Emitters, hosts or the collector dropped more than 1% of telemetry in the last hour (see telemetry.dropped by reason).',
@@ -168,18 +240,8 @@ FROM (SELECT * FROM calvin_events WHERE ${recent(60)} LIMIT 1 BY event_id)`,
     summary: 'Messages reached a host (dispatch.sent) but no runner telemetry arrived for their sessions.',
     panel: '/d/calvin-reliability',
   }),
-  rule({
-    uid: 'calvin-host-silent',
-    title: 'Host silent',
-    sql: `SELECT host_id, dateDiff('second', max(occurred_at), now()) AS value FROM calvin_events
-WHERE event_name = 'host.sample' AND occurred_at > now() - INTERVAL 1 DAY GROUP BY host_id`,
-    value: 300,
-    window: H(24),
-    noData: 'Alerting',
-    email: true,
-    summary: 'A host seen in the last day has sent no host.sample for 5 minutes ({{ $labels.host_id }}).',
-    panel: '/d/calvin-hosts',
-  }),
+  // No host-silent rule: hosts are per org and stop for good when an org goes (replay 2026-12-14 to 12-28: 6 hosts, each a
+  // clean host.disconnected, each alerting for a day). A message waiting for a host that does not come is calvin-no-host.
   rule({
     uid: 'calvin-gateway-down',
     title: 'Gateway down',
@@ -210,10 +272,13 @@ FROM calvin_events WHERE ${recent(5)}`,
       uid: `calvin-deploy-regression-${v.split('_')[0]}`,
       title: `Deploy regression: K3 on the newest ${v} > 1.3x the previous`,
       // Synthetic turns included for volume; versions ordered by first appearance, since idle runners keep old code for hours.
-      sql: `SELECT if(count() = 2 AND argMax(n, first_seen) >= 30, argMax(p95, first_seen) / greatest(argMin(p95, first_seen), 1), 0) AS value FROM (
-  SELECT ${v} AS version, min(sent_at) AS first_seen, count() AS n, quantile(0.95)(overhead_ms) AS p95
-  FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 14 DAY AND outcome != 'silent' LIMIT 1 BY turn_id)
-  GROUP BY version ORDER BY first_seen DESC LIMIT 2)`,
+      // Warm turns only, and 30 measured turns on both versions: a new version's first turns start runners cold, so over all
+      // paths every rollout looked like a regression (replay 2026-11-12 to 11-26: 10 episodes; 0 with this).
+      sql: `SELECT argMax(p95, first_seen) / greatest(argMin(p95, first_seen), 1) AS value FROM (
+  SELECT ${v} AS version, min(sent_at) AS first_seen, countIf(overhead_ms IS NOT NULL) AS n, quantile(0.95)(overhead_ms) AS p95
+  FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 14 DAY AND outcome != 'silent' AND path = 'warm' LIMIT 1 BY turn_id)
+  GROUP BY version ORDER BY first_seen DESC LIMIT 2)
+HAVING count() = 2 AND min(n) >= 30`,
       value: 1.3,
       window: H(24 * 14),
       summary: `Calvin overhead p95 on the newest ${v} is more than 1.3x the previous version's.`,
@@ -225,13 +290,19 @@ FROM calvin_events WHERE ${recent(5)}`,
 export function renderRules(thresholds, api = []) {
   const group = (name, interval, rules) => ({ orgId: 1, name, folder: 'Calvin', interval, rules });
   const fixed = fixedRules();
-  const fast = new Set(['calvin-no-host', 'calvin-k8-rate-limited', 'calvin-host-silent', 'calvin-gateway-down', 'calvin-pipeline-silent', 'calvin-k7-lost']);
+  const fast = new Set(['calvin-no-host', 'calvin-k8-rate-limited', 'calvin-gateway-down', 'calvin-pipeline-silent', 'calvin-k7-lost']);
+  // Slow trends that must read the `turns` pipe, which derives every turn ever on each read (~9 vCPU-s per evaluation,
+  // 2026-12-28): hourly, not every 5 minutes. K5's 'for: 1h' still means two evaluations in a row.
+  const slow = new Set(['calvin-k5-all', 'calvin-coverage-blank-fields', 'calvin-deploy-regression-runner', 'calvin-deploy-regression-gateway']);
+  const kpis = [...kpiRules(thresholds), ...fixed.filter((r) => !fast.has(r.uid) && !r.uid.startsWith('calvin-canary'))];
   return {
     apiVersion: 1,
     groups: [
-      group('calvin-kpis', '5m', [...kpiRules(thresholds), ...fixed.filter((r) => !fast.has(r.uid) && !r.uid.startsWith('calvin-canary'))]),
+      group('calvin-kpis', '5m', kpis.filter((r) => !slow.has(r.uid))),
+      group('calvin-slow', '1h', kpis.filter((r) => slow.has(r.uid))),
       group('calvin-absence', '1m', [...fixed.filter((r) => fast.has(r.uid) || r.uid.startsWith('calvin-canary'))]),
       ...(api.length ? [group('calvin-computer-api', '5m', computerApiRules(api, rule))] : []),
+      group('calvin-delivery', '1m', [...deliveryRules(), ...outsideRules()]),
     ],
   };
 }

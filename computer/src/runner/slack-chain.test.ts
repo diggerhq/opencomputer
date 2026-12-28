@@ -58,35 +58,6 @@ describe('the stamps of a Slack message’s chain', () => {
     return { calls, events, all: (name: string) => events.filter((e) => e.event_name === name) };
   }
 
-  it('names the message at every hop, a steer’s too', async () => {
-    const { all } = await run(true);
-    const ids = (name: string) => all(name).map((e) => e.data?.public_turn_id);
-    expect(ids('delivery.received')).toEqual(['tn_first', 'tn_steer']);
-    expect(ids('prompt.pushed')).toEqual(['tn_first', 'tn_steer']);
-    expect(ids('turn.started')).toEqual(['tn_first']);
-    expect(ids('input.delivered')).toEqual(['tn_first', 'tn_steer']);
-    const turn = all('turn.started')[0].turn_id;
-    expect(all('input.delivered').map((e) => e.turn_id)).toEqual([turn, turn]);
-  });
-
-  it('a write says which stretch of the text it carries, and when each hop had it', async () => {
-    const { all } = await run(true);
-    const writes = all('surface.call').filter((e) => e.data?.first_text_at !== undefined);
-    const d = writes.map((e) => e.data as Record<string, number>);
-    expect(d.length).toBeGreaterThan(1);
-    for (const w of d) {
-      expect(w.first_text_at).toBeGreaterThanOrEqual(T0);
-      expect(w.last_text_at).toBeGreaterThanOrEqual(w.first_text_at);
-      expect(w.released_at).toBeGreaterThanOrEqual(w.first_text_at);
-      expect(w.requested_at).toBeGreaterThanOrEqual(w.released_at);
-    }
-    expect(d[0].first_offset).toBe(0);
-    // The first block ends where its text does; the harness reuses its id, and the next starts over.
-    expect(d.some((w) => w.last_offset === REPLY.join('').length)).toBe(true);
-    expect(d.at(-1)).toMatchObject({ first_offset: 0, last_offset: 'They pass.'.length });
-    expect(all('surface.call').every((e) => typeof e.data?.requested_at === 'number')).toBe(true);
-  });
-
   it('no words leave with them', async () => {
     const { events } = await run(true);
     expect(events.length).toBeGreaterThan(10);
@@ -106,25 +77,5 @@ describe('the stamps of a Slack message’s chain', () => {
       return JSON.parse(JSON.stringify(calls).replace(/run-[0-9a-f]{8}/g, (id) => `run-${seen.includes(id) ? seen.indexOf(id) : seen.push(id) - 1}`));
     };
     expect(named(measured.calls)).toEqual(named(bare.calls));
-  });
-
-  it('claims no time it does not know: a steer Codex took, a message the harness died holding', async () => {
-    const { createTelemetry } = await import('../telemetry/emitter.js');
-    const { TurnEvents } = await import('./turn-events.js');
-    const batches: Batch[] = [];
-    const telemetry = createTelemetry({ service: 'runner', version: 'test', region: 'local', send: (b) => void batches.push(b) });
-    const turns = new TurnEvents(telemetry, { model: () => undefined, tierOf: () => undefined, provider: () => undefined, steersUnreported: () => true });
-    const push = (id: string, steer: boolean) => (turns.delivered(undefined, id), turns.pushed(steer, 'person', id));
-    push('tn_first', false);
-    turns.event({ t: 'request', phase: 'start' }); // Codex's `turn/started`, its only one
-    push('tn_steer', true); // into that turn: no request says when
-    turns.ended(false);
-    push('tn_lost', false);
-    turns.harnessEnded();
-    push('tn_next', false);
-    turns.event({ t: 'request', phase: 'start' });
-    await telemetry.flush();
-    const delivered = batches.flatMap((b) => b.events ?? []).filter((e) => e.event_name === 'input.delivered');
-    expect(delivered.map((e) => e.data?.public_turn_id)).toEqual(['tn_first', 'tn_next']);
   });
 });

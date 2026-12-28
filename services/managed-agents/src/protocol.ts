@@ -1593,7 +1593,7 @@ export interface ProjectServiceAttachment {
 
 /**
  * Who a computer grant is for (work 080): one Slack thread
- * (`subject` = its session key), one Slack user (`subject` = their Slack user id),
+ * (`subject` = its session key, or its `cs_` id), one Slack user (`subject` = their Slack user id),
  * or everyone on the organization's computer (`subject` = "").
  */
 export type ComputerGrantScope = "session" | "user" | "everyone";

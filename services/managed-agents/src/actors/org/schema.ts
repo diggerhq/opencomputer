@@ -144,6 +144,10 @@ export const STEPS: ((sql: Sql) => void)[] = [
   letHeldGo,
   // Design 028 5.10: when a bot was last checked in on (check-in.ts).
   addCheckIn,
+  // Design 028 3.2: a bot's conversations, and its feed.
+  addConversations,
+  // Design 028 3.2: where a thread that became a bot stood in its own log.
+  addBotFromSeq,
 ];
 
 /**
@@ -216,6 +220,41 @@ function addCheckIn(sql: Sql): void {
   const have = columnsOf(sql, "session");
   if (!have.has("checked_at")) sql.exec("ALTER TABLE session ADD COLUMN checked_at INTEGER");
   if (!have.has("checks")) sql.exec("ALTER TABLE session ADD COLUMN checks INTEGER NOT NULL DEFAULT 0");
+}
+
+/**
+ * A bot's conversations and its feed (design 028 3.2). On `session`: `conversation_key`, the key a conversation is
+ * addressed by beneath its bot, set at insert and never changed; `told`, on a bot's row, the `n` of `bot_event` its
+ * own thread holds up to (null: nothing yet); `telling`, the `n` the one outstanding hand-up ends at (null: none).
+ *
+ * `bot_event` is the feed: every event in or beneath a bot, whole, written once and never updated. `n` orders a
+ * bot's events as Org wrote them and is a cursor's place, so it is never given twice: `AUTOINCREMENT` keeps the
+ * count apart from the rows, and a row deleted with its session frees no number, also when it was the newest.
+ * One count for the organization, so a bot's own run of `n` skips. `key` is what makes a write happen once
+ * (`INSERT … ON CONFLICT(key) DO NOTHING`). Not in the feed of rows clients sync (`FEED_TABLES`).
+ * Each part only when missing, so `completeFolded` may run it too.
+ */
+export function addConversations(sql: Sql): void {
+  const have = columnsOf(sql, "session");
+  for (const [column, type] of [["conversation_key", "TEXT"], ["told", "INTEGER"], ["telling", "INTEGER"]] as const) {
+    if (!have.has(column)) sql.exec(`ALTER TABLE session ADD COLUMN ${column} ${type}`);
+  }
+  sql.exec(
+    `CREATE TABLE IF NOT EXISTS bot_event (n INTEGER PRIMARY KEY AUTOINCREMENT, bot TEXT NOT NULL, key TEXT NOT NULL UNIQUE, type TEXT NOT NULL,
+       session_id TEXT NOT NULL, seq INTEGER, turn_id TEXT, message_id TEXT, need_id TEXT, unasked INTEGER, by TEXT,
+       data TEXT NOT NULL, at INTEGER NOT NULL)`,
+  );
+  // A bot's feed in order; and one session's part of it: a conversation's page, its newest row, and what goes with the session.
+  sql.exec("CREATE INDEX IF NOT EXISTS bot_event_bot ON bot_event (bot, n)");
+  sql.exec("CREATE INDEX IF NOT EXISTS bot_event_session ON bot_event (session_id, n)");
+}
+
+/**
+ * `session.bot_from_seq` (design 028 3.2), on a bot's row: the end of its own log when it became a bot, written once
+ * by `becomeBot`; null for a bot that was one from its start. Only when missing, so `completeFolded` may run it too.
+ */
+export function addBotFromSeq(sql: Sql): void {
+  if (!columnsOf(sql, "session").has("bot_from_seq")) sql.exec("ALTER TABLE session ADD COLUMN bot_from_seq INTEGER");
 }
 
 /** `session.held` and `lifts`; only when missing, so `completeFolded` may run it too. */
@@ -372,6 +411,8 @@ export function completeFolded(sql: Sql): void {
   held(sql);
   addBot(sql);
   addCheckIn(sql);
+  addConversations(sql);
+  addBotFromSeq(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */

@@ -13,7 +13,7 @@ vi.mock('../harness/claude/process.js', () => ({
 vi.mock('../harness/claude/mcp.js', () => ({ calvinServer: () => ({}) }));
 vi.mock('../../workspace.js', async (orig) => ({ ...(await orig<object>()), gitBranch: async () => 'main', gitDiff: async () => '' }));
 
-const OWNER = { slackUserId: 'U1', userId: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' };
+const OWNER = { id: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' };
 
 const cleanups: Array<() => unknown> = [];
 afterEach(async () => {
@@ -76,5 +76,19 @@ describe('SessionApi withdraw', () => {
     expect((await w.call('turns.cancel', { turnId: m3 })).error).toMatchObject({ code: 'turn_not_cancellable' });
     expect(w.of('message.withdrawn')).toHaveLength(1);
     for (const e of w.events()) assertEvent(e);
+  });
+
+  it('a message sent now never stops a compaction: it steers, and only sessions.interrupt stops the turn', async () => {
+    const w = await world();
+    const a = result(await w.call('turns.send', { input: 'go' }));
+    const start = { t: 'compaction', phase: 'start' } as const;
+    await w.t.feed(w.T.first(), start, start); // the harness repeats its status
+    expect(w.of('session.compaction_started').map((e) => e.turnId)).toEqual([a.turn.id]);
+    expect(result(await w.call('turns.send', { input: 'now', ifBusy: 'interrupt' })).delivery).toBe('steered');
+    expect(w.log.fold.turn(a.turn.id)?.status).toBe('running');
+    await w.t.feed({ t: 'compaction', phase: 'end', before: 150_000 }, w.T.first(), start);
+    expect(w.of('session.compaction_started')).toHaveLength(2);
+    await w.call('sessions.interrupt');
+    expect(w.rec).toContainEqual(expect.objectContaining({ harness: 'interrupt' }));
   });
 });

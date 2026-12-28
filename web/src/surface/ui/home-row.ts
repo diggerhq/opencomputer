@@ -1,4 +1,4 @@
-import { nameOf } from '../store/views'
+import { ixOf, nameOf } from '../store/views'
 import { derive } from '@opencomputer/sdk/computer'
 import { useS } from '../hooks'
 import { ago } from './day-label'
@@ -11,11 +11,12 @@ export const ASK =
 
 export const LIST = 'divide-border/50 divide-y'
 
-// Where a row came from: its thing, then the thread in it when that is another.
+// Where a row came from: its thing, then the thread in it when that is another. What a bot asks in a conversation
+// is under the bot's name alone (design 028 8.1).
 export function usePath(threadId: string, topId: string): string {
   return useS((s) => {
     const title = (id: string) => nameOf(s.rows.session.get(id))
-    return threadId === topId ? title(topId) : `${title(topId)} › ${title(threadId)}`
+    return threadId === topId || derive.isConversation(ixOf(s.rows), threadId) ? title(topId) : `${title(topId)} › ${title(threadId)}`
   })
 }
 

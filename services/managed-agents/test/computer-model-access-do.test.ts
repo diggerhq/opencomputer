@@ -102,6 +102,7 @@ describe("vault secrets for API sessions", () => {
       );
       instance.frames = [];
       instance.send = (frame: unknown) => (instance.frames.push(frame), true);
+      instance.bind(org);
       // A welcomed host, as far as the session API can tell.
       instance.apiHost = () => ({ features: [] });
       await instance.secrets.put("workspace", "*", "ORG_TOKEN", "org-fixture", false, SYSTEM);

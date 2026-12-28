@@ -8,7 +8,7 @@
 //   workspace, the runner's report or a socket's name (trust rule 2).
 // - Written whole to a temporary file and renamed; all read into memory when
 //   the store is opened (host start). Deleted only when the thread is pruned.
-// - At most one record per person and key: `find` is how a thread gets its
+// - At most one record per person and storage directory: `find` is how a thread gets its
 //   sandbox back.
 // - A record's file that is there but did not load is still a record of its
 //   id: `unread` names it, and whoever removes what has no record (sweep.ts)
@@ -18,13 +18,16 @@
 import path from 'node:path';
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { log } from '../../log.js';
+import type { SessionSpec } from '../../protocol.js';
+import { isSessionId } from '../../session-ids.js';
+import { type DiskKey, storageNames } from '../../workspaces/clones.js';
 
-export interface SandboxRecord {
+export interface SandboxRecord extends DiskKey {
   /** The runner id: the suffix of the container, the volume and the run directory. */
   id: string;
   /** `person.dir`. */
   person: string;
-  /** The session key, as `SessionSpec.key`. */
+  /** What its files were named from (clones.ts `diskKey`); says nothing of which session it is. */
   key: string;
   /**
    * The thread's `cs_` id (`SessionSpec.sessionId`), set at every start: the session its runner is the API writer of, by the
@@ -48,13 +51,21 @@ export interface SandboxRecord {
 export interface Records {
   all(): SandboxRecord[];
   get(id: string): SandboxRecord | undefined;
-  find(person: string, key: string): SandboxRecord | undefined;
+  /**
+   * The thread's record: of those with its owner's directory and its storage directory, the one with its `sessionId`, else one
+   * with none, else one with another. The last is a thread whose row got a new id: a second sandbox over its one workspace
+   * would be worse, and no runner serves the old id by then (start-gate.ts).
+   */
+  find(s: Pick<SessionSpec, 'sessionId' | 'storage' | 'owner'>): SandboxRecord | undefined;
   /** Replace the record with this id, on disk and in memory. */
   write(r: SandboxRecord): void;
   delete(id: string): void;
   /** The ids whose file is there and is not a record that loaded: nothing of theirs is anyone's to remove. */
   unread(): string[];
 }
+
+/** The session a record is of; undefined for one from before ids whose key is not one. */
+export const sessionOf = (r: SandboxRecord): string | undefined => r.sessionId ?? (isSessionId(r.key) ? r.key : undefined);
 
 const ID = /^[0-9a-f]{16}$/;
 const valid = (r: Partial<SandboxRecord> | null, id: string): r is SandboxRecord =>
@@ -84,7 +95,10 @@ export function sandboxRecords(dir: string): Records {
   return {
     all: () => [...byId.values()],
     get: (id) => byId.get(id),
-    find: (person, key) => [...byId.values()].find((r) => r.person === person && r.key === key),
+    find({ sessionId, storage, owner }) {
+      const own = [...byId.values()].filter((r) => r.person === owner.dir && storageNames(r).dir === storage.dir);
+      return own.find((r) => r.sessionId === sessionId) ?? own.find((r) => !r.sessionId) ?? own[0];
+    },
     write(r) {
       const to = file(r.id);
       const tmp = `${to}.${process.pid}.tmp`;

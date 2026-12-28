@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { type JobRow, openLedger, readLedger } from './ledger.js';
 
-const fence = { org: 'o', sessionKey: 's', runnerId: 'r', epoch: 1 };
+const fence = { org: 'o', sessionId: 's', runnerId: 'r', epoch: 1 };
 const row = (id: string, patch: Partial<JobRow> = {}): JobRow => ({ id, fence, state: 'submitted', size: 's', cmd: 'make', artifacts: [], minutes: 10, sourceBytes: 1, createdAt: 0, ...patch });
 
 describe('ledger', () => {

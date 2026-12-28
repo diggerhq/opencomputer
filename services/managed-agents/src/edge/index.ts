@@ -332,6 +332,7 @@ import type { OrgRpc } from "../actors/org/contract.js";
 import type { ActorEnv } from "../actors/addresses.js";
 import { SlackDurableObject } from "../actors/slack/durable-object.js";
 import { CiQueueDurableObject } from "../actors/ci-queue/durable-object.js";
+import { ThreadWriterDurableObject } from "../actors/thread-writer/durable-object.js";
 import type { ComputerEdgeEnv } from "../actors/computer/config.js";
 import { computerOf, reservedName } from "../http/computer-objects.js";
 import { isPoolId } from "../ids/computer-names.js";
@@ -361,6 +362,7 @@ export {
   SessionDurableObject,
   SessionLogDurableObject,
   SlackDurableObject,
+  ThreadWriterDurableObject,
   WorkIndexDurableObject,
 };
 
@@ -878,9 +880,9 @@ async function operatorComputer(
 ): Promise<Response> {
   const admin = await operatorAdminAccount(request, env);
   if (admin instanceof Response) return admin;
-  const namespace = env.COMPUTERS as DurableObjectNamespace<ComputerDurableObject> | undefined;
-  if (!namespace) return problem(503, "not_configured", "Computers are not configured");
-  const computer = namespace.getByName(admin.accountId);
+  if (!env.COMPUTERS) return problem(503, "not_configured", "Computers are not configured");
+  // Through `computerOf`: asking after an organization that has no computer yet is its object's first `get`.
+  const computer = computerOf(env, admin.accountId);
   if (action === "status") {
     const status = await computer.operatorStatus(admin.accountId);
     return status ? json(status) : problem(404, "no_computer", "This organization has no computer");

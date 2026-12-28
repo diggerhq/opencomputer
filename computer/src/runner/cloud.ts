@@ -6,10 +6,24 @@
 // to that session).
 //
 // Invariants: the key is never logged or returned; it is asked again 5 minutes
-// before it expires and after a 401; a mutation carries the tool call's id as
+// before it expires, and after a 401, naming the refused key so the host drops
+// it too instead of giving it again; a mutation carries the tool call's id as
 // its Idempotency-Key, so a retried tool call lands once.
+//
+// The connection to the API is kept between calls (`keptFetch`): a turn's
+// start reads Org through it, and a new TCP and TLS connection cost that read
+// about 40 ms each turn (work 211). It is undici's `fetch` on undici's `Agent`
+// (the library Node's own `fetch` is, here as the package so that its pool can
+// be told an idle time; Node's keeps 4 s and names no way to change it).
+// Loading the package costs a runner about 17 ms at its start, no turn anything.
+// Invariants of the kept connection: it is this side that closes an unused
+// one, before the edge would; a call whose connection was closed before any
+// answer is sent once more, only when sending twice cannot land twice (a GET,
+// or a write with its Idempotency-Key), and within the same time limit, so it
+// never waits longer.
 
 import net from 'node:net';
+import { Agent, fetch as poolFetch } from 'undici';
 
 /** The public API's prefix on the key's `apiUrl`, the edge's `COMPUTER_API_PREFIX` (spec 34.2). */
 const API_PREFIX = '/api/managed-agents/computer';
@@ -43,15 +57,17 @@ export interface CloudApi {
   call(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, o?: CloudCall): Promise<any>;
   /** The app's origin, the key's `apiUrl` (the app serves the public API): what a link to a thread starts with. */
   origin?(): Promise<string>;
+  /** Asks for the session's key now, so the first call does not wait for the host to mint it. Never throws: a call asks again. */
+  ready?(): void;
 }
 
-/** One JSON line to the token socket, one back. */
-export function askKey(socket: string): Promise<CloudKey> {
+/** One JSON line to the token socket, one back. `refused`: the key a call was just refused with. */
+export function askKey(socket: string, refused?: string): Promise<CloudKey> {
   return new Promise((resolve, reject) => {
     const c = net.connect(socket);
     let buf = '';
     c.setTimeout(20_000, () => c.destroy(new Error('no key from the host within 20 s')));
-    c.on('connect', () => c.write(`${JSON.stringify({ kind: 'opencomputer' })}\n`));
+    c.on('connect', () => c.write(`${JSON.stringify({ kind: 'opencomputer', refused })}\n`));
     c.on('data', (d) => {
       buf += d;
       const i = buf.indexOf('\n');
@@ -70,18 +86,46 @@ export function askKey(socket: string): Promise<CloudKey> {
   });
 }
 
-export function cloudApi(o: { key: () => Promise<CloudKey>; fetch?: typeof fetch; now?: () => number }): CloudApi {
+/** How long an unused connection is kept: past the ordinary gap between two turns, and short of the 400 s after which Cloudflare closes its side. */
+export const KEPT_IDLE_MS = 300_000;
+/** The connection was closed by the other side before it answered: `fetch`'s `cause.code`. */
+const GONE = new Set(['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET']);
+
+/** undici's `fetch` on a pool that keeps an unused connection `idleMs`, with the one resend described at the top. */
+export function keptFetch(idleMs = KEPT_IDLE_MS): typeof fetch {
+  // `keepAliveMaxTimeout`: a server that names its own idle time is believed only up to ours.
+  const dispatcher = new Agent({ keepAliveTimeout: idleMs, keepAliveMaxTimeout: idleMs });
+  const send = poolFetch as unknown as (url: URL, o: RequestInit & { dispatcher: Agent }) => Promise<Response>;
+  return (async (url: URL, init: RequestInit = {}) => {
+    const headers = (init.headers ?? {}) as Record<string, string>;
+    // It names itself as Node's `fetch` does: the edge has seen no other from a runner.
+    const o = { ...init, headers: { 'user-agent': 'node', ...headers }, dispatcher };
+    try {
+      return await send(url, o);
+    } catch (e: any) {
+      const safe = init.method === 'GET' || 'idempotency-key' in headers;
+      if (!safe || init.signal?.aborted || !GONE.has(e?.cause?.code)) throw e;
+      return send(url, o);
+    }
+  }) as typeof fetch;
+}
+
+export function cloudApi(o: { key: (refused?: string) => Promise<CloudKey>; fetch?: typeof fetch; now?: () => number }): CloudApi {
   const now = o.now ?? Date.now;
-  const doFetch = o.fetch ?? fetch;
+  const doFetch = o.fetch ?? keptFetch();
   let held: Promise<CloudKey> | undefined;
-  const key = async () => {
+  /** The asking under way: calls that find no usable key together wait for one answer of the host's. */
+  let asking: Promise<CloudKey> | undefined;
+  const key = async (refused?: string): Promise<CloudKey> => {
     const k = held && (await held.catch(() => undefined));
-    if (k && Date.parse(k.expiresAt) - now() > 5 * 60_000) return k;
-    held = o.key();
-    return held;
+    if (k && k.token !== refused && Date.parse(k.expiresAt) - now() > 5 * 60_000) return k;
+    // An asking begun without this refusal may answer with the refused key again: then it is asked once more, naming it.
+    const joined = asking && (await asking);
+    if (joined && joined.token !== refused) return joined;
+    asking ??= (held = o.key(refused)).finally(() => (asking = undefined));
+    return asking;
   };
-  const once = async (method: string, path: string, c: CloudCall) => {
-    const k = await key();
+  const once = async (method: string, path: string, c: CloudCall, k: CloudKey) => {
     if (!k.apiUrl) throw new Error('the host gave a key without its API URL');
     const url = new URL(`${k.apiUrl.replace(/\/$/, '')}${API_PREFIX}${path}`);
     for (const [name, v] of Object.entries(c.query ?? {})) if (v !== undefined) url.searchParams.set(name, String(v));
@@ -98,14 +142,16 @@ export function cloudApi(o: { key: () => Promise<CloudKey>; fetch?: typeof fetch
     });
   };
   return {
+    ready: () => void key().catch(() => undefined),
     async origin() {
       const k = await key();
       if (!k.apiUrl) throw new Error('the host gave a key without its API URL');
       return new URL(k.apiUrl).origin;
     },
     async call(method, path, c = {}) {
-      let res = await once(method, path, c);
-      if (res.status === 401) (held = undefined), (res = await once(method, path, c));
+      const k = await key();
+      let res = await once(method, path, c, k);
+      if (res.status === 401) res = await once(method, path, c, await key(k.token));
       const text = await res.text();
       let body: any = null;
       try {

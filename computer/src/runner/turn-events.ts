@@ -27,6 +27,7 @@ import type { SurfaceCall } from './surface-meter.js';
 import type { CompactionFact } from './compaction.js';
 import type { HarnessEvent, HarnessStartup } from './harness/types.js';
 import type { LoopLag } from './loop-lag.js';
+import type { StartRead } from './start-block.js';
 
 export interface TurnEventsContext {
   /** The model id in effect (it changes with `!model` and at init). */
@@ -114,6 +115,14 @@ export class TurnEvents {
     } finally {
       this.t.emit(PART_EVENT[part], { ...traceFields(trace), duration_ms: performance.now() - started, data: data ?? {} });
     }
+  }
+
+  /** The current delivery waits on the start block from now: reports the asking it waited on, with the moment the wait began. Raw times; nothing asked, nothing said. */
+  async awaited(reading: Promise<StartRead | undefined> | undefined): Promise<void> {
+    const trace = this.current;
+    const waited_at = this.wall();
+    const read = await reading;
+    if (read) this.t.emit('start.read', { ...traceFields(trace), data: { ...read, waited_at } });
   }
 
   /** The current delivery went into the inbox: a steer joins the running turn, anything else waits for one. `by`: who wrote it (026 5.7); `publicId`: the API's id of the message, which is the turn's it starts. */

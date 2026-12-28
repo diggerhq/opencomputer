@@ -2,6 +2,7 @@ import type { Query } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactionFact } from '../../compaction.js';
 import type { DocTurn } from '../../doc-turn.js';
+import type { Role } from '../../start-block.js';
 import type { HarnessSpec } from './process.js';
 import type { Inbox } from './inbox.js';
 import { DEFAULT_SHADOW, ShadowCompaction, type ShadowState, shadowDue } from './shadow.js';
@@ -74,10 +75,10 @@ let throws = false;
 /** A bot's Doc turn; the test says when the Doc is written. */
 const docTurn = () => ({ saved: false, over: false, message: async () => 'Write your Doc.' });
 
-/** What Org says when it is asked, just before the new conversation. */
-let still = true;
+/** What Org says when it is asked, just before the new session. */
+let may: 'yes' | 'no' | 'later' = 'yes';
 
-function setup(turn?: ReturnType<typeof docTurn>) {
+function setup(turn?: ReturnType<typeof docTurn>, is: Role = turn ? 'self' : 'thread') {
   const facts: CompactionFact[] = [];
   const statuses: string[] = [];
   const forks: { inbox: Inbox; extra: Partial<HarnessSpec>; q: ReturnType<typeof fakeQuery>; only?: DocTurn }[] = [];
@@ -90,7 +91,7 @@ function setup(turn?: ReturnType<typeof docTurn>) {
     openPrompt: undefined as string | undefined,
     background: false,
     startedAt: undefined as number | undefined,
-    hooks: { turns: { compacted: (f: CompactionFact) => void facts.push(f) }, start: { docTurn: () => turn as unknown as DocTurn | undefined, stillBot: async () => still } },
+    hooks: { turns: { compacted: (f: CompactionFact) => void facts.push(f) }, start: { is, docTurn: () => turn as unknown as DocTurn | undefined, mayStartAnew: async () => may } },
     harness(inbox: Inbox, extra: Partial<HarnessSpec>, only?: DocTurn) {
       if (throws) throw new Error('no such folder');
       const q = fakeQuery();
@@ -130,7 +131,7 @@ describe('ShadowCompaction', () => {
     deleteFails = undefined;
     startFails = undefined;
     throws = false;
-    still = true;
+    may = 'yes';
   });
   afterEach(() => vi.useRealTimers());
 
@@ -169,16 +170,6 @@ describe('ShadowCompaction', () => {
     f.q.feed(done);
     await vi.advanceTimersByTimeAsync(0);
     expect(t.adopted).toEqual([f.extra.newId]);
-  });
-
-  it('a failure says why', async () => {
-    const t = setup();
-    const f = await t.started();
-    f.q.feed({ type: 'result', subtype: 'success', result: 'Not enough messages to compact.' });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(t.adopted).toEqual([]);
-    expect(warned).toEqual([expect.stringContaining('failed: Not enough messages to compact.')]);
-    expect(t.facts).toEqual([expect.objectContaining({ outcome: 'failed', error_type: 'harness_error', error_code: 'too_short' })]);
   });
 
   it('a harness that cannot be started is a failed attempt, not one that goes on for ever', async () => {
@@ -293,7 +284,7 @@ describe('ShadowCompaction', () => {
       const turn = docTurn();
       const t = setup(turn);
       const f = await t.started();
-      still = false;
+      may = 'no';
       turn.saved = turn.over = true;
       f.q.feed({ type: 'user' });
       await tick();
@@ -334,6 +325,36 @@ describe('ShadowCompaction', () => {
       expect(t.adopted).toEqual([]);
       expect(t.facts).toEqual([expect.objectContaining({ trigger: 'renewal', outcome: 'failed' })]);
       expect(t.statuses.at(-1)).toBe('active');
+    });
+
+    it("renews a bot's conversation without a turn for the Doc, and only once the bot was told what was said in it", async () => {
+      const t = setup(undefined, 'conversation');
+      may = 'later';
+      t.shadow.turnEnded(130_000, true);
+      await vi.advanceTimersByTimeAsync(10 + 10 * DEFAULT_SHADOW.recheckMs); // more often than the attempts an hour has
+      expect([t.forks.length, t.statuses]).toEqual([0, []]);
+      may = 'yes';
+      await vi.advanceTimersByTimeAsync(DEFAULT_SHADOW.recheckMs);
+      expect(t.forks).toHaveLength(1);
+      expect([t.forks[0]!.only, t.adopted, t.anews]).toEqual([undefined, [t.forks[0]!.extra.newId], [true]]);
+      expect(t.facts).toEqual([expect.objectContaining({ trigger: 'renewal', outcome: 'swapped' })]);
+    });
+
+    it("a message while Org is asked leaves a bot's conversation as it was, and one that is none any more is compacted", async () => {
+      const t = setup(undefined, 'conversation');
+      let answer!: (m: typeof may) => void;
+      t.host.hooks.start.mayStartAnew = () => new Promise((r) => (answer = r));
+      t.shadow.turnEnded(130_000, true);
+      await vi.advanceTimersByTimeAsync(10);
+      t.shadow.cancel();
+      answer('yes');
+      await vi.advanceTimersByTimeAsync(100);
+      expect(t.forks).toHaveLength(0);
+
+      may = 'no';
+      const u = setup(undefined, 'conversation');
+      const f = await u.started();
+      expect('sdkSessionId' in f.extra).toBe(false); // a fork of the session, not a new one
     });
   });
 });

@@ -68,7 +68,7 @@ export interface CodexOptions {
   root: string;
   /** Attest each loopback peer's cgroup (loopback.ts); false only where runners are not systemd units (SP_CODEX_PEER_CHECK=off). */
   peerCheck: boolean;
-  sessionKey: string;
+  codexName: string;
   /** The runner's environment, which the child's is made from (config.ts). */
   env: NodeJS.ProcessEnv;
   /** The session's secrets, sourced before each command (session-secrets.ts). */
@@ -180,7 +180,7 @@ export class CodexHarness implements Harness {
     if (!model || !existsSync(model.unixSocket)) throw new HarnessFailed({ reason: 'exit', message: 'harness unavailable: codex (this computer has no model proxy)' });
     const { port } = await loopback(model.unixSocket, { peerCheck: o.peerCheck, checked: o.peerChecked });
     if (this.closed) throw new HarnessFailed({ reason: 'exit', message: 'closed before it started' });
-    const home = codexHome(o.root, o.sessionKey);
+    const home = codexHome(o.root, o.codexName);
     writeHome(home, configToml({ model: this.model, port, cwd: spec.cwd }));
     const srv = (this.srv = new AppServer({
       bin: o.bin,

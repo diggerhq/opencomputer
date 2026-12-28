@@ -1,5 +1,5 @@
 import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
 import { HOST_DIAL_MS } from "../src/actors/computer/durable-object.js";
@@ -101,6 +101,20 @@ async function readySmall(org: string): Promise<Stub> {
   return stub;
 }
 
+describe("the alarm", () => {
+  it("is armed for now when a stored time is zero, instead of failing the caller", async () => {
+    // The platform refuses an alarm time of zero or less. A row that says so is due: it must run, not throw.
+    const stub = computers().get(computers().idFromName("org_alarm_zero"));
+    const armed = await inside(stub, async (instance, state) => {
+      await state.storage.setAlarm(Date.now() + 60_000);
+      state.storage.sql.exec("INSERT INTO alarms (purpose, at) VALUES ('lifecycle', 0) ON CONFLICT(purpose) DO UPDATE SET at = 0");
+      await instance.armAlarm();
+      return (await state.storage.getAlarm())! - Date.now();
+    });
+    expect(armed).toBeLessThan(1000);
+  });
+});
+
 describe("a start is bounded by the host's dial", () => {
   it("rebuilds the VM of a ready machine whose host never dialed, once, then reports the waiting entries", async () => {
     const stub = await readySmall("org_never_dialed");
@@ -133,6 +147,77 @@ describe("a start is bounded by the host's dial", () => {
     await runAlarms(stub, 2);
     expect((await row(stub))?.state).toBe("ready");
     socket.close();
+  });
+});
+
+describe("an open turn while the host is away", () => {
+  it("is left alone while the machine stands, and recovered once the machine is torn down", async () => {
+    const ORG = "org_turn_host_away";
+    const stub = await readySmall(ORG);
+    const socket = await connectHost(ORG);
+    await inside(stub, (instance, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, status, created_at, updated_at, session_id, active_turn_id) VALUES ('T0AWAY:CAWAY:1.1', 'T0AWAY', 'CAWAY', '1.1', 'U1', 't', 'busy', 0, 0, 'cs_00000000000000a1', 'tn_4m8q2x7c1v9b')",
+      );
+      instance.lost = [];
+      instance.api.recover = async (row: { sessionId: string }) => {
+        instance.lost.push(row.sessionId);
+        state.storage.sql.exec("UPDATE sessions SET active_turn_id = NULL WHERE session_id = ?", row.sessionId);
+      };
+    });
+    socket.close();
+    await vi.waitFor(async () => expect(await inside(stub, (instance) => instance.socket() === undefined)).toBe(true));
+    await inside(stub, (instance) => instance.webSocketClose(undefined, 1006));
+    expect(await alarms(stub)).not.toContain("recover");
+    // The bound on its return runs from the close, whatever an earlier absence left behind.
+    expect(await alarms(stub)).toContain("dial");
+    expect(Number(await inside(stub, (instance) => instance.setting("hostAwaitedAt")))).toBeGreaterThan(Date.now() - 60_000);
+    await runAlarms(stub, 2);
+    expect(await inside(stub, (instance) => instance.lost)).toEqual([]);
+    // It never comes back: the bound on a missing host parks the machine, and the turn goes with it.
+    await inside(stub, (instance) => instance.put("hostAwaitedAt", String(Date.now() - HOST_DIAL_MS - 1)));
+    await runAlarms(stub);
+    await settle(stub, "parked");
+    await runAlarms(stub);
+    expect(await inside(stub, (instance) => instance.lost)).toEqual(["cs_00000000000000a1"]);
+  });
+});
+
+describe("an open turn when the host drops while its machine is waking", () => {
+  it("is left alone until the machine is ready, then ends with the bound on a missing host", async () => {
+    const ORG = "org_turn_host_waking";
+    const stub = await readySmall(ORG);
+    await inside(stub, (instance) => instance.lifecycle.park());
+    await settle(stub, "parked");
+    await inside(stub, (instance) => instance.lifecycle.wake());
+    expect((await row(stub))?.state).toBe("waking");
+    // The new VM's host is up before the gateway has seen the VM ready.
+    const socket = await connectHost(ORG);
+    await inside(stub, (instance, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, status, created_at, updated_at, session_id, active_turn_id) VALUES ('T0WAKE:CWAKE:1.1', 'T0WAKE', 'CWAKE', '1.1', 'U1', 't', 'busy', 0, 0, 'cs_00000000000000b1', 'tn_1')",
+      );
+      instance.lost = [];
+      instance.api.recover = async (row: { sessionId: string }) => {
+        instance.lost.push(row.sessionId);
+        state.storage.sql.exec("UPDATE sessions SET active_turn_id = NULL WHERE session_id = ?", row.sessionId);
+      };
+    });
+    socket.close();
+    await vi.waitFor(async () => expect(await inside(stub, (instance) => instance.socket() === undefined)).toBe(true));
+    await inside(stub, (instance) => instance.webSocketClose(undefined, 1006));
+    expect((await row(stub))?.state).toBe("waking");
+    expect(await alarms(stub)).not.toContain("recover");
+    await settle(stub, "ready");
+    await runAlarms(stub, 2);
+    expect(await inside(stub, (instance) => instance.lost)).toEqual([]);
+    // Ready with no host: the bound runs, and the turn goes when it parks the machine.
+    expect(await alarms(stub)).toContain("dial");
+    await inside(stub, (instance) => instance.put("hostAwaitedAt", String(Date.now() - HOST_DIAL_MS - 1)));
+    await runAlarms(stub);
+    await settle(stub, "parked");
+    await runAlarms(stub);
+    expect(await inside(stub, (instance) => instance.lost)).toEqual(["cs_00000000000000b1"]);
   });
 });
 

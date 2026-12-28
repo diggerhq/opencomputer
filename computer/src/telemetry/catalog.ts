@@ -85,14 +85,22 @@ export const CATALOG = {
   // The person's clones fetched while they typed (work 184; workspaces/refresh.ts). `result` ran|fresh|joined|empty|failed.
   // `slowest_ms`: the slowest repository's fetch; `queued_ms`: waited for other people's; `missing`: clones not made yet.
   'workspace.refreshed': host('result', 'repos', 'fresh', 'fetched', 'failed', 'slowest_ms', 'queued_ms', 'missing'),
-  'runner.launched': host('launch_mode', 'attempt', 'image', 'container.create_ms', 'container.start_ms', 'container.recreated', 'container.mount_ms', 'container.add_ms'),
+  'runner.launched': host('launch_mode', 'attempt', 'image', 'container.create_ms', 'container.start_ms', 'container.recreated', 'container.mount_ms', 'container.add_ms', 'step'),
   // One script in a helper container (work 103): `script` is a workspace script's file name, or `files` for a `/files` script on a stopped thread.
   'sandbox.helper': host('script'),
   // What one sweep of a `podman` host removed, by kind (work 103); emitted only when it removed something.
   'sandbox.swept': host('containers', 'volumes', 'run_dirs', 'units'),
+  // One per start that found its thread's sandbox under another session's id, as the thread's row got a new one, and took it over (work 211).
+  'sandbox.record_rebound': host(),
   'runner.ready': host('polls'),
   'deliver.forwarded': host('credentials_sent', 'secrets_count'),
   'runner.exited': host('busy', 'exit_reason', 'last_status'),
+  // Work 216 (host/memory-pressure.ts): an idle runner asked to exit early because the runners slice neared its MemoryHigh;
+  // the slice's figures in MiB, the runner's own when known; `previewing` and `background`
+  // (a background command still ran) are kept until 95% (work 216).
+  'runner.reclaimed': host('idle_s', 'previewing', 'background', 'runner_mem_mb', 'runners_mem_mb', 'runners_high_mb'),
+  // The slice still past its trigger with no idle runner left to ask (at most once a minute): `short_mb` still to free.
+  'runner.reclaim_unrelieved': host('short_mb', 'runners_mem_mb', 'runners_high_mb'),
   // The warm pool (work 069, host/pool.ts): spare runners, their Claude Code parked before any session.
   // A spare that is a container (work 103) says its image and what Create and Start took.
   'pool.spare_started': host('launch_mode', 'image', 'container.create_ms', 'container.start_ms'),
@@ -113,7 +121,8 @@ export const CATALOG = {
   'model.denied': host('reason', 'route', 'suppressed'),
   'model.proxy_started': host('version', 'bindings'),
   // A caller's credential bound, released or refused (`code`); `key` names the credential, never its value.
-  'model.binding': host('action', 'caller', 'mode', 'key', 'code'),
+  // `spare`: the caller is a spare runner, which has no session, so the event carries no `session_key`.
+  'model.binding': host('action', 'caller', 'mode', 'key', 'code', 'spare'),
   // Work 097: the proxy refused a session's bind (`code`); the host bound the caller as refuse instead. `provider` is the profile.
   'model.profile_refused': host('caller', 'code'),
   // Upstream pool gauges every minute, counters since the previous one.
@@ -152,6 +161,11 @@ export const CATALOG = {
     'data_used_pct',
     'podman_bytes',
     'model_proxy_down_s',
+    // The runners slice (work 216, host/memory-pressure.ts): what it cannot give back and its MemoryHigh, in MiB.
+    'runners_mem_mb',
+    'runners_high_mb',
+    // Set on a podman host with runners when the slice's memory cannot be known ('unreadable', 'unbounded'): relief is off.
+    'runners_slice_blind',
   ),
   // ---------------------------------------------------------------- host: the computer API (work 084 instrumentation)
   // /tmp/build084/instrumentation-catalog.md (v2) is the contract (blue mirrors it). One event per unit of work, never a
@@ -204,8 +218,9 @@ export const CATALOG = {
   'cli.render': host('client_version', 'os', 'arch', 'lag_ms', 'draw_ms'),
   'cli.connection': host('client_version', 'os', 'arch', 'up_ms', 'frames', 'bytes', 'close_code', 'reconnect'),
   'cli.overflow': host('client_version', 'os', 'arch', 'dropped'),
-  // Emitted by every process's emitter; listed once, any service may send it.
-  'telemetry.dropped': host('reason', 'count'),
+  // Emitted by every process's emitter; listed once, any service may send it. A refused record (`invalid`) also says
+  // which: `event` (its name, `turn` for a turn row) and `field` (the one that refused it, e.g. `data.script`), never a value.
+  'telemetry.dropped': host('reason', 'count', 'event', 'field'),
   // ---------------------------------------------------------------- runner
   // Facts only (runner/turn-events.ts); every interval is SQL in telemetry/tinybird `turns`.
   // `public_turn_id` on these three: the message's own `tn_` id, a steer's too. It is the gateway's `dispatch_id`, so a Slack
@@ -219,6 +234,9 @@ export const CATALOG = {
   // public_turn_id: the API's `tn_` id when the sender named one, which `app.turn` carries (work 184).
   'turn.started': runner('turn_seq', 'host_protocol', 'api', 'api_clients', 'public_turn_id'),
   'names.resolved': runner('count', 'timed_out'),
+  // The runner asked Org what the turn starts from. Raw times, epoch ms: asked, answered (or given up: `result` read|missed), and
+  // `waited_at`, when the turn began to wait on the answer; later than `answered_at` when it never waited. None when nothing was asked.
+  'start.read': runner('asked_at', 'answered_at', 'waited_at', 'result', 'role'),
   'attachments.fetched': runner('count', 'bytes'),
   'intro.posted': runner(),
   // `claimed`: a spare's harness (work 069), up before the session was known; `parked_ms`: how long it waited.

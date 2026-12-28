@@ -9,7 +9,7 @@
 //
 // Invariants:
 // - A session never names its fence: the relay drops whatever `fence` it sent
-//   and attaches the host's ({org, sessionKey from the sandbox record,
+//   and attaches the host's ({org, sessionId from the sandbox record,
 //   runnerId, epoch of the served socket}). The service refuses a job request
 //   whose fence is not the job's, field for field.
 // - `cancelFence` and an unfenced `health` come from the host alone: the relay
@@ -30,12 +30,12 @@ export const offloadSocketFor = (run: string, id: string) => path.join(run, 'tok
 /** Who asks, in the host's word. `epoch`: the served socket's, larger for every socket the host serves. */
 export interface Fence {
   org: string;
-  sessionKey: string;
+  sessionId: string;
   runnerId: string;
   epoch: number;
 }
 
-export const sameFence = (a: Fence, b: Fence) => a.org === b.org && a.sessionKey === b.sessionKey && a.runnerId === b.runnerId && a.epoch === b.epoch;
+export const sameFence = (a: Fence, b: Fence) => a.org === b.org && a.sessionId === b.sessionId && a.runnerId === b.runnerId && a.epoch === b.epoch;
 
 export type JobState = 'submitted' | 'queued' | 'launching' | 'running' | 'done' | 'failed' | 'cancelled' | 'timeout';
 export const TERMINAL: ReadonlySet<JobState> = new Set(['done', 'failed', 'cancelled', 'timeout']);

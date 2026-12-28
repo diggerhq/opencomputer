@@ -47,6 +47,8 @@ export function removeSession(tx: Tx, s: SessionRec): void {
     tx.sql.exec("DELETE FROM doc_rev WHERE track_id = ?", r.track_id);
     tx.remove("doc", s.id);
   }
+  // Its part of a bot's feed, and a bot's whole feed with the bot (design 028 3.2). The numbers are not given again.
+  tx.sql.exec("DELETE FROM bot_event WHERE session_id = ? OR bot = ?", s.id, s.id);
   tx.remove("session", s.id);
   tx.sql.exec("DELETE FROM surface WHERE session_id = ?", s.id);
   owed.drop(tx.sql, { key: `surfaces:host:${s.id}` });
@@ -56,6 +58,8 @@ export function removeSession(tx: Tx, s: SessionRec): void {
   owed.drop(tx.sql, { key: `start:${s.id}` });
   tx.stop(s.id, s.machine);
   tx.destroy(s.id);
+  // Its Slack thread's writer goes with it. Also for one with no Slack thread that Org knows of: an announcement may be out.
+  tx.owe({ group: `gone:${s.id}`, call: "Slack.sessionGone", body: { sessionId: s.id }, schedule: { every: 60_000 } });
   // Its attachments go with it: the objects as one owed call (work 126).
   removeForSession(tx.sql, tx.now, s.id);
 }

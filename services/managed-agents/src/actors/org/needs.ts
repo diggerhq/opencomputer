@@ -7,6 +7,7 @@
 
 import { crockfordId } from "../../ids/crockford.js";
 import type { Sql } from "../../durable/sql.js";
+import { needEvent } from "./bot-feed.js";
 import type { Raw, SessionRec } from "./records.js";
 import { raised } from "./schedule-result.js";
 import type { Tx } from "./tx.js";
@@ -72,6 +73,7 @@ export function addNeed(
     tx.version(),
     n.audience,
   );
+  needEvent(tx, id, "opened");
   settle(tx, n.sessionId);
   raised(tx, n.sessionId);
   return id;
@@ -79,11 +81,14 @@ export function addNeed(
 
 /** Raise one of the platform's own needs, or say in it what is so now: its id is fixed, so there is never a second. */
 export function platformNeed(tx: Tx, n: { id: string; session: Pick<SessionRec, "id" | "audience">; what: string; options: { label: string }[] | null }): void {
+  // Said again while it is open, it is the same opening, begun when it began: on a bot's feed (design 028 3.4) one
+  // opening is one event, keyed by that time.
+  const opens = tx.sql.exec("SELECT 1 FROM need WHERE id = ? AND state = 'open'", n.id).length === 0;
   tx.sql.exec(
     `INSERT INTO need (id, session_id, what, options, recommend, holds, state, at_seq, at_call, turn_id, created_at, version, audience)
      VALUES (?, ?, ?, ?, NULL, NULL, 'open', ?, NULL, NULL, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET what = excluded.what, options = excluded.options, state = 'open', answer = NULL, answered_by = NULL, answered_at = NULL,
-       at_seq = excluded.at_seq, created_at = excluded.created_at, version = excluded.version`,
+       at_seq = excluded.at_seq, created_at = CASE WHEN need.state = 'open' THEN need.created_at ELSE excluded.created_at END, version = excluded.version`,
     n.id,
     n.session.id,
     n.what.slice(0, 500),
@@ -93,6 +98,7 @@ export function platformNeed(tx: Tx, n: { id: string; session: Pick<SessionRec, 
     tx.version(),
     n.session.audience,
   );
+  if (opens) needEvent(tx, n.id, "opened");
   settle(tx, n.session.id);
 }
 
@@ -107,6 +113,7 @@ export function closeNeed(tx: Tx, need: NeedRec, state: "answered" | "withdrawn"
     tx.version(),
     need.id,
   );
+  if (done.length > 0) needEvent(tx, need.id, "closed");
   return done.length > 0;
 }
 
@@ -166,6 +173,11 @@ export function answerNotice({ need, choice }: CardAnswer, open: readonly NeedRe
     "Read the message as the answer. If it did not answer it and you still need that answer, raise it again with need_you.",
     ...(open.length === 0 ? [] : [`${open.length === 1 ? "This need is" : "These needs are"} still open, and the person sees ${open.length === 1 ? "it" : "the oldest"} next:`, ...listed(open), "If their answer settles one of them too, withdraw it with withdraw_need."]),
   ]);
+}
+
+/** What a bot's own thread hears of a need it raised before it was one: the answer, which the person gave as their message in their conversation with it (design 028 4.1). */
+export function answeredInConversation(need: NeedRec, who: string, answer: string): string {
+  return notice([`${who} answered this need from its card. Their answer is their message in their conversation with you, and it is this:`, ...listed([need]), answer]);
 }
 
 /** The needs of a thread its owner put away that its agent has not heard of, marked as told. */

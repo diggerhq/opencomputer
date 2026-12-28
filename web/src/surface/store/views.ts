@@ -12,7 +12,7 @@ import {
 } from '@opencomputer/sdk/computer'
 import { plain as summaryText, parseSummary } from '../ui/summary'
 import { headline } from './approval'
-import type { Rows } from './rows'
+import { readRow, type Rows } from './rows'
 
 // What the screen reads, derived from the rows by `derive` (design 026 3.2), the one derivation the
 // list, home and `list_work` share. This file only names what derive says for the screen: a mark, a
@@ -72,6 +72,8 @@ export interface ThreadView {
 
 export interface ListView {
   bots: ThreadView[]
+  // The threads the person pinned, open and at the top level, between Bots and Threads. Also in `things` or `loose`.
+  pinned: ThreadView[]
   things: ThreadView[]
   loose: ThreadView[]
   earlier: ThreadView[]
@@ -207,6 +209,39 @@ function markOf(ix: Ix, t: SessionRow, state: derive.ThreadState): Mark {
   return null
 }
 
+// A bot is unread by the caller's conversation with it alone (design 028 8.3): its own log is not theirs to read.
+const unreadIn = (ix: Ix, me: string, s: SessionRow | null): boolean => !!s && (s.lastAgentSeq ?? 0) > derive.readSeq(ix, me, s.id)
+
+/** The session a page talks in (design 028 8.3): a bot's is the caller's conversation with it, null until there is one; any other page's is its own. */
+export function chatOf(rows: Rows, me: string, sid: string): string | null {
+  const ix = ixOf(rows)
+  return derive.isBot(ix, sid) ? (derive.conversationOf(ix, sid, me)?.id ?? null) : sid
+}
+
+/**
+ * The thread the open page talks to and shows: a bot's page talks to the reader's conversation with it, every other
+ * page to its own thread. The bot itself while its own turns are shown, or while the reader has no conversation yet.
+ * What acts on "the open thread's conversation" (find, the box's keys, stop) asks here, never `loc.thread`.
+ */
+export function talkOf(s: { rows: Rows; me: string; loc: { thread: string | null }; own: string | null }): string | null {
+  const sid = s.loc.thread
+  if (!sid || s.own === sid) return sid
+  return chatOf(s.rows, s.me, sid) ?? sid
+}
+
+/** The page a thread is read on: the caller's own conversation with a bot is on the bot's page, every other thread on its own. */
+export function pageOf(rows: Rows, me: string, sid: string): string {
+  const ix = ixOf(rows)
+  const t = ix.threads.get(sid)
+  return t?.parentSession && t.conversation === `user:${me}` && derive.isConversation(ix, sid) ? t.parentSession : sid
+}
+
+/** What a thread is called where it is named: a bot's conversation goes by the bot's name. */
+export function nameIn(rows: Rows, sid: string): string {
+  const s = rows.session.get(sid)
+  return nameOf(s?.parentSession && derive.isConversation(ixOf(rows), sid) ? rows.session.get(s.parentSession) : s)
+}
+
 export function threadView(rows: Rows, me: string, sid: string): ThreadView | undefined {
   const c = cacheOf(rows, me)
   const hit = c.views.get(sid)
@@ -243,7 +278,7 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
     title: nameOf(session),
     state,
     mark,
-    unread: (session.lastAgentSeq ?? 0) > derive.readSeq(ix, me, sid),
+    unread: unreadIn(ix, me, bot ? derive.conversationOf(ix, sid, me) : session),
     line: readLine(
       needs[0]?.what ??
       (ask ? askLine(ask) : null) ??
@@ -288,10 +323,17 @@ const views = (rows: Rows, me: string, list: readonly SessionRow[]) =>
 
 /** Things and loose threads as one list, newest first: a new question starts at the top, not under every thing. */
 export const threadsOf = (l: ListView): ThreadView[] =>
-  [...l.things, ...l.loose].sort((a, b) => b.position - a.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  [...l.things, ...l.loose].filter((t) => !l.pinned.includes(t)).sort((a, b) => b.position - a.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 
 /** The open top-level threads, in the list's order. */
-export const openTops = (l: ListView): ThreadView[] => [...l.bots, ...threadsOf(l)]
+export const openTops = (l: ListView): ThreadView[] => [...l.bots, ...l.pinned, ...threadsOf(l)]
+
+/** The ids of the threads the person pinned (a `pref`, so on every device of theirs). */
+export function pinsOf(rows: Rows, me: string): string[] {
+  const v = readRow((id) => rows.pref.get(id), me, PINNED)?.value
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+}
+export const PINNED = 'pinned'
 
 /** Nothing is listed: a person with no threads yet. */
 export const emptyList = (l: ListView): boolean =>
@@ -299,16 +341,20 @@ export const emptyList = (l: ListView): boolean =>
 
 const lists = new WeakMap<Rows, { me: string; more: { earlier: number; done: number }; view: ListView }>()
 
-// The list (design 026 4.1, 028 4.2): Bots, then things and loose threads together, then Earlier and Done, each in `position` order.
+// The list (design 026 4.1, 028 4.2): Bots, then Pinned, then things and loose threads together, then Earlier and Done, each in `position` order.
 export function listView(rows: Rows, me: string, more: { earlier: number; done: number }): ListView {
   const hit = lists.get(rows)
   if (hit && hit.me === me && hit.more.earlier === more.earlier && hit.more.done === more.done) return hit.view
   const ix = ixOf(rows)
   const l = derive.listOf(ix, me)
+  const things = views(rows, me, l.things)
+  const loose = views(rows, me, l.loose)
+  const pins = new Set(pinsOf(rows, me))
   const view: ListView = {
     bots: views(rows, me, l.bots),
-    things: views(rows, me, l.things),
-    loose: views(rows, me, l.loose),
+    pinned: [...things, ...loose].filter((t) => pins.has(t.id)).sort((a, b) => b.position - a.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+    things,
+    loose,
     earlier: views(rows, me, l.earlier),
     done: views(rows, me, l.done),
     earlierMore: more.earlier,

@@ -5,6 +5,7 @@ import { openInspect } from './inspect/route'
 import recording from './demo-data.json'
 import { demoLog, readLog, type DemoShape } from './demo-log'
 import { demoActor } from './demo-actor'
+import { demoBot, type DemoBot } from './demo-bot'
 import { demoSchedules, type DemoSchedules } from './demo-schedules'
 import { playTurn, type DemoTurn } from './demo-turn'
 import { rank, wordsOf } from './ui/find-text'
@@ -20,7 +21,8 @@ import { inspectReply, withToolIO } from './demo-inspect'
 // `?fake=empty` is the same organization with nothing in it. `?fake=long` and
 // `?fake=tools` make one thread (LONG) a long one (demo-log.ts), read in pages
 // the way the server answers them, each after a network's delay. `?fake=schedules` adds threads with
-// schedules, whose times are taken from now (demo-schedules.ts).
+// schedules, whose times are taken from now (demo-schedules.ts). `?fake=bot` adds bots whose pages read two
+// logs (demo-bot.ts).
 //
 // Attachments (work 126) are the one thing the fake plays: a message of the
 // recording carries files so their chips can be seen, their bytes are drawn
@@ -170,6 +172,8 @@ function withFiles(recorded: unknown): unknown {
 
 // What `?fake=schedules` adds to the recording.
 let schedules: DemoSchedules | null = null
+// What `?fake=bot` adds.
+let bots: DemoBot | null = null
 
 function reply(path: string, empty: boolean): Response {
   const url = new URL(path, 'http://demo')
@@ -185,11 +189,11 @@ function reply(path: string, empty: boolean): Response {
     return json(
       200,
       after === null
-        ? { ...feed, rows: [...feed.rows, ...(schedules?.rows ?? [])] }
+        ? { ...feed, rows: [...feed.rows, ...(schedules?.rows ?? []), ...(bots?.rows ?? [])] }
         : { ...feed, from: after, to: after, rows: [], gone: [] },
     )
   }
-  const added = after === null ? schedules?.read(url.pathname) : undefined
+  const added = (after === null ? schedules?.read(url.pathname) : undefined) ?? bots?.read(url)
   if (added) return json(200, added)
   // Inspect's reads (demo-inspect.ts).
   if (empty && url.pathname === '/sessions') return json(200, { sessions: [], nextCursor: null })
@@ -283,6 +287,7 @@ const play = (sid: string, turnId: string, input: string, held = false) => {
     log: logOf(sid),
     emit: (f) => toSocket(f),
     slow: /wait|slow/i.test(input),
+    compact: /compact/i.test(input),
     file: /chart/i.test(input) ? share(turnId) : undefined,
     held,
     // Steers a turn did not take start the next one, as the runner's harness does.
@@ -365,6 +370,7 @@ export function demoHost(o: {
   empty?: boolean
   long?: DemoShape
   schedules?: boolean
+  bots?: boolean
   platform?: Host['platform']
 }): Host {
   long = o.long
@@ -372,9 +378,11 @@ export function demoHost(o: {
     : null
   const recorded = (replies['/feed'] as { rows: Row[]; version: number })
   const pull = recorded.rows.find((r) => r.kind === 'result')!
+  const like = recorded.rows.find((r): r is SessionRow => r.kind === 'session' && r.id === 'cs_demo0nodeup0000')!
+  bots = o.bots ? demoBot({ like, version: recorded.version }) : null
   schedules = o.schedules
     ? demoSchedules({
-        like: recorded.rows.find((r): r is SessionRow => r.kind === 'session' && r.id === 'cs_demo0nodeup0000')!,
+        like,
         pull: { sessionId: pull.sessionId, resultId: pull.id },
         version: recorded.version,
       })

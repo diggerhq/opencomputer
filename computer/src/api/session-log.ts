@@ -17,7 +17,7 @@ import type { ApiActor, ApiError, JournalDelta, JournalEvent } from '../protocol
 import type { SessionCreated } from './created.js';
 import { Fold, isEnding, SYSTEM_ACTOR, type SessionSeed } from './fold.js';
 import { type HubSubscription, Hub, type Sink } from './hub.js';
-import { Journal, type JournalOpen } from './journal.js';
+import { type AppendMeta, Journal, type JournalOpen } from './journal.js';
 import { Ring } from './ring.js';
 import type { Turn } from './schema-objects.js';
 import type { DetachReason } from './writer.js';
@@ -91,7 +91,7 @@ export class SessionLog {
   }
 
   /** Record one event: journal, ring, fold, then subscribers. */
-  append(type: string, data: unknown, meta: { turnId?: string | null; actor?: ApiActor | null } = {}): JournalEvent {
+  append(type: string, data: unknown, meta: AppendMeta = {}): JournalEvent {
     const before = this.journal.size;
     const e = this.journal.append(type, data, meta);
     this.ring.push(e, this.journal.size - before);

@@ -182,6 +182,18 @@ function BlockView({ block }: { block: Block }) {
   )
 }
 
+// A summary alone, where the tray is another thread's: a bot's, beside the conversation (design 028 8.3).
+export function Summary({ text }: { text: string }) {
+  const blocks = useMemo(() => parseSummary(text), [text])
+  return (
+    <div className="@container grid gap-3 select-text">
+      {blocks.map((b, i) => (
+        <BlockView key={i} block={b} />
+      ))}
+    </div>
+  )
+}
+
 // ---- the next step ----
 
 const KEY = 'phone:hidden pointer-coarse:hidden'

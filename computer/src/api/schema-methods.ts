@@ -13,7 +13,7 @@
 import { Schema } from 'effect';
 import { Delta, Event } from './schema-events.js';
 import {
-  ApiError, ApprovalAnswer, Ask, AskId, Capabilities, Count, IfBusy, QuestionAnswer, Schedule, ScheduleAt, ScheduleCron, ScheduleId, ScheduleRun, ScheduleRunId, Seq, Session, SessionId, Speed, Subagent, SubagentId, TerminalId, Time, Turn, TurnId,
+  ApiError, ApprovalAnswer, Ask, AskId, Bot, BotDoc, BotEvent, BotNeed, BotNeedState, Capabilities, Conversation, Count, IfBusy, QuestionAnswer, Schedule, ScheduleAt, ScheduleCron, ScheduleId, ScheduleRun, ScheduleRunId, Seq, Session, SessionId, Speed, Subagent, SubagentId, TerminalId, Time, Turn, TurnId,
 } from './schema-objects.js';
 
 const Key = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(255));
@@ -41,17 +41,6 @@ export const AskResult = Schema.Struct({ ask: Ask, seq: Seq }).annotate({ identi
 
 /** The body of `POST /sessions/{id}/asks/{askId}/answer`: the answer itself. */
 export const ApprovalOrQuestion = Schema.Union([ApprovalAnswer, QuestionAnswer]);
-/** Work 118, section 40.11: the Slack message a turn's input is, and the Slack button an answer is. Honoured only from the Slack actor (`via: 'slack'`). */
-const SlackTurn = Schema.Struct({
-  userId: Schema.String,
-  ts: Schema.String,
-  files: Schema.optionalKey(Schema.Array(Schema.Unknown)),
-  mentioned: Schema.optionalKey(Schema.Boolean),
-  mentionedInline: Schema.optionalKey(Schema.Boolean),
-  context: Schema.optionalKey(Schema.Array(Schema.Unknown)),
-  linked: Schema.optionalKey(Schema.Array(Schema.Unknown)),
-});
-const SlackButton = Schema.Struct({ userId: Schema.String, value: Schema.String });
 
 /** Params and result of every method. Its HTTP route is the row of its name in managed-agents' route table; `socketOnly` ones have none. */
 export const METHODS = {
@@ -73,7 +62,7 @@ export const METHODS = {
   'sessions.compact': { params: Schema.Struct({ ...sid, ...idem, instructions: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(10_000))) }), result: SendResult },
   'sessions.suspend': { params: Schema.Struct({ ...sid, ...idem, ifIdle: Schema.optionalKey(Schema.Boolean) }), result: SessionResult },
   'sessions.resume': { params: Schema.Struct({ ...sid, ...idem }), result: SessionResult },
-  'turns.send': { params: Schema.Struct({ ...sid, ...idem, input: Input, ifBusy: Schema.optionalKey(IfBusy), turnId: Schema.optionalKey(TurnId), slack: Schema.optionalKey(SlackTurn) }), result: SendResult },
+  'turns.send': { params: Schema.Struct({ ...sid, ...idem, input: Input, ifBusy: Schema.optionalKey(IfBusy), turnId: Schema.optionalKey(TurnId) }), result: SendResult },
   'turns.get': {
     params: Schema.Struct({ ...sid, turnId: TurnId, minSeq: Schema.optionalKey(Seq) }),
     result: Schema.Struct({ turn: Turn }),
@@ -85,7 +74,7 @@ export const METHODS = {
   },
   'asks.get': { params: Schema.Struct({ ...sid, askId: AskId }), result: Schema.Struct({ ask: Ask }) },
   'asks.answer': {
-    params: Schema.Struct({ ...sid, ...idem, askId: AskId, answer: Schema.optionalKey(ApprovalOrQuestion), slack: Schema.optionalKey(SlackButton) }),
+    params: Schema.Struct({ ...sid, ...idem, askId: AskId, answer: Schema.optionalKey(ApprovalOrQuestion) }),
     result: AskResult,
   },
   'asks.dismiss': { params: Schema.Struct({ ...sid, ...idem, askId: AskId, message: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))) }), result: AskResult },
@@ -166,6 +155,39 @@ const ScheduleWritten = Schema.Struct({ schedule: Schedule, ...written });
 /** `status`: one or more, comma separated. */
 const ScheduleFilter = Schema.optionalKey(Schema.String.annotate({ description: 'Of `active`, `paused`, `ended`, comma separated; omitted: not ended' }));
 
+/** `access` in a create or update body: up to 50 `people`, only with mode `people`. */
+const AccessBody = Schema.Struct({
+  mode: Schema.Literals(['owner', 'org', 'people']),
+  people: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(320))).check(Schema.isMaxLength(50))),
+}).annotate({ identifier: 'AccessBody' });
+
+const botId = { bot: SessionId };
+/** `key`: 1 to 128 of `A-Z a-z 0-9 . _ -`, or `me` for the caller's own. */
+const conversation = { ...botId, key: Schema.String };
+const Words = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100_000));
+const DocText = Schema.String.check(Schema.isMaxLength(200_000));
+const botSettings = {
+  name: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))),
+  model: Schema.optionalKey(Schema.String),
+  effort: Schema.optionalKey(Schema.String),
+  speed: Schema.optionalKey(Speed),
+  mode: Schema.optionalKey(Schema.String),
+  /** Who may use it and its conversations. */
+  access: Schema.optionalKey(AccessBody),
+};
+/** The body of `POST /bots`. */
+export const CreateBotBody = Schema.Struct({
+  ...botSettings,
+  metadata: Schema.optionalKey(Metadata),
+  doc: Schema.optionalKey(DocText.annotate({ description: 'What it knows from the start' })),
+  from: Schema.optionalKey(SessionId.annotate({ description: 'A top-level session that becomes a bot. Sent alone' })),
+}).annotate({ identifier: 'CreateBotBody' });
+/** The body of `PATCH /bots/{bot}`: at least one. */
+export const UpdateBotBody = Schema.Struct({
+  ...botSettings,
+  metadata: Schema.optionalKey(Schema.Record(Schema.String.check(Schema.isMaxLength(40)), Schema.NullOr(Schema.String.check(Schema.isMaxLength(500))))),
+}).annotate({ identifier: 'UpdateBotBody' });
+
 /** The operations that are HTTP only: the hosted API answers them, no socket and no runner. */
 export const HTTP_METHODS = {
   'schedules.create': { params: Schema.Struct({ ...sid, ...idem, ...CreateScheduleBody.fields }), result: ScheduleWritten },
@@ -179,6 +201,37 @@ export const HTTP_METHODS = {
     params: Schema.Struct({ ...scid, ...page, status: Schema.optionalKey(Schema.String.annotate({ description: 'Of a run\'s statuses, comma separated; omitted: all' })) }),
     result: Schema.Struct({ runs: Schema.Array(ScheduleRun), nextCursor: Schema.NullOr(Schema.String) }),
   },
+  'bots.create': { params: Schema.Struct({ ...idem, ...CreateBotBody.fields }), result: Bot },
+  'bots.list': { params: Schema.Struct({ ...page, archived: Schema.optionalKey(Schema.Literals(['true', 'false', 'all']).annotate({ description: 'Ended ones: `false` leaves them out (default), `true` gives only them' })) }), result: Schema.Struct({ bots: Schema.Array(Bot), nextCursor: Schema.NullOr(Schema.String) }) },
+  'bots.get': { params: Schema.Struct(botId), result: Bot },
+  'bots.update': { params: Schema.Struct({ ...botId, ...idem, ...UpdateBotBody.fields }), result: Bot },
+  'bots.delete': { params: Schema.Struct({ ...botId, ...idem }), result: Schema.Null },
+  'bots.messages.send': {
+    params: Schema.Struct({ ...conversation, ...idem, text: Words }),
+    result: Schema.Struct({ conversation: Schema.String, sessionId: SessionId, messageId: TurnId, cursor: Schema.String }),
+  },
+  'bots.conversations.list': { params: Schema.Struct({ ...botId, ...page }), result: Schema.Struct({ conversations: Schema.Array(Conversation), nextCursor: Schema.NullOr(Schema.String) }) },
+  'bots.conversations.get': { params: Schema.Struct(conversation), result: Conversation },
+  'bots.conversations.put': { params: Schema.Struct({ ...conversation, ...idem }), result: Conversation },
+  'bots.events': {
+    params: Schema.Struct({
+      ...botId,
+      after: Schema.optionalKey(Schema.String.annotate({ description: 'What came since this cursor, oldest first; omitted: from the start' })),
+      before: Schema.optionalKey(Schema.String.annotate({ description: 'Newest first, from the event at this cursor and including it, or `latest`, from the end. Not with `after`' })),
+      limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 })).annotate({ description: 'Default 100' })),
+      conversation: Schema.optionalKey(Schema.String.annotate({ description: 'Only of the conversation with this key' })),
+      types: Schema.optionalKey(Schema.String.annotate({ description: 'Event types, comma separated, at most 20, each whole or a beginning and `*`' })),
+    }),
+    result: Schema.Struct({ events: Schema.Array(BotEvent), cursor: Schema.String, hasMore: Schema.Boolean }),
+  },
+  'bots.needs.list': { params: Schema.Struct({ ...botId, conversation: Schema.optionalKey(Schema.String) }), result: Schema.Struct({ needs: Schema.Array(BotNeed) }) },
+  'bots.needs.answer': {
+    params: Schema.Struct({ ...botId, need: Schema.String, ...idem, option: Schema.optionalKey(Count), text: Schema.optionalKey(Words) }),
+    result: Schema.Struct({ state: BotNeedState, turnId: Schema.optionalKey(TurnId) }),
+  },
+  'bots.doc.get': { params: Schema.Struct(botId), result: BotDoc },
+  'bots.doc.put': { params: Schema.Struct({ ...botId, ...idem, text: DocText, baseRev: Count }), result: Schema.Struct({ rev: Count }) },
+  'bots.tell': { params: Schema.Struct({ ...botId, ...idem, text: Words }), result: Schema.Struct({ turnId: TurnId }) },
   'schedules.runs.get': { params: Schema.Struct({ ...scid, runId: ScheduleRunId }), result: Schema.Struct({ run: ScheduleRun }) },
 } as const;
 
@@ -253,12 +306,6 @@ export const CLIENT_NOTIFICATIONS = {
   }),
 } as const;
 
-/** `access` in a create or update body: up to 50 `people`, only with mode `people`. */
-const AccessBody = Schema.Struct({
-  mode: Schema.Literals(['owner', 'org', 'people']),
-  people: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(320))).check(Schema.isMaxLength(50))),
-}).annotate({ identifier: 'AccessBody' });
-
 /** The body of `POST /sessions` (HTTP only; blue answers it, the host gets `start`). */
 export const CreateSessionBody = Schema.Struct({
   id: Schema.optionalKey(SessionId),
@@ -271,15 +318,13 @@ export const CreateSessionBody = Schema.Struct({
   metadata: Schema.optionalKey(Metadata),
   /** The thread it is started under; null: none. */
   parent: Schema.optionalKey(Schema.NullOr(SessionId)),
-  /** Start it as a bot: a top-level session that does not end. Not with `parent`. */
-  bot: Schema.optionalKey(Schema.Boolean),
   /** Who may use it; omitted: the organization's `apiAccessDefault`. `people` as member ids, WorkOS user ids or emails. */
   access: Schema.optionalKey(AccessBody),
 }).annotate({ identifier: 'CreateSessionBody' });
 
 /**
- * The body of `PATCH /sessions/{id}` over HTTP: `sessions.update`'s fields, and `bot` and `access`, which only the hosted
- * API changes (`access`: its owner, someone in `people`, or an organization admin; an admin outside the session changes nothing else).
+ * The body of `PATCH /sessions/{id}` over HTTP: `sessions.update`'s fields, and `access`, which only the hosted
+ * API changes ( its owner, someone in `people`, or an organization admin; an admin outside the session changes nothing else).
  */
 export const UpdateSessionBody = Schema.Struct({
   title: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))),
@@ -288,8 +333,6 @@ export const UpdateSessionBody = Schema.Struct({
   speed: Schema.optionalKey(Speed),
   mode: Schema.optionalKey(Schema.String),
   archived: Schema.optionalKey(Schema.Boolean),
-  /** Make it a bot, or an ordinary session again. A session under another cannot be one. */
-  bot: Schema.optionalKey(Schema.Boolean),
   metadata: Schema.optionalKey(Schema.Record(Schema.String.check(Schema.isMaxLength(40)), Schema.NullOr(Schema.String.check(Schema.isMaxLength(500))))),
   access: Schema.optionalKey(AccessBody),
 }).annotate({ identifier: 'UpdateSessionBody' });
