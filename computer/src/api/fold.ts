@@ -218,6 +218,7 @@ export class Fold {
         return;
       }
       case 'ask.opened':
+      case 'ask.updated':
       case 'ask.closed':
         if (!ev.data.ask?.id) return;
         this.askMap.set(ev.data.ask.id, structuredClone(ev.data.ask) as Ask);

@@ -67,4 +67,25 @@ describe('deltaLink', () => {
     l.reset(S);
     expect(l.openBlocks(S, 6)).toBe('unavailable');
   });
+
+  it('sends a state as it is, and the first text after it as a block that begins', () => {
+    const { l, sent } = link();
+    l.watch(S, Infinity);
+    l.attach(S, { epoch: 1, lastSeq: 0 });
+    const d = (type: string, data: object): JournalDelta => ({ sessionId: S, type, turnId: 'tn_1', data });
+    l.delta(S, d('model.responding', { contextTokens: 10 }), 0);
+    l.delta(S, d('reasoning.started', { blockId: 'b1' }), 0);
+    vi.advanceTimersByTime(MERGE_MS);
+    l.delta(S, d('reasoning.delta', { blockId: 'b1', text: 'so' }), 0);
+    l.delta(S, d('model.responding', { contextTokens: 20 }), 1);
+    l.delta(S, d('reasoning.delta', { blockId: 'b1', text: ' far' }), 1);
+    vi.advanceTimersByTime(MERGE_MS);
+    const at = (type: string, data: object, afterSeq: number) => ({ sessionId: S, type, turnId: 'tn_1', data, offset: 0, afterSeq, whole: true });
+    expect(sent.map((f) => f.deltas)).toEqual([
+      [at('model.responding', { contextTokens: 10 }, 0), at('reasoning.started', { blockId: 'b1' }, 0)],
+      [at('reasoning.delta', { blockId: 'b1', text: 'so far' }, 1), at('model.responding', { contextTokens: 20 }, 1)],
+    ]);
+    l.event(S, event('turn.completed', {}));
+    expect(l.openBlocks(S, 1)).toMatchObject({ blocks: [] });
+  });
 });

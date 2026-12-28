@@ -118,6 +118,8 @@ export interface Ask {
   closedAt: string | null;
   closedBy: Actor | null;
   answer: unknown;
+  /** A question ask answered in part: the answers so far, in the shape of its `answer`. */
+  given?: unknown;
   approval: Record<string, unknown> | null;
   question: Record<string, unknown> | null;
   secret: Record<string, unknown> | null;
