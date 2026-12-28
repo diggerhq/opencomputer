@@ -9,6 +9,7 @@
 // is replaced by one of our pages, so no upstream error page is ever shown.
 
 import { besideHosts } from "../deployment-region.js";
+import { ANNOTATE_PATH, annotateResponse, appOrigins, withAnnotateTag } from "./annotate.js";
 import { previewKey, signPreview } from "./auth.js";
 import { PREVIEW_DOMAIN, previewHost } from "./names.js";
 import { type PreviewPage, WAKE_PATH, renderPage } from "./pages.js";
@@ -45,6 +46,8 @@ export interface PreviewEnv {
   PREVIEW_DOMAIN?: string;
   /** Where the tunnels' hostnames live; `t.<PREVIEW_DOMAIN>` unless set. */
   PREVIEW_TUNNEL_DOMAIN?: string;
+  /** Comma-separated origins of the app that may comment on a framed preview (annotate.ts); the web app's unless set. */
+  PREVIEW_APP_ORIGINS?: string;
 }
 
 interface WaitUntil {
@@ -159,6 +162,7 @@ export function createPreviewHandler(options: PreviewHandlerOptions = {}) {
     const { record } = resolution;
 
     if (request.method === "POST" && url.pathname === WAKE_PATH) return wake(request, env, host.name, record.organizationId);
+    if (request.method === "GET" && url.pathname === ANNOTATE_PATH) return annotateResponse(appOrigins(env.PREVIEW_APP_ORIGINS));
 
     const tunnelDomain = env.PREVIEW_TUNNEL_DOMAIN ?? `t.${domain}`;
     const target = new URL(`${url.pathname}${url.search}`, `https://${record.tunnelId}.${tunnelDomain}`);
@@ -170,6 +174,9 @@ export function createPreviewHandler(options: PreviewHandlerOptions = {}) {
     headers.set("x-preview-host", url.host);
     headers.set("x-preview-port", String(record.port));
     headers.set("x-preview-auth", await signPreview(await key(env, record.tunnelId), record.port, now()));
+    // A framed page is answered with the comment script added: never a 304 against the copy without it.
+    const framed = request.headers.get("sec-fetch-dest") === "iframe";
+    if (framed) for (const name of ["if-none-match", "if-modified-since"]) headers.delete(name);
 
     let response: Response;
     try {
@@ -194,11 +201,14 @@ export function createPreviewHandler(options: PreviewHandlerOptions = {}) {
     if ((response.status >= 200 && response.status < 300) || response.status === 101) countHit(env, ctx, host.name, record.organizationId);
     // A WebSocket upgrade is handed back as it came.
     if (response.status === 101) return response;
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: visitorHeaders(response.headers, domain),
-    });
+    const out = visitorHeaders(response.headers, domain);
+    let body = response.body;
+    if (framed && framedPage(request, response) && body) {
+      body = withAnnotateTag(body);
+      for (const name of ["content-length", "etag", "last-modified"]) out.delete(name);
+      out.append("vary", "sec-fetch-dest");
+    }
+    return new Response(body, { status: response.status, statusText: response.statusText, headers: out });
   }
 
   /** Nothing thrown reaches the visitor as a platform error page: a failed resolve or RPC is our "unavailable". */
@@ -210,6 +220,20 @@ export function createPreviewHandler(options: PreviewHandlerOptions = {}) {
       return renderPage({ kind: "unavailable", status: 503 });
     }
   };
+}
+
+/**
+ * A page shown in a frame (the app's preview tab) gets the comment script's
+ * tag; a page opened on its own is served as it came. Only a full HTML 200 to
+ * a GET: a range, a HEAD or a fragment fetched by script is left alone.
+ */
+function framedPage(request: Request, response: Response): boolean {
+  return (
+    request.method === "GET" &&
+    request.headers.get("sec-fetch-dest") === "iframe" &&
+    response.status === 200 &&
+    /^text\/html\b/i.test(response.headers.get("content-type") ?? "")
+  );
 }
 
 /** After a wake, back to the page the visitor pressed the button on (same origin only). */

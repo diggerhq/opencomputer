@@ -13,6 +13,7 @@ import { askLine, failureLine, nameIn, pageOf, type ThreadView } from '../store/
 import { foldMade, type SideOf } from './side-of'
 import { DeviceLabel, DevicePanel } from './DevicePanel'
 import { DocView } from './DocView'
+import { PreviewPanel } from './PreviewPanel'
 import { I } from './icons'
 import { TitleMk } from './Mark'
 import { MergeButton } from './MergeButton'
@@ -34,6 +35,7 @@ const ROW =
   'hover:bg-row-hover focus-visible:bg-row-hover flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-sm outline-none phone:min-h-11 phone:active:bg-row-hover'
 
 const MARK = 'w-2.5 justify-center'
+const PREVIEW_WIDTH = 640
 
 export function ThreadSide({
   thread,
@@ -48,7 +50,8 @@ export function ThreadSide({
   const phone = useIsPhone()
   const hidden = useS((s) => s.sideHidden)
   const width = useS((s) => s.sideWidth)
-  const shown = useS((s) => (s.device?.page === thread.id ? s.device.sid : null))
+  const shown = useS((s) => (s.device?.page === thread.id && !s.device.preview ? s.device.sid : null))
+  const preview = useS((s) => (s.device?.page === thread.id && s.device.preview ? s.rows.result.get(s.device.preview) : undefined))
   const docOpen = useS((s) => s.doc === thread.id)
   const openId = useS((s) => (s.schedule?.page === thread.id ? s.schedule.id : null))
   const schedule = side.schedules.find((s) => s.id === openId)
@@ -60,8 +63,8 @@ export function ThreadSide({
   // A thread whose only side is its device shows the device, as before there were sections.
   const alone = !side.needs.length && !side.under && !side.doc && !side.schedules.length && side.made.every((m) => m.result.type === 'device')
   const device = openDevice ?? (alone ? side.device : null)
-  const view: 'device' | 'doc' | 'schedule' | 'sections' = device ? 'device' : docOpen ? 'doc' : schedule ? 'schedule' : 'sections'
-  const back = view !== 'sections' && !alone
+  const view: 'preview' | 'device' | 'doc' | 'schedule' | 'sections' = preview ? 'preview' : device ? 'device' : docOpen ? 'doc' : schedule ? 'schedule' : 'sections'
+  const back = view === 'preview' || (view !== 'sections' && !alone)
   // On a phone it is a dialog, which an `aside` cannot be.
   const Pane = phone ? 'div' : 'aside'
   const close = () => (view === 'doc' ? surface.closeDoc() : view === 'schedule' ? surface.closeSchedule() : surface.closeDevice())
@@ -97,7 +100,8 @@ export function ThreadSide({
         {...paneRole(sheet)}
         data-pane-of="side"
         inert={phone && !sheet}
-        style={{ width }}
+        // A page needs more room than the column's lists: wider while it shows, the person's width after.
+        style={{ width: view === 'preview' ? Math.max(width, PREVIEW_WIDTH) : width }}
         className={cn(
           'bg-background relative flex outline-none max-w-[min(60%,calc(100%-22rem))] min-w-0 flex-none flex-col border-l',
           'phone:bg-sidebar phone:absolute phone:inset-y-0 phone:right-0 phone:z-10 phone:border-l-0',
@@ -130,7 +134,7 @@ export function ThreadSide({
             <ChevronLeft className="size-5 wide:hidden" />
           </Button>
           <span className={cn('flex min-w-0 flex-1 items-center gap-1.5 truncate px-1 font-medium', back && 'phone:pl-0')}>
-            {view === 'device' ? <DeviceLabel /> : view === 'doc' ? 'Doc' : view === 'schedule' ? 'Schedule' : thread.bot ? 'In this bot' : thread.thing ? 'In this thing' : 'In this thread'}
+            {view === 'preview' && preview ? resultTitle(preview) : view === 'device' ? <DeviceLabel /> : view === 'doc' ? 'Doc' : view === 'schedule' ? 'Schedule' : thread.bot ? 'In this bot' : thread.thing ? 'In this thing' : 'In this thread'}
           </span>
           <Tip
             label={
@@ -150,7 +154,9 @@ export function ThreadSide({
             </Button>
           </Tip>
         </div>
-        {view === 'device' && device ? (
+        {view === 'preview' && preview ? (
+          <PreviewPanel key={preview.id} preview={preview} />
+        ) : view === 'device' && device ? (
           <DevicePanel device={device} results={deviceOf ?? thread.results} />
         ) : view === 'doc' ? (
           <div className="flex min-h-0 flex-1 flex-col px-4">
