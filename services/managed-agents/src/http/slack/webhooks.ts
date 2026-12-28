@@ -10,6 +10,7 @@ import { publicOrigin, slackRedirectUri } from "../../actors/computer/config.js"
 import { randomToken, sha256Hex } from "../../crypto/seal.js";
 import type { Principal } from "../../auth/principal.js";
 import { slackOf, type ActorEnv } from "../../actors/addresses.js";
+import { besideHosts } from "../../deployment-region.js";
 import { coloTeamOrgs, TEAM_ORG_TTL_MS, TeamOrgCache } from "./team-orgs.js";
 import { decodeInstallState, encodeInstallState, parseInteraction, parseSlackEnvelope, slackAuthorizeUrl, slackTeamLinkName } from "../../slack-api/web-api.js";
 
@@ -28,7 +29,7 @@ const teamRouter = (env: SlackRouteEnv, teamId: string) => slackOf(env, `slack-t
 async function routerOrg(env: SlackRouteEnv, teamId: string): Promise<string | null> {
   const org = await teamRouter(env, teamId).teamOrg();
   if (org) return org;
-  const old = env.COMPUTERS.getByName(slackTeamLinkName(teamId)) as unknown as { teamAccount(): Promise<string | null> };
+  const old = besideHosts(env.COMPUTERS, slackTeamLinkName(teamId), env) as unknown as { teamAccount(): Promise<string | null> };
   return old.teamAccount();
 }
 
