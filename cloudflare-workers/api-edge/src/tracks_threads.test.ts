@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env, LiveCredentials } from "./index";
 import { hashAPIKey } from "./api_keys";
 import { memberId } from "./principal";
+import { mintSessionKey } from "./session_key";
 import { d1Of, schemaDB, type DatabaseSync } from "./test_sqlite_d1";
 
 const ORIGIN = "https://app.opencomputer.dev";
@@ -150,6 +151,73 @@ describe("the principal in the assertion", () => {
     expect(res.status).toBe(401);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(await new LiveCredentials(ctx(), env).principal(key)).toBeNull();
+  });
+});
+
+describe("a session's signed key", () => {
+  const SECRET = "test-session-secret";
+  const noDB = (env: Env) => ({ ...env, OPENCOMPUTER_DB: { prepare: (sql: string) => { throw new Error(`asked the database: ${sql}`); } } }) as unknown as Env;
+  const call = async (key: string, env: Env) => {
+    const fetchMock = vi.fn().mockImplementation(async () => Response.json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await worker.fetch(api("/work/overview", { headers: { authorization: `Bearer ${key}` } }), env, ctx());
+    return { status: res.status, fetchMock };
+  };
+
+  it("is that session's agent, and no database is asked about it", async () => {
+    const env = noDB(seeded().env);
+    const { key, expiresAt } = await mintSessionKey(SECRET, ORG, SESSION);
+    const { status, fetchMock } = await call(key, env);
+    expect(status).toBe(200);
+    const expected = {
+      org: ORG,
+      subject: SESSION,
+      kind: "agent",
+      via: "agent",
+      scopes: ["sessions:read", "sessions:write", "asks:answer", "work:read", "work:write"],
+      audiences: [],
+      session: SESSION,
+      admin: false,
+      credential: { id: `sk:${ORG}:${SESSION}:${Date.parse(expiresAt) / 1000}`, expiresAt: Date.parse(expiresAt) },
+    };
+    expect(assertedPrincipal(fetchMock)).toEqual(expected);
+    expect(await new LiveCredentials(ctx(), env).principal(key)).toMatchObject({ subject: SESSION, kind: "agent" });
+  });
+
+  it("is refused when changed, signed by another secret or past its hour", async () => {
+    const { env } = seeded();
+    const { key } = await mintSessionKey(SECRET, ORG, SESSION);
+    const [, , claims, signature] = key.split("_");
+    const hex = (s: string) => [...new TextEncoder().encode(s)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const text = new TextDecoder().decode(Uint8Array.from(claims.match(/../g)!, (b) => parseInt(b, 16)));
+    const forged = [
+      `osb_s1_${hex(text.replace(ORG, "org_other"))}_${signature}`,
+      `osb_s1_${claims}_${"0".repeat(64)}`,
+      `osb_s1_${claims}`,
+      "osb_s1_",
+      (await mintSessionKey("another-secret", ORG, SESSION)).key,
+    ];
+    for (const bad of forged) expect((await call(bad, env)).status).toBe(401);
+    expect((await call(key, env)).status).toBe(200);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_601_000);
+    expect((await call(key, env)).status).toBe(401);
+    expect(await new LiveCredentials(ctx(), env).principal(key)).toBeNull();
+  });
+
+  it("holds for Live until its hour", async () => {
+    const env = noDB(seeded().env);
+    const now = Math.floor(Date.now() / 1000);
+    const live = `sk:${ORG}:${SESSION}:${now + 60}`;
+    const ended = `sk:${ORG}:${SESSION}:${now - 60}`;
+    expect(await new LiveCredentials(ctx(), env).revoked([live, ended])).toEqual([ended]);
+  });
+
+  it("is not called revoked when it cannot be", async () => {
+    const { env } = seeded();
+    const { key } = await mintSessionKey(SECRET, ORG, SESSION);
+    const res = await worker.fetch(new Request(`${ORIGIN}/auth/cli/credential`, { method: "DELETE", headers: { "x-api-key": key } }), env, ctx());
+    expect(res.status).toBe(403);
+    expect((await call(key, env)).status).toBe(200);
   });
 });
 
