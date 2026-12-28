@@ -1,6 +1,6 @@
 // The thread writer (design 029 3.5, S4): one object per Slack thread, the only thing of the platform's
 // that writes to it. It folds the session's stream into what the thread should show, and sends that
-// in order. Named by organization, team, channel and thread (`threadWriterName`), made beside the hosts.
+// in order. Reached by the id the organization's Slack object bound to the thread, never by a name.
 //
 // Until the handoff (S7) the runner holds every thread: the writer folds and reports, and calls nothing in Slack.
 
@@ -18,14 +18,14 @@ export interface SlackThread {
   ts: string;
 }
 
-export const threadWriterName = (org: string, thread: SlackThread) => `${org}:${thread.team}:${thread.channel}:${thread.ts}`;
-
 /** Who may write to the thread. `runner`: the session's own process, as today. */
 export type ThreadHolder = "runner" | "platform";
 
 /** The thread's one row. Cursor and fold change in one transaction, with the intents they produce. */
 export interface ThreadState {
   org: string;
+  /** The machine whose Computer runs the session: the one that asks the host to record what the thread could not show. */
+  machine: string;
   thread: SlackThread;
   /** Rises each time the thread changes hands. A call is sent only under the generation it was made in. */
   generation: number;
@@ -49,6 +49,14 @@ export interface ThreadAbout {
 
 /** The outbox group a thread's calls go in, one after another (durable/outbox.ts). */
 export const THREAD_GROUP = "thread";
+/** The alarm purpose the log is read again on, beside the outbox's (durable/alarms.ts): one alarm for the object. */
+export const REREAD_PURPOSE = "reread";
+/** While a turn runs, the log is asked this often what it holds that the thread was not told. */
+export const REREAD_MS = 10_000;
+/** A turn that `open` announced and the log never came to hold is waited for this long. */
+export const NOT_BEGUN_MS = 15 * 60_000;
+/** A turn the log never ends is read again for this long after its `open`. */
+export const REREAD_MOST_MS = 24 * 60 * 60_000;
 /**
  * The name of a message the fold opens: the turn it belongs to and its place among that turn's messages, both read from
  * the log, so whoever folds the same log names it the same. It is the key of the call that creates the message. The
@@ -64,6 +72,8 @@ export const intentKey = (message: string, call: number) => `${message}:${call}`
 
 export interface ThreadOpen {
   org: string;
+  /** The name of the machine the caller's Computer is (actors/addresses.ts `computerOf`). */
+  machine: string;
   session: string;
   /** The session's slack surface: its id and its thread. */
   surface: { id: string; thread: SlackThread };
@@ -93,12 +103,23 @@ export interface ThreadPost {
   key?: string;
 }
 
+/**
+ * What the Computer asks of the organization's Slack object for a session whose row has no writer (one from before
+ * threads had one): bind the writer of the thread named `key` (`sessionKey`) if it has none, and answer its id when
+ * `session` holds the thread; null when it does not.
+ */
+export interface ThreadWriterBinder {
+  threadWriter(key: string, session: string): Promise<string | null>;
+}
+
 export interface ThreadWriterRpc {
   /** Owe the thread a post: committed when this returns, sent after, retried for about nine minutes. */
   post(input: ThreadPost): Promise<void>;
   /**
    * The session is about to produce output for this thread: at dispatch, before the turn goes to the host.
-   * Commits which session the thread shows. Said again for every turn; the caller does not wait for it.
+   * Commits which session the thread shows. Said again for every turn; the caller does not wait for it, and owes
+   * one that failed. It arms the object's alarm to read the session's log again until the turn has ended (`REREAD_MS`):
+   * what is said after it is best effort, and the log is what the thread comes to show either way.
    */
   open(input: ThreadOpen): Promise<void>;
   /**

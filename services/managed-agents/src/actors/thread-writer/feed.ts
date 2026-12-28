@@ -185,6 +185,8 @@ export class Feed {
   /** Those Shows, by life. One with a call out is owed: kept with the fold, so an object that wakes closes what it did not. */
   private readonly gone = new Map<number, Show>();
   private readonly now: () => number;
+  /** When the log last said what it holds (`committed`); never, for an object that woke. */
+  private heard = Number.NEGATIVE_INFINITY;
 
   constructor(
     kept: Kept,
@@ -238,6 +240,7 @@ export class Feed {
   /** The log holds everything up to `seq` of `epoch`. */
   committed(epoch: number, seq: number): void {
     if (epoch < this.epoch) return;
+    this.heard = this.now();
     this.event(() => {
       if (epoch > this.want.epoch || (epoch === this.want.epoch && seq > this.want.seq)) this.want = { epoch, seq };
       if (epoch > this.epoch) return this.rebind();
@@ -250,6 +253,22 @@ export class Feed {
       else this.dirty = true;
       this.release();
     });
+  }
+
+  /**
+   * Ask the log what it holds past the fold, whether or not anybody said so: the catch-up for a `committed` that
+   * never came, or for events that never did (design 029 S4, "Catch-up"). Not asked while the log's own word is
+   * newer than `fresh` ms: then it is not behind, or a read is already wanted. Answers where the fold stands after,
+   * and whether a turn runs in it.
+   */
+  async reread(fresh: number): Promise<{ seq: number; busy: boolean }> {
+    if (!(this.now() - this.heard < fresh)) await this.catchUp();
+    return this.stands;
+  }
+
+  /** The last seq folded, and whether a turn runs. */
+  get stands(): { seq: number; busy: boolean } {
+    return { seq: this.applied, busy: this.show.saved().fold.busy };
   }
 
   /** Live text. */

@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { DEPLOYMENT_REGIONS } from "../src/protocol.js";
 import {
-  besideHosts,
+  besideHosts, besideHostsById,
   hostPlacement,
   modalRegion,
   parseDeploymentRegion,
@@ -93,7 +93,7 @@ describe("session objects beside the hosts (design 029, S4)", () => {
             if (/\bgetByName\((?!\w+: )/.test(line) && /COMPUTERS|LIVE\b|THREAD_WRITERS|computers|namespace\.getByName/.test(line) && !/timedStub\(/.test(line)) bare.push(`${path.slice(service.length)}:${index + 1}`);
             // The binding under another name (`const objects = env.COMPUTERS;`) would hide such a call from the line above:
             // a binding is read only to hand it to besideHosts, or to ask whether the deployment has it.
-            const read = line.replace(/besideHosts\((this\.)?env\.(COMPUTERS|LIVE|THREAD_WRITERS)\b/g, "").replace(/!env\.(COMPUTERS|LIVE|THREAD_WRITERS)\b/g, "").replace(/\benv\.(COMPUTERS|LIVE|THREAD_WRITERS)(?=\s*(\?[^.]|&&|\)|$))/g, "");
+            const read = line.replace(/besideHosts(ById)?\((this\.)?env\.(COMPUTERS|LIVE|THREAD_WRITERS)\b/g, "").replace(/!env\.(COMPUTERS|LIVE|THREAD_WRITERS)\b/g, "").replace(/\benv\.(COMPUTERS|LIVE|THREAD_WRITERS)(?=\s*(\?[^.]|&&|\)|$))/g, "");
             if (/\benv\.(COMPUTERS|LIVE|THREAD_WRITERS)\b/.test(read)) bare.push(`${path.slice(service.length)}:${index + 1} (the binding, read)`);
           });
         }
@@ -109,5 +109,12 @@ describe("session objects beside the hosts (design 029, S4)", () => {
     expect(getByName).toHaveBeenLastCalledWith("org_1", { locationHint: "enam" });
     besideHosts({ getByName }, "org_1", {});
     expect(getByName).toHaveBeenLastCalledWith("org_1");
+    // By id, as a thread's writer is reached.
+    const get = vi.fn((id: unknown, _options?: unknown) => id);
+    const byId = { idFromString: (id: string) => ({ id }) as unknown as DurableObjectId, get };
+    besideHostsById(byId, "ab", { AZURE_COMPUTER_REGION: "eastus" });
+    expect(get).toHaveBeenLastCalledWith({ id: "ab" }, { locationHint: "enam" });
+    besideHostsById(byId, "ab", {});
+    expect(get).toHaveBeenLastCalledWith({ id: "ab" });
   });
 });

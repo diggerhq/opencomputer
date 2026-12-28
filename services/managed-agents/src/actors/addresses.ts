@@ -2,17 +2,17 @@
 //
 // Every Computer and Live is made beside the hosts (deployment-region.ts `besideHosts`).
 // The hint counts when an object is first reached and is ignored ever after, so it is given on every call.
-// So is the writer of a Slack thread. A SessionLog is not hinted here: it belongs beside its Computer, and a Computer made before the hint
+// The writer of a Slack thread is reached by id, and was placed when its id was picked. A SessionLog is not hinted here: it belongs beside its Computer, and a Computer made before the hint
 // is wherever it was first reached from.
 
-import { besideHosts, type HostRegionEnv } from "../deployment-region.js";
+import { besideHosts, besideHostsById, type HostRegionEnv } from "../deployment-region.js";
 import type { SessionLogRpc } from "./session-log/contract.js";
 import type { ComputerRpc } from "./computer/contract.js";
 import type { LiveRpc, LiveUpgrade } from "./live/contract.js";
 import type { OrgRpc } from "./org/contract.js";
 import type { SlackRpc } from "./slack/contract.js";
 import type { CiQueueRpc } from "./ci-queue/contract.js";
-import { threadWriterName, type SlackThread, type ThreadWriterRpc } from "./thread-writer/contract.js";
+import type { ThreadWriterRpc } from "./thread-writer/contract.js";
 
 export interface ActorEnv extends HostRegionEnv {
   /** Bound in every deployment that runs the actors (wrangler.jsonc, wrangler.production.jsonc). */
@@ -40,9 +40,11 @@ export const logOf = (env: ActorEnv, sessionId: string) => stub<SessionLogRpc>(e
 /** A machine's Computer. The organization's first machine is named by the organization's id (spec 34.1). */
 export const computerOf = (env: ActorEnv, machine: string) => besideHosts(env.COMPUTERS, machine, env) as unknown as ComputerRpc;
 export const slackOf = (env: ActorEnv, org: string) => stub<SlackRpc>(env.SLACK, org);
-/** The writer of one Slack thread. Beside the hosts, wherever the organization's Computer is: it sits next to Slack either way. */
-export const threadWriterOf = (env: ActorEnv, org: string, thread: SlackThread) =>
-  besideHosts(env.THREAD_WRITERS, threadWriterName(org, thread), env) as unknown as ThreadWriterRpc;
+/**
+ * The writer of one Slack thread, by the id the organization's Slack object bound to the thread (design 029, S6): no
+ * name reaches one. Made beside the hosts, whoever reaches it first: the text comes from the Computer.
+ */
+export const threadWriterOf = (env: ActorEnv, id: string) => besideHostsById(env.THREAD_WRITERS, id, env) as unknown as ThreadWriterRpc;
 /** The organization's CI queue; null where CI_QUEUE is not bound. */
 export const ciQueueOf = (env: ActorEnv, org: string) => (env.CI_QUEUE ? stub<CiQueueRpc>(env.CI_QUEUE, org) : null);
 /** The organization's Live, in the `opencomputer-live` script: its methods, and the socket upgrade (`LiveUpgrade`). */

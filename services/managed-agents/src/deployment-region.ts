@@ -122,6 +122,16 @@ export function besideHosts<S>(namespace: ByName<S>, name: string, env: HostRegi
   return placement ? namespace.getByName(name, placement) : namespace.getByName(name);
 }
 
+/**
+ * The same for an object reached by its id (a thread's writer, whose id the Slack object picked): whoever reaches it
+ * first gives the hint, so it is given at every call here too.
+ */
+export function besideHostsById<S>(namespace: { idFromString(id: string): DurableObjectId; get(id: DurableObjectId, options?: DurableObjectNamespaceGetDurableObjectOptions): S }, id: string, env: HostRegionEnv): S {
+  const placement = hostPlacement(env);
+  const of = namespace.idFromString(id);
+  return placement ? namespace.get(of, placement) : namespace.get(of);
+}
+
 /** `getByName` options placing a new object beside the hosts. */
 export function hostPlacement(
   env: HostRegionEnv,

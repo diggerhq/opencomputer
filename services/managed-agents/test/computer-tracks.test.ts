@@ -642,6 +642,8 @@ describe("the Computer actor of tracks and threads", () => {
     const thread = { team: `T${org}`, channel: "C1", ts: "1.2" };
     const start = slackSpec(org, SESSION(1)) as any;
     start.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: new Date().toISOString() }];
+    // The writer's id came with the session (design 029, S6): it is all the feed reaches the writer by.
+    start.threadWriter = "ab".repeat(32);
     await stub.start(start);
     const said: [string, any][] = [];
     const answers: ((result: unknown) => void)[] = [];
@@ -650,7 +652,7 @@ describe("the Computer actor of tracks and threads", () => {
       const log = instance.actors.log();
       instance.actors.log = () => ({ ...log, append: () => new Promise((resolve) => answers.push(resolve)) });
       const say = (what: string) => (input: unknown) => (said.push([what, input]), hang ? new Promise<void>(() => undefined) : Promise.resolve());
-      instance.actors.threadWriter = (to: unknown) => (expect(to).toEqual(thread), { open: say("open"), events: say("events"), deltas: say("deltas"), committed: say("committed") });
+      instance.actors.threadWriter = (to: unknown) => (expect(to).toBe("ab".repeat(32)), { open: say("open"), events: say("events"), deltas: say("deltas"), committed: say("committed") });
     });
     const event = (seq: number) => ({ id: `ev_${seq}`, seq, createdAt: new Date().toISOString(), sessionId: SESSION(1), turnId: "turn_1", type: "message.completed", actor: null, data: { blockId: `b${seq}`, text: "hello" } });
     const batch = (epoch: number, ...seqs: number[]) => socket.send(JSON.stringify({ t: "journal", sessionId: SESSION(1), epoch, events: seqs.map(event) }));
@@ -718,6 +720,44 @@ describe("the Computer actor of tracks and threads", () => {
     await until(() => fakes.published, (all) => all.length > 0, "delta published");
     await sleep(60);
     expect(asked).toBe(0);
+  });
+
+  it("a session from before threads had a writer asks the Slack object for it at dispatch and keeps it; an `open` the writer did not get is said again", async () => {
+    const org = "tt-thread-feed-older";
+    const { stub, fakes } = await computer(org);
+    const { frames } = await host(org);
+    const thread = { team: `T${org}`, channel: "C1", ts: "1.2" };
+    const start = slackSpec(org, SESSION(1)) as any;
+    start.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: new Date().toISOString() }];
+    await stub.start(start);
+    const writer = "cd".repeat(32);
+    const asked: unknown[][] = [];
+    const opens: any[] = [];
+    let refuse = 1;
+    await inside(stub, (instance) => {
+      const slack = instance.actors.slack();
+      instance.actors.slack = () => ({ ...slack, threadWriter: async (...args: unknown[]) => (asked.push(args), writer) });
+      instance.actors.threadWriter = (to: unknown) => ({
+        open: async (input: unknown) => {
+          expect(to).toBe(writer);
+          if (refuse-- > 0) throw new Error("the writer is not reached");
+          opens.push(input);
+        },
+        events: async () => undefined,
+        deltas: async () => undefined,
+        committed: async () => undefined,
+      });
+    });
+    fakes.entries.push(entry("in_1"));
+    await stub.drain(SESSION(1));
+    await until(() => frames, (all) => all.some((frame) => frame.t === "api"), "the turn at the host: it waited for neither");
+    const row = () => inside(stub, (_instance, state) => state.storage.sql.exec("SELECT thread_writer FROM sessions WHERE session_id = ?", SESSION(1)).one().thread_writer);
+    await until(row, (id) => id === writer, "the id in the session's row");
+    expect(asked).toEqual([[`T${org}:C1:1.2`, SESSION(1)]]);
+    // The first `open` failed: it is owed, and the alarm says it again.
+    await until(() => opens, (all) => all.length === 1, "the owed open");
+    expect(opens[0]).toMatchObject({ org, machine: org, session: SESSION(1), surface: { id: "sf_1", thread }, epoch: 3, seq: 7 });
+    expect(await inside(stub, (_instance, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM _owed WHERE call = 'thread.open'").one().n)).toBe(0);
   });
 
   it("asks the host to record what a surface could not show, and answers with the host's own code", async () => {

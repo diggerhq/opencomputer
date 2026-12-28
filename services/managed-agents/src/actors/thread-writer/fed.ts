@@ -11,11 +11,11 @@ import type { Call as FoldCall, Lost } from "../../../../../computer/contracts/s
 import type { Call, Outcome } from "../../durable/dispatch.js";
 import type { Sql } from "../../durable/sql.js";
 import type { Emitter } from "../../telemetry/log-emitter.js";
-import type { ThreadFed, ThreadHolder, ThreadState } from "./contract.js";
+import { NOT_BEGUN_MS, REREAD_MOST_MS, REREAD_MS, type ThreadFed, type ThreadHolder, type ThreadState } from "./contract.js";
 import { begun, Feed, type At, type FedDelta, type FedEvent, type FeedOptions, type Kept, type Shortened } from "./feed.js";
 import { fresh, sender, type Sends } from "./show.js";
 import type { SlackPlace } from "./slack-thread.js";
-import { about, advance, holds, read } from "./store.js";
+import { about, advance, holds, mark, marked, read } from "./store.js";
 
 export interface FedOptions {
   sql: Sql;
@@ -59,7 +59,29 @@ export class Fed {
    * otherwise the Feed, if this object has none, is one that woke.
    */
   opened(session: string, began: boolean): void {
-    this.feed(session, !began);
+    const feed = this.feed(session, !began);
+    if (feed) mark(this.o.sql, (this.o.now ?? Date.now)(), feed.stands.seq);
+  }
+
+  /**
+   * The alarm that `open` armed: the log is read from where the fold stands. True while it is to be read again: a
+   * turn runs, or the turn `open` announced is not in the log yet and `open` was not long ago. A turn that ended is
+   * not waited on: the next one's `open` arms the alarm again. Nor is one whose `open` is a day old: a turn the log
+   * never ends would be read for ever.
+   */
+  async reread(): Promise<boolean> {
+    const row = read(this.o.sql);
+    const feed = row && this.feed(row.session);
+    if (!feed) return false;
+    const before = feed.stands.seq;
+    const { seq, busy } = await feed.reread(REREAD_MS);
+    // What the thread was not told and the log held: how often the feed's calls are lost. An upper bound: events said
+    // while the read was out count too.
+    if (seq > before) this.o.emit("thread.caught_up", { events: seq - before });
+    const opened = marked(this.o.sql);
+    if (!opened) return false;
+    const age = (this.o.now ?? Date.now)() - opened.at;
+    return busy ? age < REREAD_MOST_MS : seq <= opened.seq && age < NOT_BEGUN_MS;
   }
 
   events(input: ThreadFed & { events: FedEvent[] }): void {
