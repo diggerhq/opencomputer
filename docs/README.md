@@ -18,4 +18,10 @@ npm run build   # static site in out/
 
 ## Deploying
 
-`docs/wrangler.jsonc` is a Cloudflare Worker (`opencomputer-docs`) that serves `out/` as static assets; `_redirects` there holds the redirects. The Docs workflow uploads each same-repo pull request as a preview at `https://pr-<number>-opencomputer-docs.mo-b8f.workers.dev` (and comments the link) and deploys on every push to `main`. It needs the repository secret `CLOUDFLARE_DOCS_TOKEN` (Workers Scripts: Edit). By hand: `npm run build && npx wrangler deploy`.
+`wrangler.jsonc` is the `opencomputer-docs` Cloudflare Worker, which serves `out/` as static assets (`_redirects` there holds the redirects). Cloudflare Workers Builds is connected to this repository with root directory `docs`: it builds and deploys every push to `main`, and uploads each pull request's branch as a preview version, linked from the pull request. No deploy secret lives in GitHub.
+
+- Build command: `npm ci && npm run build`
+- Deploy command: `npx wrangler deploy`
+- Non-production branch deploy command: `npx wrangler versions upload`
+
+By hand: `npm run build && npx wrangler deploy`.
