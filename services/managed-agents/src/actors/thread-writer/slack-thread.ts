@@ -25,9 +25,10 @@ export interface ThreadAccess {
 
 const CREATES = new Set(["chat.postMessage", "chat.startStream"]);
 const SHARE = "files.completeUploadExternal";
-/** Asked again this often, for this long, for bytes the session's machine is still storing. */
-const STORED_MS = 2_000;
+/** How long to wait for bytes the session's machine is still storing. */
 const STORING_MS = 10 * 60_000;
+/** They are asked for again after a fifth of the time waited so far, so that is the most the asking adds. */
+const askAgain = (waited: number) => Math.min(2_000, Math.max(50, waited / 5));
 /** A file's way to Slack: this, and what its size takes at 100 KB/s, as the runner's. */
 const UPLOAD_MS = 30_000;
 const LIMITED = new Set(["ratelimited", "rate_limited", "http_429"]);
@@ -61,11 +62,12 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
    * shared before its bytes are stored, so they may be a while.
    */
   upload(file: SlackFile, stored: () => Promise<ReadableStream | null>): () => Promise<Reply> {
-    const until = Date.now() + STORING_MS;
+    const from = Date.now();
     return () =>
       this.asBot(async (bot) => {
         const bytes = await stored().catch(() => null);
-        if (!bytes) return Date.now() < until ? { did: "limited", ms: STORED_MS } : { did: "refused", code: "not_stored" };
+        const waited = Date.now() - from;
+        if (!bytes) return waited < STORING_MS ? { did: "limited", ms: askAgain(waited) } : { did: "refused", code: "not_stored" };
         const reply = await this.put(bot, file, bytes);
         if (!bytes.locked) await bytes.cancel().catch(() => undefined);
         return reply;

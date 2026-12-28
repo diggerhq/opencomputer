@@ -13,7 +13,12 @@ import { sqlite } from "./fixtures/sqlite.js";
  * a word lost, doubled or out of place shows.
  */
 
-type Fault = "limit" | "lost" | "dropped" | "evict" | "newer";
+/**
+ * `lost`: it lands and the answer is lost at once; `slow`: the same, known only when the request times out; `behind`:
+ * the answer is lost and it lands 3 s after; `dropped`: it never lands; `evict`, `newer`: the object goes, or another
+ * generation takes the thread, while the call is out.
+ */
+type Fault = "limit" | "lost" | "slow" | "behind" | "dropped" | "evict" | "newer";
 type Args = Record<string, any>; // biome-ignore lint/suspicious/noExplicitAny: Slack's arguments, as they come
 interface Message {
   ts: string;
@@ -47,11 +52,19 @@ class FakeSlack {
       const fault = this.faults[method]?.shift();
       if (fault === "limit") throw new SlackApiError(method, "rejected", "ratelimited", { retryAfterMs: 7_000 });
       if (fault === "dropped") throw new SlackApiError(method, "uncertain", "transport");
+      if (fault === "behind") {
+        setTimeout(() => {
+          try {
+            land();
+          } catch {} // Slack refuses it by then
+        }, 3_000);
+        throw new SlackApiError(method, "uncertain", "transport");
+      }
       const answer = land();
       if (fault === "evict" || fault === "newer") this.on[fault]();
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await new Promise((resolve) => setTimeout(resolve, fault === "slow" ? 10_000 : 40));
       if (!alive()) return never;
-      if (fault === "lost") throw new SlackApiError(method, "uncertain", "request_timeout");
+      if (fault === "lost" || fault === "slow") throw new SlackApiError(method, "uncertain", "request_timeout");
       return answer;
     };
     return {
@@ -137,10 +150,14 @@ class Thread {
   found: string[] = [];
   evictions = 0;
   stored = true;
+  /** When the writer asked for a file's bytes. */
+  readonly asks: number[] = [];
+  /** Writes to storage and calls to Slack, as they were made. */
+  order: string[] = [];
   private generation = 1;
   private kept: { saved: string; cursor: number };
   private instance = 0;
-  private place!: SlackPlace;
+  place!: SlackPlace;
   private shows: Show[] = [];
   private show!: Show;
   dispatch!: Dispatch;
@@ -170,8 +187,15 @@ class Thread {
     const mine = ++this.instance;
     const alive = () => this.instance === mine;
     for (const show of this.shows.splice(0)) show.end();
-    const sql = { exec: (query: string, ...args: unknown[]) => (alive() ? this.sql.exec(query, ...args) : []) } as typeof this.sql;
-    const slack: SlackPlace = new SlackPlace({ thread, bot: async () => ({ token: "t", user: "UBOT" }), taken: (id) => dispatch.made(id), ...this.slack.reach(alive) });
+    const sql = {
+      exec: (query: string, ...args: unknown[]) => {
+        if (!alive()) return [];
+        if (!query.startsWith("SELECT")) this.order.push("write");
+        return this.sql.exec(query, ...args);
+      },
+    } as typeof this.sql;
+    const { request, fetch } = this.slack.reach(alive);
+    const slack: SlackPlace = new SlackPlace({ thread, bot: async () => ({ token: "t", user: "UBOT" }), taken: (id) => dispatch.made(id), request: (...a) => (this.order.push(a[1]), request(...a)), fetch });
     const dispatch: Dispatch = new Dispatch(sql, {
       call: (call) => slack.call(call),
       find: (key, call, since) => slack.find(key, call, since),
@@ -192,7 +216,7 @@ class Thread {
       thread,
       session: () => ({ id: "ses_a", title: "Work", starter: "U1" }),
       generation: this.generation,
-      stored: async () => (this.stored ? new Response("bytes").body : null),
+      stored: async () => (this.asks.push(Date.now()), this.stored ? new Response("bytes").body : null),
     });
     this.show = new Show(JSON.parse(this.kept.saved) as Saved, { send });
     this.shows.push(this.show);
@@ -250,11 +274,21 @@ describe("a thread, from the log to Slack", () => {
     expect(t.slack.calls).not.toContain("conversations.replies");
   });
 
+  it("the first text leaves before its row is written: a write made first would hold it back until it is durable", async () => {
+    const t = new Thread();
+    await t.place.ready();
+    t.order = [];
+    await t.play([asked, ...says(20), ended]);
+    expect(t.order.filter((o) => o === "write" || o === "chat.startStream").slice(0, 2)).toEqual(["chat.startStream", "write"]);
+  });
+
   const turn = () => [asked, ...says(20), file("a.png"), ...says(20), ended];
   const methods = ["chat.startStream", "chat.appendStream", "chat.stopStream", "files.getUploadURLExternal", "upload", "files.completeUploadExternal", "agents.sessions.setStatus"];
   for (const [fault, says] of [
     ["limit", "is rate limited"],
     ["lost", "lands and its answer is lost"],
+    ["slow", "lands and its answer is given up on after 10 s"],
+    ["behind", "lands 3 s after its answer was lost"],
     ["dropped", "never arrives and nothing says so"],
     ["evict", "lands and the object is gone before the answer"],
     ["newer", "is out when another generation takes the thread"],
@@ -278,6 +312,20 @@ describe("a thread, from the log to Slack", () => {
     t.stored = false;
     setTimeout(() => void (t.stored = true), 30_000);
     expect(await t.play(turn())).toEqual([w(1, 20), w(21, 40), "a.png"]);
+  });
+
+  it("a file goes to Slack within a fifth of the time its bytes took to be stored", async () => {
+    for (const ms of [360, 650, 6_400]) {
+      const t = new Thread();
+      t.stored = false;
+      // From the first ask, which is when the log says the file is shared.
+      const push = t.asks.push.bind(t.asks);
+      t.asks.push = (at) => (t.asks.length === 0 && setTimeout(() => void (t.stored = true), ms), push(at));
+      await t.play(turn());
+      expect(t.asks.at(-1)! - t.asks[0]!).toBeGreaterThanOrEqual(ms);
+      expect(t.asks.at(-1)! - t.asks[0]!).toBeLessThanOrEqual(ms * 1.2 + 1);
+      expect(t.asks.length).toBeLessThan(25);
+    }
   });
 
   const steps = (id: string): Entry => ({ log: record({ t: "tool", id, name: "Bash", input: { command: "sleep 60" } }) });
@@ -326,16 +374,16 @@ describe("a thread, from the log to Slack", () => {
       const random = () => ((x = (Math.imul(x ^ (x >>> 15), 2_246_822_519) + 0x9e3779b9) | 0) >>> 0) / 2 ** 32;
       words = 0;
       const t = new Thread();
-      const kinds: Fault[] = ["limit", "lost", "dropped", "evict", "newer"];
+      const kinds: Fault[] = ["limit", "lost", "slow", "behind", "dropped", "evict", "newer"];
       // At most two tries of a call end in doubt: after a third the writer gives up, by design.
       const faulty = () => {
         let doubts = 0;
         return Array.from({ length: 6 }, () => {
           const fault = random() < 0.3 ? kinds[Math.floor(random() * kinds.length)] : undefined;
-          return fault && ["limit", "lost", "dropped"].includes(fault) && ++doubts > 2 ? undefined : fault;
+          return fault && !["evict", "newer"].includes(fault) && ++doubts > 2 ? undefined : fault;
         });
       };
-      t.slack.faults = Object.fromEntries(methods.map((m) => [m, faulty()]));
+      t.slack.faults = Object.fromEntries([...methods, "conversations.replies"].map((m) => [m, faulty()]));
       const faults = JSON.stringify(t.slack.faults);
       const got = await t.play([asked, ...says(20), file("a.png"), ...says(20), file("b.png"), ...says(5), ended]);
       const files = got.filter((m) => m.endsWith(".png"));

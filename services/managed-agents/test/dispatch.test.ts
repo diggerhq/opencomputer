@@ -23,12 +23,15 @@ class Thread {
   recovered: string[] = [];
   /** Runs while a call is out, after it landed. */
   during?: () => void;
+  /** Runs while the thread is read. */
+  reading?: () => void;
 
   dispatch(sql: Sql): Dispatch {
     return new Dispatch(sql, {
       call: (call) => this.call(call),
       find: async (key) => {
         this.reads += 1;
+        this.reading?.();
         if (this.unreadable) throw new Error("ratelimited");
         return this.messages.find((m) => m.key === key)?.id;
       },
@@ -201,6 +204,25 @@ describe("dispatch", () => {
       expect(await next).toEqual({ type: "done", id: "m1", earlier: true });
       expect(thread.calls).toEqual(["post"]);
       expect(thread.texts).toEqual(["one"]);
+    });
+  });
+
+  it("a newer generation while a lost create is looked for: the old one does not send it again", async () => {
+    await withThread("generation-look", async (sql, thread) => {
+      // Lost, looked for until it counts as not there, and taken over during that last look.
+      const from = thread.clock;
+      thread.faults = { post: ["dropped"] };
+      thread.reading = () => void (thread.clock - from >= LANDING_MS && (thread.generation = 2));
+      expect(await thread.dispatch(sql).create("a", post("a", "one"), 1)).toEqual({ type: "stale" });
+      expect(thread.calls).toEqual(["post"]);
+
+      // The look an instance makes when the one before it was ahead.
+      thread.reading = undefined;
+      thread.dispatch(sql).ahead();
+      const next = thread.dispatch(sql);
+      thread.reading = () => void (thread.generation = 3);
+      expect(await next.create("b", post("b", "two"), 2)).toEqual({ type: "stale" });
+      expect(thread.calls).toEqual(["post"]);
     });
   });
 
