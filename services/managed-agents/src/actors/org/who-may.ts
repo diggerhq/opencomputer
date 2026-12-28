@@ -99,12 +99,15 @@ export const memberSees = (p: Principal, as = "session"): Sees => ({
   args: [p.subject, byOf(p)],
 });
 
+/** Every session: what the platform sees. */
+const SEES_ALL: Sees = { sql: "1", args: [] };
+
 /**
- * `seesSession` as SQL, for a read that pages, so that a page is full and says nothing of what it left out; null when
- * `p` sees every session. What an agent sees SQL does not say: those it sees `among` the read's own are named.
+ * `seesSession` as SQL, for a read that pages, so that a page is full and says nothing of what it left out. What an
+ * agent sees SQL does not say: those it sees `among` the read's own are named.
  */
-export function seesSql(sql: Sql, p: Principal, among: () => SessionRec[]): Sees | null {
-  if (p.kind === "platform") return null;
+export function seesSql(sql: Sql, p: Principal, among: () => SessionRec[]): Sees {
+  if (p.kind === "platform") return SEES_ALL;
   if (isMember(p)) return memberSees(p);
   const seen = among().filter((s) => seesSession(sql, p, s));
   return { sql: "session.id IN (SELECT value FROM json_each(?))", args: [JSON.stringify(seen.map((s) => s.id))] };
