@@ -14,7 +14,8 @@
 //   part of a bot waits THREAD_MS at most and is told nothing of a failure; one
 //   that is waits BOT_MS and is told, has its note once, and the rest stays owed
 //   to a message that starts a turn. A thread not known yet waits as a bot does
-//   once, and after that as a thread, until Org answers;
+//   once, and after that as a thread, until Org answers, and is told each time:
+//   a bot never answers as if it had no Doc;
 // - an answer that cannot be read decides which note a session is given only
 //   where it has none: one it has stands until an answer that can be read;
 // - what is compared is what was shown, never what was read: a read whose
@@ -106,11 +107,13 @@ const AGAIN_MS = 300;
 /** Answers in a row, a minute or a turn apart, that say nothing of whether a session may start anew and will not by themselves. */
 const UNREAD_MAX = 3;
 
+const BLIND = 'Where that fails too, say in your reply that you cannot read your Doc just now, and leave open what it may settle: never answer as if you had none.';
 const UNLOADED = {
-  self: 'Your Doc and what is open beneath you could not be loaded just now. Read the Doc with doc_read, and list_work, before you rely on what you remember.',
-  conversation: 'Your Doc and what is open could not be loaded just now. Read the Doc with doc_read, and list_work, before you rely on what you remember.',
+  self: `Your Doc and what is open beneath you could not be loaded for this message. Read the Doc with doc_read, and list_work, before you answer. ${BLIND}`,
+  conversation: `Your Doc and what is open could not be loaded for this message. Read the Doc with doc_read, and list_work, before you answer. ${BLIND}`,
 };
-const UNKNOWN = `If this thread is a bot, ${UNLOADED.self[0]!.toLowerCase()}${UNLOADED.self.slice(1)}`;
+/** Org has never said what the thread is: its work goes on, but it may be a bot that has not been told so. */
+const UNKNOWN = `This thread may be a bot's, which answers from its Doc: that could not be loaded for this message. If what you are asked supposes something you were not told (whom you work for, their rules, what was agreed), read the Doc with doc_read before you answer. ${BLIND}`;
 const ANEW = 'You start this session anew: of what was said in it before, you have the messages below and nothing else. If this thread has a Doc, more may be in it (doc_read).';
 const NOW = {
   thread: 'This thread is no longer part of a bot.',
@@ -249,7 +252,7 @@ export class StartBlock {
     const { got, told } = this;
     const role = got ? roleOf(got) : (told ?? this.role ?? 'thread');
     if (told !== role) return role === 'thread' ? this.asThread(earlier, told) : this.asBot(role, ofBot(got), earlier, told);
-    if (role === 'thread') return '';
+    if (role === 'thread') return this.missed ? inBlock(UNKNOWN) : ''; // missed: nobody knows yet that it is one
     if (this.missed) return inBlock(UNLOADED[role]);
     const now = ofBot(got);
     if (now && this.bare) return this.asBot(role, now, earlier, told);
