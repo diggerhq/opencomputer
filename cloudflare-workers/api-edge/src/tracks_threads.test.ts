@@ -123,38 +123,19 @@ describe("the principal in the assertion", () => {
     expect(claims(new Headers(init.headers).get("x-opencomputer-agent-token")!).role).toBeUndefined();
   });
 
-  it("makes a session's key that session's agent: work scopes, no terminals", async () => {
-    const { db, env } = seeded();
-    const { key, id } = await addKey(db, { createdBy: "computer", scopes: "sessions:read,sessions:write,asks:answer,terminals", sessionKey: SESSION, expiresAt: 1_900_000_000 });
-    const fetchMock = vi.fn().mockResolvedValue(Response.json({}));
-    vi.stubGlobal("fetch", fetchMock);
-    const res = await worker.fetch(api("/work/overview", { headers: { authorization: `Bearer ${key}` } }), env, ctx());
-    expect(res.status).toBe(200);
-    expect(assertedPrincipal(fetchMock)).toEqual({
-      org: ORG,
-      subject: SESSION,
-      kind: "agent",
-      via: "agent",
-      scopes: ["sessions:read", "sessions:write", "asks:answer", "work:read", "work:write"],
-      audiences: [],
-      session: SESSION,
-      admin: false,
-      credential: { id, expiresAt: 1_900_000_000_000 },
-    });
-  });
-
   it.each([
-    ["no session", null],
-    ["a Slack thread key", "T1:C1:1792176058.240229"],
-  ])("refuses a computer key with %s: it is never an organization-wide key", async (_, sessionKey) => {
+    ["for a session", SESSION],
+    ["with no session", null],
+  ])("refuses a stored computer key %s: a session's key is signed, never a row", async (_, sessionKey) => {
     const { db, env } = seeded();
-    const { key } = await addKey(db, { createdBy: "computer", sessionKey, expiresAt: 1_900_000_000 });
+    const { key, id } = await addKey(db, { createdBy: "computer", sessionKey, expiresAt: 1_900_000_000 });
     const fetchMock = vi.fn().mockResolvedValue(Response.json({}));
     vi.stubGlobal("fetch", fetchMock);
     const res = await worker.fetch(api("/sessions", { headers: { authorization: `Bearer ${key}` } }), env, ctx());
     expect(res.status).toBe(401);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(await new LiveCredentials(ctx(), env).principal(key)).toBeNull();
+    expect(await new LiveCredentials(ctx(), env).revoked([id])).toEqual([id]);
   });
 });
 
@@ -305,10 +286,9 @@ describe("Live's credential check", () => {
     const cookie = `ck:${ORG}:${USER}:${future}:0011223344556677`;
     const stale = `ck:${ORG}:${USER}:1000:0011223344556677`;
     const stranger = `ck:${ORG}:user_someone:${future}:0011223344556677`;
-    // A person's key verifies only while they are a member (main #1215); the computer's keys are the org's.
+    // A person's key verifies only while they are a member (main #1215).
     const orphan = await addKey(db, { createdBy: "user_someone" });
-    const computer = await addKey(db, { createdBy: "computer", sessionKey: SESSION });
-    expect(await check(env, { check: [kept.id, expired.id, "key-deleted", cookie, stale, stranger, orphan.id, computer.id] })).toEqual({ revoked: [expired.id, "key-deleted", stale, stranger, orphan.id] });
+    expect(await check(env, { check: [kept.id, expired.id, "key-deleted", cookie, stale, stranger, orphan.id] })).toEqual({ revoked: [expired.id, "key-deleted", stale, stranger, orphan.id] });
   });
 });
 

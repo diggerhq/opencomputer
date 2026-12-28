@@ -171,9 +171,9 @@ export class Session {
     return (this.seg ??= this.segment());
   }
 
-  /** A new live message; it streams only after the intro and the last turn's message, so the thread reads in order. */
+  /** A new live message; it streams only after the intro, the last turn's message and what was echoed, so the thread reads in order. */
   private segment() {
-    return this.thread.segment(this.silence.after(this.introducing, this.closer.settled));
+    return this.thread.segment(this.silence.after(this.introducing, this.closer.settled, this.thread.echoed));
   }
 
   // ---------------------------------------------------------------- input
@@ -562,7 +562,7 @@ export class Session {
   private async below(post: (before?: Promise<unknown>) => Promise<void>) {
     const seg = this.silence.shown ? undefined : this.seg;
     this.rotate();
-    await post((seg?.close() ?? this.introducing)?.catch(() => {}));
+    await post(Promise.allSettled([seg?.close() ?? this.introducing, this.thread.echoed]));
   }
 
   /** Finalize the current message; the next output starts a new one below. */

@@ -182,9 +182,9 @@ interface Caller {
   orgID: string;
   userID: string | null;
   role?: string;
-  // Set only for the organization's computer (work 080): its one-hour keys are
-  // created_by COMPUTER_PRINCIPAL, a reserved id no person has. sessionKey is
-  // the `cs_…` session the key was minted for.
+  // Set only for a computer session's signed key (session_key.ts): userID is
+  // COMPUTER_PRINCIPAL, a reserved id no person has, and sessionKey the `cs_…`
+  // session the key was minted for.
   principal?: "computer";
   sessionKey?: string;
   // The key itself, for the computer API's assertion (work 084): blue records
@@ -200,13 +200,10 @@ interface Caller {
 // One mapping from a key row to a Caller, for every reader (auth, refresh,
 // warm-org), so the cached shapes cannot drift apart.
 function callerFromRow(row: AuthRow): Caller {
-  const computer = row.created_by === COMPUTER_PRINCIPAL;
   return {
     orgID: row.org_id,
     userID: row.created_by,
     ...(row.role ? { role: row.role } : {}),
-    ...(computer ? { principal: "computer" as const } : {}),
-    ...(computer && row.session_key ? { sessionKey: row.session_key } : {}),
     ...(row.key_id && row.key_hash
       ? {
           key: {
@@ -335,12 +332,13 @@ function bumpLastUsed(env: Env, hash: string, entry: AuthEntry, nowMs: number): 
 }
 
 // A person's key works only while they are a member of the key's org: removing
-// someone revokes their keys even if a key row outlived the removal. Keys no
-// person holds are the org's own: the computer's one-hour keys and legacy rows
-// with no creator. With no row, auth returns null and the SWR refresh evicts.
-const KEY_HOLDER_IS_MEMBER = `(k.created_by IS NULL OR k.created_by = '${COMPUTER_PRINCIPAL}' OR m.user_id IS NOT NULL)`;
+// someone revokes their keys even if a key row outlived the removal. Legacy rows
+// with no creator are the org's own. A computer session's key is not a row: it
+// is signed (session_key.ts), and a row left from when it was stored matches
+// nothing here. With no row, auth returns null and the SWR refresh evicts.
+const KEY_HOLDER_IS_MEMBER = `(k.created_by IS NULL OR m.user_id IS NOT NULL)`;
 
-const AUTH_KEY_SQL = `SELECT k.org_id, k.created_by, k.expires_at, k.session_key,
+const AUTH_KEY_SQL = `SELECT k.org_id, k.created_by, k.expires_at,
           k.id AS key_id, k.key_hash, k.name AS key_name, k.scopes AS key_scopes,
           k.created_at AS key_created_at, u.name AS user_name, u.email AS user_email,
           CASE WHEN m.role IN ('owner', 'admin') THEN 'admin' ELSE m.role END AS role
@@ -359,7 +357,6 @@ type AuthRow = {
   created_by: string | null;
   expires_at: number | null;
   role: string | null;
-  session_key?: string | null;
   key_id?: string | null;
   key_hash?: string | null;
   key_name?: string | null;
@@ -2311,7 +2308,7 @@ const edge = {
       // what a real miss would have written. Drift here would be invisible: the
       // cache would hit and serve a subtly different caller.
       const rows = await env.OPENCOMPUTER_DB.prepare(
-        `SELECT k.key_hash, k.org_id, k.created_by, k.expires_at, k.session_key,
+        `SELECT k.key_hash, k.org_id, k.created_by, k.expires_at,
                 k.id AS key_id, k.name AS key_name, k.scopes AS key_scopes,
                 k.created_at AS key_created_at, u.name AS user_name, u.email AS user_email,
                 CASE WHEN m.role IN ('owner', 'admin') THEN 'admin' ELSE m.role END AS role
