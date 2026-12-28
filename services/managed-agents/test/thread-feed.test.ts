@@ -340,6 +340,20 @@ describe("the Computer's thread feed", () => {
     ]);
   });
 
+  it("kept live text is not dropped by an empty batch, nor by a delta that is not the turn's text", async () => {
+    const delta = (offset: number, text: string) => ({ type: "message.delta", turnId: "tn_1", data: { blockId: "b1", text }, offset, afterSeq: 4 });
+    for (const between of [[], [{ type: "subagent.progress", turnId: "tn_sub", data: { text: "reading" } }], [{ type: "tool.preparing", turnId: null, data: { name: "Bash" } }]]) {
+      const w = world({ bound: W });
+      w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+      w.feed.deltas("cs_1", 2, [delta(0, "Hel")] as never);
+      w.feed.deltas("cs_1", 2, between as never);
+      w.feed.deltas("cs_1", 2, [delta(3, "lo")] as never);
+      await w.settle();
+      const text = w.said.filter((s) => s.what === "deltas").flatMap((s) => (s.input as { deltas: { type: string; offset?: number }[] }).deltas.filter((d) => d.type === "message.delta").map((d) => d.offset));
+      expect(text, JSON.stringify(between)).toEqual([0, 3]);
+    }
+  });
+
   it("a thread another session holds leaves the runner holding it: nothing is fed, and nothing is owed", async () => {
     for (const bound of [null]) {
       const w = world({ bound });

@@ -258,7 +258,10 @@ export class ThreadFeed {
     const out = this.claiming.get(sessionId);
     if (!out) return;
     // The turn's alone: text of a turn that is over is in the log, and saying it would be saying what is stale.
-    const turn = deltas.at(-1)?.turnId;
+    // Read from its text: a subagent's progress carries that subagent's turn, a tool being prepared may carry none.
+    if (!deltas.length) return;
+    const text = deltas.findLast((d) => typeof (d?.data as { blockId?: unknown; text?: unknown } | null)?.text === "string" && (d.data as { blockId?: unknown }).blockId !== undefined);
+    const turn = text ? text.turnId : out.turn;
     if (turn !== out.turn) {
       out.turn = turn;
       out.live = [];
