@@ -314,13 +314,30 @@ describe("the Computer's thread feed", () => {
       ["committed", undefined],
     ]);
 
-    // Bounded: past the most kept, none more is, so what is said still begins at the block's start.
+    // Bounded: the last of them are kept, as the writer keeps what is ahead of the log.
     const many = world({ bound: W });
     many.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
     for (let n = 0; n < LIVE_MOST + 50; n++) many.feed.deltas("cs_1", 2, [delta(n, "x")] as never);
     await many.settle();
     const offsets = many.said.filter((s) => s.what === "deltas").map((s) => (s.input as { deltas: { offset: number }[] }).deltas[0]!.offset);
-    expect([offsets.length, offsets[0], offsets.at(-1)]).toEqual([LIVE_MOST, 0, LIVE_MOST - 1]);
+    expect([offsets.length, offsets[0], offsets.at(-1)]).toEqual([LIVE_MOST, 50, LIVE_MOST + 49]);
+
+    // A claim that failed, over two turns: the first turn's text is in the log and is not said; the second's is, whole.
+    const two = world({ bound: [new Error("not reached"), new Error("nor at the next dispatch"), W], row: JSON.stringify([slack]) });
+    two.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+    for (let n = 0; n < LIVE_MOST; n++) two.feed.deltas("cs_1", 2, [delta(n, "x")] as never);
+    await two.settle();
+    two.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 9 }, null);
+    await two.settle();
+    two.feed.deltas("cs_1", 2, [{ ...delta(0, "Sec"), turnId: "tn_2" }, { ...delta(3, "ond"), turnId: "tn_2" }] as never);
+    await two.feed.again("cs_1", null, two.owed.at(-1)!.open);
+    await two.settle();
+    expect(two.said.filter((s) => s.what === "deltas").map((s) => (s.input as { deltas: { turnId: string; offset: number }[] }).deltas.map((d) => [d.turnId, d.offset]))).toEqual([
+      [
+        ["tn_2", 0],
+        ["tn_2", 3],
+      ],
+    ]);
   });
 
   it("a thread another session holds leaves the runner holding it: nothing is fed, and nothing is owed", async () => {

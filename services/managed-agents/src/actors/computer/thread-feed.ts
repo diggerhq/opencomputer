@@ -20,7 +20,7 @@
 //   turn's place, so the writer's first `open`, which is where its fold begins, never starts past a turn nobody saw.
 //   A claim that answers null is not owed: the session holds no thread, and no writer shows it.
 // - Live text heard while no writer is fed is kept, in memory and up to `LIVE_MOST` deltas, and said after the
-//   `open` and before `committed`: the writer takes a delta only where it continues what it holds, and the log has no
+//   `open` and before `committed` (the last turn's alone, and the last `LIVE_MOST` of it): the writer takes a delta only where it continues what it holds, and the log has no
 //   text of a block before it ends, so text that began while the claim was out would stay blank until then. It is
 //   kept past a claim that failed, until the owed one answers. Nothing reaches a writer before its `open`.
 // - Calls to one writer leave in the order they were said: one stub per id is kept, and calls on a stub arrive
@@ -143,7 +143,7 @@ export class ThreadFeed {
     }
     for (const input of opens) this.deps.owe(sessionId, null, input);
     // One that failed and is owed keeps what it heard: this claim may answer before the owed one is asked again.
-    const mine: Claim = { asking: true, opens: new Map(opens.map((input) => [input.surface.id, input])), surfaces: shown, live: out?.live ?? [], kept: out?.kept ?? 0, ...(out?.held ? { held: out.held } : {}) };
+    const mine: Claim = { asking: true, opens: new Map(opens.map((input) => [input.surface.id, input])), surfaces: shown, live: out?.live ?? [], kept: out?.kept ?? 0, ...(out?.turn ? { turn: out.turn } : {}), ...(out?.held ? { held: out.held } : {}) };
     this.claiming.set(sessionId, mine);
     const asked = this.deps
       .bound(shown[0]!.thread, sessionId)
@@ -257,9 +257,17 @@ export class ThreadFeed {
     if (told) return this.live(sessionId, told.writer, epoch, deltas);
     const out = this.claiming.get(sessionId);
     if (!out) return;
-    // Kept from the first on, so what is said later continues from a block's start; past the bound none is.
-    if (out.kept + deltas.length <= LIVE_MOST) out.live.push([epoch, deltas]);
+    // The turn's alone: text of a turn that is over is in the log, and saying it would be saying what is stale.
+    const turn = deltas.at(-1)?.turnId;
+    if (turn !== out.turn) {
+      out.turn = turn;
+      out.live = [];
+      out.kept = 0;
+    }
+    out.live.push([epoch, deltas]);
     out.kept += deltas.length;
+    // The last `LIVE_MOST`, as the writer keeps what is ahead of the log: the oldest go first.
+    while (out.kept > LIVE_MOST && out.live.length > 1) out.kept -= out.live.shift()![1].length;
   }
 
   private live(sessionId: string, id: string, epoch: number, deltas: CalvinDelta[]): void {
@@ -303,8 +311,10 @@ interface Claim {
   opens: Map<string, ThreadOpen>;
   surfaces: Shown[];
   held?: { epoch: number; seq: number };
+  /** The live text of `turn`, the last heard, and how many deltas that is. */
   live: [epoch: number, deltas: CalvinDelta[]][];
   kept: number;
+  turn?: string | null;
 }
 
 /** `next`, from where `first` began when that is an `open` of the same epoch and an earlier place. */
