@@ -73,7 +73,7 @@ SQL >
 
 NODE trace_turn
 SQL >
-    -- `turns` costs about 10 s however it is filtered: read it once.
+    -- Read once; `turns` takes this call's `trace_id` or `turn` and reads only the turn's session (work 216).
     SELECT * FROM turns WHERE trace_id IN (SELECT trace FROM trace_key WHERE trace != '') LIMIT 1
 
 NODE waterfall

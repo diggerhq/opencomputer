@@ -156,5 +156,42 @@ late = [started("boundary", 59000), runner("boundary", 59100, "chat.startStream"
 same("writer in the next window joins the original turn", turns(late, until="2026-10-14 12:01:00"), {"warm": (1, 0, 0)})
 same("no duplicate in the next window", turns(late, since="2026-10-14 12:01:00"), {})
 same("no writer fact, the start given: every turn is missing", turns(silent[:4], writer_since="2026-10-14 12:00:00"), {"warm": (1, 1, 0), "new": (1, 1, 0)})
+# What main writes: the runner's rows under the session's key, the writer's under the Slack thread's. They meet on the turn's public id.
+apart = [e | {"surface": "slack", "session_key": "cs_1"} for e in (started("tn_apart", 1000), runner("tn_apart", 1100, "chat.startStream", "b1", 10))] + [shadow("tn_apart", 1130, "chat.startStream", "b1", 10) | {"surface": "slack"}]
+same("runner rows by session, writer rows by thread: one turn, both sides", turns(apart), {"warm": (1, 0, 0)})
+same("and its call is compared", sorted((r["measure"], r["split"], r["n"], r["p50"]) for r in measures(apart) if r["measure"] == "ready_lag"),
+     [("ready_lag", "text", 1, 30)])
+# Conflicting session evidence must survive as two one-sided turns. A replay or
+# redelivery can reuse the message's public id without a new hash collision.
+identified = apart[-1] | {"gateway_session_id": "cs_1"}
+other = identified | {"gateway_session_id": "cs_2"}
+split = {"warm": (1, 1, 0), "unknown": (1, 0, 1)}
+same("writer names another session", turns(apart[:2] + [other], **begin), split)
+same("session-keyed writer also rejects another session", turns(apart[:2] + [apart[-1] | {"session_key": "cs_2"}], **begin), split)
+same("session-keyed writer matches its runner", turns(apart[:2] + [identified | {"session_key": "cs_1"}]), {"warm": (1, 0, 0)})
+second = [e | {"session_key": "cs_2", "event_id": "other_" + e["event_id"]} for e in apart[:2]]
+same("one writer for two sessions cannot cover both", turns(apart[:2] + second + [identified], **begin), {"warm": (2, 1, 0)})
+same("no session on a writer leaves ambiguous calls unmatched", turns(apart + second, **begin), {"warm": (2, 2, 0), "unknown": (1, 0, 1)})
+legacy = [e | {"session_key": KEY} for e in apart[:2]]
+same("legacy thread key with an identified writer", turns(legacy + [identified]), {"warm": (1, 0, 0)})
+same("different legacy thread cannot pair", turns(legacy + [identified | {"session_key": "T1:C2:3.4"}], **begin), split)
+same("telemetry redelivery contributes only once", turns(apart + apart), {"warm": (1, 0, 0)})
+# Protocol 9: neither runner event needs a surface. The gateway or writer
+# names the public turn. Calls then belong by (runner session, local turn).
+bare = [e | {"surface": ""} for e in apart[:2]]
+sent = ev("dispatch.sent", 900, service="gateway", surface="slack", key="cs_1", dispatch_id="tn_apart")
+same("writer marks a surface-free runner turn", turns(bare + [identified]), {"warm": (1, 0, 0)})
+same("gateway marks a surface-free runner whose writer is silent", turns(bare + [sent], **begin), {"warm": (1, 1, 0)})
+same("legacy Slack ack alone identifies the runner", turns(bare + [sent | {"event_name": "ack.done", "session_key": KEY, "surface": ""}], **begin), {"warm": (1, 1, 0)})
+same("marked runner still needs a known writer start", [r["measure"] for r in measures(bare + [sent])], ["writer_start_unknown"])
+same("another turn in this session is not enough", turns(bare + [sent | {"dispatch_id": "tn_else"}], **begin), {})
+same("explicit non-Slack runner calls stay out", turns([bare[0], bare[1] | {"surface": "api"}, sent], **begin), {})
+same("another session cannot supply a bare call", turns([bare[0], bare[1] | {"session_key": "cs_other"}, sent], **begin), {})
+same("synthetic gateway evidence is scoped", turns(bare + [sent | {"synthetic": True}], **begin), {})
+# A private session's short turn and the two setup writes are not Slack turns.
+setup = [runner("", 1050, m, key="cs_1") for m in ("chat.postMessage", "agents.sessions.rename")]
+personal = [started("tn_person", 7000, key="cs_person"), runner("tn_person", 7020, "chat.postMessage", key="cs_person")]
+same("ignore setup writes and a private turn", measures(bare + [identified] + setup + personal, **begin),
+     measures(bare + [identified], **begin))
 print(f"{failed} FAILED" if failed else "all passed")
 sys.exit(1 if failed else 0)

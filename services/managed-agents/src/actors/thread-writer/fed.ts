@@ -299,7 +299,8 @@ export class Fed {
 
   /** A dispatch that sends nothing and says what it was asked for. Ids are its own: nothing of Slack's is named by them. */
   private shadow(state: ThreadState, feed: () => Feed | undefined): Sends {
-    // What the runner's own call is found by (pipe `slack_shadow`): the thread as the runner keys it, and the turn.
+    // What the runner's own call is found by (pipe `slack_shadow`) is the turn. The key is Slack's name for the thread;
+    // the machine's own name for it, which the runner's rows are keyed by, goes beside it.
     const session_key = sessionKey(state.thread.team, state.thread.channel, state.thread.ts);
     const say = (call: Call): void => {
       const n = chars(call);
@@ -312,6 +313,7 @@ export class Fed {
       if (last) this.covered = last;
       this.o.emit("shadow.call", {
         session_key,
+        gateway_session_id: state.session,
         ...(turn ? { public_turn_id: turn } : {}),
         method: call.method,
         requested_at: (this.o.now ?? Date.now)(),

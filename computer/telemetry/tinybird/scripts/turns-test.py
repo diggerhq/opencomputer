@@ -1,6 +1,7 @@
 """CI check for the `turns` pipe (work 054): derive turns from the facts the
 real Agent SDK produced in src/dev/telemetry-check.ts (fixtures/runner-facts.ndjson,
-regenerate with `--out`) and assert the derived row. Needs chdb.
+regenerate with `--out`) and assert the derived row. Needs chdb and tornado
+(`pip install chdb tornado`).
 
   python -I turns-test.py
 """
@@ -11,6 +12,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import turns_local  # noqa: E402
 from turns_local import load  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -225,6 +227,55 @@ r, _ = turn_case("k", "k", "", busy_ms=1200)
 check("shown: unknown origin is blank, not guessed", (r["shown_source"], r["shown_ms"]) == ("", None), (r["shown_source"], r["shown_ms"]))
 check("shown: unknown sender is blank", r["started_by"] == "", r["started_by"])
 check("queue: the wait behind the previous turn is split out", (r["queue_ms"], r["queue_busy_ms"]) == (3000, 1200), (r["queue_ms"], r["queue_busy_ms"]))
+
+# A read for one turn (the `trace` endpoint's `trace_id` or `turn`) must give the turn's row exactly as a full read does
+# (work 216, #1821). Two sessions; each turn its own trace, as in production; the first session's later turns have a
+# public turn id and a gateway send without a trace. `queue_busy_ms` (by `prev_ended_at`) and `cost_usd` look at the turn
+# before in the session, so a filter that keeps only the turn itself changes them, and this must fail.
+def filtered_case():
+    base = [json.loads(line) for line in (HERE / "fixtures" / "runner-facts.ndjson").read_text().splitlines()]
+    out = []
+    for n, key in enumerate(("k", "cs_case00000002")):
+        for f in base:
+            f = {**f, "session_key": key, "event_id": f["event_id"][:-1] + str(n), "turn_id": f.get("turn_id") and f["turn_id"][:-1] + str(n)}
+            if f.get("turn_id"):
+                f["trace_id"] = "019a3b4c-0000-7000-8000-" + f["turn_id"][-12:]
+            out.append(f)
+    starts = sorted((f for f in out if f["event_name"] == "turn.started" and f["session_key"] == "k"), key=lambda f: f["occurred_at"])
+    for i, t in enumerate(starts[1:], 2):
+        tn = f"tn_filter000{i}"
+        t["data"] = json.dumps({**json.loads(t["data"] or "{}"), "public_turn_id": tn})
+        received = datetime.datetime.fromisoformat(t["occurred_at"]) - datetime.timedelta(seconds=4)
+        out.append({**t, "event_id": t["event_id"][:-4] + f"d15{i}", "event_name": "dispatch.sent", "service_name": "gateway",
+                    "turn_id": "", "trace_id": "", "dispatch_id": tn, "occurred_at": received.isoformat(sep=" ", timespec="milliseconds"),
+                    "data": json.dumps({"wait_ms": 1000, "method": "turns.send", "session_kind": "api"})})
+    with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as o:
+        o.write("\n".join(json.dumps(f) for f in out))
+    rows = lambda sc: {r["turn_id"]: r for r in (json.loads(line) for line in sc.query("SELECT * FROM turns", "JSONEachRow").bytes().decode().splitlines())}
+    full = rows(load(o.name))
+    reads = [(t["turn_id"], {"trace_id": t["trace_id"]}) for t in out if t["event_name"] == "turn.started"]
+    reads += [(t["turn_id"], {"turn": json.loads(t["data"])["public_turn_id"]}) for t in starts[1:]]
+    diffs = []
+    for turn_id, params in reads:
+        got = rows(load(o.name, params=params)).get(turn_id)
+        if got != full[turn_id]:
+            diffs.append((params, sorted(k for k in full[turn_id] if got is None or got[k] != full[turn_id][k])))
+    pathlib.Path(o.name).unlink()
+    return full, reads, diffs
+
+
+full, reads, diffs = filtered_case()
+check("filter: the setup has two sessions, a running cost and a wait behind the turn before",
+      len({r["session_key"] for r in full.values()}) == 2 and sum(1 for r in full.values() if r["queue_busy_ms"]) >= 1 and len(reads) == 8,
+      (len(full), len(reads), [(r["queue_busy_ms"], r["cost_usd"]) for r in full.values()]))
+check("filter: every turn read by its trace or public turn id equals its row in a full read", not diffs, diffs)
+# The same with a filter that keeps only the turn found, not its session: the test above must catch it.
+_nodes = turns_local.nodes
+turns_local.nodes = lambda pipe: ((n, b.replace("WHERE session_key IN (\n        SELECT session_key", "WHERE turn_id IN (\n        SELECT turn_id"))
+                                  for n, b in _nodes(pipe))
+_, _, narrow = filtered_case()
+turns_local.nodes = _nodes
+check("filter: a filter that keeps only the turn, not its session, is caught", narrow and {"queue_busy_ms", "cost_usd"} <= {k for _, d in narrow for k in d}, narrow)
 
 # The two pipes reuse node names. Emptying the copy must empty turns (it reads the copies) and leave turns_from_events alone.
 s.query("CREATE OR REPLACE VIEW turn_runner_events AS SELECT * FROM calvin_events WHERE 0")

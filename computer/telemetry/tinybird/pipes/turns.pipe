@@ -10,6 +10,7 @@ DESCRIPTION >
     Runner facts that belong to a turn, deduplicated (delivery is at least once).
 
 SQL >
+    %
     SELECT
         event_id,
         event_name,
@@ -39,6 +40,21 @@ SQL >
         error_type,
         data
     FROM turn_runner_events
+    {% if defined(trace_id) or defined(turn) %}
+    -- Read for one turn (the `trace` endpoint's `trace_id` or `turn`): only the turns of its session, whose window
+    -- functions (`prev_ended_at`, `cost_usd`) span the session, so its row is the same as in a full read. A turn is
+    -- found by any of its runner rows' trace, or by the public turn id on its `turn.started`; every row of a turn that
+    -- has one row in the session is kept, whatever key the others carry. No other reader of `turns` has these params.
+    WHERE turn_id IN (
+        SELECT turn_id FROM turn_runner_events
+        WHERE session_key IN (
+            SELECT session_key FROM turn_runner_events
+            WHERE
+                {% if defined(trace_id) %}trace_id = {{ String(trace_id) }}{% else %}0{% end %}
+                OR {% if defined(turn) %}(event_name = 'turn.started' AND JSONExtractString(data, 'public_turn_id') = {{ String(turn) }}){% else %}0{% end %}
+        )
+    )
+    {% end %}
     LIMIT 1 BY event_id
 
 NODE blocks
@@ -214,6 +230,7 @@ DESCRIPTION >
     The gateway's and host's part of each turn's trace, and the runner's work before the push.
 
 SQL >
+    %
     SELECT
         trace_id,
         -- The first gateway and host that handled the trace: a turn across a deploy has two, and `any` picked either.
@@ -242,6 +259,10 @@ SQL >
                 if(service_name = 'gateway', service_version, '') AS gateway_version,
                 if(service_name = 'host', service_version, '') AS host_version
             FROM turn_trace_events
+            {% if defined(trace_id) or defined(turn) %}
+            -- Read for one turn: only the traces of the turns `runner_events` kept (`trace_id` is the sorting key).
+            WHERE trace_id IN (SELECT trace_id FROM runner_events WHERE trace_id != '')
+            {% end %}
             LIMIT 1 BY event_id
         )
     GROUP BY trace_id
