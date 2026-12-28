@@ -110,7 +110,17 @@ export function apiBridge(d: BridgeDeps) {
   const holdBytes = d.holdBytes ?? HOLD_BYTES;
   /** Since when flushes have waited for the socket to drain (0: they do not). */
   let heldSince = 0;
-  const deltas = deltaLink({ send: (m) => d.send(m), buffered: () => d.buffered?.() ?? 0, holdBytes });
+  const deltas = deltaLink({
+    // A delta names the last event before its text. While that event waits in the session's batch, the thread's
+    // writer has text it cannot place yet (design 029, S4): the batch goes first, on the same socket.
+    send: (m) => {
+      const sent = spool.get(m.sessionId)?.sent;
+      if (sent !== undefined && m.deltas.some((delta) => (delta.afterSeq ?? 0) > sent)) flush(m.sessionId);
+      return d.send(m);
+    },
+    buffered: () => d.buffered?.() ?? 0,
+    holdBytes,
+  });
   /** Per session: the latest progress of each running subagent, whether it changed since the last frame, and when that went. */
   type Progress = { by: Map<string, SubagentProgress>; dirty: boolean; at: number; timer?: NodeJS.Timeout };
   const progress = new Map<string, Progress>();
