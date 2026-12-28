@@ -171,7 +171,8 @@ export type FoldInput = { at: number } & (
    * how many characters of each message that is (see `words`; a message not named, none; not said at all, all the
    * fold has). What was not sent beyond it is dropped and what was sent stays, so no message gets shorter and none
    * is left streaming. After this the fold asks for nothing but those closes, and hears only the outcomes of its
-   * messages' calls; one the driver never sent is answered `failed` with `NOT_SENT`.
+   * messages' calls; one the driver never sent is answered `failed` with `NOT_SENT`. Begun again from kept state
+   * (`woken`), it takes an append or a stop that was out as not known to have landed, and closes the message whole.
    */
   | { type: 'left'; text?: Record<string, number> }
 );
@@ -948,6 +949,17 @@ function left(c: Ctx, i: FoldInput) {
     f.timers = [];
     const text = i.type === 'left' ? i.text : undefined;
     for (const m of Object.values(f.msgs)) leave(m, { type: 'leave', ...(text ? { text: text[m.name] ?? 0 } : {}) });
+    return;
+  }
+  if (i.type === 'woken') {
+    // Begun again from kept state while it closed: an append or a stop that was out is not sent again (`again`), so
+    // whether it took is not known, and the message is closed as after any write whose answer was lost.
+    for (const m of Object.values(f.msgs)) {
+      const op = m.w.call?.op;
+      if (op !== 'append' && op !== 'stop') continue;
+      for (const [n, who] of Object.entries(f.out)) if (who.message === m.name) delete f.out[n];
+      leave(m, { type: 'unknown' });
+    }
     return;
   }
   if (i.type !== 'done' && i.type !== 'failed' && i.type !== 'unknown') return;

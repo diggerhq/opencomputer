@@ -41,11 +41,14 @@ class Slack {
 
   /** Calls that do not reach Slack: the object that made them is gone before they leave it. */
   lose: ((call: Call) => boolean) | undefined;
+  /** Calls that reach Slack and whose answer reaches nobody: the object is gone inside the round trip. */
+  deaf: ((call: Call) => boolean) | undefined;
 
   send = (call: Call): Promise<Outcome> => {
     if (this.lose?.(call)) return new Promise(() => {});
     this.calls.push(call);
     const outcome = this.land(call);
+    if (this.deaf?.(call)) return new Promise(() => {});
     return new Promise((resolve) => setTimeout(() => resolve(outcome), ANSWER_MS));
   };
 
@@ -124,7 +127,7 @@ class World {
   feed!: Feed;
   restarts: string[] = [];
   shortened: Shortened[] = [];
-  turned: string[][] = [];
+  turned: { why: string; open: string[] }[] = [];
   keeps = 0;
   /** Set until the synchronous stretch that sent text has ended: a write in it would hold the text back. */
   private sentText = false;
@@ -176,7 +179,7 @@ class World {
         this.restarts.push(why);
         this.shortened.push(...shortened);
       },
-      turned: (open) => void this.turned.push(open),
+      turned: (why, open) => void this.turned.push({ why, open }),
       woke,
     });
     this.feed = new Feed(JSON.parse(this.kept) as Kept, this.options());
@@ -562,6 +565,88 @@ describe("the feed: Slack ends holding what the log holds", () => {
     expect(world.slack.shown).toEqual([w(1, 15), w(21, 25)]);
   });
 
+  /** A reset past what was kept while kept text of the open reply has not been sent: the stop that carries it is out when the object goes. */
+  async function closing(o?: ConstructorParameters<typeof World>[0]) {
+    const world = new World(o);
+    await world.append([asked]);
+    await world.append([said("b1", 1, 10)]);
+    await tick(20);
+    const batch = world.early([said("b2", 11, 15)]);
+    world.hold(batch);
+    await tick(1);
+    world.turn(3);
+    return world;
+  }
+  const closes = (world: World) => world.slack.calls.filter((c) => c.to === "message" && (c.intent.op === "stop" || c.intent.op === "update" || c.intent.op === "post") && JSON.stringify(c).includes("w11"));
+  const owedOf = (world: World) => (JSON.parse(world.kept) as Kept).owed ?? [];
+
+  for (const [how, gone] of [
+    ["before the stop leaves it", "lose"],
+    ["after the stop reached Slack, before its answer", "deaf"],
+  ] as const) {
+    it(`the object is evicted ${how}, the stop carrying kept text: the one that wakes puts the text in Slack, once`, async () => {
+      const world = await closing();
+      world.slack[gone] = (c) => c.to === "message" && c.intent.op === "stop";
+      world.hold(world.number([said("b3", 21, 25), done]));
+      for (let i = 0; i < 2_000 && !owedOf(world).length; i++) await tick(1);
+      expect(owedOf(world), "the closing fold is stored with the fresh one").toHaveLength(1);
+      world.slack[gone] = undefined;
+      const keeps = world.keeps;
+      world.wake();
+      expect(world.keeps, "no write of its own").toBe(keeps);
+      await world.settle();
+      expect(world.slack.messages[0]!.open).toBe(false);
+      expect(world.slack.shown).toEqual([w(1, 15), w(21, 25)]);
+      expect(world.slack.messages[0]!.text.match(/w11\b/g), "once").toHaveLength(1);
+      expect(owedOf(world), "and is owed no more").toEqual([]);
+      // An object that wakes again finds nothing to close.
+      const calls = world.slack.calls.length;
+      world.wake();
+      await world.settle();
+      expect(world.slack.calls.length).toBe(calls);
+    });
+  }
+
+  it("an edit-mode message is owed too: evicted with its closing write out, the one that wakes writes it", async () => {
+    const world = await closing({ session, streaming: false });
+    world.slack.lose = (c) => c.to === "message" && (c.intent.op === "update" || c.intent.op === "post") && JSON.stringify(c).includes("w11");
+    world.hold(world.number([said("b3", 21, 25), done]));
+    for (let i = 0; i < 2_000 && !owedOf(world).length; i++) await tick(1);
+    expect(owedOf(world)).toHaveLength(1);
+    world.slack.lose = undefined;
+    world.wake();
+    await world.settle();
+    expect(closes(world).length).toBeGreaterThan(0);
+    expect(world.slack.shown).toEqual([w(1, 15), w(21, 25)]);
+    expect(owedOf(world)).toEqual([]);
+  });
+
+  it("a reset past what was kept with a message open says so: kept text of replaced events may go out with the close", async () => {
+    const world = await closing();
+    world.hold(world.number([said("b3", 21, 25), done]));
+    await world.settle();
+    expect(world.turned).toEqual([{ why: "reset", open: ["t1.1"] }]);
+  });
+
+  it("an object that wakes after a finished turn sends nothing", async () => {
+    for (const streaming of [true, false]) {
+      const world = new World({ session, streaming });
+      await world.append([asked]);
+      await world.stream("b1", words(1, 10));
+      await world.append([said("b1", 1, 10), ...tool(1)]);
+      await world.stream("b2", words(11, 15));
+      await world.append([said("b2", 11, 15), done]);
+      await world.settle();
+      const calls = world.slack.calls.length;
+      const shown = world.slack.shown;
+      world.wake();
+      await world.settle();
+      expect(world.slack.calls.slice(calls), `streaming ${streaming}`).toEqual([]);
+      expect(world.slack.shown).toEqual(shown);
+      expect(world.turned).toEqual([]);
+    }
+  });
+
   it("an object that wakes with a message open finds the log in a later epoch: it says the message may get shorter", async () => {
     const world = await begun2();
     await world.append([...tool(1)]);
@@ -571,7 +656,7 @@ describe("the feed: Slack ends holding what the log holds", () => {
     world.miss([said("b2", 11, 12), done]);
     world.wake();
     await world.settle();
-    expect(world.turned).toEqual([["t1.1"]]);
+    expect(world.turned).toEqual([{ why: "epoch", open: ["t1.1"] }]);
     expect(world.restarts).toEqual([]);
   });
 
@@ -630,7 +715,7 @@ describe("the feed: Slack ends holding what the log holds", () => {
     const owed = () => (JSON.parse(world.kept) as Kept).owed ?? [];
     for (let i = 0; i < 2_000 && !owed().length; i++) await tick(1);
     world.slack.lose = undefined;
-    expect(owed(), "stored with the fresh fold").toEqual([{ message: "t1.1", ts: "1.1" }]);
+    expect(owed().map((o) => o.calls.map((c) => c.to === "message" && c.intent.op)), "the fold that was given up, with its stop out, stored with the fresh fold").toEqual([["stop"]]);
     expect((JSON.parse(world.kept) as Kept).epoch).toBe(2);
     expect(world.slack.messages[0]!.open, "the stop has not been sent").toBe(true);
     world.wake();
@@ -639,7 +724,7 @@ describe("the feed: Slack ends holding what the log holds", () => {
     expect(stops).toHaveLength(1);
     expect(stops[0]).toMatchObject({ intent: { chunks: [] } });
     expect(world.slack.messages[0]!.open).toBe(false);
-    expect(world.slack.shown[0]).toContain(w(1, 12));
+    expect(world.slack.shown[0]).toContain(w(1, 13));
     expect(world.slack.shown[1]).toBe(w(21, 25));
     expect(owed(), "and is owed no more").toEqual([]);
   });
