@@ -34,6 +34,8 @@ class World {
   epoch = 1;
   /** What reached Slack: the platform's dispatch. */
   sent: Call[] = [];
+  postOutcome?: Outcome;
+  uploadOutcome?: Outcome;
   emitted: { event: string; fields: Record<string, unknown> }[] = [];
   placed = 0;
   levels = 0;
@@ -59,7 +61,7 @@ class World {
   wake(real?: Dispatch) {
     const answer = (call: Call, id?: string): Promise<Outcome> => {
       this.sent.push(call);
-      return new Promise((resolve) => setTimeout(() => resolve({ type: "done", ...(id ? { id } : {}) }), 40));
+      return new Promise((resolve) => setTimeout(() => resolve(call.method === "chat.postMessage" && this.postOutcome ? this.postOutcome : { type: "done", ...(id ? { id } : {}) }), 40));
     };
     const dispatch: Sends & Pick<Dispatch, "level" | "unlevel" | "accounted"> = {
       level: () => {
@@ -78,7 +80,7 @@ class World {
       repeat: (call) => answer(call),
       once: (call) => answer(call),
       aside: (call) => answer(call),
-      apart: async () => ({ type: "done", id: "F1" }),
+      apart: async () => this.uploadOutcome ?? { type: "done", id: "F1" },
     };
     this.fed = new Fed({
       sql: this.sql,
@@ -94,7 +96,10 @@ class World {
       place: () => (this.placed++, { dispatch: real ?? dispatch, slack: { upload: () => async () => ({ did: "done" }) } }),
       stored: async () => null,
       lost: async () => (this.lost++, { type: "done" }),
-      card: () => ({ text: "card", blocks: [] }),
+      card: (spec) => {
+        if (spec === null) throw new Error("bad card");
+        return { text: "card", blocks: [] };
+      },
     });
   }
 
@@ -181,6 +186,47 @@ beforeEach(() => void vi.useFakeTimers({ now: START, toFake: ["Date", "setTimeou
 afterEach(() => void vi.useRealTimers());
 
 describe("the feed in the thread writer", () => {
+  it.each([0, 20])("waits for a slow stop and card before resuming after %i ms", async (delay) => {
+    const world = new World();
+    world.open();
+    world.take();
+    world.wake();
+    await world.append([asked, said("b1", 1, 10)]);
+    await tick(100);
+    await world.append([ev("card.posted", { card: { id: "cd_a", spec: {} } })]);
+    await tick(delay);
+    await world.append([said("b2", 11, 20), done]);
+    await tick(3000);
+    expect(world.sent.map((c) => c.method).filter((m) => ["chat.startStream", "chat.stopStream", "chat.postMessage"].includes(m)))
+      .toEqual(["chat.startStream", "chat.stopStream", "chat.postMessage", "chat.startStream", "chat.stopStream"]);
+  });
+
+  it.each(["failed", "unknown", "upload"])("resumes after a %s outcome without overtaking the close", async (outcome) => {
+    const world = new World();
+    world.open();
+    world.take();
+    world.wake();
+    const failure = { type: "failed", code: "refused" } as const;
+    if (outcome === "upload") world.uploadOutcome = failure;
+    else world.postOutcome = outcome === "unknown" ? { type: "unknown" } : failure;
+    const item = outcome === "upload"
+      ? ev("attachment.shared", { attachment: { id: "at_a", name: "doc", bytes: 1 } })
+      : ev("card.posted", { card: { id: "cd_a", spec: {} } });
+    await world.append([asked, said("b1", 1, 10), item, said("b2", 11, 20), done]);
+    await tick(3000);
+    expect(world.sent.map((c) => c.method).filter((m) => ["chat.startStream", "chat.stopStream"].includes(m)))
+      .toEqual(["chat.startStream", "chat.stopStream", "chat.startStream", "chat.stopStream"]);
+  });
+
+  it("counts a refused card on catch-up and reads the rest of the log", async () => {
+    const world = new World();
+    world.open();
+    world.lose([asked, ev("card.posted", { card: { id: "cd_old", spec: null } }), said("b1", 1, 10), done]);
+    await world.alarm();
+    expect(world.emitted).toContainEqual({ event: "thread.card_refused", fields: { gateway_session_id: "ses_a", card_id: "cd_old", reason: "render_failed" } });
+    expect(world.shadow.some((c) => c.method === "chat.stopStream")).toBe(true);
+  });
+
   it("while the runner writes the thread, sends nothing and says each call it would have made, without its text", async () => {
     const world = new World();
     world.open();

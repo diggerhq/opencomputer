@@ -691,69 +691,6 @@
           }
         },
         {
-          "uid": "calvin-coverage-public-turn-id",
-          "title": "Coverage: started turns without public_turn_id > 50%",
-          "condition": "C",
-          "data": [
-            {
-              "refId": "A",
-              "relativeTimeRange": {
-                "from": 3600,
-                "to": 0
-              },
-              "datasourceUid": "calvin-tinybird",
-              "model": {
-                "refId": "A",
-                "editorType": "sql",
-                "format": 1,
-                "queryType": "table",
-                "rawSql": "SELECT countIf(JSONExtractString(data, 'public_turn_id') = '') / count() AS value FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('turn.started') AND NOT synthetic LIMIT 1 BY event_id)\nHAVING count() >= 20"
-              }
-            },
-            {
-              "refId": "B",
-              "datasourceUid": "__expr__",
-              "model": {
-                "refId": "B",
-                "type": "reduce",
-                "expression": "A",
-                "reducer": "last"
-              }
-            },
-            {
-              "refId": "C",
-              "datasourceUid": "__expr__",
-              "model": {
-                "refId": "C",
-                "type": "threshold",
-                "expression": "B",
-                "conditions": [
-                  {
-                    "evaluator": {
-                      "type": "gt",
-                      "params": [
-                        0.5
-                      ]
-                    }
-                  }
-                ]
-              }
-            }
-          ],
-          "noDataState": "OK",
-          "execErrState": "Error",
-          "for": "0s",
-          "annotations": {
-            "summary": "More than half of the turns started in the last hour carry no public_turn_id.",
-            "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
-            "__dashboardUid__": "calvin-speed"
-          },
-          "labels": {
-            "team": "calvin",
-            "route": "bot"
-          }
-        },
-        {
           "uid": "calvin-copies-fill",
           "title": "Copies: a copy turns reads holds < 95% of its source rows in the last hour",
           "condition": "C",
@@ -1000,6 +937,323 @@
           },
           "labels": {
             "team": "calvin"
+          }
+        },
+        {
+          "uid": "calvin-turn-spike",
+          "title": "Turns failing in more sessions than usual",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 608400,
+                "to": 0
+              },
+              "datasourceUid": "calvin-tinybird",
+              "model": {
+                "refId": "A",
+                "editorType": "sql",
+                "format": 1,
+                "queryType": "table",
+                "rawSql": "SELECT if(x >= 3 AND 1 - arraySum(arrayMap(k -> exp(-l + k * log(l) - lgamma(k + 1)), range(toUInt32(x)))) < 0.001, x, 0) AS value FROM (\n  SELECT uniqExactIf(session_key, recent AND fail) AS x,\n    uniqExactIf(session_key, recent) * least(greatest(uniqExactIf(pair, NOT recent AND fail) / uniqExactIf(pair, NOT recent), 0.001), 0.01) AS l\n  FROM (SELECT occurred_at > now() - INTERVAL 60 MINUTE AS recent, (event_name = 'turn.abandoned' OR (outcome = 'failed' AND error_code != 'credits')) AS fail, session_key,\n      (session_key, intDiv(toUnixTimestamp(occurred_at), 3600)) AS pair\n    FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 10140 MINUTE AND session_key != '' AND event_name IN ('turn.ended', 'turn.abandoned') AND NOT synthetic LIMIT 1 BY event_id))\n  HAVING uniqExactIf(pair, NOT recent) > 0)"
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last"
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "NoData",
+          "execErrState": "Error",
+          "for": "0s",
+          "annotations": {
+            "summary": "Turns failed (or were abandoned) in more sessions this hour than the past week makes plausible (p < 0.001, >= 3 sessions). Credit refusals are not counted.",
+            "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
+            "__dashboardUid__": "calvin-speed"
+          },
+          "labels": {
+            "team": "calvin",
+            "route": "shadow"
+          }
+        },
+        {
+          "uid": "calvin-turn-repeat",
+          "title": "One session: 3 or more failed turns in an hour",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 3600,
+                "to": 0
+              },
+              "datasourceUid": "calvin-tinybird",
+              "model": {
+                "refId": "A",
+                "editorType": "sql",
+                "format": 1,
+                "queryType": "table",
+                "rawSql": "SELECT session_key, any(org_id) AS org_id, count() AS value FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('turn.ended', 'turn.abandoned') AND NOT synthetic LIMIT 1 BY event_id)\nWHERE (event_name = 'turn.abandoned' OR (outcome = 'failed' AND error_code != 'credits')) AND session_key != '' GROUP BY session_key"
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last"
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        2
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "0s",
+          "annotations": {
+            "summary": "One session had 3 or more failed or abandoned turns in the last hour: one person is getting no answers. Credit refusals are not counted.",
+            "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
+            "__dashboardUid__": "calvin-speed"
+          },
+          "labels": {
+            "team": "calvin",
+            "route": "shadow"
+          }
+        },
+        {
+          "uid": "calvin-surface-repeat",
+          "title": "One session: surface calls failing for 15 minutes or more",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 3600,
+                "to": 0
+              },
+              "datasourceUid": "calvin-tinybird",
+              "model": {
+                "refId": "A",
+                "editorType": "sql",
+                "format": 1,
+                "queryType": "table",
+                "rawSql": "SELECT session_key, any(org_id) AS org_id, uniqExact(toStartOfFiveMinutes(occurred_at)) AS value FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('surface.call') AND NOT synthetic LIMIT 1 BY event_id)\nWHERE JSONExtractString(data, 'status') = 'error' AND session_key != '' GROUP BY session_key"
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last"
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        2
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "0s",
+          "keep_firing_for": "12h",
+          "annotations": {
+            "summary": "A session has had surface (Slack) calls failing for 15 minutes or more in the last hour; see the error code in the trace.",
+            "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
+            "__dashboardUid__": "calvin-speed"
+          },
+          "labels": {
+            "team": "calvin",
+            "route": "shadow",
+            "notify": "once"
+          }
+        },
+        {
+          "uid": "calvin-api-503-spike",
+          "title": "Computer API: 503s in more sessions than usual",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 605700,
+                "to": 0
+              },
+              "datasourceUid": "calvin-tinybird",
+              "model": {
+                "refId": "A",
+                "editorType": "sql",
+                "format": 1,
+                "queryType": "table",
+                "rawSql": "SELECT if(x >= 3 AND 1 - arraySum(arrayMap(k -> exp(-l + k * log(l) - lgamma(k + 1)), range(toUInt32(x)))) < 0.001, x, 0) AS value FROM (\n  SELECT uniqExactIf(session_key, recent AND fail) AS x,\n    uniqExactIf(session_key, recent) * least(greatest(uniqExactIf(pair, NOT recent AND fail) / uniqExactIf(pair, NOT recent), 0.0001), 0.01) AS l\n  FROM (SELECT occurred_at > now() - INTERVAL 15 MINUTE AS recent, JSONExtractInt(data, 'status') = 503 AS fail, session_key,\n      (session_key, intDiv(toUnixTimestamp(occurred_at), 900)) AS pair\n    FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 10095 MINUTE AND session_key != '' AND event_name IN ('httpapi.request') AND NOT synthetic LIMIT 1 BY event_id))\n  HAVING uniqExactIf(pair, NOT recent) > 0)"
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last"
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "NoData",
+          "execErrState": "Error",
+          "for": "0s",
+          "annotations": {
+            "summary": "The computer API answered 503 computer_unavailable to more sessions in 15 minutes than the past week makes plausible (p < 0.001, >= 3 sessions): hosts are not connected.",
+            "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
+            "__dashboardUid__": "calvin-speed"
+          },
+          "labels": {
+            "team": "calvin",
+            "route": "shadow"
+          }
+        },
+        {
+          "uid": "calvin-api-503-repeat",
+          "title": "Computer API: one session refused 3 or more times in 15 minutes",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 900,
+                "to": 0
+              },
+              "datasourceUid": "calvin-tinybird",
+              "model": {
+                "refId": "A",
+                "editorType": "sql",
+                "format": 1,
+                "queryType": "table",
+                "rawSql": "SELECT session_key, any(org_id) AS org_id, count() AS value FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 15 MINUTE AND event_name IN ('httpapi.request') AND NOT synthetic LIMIT 1 BY event_id)\nWHERE JSONExtractInt(data, 'status') = 503 AND session_key != '' GROUP BY session_key"
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last"
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        2
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "0s",
+          "annotations": {
+            "summary": "One session was refused with 503 computer_unavailable 3 or more times in 15 minutes: a person turned away.",
+            "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
+            "__dashboardUid__": "calvin-speed"
+          },
+          "labels": {
+            "team": "calvin",
+            "route": "shadow"
           }
         }
       ]
@@ -1390,6 +1644,69 @@
           "labels": {
             "team": "calvin",
             "email": "true"
+          }
+        },
+        {
+          "uid": "calvin-person-wait",
+          "title": "A person waited over 20 s for the runner to take their message (app, opc)",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 2400,
+                "to": 0
+              },
+              "datasourceUid": "calvin-tinybird",
+              "model": {
+                "refId": "A",
+                "editorType": "sql",
+                "format": 1,
+                "queryType": "table",
+                "rawSql": "SELECT s.org_id AS org_id, count() AS value FROM\n  (SELECT dispatch_id, any(org_id) AS org_id, min(occurred_at - toIntervalMillisecond(JSONExtractInt(data, 'wait_ms'))) AS rcv\n    FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 40 MINUTE AND event_name IN ('dispatch.sent') AND NOT synthetic LIMIT 1 BY event_id)\n    WHERE JSONExtractString(data, 'method') = 'turns.send' AND JSONExtractString(data, 'via') IN ('app', 'opc') GROUP BY dispatch_id) AS s\n  LEFT JOIN (SELECT dispatch_id, min(occurred_at) AS rep FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 40 MINUTE AND event_name IN ('dispatch.replied') AND NOT synthetic LIMIT 1 BY event_id) GROUP BY dispatch_id) AS r\n  ON r.dispatch_id = s.dispatch_id\nWHERE s.rcv > now() - INTERVAL 30 MINUTE AND dateDiff('millisecond', s.rcv, if(r.rep > s.rcv, r.rep, now())) > 20000\nGROUP BY org_id"
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last"
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "0s",
+          "annotations": {
+            "summary": "An app or opc message waited over 20 s in the last 30 min before the runner took it, per organization. Slack is not covered: quiet here says nothing about Slack.",
+            "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
+            "__dashboardUid__": "calvin-speed"
+          },
+          "labels": {
+            "team": "calvin",
+            "route": "shadow"
           }
         },
         {
@@ -2041,7 +2358,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT greatest(\n  if(countIf(event_name = 'mirror.ack') >= 50, quantileIf(0.95)(JSONExtractInt(data, 'age_ms'), event_name = 'mirror.ack'), 0),\n  if(countIf(event_name = 'wire.flush') >= 50, quantileIf(0.95)(JSONExtractInt(data, 'oldest_age_ms'), event_name = 'wire.flush'), 0)) AS value\nFROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 900 SECOND AND event_name IN ('mirror.ack', 'wire.flush') LIMIT 1 BY event_id)"
+                "rawSql": "SELECT greatest(\n  if(countIf(event_name = 'mirror.ack' AND JSONExtractInt(data, 'age_ms') <= 86400000) >= 50, quantileIf(0.95)(JSONExtractInt(data, 'age_ms'), event_name = 'mirror.ack' AND JSONExtractInt(data, 'age_ms') <= 86400000), 0),\n  if(countIf(event_name = 'wire.flush' AND JSONExtractInt(data, 'oldest_age_ms') <= 86400000) >= 50, quantileIf(0.95)(JSONExtractInt(data, 'oldest_age_ms'), event_name = 'wire.flush' AND JSONExtractInt(data, 'oldest_age_ms') <= 86400000), 0)) AS value\nFROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 900 SECOND AND event_name IN ('mirror.ack', 'wire.flush') LIMIT 1 BY event_id)"
               }
             },
             {

@@ -105,7 +105,8 @@ function dashboard(d) {
     timezone: 'utc',
     schemaVersion: 39,
     time: { from: 'now-24h', to: 'now' },
-    refresh: '5m',
+    // 15m, not faster: an open tab is a reader that never pauses, and it shares Tinybird's per-minute budget with the rules (README, "Reading Tinybird").
+    refresh: '15m',
     templating: { list: variables },
     annotations: {
       list: (d.annotations ?? []).map((a) => ({ name: a.name, enable: true, iconColor: 'blue', datasource: DS, target: target(a.sql, true) })),

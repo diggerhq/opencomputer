@@ -90,8 +90,7 @@ import { captureOrgEvent, emitBillingEvent, type BillingEventsEnv } from "./bill
 import { sendLoopsEvent, type LoopsEnv } from "./loops";
 import {
   type EdgeRequestFacts,
-  newEdgeRequestFacts,
-  reportEdgeRequest,
+  reportedEdgeCall,
 } from "./computer_telemetry";
 import { computerEnabledFor } from "./computer";
 import {
@@ -1578,6 +1577,69 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 // the next one.
 const COMPUTER_API_RATE_LIMIT_RETRY_SEC = 60;
 
+/** The computer's routes under the generic `/api/managed-agents/v1` mount. */
+const V1_COMPUTER = /^\/api\/managed-agents\/v1\/computer(\/|$)/;
+
+/**
+ * The generic `/api/managed-agents/*` mount: an API key, billing admission or
+ * the credit gate, then blue. `facts`, when given, records what the edge
+ * decided; refusals made here stay `upstream: edge`.
+ */
+async function managedAgentsMount(
+  req: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  path: string,
+  facts?: EdgeRequestFacts,
+): Promise<Response> {
+  const caller = await authenticate(req, env, ctx);
+  if (!caller) {
+    if (facts) facts.auth = apiKeyFromRequest(req) ? "invalid" : "missing";
+    return json({ error: "missing or invalid API key" }, 401);
+  }
+  if (facts) {
+    facts.auth = "ok";
+    facts.via = "key";
+    facts.orgId = caller.orgID;
+  }
+  if (isSelfhost(env)) {
+    // No billing on the self-hosted gateway.
+  } else if (path === "/api/managed-agents/sessions" && req.method === "POST") {
+    try {
+      const billing = await enableManagedBilling(env, caller.orgID, (id) =>
+        selfHealHalt(env, id),
+      );
+      if (billing.status === "halted") {
+        return haltedOrgResponse(req, env, ctx, caller.orgID);
+      }
+      if (billing.status !== "active") {
+        return json({ error: "managed model billing is unavailable" }, 503);
+      }
+    } catch (error) {
+      console.error(
+        `managed-agents: model billing admission failed org=${caller.orgID}`,
+        error,
+      );
+      return json({ error: "managed model billing is unavailable" }, 503);
+    }
+  } else {
+    const creditError = await enforceManagedAgentCreditGate(
+      req,
+      env,
+      caller.orgID,
+      (id) => selfHealHalt(env, id),
+      (p) => ctx.waitUntil(p),
+    );
+    if (creditError) return creditError;
+  }
+  const ocPrincipal = caller.ocPrincipal ?? (await principalOfKeyCaller(caller, req));
+  if (!ocPrincipal) {
+    if (facts) facts.auth = "invalid";
+    return json({ error: "missing or invalid API key" }, 401);
+  }
+  return proxyManagedAgents(req, env, { ...caller, ocPrincipal }, "/api/managed-agents", facts);
+}
+
 /**
  * /api/managed-agents/computer/*: authenticates an API key (`x-api-key` or
  * `Authorization: Bearer`) or a dashboard session, then streams the call to
@@ -1594,14 +1656,7 @@ async function handleComputerApi(
   // One `edge.request` per call (work 084 instrumentation), sent off the
   // response path; the duration ends when the response's headers are ready.
   const suffix = path.slice("/api/managed-agents".length);
-  const facts = newEdgeRequestFacts();
-  let response: Response | null = null;
-  try {
-    response = await computerApiCall(req, env, ctx, suffix, facts);
-    return response;
-  } finally {
-    reportEdgeRequest(env, ctx, req, suffix, facts, response);
-  }
+  return reportedEdgeCall(env, ctx, req, suffix, "api", (facts) => computerApiCall(req, env, ctx, suffix, facts));
 }
 
 async function computerApiCall(
@@ -1776,7 +1831,7 @@ async function computerApiCall(
     return proxyComputerWorkspace(req, env, workspace);
   }
   facts.auth = "ok";
-  facts.upstream = "blue";
+  // `upstream` turns `blue` only when the request leaves for blue (proxyManagedAgents).
   // Who asks is the principal alone; the key and the person's name and email are facts of the request.
   return proxyManagedAgents(
     req,
@@ -1790,6 +1845,7 @@ async function computerApiCall(
       ocPrincipal: principal,
     },
     "/api/managed-agents",
+    facts,
   );
 }
 
@@ -2478,19 +2534,21 @@ const edge = {
       path === "/api/managed-agents/computer/slack/callback" &&
       req.method === "GET"
     ) {
-      return handleComputerSlackCallback(req, env);
+      return reportedEdgeCall(env, ctx, req, "/computer/slack/callback", "slack", (f) => handleComputerSlackCallback(req, env, f));
     }
     if (
       path === "/api/managed-agents/computer/slack/events" &&
       req.method === "POST"
     ) {
-      return handleComputerSlackWebhook(req, env, "events");
+      return reportedEdgeCall(env, ctx, req, "/computer/slack/events", "slack", (f) => handleComputerSlackWebhook(req, env, "events", f));
     }
     if (
       path === "/api/managed-agents/computer/slack/interactivity" &&
       req.method === "POST"
     ) {
-      return handleComputerSlackWebhook(req, env, "interactivity");
+      return reportedEdgeCall(env, ctx, req, "/computer/slack/interactivity", "slack", (f) =>
+        handleComputerSlackWebhook(req, env, "interactivity", f),
+      );
     }
     // The CLI's one-command subscription connect (work 082): the
     // dashboard-minted code in the body is the only credential, so it stays
@@ -2503,10 +2561,10 @@ const edge = {
       path === "/api/managed-agents/computer/connect" &&
       (req.method === "GET" || req.method === "POST")
     ) {
-      return handleComputerSlackConnect(req, env);
+      return reportedEdgeCall(env, ctx, req, "/computer/connect", "connect", (f) => handleComputerSlackConnect(req, env, f));
     }
     if (path === "/api/managed-agents/computer/agent/connect") {
-      return handleComputerAgentConnect(req, env);
+      return reportedEdgeCall(env, ctx, req, "/computer/agent/connect", "connect", (f) => handleComputerAgentConnect(req, env, f));
     }
     if (path.startsWith("/api/agent-webhooks/")) {
       return handleAgentWebhookInvocation(req, env);
@@ -2517,47 +2575,17 @@ const edge = {
     if (path === COMPUTER_API_PREFIX || path.startsWith(`${COMPUTER_API_PREFIX}/`)) {
       return withComputerApiCors(req, env, await handleComputerApi(req, env, ctx, path));
     }
+    // The computer's routes under the generic `/v1` mount answer too (most with a 404:
+    // the API's one door is above); report them as `door: v1`.
+    if (V1_COMPUTER.test(path)) {
+      const suffix = path.slice("/api/managed-agents/v1".length);
+      return reportedEdgeCall(env, ctx, req, suffix, "v1", (f) => managedAgentsMount(req, env, ctx, path, f));
+    }
     if (
       path === "/api/managed-agents" ||
       path.startsWith("/api/managed-agents/")
     ) {
-      const caller = await authenticate(req, env, ctx);
-      if (!caller) {
-        return json({ error: "missing or invalid API key" }, 401);
-      }
-      if (isSelfhost(env)) {
-        // No billing on the self-hosted gateway.
-      } else if (path === "/api/managed-agents/sessions" && req.method === "POST") {
-        try {
-          const billing = await enableManagedBilling(env, caller.orgID, (id) =>
-            selfHealHalt(env, id),
-          );
-          if (billing.status === "halted") {
-            return haltedOrgResponse(req, env, ctx, caller.orgID);
-          }
-          if (billing.status !== "active") {
-            return json({ error: "managed model billing is unavailable" }, 503);
-          }
-        } catch (error) {
-          console.error(
-            `managed-agents: model billing admission failed org=${caller.orgID}`,
-            error,
-          );
-          return json({ error: "managed model billing is unavailable" }, 503);
-        }
-      } else {
-        const creditError = await enforceManagedAgentCreditGate(
-          req,
-          env,
-          caller.orgID,
-          (id) => selfHealHalt(env, id),
-          (p) => ctx.waitUntil(p),
-        );
-        if (creditError) return creditError;
-      }
-      const ocPrincipal = caller.ocPrincipal ?? (await principalOfKeyCaller(caller, req));
-      if (!ocPrincipal) return json({ error: "missing or invalid API key" }, 401);
-      return proxyManagedAgents(req, env, { ...caller, ocPrincipal }, "/api/managed-agents");
+      return managedAgentsMount(req, env, ctx, path);
     }
 
     // /api/whoami — return the authenticated caller's org (+ user). Lets a

@@ -125,6 +125,7 @@ async function events(request: Request, env: SlackRouteEnv, context: ExecutionCo
   const eventId = typeof payload.event_id === "string" ? payload.event_id : undefined;
   delivery.set({
     kind: parsed.kind === "message" && parsed.job.mentioned ? "mention" : parsed.kind,
+    ...(parsed.kind === "message" && parsed.job.channelType === "im" ? { dm: true } : {}),
     ...(teamId ? { team: teamId } : {}),
     ...(eventId ? { eventId } : {}),
   });

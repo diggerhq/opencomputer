@@ -48,7 +48,7 @@ type In = FoldInput extends infer I ? (I extends { at: number } ? Omit<I, 'at'> 
 /**
  * The fold's inputs for one event or delta, in order; the caller adds the
  * time. `card`: a card's spec as Slack shows it (the runner's `toSlack`,
- * which needs json-render); without it a card is not read.
+ * which needs json-render); a missing renderer throws so the feed can count a refused card.
  */
 export function read(r: Reader, x: Reported, o: { card?: (spec: unknown) => { text: string; blocks: Block[] } } = {}): In[] {
   // biome-ignore lint/suspicious/noExplicitAny: journal data is read by its event type, as a client of the wire would
@@ -166,7 +166,8 @@ export function read(r: Reader, x: Reported, o: { card?: (spec: unknown) => { te
       return a.external ? [] : records({ t: 'file', shared: { attachment: { id: a.id, name: a.name, bytes: a.bytes ?? 0 }, caption: d.caption, title: d.title, alt: d.alt } });
     }
     case 'card.posted':
-      return o.card ? records({ t: 'card', id: d.card.id, ...o.card(d.card.spec) }) : [];
+      if (!o.card) throw new Error('card.posted requires a Slack card renderer');
+      return records({ t: 'card', id: d.card.id, ...o.card(d.card.spec) });
     case 'usage.recorded':
       r.costUsd = d.costUsd === null ? undefined : Number(d.costUsd);
       return d.usedTokens === null ? [] : records({ t: 'request', phase: 'end', usage: { input: d.usedTokens } });

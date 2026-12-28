@@ -228,6 +228,7 @@ export class Fed {
         if (level && place && holds(this.o.sql, row.generation)) place.dispatch.level();
       },
       fresh: (at) => this.fresh(at),
+      refused: (card_id, reason) => this.o.emit("thread.card_refused", { gateway_session_id: session, card_id, reason }, "warn"),
       ...(this.o.card ? { card: this.o.card } : {}),
       woke: woke && !mine,
       restarted: (why, shortened) => this.restarted(why, shortened),

@@ -10,7 +10,7 @@
 // - rules labelled `route: "person"` (delivery.mjs: the bot is not being reached) → email only.
 // Without it: no webhook (an existing `sre-bot` contact point is removed, key and all), every rule → email,
 // and `calvin-delivery-bot-failed` is paused, since there is no route to the bot to fail. Rules labelled
-// `route: "bot"` (only the bot can act on them) are never emailed: without the key they show in Grafana only. Grafana stores the
+// `route: "shadow"` (on trial) reach nobody, with the key or without. `route: "bot"` (only the bot can act on them) are never emailed: without the key they show in Grafana only. Grafana stores the
 // key in plaintext, readable by its admins: never use a personal or broad key.
 
 import { readFileSync } from 'node:fs';
@@ -33,19 +33,20 @@ const MUTED = 'calvin-always-muted';
 const names = (list) => new Set(list.trim().split(/\s+/).map((n) => `calvin-${n}`));
 
 export const LIVE = names(`
-  k1-all k5-all k7-failures k7-lost
-  k8-errors k8-rate-limited no-host gateway-down
-  pipeline-silent telemetry-drops telemetry-gaps api-api-gaps-1h
-  api-recover-alarms-1h api-api-503-ratio api-held-write-timeouts-15m api-wire-refused-5m
-  api-freshness-p95 delivery-bot-failed delivery-rules-failing outside-telemetry-healthz
-  coverage-blank-fields coverage-dispatch-join coverage-public-turn-id copies-fill
+  k7-failures k7-lost k8-errors k8-rate-limited
+  no-host gateway-down pipeline-silent telemetry-gaps person-wait
+  surface-repeat api-503-spike api-503-repeat
+  api-recover-alarms-1h api-api-503-ratio api-held-write-timeouts-15m api-freshness-p95
+  delivery-bot-failed delivery-rules-failing outside-telemetry-healthz
 `);
+
+// Checks moved to the daily look (review of 2026-12-28, work 216) are listed in daily-look.mjs.
 
 // What a firing rule asks of the bot: `now`, production is broken for someone; `later`, a trend to read in the day.
 const LATER = names(`
   k1-all k5-all deploy-regression-runner deploy-regression-gateway
   telemetry-drops telemetry-gaps api-freshness-p95 api-wire-refused-5m
-  coverage-blank-fields coverage-dispatch-join coverage-public-turn-id
+  coverage-blank-fields coverage-dispatch-join
 `);
 
 const TEMPLATE = `{{ define "sre-bot.text" -}}
@@ -88,6 +89,17 @@ async function api(method, path, body) {
   return text ? JSON.parse(text) : null;
 }
 
+/** Where the policy tree sends an alert with these labels: matching routes in order, past one only with `continue`; a muted route sends nothing. */
+export function deliveries(tree, labels) {
+  const out = [];
+  for (const route of tree.routes ?? []) {
+    if (!route.object_matchers.every(([k, op, v]) => op === '=' && labels[k] === v)) continue;
+    if (!route.mute_time_intervals?.length) out.push(route.receiver);
+    if (!route.continue) return out;
+  }
+  return [tree.receiver];
+}
+
 // Grafana refuses `__dashboardUid__` without `__panelId__`; the rules name a dashboard, not a panel, so it becomes a link.
 function annotations({ annotations: { __dashboardUid__: dash, ...rest } }) {
   return dash ? { ...rest, dashboard: `${GRAFANA}/d/${dash}` } : rest;
@@ -125,16 +137,18 @@ async function main() {
 
   // Always muted (an interval with no limits matches every moment): `route: bot` rules while there is no bot route.
   await upsert('/api/v1/provisioning/mute-timings', MUTED, { name: MUTED, time_intervals: [{}] });
+  // First, so no later route matches it: a `route: shadow` rule (on trial) is muted always and sent nowhere.
+  const SHADOW = { receiver: key ? 'sre-bot' : 'person-email', object_matchers: [['route', '=', 'shadow']], mute_time_intervals: [MUTED] };
   const policy = { group_by: ['grafana_folder', 'alertname'], group_wait: '30s', group_interval: '5m', repeat_interval: '4h' };
-  await api(
-    'PUT',
-    '/api/v1/provisioning/policies',
-    key
+  const tree = key
       ? {
           ...policy,
           receiver: 'sre-bot',
           routes: [
+            SHADOW,
             { receiver: 'person-email', object_matchers: [['route', '=', 'person']] },
+            // A stuck session's rule stays firing for hours: told when it starts and ends, not every 4 h.
+            { receiver: 'sre-bot', object_matchers: [['notify', '=', 'once']], repeat_interval: '168h' },
             { receiver: 'sre-bot', object_matchers: [['email', '=', 'true']], continue: true },
             { receiver: 'person-email', object_matchers: [['email', '=', 'true']] },
           ],
@@ -142,9 +156,9 @@ async function main() {
       : {
           ...policy,
           receiver: 'person-email',
-          routes: [{ receiver: 'person-email', object_matchers: [['route', '=', 'bot']], mute_time_intervals: [MUTED] }],
-        },
-  );
+          routes: [SHADOW, { receiver: 'person-email', object_matchers: [['route', '=', 'bot']], mute_time_intervals: [MUTED] }],
+        };
+  await api('PUT', '/api/v1/provisioning/policies', tree);
   console.log(`notification policy: ${key ? 'bot, and email for email/person rules' : 'email only (no SRE_BOT_API_KEY)'}`);
   if (!key)
     for (const cp of existing.filter((e) => e.name === 'sre-bot')) {
@@ -156,8 +170,16 @@ async function main() {
   for (const g of doc.groups) {
     const rules = g.rules.filter((r) => LIVE.has(r.uid)).map((r) => ({ ...r, annotations: annotations(r), labels: { ...r.labels, rule: r.uid, urgency: LATER.has(r.uid) ? 'later' : 'now' }, isPaused: !key && r.uid === 'calvin-delivery-bot-failed', folderUID: FOLDER_UID, ruleGroup: g.name, orgID: 1 }));
     if (!rules.length) continue;
+    if (DRY) for (const r of rules) console.log(`  ${r.uid} → ${deliveries(tree, r.labels).join(' + ') || 'nobody'}`);
     await api('PUT', `/api/v1/provisioning/folder/${FOLDER_UID}/rule-groups/${g.name}`, { title: g.name, interval: seconds(g.interval), rules });
     console.log(`group ${g.name}: ${rules.map((r) => r.uid.replace(/^calvin-/, '')).join(', ')}`);
+  }
+  // A group PUT drops the rules no longer in it, but a group left with no live rule is not PUT: delete what is loaded
+  // in this folder and not live (ours only: `calvin-` uids; a rule added by hand stays), so taking a rule out of LIVE (or out of rules.json) unloads it.
+  const loaded = (await api('GET', '/api/v1/provisioning/alert-rules')) ?? [];
+  for (const r of loaded.filter((r) => r.folderUID === FOLDER_UID && r.uid.startsWith('calvin-') && !LIVE.has(r.uid))) {
+    await api('DELETE', `/api/v1/provisioning/alert-rules/${r.uid}`);
+    console.log(`rule ${r.uid}: removed`);
   }
 }
 

@@ -1103,6 +1103,18 @@ describe("the edge's Slack routes", () => {
       await settled(org);
     });
 
+    it("marks a direct message, so one that never became a turn can be told apart", async () => {
+      const org = "org_delivery_dm";
+      await linked(org, "TDM");
+      await slackOf("slack-team:TDM").claimTeam("TDM", org);
+      const e = message({ text: "hello", ts: "1302.1", team: "TDM", channel: "D7", mention: false });
+      e.body.event.channel_type = "im";
+      await route(await signed(JSON.stringify(e.body), "shh"));
+      const [d] = await deliveries(1);
+      expect(d!.data).toMatchObject({ result: "accepted", kind: "message", dm: true });
+      await settled(org);
+    });
+
     it("counts what never reaches an organization: unlinked, ignored, a bad body", async () => {
       await route(await signed(JSON.stringify(message({ text: "nobody", ts: "1301.1", team: "TNONE" }).body), "shh"));
       const bot = message({ text: "a bot", ts: "1301.2", team: "TD" });
@@ -1381,8 +1393,51 @@ describe("the Slack actor: alert events and Slack's rate limit", () => {
     await settled(org);
     expect(await inSlack(org, (exec) => exec("SELECT grp, call, tries FROM _dead"))).toEqual([{ grp: "thread:C1:970.1", call: "process", tries: 5 }]);
     expect(await sent(posted, "queue.failed")).toMatchObject({ session_key: sid, outcome: "failed", org_id: org });
+    expect(await sent(posted, "message.handled")).toMatchObject({ outcome: "failed", org_id: org });
+    expect(JSON.parse((await sent(posted, "message.handled")).data)).toEqual({ result: "failed", reason: "gave_up", addressed: "mention", surface_event_id: expect.stringMatching(/^Ev/) });
     const dead = await sent(posted, "owed.dead");
     expect(JSON.parse(dead.data)).toMatchObject({ group: "thread:C1:970.1", call: "process", tries: 5 });
+  });
+
+  it("sends message.handled once per message: what became of it and how it was addressed, never who or where", async () => {
+    const org = "org_handled";
+    await linked(org);
+    const posted = await telemetry(org);
+    await logOf(await sessionIdFor("T1:C1:1500.4")).set({ answer: { ok: false, code: "inbox_full" } });
+    const mention = message({ text: "hi", ts: "1500.1", id: "EvH1" });
+    await slackOf(org).accept(mention);
+    // Slack's `message` twin of that mention, under another event id.
+    await slackOf(org).accept({ ...mention, id: "EvH1m", body: { ...mention.body, event_id: "EvH1m", event: { ...mention.body.event, type: "message" } } });
+    await settled(org);
+    await slackOf(org).accept(message({ text: "and more", ts: "1500.2", thread: "1500.1", mention: false, id: "EvH2" }));
+    await slackOf(org).accept(message({ text: "chatter", ts: "1500.3", mention: false, id: "EvH3" }));
+    await slackOf(org).accept(message({ text: "full", ts: "1500.4", id: "EvH4" }));
+    await slackOf(org).accept(message({ text: "guest", ts: "1500.5", user: "UGUEST9", id: "EvH5" }));
+    const dm = message({ text: "hello", ts: "1500.6", channel: "D9", mention: false, id: "EvH6" });
+    dm.body.event.channel_type = "im";
+    await slackOf(org).accept(dm);
+    await slackOf(org).accept(message({ text: "!link abc", ts: "1500.7", id: "EvH7" }));
+    await settled(org);
+    let handled: Record<string, any>[] = [];
+    for (let i = 0; i < 300 && handled.length < 8; i++) {
+      handled = posted.filter((e) => e.event_name === "message.handled");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const by = Object.fromEntries(handled.map((e) => [JSON.parse(e.data).surface_event_id, { ...JSON.parse(e.data), session_key: e.session_key }]));
+    expect(by).toEqual({
+      EvH1: { result: "turn", addressed: "mention", surface_event_id: "EvH1", session_key: await sessionIdFor("T1:C1:1500.1") },
+      EvH1m: { result: "ignored", reason: "duplicate", addressed: "mention", surface_event_id: "EvH1m" },
+      EvH2: { result: "turn", addressed: "thread", surface_event_id: "EvH2", session_key: await sessionIdFor("T1:C1:1500.1") },
+      EvH3: { result: "ignored", reason: "not_addressed", addressed: "none", surface_event_id: "EvH3" },
+      EvH4: { result: "refused", reason: "inbox_full", addressed: "mention", surface_event_id: "EvH4" },
+      EvH5: { result: "refused", reason: "not_member", addressed: "mention", surface_event_id: "EvH5" },
+      EvH6: { result: "turn", addressed: "dm", surface_event_id: "EvH6", session_key: await sessionIdFor("T1:D9:1500.6") },
+      EvH7: { result: "command", reason: "link", addressed: "mention", surface_event_id: "EvH7" },
+    });
+    expect(handled).toHaveLength(8);
+    // Never the text, the channel or the person.
+    for (const e of handled) expect(Object.keys(JSON.parse(e.data)).sort()).toEqual(expect.arrayContaining(["addressed", "result", "surface_event_id"]));
+    expect(JSON.stringify(handled.map((e) => e.data))).not.toMatch(/U1|UGUEST9|C1|D9|chatter|guest/);
   });
 
   it("retries a rate-limited notice after Slack's Retry-After, and dead-lists it past its schedule", async () => {

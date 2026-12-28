@@ -95,6 +95,7 @@ export interface FeedOptions {
    * `at`, and what it makes must not be what the fold before it made: its keys say so (the fold's `from`).
    */
   fresh(at: At): Saved;
+  refused?: (id: string, reason: "no_renderer" | "render_failed") => void;
   /** A card's spec as Slack shows it. */
   card?: (spec: unknown) => { text: string; blocks: Block[] };
   /**
@@ -376,7 +377,15 @@ export class Feed {
       this.blocks = {};
       this.floor = e.seq;
     }
-    for (const input of read(this.r, e, this.o.card ? { card: this.o.card } : {})) this.show.give(this.back && input.type === "record" ? { ...input, old: true } : input);
+    let inputs: ReturnType<typeof read> = [];
+    try {
+      inputs = read(this.r, e, this.o.card ? { card: this.o.card } : {});
+    } catch (error) {
+      if (e.type !== "card.posted" || !this.o.refused) throw error;
+      const id = (e.data as { card?: { id?: unknown } } | null)?.card?.id;
+      this.o.refused(typeof id === "string" ? id : "unknown", this.o.card ? "render_failed" : "no_renderer");
+    }
+    for (const input of inputs) this.show.give(this.back && input.type === "record" ? { ...input, old: true } : input);
     this.drain();
   }
 

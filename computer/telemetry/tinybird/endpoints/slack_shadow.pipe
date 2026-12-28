@@ -1,5 +1,5 @@
 DESCRIPTION >
-    Design 029 S4, "What shadow compares": the Slack calls the platform's thread writer would have made (`shadow.call`) beside the calls the runner made (`surface.call`), for turns that started in `[since, until)`. One row per `measure`, `start` and `split`; no text is in either fact, only where it lies. `turns`: `n` turns with a call on either side, `missing` the writer made none, `extra` the runner made none. A runner-only turn is missing from the first writer fact or the explicit `writer_since`. With neither, `writer_start_unknown` counts runner-only turns in `n` without a missing or extra verdict. Re-read recent windows after calls arrive. The pipe allows six hours beyond the window for calls of turns in it. The other measures read turns with calls on both sides. `calls` (`split`: the method): `n` runner calls, `missing` the writer made fewer in the turn, `extra` it made more; a writer call that names no turn is `extra` under `start = unknown`, kept to the window by its own time (the writer is fed nothing outside a turn, so such a call is a fault and is counted, not dropped). `order`: `n` calls on both sides (the k-th of a method in a turn is one call), `differ` those the writer asked for before a call the runner asked for after. `text`: `n` blocks named by either side. Only a common final block has comparable end offsets (`differ` when unequal). Only text marked `offset_unit = shown` on both sides is comparable. Older turns count once under `unmarked_text` instead of text lag. Other blocks have `split = not compared` because one write can span blocks. `ready_lag`, in ms and signed (the writer is ahead of the runner where the runner held text back): the writer's `requested_at` minus the runner's; `split = text` is the mean added wait per shared UTF-16 unit per turn. `first_text` and `last_text` compare the first and last text writes. `worst_character` reports the largest individual wait against its own A/A bar. Other splits compare the k-th call of a method. Two machines, two clocks: the lag carries their error. `start` is the turn's: `cold` (`dispatch.parked`), `new` (the runner's first), `warm`, `unknown` (no `turn.started` names it: every writer-only turn). Runner rows use a session id or a legacy thread key. Writer rows use the session id where known and otherwise the thread key. The turn is `public_turn_id` on `shadow.call` and on the runner's `turn.started`, whose `turn_id` its calls carry. Left out: runner calls outside a turn (a command's answer is not the session's), runner calls Slack refused (the retry counts) and runner-only turns before a known writer start. An explicit surface takes precedence over the legacy Slack thread key. Placement is not a column: an object does not know its colo, and every writer is made beside the hosts. A mismatch is a row here, read per release like `slack_chain`; nothing pages. Synthetic traffic is excluded unless `include_synthetic`.
+    Design 029 S4, "What shadow compares": the Slack calls the platform's thread writer would have made (`shadow.call`) beside the calls the runner made (`surface.call`), for turns that started in `[since, until)`. One row per `measure`, `start` and `split`; no text is in either fact, only where it lies. `turns`: `n` turns with a call on either side, `missing` the writer made none, `extra` the runner made none. A runner-only turn is missing from the first writer fact or the explicit `writer_since`. With neither, `writer_start_unknown` counts runner-only turns in `n` without a missing or extra verdict. Re-read recent windows after calls arrive. The pipe allows six hours beyond the window for calls of turns in it. The other measures read turns with calls on both sides. `calls` (`split`: the method): `n` runner calls, `missing` the writer made fewer in the turn, `extra` it made more; `agents.sessions.rename` counts turns with runner renames and has no writer obligation or timing comparison, and a rename the writer makes is never paired with the runner's: each is `extra`; a writer call that names no turn is `extra` under `start = unknown`, kept to the window by its own time (the writer is fed nothing outside a turn, so such a call is a fault and is counted, not dropped). `order`: `n` calls on both sides (the k-th of a method in a turn is one call), `differ` those the writer asked for before a call the runner asked for after. `text`: `n` blocks named by either side. Only a common final block has comparable end offsets (`differ` when unequal). Only text marked `offset_unit = shown` on both sides is comparable. Older turns count once under `unmarked_text` instead of text lag. Other blocks have `split = not compared` because one write can span blocks. `ready_lag`, in ms and signed (the writer is ahead of the runner where the runner held text back): the writer's `requested_at` minus the runner's; `split = text` is the mean added wait per shared UTF-16 unit per turn. `first_text` and `last_text` compare the first and last text writes. `worst_character` reports the largest individual wait against its own A/A bar. Other splits compare the k-th call of a method. Two machines, two clocks: the lag carries their error. `start` is the turn's: `cold` (`dispatch.parked`), `new` (the runner's first), `warm`, `unknown` (no `turn.started` names it: every writer-only turn). Runner rows use a session id or a legacy thread key. Writer rows use the session id where known and otherwise the thread key. The turn is `public_turn_id` on `shadow.call` and on the runner's `turn.started`, whose `turn_id` its calls carry. Left out: runner calls outside a turn (a command's answer is not the session's), runner calls Slack refused (the retry counts) and runner-only turns before a known writer start. An explicit surface takes precedence over the legacy Slack thread key. Placement is not a column: an object does not know its colo, and every writer is made beside the hosts. A mismatch is a row here, read per release like `slack_chain`; nothing pages. Synthetic traffic is excluded unless `include_synthetic`.
 
 TOKEN "calvin_read" READ
 
@@ -142,7 +142,7 @@ SQL >
             if(t.id = '', c.first_shadow, t.started) AS anchor,
             multiIf(t.id = '', 'unknown', t.id IN (SELECT dispatch_id FROM ss_events WHERE event_name = 'dispatch.parked' AND JSONExtractString(data, 'method') = 'turns.send' AND dispatch_id != ''), 'cold', t.first, 'new', 'warm') AS start
         FROM (
-            SELECT session_key, turn, countIf(side = 'runner') AS r, countIf(side = 'shadow') AS s, minIf(requested, side = 'shadow') AS first_shadow,
+            SELECT session_key, turn, countIf(side = 'runner' AND method != 'agents.sessions.rename') AS r, countIf(side = 'shadow') AS s, minIf(requested, side = 'shadow') AS first_shadow,
                 groupArray((side, method, requested, item, offset, first_item, shown, carried)) AS calls
             FROM ss_raw
             GROUP BY session_key, turn
@@ -179,8 +179,9 @@ SQL >
         minIf(requested, side = 'shadow') AS s_at,
         countIf(side = 'runner' AND item != '') > 0 AS r_text
     FROM ss_k
-    WHERE both
-    GROUP BY session_key, turn, method, k
+    WHERE (both AND (method != 'agents.sessions.rename' OR side = 'shadow'))
+        OR (method = 'agents.sessions.rename' AND side = 'runner' AND k = 1)
+    GROUP BY session_key, turn, method, k, if(method = 'agents.sessions.rename', side, '')
 
 NODE ss_intervals
 DESCRIPTION >
@@ -261,7 +262,7 @@ DESCRIPTION >
 SQL >
     SELECT if(s = 0 AND NOT known, 'writer_start_unknown', 'turns') AS measure, start, '' AS split, r > 0 AS in_r, s > 0 AS in_s, false AS differ, CAST(NULL, 'Nullable(Float64)') AS lag
     FROM ss_scope CROSS JOIN ss_writer
-    WHERE s > 0 OR NOT known OR anchor >= began
+    WHERE s > 0 OR (r > 0 AND (NOT known OR anchor >= began))
     UNION ALL
     SELECT 'calls', start, method, in_r, in_s, false, NULL
     FROM ss_pairs
@@ -293,7 +294,7 @@ SQL >
     UNION ALL
     SELECT 'ready_lag', start, kind, true, in_s, false, if(in_s, toNullable(toFloat64(s_at - r_at)), NULL)
     FROM ss_pairs
-    WHERE in_r AND NOT r_text
+    WHERE in_r AND NOT r_text AND method != 'agents.sessions.rename'
 
 NODE endpoint
 SQL >
@@ -302,7 +303,7 @@ SQL >
         start,
         split,
         toInt64(if(measure IN ('calls', 'ready_lag'), countIf(in_r), count())) AS n,
-        toInt64(countIf(in_r AND NOT in_s AND measure != 'writer_start_unknown')) AS missing,
+        toInt64(countIf(in_r AND NOT in_s AND measure != 'writer_start_unknown' AND split != 'agents.sessions.rename')) AS missing,
         toInt64(countIf(in_s AND NOT in_r)) AS extra,
         toInt64(countIf(differ)) AS differ,
         if(countIf(lag IS NOT NULL) = 0, NULL, quantileExactIf(0.5)(assumeNotNull(lag), lag IS NOT NULL)) AS p50,

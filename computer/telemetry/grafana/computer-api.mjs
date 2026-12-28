@@ -511,9 +511,11 @@ FROM ${EVENTS(['sessionlog.recovery', 'sessionlog.append'], recent(gaps), true)}
     R(
       'freshness_p95',
       'Computer API: event age p95 at the DO or the wire socket (ms)',
+      // Ages over a day are left out: old host builds report mirror.ack age_ms of ~54 days and growing (replay
+      // 12-14 to 12-28: all 11 episodes). A real delay is seconds to minutes.
       `SELECT greatest(
-  if(countIf(event_name = 'mirror.ack') >= ${fresh.min_n}, quantileIf(0.95)(${int('age_ms')}, event_name = 'mirror.ack'), 0),
-  if(countIf(event_name = 'wire.flush') >= ${fresh.min_n}, quantileIf(0.95)(${int('oldest_age_ms')}, event_name = 'wire.flush'), 0)) AS value
+  if(countIf(event_name = 'mirror.ack' AND ${int('age_ms')} <= 86400000) >= ${fresh.min_n}, quantileIf(0.95)(${int('age_ms')}, event_name = 'mirror.ack' AND ${int('age_ms')} <= 86400000), 0),
+  if(countIf(event_name = 'wire.flush' AND ${int('oldest_age_ms')} <= 86400000) >= ${fresh.min_n}, quantileIf(0.95)(${int('oldest_age_ms')}, event_name = 'wire.flush' AND ${int('oldest_age_ms')} <= 86400000), 0)) AS value
 FROM ${EVENTS(['mirror.ack', 'wire.flush'], recent(fresh), true)}`,
       `Events reach the Computer DO or a wire client more than ${fresh.threshold} ms after the runner wrote them (p95 over 15 min, n >= ${fresh.min_n}).`,
     ),
