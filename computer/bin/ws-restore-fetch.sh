@@ -11,8 +11,10 @@
 # fetches from it into the worktree and removes it.
 #
 # This script holds the mirror's credential, so nothing a session can configure
-# runs here: the clone is read only for its origin's URL, and the fetch runs in
-# the bare repository with no system or global configuration.
+# runs here: the clone is read only for its origin's URL, as data, and the
+# fetch runs in a bare repository only this script can write, with no system or
+# global configuration; it is put in the workspace, which a session writes, once
+# git is done with it.
 #
 # Prints `<repo> ok` or `<repo> failed <message>`.
 set -eu
@@ -31,23 +33,23 @@ for arg in "$@"; do
   case $repo in *[!A-Za-z0-9._-]* | '' | .*) ws_failed "?" "bad repository name"; continue ;; esac
   case $sha in *[!0-9a-f]* | '') ws_failed "$repo" "bad snapshot"; continue ;; esac
   clone=$clones/$repo/.git
-  origin=$(git --git-dir="$clone" config --get remote.origin.url 2>/dev/null) || origin=
+  origin=$(git config --file "$clone/config" --get remote.origin.url 2>/dev/null) || origin=
   full=$(printf '%s' "$origin" | sed -n 's#^https://github\.com/\([A-Za-z0-9-]*/[A-Za-z0-9_.-]*\)$#\1#p' | sed 's/\.git$//')
   [ -n "$full" ] || { ws_failed "$repo" "origin is not a GitHub repository"; continue; }
-  bare=$workspace/.oc-restore/$repo.git
-  rm -rf -- "$bare"
+  dest=$workspace/.oc-restore/$repo.git bare=$ws_tmp/$repo.git
+  rm -rf -- "$dest" "$bare"
   git init --quiet --bare "$bare"
   printf '%s\n' "$clone/objects" >"$bare/objects/info/alternates"
   remote=$(SP_TOKEN_SOCKET=${SP_TOKEN_SOCKET:-} "$helper" thread-mirror-remote "$full") || remote=
-  case $remote in https://*.code.storage/threads-*.git) ;; *) rm -rf -- "$bare"; ws_failed "$repo" "no thread mirror for $full"; continue ;; esac
+  case $remote in https://*.code.storage/threads-*.git) ;; *) ws_failed "$repo" "no thread mirror for $full"; continue ;; esac
   if ! ws_in "$bare" git -c credential.helper= -c "credential.helper=$helper thread-mirror $full" -c credential.useHttpPath=true \
     fetch --quiet --no-tags "$remote" "+refs/threads/$thread:refs/threads/$thread"; then
-    why=$(ws_why "Command failed: git fetch from the thread mirror of $full")
-    rm -rf -- "$bare"; ws_failed "$repo" "$why"; continue
+    ws_failed "$repo" "$(ws_why "Command failed: git fetch from the thread mirror of $full")"; continue
   fi
   got=$(git --git-dir="$bare" rev-parse --verify --quiet "refs/threads/$thread") || got=
   if [ "$got" != "$sha" ]; then
-    rm -rf -- "$bare"; ws_failed "$repo" "the mirror has ${got:-nothing} for this thread, not the snapshot recorded ($sha)"; continue
+    ws_failed "$repo" "the mirror has ${got:-nothing} for this thread, not the snapshot recorded ($sha)"; continue
   fi
+  cp -R -- "$bare" "$dest" 2>"$ws_tmp/err" || { rm -rf -- "$dest"; ws_failed "$repo" "$(ws_why 'could not put the snapshot in the workspace')"; continue; }
   ws_ok "$repo"
 done

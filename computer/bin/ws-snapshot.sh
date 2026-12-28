@@ -21,9 +21,9 @@
 # worktree whose origin is not on GitHub is skipped (`none`).
 #
 # Nothing a session can configure runs here, since this script holds the
-# mirror's credential: the worktree's git configuration is read for nothing
-# but HEAD, branch, remote branches and object directory (no file system
-# monitor, no hook), and the trees are built and pushed from a throwaway
+# mirror's credential: HEAD, branch, remote branches and object directory are
+# read without the worktree's git configuration (ws_view in ws-lib.sh), its
+# origin's URL is read as data, and the trees are built and pushed from a throwaway
 # repository whose objects are borrowed from the clone (alternates) and whose
 # configuration is this script's, so no filter driver, `insteadOf`,
 # credential helper or proxy a session wrote applies. Nothing is written to
@@ -50,7 +50,6 @@ case $thread in *[!A-Za-z0-9._-]* | '' | .*) echo "ws-snapshot.sh: bad thread ke
 max_kb=${SNAP_MAX_FILE_KB:-5120}
 case $turn in '') ;; *[!0-9]*) echo "ws-snapshot.sh: bad SNAP_TURN" >&2; exit 2 ;; *) turn=$(printf '%06d' "$turn") ;; esac
 helper=$(dirname "$0")/git-credential-slack-presence
-wtgit='git -c core.fsmonitor=false -c core.hooksPath=/dev/null --no-optional-locks'
 # Only this configuration: no system or global file, the repository's own is ours.
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_AUTHOR_NAME=OpenComputer GIT_AUTHOR_EMAIL=computer@opencomputer.dev
@@ -60,19 +59,21 @@ n=0
 for repo in "$@"; do
   n=$((n + 1))
   wt=$workspace/$repo
-  origin=$(ws_q "$wt" $wtgit remote get-url origin) || origin=
+  # The view for reading the worktree, named where it is meant: the rest runs in the throwaway repository.
+  ws_view "$wt" || { ws_ok "$n" none - - 0 -; continue; }
+  wtgit="git --git-dir=$GIT_DIR --work-tree=$wt --no-optional-locks"
+  unset GIT_DIR GIT_WORK_TREE
+  origin=$(git config --file "$ws_common/config" --get remote.origin.url 2>/dev/null) || origin=
   full=$(printf '%s' "$origin" | sed -n 's#^https://github\.com/\([A-Za-z0-9-]*/[A-Za-z0-9_.-]*\)$#\1#p' | sed 's/\.git$//')
   head=$(ws_q "$wt" $wtgit rev-parse --verify --quiet HEAD) || head=
   if [ -z "$full" ] || [ -z "$head" ]; then ws_ok "$n" none - - 0 -; continue; fi
   branch=$(ws_q "$wt" $wtgit symbolic-ref --quiet --short HEAD) || branch=-
-  objects=$(ws_q "$wt" $wtgit rev-parse --path-format=absolute --git-path objects) || { ws_failed "$n" "$(ws_why 'no object directory')"; continue; }
-  common=$(ws_q "$wt" $wtgit rev-parse --path-format=absolute --git-common-dir) || common=
 
   bare=$ws_tmp/r$n
   git init --quiet --bare "$bare"
-  printf '%s\n' "$objects" >"$bare/objects/info/alternates"
+  printf '%s\n' "$ws_common/objects" >"$bare/objects/info/alternates"
   # What the clone excludes is data, not configuration: kept, so it stays on the VM too.
-  [ -n "$common" ] && [ -f "$common/info/exclude" ] && cp "$common/info/exclude" "$bare/info/exclude"
+  [ ! -f "$ws_common/info/exclude" ] || cp "$ws_common/info/exclude" "$bare/info/exclude"
   g="git --git-dir=$bare --work-tree=$wt -c core.hooksPath=/dev/null -c core.fsmonitor=false"
   export GIT_INDEX_FILE=$bare/snap-index
 

@@ -119,7 +119,7 @@ async function refresh(person: Owner, ws: string): Promise<RefreshTimes> {
     startedAt.set(ws, started);
     t.queuedMs = started - asked;
     const s = scriptsIn(ws);
-    const stdin = stale.map((c) => `${c.repo.name}\t${knownBranch(c.clone, c.repo) ?? ''}\n`).join('');
+    const stdin = stale.map((c) => `${c.repo.name}\t${c.repo.remote}\t${knownBranch(c.clone, c.repo) ?? ''}\n`).join('');
     const out = rows(await s.run('ws-syncall.sh', ['refresh', s.clones, String(FETCH_SECONDS)], { stdin, timeoutMs: (FETCH_SECONDS + 20) * 1000 }));
     for (const { repo, clone } of stale) {
       const [status, ...f] = out.get(repo.name) ?? [];

@@ -53,9 +53,9 @@ function forwarded([state, head, why]: string[]): { ff: string | boolean | undef
 }
 
 /** Fast-forward the checkout (ws-sync.sh). Bounded like a fetch: the merge downloads contents on a partial clone. */
-async function fastForward(clone: string, b: string): Promise<{ ff: string | boolean | undefined; head?: string }> {
+async function fastForward(clone: string, remote: string, b: string): Promise<{ ff: string | boolean | undefined; head?: string }> {
   const { s, repo } = scriptsFor(clone);
-  return forwarded(row(await s.run('ws-sync.sh', ['--only=forward', s.clones, repo, b], { timeoutMs: fetchTimeout() }), repo));
+  return forwarded(row(await s.run('ws-sync.sh', ['--only=forward', s.clones, repo, b, remote], { timeoutMs: fetchTimeout() }), repo));
 }
 
 /**
@@ -79,14 +79,14 @@ async function syncRepo(person: Person, repo: RepoDef, trigger: FetchTrigger): P
       fetchLane(clone, async () => {
         const started = Date.now();
         const { s, repo: name } = scriptsFor(clone);
-        await s.run('ws-sync.sh', ['--only=fetch', s.clones, name], { timeoutMs: fetchTimeout() }).then((out) => row(out, name)).then(
+        await s.run('ws-sync.sh', ['--only=fetch', s.clones, name, '', repo.remote], { timeoutMs: fetchTimeout() }).then((out) => row(out, name)).then(
           () => fetchSucceeded(clone, started),
           (e) => (problems.push(`fetch: ${errText(e)}`), (fetchError = fetchErrorType(e))),
         );
         ms = Date.now() - started;
       }), trigger === 'pushed');
     return await serial(clone, async () => {
-      const { ff, head } = await fastForward(clone, b).catch((e) => ({ ff: `fast-forward: ${errText(e)}`, head: undefined }));
+      const { ff, head } = await fastForward(clone, repo.remote, b).catch((e) => ({ ff: `fast-forward: ${errText(e)}`, head: undefined }));
       if (typeof ff === 'string') problems.push(ff);
       observe(() => observed().repoFetched?.({ repo: repo.name, ms, fastForwarded: ff === true, trigger, fetchError }));
       return { name: repo.name, fetchedAt: fetchedAt.get(clone), head, ...(problems.length && { problem: problems.join('; ') }) };
@@ -122,7 +122,7 @@ async function syncAll(person: Person, defs: RepoDef[]): Promise<RepoStatus[]> {
   );
   const s = scriptsIn(ws);
   const secs = String(Math.ceil(fetchTimeout() / 1000));
-  const lines = <R extends { repo: RepoDef }>(rs: R[], base: (r: R) => string) => rs.map((r) => `${r.repo.name}\t${base(r)}\n`).join('');
+  const lines = <R extends { repo: RepoDef }>(rs: R[], base: (r: R) => string) => rs.map((r) => `${r.repo.name}\t${r.repo.remote}\t${base(r)}\n`).join('');
   const finish = (r: (typeof ready)[number], head?: string) =>
     done.set(r.repo.name, { name: r.repo.name, fetchedAt: fetchedAt.get(r.clone), head, ...(r.problems.length && { problem: r.problems.join('; ') }) });
 

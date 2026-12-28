@@ -7,7 +7,8 @@
 # one storage lock, sessions' starts included: one run per person and pass,
 # not one per repository and step.
 #
-# stdin: one line per clone, `<repo><TAB><base>`; an empty base is origin/HEAD.
+# stdin: one line per clone, `<repo><TAB><url><TAB><base>`: the remote, from
+# the definition (ws_view in ws-lib.sh), and an empty base is origin/HEAD.
 # Each repository's git is bounded by <seconds>, so one that hangs does not
 # cost the others their turn.
 #
@@ -30,7 +31,7 @@
 set -eu
 bin=$(cd "$(dirname "$0")" && pwd)
 . "$bin/ws-lib.sh"
-usage() { echo "usage: ws-syncall.sh fetch|forward|refresh <clones> <seconds> < <repo>TAB<base> lines" >&2; exit 2; }
+usage() { echo "usage: ws-syncall.sh fetch|forward|refresh <clones> <seconds> < <repo>TAB<url>TAB<base> lines" >&2; exit 2; }
 [ $# -eq 3 ] || usage
 mode=$1 clones=$2 secs=$3
 case $mode in fetch | forward | refresh) ;; *) usage ;; esac
@@ -40,21 +41,22 @@ ms() {
   echo "${up%.*}${up#*.}0"
 }
 
-# refresh_one <repo> <base>: its line.
+# refresh_one <repo> <url> <base>: its line.
 refresh_one() {
-  repo=$1 b=$2 clone=$clones/$1
+  repo=$1 url=$2 b=$3 clone=$clones/$1
   [ -d "$clone/.git" ] && [ ! -L "$clone/.git" ] || { ws_failed "$repo" "no clone at $repo"; return 0; }
+  ws_view "$clone" "$url" || { ws_failed "$repo" "$(ws_why "no clone at $repo")"; return 0; }
   if [ -z "$b" ]; then
     ws_base "$clone" || { ws_failed "$repo" "$(ws_why 'no default branch')"; return 0; }
     b=$ws_b
   fi
   t0=$(ms)
   fetch=fetched why= rc=0
-  ws_in "$clone" timeout --kill-after=5 "$secs" git fetch --quiet --no-tags origin "$b" >/dev/null || rc=$?
+  ws_in "$clone" timeout --kill-after=5 "$secs" git fetch --quiet --no-tags --no-recurse-submodules origin "$b" >/dev/null || rc=$?
   left=$((secs - ($(ms) - t0) / 1000))
   if [ "$rc" != 0 ] && [ "$rc" != 124 ] && [ "$rc" != 137 ] && [ "$left" -gt 0 ]; then
     rc=0
-    ws_in "$clone" timeout --kill-after=5 "$left" git fetch --quiet --no-tags origin "$b" >/dev/null || rc=$?
+    ws_in "$clone" timeout --kill-after=5 "$left" git fetch --quiet --no-tags --no-recurse-submodules origin "$b" >/dev/null || rc=$?
   fi
   case $rc in
     0) ;;
@@ -74,7 +76,7 @@ if [ "$mode" = refresh ]; then
     wait
   }
   n=0
-  while IFS="$ws_tab" read -r repo b || [ -n "${repo:-}" ]; do
+  while IFS="$ws_tab" read -r repo url b || [ -n "${repo:-}" ]; do
     [ -n "$repo" ] || continue
     n=$((n + 1))
     (
@@ -82,7 +84,7 @@ if [ "$mode" = refresh ]; then
       mkdir "$ws_tmp"
       ws_cleanup() { :; }
       trap ws_stop TERM INT HUP
-      refresh_one "$repo" "$b"
+      refresh_one "$repo" "$url" "$b"
     ) >"$ws_tmp/out.$n" </dev/null &
     jobs="$jobs $!"
   done
@@ -96,14 +98,14 @@ if [ "$mode" = refresh ]; then
   exit 0
 fi
 
-while IFS="$ws_tab" read -r repo b || [ -n "${repo:-}" ]; do
+while IFS="$ws_tab" read -r repo url b || [ -n "${repo:-}" ]; do
   [ -n "$repo" ] || continue
   clone=$clones/$repo
   rc=0
   # ws_keep makes .git/worktrees: never in what is not a clone.
   [ -d "$clone/.git" ] && [ ! -L "$clone/.git" ] || { ws_failed "$repo" "no clone at $repo"; continue; }
   if [ "$mode" = forward ]; then
-    ws_in "$clones" timeout --kill-after=5 "$secs" sh "$bin/ws-sync.sh" --only=forward "$clones" "$repo" "$b" || rc=$?
+    ws_in "$clones" timeout --kill-after=5 "$secs" sh "$bin/ws-sync.sh" --only=forward "$clones" "$repo" "$b" "$url" || rc=$?
     case $rc in
       0) ;;
       124 | 137) ws_failed "$repo" 'fast-forward: timed out' ;;
@@ -112,6 +114,7 @@ while IFS="$ws_tab" read -r repo b || [ -n "${repo:-}" ]; do
     continue
   fi
 
+  ws_view "$clone" "$url" || { ws_failed "$repo" "$(ws_why "no clone at $repo")"; continue; }
   if [ -z "$b" ]; then
     ws_base "$clone" || { ws_failed "$repo" "$(ws_why 'no default branch')"; continue; }
     b=$ws_b
@@ -119,7 +122,7 @@ while IFS="$ws_tab" read -r repo b || [ -n "${repo:-}" ]; do
   ws_keep "$clone"
   fetch=fetched why=
   t0=$(ms)
-  ws_in "$clone" timeout --kill-after=5 "$secs" git fetch --quiet --prune origin >/dev/null || rc=$?
+  ws_in "$clone" timeout --kill-after=5 "$secs" git fetch --quiet --prune --no-recurse-submodules origin >/dev/null || rc=$?
   took=$(($(ms) - t0))
   case $rc in
     0) ;;

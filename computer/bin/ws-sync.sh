@@ -1,12 +1,13 @@
 #!/bin/sh
-# ws-sync.sh [--only=base|fetch|forward] <clones> <repo> [<base>]
+# ws-sync.sh [--only=base|fetch|forward] <clones> <repo> [<base> [<url>]]
 #
 # Keep the clone <clones>/<repo> current (syncRepo and fastForward in
 # src/workspaces/housekeep.ts, defaultBranch in clones.ts): fetch origin with
 # --prune (after ws_keep in ws-lib.sh, so that no garbage collection prunes),
 # then fast-forward the clone's own checkout of <base>. <base> is the branch
 # forks start from; empty or absent, origin/HEAD (asked of the remote when the
-# clone does not know it).
+# clone does not know it). <url> is the remote, from the definition: a step
+# that reaches it needs it, since what the clone says is not read (ws_view).
 #
 # The checkout is only ever fast-forwarded: never when it is on another
 # branch, has local changes or has diverged. A fetch that fails does not stop
@@ -23,9 +24,11 @@ set -eu
 . "$(dirname "$0")/ws-lib.sh"
 only=
 case ${1:-} in --only=*) only=${1#--only=}; shift ;; esac
-[ $# -ge 2 ] || { echo "usage: ws-sync.sh [--only=base|fetch|forward] <clones> <repo> [<base>]" >&2; exit 2; }
-clones=$1 repo=$2 b=${3:-}
+[ $# -ge 2 ] || { echo "usage: ws-sync.sh [--only=base|fetch|forward] <clones> <repo> [<base> [<url>]]" >&2; exit 2; }
+clones=$1 repo=$2 b=${3:-} url=${4:-}
 clone=$clones/$repo
+
+ws_view "$clone" "$url" || { ws_failed "$repo" "$(ws_why "no clone at $repo")"; exit 0; }
 
 if [ -z "$b" ] && [ "$only" != fetch ]; then
   ws_base "$clone" || { ws_failed "$repo" "$(ws_why 'no default branch')"; exit 0; }
@@ -36,7 +39,7 @@ fi
 problem=
 if [ "$only" != forward ]; then
   ws_keep "$clone"
-  if ! ws_in "$clone" git fetch --quiet --prune origin >/dev/null; then
+  if ! ws_in "$clone" git fetch --quiet --prune --no-recurse-submodules origin >/dev/null; then
     why=$(ws_why 'Command failed: git fetch --quiet --prune origin')
     [ "$only" != fetch ] || { ws_failed "$repo" "$why"; exit 0; }
     problem="fetch: $why"
@@ -53,7 +56,7 @@ forward() {
     why="checkout is on ${cur:-a detached HEAD}, not $b; not fast-forwarded"
     return 0
   fi
-  changes=$(ws_q "$clone" git status --porcelain) || { why="fast-forward: $(ws_why 'Command failed: git status --porcelain')"; return 0; }
+  changes=$(ws_q "$clone" git status --porcelain --ignore-submodules=dirty) || { why="fast-forward: $(ws_why 'Command failed: git status --porcelain')"; return 0; }
   if [ -n "$changes" ]; then
     why='checkout has local changes; not fast-forwarded'
     return 0
