@@ -43,16 +43,20 @@ const one = (s: unknown, n = 120) => {
 };
 
 
-export function toolTitle(name: string, input: any, cwd: string): string {
+/** A command without the working directory in its paths. */
+const under = (command: unknown, cwd: string | undefined) => (cwd === undefined ? String(command ?? '') : String(command ?? '').replaceAll(cwd + '/', ''));
+
+/** `cwd` undefined: where the session works is not known, and every path and command is shown whole. */
+export function toolTitle(name: string, input: any, cwd: string | undefined): string {
   const rel = (p: unknown) => {
     const s = String(p ?? '');
-    return s.startsWith(cwd) ? relative(cwd, s) || '.' : s;
+    return cwd !== undefined && s.startsWith(cwd) ? relative(cwd, s) || '.' : s;
   };
   switch (name) {
     case 'Bash':
       // Claude describes each command ("Run the tests"); that reads better than the command itself.
       if (input.description) return one(input.description, 100);
-      return `Bash(${shortCommand(String(input.command ?? '').replaceAll(cwd + '/', ''))})`;
+      return `Bash(${shortCommand(under(input.command, cwd))})`;
     case 'Read':
       return `Read(${rel(input.file_path)})`;
     case 'Write':
@@ -105,9 +109,9 @@ export function shortCommand(cmd: string, n = 70): string {
 }
 
 /** The command under a described Bash title. */
-export function bashDetails(input: any, cwd: string): string | undefined {
+export function bashDetails(input: any, cwd: string | undefined): string | undefined {
   if (!input.description) return undefined;
-  return '$ ' + one(String(input.command ?? '').replaceAll(cwd + '/', ''), 90);
+  return '$ ' + one(under(input.command, cwd), 90);
 }
 
 export function editStats(name: string, input: any): string | undefined {
