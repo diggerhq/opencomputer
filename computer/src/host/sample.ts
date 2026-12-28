@@ -30,6 +30,8 @@ export interface HostFigures {
   /** Work 216: what the runners slice cannot give back, and its MemoryHigh (memory-pressure.ts), in MiB. */
   runners_mem_mb?: number;
   runners_high_mb?: number;
+  /** The runners slice could not be read, or has no MemoryHigh, on a podman host with runners (work 216). */
+  runners_slice_blind?: string;
 }
 
 interface CpuTimes {

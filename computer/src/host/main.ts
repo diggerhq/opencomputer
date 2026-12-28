@@ -77,7 +77,7 @@ import { offloadRelay } from './offload-relay.js';
 import { hostPreviews } from './previews.js';
 import { startHostTelemetry, workspaceTelemetry } from './telemetry.js';
 import { diskReport, hostSampler } from './sample.js';
-import { CHECK_MS, memoryRelief, readCgroupMemory, runnersSlice, sliceFigures as mb } from './memory-pressure.js';
+import { blindness, CHECK_MS, memoryRelief, readCgroupMemory, runnersSlice, sliceFigures as mb } from './memory-pressure.js';
 import { unitName } from './sandbox/podman-args.js';
 import { runnerGone, traceFields } from './trace.js';
 import { startGate } from './start-gate.js';
@@ -351,21 +351,20 @@ setInterval(() => {
 }, Math.min(60_000, Math.max(1000, IDLE_MS / 4))).unref();
 // Work 216: the runners slice near its MemoryHigh stalls the whole host; idle runners go early (memory-pressure.ts).
 const RUNNERS_SLICE = runnersSlice(runnerUser(RUNNER_USER)?.uid ?? process.getuid?.() ?? 0);
+const sliceExpected = () => LAUNCH === 'podman' && runners.size > 0; // the slice may be missing before the first runner
 setInterval(memoryRelief({
-  slice: RUNNERS_SLICE,
-  idle: () => idleRunners().map(({ r, idleMs }) => ({ id: r.id, r, idleMs, used: undefined as number | undefined,
+  slice: RUNNERS_SLICE, unit: (id) => (LAUNCH === 'podman' ? unitName(id) : undefined),
+  idle: () => idleRunners().map(({ r, idleMs }) => ({ id: r.id, r, idleMs, used: undefined as number | undefined, background: !!r.report?.background,
     previewing: !!sandbox?.previews.ports.all().some((e) => e.id === r.id && e.name) })),
-  unit: (id) => (LAUNCH === 'podman' ? unitName(id) : undefined),
-  stop: ({ r, idleMs, used, previewing }, m) => {
+  stop: ({ r, idleMs, used, previewing, background }, m) => {
     log.info(`runners slice at ${mb(m).runners_mem_mb} of ${mb(m).runners_high_mb} MiB: asking an idle runner to exit`, r.sessionId);
-    tm.emit('runner.reclaimed', { ...traceFields(r), data: { idle_s: Math.round(idleMs / 1000), previewing,
+    tm.emit('runner.reclaimed', { ...traceFields(r), data: { idle_s: Math.round(idleMs / 1000), previewing, background,
       ...(used !== undefined && { runner_mem_mb: Math.round(used / 2 ** 20) }), ...mb(m) } });
     exitIdle(r);
   },
-  unrelieved: (bytes, m) => {
-    log.warn(`runners slice at ${mb(m).runners_mem_mb} of ${mb(m).runners_high_mb} MiB and no idle runner left to ask`);
-    tm.emit('runner.reclaim_unrelieved', { data: { short_mb: Math.round(bytes / 2 ** 20), ...mb(m) } });
-  },
+  unrelieved: (bytes, m) => (log.warn(`runners slice at ${mb(m).runners_mem_mb} of ${mb(m).runners_high_mb} MiB and no idle runner left to ask`),
+    tm.emit('runner.reclaim_unrelieved', { data: { short_mb: Math.round(bytes / 2 ** 20), ...mb(m) } })),
+  expected: sliceExpected, blind: (why) => log.warn(`runners slice ${RUNNERS_SLICE} ${why}: idle runners are not stopped under memory pressure`),
 }), CHECK_MS).unref();
 
 // ---------------------------------------------------------------- gateway link (gateway-link.ts)
@@ -571,7 +570,7 @@ const emitSample = () =>
     telemetry_dropped: telemetry.dropped,
     ...sandbox?.health(),
     model_proxy_down_s: subs.downS(),
-    ...mb(readCgroupMemory(RUNNERS_SLICE)),
+    ...((m) => ({ ...mb(m), ...(sliceExpected() && { runners_slice_blind: blindness(m) }) }))(readCgroupMemory(RUNNERS_SLICE)),
   }) });
 emitSample();
 setInterval(emitSample, 60_000).unref();

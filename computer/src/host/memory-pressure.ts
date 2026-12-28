@@ -17,17 +17,21 @@
 //
 // Once used passes the trigger, idle runners are asked to exit (as the idle
 // timer would later) until the memory of those asked covers used - target.
-// Runners already asked count toward that while their containers stop. Order:
-// runners without a served preview first, then the longest idle. One that
-// serves a preview goes only past LAST_RESORT_SHARE, where throttling is close
-// and the alternative is a frozen host for everyone. Never one that is busy,
-// already exiting, has a terminal open, or has been idle less than
-// MIN_IDLE_MS. With nothing left to ask and used still past the trigger, the
-// caller says so (`unrelieved`).
+// Runners already asked count toward that while their containers stop, for at
+// most ASKED_MS: one that a new message kept (no longer exiting) or that stays
+// up with work left stops counting. Order: runners holding nothing first,
+// then the longest idle. One that holds work a person may be waiting on (a
+// served preview, or a background command whose end would wake its agent)
+// goes only past LAST_RESORT_SHARE, where throttling is close and the
+// alternative is a frozen host for everyone; those go last. Never one that is
+// busy, already exiting, has a terminal open, or has been idle less than
+// MIN_IDLE_MS. With nothing (more) to ask and used still past the trigger,
+// the caller says so (`unrelieved`).
 //
 // Invariants:
 // - Pure but for the reads (sysfs; synchronous, a few small files). Reading
-//   never throws: unknown is never pressure.
+//   never throws: unknown is never pressure, but it is said (`blind`), since
+//   it means none of this runs.
 // - A slice without a MemoryHigh ("max") is never under pressure.
 
 import { readdirSync, readFileSync } from 'node:fs';
@@ -42,6 +46,8 @@ export const LAST_RESORT_SHARE = 0.95;
  * start (~10 s).
  */
 export const MIN_IDLE_MS = 10 * 60_000;
+/** How long a runner asked to exit counts as memory about to be freed. Containers stop within seconds. */
+export const ASKED_MS = 60_000;
 /** Memory can rise 11 GB in a minute: a check every few seconds leaves room to act between trigger and MemoryHigh. */
 export const CHECK_MS = 5_000;
 
@@ -80,9 +86,21 @@ export function readCgroupMemory(dir: string, read: Read = readFs): CgroupMemory
   }
 }
 
-/** The runners slice in the user manager of `uid` (cgroup v2, systemd). */
+/**
+ * A slice's cgroup path below its manager: systemd nests a slice under one per dash-separated prefix of its name
+ * (`a-b-c.slice` is `a.slice/a-b.slice/a-b-c.slice`).
+ */
+export function slicePath(name: string): string {
+  const parts = name.replace(/\.slice$/, '').split('-');
+  return parts.map((_, i) => `${parts.slice(0, i + 1).join('-')}.slice`).join('/');
+}
+
+/** The runners slice (runner-limits.ts `--slice=`) in the user manager of `uid` (cgroup v2, systemd). */
 export const runnersSlice = (uid: number) =>
-  `/sys/fs/cgroup/user.slice/user-${uid}.slice/user@${uid}.service/slack-presence-runners.slice`;
+  `/sys/fs/cgroup/user.slice/user-${uid}.slice/user@${uid}.service/${slicePath('slack-presence-runners.slice')}`;
+
+/** Why the slice's memory is not known, when it is not: 'unreadable' (no such cgroup, or malformed), 'unbounded' (no MemoryHigh). */
+export const blindness = (m: CgroupMemory | undefined) => (!m ? 'unreadable' : m.high === undefined ? 'unbounded' : undefined);
 
 /** Each unit's cgroup directory under `slice` (per-person slices nest under it), by unit name; empty when unreadable. */
 export function unitDirs(slice: string, list = (d: string) => readdirSync(d, { withFileTypes: true })): Map<string, string> {
@@ -110,6 +128,8 @@ export interface Candidate {
   idleMs: number;
   /** Serves a preview: a person may be looking at it. */
   previewing: boolean;
+  /** A background command still runs: its end would wake the agent. */
+  background?: boolean;
   /** Bytes it cannot give back; undefined when unknown. */
   used?: number;
 }
@@ -121,6 +141,9 @@ export interface Plan<C extends Candidate> {
   unrelieved?: number;
 }
 
+/** Holds work a person may be waiting on. */
+const holds = (c: Candidate) => c.previewing || !!c.background;
+
 /**
  * Which idle runners to ask to exit now. `pending`: bytes held by runners already asked (they are stopping). A runner
  * of unknown memory counts as nothing, so with unknown sizes one goes per check.
@@ -131,15 +154,16 @@ export function plan<C extends Candidate>(m: CgroupMemory | undefined, idle: C[]
   if (need <= 0) return { stop: [] };
   const lastResort = m.used >= LAST_RESORT_SHARE * m.high;
   const order = idle
-    .filter((c) => c.idleMs >= MIN_IDLE_MS && (lastResort || !c.previewing))
-    .sort((a, b) => Number(a.previewing) - Number(b.previewing) || b.idleMs - a.idleMs);
+    .filter((c) => c.idleMs >= MIN_IDLE_MS && (lastResort || !holds(c)))
+    .sort((a, b) => Number(holds(a)) - Number(holds(b)) || b.idleMs - a.idleMs);
   const stop: C[] = [];
   for (const c of order) {
     stop.push(c);
     need -= c.used ?? 0;
     if (need <= 0 || c.used === undefined) break;
   }
-  return need > 0 && stop.length === 0 ? { stop, unrelieved: need } : { stop };
+  // All asked and still short: said now, not after they are gone.
+  return need > 0 && stop.length === order.length ? { stop, unrelieved: need } : { stop };
 }
 
 /** The slice's figures for host.sample and the events, in MiB. */
@@ -155,8 +179,12 @@ export interface ReliefDeps<C extends Candidate> {
   unit: (id: string) => string | undefined;
   /** Ask it to exit. */
   stop: (c: C, m: CgroupMemory) => void;
-  /** Past the trigger with nothing left to ask (at most once a minute). */
+  /** Past the trigger with nothing (more) to ask (at most once a minute). */
   unrelieved: (bytes: number, m: CgroupMemory) => void;
+  /** Whether the slice should be readable now (a podman host with runners): it may be missing before the first. */
+  expected: () => boolean;
+  /** The slice's memory cannot be known while expected (once per kind): nothing is relieved. */
+  blind: (why: 'unreadable' | 'unbounded') => void;
   read?: Read;
   units?: (slice: string) => Map<string, string>;
   now?: () => number;
@@ -167,11 +195,14 @@ export function memoryRelief<C extends Candidate>(d: ReliefDeps<C>) {
   const read = d.read ?? readFs;
   const units = d.units ?? unitDirs;
   const now = d.now ?? Date.now;
-  /** Runners asked, until their unit is gone. */
-  const asked = new Set<string>();
+  /** Runners asked, by when: until their unit is gone, they are idle again (a message kept them), or ASKED_MS. */
+  const asked = new Map<string, number>();
+  const said = new Set<string>();
   let saidAt = -Infinity;
   return () => {
     const m = readCgroupMemory(d.slice, read);
+    const why = blindness(m);
+    if (why && d.expected() && !said.has(why)) said.add(why), d.blind(why);
     if (!m?.high || m.used < TRIGGER_SHARE * m.high) return;
     const dirs = units(d.slice);
     const usedOf = (id: string) => {
@@ -179,16 +210,18 @@ export function memoryRelief<C extends Candidate>(d: ReliefDeps<C>) {
       const dir = u && dirs.get(u);
       return dir ? readCgroupMemory(dir, read)?.used : undefined;
     };
+    const candidates = d.idle();
+    const idleNow = new Set(candidates.map((c) => c.id));
     let pending = 0;
-    for (const id of asked) {
+    for (const [id, at] of asked) {
       const u = d.unit(id);
-      if (!u || !dirs.has(u)) asked.delete(id);
+      if (!u || !dirs.has(u) || idleNow.has(id) || now() - at >= ASKED_MS) asked.delete(id);
       else pending += usedOf(id) ?? 0;
     }
-    const idle = d.idle().filter((c) => !asked.has(c.id)).map((c) => ({ ...c, used: usedOf(c.id) }));
+    const idle = candidates.filter((c) => !asked.has(c.id)).map((c) => ({ ...c, used: usedOf(c.id) }));
     const p = plan(m, idle, pending);
     for (const c of p.stop) {
-      if (d.unit(c.id)) asked.add(c.id);
+      if (d.unit(c.id)) asked.set(c.id, now());
       d.stop(c, m);
     }
     if (p.unrelieved !== undefined && now() - saidAt >= 60_000) {

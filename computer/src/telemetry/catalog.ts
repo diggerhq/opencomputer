@@ -96,8 +96,9 @@ export const CATALOG = {
   'deliver.forwarded': host('credentials_sent', 'secrets_count'),
   'runner.exited': host('busy', 'exit_reason', 'last_status'),
   // Work 216 (host/memory-pressure.ts): an idle runner asked to exit early because the runners slice neared its MemoryHigh;
-  // the slice's figures in MiB, the runner's own when known.
-  'runner.reclaimed': host('idle_s', 'previewing', 'runner_mem_mb', 'runners_mem_mb', 'runners_high_mb'),
+  // the slice's figures in MiB, the runner's own when known; `previewing` and `background`
+  // (a background command still ran) are kept until 95% (work 216).
+  'runner.reclaimed': host('idle_s', 'previewing', 'background', 'runner_mem_mb', 'runners_mem_mb', 'runners_high_mb'),
   // The slice still past its trigger with no idle runner left to ask (at most once a minute): `short_mb` still to free.
   'runner.reclaim_unrelieved': host('short_mb', 'runners_mem_mb', 'runners_high_mb'),
   // The warm pool (work 069, host/pool.ts): spare runners, their Claude Code parked before any session.
@@ -163,6 +164,8 @@ export const CATALOG = {
     // The runners slice (work 216, host/memory-pressure.ts): what it cannot give back and its MemoryHigh, in MiB.
     'runners_mem_mb',
     'runners_high_mb',
+    // Set on a podman host with runners when the slice's memory cannot be known ('unreadable', 'unbounded'): relief is off.
+    'runners_slice_blind',
   ),
   // ---------------------------------------------------------------- host: the computer API (work 084 instrumentation)
   // /tmp/build084/instrumentation-catalog.md (v2) is the contract (blue mirrors it). One event per unit of work, never a

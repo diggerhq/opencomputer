@@ -225,6 +225,7 @@ const report = (status: SessionReport['status'] = s!.isBusy ? 'busy' : 'idle'): 
   ...(ss!.harness === 'codex' && { harness: 'codex' as const }), // absent for Claude: its report is unchanged
   ...(tasks.size > 0 && { subagents: tasks.size }), // absent: none (work 084)
   ...(uploads > 0 && { uploads }),
+  ...(s!.run?.harness.background && { background: true as const }), // absent: none; the host keeps such a runner under memory pressure (work 216)
   delivery: { mode: ss!.delivery.mode, generation: ss!.delivery.generation, surfaceId: ss!.delivery.surfaceId },
   features: [...FEATURES],
 });

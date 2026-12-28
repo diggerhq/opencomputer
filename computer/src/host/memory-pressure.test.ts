@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  ASKED_MS,
   type Candidate,
   MIN_IDLE_MS,
   memoryRelief,
   parseCgroupMemory,
   plan,
+  runnersSlice,
   sliceFigures,
   unitDirs,
 } from './memory-pressure.js';
@@ -22,6 +24,14 @@ const c = (id: string, idleMin: number, usedGiB?: number, previewing = false): C
   ...(usedGiB !== undefined && { used: usedGiB * GiB }),
 });
 const ids = (p: { stop: Candidate[] }) => p.stop.map((x) => x.id);
+
+describe('runnersSlice', () => {
+  it('is nested by the dashes of its name, as systemd makes it (sandbox-gates.sh)', () => {
+    expect(runnersSlice(1001)).toBe(
+      '/sys/fs/cgroup/user.slice/user-1001.slice/user@1001.service/slack.slice/slack-presence.slice/slack-presence-runners.slice',
+    );
+  });
+});
 
 describe('parseCgroupMemory', () => {
   it('leaves out reclaimable page cache but not tmpfs', () => {
@@ -63,6 +73,18 @@ describe('plan', () => {
   it('counts runners already asked, so it does not stop more while they go', () => {
     const idle = [c('a', 60, 2), c('b', 50, 2)];
     expect(ids(plan({ used: 0.9 * BIG, high: BIG }, idle, 4 * GiB))).toEqual([]);
+  });
+
+  it('keeps runners with a background command like preview holders: last, and only past 95%', () => {
+    const bg = { ...c('bg', 100, 3), background: true };
+    expect(ids(plan({ used: 0.9 * BIG, high: BIG }, [bg, c('plain', 15, 1)]))).toEqual(['plain']);
+    expect(ids(plan({ used: 0.96 * BIG, high: BIG }, [bg, c('plain', 15, 1)]))).toEqual(['plain', 'bg']);
+  });
+
+  it('says it is short at once when all it can ask do not cover the need', () => {
+    const p = plan({ used: 0.9 * BIG, high: BIG }, [c('a', 60, 1)]);
+    expect(ids(p)).toEqual(['a']);
+    expect(p.unrelieved).toBeCloseTo((0.9 - 0.75) * BIG - GiB);
   });
 
   it('one per check when sizes are unknown', () => {
@@ -137,6 +159,8 @@ describe('memoryRelief', () => {
       read,
       units: dirs,
       now: () => now,
+      expected: () => true,
+      blind: vi.fn(),
     });
     // 17 GB of 21.2G = 80%: below the trigger.
     check();
@@ -144,7 +168,8 @@ describe('memoryRelief', () => {
     units['u-busy'] = 14.5; // 19.5 GB = 92%: needs ~3.6 GB
     check();
     expect(stop.mock.calls.map(([x]) => x.id)).toEqual(['a', 'b']);
-    // Still stopping: counted as pending, not asked again.
+    // Still stopping (exiting, so no longer idle-listed): counted as pending, not asked again.
+    idle = [];
     check();
     expect(stop).toHaveBeenCalledTimes(2);
     // Gone, but the busy one grows: nothing idle left.
@@ -171,7 +196,52 @@ describe('memoryRelief', () => {
       read: () => {
         throw new Error('ENOENT');
       },
+      expected: () => true,
+      blind: stop,
     })();
-    expect(stop).not.toHaveBeenCalled();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledWith('unreadable');
+  });
+
+  it('says once that it cannot see the slice, only when it should (a podman host with runners)', () => {
+    const blind = vi.fn();
+    let expected = false;
+    const check = memoryRelief({
+      slice: '/s', idle: () => [], unit: () => undefined, stop: vi.fn(), unrelieved: vi.fn(), expected: () => expected, blind,
+      read: (f) => (f.endsWith('memory.high') ? 'max\n' : f.endsWith('memory.stat') ? '' : '100'),
+    });
+    check();
+    expect(blind).not.toHaveBeenCalled();
+    expected = true;
+    check();
+    check();
+    expect(blind.mock.calls).toEqual([['unbounded']]);
+  });
+
+  it('stops counting a runner asked to exit after ASKED_MS, or once it is idle again (a message kept it)', () => {
+    const units: Record<string, number> = { 'u-a': 5, 'u-b': 4, 'u-busy': 11 };
+    const { read, dirs } = fake(BIG, units);
+    let now = 0;
+    const stop = vi.fn();
+    let idle = [c('a', 60), c('b', 30)];
+    const check = memoryRelief({
+      slice: '/s', idle: () => idle, unit: (id) => `u-${id}`, stop, unrelieved: vi.fn(), read, units: dirs, now: () => now,
+      expected: () => true, blind: vi.fn(),
+    });
+    // 20 GB of 21.2G: 'a' (5 GB) alone covers the ~4.1 GB down to 75%.
+    check();
+    expect(stop.mock.calls.map(([x]) => x.id)).toEqual(['a']);
+    // 'a' stays up with work left (no longer idle-listed, unit still there): counted until ASKED_MS.
+    idle = [c('b', 30)];
+    check();
+    expect(stop).toHaveBeenCalledTimes(1);
+    now += ASKED_MS;
+    check();
+    expect(stop.mock.calls.map(([x]) => x.id)).toEqual(['a', 'b']);
+    // 'b' is idle again at once (a message reset its exit): no longer counted, and asked again when due.
+    stop.mockClear();
+    idle = [c('b', 30)];
+    check();
+    expect(stop.mock.calls.map(([x]) => x.id)).toEqual(['b']);
   });
 });
