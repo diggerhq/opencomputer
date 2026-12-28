@@ -14,11 +14,11 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { type Batch, createTelemetry, type Telemetry } from '../telemetry/emitter.js';
+import { type Batch, createTelemetry, Drops, type Refused, type Telemetry } from '../telemetry/emitter.js';
 import type { Dimensions, DropReason } from '../telemetry/envelope.js';
 import { type Shipper, startShipper } from './telemetry-ship.js';
 import { Spool } from './telemetry-spool.js';
-import { checkEvent, checkTurn } from '../telemetry/validate.js';
+import { checkEvent, checkTurn, refusal } from '../telemetry/validate.js';
 import type { WorkspaceObserver } from '../workspaces/index.js';
 import type { SandboxRecord } from './sandbox/records.js';
 import type { AddTimes } from './sandbox/workspace.js';
@@ -58,11 +58,11 @@ export function startHostTelemetry(o: HostTelemetryOptions): HostTelemetry {
   const credentialFile = path.join(dir, 'credential');
   const urlFile = path.join(dir, 'url');
   let credential = readState(credentialFile) ?? (o.credential || undefined);
-  const pending: Partial<Record<DropReason, number>> = {};
+  const pending = new Drops();
   let extra = 0;
-  const drop = (reason: DropReason, n: number) => {
+  const drop = (reason: DropReason, n: number, what?: Refused) => {
     if (n <= 0) return;
-    pending[reason] = (pending[reason] ?? 0) + n;
+    pending.add(reason, n, what);
     extra += n;
   };
 
@@ -93,10 +93,7 @@ export function startHostTelemetry(o: HostTelemetryOptions): HostTelemetry {
     send: (b: Batch) => spool?.append(b),
   });
   const flush = () => {
-    for (const [reason, count] of Object.entries(pending) as [DropReason, number][]) {
-      delete pending[reason];
-      t.emit('telemetry.dropped', { data: { reason, count } });
-    }
+    for (const data of pending.take()) t.emit('telemetry.dropped', { data });
     return t.flush();
   };
   const timer = setInterval(() => void flush(), o.intervalMs ?? 2000);
@@ -122,13 +119,13 @@ export function startHostTelemetry(o: HostTelemetryOptions): HostTelemetry {
         for (const e of raw.events) {
           const c = checkEvent(e);
           if (c.ok && c.value.service_name === 'runner') out.events.push(c.value);
-          else drop('invalid', 1);
+          else drop('invalid', 1, refusal(e, c.ok ? 'service_name' : c.why));
         }
         for (const r of raw.turns) {
           const c = checkTurn(r);
           // The runner can't know the host's version; the row carries it from here.
           if (c.ok) out.turns.push({ ...c.value, host_version: c.value.host_version || o.version });
-          else drop('invalid', 1);
+          else drop('invalid', 1, refusal(r, c.why));
         }
         spool?.append(out);
       } catch {
