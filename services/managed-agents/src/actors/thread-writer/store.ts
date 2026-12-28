@@ -17,6 +17,7 @@ export const STEPS: ((sql: Sql) => void)[] = [
   goneTable,
   (sql) => sql.exec("CREATE TABLE retired (k INTEGER PRIMARY KEY CHECK (k = 1))"),
   (sql) => sql.exec("ALTER TABLE thread ADD COLUMN dispatched INTEGER NOT NULL DEFAULT 0"),
+  (sql) => sql.exec("ALTER TABLE thread ADD COLUMN opened_turn TEXT"),
 ];
 
 interface Row {
@@ -125,10 +126,11 @@ export const about = (sql: Sql): ThreadAbout | null => {
 
 /**
  * A turn was announced (`open`): when, and the seq it comes after. The alarm reads the log again until the fold
- * has passed that seq and no turn runs (durable-object.ts `reread`). In `open`'s transaction.
+ * has reached the announced turn (or passed that seq when unnamed) and no turn runs (durable-object.ts `reread`). In `open`'s transaction.
  */
-export function mark(sql: Sql, at: number, seq: number): void {
-  sql.exec("UPDATE thread SET opened_at = ?, opened_seq = ? WHERE k = 1", Math.floor(at), seq);
+export function mark(sql: Sql, at: number, seq: number, turnId?: string): void {
+  sql.exec("UPDATE thread SET opened_at = ?, opened_seq = ?, opened_turn = ? WHERE k = 1", Math.floor(at), seq, turnId ?? null);
 }
 
-export const marked = (sql: Sql): { at: number; seq: number } | null => sql.exec<{ at: number; seq: number }>("SELECT opened_at AS at, opened_seq AS seq FROM thread WHERE k = 1")[0] ?? null;
+export const marked = (sql: Sql) =>
+  sql.exec<{ at: number; seq: number; turnId: string | null }>("SELECT opened_at AS at, opened_seq AS seq, opened_turn AS turnId FROM thread WHERE k = 1")[0] ?? null;

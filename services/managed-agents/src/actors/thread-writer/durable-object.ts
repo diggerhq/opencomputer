@@ -98,7 +98,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
       this.org = input.org;
       lost = lostDue(this.sql, input.session);
       // The fold is there before the turn's first event; one that begins now has missed nothing.
-      const live = this.fed.opened(input.session, was === null, input.head);
+      const live = this.fed.opened(input.session, was === null, input.head, input.turnId);
       // What is said from here on may be lost: the log is read again while the turn runs (the outbox's alarm, shared).
       alarms.set(this.sql, REREAD_PURPOSE, Date.now() + REREAD_MS);
       // An owed `open` of a turn the fold has passed and left: no message of it is still to open, so none is got ahead.

@@ -88,7 +88,7 @@ class World {
     this.sql.transaction(() => {
       const was = read(this.sql);
       if (bind(this.sql, input)) return;
-      this.fed.opened(input.session, was === null, input.head);
+      this.fed.opened(input.session, was === null, input.head, input.turnId);
     });
   }
 
@@ -444,6 +444,21 @@ describe("the feed in the thread writer", () => {
   });
 
   describe("the alarm `open` armed (catch-up)", () => {
+    it("two turns dispatched at one head: reading the first turn must not end the wait for the second", async () => {
+      const world = new World();
+      world.open(open({ dispatched: 1, seq: 0, head: 0, turnId: "t1" }));
+      world.open(open({ dispatched: 2, seq: 0, head: 0, turnId: "t2" }));
+      world.take();
+      world.lose([asked, said("b1", 1, 3), done]);
+      await tick(REREAD_MS);
+      expect(await world.alarm()).toBe(true);
+      world.wake();
+      world.lose([asked, said("b2", 4, 6), done].map((event) => ({ ...event, turnId: "t2" })));
+      await tick(REREAD_MS);
+      expect(await world.alarm()).toBe(false);
+      expect(world.text).toBe("w1 w2 w3 w4 w5 w6");
+    });
+
     it("a last append followed by silence: the log is read, the thread shows the end of the turn, and the alarm is not set again", async () => {
       const world = new World();
       world.open();

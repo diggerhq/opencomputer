@@ -801,7 +801,7 @@ describe("the Computer actor of tracks and threads", () => {
     const start = slackSpec(org, sid) as any;
     const thread = { team: `T${org}`, channel: "C1", ts: "1.2" };
     start.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: new Date().toISOString() }];
-    const opens: { dispatched: number; head: number }[] = [];
+    const opens: { dispatched: number; head: number; turnId?: string }[] = [];
     const writer = "ab".repeat(32);
     const clock = Date.now() - 5_000;
     await inside(stub, (instance) => {
@@ -813,7 +813,7 @@ describe("the Computer actor of tracks and threads", () => {
       await inside(stub, (_, state) => void state.storage.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ?", writer, sid));
     };
     const turn = async (n: number) => {
-      fakes.entries.push(entry(`in_${n}`));
+      fakes.entries.push(entry(`tn_00000000000${n}`));
       await stub.drain(sid);
       await until(() => opens, (all) => all.length === n, "writer opened");
     };
@@ -827,6 +827,7 @@ describe("the Computer actor of tracks and threads", () => {
     await startRow();
     await turn(3);
     expect(opens.map((o) => o.head)).toEqual([7, 7, 7]);
+    expect(opens.map((o) => o.turnId)).toEqual(["tn_000000000001", "tn_000000000002", "tn_000000000003"]);
     expect(opens[1]!.dispatched).toBeGreaterThan(opens[0]!.dispatched);
     expect(opens[2]!.dispatched).toBeGreaterThan(opens[1]!.dispatched);
   });

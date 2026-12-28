@@ -130,7 +130,7 @@ export class ThreadFeed {
    * A turn is about to go to the host: the session's thread is told, before the turn has output. `writer`: the id in
    * the session's row, or null until its claim has answered.
    */
-  open(sessionId: string, spec: CalvinSessionSpec, surfaces: CalvinApiSurface[] | undefined, at: { epoch: number; lastSeq: number }, writer: string | null): void {
+  open(sessionId: string, spec: CalvinSessionSpec, surfaces: CalvinApiSurface[] | undefined, at: { epoch: number; lastSeq: number }, writer: string | null, turnId?: string): void {
     const own = spec.kind === "thread" && spec.channel && spec.threadTs ? { channel: spec.channel, ts: spec.threadTs, ...(spec.teamId ? { team: spec.teamId } : {}) } : undefined;
     const shown = slackThreads(surfaces, own);
     if (!shown.length) return void this.shown.set(sessionId, null);
@@ -139,7 +139,7 @@ export class ThreadFeed {
     const org = this.deps.organizationId();
     const machine = this.deps.machine();
     const dispatched = this.deps.dispatched(sessionId);
-    const opens = shown.map((surface): ThreadOpen => this.from(sessionId, { org, machine, session: sessionId, surface, epoch: at.epoch, dispatched, head: at.lastSeq, about, seq: at.lastSeq }));
+    const opens = shown.map((surface): ThreadOpen => this.from(sessionId, { org, machine, session: sessionId, surface, epoch: at.epoch, dispatched, head: at.lastSeq, ...(turnId ? { turnId } : {}), about, seq: at.lastSeq }));
     if (writer) {
       // A claim that failed and was not asked again here: the row names the writer now, and what it kept is of no use.
       if (this.claiming.get(sessionId)?.asking === false) this.claiming.delete(sessionId);

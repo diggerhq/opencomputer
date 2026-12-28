@@ -101,6 +101,8 @@ export interface ThreadOpen {
    * `seq` is lower when an earlier turn's `open` never arrived: where to read from, not what to wait for.
    */
   head: number;
+  /** The turn sent to the host when its id is known. Several inbox entries can share one log head. */
+  turnId?: string;
   about: ThreadAbout;
   /**
    * The last seq the session's log held when the thread first came to show this session: the fold begins after it.

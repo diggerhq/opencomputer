@@ -879,7 +879,8 @@ export class ComputerSessionsApi {
     const surfaces = row.surfaces ? (JSON.parse(row.surfaces) as CalvinApiSurface[]) : undefined;
     const dims = { ...dispatchOf(entry), session_key: row.key, method };
     // The session's threads hear of the turn before the host does: their fold is there for its first text. Not waited for.
-    this.threads.open(row.sessionId, session, surfaces, inbox, row.threadWriter ?? null);
+    const turnId = entry.kind === "turn" && isId("tn", entry.id) ? entry.id : undefined;
+    this.threads.open(row.sessionId, session, surfaces, inbox, row.threadWriter ?? null, turnId);
     let sentAt: number | undefined;
     const sent = () => {
       sentAt = Date.now();
@@ -891,7 +892,7 @@ export class ComputerSessionsApi {
       sessionId: row.sessionId,
       method: DRAIN_METHODS[entry.kind],
       // One turn id end to end (spec 40.2): the entry's id is the turn's in the log. An id the host would not take is left to it.
-      params: { ...body, sessionId: row.sessionId, ...(entry.kind === "turn" && isId("tn", entry.id) ? { turnId: entry.id } : {}) },
+      params: { ...body, sessionId: row.sessionId, ...(turnId ? { turnId } : {}) },
       ...(Array.isArray(attachments) && attachments.length ? { attachments: attachments as CalvinApiAttachment[] } : {}),
       actor: { id: entry.actor.subject, name: null, via: apiVia(entry.actor.via), client: null },
       member: entry.actor.subject,

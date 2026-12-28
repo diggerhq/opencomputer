@@ -70,13 +70,13 @@ export class Fed {
    * has passed and left (an owed `open` that came late): nothing of it is still to be shown. `head`: what the log
    * held when the turn was dispatched, not the place an earlier one is still to be read from.
    */
-  opened(session: string, began: boolean, head = 0): boolean {
+  opened(session: string, began: boolean, head = 0, turnId?: string): boolean {
     const feed = this.feed(session, !began);
     if (!feed) return true;
     const { seq: stands, busy } = feed.stands;
     // The announced turn is past both: where the fold stands, and what the log held when `open` was said. A fold
     // that is behind then passes its own place by reading the turn before, and would stop there.
-    mark(this.o.sql, (this.o.now ?? Date.now)(), Math.max(stands, head));
+    mark(this.o.sql, (this.o.now ?? Date.now)(), Math.max(stands, head), turnId);
     return busy || stands <= head;
   }
 
@@ -106,7 +106,10 @@ export class Fed {
     if (!opened) return 0;
     const now = (this.o.now ?? Date.now)();
     const age = now - opened.at;
-    if (!(busy ? age < REREAD_MOST_MS : seq <= opened.seq && age < NOT_BEGUN_MS)) return 0;
+    // Entries drained together share the same head. Finishing one does not prove that
+    // the later turn was seen. A refused or steered turn still has the normal time limit.
+    const waiting = opened.turnId ? feed.turn !== opened.turnId : seq <= opened.seq;
+    if (!(busy ? age < REREAD_MOST_MS : waiting && age < NOT_BEGUN_MS)) return 0;
     return Math.min(REREAD_SLOWEST_MS, Math.max(REREAD_MS, now - Math.max(feed.heardAt, opened.at)));
   }
 
