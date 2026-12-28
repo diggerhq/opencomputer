@@ -504,7 +504,12 @@ export class Feed {
    */
   private reset(at: At): void {
     const was = JSON.parse(this.kept) as Kept;
-    if (was.cursor <= at.seq && was.epoch <= at.epoch) return void this.restart("reset");
+    if (was.cursor <= at.seq && was.epoch <= at.epoch) {
+      // What was kept is a place in the log's epoch too. Asked again in the old one, a log that answers with the
+      // very place that was kept would be asked for ever.
+      if (was.epoch < at.epoch) this.kept = this.keeping({ ...was, epoch: at.epoch });
+      return void this.restart("reset");
+    }
     this.o.restarted?.("reset", []);
     // Its open messages are closed with the text that was kept, and some of that may be of events the log replaced.
     // One whose first write was out when it was kept is open as well.
