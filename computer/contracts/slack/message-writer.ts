@@ -103,12 +103,17 @@ export type Input = { at: number } & (
   /** What this writer has is now at least what the message shows: the stream is ended and the message written whole. */
   | { type: 'sure' }
   /**
-   * Whoever shows this message gives it up (the log it was written from was replaced under it): it is closed as it
-   * stands. A stream is stopped with nothing added, once the call that is out has answered; nothing is written,
-   * so it does not get shorter.
+   * Whoever shows this message gives it up (the log it was written from was replaced under it): it is closed with
+   * the text the log still holds, and no more. `text`: how many characters of this message's text that is (all of
+   * it when not said); what was not sent yet beyond it is dropped, what was sent stays, so the message does not get
+   * shorter. A message in doubt or held back is closed as it stands: a stream is stopped with nothing added.
+   * A call of it that was never sent is answered `failed` with `NOT_SENT`.
    */
-  | { type: 'leave' }
+  | { type: 'leave'; text?: number }
 );
+
+/** The code of a call the driver never sent, answered to a writer that was given up. */
+export const NOT_SENT = 'not_sent';
 
 export interface Out {
   intent?: Intent;
@@ -130,8 +135,10 @@ export interface Writer {
   gate: 'held' | 'open' | 'dropped';
   /** Held back since a `doubt`: see the input. */
   doubt?: true;
-  /** Given up (`leave`): only its stream is still ended. */
+  /** Given up (`leave`) as it stands: only its stream is still ended. */
   left?: true;
+  /** Given up (`leave`): the characters of its text that are still written. */
+  keep?: number;
   ts?: string;
   size: number;
   items: Item[];
@@ -249,14 +256,24 @@ export function step(s: Writer, i: Input): Out {
       if (s.doubt) sure(s, i.at, out);
       break;
     case 'leave':
-      if (s.left || s.settled !== undefined) break;
-      s.left = s.closed = true;
-      s.doubt = s.due = s.blocks = undefined;
+      if (s.left || s.keep !== undefined || s.settled !== undefined) break;
+      s.due = s.blocks = undefined;
       s.flushing = false;
-      s.pending = [];
-      s.real = {};
-      if (s.gate === 'held') s.gate = 'dropped';
-      if (!s.call) leave(s, out);
+      if (s.doubt || s.gate !== 'open') {
+        // What it shows is not known, or it was not to be shown yet: nothing of it is written.
+        s.left = s.closed = true;
+        s.doubt = undefined;
+        s.pending = [];
+        s.real = {};
+        if (s.gate === 'held') s.gate = 'dropped';
+        if (!s.call) leave(s, out);
+        break;
+      }
+      // Closed as any message is, with what is pending of the text the log holds.
+      s.keep = i.text ?? Number.MAX_SAFE_INTEGER;
+      cut(s);
+      s.closed = true;
+      advance(s, i.at, out);
       break;
     case 'discard':
       if (s.ts && !s.call) emit(s, out, { op: 'delete', ts: s.ts }, { ctx: 'final' });
@@ -364,6 +381,13 @@ function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' | 'unknow
     return;
   }
   s.call = undefined;
+  if (s.keep !== undefined && i.type === 'failed' && i.code === NOT_SENT) {
+    // Never sent: what it carried is pending again, as far as the log holds it, and goes with the close.
+    for (const id of c.real ?? []) s.real[taskKey(id)] = true;
+    s.pending = [...(c.queued ?? []), ...s.pending];
+    cut(s);
+    return advance(s, i.at, out);
+  }
   if (s.left) {
     if (c.op === 'delete') return;
     // A stop can be repeated until it is known to have taken; any other answer leaves only the stream to end.
@@ -450,7 +474,32 @@ function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' | 'unknow
   }
 }
 
-/** The end of a message that is given up: a stream that may still run is stopped, and nothing is written. */
+/** A message that is given up holds `keep` characters of text at most: the rest, not sent yet, is dropped. */
+function cut(s: Writer) {
+  const texts = s.items.filter((i): i is Extract<Item, { kind: 'text' }> => i.kind === 'text');
+  let over = texts.reduce((n, i) => n + i.text.length, 0) - (s.keep ?? 0);
+  if (!(over > 0)) return;
+  let gone = 0;
+  for (const c of [...s.pending].reverse()) {
+    if (over <= 0) break;
+    if (c.type === 'task') continue;
+    const n = Math.min(over, c.text.length);
+    c.text = c.text.slice(0, c.text.length - n);
+    over -= n;
+    gone += n;
+  }
+  s.pending = s.pending.filter((c) => c.type === 'task' || c.text);
+  s.size -= gone;
+  for (const i of [...texts].reverse()) {
+    if (gone <= 0) break;
+    const n = Math.min(gone, i.text.length);
+    i.text = i.text.slice(0, i.text.length - n);
+    gone -= n;
+  }
+  s.items = s.items.filter((i) => i.kind === 'task' || i.text);
+}
+
+/** The end of a message that is given up as it stands: a stream that may still run is stopped, and nothing is written. */
 function leave(s: Writer, out: Out) {
   if (s.mode === 'native' && s.ts) emit(s, out, { op: 'stop', ts: s.ts, chunks: [] }, { ctx: 'restop' });
   else settle(s, false, out);

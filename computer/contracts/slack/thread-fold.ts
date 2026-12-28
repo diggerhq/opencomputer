@@ -167,11 +167,13 @@ export type FoldInput = { at: number } & (
   | { type: 'woken'; hold?: true }
   /**
    * The log this state was folded from no longer holds it (another writer replaced events it took), and another fold
-   * begins in its place. Every message this one has open in Slack is closed as it stands: a stream is stopped, and
-   * nothing is written, so no message gets shorter and none is left streaming. After this the fold asks for nothing
-   * but those stops, and hears only the outcomes of its messages' calls.
+   * begins in its place. Every message this one has open is closed with the text the log still holds: `text` says
+   * how many characters of each message that is (see `words`; a message not named, none; not said at all, all the
+   * fold has). What was not sent beyond it is dropped and what was sent stays, so no message gets shorter and none
+   * is left streaming. After this the fold asks for nothing but those closes, and hears only the outcomes of its
+   * messages' calls; one the driver never sent is answered `failed` with `NOT_SENT`.
    */
-  | { type: 'left' }
+  | { type: 'left'; text?: Record<string, number> }
 );
 
 export interface FoldOut {
@@ -351,9 +353,10 @@ export interface Fold {
   compacting?: { id: string; started: number; paused: boolean; before?: number };
 }
 
-export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: number; foldAt?: number; from?: string }): Fold {
+export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: number; foldAt?: number; from?: { epoch: number; seq: number } }): Fold {
   return {
-    ...(o.from === undefined ? {} : { from: o.from }),
+    // Both: a log can be taken twice from one seq, each time in a later epoch.
+    ...(o.from === undefined ? {} : { from: `${o.from.epoch}.${o.from.seq}` }),
     session: o.session,
     streaming: o.streaming ?? true,
     flushMs: o.flushMs ?? 600,
@@ -933,7 +936,7 @@ function woken(c: Ctx, hold: boolean) {
   }
 }
 
-/** The fold is given up (`left`): each message is closed as it stands, by its writer alone. */
+/** The fold is given up (`left`): each message is closed with the text the log holds, by its writer alone. */
 function left(c: Ctx, i: FoldInput) {
   const f = c.f;
   const leave = (m: Msg, input: In) => {
@@ -943,7 +946,8 @@ function left(c: Ctx, i: FoldInput) {
   if (!f.left) {
     f.left = true;
     f.timers = [];
-    for (const m of Object.values(f.msgs)) leave(m, { type: 'leave' });
+    const text = i.type === 'left' ? i.text : undefined;
+    for (const m of Object.values(f.msgs)) leave(m, { type: 'leave', ...(text ? { text: text[m.name] ?? 0 } : {}) });
     return;
   }
   if (i.type !== 'done' && i.type !== 'failed' && i.type !== 'unknown') return;
@@ -955,14 +959,19 @@ function left(c: Ctx, i: FoldInput) {
   else leave(m, i.type === 'failed' ? { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }) } : { type: 'unknown' });
 }
 
+/** The characters of text the fold has for each message: what a fold of the log up to here would show. */
+export function words(f: Fold): Record<string, number> {
+  return Object.fromEntries(Object.values(f.msgs).map((m) => [m.name, m.w.items.reduce((n, i) => n + (i.kind === 'text' ? i.text.length : 0), 0)]));
+}
+
 /**
  * Each message Slack has: `text`, the characters of text the fold has for it (sent, or sent at the next write),
- * and `stream`, a native stream that may still run. For a driver that gives a fold up or begins again below it.
+ * `stream`, a native stream that may still run, and `open`, not closed yet. For a driver that gives a fold up or begins again below it.
  */
-export function seen(f: Fold): { message: string; ts: string; stream: boolean; text: number }[] {
-  const all: { message: string; ts: string; stream: boolean; text: number }[] = [];
+export function seen(f: Fold): { message: string; ts: string; stream: boolean; open: boolean; text: number }[] {
+  const all: { message: string; ts: string; stream: boolean; open: boolean; text: number }[] = [];
   for (const { name, w } of Object.values(f.msgs)) {
-    if (w.ts) all.push({ message: name, ts: w.ts, stream: w.mode === 'native' && !w.settled, text: w.items.reduce((n, x) => n + (x.kind === 'text' ? x.text.length : 0), 0) });
+    if (w.ts) all.push({ message: name, ts: w.ts, stream: w.mode === 'native' && !w.settled, open: w.settled === undefined, text: w.items.reduce((n, x) => n + (x.kind === 'text' ? x.text.length : 0), 0) });
   }
   return all;
 }
