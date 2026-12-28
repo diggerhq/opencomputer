@@ -111,7 +111,7 @@ check("a cohort's own window, and fewer than 20 turns is a hold with how many", 
 
 code, text = run(f"quiet={none}")
 check("no writer: the old writer's moments, and nothing to judge", code == 1 and "| Turn start → first text, `start_to_first_text` | new | 1 | 2,200 |" in text
-      and "| `turns` |  |  | 0 |" in text and "**quiet: hold: no turn with calls on both sides, nothing to judge.**" in text, text)
+      and "| `turns` |  |  | 0 |" in text and "**quiet: hold: writer_start_unknown for 1 turns" in text, text)
 code, text = run("--param", "writer_since=2026-10-14 00:00:00", f"quiet={none}")
 check("a pipe parameter reaches the pipe: the turn is the writer's to miss", "| `turns` | new |  | 1 | 1 |  |  |" in text and "`writer_since=2026-10-14 00:00:00`" in text, text)
 
@@ -148,15 +148,50 @@ def second(events, text=5, stop=40):
 
 again = file(second(turns(20, name="tm")))
 code, text = run(f"ahead={good}", "--aa", f"ahead={again}")
-check("the runner against itself is the bar: +30 under its +40 is no rise, and the cohort passes", "| `stream` | first text, reply final | new | 1 | +30 | +30 | +30 |  | +40 / +40 (n 1) |  |" in text
+check("a single +40 A/A explains +30 provisionally, so the cohort holds", "| `stream` | first text, reply final | new | 1 | +30 | +30 | +30 |  | +40 / +40 (n 1) |  |" in text
       and "| `text` | first text, text lag | warm | 19 | -20 | -20 | -20 |  | +5 / +5 (n 19) |  |" in text
-      and "A/A over 20 turns" in text and "**ahead: pass: 20 turns compared, 0 `ready_lag` rows rise, 0 parity rows differ.**" in text, text)
+      and "A/A over 20 turns" in text and "**ahead: hold: positive lag within one A/A bar" in text, text)
 tight = file(second(turns(20, name="tm"), stop=10))
 code, text = run(f"ahead={good}", "--aa", f"ahead={tight}")
 check("above its A/A row is a rise, and says over what", code == 1 and "| +10 / +10 (n 1) | p50 +30 over +10, p95 +30 over +10 |" in text and "**ahead: fail:" in text, text)
 early = file(second(turns(20, name="tm"), stop=-15))
 code, text = run(f"ahead={good}", "--aa", f"ahead={early}")
 check("an A/A row below zero does not lower the bar under zero", code == 1 and "| -15 / -15 (n 1) | p50 +30 over +0, p95 +30 over +0 |" in text, text)
+
+# A/A must not silently align a shortened or reordered replay with the wrong turn.
+slow = file(turns(20, (-20, 30), more=True))
+repeat = second(turns(20, more=True, name="tm"))
+for fault, events in [
+    ("dropped turn", [e for e in repeat if e["turn_id"] != "r_tm3"]),
+    ("dropped block", [e for e in repeat if not (e["turn_id"] == "r_tm3" and "chat.startStream" in e["data"])]),
+    ("shifted sequence", [e | {"data": json.dumps(json.loads(e["data"]) | {"turn_seq": 99})}
+                          if e["event_name"] == "turn.started" and e["turn_id"] == "r_tm3" else e for e in repeat]),
+]:
+    code, text = run(f"replay={slow}", "--aa", f"replay={file(events)}")
+    check(f"A/A holds on {fault}", code == 1 and "hold:" in text and "A/A" in text, text)
+code, text = run(f"unknown={none}")
+check("the unknown writer start is visible", code == 1 and "writer_start_unknown" in text and "hold:" in text, text)
+code, text = run(f"noisy={slow}", "--aa", f"noisy={file(repeat)}")
+check("a single slow baseline cannot clear a positive delay", code == 1 and "hold:" in text, text)
+
+repeat1 = file(repeat)
+repeat2 = file(second(turns(20, more=True, name="other"), stop=35))
+code, text = run(f"slow={slow}", "--aa", f"slow={repeat1}", "--aa", f"slow={repeat2}")
+check("a distinct replay corroborates the allowance", code == 0 and "+40 / +40 (n 19), +35 / +35 (n 19)" in text, text)
+code, text = run(f"slow={slow}", "--aa", f"slow={repeat1}", "--aa", f"slow={repeat1}")
+check("repeating one file is not independent evidence", code == 1 and "same turn events" in text, text)
+strict = file(second(turns(20, more=True, name="strict"), stop=10))
+code, text = run(f"slow={slow}", "--aa", f"slow={repeat1}", "--aa", f"slow={strict}")
+check("one noisy run cannot override a stricter repeat", code == 1 and "p95 +30 over +10" in text, text)
+
+# The old ack row lacked both the public id and the send timestamp. Its mere presence is no evidence.
+old_ack = file([e | {"dispatch_id": "", "data": json.dumps({"by": "person"})} if e["event_name"] == "ack.done" else e
+                for e in turns(20, (-20, -5), more=True)])
+code, text = run(f"legacy={old_ack}")
+check("legacy acknowledgments cannot supply the four sent moments", code == 1 and "4 of 9 felt moments" in text, text)
+empty = file([])
+code, text = run(f"empty={empty}")
+check("an empty file cannot pass", code == 1 and "hold:" in text and "9 of 9 felt moments" in text, text)
 
 for pipe in ("slack_chain", "slack_shadow"):
     q = slack_gate.cte(pipe, {"since": "2026-10-14 00:00:00", "until": "2026-10-15 00:00:00"})

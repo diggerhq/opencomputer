@@ -20,9 +20,11 @@ What counts as a rise is the measurement's own noise, not a typed tolerance: the
 `--aa NAME=SOURCE[@SINCE/UNTIL]` names a second run of the same replay for a cohort. Its runner calls are put beside
 the first run's as if a writer had made them (turn by turn in order, each call at its own distance from its turn's
 start), and `slack_shadow` reads that like any shadow: the `ready_lag` it gives is the A/A row. A cohort's `ready_lag`
-rises where its p50 or p95 is above the A/A row's for the same call and start; with no A/A row it rises above zero.
+rises above the larger of zero and its A/A percentile. A positive delay inside the bar holds until another
+independent run confirms it. Supply --aa twice for the same name. The lower allowance applies. A mismatch
+in turn counts, turn sequence, block counts or call shape holds the cohort.
 
-  python -I slack_gate.py … warm=run1.ndjson --aa warm=run2.ndjson
+  python -I slack_gate.py … warm=run1.ndjson --aa warm=run2.ndjson --aa warm=run3.ndjson
 
 A cohort passes, fails or holds, and only all passing with no evidence gap exits zero. `hold` is said with its reason
 where there is too little to judge by: fewer than 20 turns with calls on both sides, a writer call for a turn whose
@@ -36,6 +38,7 @@ import datetime
 import json
 import os
 import pathlib
+import re
 import sys
 import tempfile
 import urllib.error
@@ -140,68 +143,99 @@ def felt(chain: list[dict]) -> list[str]:
     return table(["Moment (`slack_chain`)", "Start", "Samples", "p50", "p95", "p99", "Missing", "Negative", "Failed"], rows, 2)
 
 
-def facts(source: str, since: str, until: str):
+def facts(source: str, since: str, until: str, params: dict):
     """An events file's Slack-thread turns that started in the window, in order, and its runner's calls by turn."""
     def when(text):
         return round(datetime.datetime.fromisoformat(text.replace("Z", "")[:23].replace("T", " ")).replace(tzinfo=datetime.timezone.utc).timestamp() * 1000)
 
     rows = [json.loads(line) for line in pathlib.Path(source).read_text().splitlines() if line.strip()]
+    rows = list({r["event_id"]: r for r in rows
+                 if ("include_synthetic" in params or not r.get("synthetic"))
+                 and ("org_id" not in params or r.get("org_id") == params["org_id"])
+                 and (r.get("surface") == "slack" or (not r.get("surface") and re.fullmatch(r"T[A-Z0-9]+:[CDG][A-Z0-9]+:[0-9]+[.][0-9]+", r.get("session_key", ""))))}.values())
     for r in rows:
         r["_at"], r["_data"] = when(r["occurred_at"]), json.loads(r.get("data") or "{}")
     lo, hi = when(since), when(until)
-    turns = sorted((r for r in rows if r["event_name"] == "turn.started" and ":" in r.get("session_key", "") and r["_data"].get("public_turn_id") and lo <= r["_at"] < hi), key=lambda r: r["_at"])
+    turns = sorted((r for r in rows if r["event_name"] == "turn.started" and r.get("turn_id") and r["_data"].get("public_turn_id") and lo <= r["_at"] < hi), key=lambda r: r["_at"])
     calls = {}
     for r in rows:
         if r["event_name"] == "surface.call" and r["_data"].get("status") == "ok" and r.get("turn_id"):
-            calls.setdefault(r["turn_id"], []).append(r)
+            calls.setdefault((r["session_key"], r["turn_id"]), []).append(r)
     for of in calls.values():
         of.sort(key=lambda r: r["_data"].get("requested_at", r["_at"]))
     return rows, turns, calls
 
 
-def against_itself(first: tuple[str, str, str], second: tuple[str, str, str]) -> tuple[str, int]:
+def against_itself(first: tuple[str, str, str], second: tuple[str, str, str], params: dict) -> tuple[str, int, tuple]:
     """An events file: the first run, with the second run's runner calls as the shadow's, and how many turns were paired.
     No time is made up: a call keeps its distance from its own turn's start. A block of text is the same block where it
     is the same one in order (a block's id is not the same in two runs)."""
-    rows, turns, calls = facts(*first)
-    _, others, theirs = facts(*second)
+    rows, turns, calls = facts(*first, params)
+    _, others, theirs = facts(*second, params)
+    if len(turns) != len(others):
+        raise ValueError(f"turn counts {len(turns)} vs {len(others)}")
     out = [r for r in rows if r["event_name"] not in ("shadow.call", "thread.writer_claimed")]
-    for mine, other in zip(turns, others):
-        def blocks(of):
-            return list(dict.fromkeys(c["_data"]["last_item"] for c in of if c["_data"].get("last_item")))
 
-        same = dict(zip(blocks(theirs.get(other["turn_id"], [])), blocks(calls.get(mine["turn_id"], []))))
-        for i, c in enumerate(theirs.get(other["turn_id"], [])):
+    def blocks(of):
+        return list(dict.fromkeys(c["_data"]["last_item"] for c in of if c["_data"].get("last_item")))
+
+    def shape(of, names):
+        rank = {name: i for i, name in enumerate(names)}
+        return [(d["method"], rank.get(d.get("last_item")), d.get("last_offset")) for d in (c["_data"] for c in of)]
+
+    def public(t):
+        return t["_data"]["public_turn_id"]
+
+    common = set(map(public, turns)) & set(map(public, others))
+    for index, (mine, other) in enumerate(zip(turns, others, strict=True), 1):
+        if (mine["_data"].get("turn_seq") != other["_data"].get("turn_seq")
+                or (public(mine) != public(other) and (public(mine) in common or public(other) in common))):
+            raise ValueError(f"turn sequence differs at {index}")
+        a = calls.get((mine["session_key"], mine["turn_id"]), [])
+        b = theirs.get((other["session_key"], other["turn_id"]), [])
+        left, right = blocks(a), blocks(b)
+        if len(left) != len(right):
+            raise ValueError(f"turn {index} block counts {len(left)} vs {len(right)}")
+        if shape(a, left) != shape(b, right):
+            raise ValueError(f"turn {index} call or block order differs ({len(a)} vs {len(b)} calls)")
+        same = dict(zip(right, left, strict=True))
+        for i, c in enumerate(b):
             d = c["_data"]
             at = d.get("requested_at", c["_at"]) - other["_at"] + mine["_at"]
             text = {"last_item": same.get(d["last_item"], d["last_item"]), "last_offset": d.get("last_offset", 0)} if d.get("last_item") else {}
-            out.append({"schema_version": 1, "event_id": f"aa-{mine['event_id']}-{i}", "event_name": "shadow.call", "service_name": "gateway", "turn_id": "", "synthetic": False,
+            out.append({"schema_version": 1, "event_id": f"aa-{mine['event_id']}-{i}", "event_name": "shadow.call", "service_name": "gateway", "turn_id": "", "synthetic": mine.get("synthetic", False), "org_id": mine.get("org_id", ""), "surface": "slack",
                         "occurred_at": datetime.datetime.fromtimestamp(at / 1000, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:23], "session_key": mine["session_key"],
                         "data": json.dumps({"method": d.get("method"), "requested_at": at, "public_turn_id": mine["_data"]["public_turn_id"], **text})})
     with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as g:
         g.write("\n".join(json.dumps({k: v for k, v in r.items() if not k.startswith("_")}) for r in out))
-    return g.name, min(len(turns), len(others))
+    return g.name, len(turns), tuple(t["event_id"] for t in others)
 
 
-def lag(shadow: list[dict], noise: list[dict] | None = None) -> tuple[list[str], int]:
+def lag(shadow: list[dict], baselines: list[list[dict]]) -> tuple[list[str], int, bool]:
     """The writer's `ready_lag` rows, each over its A/A row where there is one, and how many rise."""
     def of(rows):
         return sorted((r for r in rows if r["measure"] == "ready_lag"), key=lambda r: (r["split"], r["start"]))
 
-    floor = {(r["split"], r["start"]): r for r in of(noise or [])}
-    rows, rises = [], 0
+    floors = [{(r["split"], r["start"]): r for r in of(noise)} for noise in baselines]
+    rows, rises, pending = [], 0, False
     for r in of(shadow):
-        aa = floor.pop((r["split"], r["start"]), None)
-        bar = {k: max(0, aa[k]) if aa and aa[k] is not None else 0 for k in ("p50", "p95")}
-        rise = [f"{k} {signed(r[k])}" + (f" over {signed(bar[k])}" if aa else "") for k in ("p50", "p95") if r[k] is not None and r[k] > bar[k]]
+        aa = [f.get((r["split"], r["start"])) for f in floors]
+        rise = []
+        for k in ("p50", "p95"):
+            if r[k] is None or r[k] <= 0:
+                continue
+            # Every independent replay must justify the allowance. A missing row gives no allowance.
+            bar = min((max(0, a[k]) if a and a[k] is not None else 0 for a in aa), default=0)
+            if r[k] > bar:
+                rise.append(f"{k} {signed(r[k])}" + (f" over {signed(bar)}" if aa else ""))
+            elif len(aa) < 2:
+                pending = True
         rises += bool(rise)
-        rows.append([f"`{r['split']}`", ENDS.get(r["split"], ""), r["start"], str(r["n"]), signed(r["p50"]), signed(r["p95"]), signed(r["max"]), str(r["missing"] or ""),
-                     f"{signed(aa['p50'])} / {signed(aa['p95'])} (n {aa['n']})" if aa else "", ", ".join(rise)])
-    # An A/A row the writer has no row for: the runner made such calls and the writer none that pair.
-    rows += [[f"`{k[0]}`", ENDS.get(k[0], ""), k[1], "0", "", "", "", "", f"{signed(aa['p50'])} / {signed(aa['p95'])} (n {aa['n']})", ""] for k, aa in sorted(floor.items())]
+        figures = ", ".join(f"{signed(a['p50'])} / {signed(a['p95'])} (n {a['n']})" if a else "missing" for a in aa)
+        rows.append([f"`{r['split']}`", ENDS.get(r["split"], ""), r["start"], str(r["n"]), signed(r["p50"]), signed(r["p95"]), signed(r["max"]), str(r["missing"] or ""), figures, ", ".join(rise)])
     if not rows:
         rows = [["", "", "", "0", "", "", "", "", "", ""]]
-    return table(["Writer call (`ready_lag`)", "Ends", "Start", "Samples", "p50", "p95", "max", "Missing", "A/A p50 / p95", "Rise"], rows, 3), rises
+    return table(["Writer call (`ready_lag`)", "Ends", "Start", "Samples", "p50", "p95", "max", "Missing", "A/A p50 / p95", "Rise"], rows, 3), rises, pending
 
 
 def parity(shadow: list[dict]) -> tuple[list[str], int]:
@@ -214,21 +248,40 @@ def parity(shadow: list[dict]) -> tuple[list[str], int]:
     return table(["Measure (`slack_shadow`)", "Start", "Split", "n", "Missing", "Extra", "Differ"], rows, 3), off
 
 
-def cohort(name: str, source: str, params: dict, second: tuple[str, str, str] | None = None) -> tuple[str, bool, dict]:
+def cohort(name: str, source: str, params: dict, seconds: list[tuple[str, str, str]] | None = None) -> tuple[str, bool, dict]:
     """A cohort's section, whether it passes (enough turns on both sides, no hold, no rise, nothing unalike), and what it saw of each felt moment."""
     read = reader(source)
     chain, shadow = read("slack_chain", params), read("slack_shadow", params)
-    noise, said = None, "no A/A run: a rise is above zero"
-    if second:
-        if source == "production":
-            sys.exit(f"{name}: an A/A run is of a replay, two events files")
-        both, paired = against_itself((source, params["since"], params["until"]), second)
+    holds, baselines, runs = [], [], set()
+    said = "no A/A run: a rise is above zero"
+    for second in seconds or []:
+        if source == "production" or second[0] == "production":
+            sys.exit(f"{name}: A/A needs two events files")
+        try:
+            both, paired, identity = against_itself((source, params["since"], params["until"]), second, params)
+        except ValueError as e:
+            holds.append(f"A/A mismatch: {e}")
+            continue
+        if runs.intersection(identity):
+            holds.append("A/A repeat uses the same turn events")
+            continue
+        runs.update(identity)
         noise = reader(both)("slack_shadow", {k: v for k, v in params.items() if k != "writer_since"})
-        said = f"A/A over {paired} turns of {pathlib.Path(second[0]).name}, {second[1]} to {second[2]}: a rise is above its row"
-    lags, rises = lag(shadow, noise)
+        if any(r["missing"] or r["extra"] or r["differ"] or r["measure"] == "writer_start_unknown" for r in noise):
+            holds.append("A/A calls did not pair completely")
+        baselines.append(noise)
+        said = f"A/A over {paired} turns, {len(baselines)} replay(s), in argument order"
+    lags, rises, pending = lag(shadow, baselines)
+    if pending:
+        holds.append("positive lag within one A/A bar needs an independent repeat")
     par, off = parity(shadow)
     compared = sum(r["n"] - r["missing"] - r["extra"] for r in shadow if r["measure"] == "turns" and r["start"] != "unknown")
-    holds = []
+    if unknown := sum(r["n"] for r in shadow if r["measure"] == "writer_start_unknown"):
+        holds.append(f"writer_start_unknown for {unknown} turns")
+    if compared and not any(r["measure"] == "ready_lag" for r in shadow):
+        holds.append("no ready_lag samples")
+    if any(r["measure"] == "ready_lag" and not r["missing"] and (not r["n"] or r["p50"] is None or r["p95"] is None) for r in shadow):
+        holds.append("incomplete ready_lag percentiles")
     if compared < ENOUGH:
         holds.append(f"{compared} turns with calls on both sides, fewer than {ENOUGH}")
     if any(r["start"] == "unknown" for r in shadow):
@@ -236,7 +289,7 @@ def cohort(name: str, source: str, params: dict, second: tuple[str, str, str] | 
     if unpaired := sum(r["missing"] for r in shadow if r["measure"] == "ready_lag"):
         holds.append(f"`ready_lag` is not known for {unpaired} runner calls")
     counts = f"{compared} turns compared, {rises} `ready_lag` rows rise, {off} parity rows differ"
-    if compared <= 0:
+    if compared <= 0 and not unknown and not seconds:
         verdict = "hold: no turn with calls on both sides, nothing to judge"
     elif holds:
         verdict = f"hold: {'; '.join(holds)}. {counts}"
@@ -271,7 +324,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--until", help="window end, exclusive")
     p.add_argument("--param", action="append", default=[], metavar="NAME=VALUE", help="a pipe parameter for both pipes: writer_since, org_id, include_synthetic")
     p.add_argument("cohorts", nargs="+", metavar="NAME=SOURCE[@SINCE/UNTIL]", help="SOURCE: an events file, or `production`")
-    p.add_argument("--aa", action="append", default=[], metavar="NAME=SOURCE[@SINCE/UNTIL]", help="a second run of cohort NAME's replay: the runner's writer against itself, the bar for a rise")
+    p.add_argument("--aa", action="append", default=[], metavar="NAME=SOURCE[@SINCE/UNTIL]", help="a repeat of cohort NAME against itself. Supply twice to confirm positive allowances")
     a = p.parse_args(argv)
     extra = dict(x.split("=", 1) for x in a.param)
 
@@ -283,13 +336,15 @@ def main(argv: list[str]) -> int:
             p.error(f"{text}: NAME=SOURCE, and a window from --since/--until or @SINCE/UNTIL")
         return name, source, since, until
 
-    seconds = {name: rest for name, *rest in map(spec, a.aa)}
+    seconds = {}
+    for name, source, since, until in map(spec, a.aa):
+        seconds.setdefault(name, []).append((source, since, until))
     cohorts = [spec(x) for x in a.cohorts]
     if unknown := set(seconds) - {name for name, *_ in cohorts}:
         p.error(f"--aa names no cohort: {', '.join(sorted(unknown))}")
     ok, seen = True, []
     for name, source, since, until in cohorts:
-        text, passed, saw = cohort(name, source, extra | {"since": since, "until": until}, tuple(seconds[name]) if name in seconds else None)
+        text, passed, saw = cohort(name, source, extra | {"since": since, "until": until}, seconds.get(name))
         print(text)
         ok = ok and passed
         seen.append(saw)
