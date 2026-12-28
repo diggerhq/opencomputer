@@ -7,7 +7,7 @@ import { cursor } from "../src/durable/cursor.js";
 import { type Emitter } from "../src/telemetry/log-emitter.js";
 import { idem } from "../src/durable/idempotency.js";
 import { migrate } from "../src/durable/migrations.js";
-import { owed } from "../src/durable/outbox.js";
+import { owed, RetryAfter } from "../src/durable/outbox.js";
 import { crockfordId } from "../src/ids/crockford.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 
@@ -61,6 +61,21 @@ describe("alarms", () => {
       expect(alarms.due(sql, t + 6_000)).toEqual([]);
       alarms.clear(sql, "b");
       expect(await state.storage.getAlarm()).toBeNull();
+    });
+  });
+  it("`sooner` moves a set purpose nearer, and arms nothing for one that is not set or is firing", async () => {
+    await withSql("alarms-sooner", async (sql, state) => {
+      const t = Date.now() + 3_600_000;
+      alarms.sooner(sql, "a", t);
+      expect(await state.storage.getAlarm()).toBeNull();
+      alarms.set(sql, "a", t + 300_000);
+      alarms.sooner(sql, "a", t + 310_000);
+      expect(await state.storage.getAlarm()).toBe(t + 300_000);
+      alarms.sooner(sql, "a", t + 10_000);
+      expect(await state.storage.getAlarm()).toBe(t + 10_000);
+      expect(alarms.due(sql, t + 10_000)).toEqual(["a"]);
+      alarms.sooner(sql, "a", t + 20_000);
+      expect(await state.storage.getAlarm(), "its handler sets it again itself").toBeNull();
     });
   });
   it("runs each handler on its own; one that throws is due again", async () => {
@@ -249,6 +264,22 @@ describe("owed", () => {
       await Promise.all(asked);
       expect(sent).toEqual(["a1", "b1", "a2"]);
       expect(owed.groups(sql)).toEqual([]);
+    });
+  });
+  it("a group made due mid-send still respects finite schedules and Retry-After", async () => {
+    await withSql("owed-due-in-flight", async (sql) => {
+      const before = Date.now();
+      owed.add(sql, { group: "finite", call: "finite", schedule: [60_000] });
+      owed.add(sql, { group: "limited", call: "limited", schedule: { every: 1_000 } });
+      const send = async (call: string) => {
+        owed.due(sql, call);
+        if (call === "limited") throw new RetryAfter("limited", 60_000);
+        throw new Error("failed");
+      };
+      await owed.run(sql, send, Date.now(), quiet);
+      const rows = sql.exec<{ at: number }>("SELECT at FROM _owed");
+      expect(rows).toHaveLength(2);
+      for (const row of rows) expect(row.at).toBeGreaterThanOrEqual(before + 60_000);
     });
   });
   it("due: a call that waited for an event goes now", async () => {

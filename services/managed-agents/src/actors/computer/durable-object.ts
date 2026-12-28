@@ -76,7 +76,8 @@ import { migrate } from "../../durable/migrations.js";
 import { type Sql, sqlOf } from "../../durable/sql.js";
 import { turnIdFor } from "../../ids/slack-ids.js";
 import { surfaceIdFor } from "../../ids/surface-ids.js";
-import { liveOf, logOf, orgOf, slackOf } from "../addresses.js";
+import { claimThreadWriter } from "../thread-writer/contract.js";
+import { liveOf, logOf, orgOf, slackOf, threadWriterOf } from "../addresses.js";
 import { DurableObject } from "cloudflare:workers";
 
 import type { ComputerGrantScope, GitHubInstallation, GitHubTokenMint, OwnComputerConnection } from "../../protocol.js";
@@ -393,6 +394,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     org: () => orgOf(this.env, this.accountId()),
     slack: () => slackOf(this.env, this.accountId()),
     live: () => liveOf(this.env, this.accountId()),
+    threadWriter: (id: string) => threadWriterOf(this.env, id),
   };
   private readonly lifecycle: ComputerLifecycle;
   private readonly secrets: SecretsStore;
@@ -738,6 +740,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       telemetry: this.apiTelemetry,
       log: (sessionId) => this.actors.log(sessionId),
       live: () => this.actors.live(),
+      threadWriter: (id) => this.actors.threadWriter(id),
+      threadWriterFor: (key, sessionId, emit) => claimThreadWriter(this.env, this.actors.slack(), key, sessionId, emit),
       chooseHarness: (row, harness) => this.chooseHarness(row.key, row.ownerId ?? row.ownerUserId ?? "", harness),
       slackOfMember: (member) => this.slackOfMember(member),
       transaction: (fn) => ctx.storage.transactionSync(fn),
@@ -1150,6 +1154,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       return member ? [{ slackUser: row.slack_user_id, member }] : [];
     });
     return { settings, people, links };
+  }
+
+  async record(lost: Parameters<ComputerRpc["record"]>[0]): Promise<string | undefined> {
+    return this.api.record(lost);
   }
 
   async slackThreadRan(key: string): Promise<boolean> {

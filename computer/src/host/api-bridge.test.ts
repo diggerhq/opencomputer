@@ -72,6 +72,21 @@ describe('apiBridge', () => {
     b.stop();
   });
 
+  it.each(['attachment.shared', 'card.posted', 'ask.opened', 'turn.completed'])('sends %s at once, with what waited before it, and holds a tool event for the batch', async (type) => {
+    const w = fakeWriter();
+    const g = gateway();
+    const b = apiBridge({ send: g.send, writer: async () => w.port, disk: () => [], flushMs: 10_000 });
+    b.open(S, 1, 0);
+    await b.follow(S);
+    w.append('tool.started');
+    await tick();
+    expect(g.journal()).toEqual([]);
+    w.append(type);
+    await tick();
+    expect(g.journal()).toEqual([1, 2]);
+    b.stop();
+  });
+
   it('the platform records what a surface could not show, and no event of the host\'s own', async () => {
     const w = fakeWriter();
     const g = gateway();

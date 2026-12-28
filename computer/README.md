@@ -639,9 +639,10 @@ src/
                       prompts, steering, interrupts
     system-prompt.ts  what is appended to Claude Code's system prompt; SILENT
     help.ts           the !help text
-    segment.ts        one live Slack message: makes the calls and keeps the timer for message-writer.ts
-    message-writer.ts what to send Slack next for one message, as a function without calls or a clock
-    message-render.ts a card as a stream chunk, a message as markdown (the chat.update fallback)
+    segment.ts        one live Slack message: makes the calls and keeps the timer for the message
+                      writer in contracts/slack/ (message-writer.ts: what to send Slack next, as a
+                      function without calls or a clock; message-render.ts: a card as a stream
+                      chunk, a message as markdown), which the platform's writer runs too
     format.ts         terminal-style tool titles and output tails
     agents.ts         the subagents panel
     attachments.ts    Slack uploads → model input
