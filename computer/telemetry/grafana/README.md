@@ -15,8 +15,32 @@ node telemetry/grafana/render.mjs --check   # CI: fails when stale or a threshol
 1. Install the ClickHouse data source plugin (`grafana-clickhouse-datasource`) and, for the trace gantt, `marcusolsson-gantt-panel`.
 2. Add a ClickHouse data source whose UID is the value of `DATASOURCE_UID` in `rules.mjs` (the rules refer to it by UID): server `clickhouse.<region>.tinybird.co`, port 443, protocol HTTP, secure; user and password as in [Tinybird's Grafana guide](https://www.tinybird.co/docs/forward/guides/connect-grafana), with the read-only Grafana token (see `../tinybird/README.md`, "Tokens") as the password.
 3. Import `dashboards/*.json` (Dashboards → Import); choose that data source for `$datasource`.
-4. Provision `alerting/rules.json` (file provisioning, or `POST /api/v1/provisioning/alert-rules` per rule) into a folder named `Calvin`.
-5. Contact points: a Slack channel of your choice (`#<alerts-channel>`) for every rule with `team=calvin`, and email in addition for rules labelled `email=true` (the absence rules: canary, host silent, gateway down, pipeline silent), since Slack is also the product's frontend.
+4. Load the rules and their delivery with `provision.mjs` (below), not by hand.
+
+## Alerts live (work 216)
+
+```bash
+GRAFANA_TOKEN=… ALERT_EMAIL=… [SRE_BOT_API_KEY=…] node telemetry/grafana/provision.mjs [--dry-run]
+```
+
+Idempotent. It loads only the rules in its `LIVE` list (each waiting rule says
+there what it waits for), a notification template, two contact points and the
+notification policy:
+
+| Rules | Go to |
+| --- | --- |
+| All | The SRE bot: a webhook to the Computer API's `POST /bots/{bot}/tell`, with an API key as `x-api-key` |
+| `email: "true"` (absence rules and no-host: the product may be down, and the bot runs on it) | The bot and, by Grafana's own mail, `ALERT_EMAIL` |
+| `route: "person"` (`delivery.mjs`: a send to the bot failed, or rules cannot evaluate) | `ALERT_EMAIL` only |
+
+Without `SRE_BOT_API_KEY` there is no webhook: an existing `sre-bot` contact
+point is removed, every rule goes to `ALERT_EMAIL`, and `calvin-delivery-bot-failed`
+is paused. That is how it is loaded today (2026-12-28), until a key made for this
+exists: Grafana stores the key in plaintext, readable by its admins, so never pass
+a personal or broad key.
+
+The delivery rules read Grafana Cloud's usage metrics (`grafanacloud-usage`),
+so they work while Tinybird and the product are down.
 
 ## Computer API (work 084)
 
