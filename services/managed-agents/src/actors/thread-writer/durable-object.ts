@@ -116,7 +116,12 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
   }
 
   async committed(input: ThreadFed & { seq: number }): Promise<void> {
-    this.fedNow()?.committed(input);
+    const fed = this.fedNow();
+    if (!fed) return;
+    fed.committed(input);
+    // The log speaks again after a silence that set the reread far off: what is said next may be the turn's last
+    // word and be lost, and is then read `REREAD_MS` after it, not minutes. One alarm write per silence that ends.
+    alarms.sooner(this.sql, REREAD_PURPOSE, Date.now() + REREAD_MS);
   }
 
   /**

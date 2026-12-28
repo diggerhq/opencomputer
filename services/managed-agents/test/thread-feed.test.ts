@@ -200,6 +200,23 @@ describe("the Computer's thread feed", () => {
     expect(w.said.map((s) => [s.writer, s.what, (s.input as { seq?: number }).seq])).toEqual([[W, "open", 4]]);
   });
 
+  it("the `open` is owed from the dispatch, so a Computer reset while its claim is out still opens the turn; the writer that has it settles it", async () => {
+    const w = world({ bound: W });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+    // Before any answer: a reset here leaves this, and the outbox asks and opens from the turn's start.
+    expect(w.owed.map((o) => [o.writer, o.open.seq, o.open.surface.id])).toEqual([[null, 4, "sf_1"]]);
+    w.feed.events("cs_1", 2, [event]);
+    await w.feed.again("cs_1", null, w.owed[0]!.open);
+    // The claim that was out answers too: the same `open` again, which the writer takes as one, and nothing stays owed.
+    await w.settle();
+    expect(w.said.map((s) => [s.what, (s.input as { seq?: number }).seq]), "nothing reaches the writer before its `open`").toEqual([
+      ["open", 4],
+      ["open", 4],
+    ]);
+    expect(w.slots.size).toBe(0);
+    expect(w.owed.length).toBe(1);
+  });
+
   it("the first `open` starts at the first turn nobody was shown: a later turn's names the owed one's place", async () => {
     // The session's first turn in the thread: its claim fails. The second turn's claim answers.
     const w = world({ bound: [new Error("not reached"), W] });
@@ -250,7 +267,7 @@ describe("the Computer's thread feed", () => {
       await w.settle();
       expect(w.said).toEqual([]);
       expect(w.kept).toEqual([]);
-      expect(w.owed).toEqual([]);
+      expect(w.slots.size, "what the dispatch owed is settled by the answer").toBe(0);
       expect(w.made()).toBe(0);
     }
     // The same for an object that woke: a row with no writer names none.

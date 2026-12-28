@@ -117,15 +117,22 @@ export class ThreadFeed {
     const machine = this.deps.machine();
     const opens = shown.map((surface): ThreadOpen => this.from(sessionId, { org, machine, session: sessionId, surface, epoch: at.epoch, about, seq: at.lastSeq }));
     if (writer) return this.tell(sessionId, writer, shown, opens);
-    // Until the claim answers nothing is fed (design 029, S6).
+    // Until the claim answers nothing is fed (design 029, S6). The `open` is owed from here, not from the claim's
+    // failure: a Computer that is reset while its claim or its `open` is out has neither in memory, and the turn
+    // would be shown by nobody, this one and the rest of it. The writer that has the `open` settles it (`tell`).
     this.shown.set(sessionId, null);
     const out = this.claiming.get(sessionId);
     if (out) {
       // A claim is out, asked at a dispatch before this one: one `open` follows it, this turn's from that turn's place.
-      for (const input of opens) out.opens.set(input.surface.id, later(out.opens.get(input.surface.id), input));
+      for (const input of opens) {
+        const next = later(out.opens.get(input.surface.id), input);
+        out.opens.set(input.surface.id, next);
+        this.deps.owe(sessionId, null, next);
+      }
       out.surfaces = shown;
       return;
     }
+    for (const input of opens) this.deps.owe(sessionId, null, input);
     const mine: { opens: Map<string, ThreadOpen>; surfaces: Shown[]; held?: { epoch: number; seq: number } } = { opens: new Map(opens.map((input) => [input.surface.id, input])), surfaces: shown };
     this.claiming.set(sessionId, mine);
     const asked = this.deps
@@ -134,7 +141,10 @@ export class ThreadFeed {
         (id) => {
           this.claiming.delete(sessionId);
           // The session holds no thread: no writer shows it, and nothing is owed.
-          if (!id) return;
+          if (!id) {
+            for (const surface of mine.opens.keys()) this.deps.settled(sessionId, surface);
+            return;
+          }
           this.deps.keep(sessionId, id);
           const said = [...mine.opens.values()];
           this.tell(sessionId, id, mine.surfaces, said);
@@ -145,8 +155,7 @@ export class ThreadFeed {
         (error: unknown) => {
           this.claiming.delete(sessionId);
           warn(sessionId, "bound", error);
-          // No object or Slack answered: asked again within the turn (the outbox), with the `open` it was for.
-          for (const input of mine.opens.values()) this.deps.owe(sessionId, null, this.from(sessionId, input));
+          // No object or Slack answered: asked again within the turn (the outbox), with the `open` owed at the dispatch.
         },
       )
       .catch((error: unknown) => warn(sessionId, "claimed", error));
@@ -187,10 +196,11 @@ export class ThreadFeed {
       // The session holds no thread: no writer shows it.
       if (!id) return;
       this.deps.keep(sessionId, id);
-      // The row names the writer now: the session's next frame reads it there.
-      if (!this.shown.get(sessionId)) this.shown.delete(sessionId);
     }
     await this.deps.writer(id).open(open);
+    // The row names the writer now, and the writer has its `open`: the session's next frame reads the row and is fed.
+    // Not before the `open`: a writer takes nothing of a session it was not opened for.
+    if (!this.shown.get(sessionId)) this.shown.delete(sessionId);
   }
 
   events(sessionId: string, epoch: number, events: CalvinJournalEvent[]): void {

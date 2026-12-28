@@ -63,6 +63,21 @@ describe("alarms", () => {
       expect(await state.storage.getAlarm()).toBeNull();
     });
   });
+  it("`sooner` moves a set purpose nearer, and arms nothing for one that is not set or is firing", async () => {
+    await withSql("alarms-sooner", async (sql, state) => {
+      const t = Date.now() + 3_600_000;
+      alarms.sooner(sql, "a", t);
+      expect(await state.storage.getAlarm()).toBeNull();
+      alarms.set(sql, "a", t + 300_000);
+      alarms.sooner(sql, "a", t + 310_000);
+      expect(await state.storage.getAlarm()).toBe(t + 300_000);
+      alarms.sooner(sql, "a", t + 10_000);
+      expect(await state.storage.getAlarm()).toBe(t + 10_000);
+      expect(alarms.due(sql, t + 10_000)).toEqual(["a"]);
+      alarms.sooner(sql, "a", t + 20_000);
+      expect(await state.storage.getAlarm(), "its handler sets it again itself").toBeNull();
+    });
+  });
   it("runs each handler on its own; one that throws is due again", async () => {
     await withSql("alarms-run", async (sql) => {
       const far = Date.now() + 3_600_000;

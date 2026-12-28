@@ -393,11 +393,9 @@ describe("the feed in the thread writer", () => {
   it("a shadow call names its own turn: the close of one turn's message, made after the next began, counts against the first", async () => {
     const world = new World();
     world.open();
-    await world.append([asked]);
-    await world.stream("b1", words(1, 3));
-    // One batch: the first turn's end and the second's start are folded before the first's close is called.
-    await world.append([said("b1", 1, 3), done, { ...asked, turnId: "t2" }, { ...said("b2", 4, 6), turnId: "t2" }, { ...done, turnId: "t2" }]);
-    await tick(5_000);
+    // One batch, before the log has it: every call of the first turn waits for `committed`, and is made when the fold
+    // is already in the second.
+    await world.append([asked, said("b1", 1, 3), done, { ...asked, turnId: "t2" }, { ...said("b2", 4, 6), turnId: "t2" }, { ...done, turnId: "t2" }]);
     const stops = world.shadow.filter((c) => c.method === "chat.stopStream").map((c) => c.public_turn_id);
     expect(stops).toEqual(["t1", "t2"]);
     expect(world.shadow.every((c) => c.public_turn_id === "t1" || c.public_turn_id === "t2")).toBe(true);

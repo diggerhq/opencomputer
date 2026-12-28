@@ -14,6 +14,11 @@ export const alarms = {
     );
     rearm(sql);
   },
+  /** `purpose`, when it is set for later than `at`, at `at` instead. One that is not set, or is firing, is left: nothing is armed by this. */
+  sooner(sql: Sql, purpose: string, at: number): void {
+    const set = sql.exec<{ at: number | null }>("SELECT at FROM _alarm WHERE purpose = ?", purpose)[0]?.at;
+    if (set != null && set > at) alarms.set(sql, purpose, at);
+  },
   clear(sql: Sql, purpose: string): void {
     sql.exec("DELETE FROM _alarm WHERE purpose = ?", purpose);
     rearm(sql);
