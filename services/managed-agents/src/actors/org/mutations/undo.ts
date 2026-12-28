@@ -7,7 +7,7 @@
 
 import { actorOwner, correction, nameOf } from "../actor.js";
 import { isPerson } from "../audience.js";
-import { conversationFree, personKey } from "../conversations.js";
+import { conversationFree, follow, isSelf, personKey } from "../conversations.js";
 import { parse } from "../parse-json.js";
 import { placeRefusal } from "../placement.js";
 import { isConversation, readSession } from "../records.js";
@@ -165,6 +165,16 @@ const undo: MutationFn = (tx, p: Principal, args) => {
     const limit = l && l.status !== "ended" ? overLimit(tx, readSession(tx.sql, l.session_id)!) : null;
     if (limit) return limit;
   }
+
+  // Whatever was put back, a conversation is shared, set and ended as its bot is when this commits (design 028 3.4, 5.1):
+  // for every bot this left, and the bot of every conversation it wrote.
+  const bots = new Set<string>();
+  for (const [rk] of inverse) {
+    const s = split(rk)[0] === "session" ? readSession(tx.sql, split(rk)[1]) : null;
+    if (s && isSelf(s)) bots.add(s.id);
+    else if (s && isConversation(tx.sql, s)) bots.add(s.parent_session!);
+  }
+  for (const id of bots) follow(tx, readSession(tx.sql, id)!);
 
   tx.sql.exec("UPDATE op SET undone_by = ? WHERE id = ?", by, op.id);
   tx.stamp("op", op.id);
