@@ -19,13 +19,19 @@ import type { FoldInput, Heard } from './thread-fold.js';
 export interface Reported {
   type: string;
   turnId?: string | null;
+  actor?: { id: string; via?: string } | null;
   data: unknown;
 }
+
+/** Whether an actor is a person: not a thread, an agent's key or the platform (the runner's `senderOf`). */
+const isPerson = (a: Reported['actor']) => !a || !(/^cs_/.test(a.id) || a.id === 'system' || a.id === 'platform' || a.via === 'system' || a.via === 'agent');
 
 export interface Reader {
   /** The open text and reasoning blocks. */
   text?: string;
   thinking?: string;
+  /** The ask a typed message answered. */
+  answered?: string;
   /** The open text block's deltas so far. */
   said: string;
   /** Tool calls announced before their input was whole. */
@@ -66,9 +72,11 @@ export function read(r: Reader, x: Reported, o: { card?: (spec: unknown) => { te
   };
   switch (x.type) {
     case 'message.received': {
-      // Who it is from and whether it addresses the agent is in the journal only inside the text written for the model.
+      // Who it is from, as Slack knows them, is in the journal only inside the text written for the model.
       const m = /^\[Slack: from [^\n]*?\(<@(\w+)>\)[^\n]*?, (mentions you|does not mention you)[^\n]*\]\n/.exec(d.input);
-      return [{ type: 'message', turn: turn ?? '', ...(m ? { person: m[1] } : {}), addressed: !m || m[2] === 'mentions you' }];
+      const addressed = d.addressed ?? (!m || m[2] === 'mentions you');
+      if (d.answeredAskId) r.answered = d.answeredAskId;
+      return [{ type: 'message', turn: turn ?? '', ...(m ? { person: m[1] } : {}), addressed, attended: isPerson(x.actor), ...(!addressed && !d.inlineMention ? { aside: true } : {}), ...(d.answeredAskId ? { answers: d.answeredAskId } : {}) }];
     }
     case 'reasoning.delta':
       return records(...live('thinking'));
@@ -98,9 +106,18 @@ export function read(r: Reader, x: Reported, o: { card?: (spec: unknown) => { te
       return d.settledBy ? [] : records({ t: 'tool_result', id: d.callId, ok: false, output: d.message });
     case 'ask.opened': {
       const a = d.ask;
-      if (a.approval) return records({ t: 'ask', id: a.id, approval: { tool: a.approval.toolName, call: a.approval.callId, input: a.approval.input, title: a.approval.title, remembers: a.approval.alwaysAllows } });
+      if (a.approval) return records({ t: 'ask', id: a.id, approval: { tool: a.approval.toolName, call: a.approval.callId, input: a.approval.input, title: a.approval.title, remembers: a.approval.alwaysAllows, ...(a.approval.description ? { note: a.approval.description } : {}) } });
       // biome-ignore lint/suspicious/noExplicitAny: as above
-      return a.question ? records({ t: 'ask', id: a.id, questions: a.question.questions.map((q: any) => ({ header: q.header, text: q.text, options: q.options })) }) : [];
+      return a.question ? records({ t: 'ask', id: a.id, ...(a.question.callId ? { call: a.question.callId } : {}), questions: a.question.questions.map((q: any) => ({ header: q.header, text: q.text, options: q.options })) }) : [];
+    }
+    case 'ask.updated': {
+      // Answers so far, by question: the prompt shows each beside its question.
+      const a = d.ask;
+      if (!a.question) return [];
+      // biome-ignore lint/suspicious/noExplicitAny: as above
+      const given = new Map<string, string>(((a.given?.answers ?? []) as any[]).map((x) => [x.questionId, x.choices?.length ? x.choices.join(', ') : (x.text ?? '')]));
+      // biome-ignore lint/suspicious/noExplicitAny: as above
+      return records({ t: 'ask_given', id: a.id, answers: a.question.questions.map((q: any) => given.get(q.id) || undefined) });
     }
     case 'ask.closed': {
       const a = d.ask;
@@ -110,7 +127,7 @@ export function read(r: Reader, x: Reported, o: { card?: (spec: unknown) => { te
       // biome-ignore lint/suspicious/noExplicitAny: as above
       const answers = a.question ? { answers: ((w.answers ?? []) as any[]).flatMap((x) => (x.choices?.length ? x.choices : x.text ? [x.text] : [])) } : {};
       // A message typed in the thread declined it: it has a place in the journal (`messageSeq`); an API's refusal with words has none.
-      return records({ t: 'ask_closed', id: a.id, status: a.status, ...(w.decision ? { decision: w.decision } : {}), ...(w.mode ? { mode: w.mode } : {}), ...answers, ...(by ? { by } : {}), ...(a.status === 'declined' && w.messageSeq ? { typed: true } : {}) });
+      return records({ t: 'ask_closed', id: a.id, status: a.status, ...(w.decision ? { decision: w.decision } : {}), ...(w.mode ? { mode: w.mode } : {}), ...answers, ...(by ? { by } : {}), ...((a.status === 'declined' && w.messageSeq) || r.answered === a.id ? { typed: true } : {}) });
     }
     case 'subagent.started': {
       const a = d.subagent;
@@ -144,8 +161,12 @@ export function read(r: Reader, x: Reported, o: { card?: (spec: unknown) => { te
       );
     case 'turn.cancelled':
       return records({ t: 'turn_ended', reason: 'interrupted' });
+    case 'turn.steered':
+      return records({ t: 'steered' });
     case 'turn.failed':
-      return d.error.code === 'runtime_failed' ? [] : records({ t: 'turn_ended', reason: 'error', detail: d.error.message });
+      // The harness died under the turn: its card says so, and its last word follows below.
+      if (d.error.code === 'runtime_failed') return records({ t: 'turn_ended', reason: 'error', detail: 'crashed', ...(typeof d.error.detail === 'string' ? { last: d.error.detail } : {}) });
+      return records({ t: 'turn_ended', reason: 'error', detail: d.error.detail ?? d.error.message });
   }
   return [];
 }

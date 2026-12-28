@@ -12,6 +12,7 @@ import { helpText } from './help.js';
 import { switchEffort, switchModel, switchSpeed } from './model-switch.js';
 import type { SessionHooks, SessionInfo } from './session.js';
 import type { Surface } from './api/surface.js';
+import type { By } from './api/tap.js';
 
 export const MODE_ALIASES: Record<string, PermissionMode> = {
   default: 'default',
@@ -35,35 +36,36 @@ export interface CommandHost {
   threadId: string;
   model: string;
   say(text: string): Promise<void>;
-  interrupt(): Promise<void>;
+  interrupt(by?: By): Promise<void>;
   stopAgents(): Promise<number>;
-  setMode(mode: PermissionMode): Promise<void>;
+  setMode(mode: PermissionMode, by?: By): Promise<void>;
   updateContextBar(): Promise<void>;
   ensureHarness(): Harness;
-  persist(): void;
+  persist(by?: By): void;
   statusLine(): string;
 }
 
-export async function runCommand(s: CommandHost, cmd: string | undefined, arg: string) {
+/** `user`: the Slack user who typed it. */
+export async function runCommand(s: CommandHost, cmd: string | undefined, arg: string, user: string) {
   switch (cmd?.toLowerCase()) {
     case 'help':
       return s.say(helpText(s.model, s.info.mode));
     case 'stop':
     case 'esc':
       if (/^agents?$/i.test(arg)) return stopAgents(s);
-      return s.interrupt();
+      return s.interrupt(user);
     case 'mode': {
       const mode = MODE_ALIASES[arg.toLowerCase()];
       if (!mode) return s.say(`modes: ${Object.keys(MODE_ALIASES).join(', ')}`);
-      await s.setMode(mode);
+      await s.setMode(mode, user);
       return s.say(`mode → \`${mode}\``);
     }
     case 'model':
-      return switchModel(s, arg);
+      return switchModel(s, arg, user);
     case 'effort':
-      return switchEffort(s, arg);
+      return switchEffort(s, arg, user);
     case 'speed':
-      return switchSpeed(s, arg);
+      return switchSpeed(s, arg, user);
     case 'status':
       return s.say(
         s.statusLine() +

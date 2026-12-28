@@ -30,6 +30,7 @@ import { previewFor } from '../../contracts/slack/ask-prompts.js';
 import { START_THREAD_TOOL } from './spawn.js';
 import { POST_THREAD_TOOL } from './threads.js';
 import type { Surface } from './api/surface.js';
+import type { By } from './api/tap.js';
 import type { Reply } from './prompt-replies.js';
 import { answersByQuestion, type AskAnswer, type Asks, type AskStatus, type DeclineAnswer, type Resolution } from './api/asks.js';
 
@@ -48,7 +49,7 @@ export interface PromptHost {
   readonly silence: Pick<Silence, 'joined'>;
   /** Finalize the live message; what follows continues in a new one below. */
   rotate(): void;
-  persist(): void;
+  persist(by?: By): void;
   /** What may be shown of a call's input (display.ts). */
   readonly display: Pick<Display, 'input'>;
 }
@@ -127,14 +128,15 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
         : name === POST_THREAD_TOOL
           ? 'Claude wants to post in another thread'
         : (ask.title ?? `Claude wants to use ${name}`);
+  const description = ask.description ?? ask.reason;
   const preview = previewFor(name, host.display.input(input), host.info.cwd); // filtered before it is cut
   const api = relay();
   const tracked = host.asks?.open(
-    { kind: 'approval', approval: { toolName: name, callId: ask.id, input: input as never, title, alwaysAllows: isPlan ? (bypass ? null : 'acceptEdits') : ask.canRemember ? name : null } },
+    { kind: 'approval', approval: { toolName: name, callId: ask.id, input: input as never, title, ...(description ? { description } : {}), alwaysAllows: isPlan ? (bypass ? null : 'acceptEdits') : ask.canRemember ? name : null } },
     api.resolve,
   );
   const pid = tracked?.id ?? local; // the ask's id, so a button names its ask (work 118, section 40.11)
-  const { head, blocks } = approvalPrompt({ key: sessionNames(host.info).buttonAddress, id: pid, tool: name, title, note: ask.description ?? ask.reason, preview, plan: isPlan, bypass, remember: !!ask.canRemember, asked });
+  const { head, blocks } = approvalPrompt({ key: sessionNames(host.info).buttonAddress, id: pid, tool: name, title, note: description, preview, plan: isPlan, bypass, remember: !!ask.canRemember, asked });
   const ts = await host.thread.post(title, blocks as KnownBlock[]);
 
   return new Promise<GateDecision>((resolve) => {
@@ -156,7 +158,8 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
       host.patchTask(ask.id, { details: `${label}${who ? ` by ${who}` : ''}`, waiting: false });
       await host.thread.delete(ts, 'delete prompt');
     };
-    const act = async (value: string, user?: string, by?: string) => {
+    const act = async (value: string, user?: string, from?: Resolution) => {
+        const by = from && nameOf(from);
         if (value === 'allow' && !isPlan) return finish({ behavior: 'allow', updatedInput: input }, 'allowed', user, by);
         if (value === 'always')
           return finish({ behavior: 'allow', updatedInput: input, remember: true }, `allowed for session`, user, by);
@@ -165,7 +168,7 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
         if (mode) {
           host.info.mode = mode as SessionInfo['mode'];
           host.info.modeBeforePlan = undefined;
-          host.persist();
+          host.persist(user ?? from?.actor);
           return finish(
             {
               behavior: 'allow',
@@ -211,8 +214,8 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
       if (r.how === 'dismissed') return void finish({ behavior: 'deny', message: r.message ? `The user dismissed this and said: ${r.message}` : 'The user denied this action.' }, 'dismissed', undefined, nameOf(r));
       const a = r.answer as Extract<AskAnswer, { decision: unknown }>;
       if (a.decision === 'deny' && a.message) return void declined(a.message, undefined, nameOf(r));
-      if (isPlan && a.mode) return void act(`mode:${a.mode}`, undefined, nameOf(r));
-      void act(a.decision === 'always' && isPlan ? 'accept' : a.decision, undefined, nameOf(r));
+      if (isPlan && a.mode) return void act(`mode:${a.mode}`, undefined, r);
+      void act(a.decision === 'always' && isPlan ? 'accept' : a.decision, undefined, r);
     });
   });
 }
@@ -241,6 +244,7 @@ export async function questionPrompt(
     {
       kind: 'question',
       question: {
+        callId: toolUseID,
         questions: qs.map((q, i) => ({
           id: `q${i}`,
           header: String(q.header ?? 'Question'),
@@ -259,18 +263,19 @@ export async function questionPrompt(
   return new Promise<GateDecision>((resolve) => {
     let done = false;
     const redraw = (final: boolean) => host.thread.update(ts, 'Question', render(final), 'update question');
+    /** Question `i` as the ask records its answer. */
+    const answered = (q: { question: string; options?: { label?: unknown }[] }, i: number) => {
+      const a = answers[q.question];
+      const opt = q.options?.some((o) => o.label === a);
+      return { questionId: `q${i}`, choices: a && opt ? [a] : [], text: a && !opt ? a : null };
+    };
     const finish = async (res: GateDecision, note = 'cancelled', as?: AskStatus, reply?: Reply, said = '') => {
       if (done) return;
       done = true;
       prompts.delete(pid);
       if (host.openPrompt === pid) host.openPrompt = undefined;
       const status = as ?? (res.behavior === 'allow' ? 'answered' : 'interrupted');
-      const given = qs.map((q, i) => {
-        const a = answers[q.question];
-        const opt = q.options?.some((o: { label?: unknown }) => o.label === a);
-        return { questionId: `q${i}`, choices: a && opt ? [a] : [], text: a && !opt ? a : null };
-      });
-      const closing = status === 'answered' ? { answers: given } : status === 'declined' ? { message: said, messageSeq: reply?.messageSeq ?? 0 } : null;
+      const closing = status === 'answered' ? { answers: qs.map(answered) } : status === 'declined' ? { message: said, messageSeq: reply?.messageSeq ?? 0 } : null;
       tracked?.close(status, closing, reply?.by ?? lastUser);
       resolve(res);
       const summary = Object.values(answers).join(' · ');
@@ -285,7 +290,10 @@ export async function questionPrompt(
       if (!q || answers[q.question]) return;
       answers[q.question] = value;
       if (qs.every((x) => answers[x.question])) await finish({ behavior: 'allow', updatedInput: { ...input, answers } }, undefined, undefined, reply);
-      else await redraw(false);
+      else {
+        tracked?.update({ answers: qs.map(answered).filter((g) => g.choices.length || g.text) }, lastUser);
+        await redraw(false);
+      }
     };
     prompts.set(pid, {
       session: host,

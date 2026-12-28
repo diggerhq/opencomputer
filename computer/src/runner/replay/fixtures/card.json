@@ -216,6 +216,18 @@
    }
   },
   {
+   "at": 1080,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
    "at": 1160,
    "in": "source",
    "what": {
@@ -434,6 +446,41 @@
        "children": []
       }
      }
+    },
+    "callId": "tu_c"
+   }
+  },
+  {
+   "at": 1880,
+   "in": "event",
+   "event": {
+    "id": "ev#8",
+    "seq": 7,
+    "createdAt": "2026-10-26T00:00:01.880Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "card.posted",
+    "actor": null,
+    "data": {
+     "card": {
+      "id": "cd#1",
+      "catalog": "1",
+      "spec": {
+       "root": "c",
+       "elements": {
+        "c": {
+         "type": "Card",
+         "props": {
+          "title": "Numbers"
+         },
+         "children": []
+        }
+       }
+      },
+      "fallback": "*Numbers*",
+      "callId": "tu_c",
+      "subagentId": null
+     }
     }
    }
   },
@@ -510,8 +557,8 @@
    "at": 3880,
    "in": "event",
    "event": {
-    "id": "ev#8",
-    "seq": 7,
+    "id": "ev#9",
+    "seq": 8,
     "createdAt": "2026-10-26T00:00:03.880Z",
     "sessionId": "cs#1",
     "turnId": "tn#1",
@@ -582,6 +629,18 @@
    }
   },
   {
+   "at": 4040,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
    "at": 4120,
    "in": "source",
    "what": {
@@ -598,7 +657,7 @@
     "type": "message.delta",
     "turnId": "tn#1",
     "data": {
-     "blockId": "ev#9",
+     "blockId": "ev#10",
      "parentCallId": null,
      "text": "That is all."
     },
@@ -628,15 +687,15 @@
    "at": 4360,
    "in": "event",
    "event": {
-    "id": "ev#10",
-    "seq": 8,
+    "id": "ev#11",
+    "seq": 9,
     "createdAt": "2026-10-26T00:00:04.360Z",
     "sessionId": "cs#1",
     "turnId": "tn#1",
     "type": "message.completed",
     "actor": null,
     "data": {
-     "blockId": "ev#9",
+     "blockId": "ev#10",
      "parentCallId": null,
      "text": "That is all."
     }
@@ -698,8 +757,8 @@
    "at": 4520,
    "in": "event",
    "event": {
-    "id": "ev#11",
-    "seq": 9,
+    "id": "ev#12",
+    "seq": 10,
     "createdAt": "2026-10-26T00:00:04.520Z",
     "sessionId": "cs#1",
     "turnId": "tn#1",
@@ -724,8 +783,8 @@
    "at": 4520,
    "in": "event",
    "event": {
-    "id": "ev#12",
-    "seq": 10,
+    "id": "ev#13",
+    "seq": 11,
     "createdAt": "2026-10-26T00:00:04.520Z",
     "sessionId": "cs#1",
     "turnId": "tn#1",
@@ -742,8 +801,8 @@
    "at": 4520,
    "in": "event",
    "event": {
-    "id": "ev#13",
-    "seq": 11,
+    "id": "ev#14",
+    "seq": 12,
     "createdAt": "2026-10-26T00:00:04.520Z",
     "sessionId": "cs#1",
     "turnId": null,

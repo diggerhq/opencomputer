@@ -14,6 +14,8 @@
 // - an API answer resolves the prompt, which tells Slack (the prompt message is
 //   deleted or updated, naming who answered); a Slack answer closes the ask, so
 //   an API client sees it close;
+// - a question with several parts answered one at a time records each part as
+//   `ask.updated`, before its prompt shows it; the ask stays open;
 // - a steer sent through the API while asks are open closes every one
 //   `declined`, closed by its sender, with the answer `{ message, messageSeq }`
 //   (the seq of its `message.received`); the message reaches the agent through
@@ -47,6 +49,8 @@ export type AskSpec =
 /** A prompt's hold on its ask. */
 export interface AskHandle {
   readonly id: string;
+  /** A question answered in part, and it stays open: every answer given so far. */
+  update(given: QuestionAnswer, by?: string | Actor): void;
   /** Close it, by a Slack user (their Slack id), an API actor, or the session (neither). False when it closed already. */
   close(status: AskStatus, answer: AskAnswer | DeclineAnswer | null, by?: string | Actor): boolean;
 }
@@ -56,7 +60,7 @@ export interface AskJournal {
   sessionId: string;
   /** The turn the ask blocks (opened if none is). */
   turnId(): string;
-  record(type: 'ask.opened' | 'ask.closed', ask: Ask, actor: Actor | null): number;
+  record(type: 'ask.opened' | 'ask.updated' | 'ask.closed', ask: Ask, actor: Actor | null): number;
   /** Who a Slack user is, as the API names people. */
   actorOf(slackUserId: string): Actor;
   /** The open asks changed (the session is `waiting` while any is open). */
@@ -105,10 +109,19 @@ export class Asks {
     this.all.set(ask.id, e);
     e.seq = this.j.record('ask.opened', ask, null);
     this.j.changed(this.openIds().length);
+    const actor = (by?: string | Actor) => (typeof by === 'string' ? this.j.actorOf(by) : (by ?? null));
     return {
       id: ask.id,
-      close: (status, answer, by) => this.settle(ask.id, status, answer, typeof by === 'string' ? this.j.actorOf(by) : (by ?? null)) !== undefined,
+      update: (given, by) => this.update(ask.id, given, actor(by)),
+      close: (status, answer, by) => this.settle(ask.id, status, answer, actor(by)) !== undefined,
     };
+  }
+
+  private update(id: string, given: QuestionAnswer, actor: Actor | null) {
+    const e = this.all.get(id);
+    if (e?.ask.status !== 'open') return;
+    e.ask = { ...e.ask, given };
+    e.seq = this.j.record('ask.updated', e.ask, actor);
   }
 
   /** Close an open ask; undefined when it was closed already. */

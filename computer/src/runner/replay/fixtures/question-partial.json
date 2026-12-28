@@ -1,0 +1,1491 @@
+{
+ "name": "question-partial",
+ "source": "fake-client",
+ "entries": [
+  {
+   "at": 0,
+   "in": "source",
+   "what": {
+    "act": "send",
+    "text": "set up the database",
+    "user": "U1",
+    "mentioned": true
+   }
+  },
+  {
+   "at": 0,
+   "out": "call",
+   "n": 1,
+   "method": "conversations.info",
+   "args": {
+    "channel": "C1"
+   }
+  },
+  {
+   "at": 0,
+   "out": "call",
+   "n": 2,
+   "method": "users.info",
+   "args": {
+    "user": "U1"
+   }
+  },
+  {
+   "at": 40,
+   "out": "result",
+   "n": 1,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "channel": {
+     "name": "eng"
+    }
+   }
+  },
+  {
+   "at": 40,
+   "out": "result",
+   "n": 2,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "user": {
+     "profile": {
+      "display_name": "name-U1",
+      "image_192": "https://img.invalid/U1"
+     }
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": "event",
+   "event": {
+    "id": "ev#1",
+    "seq": 1,
+    "createdAt": "2026-10-26T00:00:00.040Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.received",
+    "actor": {
+     "id": "usr_ann",
+     "name": "Ann",
+     "via": "slack",
+     "client": null
+    },
+    "data": {
+     "input": "[Slack: from name-U1 (<@U1>) in #eng, mentions you]\nset up the database",
+     "ifBusy": "steer",
+     "delivery": "started",
+     "interruptedTurnIds": [],
+     "declinedAskIds": [],
+     "attachments": [],
+     "surfaceId": null
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": "event",
+   "event": {
+    "id": "ev#2",
+    "seq": 2,
+    "createdAt": "2026-10-26T00:00:00.040Z",
+    "sessionId": "cs#1",
+    "turnId": null,
+    "type": "session.updated",
+    "actor": null,
+    "data": {
+     "changes": {
+      "model": {
+       "from": null,
+       "to": "claude-opus-5-5"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": "event",
+   "event": {
+    "id": "ev#3",
+    "seq": 3,
+    "createdAt": "2026-10-26T00:00:00.040Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "turn.started",
+    "actor": null,
+    "data": {
+     "model": "claude-opus-5-5",
+     "effort": null,
+     "mode": "default",
+     "trigger": "message",
+     "subagentId": null
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": "event",
+   "event": {
+    "id": "ev#4",
+    "seq": 4,
+    "createdAt": "2026-10-26T00:00:00.040Z",
+    "sessionId": "cs#1",
+    "turnId": null,
+    "type": "session.status_changed",
+    "actor": null,
+    "data": {
+     "from": "starting",
+     "to": "running"
+    }
+   }
+  },
+  {
+   "at": 40,
+   "out": "call",
+   "n": 3,
+   "method": "agents.sessions.setStatus",
+   "args": {
+    "channel_id": "C1",
+    "status": "processing",
+    "thread_ts": "1.0",
+    "title": "golden",
+    "initiator_user_id": "U1"
+   }
+  },
+  {
+   "at": 41,
+   "out": "call",
+   "n": 4,
+   "method": "chat.startStream",
+   "args": {
+    "channel": "C1",
+    "thread_ts": "1.0",
+    "recipient_user_id": "U1",
+    "recipient_team_id": "T1",
+    "task_display_mode": "timeline",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#1",
+      "title": "Started",
+      "status": "in_progress"
+     }
+    ]
+   }
+  },
+  {
+   "at": 80,
+   "out": "result",
+   "n": 3,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 81,
+   "out": "result",
+   "n": 4,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "ts": "1.1"
+   }
+  },
+  {
+   "at": 1000,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 1080,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 1080,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1160,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 1240,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": "Two things first."
+    },
+    "at": 1792972801240,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1240,
+   "out": "call",
+   "n": 5,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#1",
+      "title": "Started",
+      "status": "complete"
+     },
+     {
+      "type": "markdown_text",
+      "text": "Two things first."
+     }
+    ]
+   }
+  },
+  {
+   "at": 1280,
+   "out": "result",
+   "n": 5,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 1320,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 1400,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "Two things first."
+   }
+  },
+  {
+   "at": 1400,
+   "in": "event",
+   "event": {
+    "id": "ev#6",
+    "seq": 5,
+    "createdAt": "2026-10-26T00:00:01.400Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.completed",
+    "actor": null,
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": "Two things first."
+    }
+   }
+  },
+  {
+   "at": 1480,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 1560,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_q",
+    "kind": "tool",
+    "name": "AskUserQuestion"
+   }
+  },
+  {
+   "at": 1560,
+   "in": "delta",
+   "delta": {
+    "type": "tool.preparing",
+    "turnId": "tn#1",
+    "data": {
+     "subagentId": null,
+     "callId": "tu_q",
+     "toolName": "AskUserQuestion",
+     "path": null,
+     "description": null,
+     "lines": null
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1640,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_q",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 1720,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 1800,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_q",
+    "name": "AskUserQuestion",
+    "input": {}
+   }
+  },
+  {
+   "at": 1800,
+   "in": "event",
+   "event": {
+    "id": "ev#7",
+    "seq": 6,
+    "createdAt": "2026-10-26T00:00:01.800Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.started",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "AskUserQuestion",
+     "callId": "tu_q",
+     "parentCallId": null,
+     "title": "Question",
+     "input": {},
+     "inputTruncated": false
+    }
+   }
+  },
+  {
+   "at": 1840,
+   "out": "call",
+   "n": 6,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#2",
+      "title": "Question",
+      "status": "in_progress"
+     }
+    ]
+   }
+  },
+  {
+   "at": 1880,
+   "out": "result",
+   "n": 6,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 1880,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "tu_1",
+    "kind": "tool",
+    "name": "Bash"
+   }
+  },
+  {
+   "at": 1880,
+   "in": "delta",
+   "delta": {
+    "type": "tool.preparing",
+    "turnId": "tn#1",
+    "data": {
+     "subagentId": null,
+     "callId": "tu_1",
+     "toolName": "Bash",
+     "path": null,
+     "description": null,
+     "lines": null
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 1960,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "tu_1",
+    "kind": "tool"
+   }
+  },
+  {
+   "at": 2040,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 2120,
+   "in": "source",
+   "what": {
+    "t": "tool",
+    "id": "tu_1",
+    "name": "Bash",
+    "input": {
+     "command": "ls"
+    }
+   }
+  },
+  {
+   "at": 2120,
+   "in": "event",
+   "event": {
+    "id": "ev#8",
+    "seq": 7,
+    "createdAt": "2026-10-26T00:00:02.120Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.started",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_1",
+     "parentCallId": null,
+     "title": "Bash(ls)",
+     "input": {
+      "command": "ls"
+     },
+     "inputTruncated": false
+    }
+   }
+  },
+  {
+   "at": 2200,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_1",
+    "ok": true,
+    "output": "ok"
+   }
+  },
+  {
+   "at": 2200,
+   "in": "event",
+   "event": {
+    "id": "ev#9",
+    "seq": 8,
+    "createdAt": "2026-10-26T00:00:02.200Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.completed",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "Bash",
+     "callId": "tu_1",
+     "parentCallId": null,
+     "title": "Bash(ls)",
+     "output": "ok",
+     "outputTruncated": false,
+     "fileChanges": null,
+     "durationMs": 80
+    }
+   }
+  },
+  {
+   "at": 2280,
+   "in": "source",
+   "what": {
+    "act": "gate",
+    "name": "AskUserQuestion",
+    "input": {
+     "questions": [
+      {
+       "question": "Which database?",
+       "header": "Database",
+       "options": [
+        {
+         "label": "Postgres"
+        },
+        {
+         "label": "SQLite"
+        }
+       ]
+      },
+      {
+       "question": "Which region?",
+       "header": "Region",
+       "options": [
+        {
+         "label": "Europe"
+        },
+        {
+         "label": "US"
+        }
+       ]
+      }
+     ]
+    },
+    "id": "tu_q",
+    "kind": "question"
+   }
+  },
+  {
+   "at": 2280,
+   "in": "event",
+   "event": {
+    "id": "ev#10",
+    "seq": 9,
+    "createdAt": "2026-10-26T00:00:02.280Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "ask.opened",
+    "actor": null,
+    "data": {
+     "ask": {
+      "id": "ak#1",
+      "sessionId": "cs#1",
+      "turnId": "tn#1",
+      "kind": "question",
+      "status": "open",
+      "createdAt": "2026-10-26T00:00:02.280Z",
+      "closedAt": null,
+      "closedBy": null,
+      "answer": null,
+      "approval": null,
+      "question": {
+       "callId": "tu_q",
+       "questions": [
+        {
+         "id": "q0",
+         "header": "Database",
+         "text": "Which database?",
+         "multiSelect": false,
+         "options": [
+          {
+           "label": "Postgres",
+           "description": null
+          },
+          {
+           "label": "SQLite",
+           "description": null
+          }
+         ]
+        },
+        {
+         "id": "q1",
+         "header": "Region",
+         "text": "Which region?",
+         "multiSelect": false,
+         "options": [
+          {
+           "label": "Europe",
+           "description": null
+          },
+          {
+           "label": "US",
+           "description": null
+          }
+         ]
+        }
+       ]
+      },
+      "secret": null
+     }
+    }
+   }
+  },
+  {
+   "at": 2280,
+   "in": "event",
+   "event": {
+    "id": "ev#11",
+    "seq": 10,
+    "createdAt": "2026-10-26T00:00:02.280Z",
+    "sessionId": "cs#1",
+    "turnId": null,
+    "type": "session.status_changed",
+    "actor": null,
+    "data": {
+     "from": "running",
+     "to": "waiting"
+    }
+   }
+  },
+  {
+   "at": 2280,
+   "out": "call",
+   "n": 7,
+   "method": "chat.postMessage",
+   "args": {
+    "channel": "C1",
+    "thread_ts": "1.0",
+    "text": "Which database?",
+    "blocks": [
+     {
+      "type": "section",
+      "text": {
+       "type": "mrkdwn",
+       "text": "*Database* — Which database?"
+      }
+     },
+     {
+      "type": "actions",
+      "elements": [
+       {
+        "type": "button",
+        "text": {
+         "type": "plain_text",
+         "text": "Postgres"
+        },
+        "action_id": "p:QzEtMS4w:ak#1:0.0",
+        "value": "0.0"
+       },
+       {
+        "type": "button",
+        "text": {
+         "type": "plain_text",
+         "text": "SQLite"
+        },
+        "action_id": "p:QzEtMS4w:ak#1:0.1",
+        "value": "0.1"
+       }
+      ]
+     },
+     {
+      "type": "section",
+      "text": {
+       "type": "mrkdwn",
+       "text": "*Region* — Which region?"
+      }
+     },
+     {
+      "type": "actions",
+      "elements": [
+       {
+        "type": "button",
+        "text": {
+         "type": "plain_text",
+         "text": "Europe"
+        },
+        "action_id": "p:QzEtMS4w:ak#1:1.0",
+        "value": "1.0"
+       },
+       {
+        "type": "button",
+        "text": {
+         "type": "plain_text",
+         "text": "US"
+        },
+        "action_id": "p:QzEtMS4w:ak#1:1.1",
+        "value": "1.1"
+       }
+      ]
+     },
+     {
+      "type": "context",
+      "elements": [
+       {
+        "type": "mrkdwn",
+        "text": "or reply here with your own answer"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "at": 2320,
+   "out": "result",
+   "n": 7,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "ts": "1.2"
+   }
+  },
+  {
+   "at": 2440,
+   "out": "call",
+   "n": 8,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#2",
+      "title": "Question · waiting for your answer ↓ · 1 earlier: ✓ Bash",
+      "status": "in_progress"
+     }
+    ]
+   }
+  },
+  {
+   "at": 2480,
+   "out": "result",
+   "n": 8,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 4280,
+   "in": "source",
+   "what": {
+    "act": "press",
+    "value": "0.1",
+    "user": "U2"
+   }
+  },
+  {
+   "at": 4280,
+   "in": "event",
+   "event": {
+    "id": "ev#12",
+    "seq": 11,
+    "createdAt": "2026-10-26T00:00:04.280Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "ask.updated",
+    "actor": {
+     "id": "U2",
+     "name": "U2",
+     "via": "slack",
+     "client": null
+    },
+    "data": {
+     "ask": {
+      "id": "ak#1",
+      "sessionId": "cs#1",
+      "turnId": "tn#1",
+      "kind": "question",
+      "status": "open",
+      "createdAt": "2026-10-26T00:00:02.280Z",
+      "closedAt": null,
+      "closedBy": null,
+      "answer": null,
+      "approval": null,
+      "question": {
+       "callId": "tu_q",
+       "questions": [
+        {
+         "id": "q0",
+         "header": "Database",
+         "text": "Which database?",
+         "multiSelect": false,
+         "options": [
+          {
+           "label": "Postgres",
+           "description": null
+          },
+          {
+           "label": "SQLite",
+           "description": null
+          }
+         ]
+        },
+        {
+         "id": "q1",
+         "header": "Region",
+         "text": "Which region?",
+         "multiSelect": false,
+         "options": [
+          {
+           "label": "Europe",
+           "description": null
+          },
+          {
+           "label": "US",
+           "description": null
+          }
+         ]
+        }
+       ]
+      },
+      "secret": null,
+      "given": {
+       "answers": [
+        {
+         "questionId": "q0",
+         "choices": [
+          "SQLite"
+         ],
+         "text": null
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 4280,
+   "out": "call",
+   "n": 9,
+   "method": "chat.update",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2",
+    "text": "Question",
+    "blocks": [
+     {
+      "type": "section",
+      "text": {
+       "type": "mrkdwn",
+       "text": "*Database* — Which database?\n→ *SQLite*"
+      }
+     },
+     {
+      "type": "section",
+      "text": {
+       "type": "mrkdwn",
+       "text": "*Region* — Which region?"
+      }
+     },
+     {
+      "type": "actions",
+      "elements": [
+       {
+        "type": "button",
+        "text": {
+         "type": "plain_text",
+         "text": "Europe"
+        },
+        "action_id": "p:QzEtMS4w:ak#1:1.0",
+        "value": "1.0"
+       },
+       {
+        "type": "button",
+        "text": {
+         "type": "plain_text",
+         "text": "US"
+        },
+        "action_id": "p:QzEtMS4w:ak#1:1.1",
+        "value": "1.1"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "at": 4320,
+   "out": "result",
+   "n": 9,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 6280,
+   "in": "source",
+   "what": {
+    "act": "send",
+    "text": "the one nearest to Lisbon",
+    "user": "U1",
+    "mentioned": true
+   }
+  },
+  {
+   "at": 6280,
+   "in": "event",
+   "event": {
+    "id": "ev#13",
+    "seq": 12,
+    "createdAt": "2026-10-26T00:00:06.280Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.received",
+    "actor": {
+     "id": "usr_ann",
+     "name": "Ann",
+     "via": "slack",
+     "client": null
+    },
+    "data": {
+     "input": "[Slack: from name-U1 (<@U1>) in #eng, mentions you]\nthe one nearest to Lisbon",
+     "ifBusy": "steer",
+     "delivery": "steered",
+     "interruptedTurnIds": [],
+     "declinedAskIds": [],
+     "answeredAskId": "ak#1",
+     "attachments": [],
+     "surfaceId": null
+    }
+   }
+  },
+  {
+   "at": 6280,
+   "in": "event",
+   "event": {
+    "id": "ev#14",
+    "seq": 13,
+    "createdAt": "2026-10-26T00:00:06.280Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "ask.closed",
+    "actor": {
+     "id": "usr_ann",
+     "name": "Ann",
+     "via": "slack",
+     "client": null
+    },
+    "data": {
+     "ask": {
+      "id": "ak#1",
+      "sessionId": "cs#1",
+      "turnId": "tn#1",
+      "kind": "question",
+      "status": "answered",
+      "createdAt": "2026-10-26T00:00:02.280Z",
+      "closedAt": "2026-10-26T00:00:06.280Z",
+      "closedBy": {
+       "id": "usr_ann",
+       "name": "Ann",
+       "via": "slack",
+       "client": null
+      },
+      "answer": {
+       "answers": [
+        {
+         "questionId": "q0",
+         "choices": [
+          "SQLite"
+         ],
+         "text": null
+        },
+        {
+         "questionId": "q1",
+         "choices": [],
+         "text": "[Slack: from name-U1 (<@U1>) in #eng, mentions you]\nthe one nearest to Lisbon"
+        }
+       ]
+      },
+      "approval": null,
+      "question": {
+       "callId": "tu_q",
+       "questions": [
+        {
+         "id": "q0",
+         "header": "Database",
+         "text": "Which database?",
+         "multiSelect": false,
+         "options": [
+          {
+           "label": "Postgres",
+           "description": null
+          },
+          {
+           "label": "SQLite",
+           "description": null
+          }
+         ]
+        },
+        {
+         "id": "q1",
+         "header": "Region",
+         "text": "Which region?",
+         "multiSelect": false,
+         "options": [
+          {
+           "label": "Europe",
+           "description": null
+          },
+          {
+           "label": "US",
+           "description": null
+          }
+         ]
+        }
+       ]
+      },
+      "secret": null,
+      "given": {
+       "answers": [
+        {
+         "questionId": "q0",
+         "choices": [
+          "SQLite"
+         ],
+         "text": null
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 6280,
+   "in": "event",
+   "event": {
+    "id": "ev#15",
+    "seq": 14,
+    "createdAt": "2026-10-26T00:00:06.280Z",
+    "sessionId": "cs#1",
+    "turnId": null,
+    "type": "session.status_changed",
+    "actor": null,
+    "data": {
+     "from": "waiting",
+     "to": "running"
+    }
+   }
+  },
+  {
+   "at": 6280,
+   "out": "call",
+   "n": 10,
+   "method": "chat.delete",
+   "args": {
+    "channel": "C1",
+    "ts": "1.2"
+   }
+  },
+  {
+   "at": 6280,
+   "out": "call",
+   "n": 11,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#2",
+      "title": "Question · → SQLite · [Slack: from name-U1 (<@U1>) in #eng, mentions you]\nthe one nearest to Lisbon · 1 earlier: ✓ Bash",
+      "status": "in_progress"
+     }
+    ]
+   }
+  },
+  {
+   "at": 6320,
+   "out": "result",
+   "n": 10,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 6320,
+   "out": "result",
+   "n": 11,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 6320,
+   "out": "call",
+   "n": 12,
+   "method": "chat.stopStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.1",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#2",
+      "title": "Question · continues below ↓",
+      "status": "pending"
+     }
+    ],
+    "session_status": "processing"
+   }
+  },
+  {
+   "at": 6360,
+   "out": "result",
+   "n": 12,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 7280,
+   "in": "source",
+   "what": {
+    "t": "tool_result",
+    "id": "tu_q",
+    "ok": true,
+    "output": "SQLite, nearest to Lisbon"
+   }
+  },
+  {
+   "at": 7280,
+   "in": "event",
+   "event": {
+    "id": "ev#16",
+    "seq": 15,
+    "createdAt": "2026-10-26T00:00:07.280Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "tool.completed",
+    "actor": null,
+    "data": {
+     "subagentId": null,
+     "toolName": "AskUserQuestion",
+     "callId": "tu_q",
+     "parentCallId": null,
+     "title": "Question",
+     "output": "SQLite, nearest to Lisbon",
+     "outputTruncated": false,
+     "fileChanges": null,
+     "durationMs": 5480
+    }
+   }
+  },
+  {
+   "at": 7280,
+   "out": "call",
+   "n": 13,
+   "method": "chat.startStream",
+   "args": {
+    "channel": "C1",
+    "thread_ts": "1.0",
+    "recipient_user_id": "U1",
+    "recipient_team_id": "T1",
+    "task_display_mode": "timeline",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#3",
+      "title": "Question · → SQLite · [Slack: from name-U1 (<@U1>) in #eng, mentions you]\nthe one nearest to Lisbon · SQLite, nearest to Lisbon",
+      "status": "complete"
+     }
+    ]
+   }
+  },
+  {
+   "at": 7320,
+   "out": "result",
+   "n": 13,
+   "ok": true,
+   "value": {
+    "ok": true,
+    "ts": "1.3"
+   }
+  },
+  {
+   "at": 7360,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "start"
+   }
+  },
+  {
+   "at": 7360,
+   "in": "event",
+   "event": {
+    "id": "ev#17",
+    "seq": 16,
+    "createdAt": "2026-10-26T00:00:07.360Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "turn.steered",
+    "actor": {
+     "id": "usr_ann",
+     "name": "Ann",
+     "via": "slack",
+     "client": null
+    },
+    "data": {
+     "messageSeq": 12
+    }
+   }
+  },
+  {
+   "at": 7440,
+   "in": "source",
+   "what": {
+    "t": "request",
+    "phase": "first_token",
+    "usage": {
+     "input": 1000,
+     "cacheRead": 200
+    }
+   }
+  },
+  {
+   "at": 7440,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 7520,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "start",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 7600,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#18",
+     "parentCallId": null,
+     "text": "SQLite, in Europe."
+    },
+    "at": 1792972807600,
+    "sessionId": "cs#1"
+   }
+  },
+  {
+   "at": 7680,
+   "in": "source",
+   "what": {
+    "t": "block",
+    "phase": "end",
+    "id": "0",
+    "kind": "text"
+   }
+  },
+  {
+   "at": 7760,
+   "in": "source",
+   "what": {
+    "t": "text",
+    "delta": "SQLite, in Europe."
+   }
+  },
+  {
+   "at": 7760,
+   "in": "event",
+   "event": {
+    "id": "ev#19",
+    "seq": 17,
+    "createdAt": "2026-10-26T00:00:07.760Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "message.completed",
+    "actor": null,
+    "data": {
+     "blockId": "ev#18",
+     "parentCallId": null,
+     "text": "SQLite, in Europe."
+    }
+   }
+  },
+  {
+   "at": 7840,
+   "in": "source",
+   "what": {
+    "t": "message"
+   }
+  },
+  {
+   "at": 7880,
+   "out": "call",
+   "n": 14,
+   "method": "chat.appendStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.3",
+    "chunks": [
+     {
+      "type": "task_update",
+      "id": "run#3",
+      "title": "Question",
+      "status": "complete",
+      "details": "→ SQLite · [Slack: from name-U1 (<@U1>) in #eng, mentions you]\nthe one nearest to Lisbon",
+      "output": "SQLite, nearest to Lisbon"
+     },
+     {
+      "type": "markdown_text",
+      "text": "SQLite, in Europe."
+     }
+    ]
+   }
+  },
+  {
+   "at": 7920,
+   "out": "result",
+   "n": 14,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  },
+  {
+   "at": 7920,
+   "in": "source",
+   "what": {
+    "t": "turn_ended",
+    "reason": "done",
+    "usage": {
+     "input": 1200,
+     "output": 80
+    },
+    "costTotalUsd": 0.0123
+   }
+  },
+  {
+   "at": 7920,
+   "in": "event",
+   "event": {
+    "id": "ev#20",
+    "seq": 18,
+    "createdAt": "2026-10-26T00:00:07.920Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "usage.recorded",
+    "actor": null,
+    "data": {
+     "model": "claude-opus-5-5",
+     "inputTokens": 1200,
+     "outputTokens": 80,
+     "reasoningTokens": 0,
+     "cachedTokens": 0,
+     "cacheWriteTokens": 0,
+     "costUsd": "0.0123",
+     "firstTokenMs": 1040,
+     "durationMs": null,
+     "usedTokens": 1200,
+     "windowTokens": null
+    }
+   }
+  },
+  {
+   "at": 7920,
+   "in": "event",
+   "event": {
+    "id": "ev#21",
+    "seq": 19,
+    "createdAt": "2026-10-26T00:00:07.920Z",
+    "sessionId": "cs#1",
+    "turnId": "tn#1",
+    "type": "turn.completed",
+    "actor": null,
+    "data": {
+     "text": "Two things first.\n\nSQLite, in Europe.",
+     "durationMs": 7880,
+     "silent": false
+    }
+   }
+  },
+  {
+   "at": 7920,
+   "in": "event",
+   "event": {
+    "id": "ev#22",
+    "seq": 20,
+    "createdAt": "2026-10-26T00:00:07.920Z",
+    "sessionId": "cs#1",
+    "turnId": null,
+    "type": "session.status_changed",
+    "actor": null,
+    "data": {
+     "from": "running",
+     "to": "idle"
+    }
+   }
+  },
+  {
+   "at": 7920,
+   "out": "call",
+   "n": 15,
+   "method": "chat.stopStream",
+   "args": {
+    "channel": "C1",
+    "ts": "1.3",
+    "blocks": [
+     {
+      "type": "context",
+      "elements": [
+       {
+        "type": "mrkdwn",
+        "text": "default · default · 8s · ctx 1.2k"
+       }
+      ]
+     }
+    ],
+    "session_status": "active"
+   }
+  },
+  {
+   "at": 7960,
+   "out": "result",
+   "n": 15,
+   "ok": true,
+   "value": {
+    "ok": true
+   }
+  }
+ ]
+}
