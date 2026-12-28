@@ -246,7 +246,7 @@ class Thread {
   }
 
   /** The log was replaced under the fold: it is given up, and one begun afresh shows the new log. */
-  reset(from: string) {
+  reset(from: { epoch: number; seq: number }) {
     this.show.give({ type: "left" });
     this.kept = { saved: JSON.stringify(fresh({ session: { cwd: "/w", mode: "default" }, from })), cursor: 0 };
     this.hold();
@@ -515,12 +515,12 @@ describe("a thread, from the log to Slack", () => {
     const t = new Thread();
     expect(await t.play([asked, ...says(20).slice(0, -1)])).toEqual([w(1, 20), "1 still streaming"]);
     t.slack.faults = { "files.completeUploadExternal": ["refuse"] };
-    t.reset("7");
+    t.reset({ epoch: 2, seq: 7 });
     expect(await t.play([asked, ...says(5), file("a.png"), ended])).toEqual([w(1, 20), w(21, 25)]);
-    expect(t.recorded.map((r) => r.idempotencyKey)).toEqual([expect.stringMatching(/^ses_a\/.+@7$/)]);
+    expect(t.recorded.map((r) => r.idempotencyKey)).toEqual([expect.stringMatching(/^ses_a\/.+@2\.7$/)]);
     const keys = t.sql.exec<{ key: string }>("SELECT key FROM _created WHERE key != '' ORDER BY rowid").map((r) => r.key);
     expect(keys[0]).not.toContain("@");
-    expect(keys.slice(1).filter((k) => !k.endsWith("@7"))).toEqual([]);
+    expect(keys.slice(1).filter((k) => !k.endsWith("@2.7"))).toEqual([]);
     expect(keys.length).toBeGreaterThan(1);
   });
 
