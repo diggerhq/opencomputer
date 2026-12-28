@@ -1,5 +1,5 @@
 // A Segment is one bot message in Slack that grows while the agent works.
-// What to send and when is decided in message-writer.ts, which makes no call;
+// What to send and when is decided in contracts/slack/message-writer.ts, which makes no call;
 // this file is its driver in the runner: it makes the calls, keeps the timer
 // and the clock, and feeds each call's outcome back.
 //
@@ -28,11 +28,14 @@ import type { WebClient } from '@slack/web-api';
 import type { KnownBlock } from '@slack/types';
 import { log } from '../log.js';
 import { clip } from '../../contracts/slack/message-render.js';
-import { appendText, cards, endsWithText, type Input, type Intent, isEmpty, isFull, isOpened, type Item, openTasks, step, type Task, type Writer, writer } from '../../contracts/slack/message-writer.js';
+import { appendText, type Block, cards, endsWithText, type Input, type Intent, isEmpty, isFull, isOpened, type Item, openTasks, step, type Task, type Writer, writer } from '../../contracts/slack/message-writer.js';
 import { placeholderWrites, queuedSince, textQueuedSince, textSources } from './surface-meter.js';
 import { joined, type TextSource } from './text-source.js';
 
 export type { Item, Task, TaskStatus } from '../../contracts/slack/message-writer.js';
+
+/** The writer passes a caller's blocks through as it got them, typed only by `type`; here they are Slack's again. */
+const slack = (blocks: Block[]) => blocks as KnownBlock[];
 
 export interface Target {
   channel: string;
@@ -234,18 +237,18 @@ export class Segment {
           channel: t.channel,
           ts: i.ts,
           ...(i.chunks.length ? { chunks: i.chunks } : {}),
-          ...(i.blocks ? { blocks: i.blocks } : {}),
+          ...(i.blocks ? { blocks: slack(i.blocks) } : {}),
           ...(status ? { session_status: status } : {}),
         });
         return chat.stopStream(args).catch(again(args));
       }
       case 'post': {
-        const args = { channel: t.channel, ...(t.threadTs ? { thread_ts: t.threadTs } : {}), text: ' ', blocks: i.blocks };
+        const args = { channel: t.channel, ...(t.threadTs ? { thread_ts: t.threadTs } : {}), text: ' ', blocks: slack(i.blocks) };
         if (i.placeholder) placeholderWrites.add(args);
         return chat.postMessage(this.stamp(args));
       }
       case 'update':
-        return chat.update(this.stamp({ channel: t.channel, ts: i.ts, text: ' ', blocks: i.blocks }));
+        return chat.update(this.stamp({ channel: t.channel, ts: i.ts, text: ' ', blocks: slack(i.blocks) }));
       case 'delete':
         return void (await chat.delete({ channel: t.channel, ts: i.ts }));
     }
