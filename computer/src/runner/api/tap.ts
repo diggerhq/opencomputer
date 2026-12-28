@@ -34,6 +34,7 @@ import { CallRecords } from './call-records.js';
 import { type CardLog, cardLog } from './cards.js';
 import { type FileLog, fileLog } from './files.js';
 import { PreparingCalls } from './preparing.js';
+import { type Settings, SettingsLog } from './settings-log.js';
 import { Subagents } from './subagents.js';
 
 export type IfBusy = 'queue' | 'steer' | 'interrupt';
@@ -63,7 +64,7 @@ export interface TapHost {
   cwd(): string;
   /** `s` as it may be shown (display.ts): the records arrive so, a call's input does not. */
   shown(s: string): string;
-  settings(): { model: string | null; effort: string | null; mode: string; speed: string | null };
+  settings(): Settings;
   /** A Slack user as the API names people. */
   actorOf(slackUserId: string | undefined): Actor;
   /** A turn ended (called off Session.endTurn): the api delivers what waits. */
@@ -73,6 +74,9 @@ export interface TapHost {
   copyPersonFiles?(files: Waiting[]): void;
 }
 
+/** Who did it: a Slack user (their Slack id) or an API actor. Absent: the session itself. */
+export type By = string | Actor;
+
 /** SessionHooks.api: what Session calls. */
 export interface SessionTap {
   event(e: HarnessEvent): void;
@@ -81,6 +85,8 @@ export interface SessionTap {
   /** A message sent while prompts are open (prompts.ts replyToPrompts), declining the asks named: its `message.received` seq. */
   replied(text: string, slackUser: string | undefined, declined: string[], from?: SentFrom, mentioned?: Mentioned): number;
   began(): void;
+  /** `session.updated` for the settings that changed since the log last said. */
+  syncSettings(by?: By): void;
   /** `silent`: as silence.ts judged it. `detail`: the harness's word for the failure, filtered (display.ts). */
   ended(failure?: string, silent?: boolean, detail?: string): void;
   readonly asks: Asks;
@@ -168,7 +174,7 @@ export class Tap implements SessionTap {
   /** A background subagent that ended while no turn ran: the harness may start one for it. */
   private woke?: string;
   private status: string;
-  private settingsNow: Record<string, string | null>;
+  private settings: SettingsLog;
   /** Why the running turn is being stopped, where the api asked. */
   cancelling?: 'interrupted' | 'withdrawn';
   private steers: { actor: Actor; seq: number; messageId?: string }[] = []; // delivered to the running turn, not yet taken: `turn.steered` waits for the next request
@@ -181,7 +187,7 @@ export class Tap implements SessionTap {
   ) {
     this.status = log.fold.status;
     this.anchors = new Anchors(() => this.cur?.id);
-    this.settingsNow = { ...log.fold.session().settings };
+    this.settings = new SettingsLog(log.fold.session().settings, () => h.settings(), (changes, actor) => this.append('session.updated', { changes }, null, actor));
     this.asks = new Asks({
       sessionId: log.sessionId,
       turnId: () => this.turnId(),
@@ -266,13 +272,8 @@ export class Tap implements SessionTap {
     this.status = to;
   }
 
-  /** `session.updated` for what changed since the journal last said (a Slack `!model`, or an API update). */
-  syncSettings(actor: Actor | null = null): number {
-    const now: Record<string, string | null> = this.h.settings();
-    const changes: Record<string, { from: string | null; to: string | null }> = {};
-    for (const k of ['model', 'effort', 'mode', 'speed']) if (now[k] !== this.settingsNow[k]) changes[k] = { from: this.settingsNow[k] ?? null, to: now[k] };
-    this.settingsNow = now;
-    return Object.keys(changes).length ? this.append('session.updated', { changes }, null, actor) : 0;
+  syncSettings(by?: By) {
+    this.settings.sync(typeof by === 'string' ? this.h.actorOf(by) : (by ?? null));
   }
 
   /** The running turn's id, opening one if none runs (an ask always belongs to a turn). */

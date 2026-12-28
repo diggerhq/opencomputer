@@ -39,7 +39,7 @@ import { close, type Compactor, type Gate, type Harness, type HarnessEvent, type
 import { claude } from './harness/claude/harness.js';
 import type { SessionStatus, ThreadInfo } from './thread.js';
 import { isSurface, SlackSurface, type Surface } from './api/surface.js';
-import type { SentFrom } from './api/tap.js';
+import type { By, SentFrom } from './api/tap.js';
 import { FOLD_AT, Timeline, tail } from './timeline.js';
 import { replyToPrompts } from './prompt-replies.js';
 import { permissionPrompt, prompts, questionPrompt } from './prompts.js';
@@ -126,7 +126,7 @@ export class Session {
   constructor(
     public info: SessionInfo,
     client: WebClient | Surface,
-    public persist: () => void,
+    private save: () => void,
     public hooks: SessionHooks = {},
     /** What runs the model: the session spec's harness (work 082), Claude Code by default. */
     readonly kind: HarnessKind = claude,
@@ -192,7 +192,7 @@ export class Session {
     const intro = this.intro();
     if (tier) {
       await intro; // the model switch answers below the intro
-      await switchModel(this, tier);
+      await switchModel(this, tier, from?.actor ?? userId);
       if (!typed && !(await files).length) return;
     }
     const named = mentioned === undefined ? typed : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned));
@@ -224,11 +224,11 @@ export class Session {
     if (this.addressed) this.timeline.open();
   }
 
-  async command(raw: string, _userId: string) {
+  async command(raw: string, userId: string) {
     this.shadow.cancel();
     const [cmd, ...rest] = raw.slice(1).trim().split(/\s+/);
     // A command that throws answers in the thread; otherwise the gateway would report it as "couldn't reach the session".
-    return runCommand(this, cmd, rest.join(' ')).catch((e) => this.say(`:warning: \`!${cmd}\` failed: ${e?.message ?? e}`));
+    return runCommand(this, cmd, rest.join(' '), userId).catch((e) => this.say(`:warning: \`!${cmd}\` failed: ${e?.message ?? e}`));
   }
 
   /** The session's model, else its harness's default tier (Claude's honours $MODEL). */
@@ -249,15 +249,15 @@ export class Session {
   get asks() { return this.hooks.api?.asks; }
 
   /** Stop the running turn; never fails. */
-  private stopTurn() {
-    return this.run && Effect.runPromise(this.run.harness.interrupt);
-  }
+  private stopTurn() { return this.run && Effect.runPromise(this.run.harness.interrupt); }
 
-  async setMode(mode: PermissionMode) {
+  persist(by?: By) { this.hooks.api?.syncSettings(by); this.save(); } // the one way `info` is kept, so no setting changes unlogged
+
+  async setMode(mode: PermissionMode, by?: By) {
     if (mode !== 'plan') this.info.modeBeforePlan = undefined;
     else if (this.info.mode !== 'plan') this.info.modeBeforePlan = this.info.mode;
     this.info.mode = mode;
-    this.persist();
+    this.persist(by);
     if (this.run) await Effect.runPromise(this.run.harness.setMode(mode));
     if (this.info.kind === 'channel') void this.updateContextBar();
   }

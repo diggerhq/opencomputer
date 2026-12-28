@@ -28,6 +28,7 @@ import { sessionNames } from './spec-view.js';
 import { START_THREAD_TOOL } from './spawn.js';
 import { POST_THREAD_TOOL } from './threads.js';
 import type { Surface } from './api/surface.js';
+import type { By } from './api/tap.js';
 import type { Reply } from './prompt-replies.js';
 import { answersByQuestion, type AskAnswer, type Asks, type AskStatus, type DeclineAnswer, type Resolution } from './api/asks.js';
 
@@ -46,7 +47,7 @@ export interface PromptHost {
   readonly silence: Pick<Silence, 'joined'>;
   /** Finalize the live message; what follows continues in a new one below. */
   rotate(): void;
-  persist(): void;
+  persist(by?: By): void;
   /** What may be shown of a call's input (display.ts). */
   readonly display: Pick<Display, 'input'>;
 }
@@ -191,7 +192,8 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
       host.patchTask(ask.id, { details: `${label}${who ? ` by ${who}` : ''}`, waiting: false });
       await host.thread.delete(ts, 'delete prompt');
     };
-    const act = async (value: string, user?: string, by?: string) => {
+    const act = async (value: string, user?: string, from?: Resolution) => {
+        const by = from && nameOf(from);
         if (value === 'allow' && !isPlan) return finish({ behavior: 'allow', updatedInput: input }, 'allowed', user, by);
         if (value === 'always')
           return finish({ behavior: 'allow', updatedInput: input, remember: true }, `allowed for session`, user, by);
@@ -200,7 +202,7 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
         if (mode) {
           host.info.mode = mode as SessionInfo['mode'];
           host.info.modeBeforePlan = undefined;
-          host.persist();
+          host.persist(user ?? from?.actor);
           return finish(
             {
               behavior: 'allow',
@@ -246,8 +248,8 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
       if (r.how === 'dismissed') return void finish({ behavior: 'deny', message: r.message ? `The user dismissed this and said: ${r.message}` : 'The user denied this action.' }, 'dismissed', undefined, nameOf(r));
       const a = r.answer as Extract<AskAnswer, { decision: unknown }>;
       if (a.decision === 'deny' && a.message) return void declined(a.message, undefined, nameOf(r));
-      if (isPlan && a.mode) return void act(`mode:${a.mode}`, undefined, nameOf(r));
-      void act(a.decision === 'always' && isPlan ? 'accept' : a.decision, undefined, nameOf(r));
+      if (isPlan && a.mode) return void act(`mode:${a.mode}`, undefined, r);
+      void act(a.decision === 'always' && isPlan ? 'accept' : a.decision, undefined, r);
     });
   });
 }

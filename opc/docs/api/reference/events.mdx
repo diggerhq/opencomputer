@@ -49,7 +49,7 @@ Deltas reach clients subscribed to a session's `deltas:` stream on [Live](https:
 | --- | --- | --- |
 | `session.created` | Always the first event | `title`, `origin`, `settings` |
 | `session.status_changed` | The [status](/api/model#sessions) changed | `from`, `to` |
-| `session.updated` | Someone changed the title, settings, `archived` or `metadata`, or allowing a plan changed the mode | `changes`: `{ field: { from, to } }` for each changed field |
+| `session.updated` | The title, settings, `archived` or `metadata` changed: through the API, by a command such as `!model` in Slack, or by allowing a plan, which changes the mode. `actor` is who changed it, or `null` when no person did, such as when the session moves to another model because its own was refused | `changes`: `{ field: { from, to } }` for each changed field |
 | `session.compacting` | A compaction started. A delta, not recorded, sent when the agent reports it. | `{}` |
 | `session.compaction_started` | A compaction started inside a turn, which waits for it: over at `session.compacted`, or at the turn's next block, tool call or end when it failed or was stopped | `{}` |
 | `session.compacted` | The conversation was summarized | `beforeTokens`, `afterTokens`, `auto`: `true` when the agent compacted on its own |

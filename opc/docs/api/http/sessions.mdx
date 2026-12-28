@@ -142,7 +142,7 @@ curl -s -X PATCH "$API/sessions/cs_7f3a9k2m4q8r1t6v" -H "x-api-key: $OPENCOMPUTE
 | `archived` | At once. `true` hides the session from lists unless they ask for `archived`. A new message sets it back to `false`. |
 | `metadata` | At once. Merged into the session's `metadata`: keys you send are set, a key sent as `null` is removed. Limits as for [create](#create-a-session). |
 
-Fields you leave out are not changed. The response is `{ "session": …, "seq" }` after the change, and a `session.updated` event records who changed what. While your computer is down, a change to `archived` or `metadata` still applies, but records no `session.updated` and does not move `seq`.
+Fields you leave out are not changed. The response is `{ "session": …, "seq" }` after the change, and `session.updated` events, one or more, record who changed what. While your computer is down, a change to `archived` or `metadata` still applies, but records no `session.updated` and does not move `seq`.
 
 Changing `model` resets `effort` to the new model's default when the current effort is not one of its `efforts`. The response shows the result.
 

@@ -57,5 +57,7 @@ describe('approving a plan', () => {
     expect(ask.approval.alwaysAllows).toBe(before === 'bypassPermissions' ? null : 'acceptEdits');
     expect((await w.call('asks.answer', { askId: ask.id, answer: { decision } })).error).toBeUndefined();
     expect(w.t.sess.info.mode).toBe(after);
+    // The log says so at once, with who allowed it.
+    expect(w.of('session.updated').at(-1)).toMatchObject({ actor: { id: ANN_CTX.actor.id }, data: { changes: { mode: { from: 'plan', to: after } } } });
   });
 });
