@@ -110,7 +110,15 @@ export const CATALOG = {
   // revoked|failed|rejected|unconfigured; `tries` actor calls (retryable errors again, up to 3; the stale-link retry). Unverified requests carry only `reason`
   // and `skipped` (how many this isolate did not send since its last). duration_ms: received → result. An actor call that
   // hangs until the isolate or its waitUntil ends leaves no row.
-  'slack.delivery': gateway('route', 'result', 'reason', 'kind', 'surface_event_id', 'tries', 'redelivery', 'redelivery_reason', 'skipped', 'error'),
+  // `dm`: a direct message to the app (Slack's channel_type im), so one that never became a turn can be told apart.
+  'slack.delivery': gateway('route', 'result', 'reason', 'kind', 'dm', 'surface_event_id', 'tries', 'redelivery', 'redelivery_reason', 'skipped', 'error'),
+  // One per Slack message the actor accepted, once it is settled (work 216; actors/slack/durable-object.ts): `result`
+  // turn (SessionLog took it: started or queued; with session_key) | command | ignored | refused | failed (the queue gave
+  // up). `reason`: ignored other_team|not_addressed|empty|duplicate; refused not_member|forbidden|inbox_full|
+  // use_conversation|not_found|idempotency_conflict|session_<code>; command the command; failed gave_up. Codes outside
+  // [a-z0-9_] are `other`. `addressed` dm|mention|thread (a reply in a thread the app runs)|none. `surface_event_id`
+  // joins it to `slack.delivery`. Never text, channel or person.
+  'message.handled': gateway('result', 'reason', 'addressed', 'surface_event_id'),
   // Queued in the organization's object (team lookup, RPC and object wake since `received_at`);
   // `ack`: the working status was started here. `queue.started` − this is the queue's delay (inline drain or alarm).
   'message.accepted': gateway('ack'),
