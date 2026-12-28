@@ -40,13 +40,19 @@ export interface EdgeRequestFacts {
   auth: EdgeAuth;
   via: "key" | "dashboard" | "app" | "none";
   upstream: "blue" | "wire" | "edge";
+  /**
+   * Which mount took the request: `api` the computer API (API keys, dashboard,
+   * app), `v1` the generic `/api/managed-agents/v1/computer/...` mount, `slack`
+   * Slack's own calls, `connect` the credential-less connect pages.
+   */
+  door: "api" | "v1" | "slack" | "connect";
   rateLimited: boolean;
   orgId?: string;
   keyId?: string;
 }
 
-export function newEdgeRequestFacts(now = Date.now()): EdgeRequestFacts {
-  return { started: now, auth: "none", via: "none", upstream: "edge", rateLimited: false };
+export function newEdgeRequestFacts(now = Date.now(), door: EdgeRequestFacts["door"] = "api"): EdgeRequestFacts {
+  return { started: now, auth: "none", via: "none", upstream: "edge", door, rateLimited: false };
 }
 
 const POST_TIMEOUT_MS = 5_000;
@@ -61,7 +67,12 @@ export function edgeTelemetryEnabled(env: EdgeTelemetryEnv): boolean {
 /** The route family of a computer API suffix (`/computer/...`), as blue's `httpapi.request` names them. */
 export function computerApiRouteFamily(suffix: string): string {
   const parts = suffix.split("/").filter(Boolean); // ["computer", ...]
-  const [, first, , third] = parts;
+  const [, first, second, third] = parts;
+  if (first === "slack") {
+    return second === "callback" || second === "events" || second === "interactivity" ? `slack_${second}` : "other";
+  }
+  if (first === "connect") return "connect";
+  if (first === "agent" && second === "connect") return "agent_connect";
   if (first === "me") return parts.length === 2 ? "me" : "secrets";
   if (first === "tickets") return "tickets";
   if (first === "secrets" || first === "organization") return "secrets";
@@ -150,6 +161,7 @@ export function edgeRequestEvent(
     method: METHODS.has(method) ? method : "other",
     status,
     upstream: facts.upstream,
+    door: facts.door,
     auth: facts.auth,
     via: facts.via,
     rate_limited: facts.rateLimited,
@@ -195,6 +207,29 @@ export function reportEdgeRequest(
     ctx.waitUntil(post(env, line).catch(() => {}));
   } catch {
     // Telemetry never fails the request.
+  }
+}
+
+/**
+ * Runs one computer request and reports it, whatever it answers or throws.
+ * `suffix` is the path after `/api/managed-agents`, without `/v1`; only its
+ * route family and a `cs_` session id reach the event, never the path itself.
+ */
+export async function reportedEdgeCall(
+  env: EdgeTelemetryEnv,
+  ctx: { waitUntil(p: Promise<unknown>): void } | undefined,
+  req: Request,
+  suffix: string,
+  door: EdgeRequestFacts["door"],
+  call: (facts: EdgeRequestFacts) => Promise<Response>,
+): Promise<Response> {
+  const facts = newEdgeRequestFacts(Date.now(), door);
+  let response: Response | null = null;
+  try {
+    response = await call(facts);
+    return response;
+  } finally {
+    reportEdgeRequest(env, ctx, req, suffix, facts, response);
   }
 }
 

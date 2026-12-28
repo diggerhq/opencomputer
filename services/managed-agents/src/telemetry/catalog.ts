@@ -369,10 +369,15 @@ export const CATALOG = {
     'kind', 'via', 'result', 'reason', 'code', 'op', 'key_id', 'kv_gets', 'kv_ms', 'tunnel_ms', 'tunnel_status',
   ),
   // One per api-edge computer-API request (opencomputer cloudflare-workers/api-edge, Q4): route family as above,
+  // plus slack_callback|slack_events|slack_interactivity|connect|agent_connect for the Slack and connect mounts;
   // status, duration_ms = the edge's time to the response headers; upstream blue|wire|edge (answered here); blue_ms
   // from blue's Server-Timing; auth ok|missing|invalid|conflicting|project_key|not_member|origin|key_required|
-  // disabled|none; via key|dashboard|none; rate_limited: the per-key limit refused it; key_id: the API key row id.
-  'edge.request': edge('route', 'method', 'status', 'upstream', 'blue_ms', 'auth', 'via', 'rate_limited', 'key_id'),
+  // disabled|scope|none; via key|dashboard|none; rate_limited: the per-key limit refused it; key_id: the API key row
+  // id; door api (the computer API) | v1 (the generic /api/managed-agents/v1/computer mount) | slack (Slack's own
+  // calls) | connect (the connect pages).
+  'edge.request': edge(
+    'route', 'method', 'status', 'upstream', 'blue_ms', 'auth', 'via', 'rate_limited', 'key_id', 'door',
+  ),
   // Billing funnel (work 086; opencomputer api-edge src/billing_events.ts), also sent to PostHog
   // under the same names. trial_started at org creation: plan_intent pro|max from the signup's `?plan=`, via
   // browser|cli. work_minutes_recorded per segment tracked to Autumn: minutes, surface computer|automation, plan
