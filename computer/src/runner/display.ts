@@ -18,11 +18,11 @@
 //   is news too (the turn began, the session is not idle);
 // - records that carry a whole string (`text`, `thinking`, a subagent's
 //   `doing`) pass the same filters at once;
-// - a call's input passes the guard and the secrets, every string of it whole,
-//   before any reader shortens one (a title cut through a value would show its
-//   beginning). Its reminder spans stay: it may be a file's content. While it
-//   is still being written, who shows a string of it uses `whole`
-//   (api/preparing.ts);
+// - a call's input and its output pass the guard and the secrets, every string
+//   whole, before any reader shortens one (a title or an output cut through a
+//   value would show part of it). Their reminder spans stay: they may be a
+//   file's content. While an input is still being written, who shows a string
+//   of it uses `whole` (api/preparing.ts);
 // - a copy of the prompt is counted once: a block's whole record repeats what
 //   its deltas were counted for.
 
@@ -62,6 +62,8 @@ export class Display {
         return [{ ...e, delta: this.whole(e.delta, !this.streamed.delete(e.t)) }];
       case 'tool':
         return [{ ...e, input: strings(e.input, (s) => this.kept(s)) }];
+      case 'tool_result':
+        return [{ ...e, output: this.kept(e.output) }];
       case 'task':
         return [e.doing ? { ...e, doing: this.whole(e.doing) } : e];
       default:

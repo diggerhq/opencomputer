@@ -102,6 +102,22 @@ it('a call whose title is cut through a value shows none of it, in the log or in
   for (let n = 4; n <= VALUE.length; n++) expect(all.includes(`Bearer ${VALUE.slice(0, n)}`)).toBe(false);
 });
 
+it('a call\'s output cut through a value shows none of it, in the log or in Slack', async () => {
+  const w = await world();
+  const { TOOL_JSON_MAX } = await import('./tap.js');
+  // The log keeps the output's beginning and Slack its last 240 characters: both cuts fall inside a value.
+  const head = `${'x'.repeat(TOOL_JSON_MAX - 12)}${VALUE}`;
+  const output = `${head}${'y'.repeat(300)}${VALUE}${'z'.repeat(240 - 12)}`;
+  await w.t.feed({ t: 'tool', id: 'c1', name: 'Bash', input: { command: 'env' } }, { t: 'tool_result', id: 'c1', ok: false, output }, w.T.done());
+  const all = JSON.stringify([w.got, w.log.journal.read(0, 1000), w.rec]);
+  expect(JSON.stringify(w.rec)).toContain('z'.repeat(200)); // Slack does show the output's end
+  expect(all).toContain('[secret:DEMO');
+  for (let n = 4; n < VALUE.length; n++) {
+    expect(all.includes(`x${VALUE.slice(0, n)}`)).toBe(false);
+    expect(all.includes(`${VALUE.slice(-n)}z`)).toBe(false);
+  }
+});
+
 it('nothing of them is shown wherever a delta ends, and a copy of the prompt is counted once', async () => {
   const { Display } = await import('../display.js');
   const { SessionSecrets } = await import('../session-secrets.js');
