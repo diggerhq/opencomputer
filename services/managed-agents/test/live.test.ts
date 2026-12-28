@@ -461,8 +461,8 @@ describe("Live: a viewer that does not read (design 029, 3.5)", () => {
         await c.next("subd");
       }
     }
-    const publish = (offset: number, blockId = "b1", whole = false) =>
-      live.publish("deltas:cs_slow", { epoch: 1, deltas: [{ type: "message.delta", turnId: "tn_1", data: { blockId, text: "x" }, offset, ...(whole ? { whole: true } : {}) }] });
+    const publish = (offset: number, blockId = "b1", whole = false, text = "x") =>
+      live.publish("deltas:cs_slow", { epoch: 1, deltas: [{ type: "message.delta", turnId: "tn_1", data: { blockId, text }, offset, ...(whole ? { whole: true } : {}) }] });
     const offsets = async (c: Client) => {
       await c.sync();
       return c.frames.flatMap((f) => (f.t === "delta" ? [f.whole ? "whole" : f.offset] : []));
@@ -494,6 +494,15 @@ describe("Live: a viewer that does not read (design 029, 3.5)", () => {
     expect(await offsets(slow)).toEqual([0, 3, "whole"]);
 
     expect(await offsets(healthy)).toEqual([0, 1, 2, 3, "whole", "whole", "whole"]);
+
+    // A whole block Live still holds does not put its reader behind; as much of deltas does.
+    await holds(0);
+    await publish(0, "b1", true, "x".repeat(10_000));
+    await holds(DELTA_BACKLOG_BYTES + 10_000);
+    await publish(10_000);
+    await holds(DELTA_BACKLOG_BYTES + 11_000);
+    await publish(10_001);
+    expect((await offsets(slow)).slice(3)).toEqual(["whole", 10_000]);
     expect(slow.closed).toBeNull();
   });
 });
