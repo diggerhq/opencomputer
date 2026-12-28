@@ -2,9 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Heard } from "../../../computer/contracts/slack/thread-fold.js";
 import { fresh, sender, Show, type Saved, type ShowInput } from "../src/actors/thread-writer/show.js";
+import { LOST, oweLost, type LostRecord } from "../src/actors/thread-writer/lost.js";
 import { named, SlackPlace } from "../src/actors/thread-writer/slack-thread.js";
 import { SlackApiError, type slackRequest } from "../src/channels/slack-api.js";
 import { Dispatch, dispatchTable } from "../src/durable/dispatch.js";
+import { migrate } from "../src/durable/migrations.js";
+import { owed } from "../src/durable/outbox.js";
 import { sqlite } from "./fixtures/sqlite.js";
 
 /**
@@ -14,7 +17,7 @@ import { sqlite } from "./fixtures/sqlite.js";
  */
 
 /**
- * `refuse`: Slack takes it never; `lost`: it lands and the answer is lost at once; `slow`: the same, known only when the request times out; `behind`:
+ * `refuse`: Slack does not take it; `lost`: it lands and the answer is lost at once; `slow`: the same, known only when the request times out; `behind`:
  * the answer is lost and it lands 3 s after; `dropped`: it never lands; `evict`, `newer`: the object goes, or another
  * generation takes the thread, while the call is out.
  */
@@ -151,8 +154,8 @@ class Thread {
   found: string[] = [];
   evictions = 0;
   stored = true;
-  /** What the session's log was told is not in the thread, by key; and how many times telling it fails first. */
-  told: Record<string, unknown> = {};
+  /** What the session's host was asked to record, each time it was asked, and how many times it takes nothing first. */
+  readonly recorded: LostRecord[] = [];
   deaf = 0;
   /** When the writer asked for a file's bytes. */
   readonly asks: number[] = [];
@@ -170,7 +173,7 @@ class Thread {
 
   constructor(session: object = {}) {
     this.kept = { saved: JSON.stringify(fresh({ session: { cwd: "/w", mode: "default", ...session } })), cursor: 0 };
-    dispatchTable(this.sql);
+    migrate(this.sql, [dispatchTable]);
     this.slack.on = {
       evict: () => {
         this.evictions += 1;
@@ -222,13 +225,23 @@ class Thread {
       generation: this.generation,
       stored: async () => (this.asks.push(Date.now()), this.stored ? new Response("bytes").body : null),
       lost: async (key, lost) => {
-        this.told[key] = lost;
-        if (this.deaf-- > 0) throw new Error("the answer was lost");
+        const outcome = oweLost(this.sql, { org: "org_1", session: "ses_a", surface: "srf_1" }, key, lost);
+        this.tell();
+        return outcome;
       },
     });
     this.show = new Show(JSON.parse(this.kept.saved) as Saved, { send });
     this.shows.push(this.show);
     this.missed = true;
+  }
+
+  /** The object's outbox, on its alarm until it is empty. */
+  private tell() {
+    const take = async (_call: string, body: unknown) => {
+      this.recorded.push(body as LostRecord);
+      if (this.deaf-- > 0) throw new Error("invalid_request");
+    };
+    void owed.run(this.sql, take, Date.now(), () => {}).then(() => owed.pending(this.sql, LOST) && setTimeout(() => this.tell(), 60_000));
   }
 
   /** The log as the feed gives it, `ms` apart; then time for all of it to end. */
@@ -363,13 +376,18 @@ describe("a thread, from the log to Slack", () => {
     expect(t.slack.faults["agents.conversations.setProperties"]).toEqual([]);
   });
 
-  it("a file Slack refuses is said to the log, again until it is taken, and what follows is not held back", async () => {
+  it("a file Slack refuses is told to the session until the host takes it, however long, and holds nothing back", async () => {
     const t = new Thread();
-    t.deaf = 2;
+    t.deaf = 12;
     t.slack.faults = { "files.completeUploadExternal": ["refuse"] };
     expect(await t.play(turn())).toEqual([w(1, 20), w(21, 40)]);
-    expect(Object.values(t.told)).toEqual([{ what: "file", code: "restricted_action", ref: "at_a.png" }]);
-    expect(t.deaf).toBe(-1);
+    expect(t.recorded).toHaveLength(13);
+    expect(new Set(t.recorded.map((r) => JSON.stringify(r))).size).toBe(1);
+    expect(t.recorded[0]).toMatchObject({
+      org: "org_1",
+      idempotencyKey: expect.stringMatching(/^ses_a\/file\./),
+      params: { sessionId: "ses_a", type: "delivery.failed", data: { surfaceId: "srf_1", item: { kind: "file", id: "at_a.png" }, code: "restricted_action" } },
+    });
   });
 
   it("a post of the platform's own goes between, once", async () => {

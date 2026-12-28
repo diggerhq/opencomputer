@@ -13,6 +13,7 @@ import type { TelemetryEnv } from "../../telemetry/gateway.js";
 import { emitter } from "../../telemetry/log-emitter.js";
 import { slackOf, type ActorEnv } from "../addresses.js";
 import { THREAD_GROUP, type ThreadOpen, type ThreadPost, type ThreadState, type ThreadWriterRpc } from "./contract.js";
+import { LOST } from "./lost.js";
 import { named, SlackPlace } from "./slack-thread.js";
 import { STEPS, bind, holds, read } from "./store.js";
 
@@ -66,7 +67,9 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     return owed
       .run(
         this.sql,
-        async (_call, body) => {
+        async (owes, body) => {
+          // The host's build that records `delivery.failed` is not out (029, S3), and an older one refuses it: kept until then.
+          if (owes === LOST) throw new Error("no host records delivery.failed yet");
           const { org, thread, method, args, key } = body as ThreadPost;
           const call = { method, args };
           const refused = await this.to(org, thread).dispatch.owed(key === undefined ? call : named(call, `post:${key}`), key === undefined ? undefined : `post:${key}`);

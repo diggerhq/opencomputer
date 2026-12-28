@@ -25,8 +25,11 @@ export interface Owed {
   body?: unknown;
   /** Not before this time (ms). Default: now. */
   at?: number;
-  /** The caller's own waits between tries, ms; default about a day (BACKOFF_MS). Past its last step the call goes to the dead list. */
-  schedule?: number[];
+  /**
+   * The caller's own waits between tries, ms; default about a day (BACKOFF_MS). Past its last step the call goes to the
+   * dead list. `every`: tried that often without end, and never set aside.
+   */
+  schedule?: number[] | { every: number };
 }
 
 /** A call that ran out of tries (spec 18.6): set aside, its group moved on. */
@@ -174,8 +177,8 @@ async function sendGroup(sql: Sql, group: string, send: (call: string, body: unk
       sql.exec("DELETE FROM _owed WHERE n = ?", row.n);
     } catch (error) {
       const tries = row.tries + 1;
-      const schedule = row.schedule ? (JSON.parse(row.schedule) as number[]) : null;
-      const step = schedule ? schedule[tries - 1] : tries < BACKOFF_TRIES ? (BACKOFF_MS[tries - 1] ?? BACKOFF_REST_MS) : undefined;
+      const schedule = row.schedule ? (JSON.parse(row.schedule) as NonNullable<Owed["schedule"]>) : null;
+      const step = schedule ? (Array.isArray(schedule) ? schedule[tries - 1] : schedule.every) : tries < BACKOFF_TRIES ? (BACKOFF_MS[tries - 1] ?? BACKOFF_REST_MS) : undefined;
       // A peer that said when to come back (a rate limit's Retry-After) is not asked sooner; the schedule still ends the call.
       const wait = step === undefined ? undefined : Math.max(step, retryAfterOf(error));
       if (wait === undefined) {

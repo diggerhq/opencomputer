@@ -28,6 +28,10 @@ export interface ShowOptions {
   send(call: Call): Promise<Outcome>;
   /** Nothing is shown as running and no call is out. */
   idle?(): void;
+  /** An input was folded and its calls sent: the end of each `give`. */
+  gave?(): void;
+  /** The state was kept before text that may have gone out since: open messages are left as they are until the fold has what they show (the fold's `woken`, `hold`). */
+  hold?: boolean;
   now?: () => number;
 }
 
@@ -49,7 +53,7 @@ export class Show {
     this.wasIdle = false;
     // Appends and stops cannot be sent twice: the fold ends those streams and writes the messages whole.
     for (const call of saved.calls) if (!(call.to === "message" && (call.intent.op === "append" || call.intent.op === "stop"))) this.send(call);
-    this.give({ type: "woken" });
+    this.give({ type: "woken", ...(o.hold ? { hold: true as const } : {}) });
   }
 
   give(input: ShowInput): void {
@@ -60,6 +64,7 @@ export class Show {
     const idle = !this.fold.busy && this.fold.closer.length === 0 && this.out.size === 0;
     if (idle && !this.wasIdle) this.o.idle?.();
     this.wasIdle = idle;
+    this.o.gave?.();
   }
 
   /** Keep both in one commit with the cursor of the last event given. */
@@ -102,8 +107,8 @@ export interface SenderOptions {
   generation: number;
   /** The bytes of one of the session's attachments, or null while they are not stored. */
   stored(attachment: string): Promise<ReadableStream | null>;
-  /** Tell the session's log that something is not in the thread, once under `key`. Throws when it may not have been taken. */
-  lost(key: string, lost: Lost): Promise<void>;
+  /** Tell the session's log, once under `key`, that a call failed for good and what it carried is not shown. */
+  lost(key: string, lost: Lost): Promise<Outcome>;
 }
 
 /** Send the fold's calls to the thread. */
@@ -116,10 +121,7 @@ export function sender({ dispatch, slack, thread, session, generation, stored, l
     const { id, title, starter } = session();
     /** The fold names things within its session; the thread may show another later. */
     const keyed = (name: string) => `${id}/${name}`;
-    if (call.to === "log") {
-      // Beside the queue: the log holds no message back.
-      return dispatch.apart(() => lost(keyed(call.key), call.lost).then(() => ({ did: "done" as const }), () => ({ did: "unknown" as const, code: "log" })), generation);
-    }
+    if (call.to === "log") return lost(keyed(call.key), call.lost);
     if (call.to === "file") {
       const { file } = call;
       if (call.op === "upload") return dispatch.apart(slack.upload(file, () => stored(file.attachment.id)), generation);

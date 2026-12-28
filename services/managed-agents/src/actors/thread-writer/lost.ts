@@ -1,0 +1,32 @@
+// What Slack would not take, told to the session (design 029, "S3: the fact for what could not be shown"): the fold's
+// `to: "log"` calls. The machine is the log's one writer, so it is asked to record the fact (`host.record`), from
+// the outbox: the fact outlives this object, and is sent until it is taken.
+
+import type { Lost } from "../../../../../computer/contracts/slack/thread-fold.js";
+import type { Outcome } from "../../durable/dispatch.js";
+import { owed } from "../../durable/outbox.js";
+import type { Sql } from "../../durable/sql.js";
+
+/** The outbox's name for these calls: a group of their own, so that they and the thread's posts do not wait for each other. */
+export const LOST = "lost";
+const EVERY_MS = 60_000;
+
+const KIND = { reply: "message", file: "file", card: "card", ask: "ask", note: "notice" } as const satisfies Record<Lost["what"], string>;
+
+/** A `host.record` call. Said again under the same `idempotencyKey` it records nothing new. */
+export interface LostRecord {
+  org: string;
+  idempotencyKey: string;
+  params: { sessionId: string; type: "delivery.failed"; data: { surfaceId: string; item: { kind: (typeof KIND)[Lost["what"]]; id: string | null }; code: string } };
+}
+
+/** Owe the session the fact, once under `key` (the sender's `lost`). It is kept when this returns, so the fold is through with it. Run the outbox after. */
+export function oweLost(sql: Sql, to: { org: string; session: string; surface: string }, key: string, lost: Lost): Outcome {
+  const body: LostRecord = {
+    org: to.org,
+    idempotencyKey: key,
+    params: { sessionId: to.session, type: "delivery.failed", data: { surfaceId: to.surface, item: { kind: KIND[lost.what], id: lost.ref ?? null }, code: lost.code ?? "unknown" } },
+  };
+  owed.add(sql, { group: LOST, key: `${LOST}:${key}`, call: LOST, body, schedule: { every: EVERY_MS } });
+  return { type: "done" };
+}
