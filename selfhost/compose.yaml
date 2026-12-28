@@ -56,6 +56,11 @@ services:
       ATTACHMENTS_S3_ACCESS_KEY_ID: ${ATTACHMENTS_S3_ACCESS_KEY_ID:-}
       ATTACHMENTS_S3_SECRET_ACCESS_KEY: ${ATTACHMENTS_S3_SECRET_ACCESS_KEY:-}
       ATTACHMENTS_S3_REGION: ${ATTACHMENTS_S3_REGION:-}
+      # Leave unset. A stand-in for Slack's Web API, for a test (the host's selfhost.env takes the same name for
+      # the runner), and the gateway's own telemetry, both or neither. selfhost/gateway/seams.mjs.
+      SP_SLACK_API_URL: ${SP_SLACK_API_URL:-}
+      TINYBIRD_API_URL: ${TINYBIRD_API_URL:-}
+      TINYBIRD_APPEND_TOKEN: ${TINYBIRD_APPEND_TOKEN:-}
     volumes:
       # Durable Objects, D1, R2 and KV state, the generated keys and the host token.
       - gateway-data:/data
