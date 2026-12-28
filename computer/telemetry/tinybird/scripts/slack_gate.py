@@ -270,7 +270,12 @@ def parity(shadow: list[dict]) -> tuple[list[str], int]:
     off = sum(1 for r in got if r["missing"] or r["extra"] or r["differ"])
     if not rows:
         rows = [["`turns`", "", "", "0", "", "", ""]]
-    return table(["Measure (`slack_shadow`)", "Start", "Split", "n", "Missing", "Extra", "Differ"], rows, 3), off
+    lines = table(["Measure (`slack_shadow`)", "Start", "Split", "n", "Missing", "Extra", "Differ"], rows, 3)
+    skipped = sum(r["n"] for r in got if r["measure"] == "text" and r["split"] == "not compared")
+    if skipped:
+        noun = "block" if skipped == 1 else "blocks"
+        lines.append(f"\nText parity: {skipped} {noun} not compared because the calls do not record both end offsets.")
+    return lines, off
 
 
 def cohort(name: str, source: str, params: dict, seconds: list[tuple[str, str, str]] | None = None, sent: int | None = None) -> tuple[str, bool, dict]:

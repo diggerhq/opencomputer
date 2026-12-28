@@ -193,5 +193,22 @@ setup = [runner("", 1050, m, key="cs_1") for m in ("chat.postMessage", "agents.s
 personal = [started("tn_person", 7000, key="cs_person"), runner("tn_person", 7020, "chat.postMessage", key="cs_person")]
 same("ignore setup writes and a private turn", measures(bare + [identified] + setup + personal, **begin),
      measures(bare + [identified], **begin))
+# A stop can finish the preceding block without reporting its final offset.
+def spanning(last=8, leading=True):
+    stop = runner("span", 1400, "chat.stopStream", "b2", 8)
+    stop["data"] = json.dumps(json.loads(stop["data"]) | {"first_item": "b1", "first_offset": 547})
+    calls = [runner("span", 1200, "chat.appendStream", "b1", 547), shadow("span", 1210, "chat.appendStream", "b1", 545)]
+    return [started("span", 1000), *(calls if leading else []), stop, shadow("span", 1410, "chat.stopStream", "b2", last)]
+
+
+def parity(events):
+    return {r["split"]: (r["n"], r["missing"], r["extra"], r["differ"]) for r in measures(events) if r["measure"] == "text"}
+
+
+cut = {"not compared": (1, 0, 0, 0), "": (1, 0, 0, 0)}
+same("different intermediate cuts are not final offsets", parity(spanning()), cut)
+same("a block named only by first_item stays visible", parity(spanning(leading=False)), cut)
+same("the last block can still differ", parity(spanning(last=7)), cut | {"": (1, 0, 0, 1)})
+same("arrival order does not choose the last block", parity(spanning()[::-1]), cut)
 print(f"{failed} FAILED" if failed else "all passed")
 sys.exit(1 if failed else 0)
