@@ -82,7 +82,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT $__timeInterval(sent_at) AS time, quantileIf(0.5)(first_visible_ms, outcome != 'silent' AND path = 'warm') AS `p50 warm`, quantileIf(0.95)(first_visible_ms, outcome != 'silent' AND path = 'warm') AS `p95 warm` FROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) GROUP BY time ORDER BY time"
+          "rawSql": "SELECT $__timeInterval(sent_at) AS time, quantileIf(0.5)(first_visible_ms, outcome != 'silent' AND NOT self_opened AND path = 'warm') AS `p50 warm`, quantileIf(0.95)(first_visible_ms, outcome != 'silent' AND NOT self_opened AND path = 'warm') AS `p95 warm` FROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) GROUP BY time ORDER BY time"
         }
       ],
       "interval": "1h",
@@ -265,7 +265,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT $__timeInterval(sent_at) AS time, quantileIf(0.5)(first_visible_ms, outcome != 'silent' AND path = 'new') AS `p50 new`, quantileIf(0.95)(first_visible_ms, outcome != 'silent' AND path = 'new') AS `p95 new`, quantileIf(0.5)(first_visible_ms, outcome != 'silent' AND path = 'resume') AS `p50 resume`, quantileIf(0.95)(first_visible_ms, outcome != 'silent' AND path = 'resume') AS `p95 resume` FROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) GROUP BY time ORDER BY time"
+          "rawSql": "SELECT $__timeInterval(sent_at) AS time, quantileIf(0.5)(first_visible_ms, outcome != 'silent' AND NOT self_opened AND path = 'new') AS `p50 new`, quantileIf(0.95)(first_visible_ms, outcome != 'silent' AND NOT self_opened AND path = 'new') AS `p95 new`, quantileIf(0.5)(first_visible_ms, outcome != 'silent' AND NOT self_opened AND path = 'resume') AS `p50 resume`, quantileIf(0.95)(first_visible_ms, outcome != 'silent' AND NOT self_opened AND path = 'resume') AS `p95 resume` FROM (SELECT * FROM turns WHERE $__timeFilter(sent_at) AND NOT synthetic LIMIT 1 BY turn_id) GROUP BY time ORDER BY time"
         }
       ],
       "interval": "1h",
