@@ -17,9 +17,11 @@
 // Folded so far: reply text, step cards, thinking cards, a long turn's
 // history, the close and its footer, a message that rotates, the session's
 // status, asks, the agents panel, files, cards, a compaction's card, a code channel's
-// context bar. Not yet: notes, a
-// compaction's card, a turn no person is in (it is shown as it comes here,
-// never withheld).
+// context bar, a turn no person is in (withheld until one is, or it ends
+// having said something), the note for a message held behind a running step,
+// the notice of a harness that died under a turn. Not yet: the agents panel
+// and what is shown below in a withheld turn, a turn refused for credits
+// before it did anything, a command's answer (not the machine's, design 029).
 //
 // Invariants:
 // - every id it mints is numbered in the order of its inputs, and a message is
@@ -32,13 +34,13 @@
 
 import { type Agent, type AgentRecord, headline, heardOf, panelBlocks, started } from './agents-panel.js';
 import { type ContextBarItem, contextBar } from './context-bar.js';
-import { approvalPrompt, decidedPlan, MODE_LABEL, PLAN_TITLE, previewFor, type Question, questionPrompt } from './ask-prompts.js';
+import { approvalPrompt, decidedPlan, MODE_LABEL, PLAN_TITLE, previewFor, type Question, questionBlocks, questionPrompt } from './ask-prompts.js';
 import type { SlackFile } from './file-calls.js';
 import { historyBlocks, summarize } from './history.js';
 import { taskKey } from './message-render.js';
 import { type Block, cards, endsWithText, type Input as WriterInput, type Intent, isEmpty, isFull, openTasks, step as write, type Task, type Writer, writer } from './message-writer.js';
 import { type Held, held, show, SILENT, unmarked } from './silent.js';
-import { fmtDuration, isThinking, OPENING, rollup, tail } from './step-cards.js';
+import { fmtDuration, HELD_STEER_MS, isThinking, OPENING, rollup, stillIn, tail } from './step-cards.js';
 import { bashDetails, COMPACTING, compactedTitle, editStats, fmtStatus, HIDDEN_TOOLS, NOT_WORK, POST_CARD_TOOL, SEND_FILE_TOOL, summarizeOutput, todoDetails, toolTitle } from './tool-titles.js';
 
 /** A thinking block shows its card after this long. */
@@ -72,7 +74,9 @@ export type Heard =
   | { t: 'thinking'; delta: string }
   | { t: 'tool'; id: string; name: string; input: unknown; parent?: string }
   | { t: 'tool_result'; id: string; ok: boolean; output: string }
-  | { t: 'turn_ended'; reason: 'done' | 'interrupted' | 'error'; detail?: string; costTotalUsd?: number }
+  | { t: 'turn_ended'; reason: 'done' | 'interrupted' | 'error'; detail?: string; costTotalUsd?: number; /** The harness died: its last word. */ last?: string }
+  /** The model took the messages sent into its turn. */
+  | { t: 'steered' }
   /** A subagent started, moved on or ended. They outlive the turn that started them. */
   | ({ t: 'task' } & AgentRecord)
   /** The agent shared a file (the journal's `attachment.shared`, in its shape). */
@@ -82,7 +86,8 @@ export type Heard =
   /** The harness began compacting the conversation; `end`: it reached the boundary, with the context it compacted. */
   | { t: 'compaction'; phase: 'start' | 'end'; before?: number }
   /** An ask was opened (the journal's `ask.opened`; the runner makes it itself): an approval of call `call`, or questions. `remembers`: what `Allow for this session` would allow. */
-  | { t: 'ask'; id: string; approval?: { tool: string; call: string; input: unknown; title: string; remembers?: string | null }; questions?: Question[] }
+  | { t: 'ask'; id: string; approval?: { tool: string; call: string; input: unknown; title: string; note?: string; remembers?: string | null }; call?: string; questions?: Question[] }
+  | { t: 'ask_given'; id: string; answers: (string | undefined)[] }
   /** It was closed. `by`: who answered, as the thread names them; `typed`: by a message sent to the thread, which now sits below. */
   | { t: 'ask_closed'; id: string; status: 'answered' | 'dismissed' | 'declined' | 'interrupted'; decision?: 'allow' | 'always' | 'deny'; mode?: string; answers?: string[]; by?: string; typed?: boolean };
 
@@ -113,19 +118,25 @@ export type Status = 'processing' | 'active';
  * `to: 'file'`: `upload` asks Slack for an upload URL and puts the file's
  * bytes there, and its outcome carries Slack's id of the file; `share` shows
  * that file (`slack`) in the thread (file-calls.ts has both). `to: 'channel'`:
- * a code channel's context bar (context-bar.ts).
+ * a code channel's context bar (context-bar.ts). `to: 'thread'`: a note, as
+ * plain text in the thread.
  */
 export type Call = { n: number; person?: string } & Body;
 type Body =
   | { to: 'message'; message: string; intent: Intent; status?: Status }
   | { to: 'session'; status: Status }
+  | { to: 'thread'; text: string }
   | { to: 'channel'; bar: ContextBarItem[] }
   | { to: 'file'; op: 'upload'; file: Shared }
   | { to: 'file'; op: 'share'; file: Shared; slack: string };
 
 export type FoldInput = { at: number } & (
-  /** A person's message went to the model. `person`: who sent it, as Slack knows them; `addressed`: to the agent, not one it may stay silent on. */
-  | { type: 'message'; turn: string; person?: string; addressed: boolean }
+  /**
+   * A message went to the model. `person`: who sent it, as Slack knows them; `addressed`: to the agent, not one it
+   * may stay silent on; `attended`: a person sent it (default), not a thread or the platform; `aside`: said to
+   * someone else in the thread; `answers`: it answers this ask and does not join the turn.
+   */
+  | { type: 'message'; turn: string; person?: string; addressed: boolean; attended?: boolean; aside?: boolean; answers?: string }
   | { type: 'record'; turn?: string; record: Heard }
   /** The time `wake` named has come. */
   | { type: 'wake' }
@@ -146,6 +157,9 @@ interface Msg {
   w: Writer;
   /** The close it is posted after (a job of `closer`). */
   after?: number;
+  /** Of a turn no person is in: not shown before one is, or the turn ends having said something. `behind`: nor before that message's close. */
+  held?: true;
+  behind?: string;
   /** What its stop says of the session: as it is when the stop is made (`turn`), or this. */
   status?: Status | 'turn';
   decided?: { status?: Status };
@@ -172,9 +186,11 @@ interface Thinking {
 /** The close of a turn's message: `finish` with the footer, `discard` for a turn that stayed silent. */
 interface Job {
   id: number;
-  kind: 'finish' | 'discard';
+  /** `say`: a note below the turn's footer. */
+  kind: 'finish' | 'discard' | 'say';
   msg?: string;
   footer?: string;
+  text?: string;
   phase: 'queued' | 'closing' | 'deleting' | 'active' | 'processing';
 }
 
@@ -198,6 +214,9 @@ interface Asked {
   head?: Block[];
   ts?: string;
   posted: boolean;
+  /** A question's parts, and the answers given so far when they wait for its message to be posted. */
+  questions?: Question[];
+  given?: (string | undefined)[];
   /** Closed before its message was posted: what to do once it is. */
   end?: Extract<Heard, { t: 'ask_closed' }>;
 }
@@ -231,11 +250,11 @@ interface Below {
 
 interface Timer {
   due: number;
-  kind: 'write' | 'think' | 'tick' | 'panel' | 'panel-tick';
+  kind: 'write' | 'think' | 'tick' | 'panel' | 'panel-tick' | 'held';
   ref: string;
 }
 
-const NEW_TURN = { passed: false, said: false, since: false, worked: false };
+const NEW_TURN = { passed: false, said: false, since: false, worked: false, ended: false };
 
 export interface Fold {
   session: SessionFacts;
@@ -248,7 +267,7 @@ export interface Fold {
   /** A live message that does not end with text and holds this many step cards is folded before more text is written. */
   foldAt: number;
   /** Who hears of a call's outcome. */
-  out: Record<string, { message?: string; job?: number; past?: number; ask?: string; panel?: string; below?: number }>;
+  out: Record<string, { message?: string; job?: number; past?: number; ask?: string; panel?: string; below?: number; rotate?: true }>;
   timers: Timer[];
   msgs: Record<string, Msg>;
   /** The live message. */
@@ -256,6 +275,14 @@ export interface Fold {
   /** Who sent the last message. */
   person?: string;
   busy: boolean;
+  /** A person is in the running turn, or was in the last (the runner's silence.ts); `unread`: who sent what the turn has not read; `withheld`: the running turn has no person in it and shows nothing yet. */
+  attended: boolean;
+  unread?: boolean;
+  withheld: boolean;
+  /** The last message opened while withheld. */
+  behind?: string;
+  /** The note that a message waits behind a running step was posted for this wait. */
+  steerNoted?: true;
   turn: { id: string; msgs: number; start: number; addressed: boolean; spoke: boolean; touched: boolean; pending: boolean; streamed: boolean } & typeof NEW_TURN;
   ctxTokens: number;
   costUsd: number;
@@ -296,6 +323,8 @@ export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: 
     timers: [],
     msgs: {},
     busy: false,
+    attended: true,
+    withheld: false,
     turn: { id: '', msgs: 0, start: 0, addressed: true, spoke: false, touched: false, pending: false, streamed: false, ...NEW_TURN },
     ctxTokens: 0,
     costUsd: 0,
@@ -330,7 +359,7 @@ export function step(f: Fold, i: FoldInput): FoldOut {
     case 'message':
       c.turn = i.turn;
       f.person = i.person ?? f.person;
-      received(c, i.addressed);
+      received(c, i);
       break;
     case 'record':
       c.turn = i.turn;
@@ -379,6 +408,7 @@ function wake(c: Ctx) {
       const m = f.msgs[t.ref];
       if (m) feed(c, m, { type: 'wake' });
     } else if (t.kind === 'think') showThinking(c, t.ref);
+    else if (t.kind === 'held') heldSteer(c);
     else if (t.kind === 'panel') panelSend(c, t.ref);
     else if (t.kind === 'panel-tick') panelTick(c, t.ref, t.due);
     else {
@@ -419,10 +449,57 @@ function open(c: Ctx): Msg {
   const f = c.f;
   const after = f.closer.at(-1)?.id;
   const name = messageName(f.turn.id, ++f.turn.msgs);
-  const m: Msg = { name, ...(f.person ? { person: f.person } : {}), w: writer({ streaming: f.streaming, flushMs: f.flushMs, gated: after !== undefined }), ...(after === undefined ? {} : { after }) };
+  const held = f.withheld ? { held: true as const, ...(f.behind ? { behind: f.behind } : {}) } : {};
+  const m: Msg = { name, ...(f.person ? { person: f.person } : {}), w: writer({ streaming: f.streaming, flushMs: f.flushMs, gated: after !== undefined || f.withheld }), ...(after === undefined ? {} : { after }), ...held };
+  if (f.withheld) f.behind = name;
   f.msgs[name] = m;
   f.seg = name;
   return m;
+}
+
+/** A message that waits for nothing more is posted. */
+function free(c: Ctx, m: Msg) {
+  const before = m.behind === undefined ? undefined : c.f.msgs[m.behind];
+  if (m.after !== undefined || m.held || (before && before.w.settled === undefined)) return;
+  delete m.behind;
+  feed(c, m, { type: 'release', show: true });
+}
+
+/** What a turn no person was in withheld is shown, in order, or never. */
+function reveal(c: Ctx, show: boolean) {
+  const f = c.f;
+  if (!f.withheld) return;
+  f.withheld = false;
+  f.behind = undefined;
+  for (const m of Object.values(f.msgs)) {
+    if (!m.held) continue;
+    delete m.held;
+    if (show) free(c, m);
+    else feed(c, m, { type: 'release', show: false });
+  }
+}
+
+/** A person is in the running turn from here. */
+function join(c: Ctx) {
+  if (!c.f.busy) return;
+  c.f.attended = true;
+  reveal(c, true);
+}
+
+/** A message still waits behind a running step: the thread says what it waits on (the runner's held-steer.ts). */
+function heldSteer(c: Ctx) {
+  const f = c.f;
+  for (const [id, t0] of f.started) {
+    const t = f.tasks[taskKey(id)];
+    if (t?.status !== 'in_progress' || t.waiting || isThinking(t)) continue;
+    f.steerNoted = true;
+    return call(c, { to: 'thread', text: stillIn(t.title, c.at - t0) });
+  }
+}
+
+function steerRead(f: Fold) {
+  disarm(f, 'held');
+  delete f.steerNoted;
 }
 
 /** The live message to write into, a fresh one when it is full or there is none. */
@@ -466,24 +543,35 @@ function rotate(c: Ctx) {
 
 // ---- the session: what a message and a record mean for the thread ----
 
-function received(c: Ctx, addressed: boolean) {
+function received(c: Ctx, i: Extract<FoldInput, { type: 'message' }>) {
   const f = c.f;
+  const { addressed } = i;
+  const person = i.attended ?? true;
   if (f.busy) {
+    // An answer to an ask goes to the ask: the turn goes on where it was.
+    if (i.answers !== undefined) return void (person && join(c));
     // A message mid-turn joins the running turn; its output goes on in a fresh message below it.
     rotate(c);
     f.turn.pending = true;
+    f.unread = person || f.unread || false;
+    if (person && !i.aside) join(c);
+    if (person && !f.steerNoted && !f.timers.some((t) => t.kind === 'held')) arm(f, c.at + HELD_STEER_MS, 'held', '');
     return;
   }
-  beginTurn(c);
+  beginTurn(c, person);
   f.turn.addressed = addressed;
   // An addressed turn's message opens now, before the model answers.
   if (addressed) openRun(c);
 }
 
-function beginTurn(c: Ctx) {
+/** `next`: whether the message that starts it brings a person into it; a turn the harness starts by itself takes after what it starts from. */
+function beginTurn(c: Ctx, next?: boolean) {
   const f = c.f;
   if (f.busy) return;
   f.busy = true;
+  f.attended = next || f.unread || (next ?? f.unread ?? f.attended);
+  f.unread = f.behind = undefined;
+  f.withheld = !f.attended;
   f.turn = { id: c.turn ?? f.turn.id, msgs: 0, start: c.at, addressed: f.turn.addressed, spoke: false, touched: false, pending: false, streamed: f.turn.streamed, ...NEW_TURN };
   call(c, { to: 'session', status: 'processing' });
   arm(f, c.at + TICK_MS, 'tick', '');
@@ -545,7 +633,10 @@ function heard(c: Ctx, e: Heard) {
     case 'tool':
       return onTool(c, e);
     case 'tool_result':
+      steerRead(f);
       return onToolResult(c, e);
+    case 'steered':
+      return void (f.unread = undefined);
     case 'task':
       return onAgent(c, e);
     case 'compaction':
@@ -556,11 +647,15 @@ function heard(c: Ctx, e: Heard) {
       return onCard(c, e);
     case 'ask':
       return ask(c, e);
+    case 'ask_given':
+      return askGiven(c, e);
     case 'ask_closed':
       return askClosed(c, e);
     case 'turn_ended':
       f.costUsd = e.costTotalUsd ?? f.costUsd;
-      return endTurn(c, e.reason === 'interrupted' ? 'interrupted' : e.detail);
+      endTurn(c, e.reason === 'interrupted' ? 'interrupted' : e.detail);
+      if (e.last !== undefined) queue(c, { kind: 'say', text: `:warning: agent process ended: ${e.last}` });
+      return;
   }
 }
 
@@ -574,6 +669,7 @@ function judge(f: Fold, e: Heard) {
     const words = unmarked(e.delta);
     if (words !== e.delta) t.passed = true;
     if (words) t.said = t.since = true;
+    t.ended = e.delta.trim() === SILENT;
   }
 }
 
@@ -616,7 +712,10 @@ function endTurn(c: Ctx, failure?: string) {
   if (!f.busy) return;
   emit(c, '', true); // a stopped turn never sees its text block end: what it holds back is shown
   const t = f.turn;
-  const silent = !failure && !t.said && !t.worked && t.passed;
+  // As silence.ts: a turn no person is in is silent when its last text is SILENT and it said nothing since its last step.
+  const silent = !failure && ((!t.said && !t.worked && t.passed) || (!f.attended && t.ended && !t.since));
+  reveal(c, !silent);
+  steerRead(f);
   const reason = failure && (failure === 'error_during_execution' ? 'interrupted' : failure);
   disarm(f, 'tick');
   disarm(f, 'think');
@@ -637,7 +736,7 @@ function endTurn(c: Ctx, failure?: string) {
 
 // ---- the close of a turn's message, one after another ----
 
-function queue(c: Ctx, job: Pick<Job, 'kind' | 'msg' | 'footer'>) {
+function queue(c: Ctx, job: Pick<Job, 'kind' | 'msg' | 'footer' | 'text'>) {
   const f = c.f;
   const j: Job = { id: ++f.jobs, phase: 'queued', ...job };
   f.closer.push(j);
@@ -648,6 +747,7 @@ function begin(c: Ctx, j: Job) {
   const f = c.f;
   const m = j.msg === undefined ? undefined : f.msgs[j.msg];
   j.phase = 'closing';
+  if (j.kind === 'say') return call(c, { to: 'thread', text: j.text ?? '' }, { job: j.id });
   if (j.kind === 'discard') {
     // A silent turn: what made it out (a card) goes away; no footer.
     if (!m || isEmpty(m.w)) return m && drop(f, m.name), status(c, j, false);
@@ -662,6 +762,7 @@ function begin(c: Ctx, j: Job) {
 /** A message's close is through. `stopped`: a stream was stopped, and carried the session's status. */
 function closed(c: Ctx, m: Msg, stopped: boolean) {
   released(c, m.name);
+  for (const x of Object.values(c.f.msgs)) if (x.behind === m.name) free(c, x);
   if (folded(c, m)) return;
   const j = c.f.closer[0];
   if (!j || j.msg !== m.name || j.phase !== 'closing') return; // a rotated message: nothing follows
@@ -688,7 +789,11 @@ function working(c: Ctx, j: Job) {
 function finished(c: Ctx, j: Job) {
   const f = c.f;
   f.closer = f.closer.filter((x) => x.id !== j.id);
-  for (const m of Object.values(f.msgs)) if (m.after === j.id) feed(c, m, { type: 'release', show: true });
+  for (const m of Object.values(f.msgs)) {
+    if (m.after !== j.id) continue;
+    delete m.after;
+    free(c, m);
+  }
   if (j.kind === 'finish' && f.session.channel) call(c, { to: 'channel', bar: contextBar({ ...f.session, costUsd: f.costUsd, ctxTokens: f.ctxTokens }) });
   const next = f.closer[0];
   if (next) begin(c, next);
@@ -701,6 +806,7 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' }>) {
   if (!who) return;
   delete f.out[`c${i.call}`];
   const head = f.closer[0];
+  if (who.rotate) return rotate(c);
   if (who.past !== undefined) return pastLanded(c, who.past, i.type === 'done');
   if (who.below !== undefined) return uploaded(c, who.below, i.type === 'done' ? i.file : undefined);
   if (who.panel !== undefined) return panelLanded(c, who.panel, i.type === 'done' ? i.ts : undefined);
@@ -867,16 +973,14 @@ function ask(c: Ctx, e: Extract<Heard, { t: 'ask' }>) {
     const a = e.approval;
     const plan = a.title === PLAN_TITLE;
     if (!plan) patchTask(c, a.call, { details: 'waiting for approval ↓', waiting: true });
-    const p = approvalPrompt({ key, id: e.id, tool: a.tool, title: a.title, preview: previewFor(a.tool, a.input, f.session.cwd), plan, bypass: plan && !a.remembers, remember: !plan && !!a.remembers });
+    const p = approvalPrompt({ key, id: e.id, tool: a.tool, title: a.title, ...(a.note ? { note: a.note } : {}), preview: previewFor(a.tool, a.input, f.session.cwd), plan, bypass: plan && !a.remembers, remember: !plan && !!a.remembers });
     f.asks[e.id] = { msg, task: a.call, posted: false, ...(plan ? { head: p.head } : {}) };
     return call(c, { to: 'message', message: msg, intent: { op: 'post', text: a.title, blocks: p.blocks, placeholder: false } }, { ask: e.id });
   }
   const qs = e.questions ?? [];
-  // The journal does not say which call asked: the question tool that is running.
-  const task = Object.entries(f.tools).findLast(([k, t]) => t.name === 'AskUserQuestion' && f.tasks[k]?.status === 'in_progress')?.[0];
-  const id = task === undefined ? undefined : f.tasks[task]?.id;
+  const id = e.call;
   if (id !== undefined) patchTask(c, id, { details: 'waiting for your answer ↓', waiting: true });
-  f.asks[e.id] = { msg, ...(id === undefined ? {} : { task: id }), posted: false };
+  f.asks[e.id] = { msg, ...(id === undefined ? {} : { task: id }), posted: false, questions: qs };
   call(c, { to: 'message', message: msg, intent: { op: 'post', text: qs[0]?.text ?? 'Question', blocks: questionPrompt({ key, id: e.id, questions: qs }), placeholder: false } }, { ask: e.id });
 }
 
@@ -886,6 +990,16 @@ function askLanded(c: Ctx, id: string, ts?: string) {
   a.posted = true;
   if (ts) a.ts = ts;
   if (a.end) askClosed(c, a.end);
+  else if (a.given) askGiven(c, { t: 'ask_given', id, answers: a.given });
+}
+
+/** A question answered in part: each answer shows beside its question, and the others keep their buttons. */
+function askGiven(c: Ctx, e: Extract<Heard, { t: 'ask_given' }>) {
+  const a = c.f.asks[e.id];
+  if (!a?.questions) return;
+  if (!a.posted || !a.ts) return void (a.given = e.answers);
+  delete a.given;
+  call(c, { to: 'message', message: a.msg, intent: { op: 'update', ts: a.ts, text: 'Question', blocks: questionBlocks({ key: c.f.session.key ?? '', id: e.id, questions: a.questions, answers: e.answers }) } });
 }
 
 /** The decision goes on the step card and the prompt goes away; a plan stays, decided, and work continues below it. */
@@ -896,6 +1010,7 @@ function askClosed(c: Ctx, e: Extract<Heard, { t: 'ask_closed' }>) {
   if (!a.posted) return void (a.end = e);
   delete f.asks[e.id];
   const who = e.status === 'interrupted' ? undefined : e.by;
+  if (who) join(c); // one who answers in a turn is in it
   if (a.head) {
     const label = e.status === 'answered' && e.decision !== 'deny' ? `✅ plan approved · ${MODE_LABEL[e.mode ?? ''] ?? e.mode}` : e.status === 'answered' ? '↩︎ keep planning' : e.status;
     const md = `${label}${who ? ` · ${who}` : ''}`;
@@ -903,7 +1018,8 @@ function askClosed(c: Ctx, e: Extract<Heard, { t: 'ask_closed' }>) {
     if (a.ts) call(c, { to: 'message', message: a.msg, intent: { op: 'update', ts: a.ts, text: md, blocks: decidedPlan(a.head, md) } });
     return;
   }
-  if (a.ts) call(c, { to: 'message', message: a.msg, intent: { op: 'delete', ts: a.ts } });
+  // A typed reply is now below: once the prompt is gone, the turn continues under it.
+  if (a.ts) call(c, { to: 'message', message: a.msg, intent: { op: 'delete', ts: a.ts } }, e.typed ? { rotate: true } : undefined);
   let details: string;
   if (e.answers) {
     // A question: what was chosen, and why it ended if it was not answered.
@@ -915,7 +1031,7 @@ function askClosed(c: Ctx, e: Extract<Heard, { t: 'ask_closed' }>) {
     details = `${label}${who ? ` by ${who}` : ''}`;
   }
   if (a.task !== undefined) patchTask(c, a.task, { details, waiting: false });
-  if (e.typed) rotate(c); // the reply is now below; continue under it
+  if (e.typed && !a.ts) rotate(c);
 }
 
 // ---- the turn's history (the runner's History and maybeFold) ----
