@@ -107,7 +107,7 @@ export const CATALOG = {
   'host.disconnected': gateway('host_version', 'close_code'),
   'interaction.received': gateway('kind'),
   // One per request Slack sent the edge (http/slack/delivery.ts): `route` events|interactions; `result` accepted|ignored|unlinked|
-  // revoked|failed|rejected|unconfigured; `tries` actor calls (2: the stale-link retry). Unverified requests carry only `reason`
+  // revoked|failed|rejected|unconfigured; `tries` actor calls (retryable errors again, up to 3; the stale-link retry). Unverified requests carry only `reason`
   // and `skipped` (how many this isolate did not send since its last). duration_ms: received → result. An actor call that
   // hangs until the isolate or its waitUntil ends leaves no row.
   'slack.delivery': gateway('route', 'result', 'reason', 'kind', 'surface_event_id', 'tries', 'redelivery', 'redelivery_reason', 'skipped', 'error'),

@@ -17,9 +17,10 @@ export type DeliveryRoute = "events" | "interactions";
  *   (reason relinked)
  * - ignored: verified, and nothing for the computer to do (a challenge, a bot's message, an event without an id)
  * - unlinked: no organization holds the workspace, or the one asked no longer did (reason stale_link; relinked_unlinked
- *   when the organization asked on the retry turned it down too, tries 2)
+ *   when the organization asked on the retry turned it down too)
  * - revoked: the app was uninstalled or its token revoked
- * - failed: the actor call or the workspace lookup (reason team_lookup) threw
+ * - failed: the actor call or the workspace lookup (reason team_lookup) threw; an event's `accept` only after its
+ *   retryable errors ran out (tries)
  * - rejected: the signature or the body did not verify or parse
  * - unconfigured: no signing secret, so nothing could be verified
  */
@@ -36,7 +37,7 @@ export interface DeliveryFields {
   eventId?: string;
   /** Why the result: a short code, never content. */
   reason?: string;
-  /** Calls of the actor made (2: the stale-link retry). */
+  /** Calls of the actor made: Cloudflare's retryable errors are tried again (`retried`, up to 3), and a stale link asks a second organization. */
   tries?: number;
 }
 

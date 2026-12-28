@@ -143,14 +143,15 @@ async function events(request: Request, env: SlackRouteEnv, context: ExecutionCo
       delivery.set({ org });
       if (parsed.kind === "revoked") return void delivery.end("revoked", { reason: await releaseRevoked(env, teamId, org) });
       const e = { kind: "event" as const, id: eventId!, body: payload };
-      delivery.set({ tries: 1 });
-      if (!(await slackOf(env, org).accept(e)).unlinked) return void delivery.end("accepted");
+      let tries = 0;
+      const accept = (to: string) => retried(() => slackOf(env, to).accept(e), () => delivery.set({ tries: ++tries }));
+      if (!(await accept(org)).unlinked) return void delivery.end("accepted");
       // A remembered link was stale (the workspace was released or relinked): forgotten, and the routers asked again.
       await teamOrgs.forget(teamId);
       const now = await teamOrg(env, teamId);
       if (!now || now === org) return void delivery.end("unlinked", { reason: "stale_link" });
-      delivery.set({ org: now, tries: 2 });
-      if ((await slackOf(env, now).accept(e)).unlinked) return void delivery.end("unlinked", { reason: "relinked_unlinked" });
+      delivery.set({ org: now });
+      if ((await accept(now)).unlinked) return void delivery.end("unlinked", { reason: "relinked_unlinked" });
       delivery.end("accepted", { reason: "relinked" });
     })().catch((error) => {
       delivery.end("failed", {}, error);
@@ -158,6 +159,27 @@ async function events(request: Request, env: SlackRouteEnv, context: ExecutionCo
     }),
   );
   return json({ ok: true });
+}
+
+/** Tries before an `accept` that keeps failing is given up (and counted failed). */
+export const ACCEPT_TRIES = 3;
+
+/**
+ * The call again, after a short wait, when Cloudflare marks its error retryable (a lost connection, a reset object;
+ * not an overloaded one), at most ACCEPT_TRIES calls. Only for calls safe to repeat: the Slack actor's `accept` keeps
+ * an event id and the work it owes in one transaction, so a second call for an id it took does nothing.
+ */
+export async function retried<T>(call: () => Promise<T>, tried: () => void, waitMs = 100): Promise<T> {
+  for (let n = 1; ; n++) {
+    tried();
+    try {
+      return await call();
+    } catch (error) {
+      const e = error as { retryable?: unknown; overloaded?: unknown } | null;
+      if (n >= ACCEPT_TRIES || e?.retryable !== true || e.overloaded === true) throw error;
+      await new Promise((resolve) => setTimeout(resolve, waitMs * 4 ** (n - 1)));
+    }
+  }
 }
 
 async function interactions(request: Request, env: SlackRouteEnv, context: ExecutionContext): Promise<Response> {
