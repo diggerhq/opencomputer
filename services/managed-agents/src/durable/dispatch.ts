@@ -177,6 +177,19 @@ export class Dispatch {
     return this.sql.exec("SELECT 1 FROM _created WHERE id = ?", id).length > 0;
   }
 
+  /**
+   * What was created since `ahead` and has an id, oldest first; nothing once it is `level`. It is the only record of
+   * a message that whoever drives this dispatch made and did not come to keep (the thread writer's `strays`), so
+   * `forget` must not take what is younger than the mark.
+   */
+  unlevel(): { call: Call; id: string }[] {
+    const mark = this.row(AHEAD);
+    if (!mark) return [];
+    return this.sql
+      .exec<{ call: string; id: string }>("SELECT call, id FROM _created WHERE id IS NOT NULL AND key != ? AND at >= ? ORDER BY at, rowid", AHEAD, mark.at)
+      .map((row) => ({ call: JSON.parse(row.call) as Call, id: row.id }));
+  }
+
   /** Forget what was created before `before`: a create under its key would make it again. */
   forget(before: number): void {
     this.sql.exec("DELETE FROM _created WHERE id IS NOT NULL AND at < ?", before);

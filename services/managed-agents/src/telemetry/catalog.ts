@@ -59,7 +59,8 @@ export const CATALOG = {
   'dispatch.created': gateway('attempt'),
   // `wait_ms`: since the dispatch row was created (work 068); on the inbox path, since the entry was accepted.
   // Inbox path (the Computer's drain): dispatch_id = the inbox entry's id, session_key = the runner's key.
-  'dispatch.sent': gateway('attempt', 'wait_ms', 'method'),
+  // `session_kind` (inbox path): where the session is rendered, thread (Slack) or api; `via`: where the message came from (slack, app, api, …).
+  'dispatch.sent': gateway('attempt', 'wait_ms', 'method', 'session_kind', 'via'),
   'dispatch.parked': gateway('method'),
   // Inbox path: the connected host's protocol cannot name this session truthfully; the entry stays owed (host-bridge.ts).
   'dispatch.blocked': gateway('method', 'reason'),
@@ -105,6 +106,11 @@ export const CATALOG = {
   'host.connected': gateway('host_version'),
   'host.disconnected': gateway('host_version', 'close_code'),
   'interaction.received': gateway('kind'),
+  // One per request Slack sent the edge (http/slack/delivery.ts): `route` events|interactions; `result` accepted|ignored|unlinked|
+  // revoked|failed|rejected|unconfigured; `tries` actor calls (2: the stale-link retry). Unverified requests carry only `reason`
+  // and `skipped` (how many this isolate did not send since its last). duration_ms: received → result. An actor call that
+  // hangs until the isolate or its waitUntil ends leaves no row.
+  'slack.delivery': gateway('route', 'result', 'reason', 'kind', 'surface_event_id', 'tries', 'redelivery', 'redelivery_reason', 'skipped', 'error'),
   // Queued in the organization's object (team lookup, RPC and object wake since `received_at`);
   // `ack`: the working status was started here. `queue.started` − this is the queue's delay (inline drain or alarm).
   'message.accepted': gateway('ack'),

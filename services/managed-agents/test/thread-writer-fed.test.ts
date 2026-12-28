@@ -6,7 +6,7 @@ import { Fed } from "../src/actors/thread-writer/fed.js";
 import type { At, FedEvent, Kept } from "../src/actors/thread-writer/feed.js";
 import type { Sends } from "../src/actors/thread-writer/show.js";
 import { STEPS, bind, erase, read } from "../src/actors/thread-writer/store.js";
-import type { Call, Outcome } from "../src/durable/dispatch.js";
+import type { Call, Dispatch, Outcome } from "../src/durable/dispatch.js";
 import { migrate } from "../src/durable/migrations.js";
 import type { Sql } from "../src/durable/sql.js";
 import { sqlite } from "./fixtures/sqlite.js";
@@ -37,6 +37,8 @@ class World {
   emitted: { event: string; fields: Record<string, unknown> }[] = [];
   placed = 0;
   levels = 0;
+  /** What the dispatch made since it was last level, which it keeps as the row is kept: an object that wakes has it. */
+  created: { call: Call; id: string }[] = [];
   /** How often the log was read. */
   reads = 0;
   /** How many of the next reads of the log fail. */
@@ -58,9 +60,17 @@ class World {
       this.sent.push(call);
       return new Promise((resolve) => setTimeout(() => resolve({ type: "done", ...(id ? { id } : {}) }), 40));
     };
-    const dispatch: Sends & { level(): void } = {
-      level: () => void (this.levels += 1),
-      create: (_key, call) => answer(call, `1.${++this.ids}`),
+    const dispatch: Sends & Pick<Dispatch, "level" | "unlevel"> = {
+      level: () => {
+        this.levels += 1;
+        this.created = [];
+      },
+      unlevel: () => this.created,
+      create: (_key, call) => {
+        const id = `1.${++this.ids}`;
+        this.created.push({ call, id });
+        return answer(call, id);
+      },
       repeat: (call) => answer(call),
       once: (call) => answer(call),
       aside: (call) => answer(call),
@@ -93,7 +103,11 @@ class World {
   }
 
   /** The session is deleted, as the object's `erase` does it. */
-  erase() {
+  async erase() {
+    const left = this.fed.leave();
+    // The answers of the closes it waits for.
+    await tick(1_000);
+    await left;
     erase(this.sql);
     this.fed.end();
   }
@@ -271,7 +285,7 @@ describe("the feed in the thread writer", () => {
       world.take();
       await world.append([asked]);
       await world.stream("b1", words(1, 5));
-      world.erase();
+      await world.erase();
       const before = world.sent.length;
       await world.stream("b1", words(6, 9));
       await world.append([said("b1", 1, 9), done]);
@@ -282,7 +296,114 @@ describe("the feed in the thread writer", () => {
       expect(world.sql.exec("SELECT * FROM thread")).toEqual([]);
     });
 
-    it("deleted while its alarm reads the log: what the read brings is neither sent, stored nor said, and the alarm is not set again", async () => {
+    const stops = (world: World, from = 0) => world.sent.slice(from).filter((c) => c.method === "chat.stopStream").map((c) => c.args);
+
+    it("deleted while a message streams: the stream is stopped once, as it stands, and only then is the writer forgotten", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      await world.append([asked]);
+      await world.stream("b1", words(1, 5));
+      const before = world.sent.length;
+      const shown = world.text;
+      // More text comes in the same moment: it is not what Slack shows, and does not go with the stop.
+      world.fed.deltas({ session: "ses_a", epoch: 1, deltas: [{ type: "message.delta", turnId: "t1", data: { blockId: "b1", text: "w6 " }, offset: words(1, 5).join("").length, afterSeq: 1 }] });
+      const erased = world.erase();
+      await tick(1);
+      expect(read(world.sql), "not forgotten before the stop is answered").not.toBeNull();
+      await tick(5_000);
+      await erased;
+      expect(stops(world, before), "one stop, which carries nothing").toEqual([{ channel: "C1", ts: "1.1" }]);
+      expect(world.sent.length).toBe(before + 1);
+      expect(world.text, "nothing is added and nothing taken back").toBe(shown);
+      expect(read(world.sql)).toBeNull();
+      // What is said after is of a session that is gone.
+      await world.append([said("b1", 1, 9), done]);
+      await tick(5_000);
+      expect(world.sent.length).toBe(before + 1);
+    });
+
+    it("deleted with a write to the stream out: the stop follows its answer", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      await world.append([asked]);
+      await world.stream("b1", words(1, 3));
+      await tick(5_000);
+      const before = world.sent.length;
+      await world.stream("b1", words(4, 12).slice(0, 9));
+      world.fed.deltas({ session: "ses_a", epoch: 1, deltas: [{ type: "message.delta", turnId: "t1", data: { blockId: "b1", text: "w13 " }, offset: words(1, 12).join("").length, afterSeq: 1 }] });
+      const out = world.sent.length;
+      const erased = world.erase();
+      await tick(5_000);
+      await erased;
+      expect(out).toBeGreaterThan(before);
+      expect(world.sent.slice(out).map((c) => c.method)).toEqual(["chat.stopStream"]);
+      expect(read(world.sql)).toBeNull();
+    });
+
+    it("deleted after the object was evicted while a stream ran that it had not kept: the one that wakes stops it, from what the dispatch made", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      await world.append([asked]);
+      await world.stream("b1", words(1, 5));
+      await tick(2_000);
+      expect(world.sent.map((c) => c.method)).toContain("chat.startStream");
+      // Kept before the block's text: a fold is not kept while a block has live text.
+      expect(JSON.stringify(read(world.sql)?.fold)).not.toContain("1.1");
+      world.wake();
+      const [before, reads] = [world.sent.length, world.reads];
+      await world.erase();
+      expect(stops(world, before), "with nothing added").toEqual([{ channel: "C1", ts: "1.1" }]);
+      expect(world.sent.length).toBe(before + 1);
+      expect(world.reads).toBe(reads);
+      expect(read(world.sql)).toBeNull();
+    });
+
+    it("deleted after the object was evicted with a message open: the one that wakes stops it, and reads no log", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      await world.append([asked]);
+      await world.stream("b1", words(1, 5));
+      await world.append([said("b1", 1, 5)]);
+      await tick(5_000);
+      expect(read(world.sql)?.cursor).toBe(2);
+      world.wake();
+      const [before, reads] = [world.sent.length, world.reads];
+      await world.erase();
+      expect(stops(world, before), "with nothing added").toEqual([{ channel: "C1", ts: "1.1" }]);
+      expect(world.sent.length).toBe(before + 1);
+      expect(world.reads).toBe(reads);
+      expect(read(world.sql)).toBeNull();
+    });
+
+    it("deleted with nothing open: nothing is sent", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      await world.turn(1, 5);
+      const before = world.sent.length;
+      world.wake();
+      await world.erase();
+      expect(world.sent.length).toBe(before);
+      expect(read(world.sql)).toBeNull();
+    });
+
+    it("deleted while the runner writes the thread: the stop is said, not sent", async () => {
+      const world = new World();
+      world.open();
+      await world.append([asked]);
+      await world.stream("b1", words(1, 5));
+      const before = world.shadow.length;
+      await world.erase();
+      expect(world.sent).toEqual([]);
+      expect(world.shadow.slice(before).map((c) => c.method)).toEqual(["chat.stopStream"]);
+      expect(read(world.sql)).toBeNull();
+    });
+
+    it("deleted while its alarm reads the log: what the read brings is neither sent, stored nor said, the open stream is stopped as it stands, and the alarm is not set again", async () => {
       const world = new World();
       world.open();
       world.take();
@@ -291,10 +412,12 @@ describe("the feed in the thread writer", () => {
       await tick(REREAD_MS);
       const [before, said0] = [world.sent.length, world.emitted.length];
       const again = world.fed.reread();
-      world.erase();
+      const erased = world.erase();
       await tick(5_000);
       expect(await again).toBe(0);
-      expect([world.sent.length, world.emitted.length]).toEqual([before, said0]);
+      await erased;
+      expect(world.sent.slice(before)).toEqual([{ method: "chat.stopStream", args: { channel: "C1", ts: "1.1" } }]);
+      expect(world.emitted.length).toBe(said0);
       expect(world.sql.exec("SELECT * FROM thread")).toEqual([]);
     });
   });

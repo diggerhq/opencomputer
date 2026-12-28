@@ -194,6 +194,25 @@ describe("dispatch", () => {
     });
   });
 
+  it("unlevel: what was created since ahead, in order, for an instance that wakes; nothing once it is level", async () => {
+    await withThread("unlevel", async (sql, thread) => {
+      const d = thread.dispatch(sql);
+      await d.create("a", post("a", "one"), 1);
+      expect(d.unlevel()).toEqual([]);
+      thread.clock += 1;
+      d.level();
+      d.ahead();
+      await d.create("b", post("b", "two"), 1);
+      await d.create("c", post("c", "three"), 1);
+      expect(thread.dispatch(sql).unlevel()).toEqual([
+        { call: post("b", "two"), id: "m2" },
+        { call: post("c", "three"), id: "m3" },
+      ]);
+      d.level();
+      expect(thread.dispatch(sql).unlevel()).toEqual([]);
+    });
+  });
+
   it("ahead, a create leaves before its row is written; a replay checks missing keys until level", async () => {
     await withThread("ahead", async (sql, thread) => {
       const order: string[] = [];

@@ -638,9 +638,9 @@ describe("the drain's alert events (no-host, dark dispatch, held writes)", () =>
     // The no-host rule's two sides, keyed by the inbox entry.
     expect(of("dispatch.parked").map((e) => e.dispatch_id)).toEqual(["ie_0000000000000001", "ie_0000000000000002"]);
     expect(of("dispatch.parked")[0]).toMatchObject({ org_id: ORG, session_key: SID });
-    expect(of("dispatch.sent").map((e) => [e.dispatch_id, JSON.parse(e.data).method])).toEqual([
-      ["ie_0000000000000001", "sessions.suspend"],
-      ["ie_0000000000000002", "turns.cancel"],
+    expect(of("dispatch.sent").map((e) => [e.dispatch_id, JSON.parse(e.data).method, JSON.parse(e.data).session_kind, JSON.parse(e.data).via])).toEqual([
+      ["ie_0000000000000001", "sessions.suspend", "api", "opc"],
+      ["ie_0000000000000002", "turns.cancel", "api", "opc"],
     ]);
     expect(of("dispatch.replied").map((e) => [e.dispatch_id, e.outcome])).toEqual([
       ["ie_0000000000000001", "completed"],

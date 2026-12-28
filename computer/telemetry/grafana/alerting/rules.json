@@ -628,6 +628,132 @@
           }
         },
         {
+          "uid": "calvin-coverage-dispatch-join",
+          "title": "Coverage: started turns with no matching dispatch > 20%",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 3600,
+                "to": 0
+              },
+              "datasourceUid": "calvin-tinybird",
+              "model": {
+                "refId": "A",
+                "editorType": "sql",
+                "format": 1,
+                "queryType": "table",
+                "rawSql": "SELECT countIf(id NOT IN (SELECT dispatch_id FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 120 MINUTE AND event_name IN ('dispatch.sent') AND NOT synthetic LIMIT 1 BY event_id))) / count() AS value FROM\n  (SELECT DISTINCT JSONExtractString(data, 'public_turn_id') AS id FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('turn.started') AND NOT synthetic LIMIT 1 BY event_id)\n    WHERE JSONExtractString(data, 'public_turn_id') != '')\nHAVING count() >= 20"
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last"
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0.2
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "0s",
+          "annotations": {
+            "summary": "More than 20% of turns started in the last hour have no gateway dispatch.sent with their public_turn_id.",
+            "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
+            "__dashboardUid__": "calvin-speed"
+          },
+          "labels": {
+            "team": "calvin",
+            "route": "bot"
+          }
+        },
+        {
+          "uid": "calvin-coverage-public-turn-id",
+          "title": "Coverage: started turns without public_turn_id > 50%",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 3600,
+                "to": 0
+              },
+              "datasourceUid": "calvin-tinybird",
+              "model": {
+                "refId": "A",
+                "editorType": "sql",
+                "format": 1,
+                "queryType": "table",
+                "rawSql": "SELECT countIf(JSONExtractString(data, 'public_turn_id') = '') / count() AS value FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('turn.started') AND NOT synthetic LIMIT 1 BY event_id)\nHAVING count() >= 20"
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last"
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0.5
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "0s",
+          "annotations": {
+            "summary": "More than half of the turns started in the last hour carry no public_turn_id.",
+            "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
+            "__dashboardUid__": "calvin-speed"
+          },
+          "labels": {
+            "team": "calvin",
+            "route": "bot"
+          }
+        },
+        {
           "uid": "calvin-telemetry-drops",
           "title": "Telemetry loss > 1% of events",
           "condition": "C",
@@ -881,6 +1007,69 @@
           },
           "labels": {
             "team": "calvin"
+          }
+        },
+        {
+          "uid": "calvin-coverage-blank-fields",
+          "title": "Coverage: dispatched turns with blank shown_source or started_by > 10%",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 10800,
+                "to": 0
+              },
+              "datasourceUid": "calvin-tinybird",
+              "model": {
+                "refId": "A",
+                "editorType": "sql",
+                "format": 1,
+                "queryType": "table",
+                "rawSql": "SELECT countIf(shown_source = '' OR started_by = '') / count() AS value FROM\n  (SELECT shown_source, started_by FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND sent_at > '2026-12-28 14:03:00'\n    AND dispatched_at IS NOT NULL ORDER BY sent_at DESC LIMIT 1 BY turn_id)\nHAVING count() >= 20"
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last"
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0.1
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "0s",
+          "annotations": {
+            "summary": "More than 10% of dispatched turns in the last 3 h have no shown_source or started_by.",
+            "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
+            "__dashboardUid__": "calvin-speed"
+          },
+          "labels": {
+            "team": "calvin",
+            "route": "bot"
           }
         },
         {

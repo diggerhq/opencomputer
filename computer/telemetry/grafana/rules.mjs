@@ -6,7 +6,8 @@
 // Invariants: every query returns one numeric `value` (or one per `host_id`);
 // percentile and ratio rules return no row below their minimum sample count
 // (no data, state OK: a gap that alerts nobody, not a healthy-looking 0); absence rules treat no data as firing and also notify by
-// email (label `email: "true"`), since the SRE bot they go to runs on the product.
+// email (label `email: "true"`), since the SRE bot they go to runs on the product. Rules only the SRE bot can act on
+// carry `route: "bot"`: never emailed (provision.mjs).
 
 import { computerApiRules } from './computer-api.mjs';
 import { deliveryRules, outsideRules } from './delivery.mjs';
@@ -17,7 +18,7 @@ const DASH = '/d/calvin-speed';
 const TRACES = '/d/calvin-traces';
 
 const H = (h) => h * 3600;
-export function rule({ uid, title, sql, op = 'gt', value, window = H(1), forDur = '0s', noData = 'OK', email = false, summary, panel = DASH }) {
+export function rule({ uid, title, sql, op = 'gt', value, window = H(1), forDur = '0s', noData = 'OK', email = false, botOnly = false, summary, panel = DASH }) {
   return {
     uid,
     title,
@@ -44,7 +45,7 @@ export function rule({ uid, title, sql, op = 'gt', value, window = H(1), forDur 
       description: `Value {{ $values.B.Value }}. Slowest traces: ${TRACES}; runbook: work 054, "Operator runbook"`,
       __dashboardUid__: panel.replace('/d/', ''),
     },
-    labels: { team: 'calvin', ...(email ? { email: 'true' } : {}) },
+    labels: { team: 'calvin', ...(email ? { email: 'true' } : {}), ...(botOnly ? { route: 'bot' } : {}) },
   };
 }
 
@@ -119,6 +120,46 @@ HAVING count() >= 100 AND uniqExactIf(session_key, error) >= 2`,
     value: 0.01,
     forDur: '30m',
     summary: 'More than 1% of frontend API calls failed in the last hour.',
+  }),
+  // Telemetry coverage (work 216): fields that came back with reply speed on 2026-12-28 14:03 UTC must stay filled.
+  // A turn counts only once the gateway's dispatch matched it (`dispatched_at`): turns the harness opens by itself have
+  // no dispatch and are blank on purpose, and so is `shown_ms` on a turn that never answered, so it is not watched.
+  rule({
+    uid: 'calvin-coverage-blank-fields',
+    title: 'Coverage: dispatched turns with blank shown_source or started_by > 10%',
+    // Reads `turns` (~9 s per evaluation): hourly group. Dry run 2026-12-28 14:03-14:15: 25 dispatched turns, 0 blank.
+    sql: `SELECT countIf(shown_source = '' OR started_by = '') / count() AS value FROM
+  (SELECT shown_source, started_by FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND sent_at > '2026-12-28 14:03:00'
+    AND dispatched_at IS NOT NULL ORDER BY sent_at DESC LIMIT 1 BY turn_id)
+HAVING count() >= 20`,
+    value: 0.1,
+    window: H(3),
+    botOnly: true,
+    summary: 'More than 10% of dispatched turns in the last 3 h have no shown_source or started_by.',
+  }),
+  // The blank-fields rule's blind spots: if the dispatch join breaks, or the runner stops sending `public_turn_id`, it has
+  // no turns and goes quiet. Both from raw events (0.5 s per evaluation).
+  rule({
+    uid: 'calvin-coverage-dispatch-join',
+    title: 'Coverage: started turns with no matching dispatch > 20%',
+    // Dry run 2026-12-26 14:00 to 12-28 14:15, hourly: 3,560 ids, 2 orphans, never more than 1 in an hour.
+    sql: `SELECT countIf(id NOT IN (SELECT dispatch_id FROM ${EVENTS(['dispatch.sent'], recent(120))})) / count() AS value FROM
+  (SELECT DISTINCT JSONExtractString(data, 'public_turn_id') AS id FROM ${EVENTS(['turn.started'], recent(60))}
+    WHERE JSONExtractString(data, 'public_turn_id') != '')
+HAVING count() >= 20`,
+    value: 0.2,
+    botOnly: true,
+    summary: 'More than 20% of turns started in the last hour have no gateway dispatch.sent with their public_turn_id.',
+  }),
+  rule({
+    uid: 'calvin-coverage-public-turn-id',
+    title: 'Coverage: started turns without public_turn_id > 50%',
+    // Normal share ~16% (harness-opened turns). Dry run 2026-12-26 14:00 to 12-28 14:15, hourly with >= 20 starts: max 34%.
+    sql: `SELECT countIf(JSONExtractString(data, 'public_turn_id') = '') / count() AS value FROM ${EVENTS(['turn.started'], recent(60))}
+HAVING count() >= 20`,
+    value: 0.5,
+    botOnly: true,
+    summary: 'More than half of the turns started in the last hour carry no public_turn_id.',
   }),
   rule({
     uid: 'calvin-canary-missing',
@@ -225,7 +266,7 @@ export function renderRules(thresholds, api = []) {
   const fast = new Set(['calvin-no-host', 'calvin-k8-rate-limited', 'calvin-gateway-down', 'calvin-pipeline-silent', 'calvin-k7-lost']);
   // Slow trends that must read the `turns` pipe, which derives every turn ever on each read (~9 vCPU-s per evaluation,
   // 2026-12-28): hourly, not every 5 minutes. K5's 'for: 1h' still means two evaluations in a row.
-  const slow = new Set(['calvin-k5-all', 'calvin-deploy-regression-runner', 'calvin-deploy-regression-gateway']);
+  const slow = new Set(['calvin-k5-all', 'calvin-coverage-blank-fields', 'calvin-deploy-regression-runner', 'calvin-deploy-regression-gateway']);
   const kpis = [...kpiRules(thresholds), ...fixed.filter((r) => !fast.has(r.uid) && !r.uid.startsWith('calvin-canary'))];
   return {
     apiVersion: 1,
