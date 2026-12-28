@@ -205,8 +205,8 @@ describe("dispatch", () => {
       await d.create("b", post("b", "two"), 1);
       await d.create("c", post("c", "three"), 1);
       expect(thread.dispatch(sql).unlevel()).toEqual([
-        { call: post("b", "two"), id: "m2" },
-        { call: post("c", "three"), id: "m3" },
+        { key: "b", call: post("b", "two"), id: "m2" },
+        { key: "c", call: post("c", "three"), id: "m3" },
       ]);
       d.level();
       expect(thread.dispatch(sql).unlevel()).toEqual([]);

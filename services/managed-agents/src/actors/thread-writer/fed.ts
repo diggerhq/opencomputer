@@ -25,7 +25,7 @@ export interface FedOptions {
   /** The session's log after a place in it (SessionLog's events read). */
   log(session: string, after: At): ReturnType<FeedOptions["log"]>;
   /** The thread in Slack, for the generation that holds it. `level`: everything asked of it has ended (the dispatch's). */
-  place(state: ThreadState): { dispatch: Sends & Pick<Dispatch, "level" | "unlevel">; slack: Pick<SlackPlace, "upload"> };
+  place(state: ThreadState): { dispatch: Sends & Pick<Dispatch, "level" | "unlevel" | "accounted">; slack: Pick<SlackPlace, "upload"> };
   /** The bytes of one of the session's attachments, or null while they are not stored. */
   stored(state: ThreadState, attachment: string): Promise<ReadableStream | null>;
   /** Tell the session's log that a call failed for good (design 029: `delivery.failed`). */
@@ -92,20 +92,32 @@ export class Fed {
    * through the dispatch. A fold is kept at most once per event and not while a block has live text, so an object
    * that woke may have a stream in Slack its fold does not know; the dispatch's record of what it created is the
    * only place that has it (design 029, S4). Accounted for: a message in `known` (what was kept), and one this
-   * object stopped. Messages are made in order, so a stray was created after the last one that is accounted for,
-   * and since output was last expected and not yet all stored (the dispatch's `ahead` and `level`): a thread at
+   * object stopped. A replay can start another message before the stop of an older stray lands, so a
+   * later known message proves nothing about earlier ones. Only check since the dispatch's `ahead`: a thread at
    * rest has none. A message the fold was through with before it was kept, in a turn that still runs, may be
    * stopped a second time, which Slack refuses and nobody sees. Shadow has no such record and stops nothing.
+   *
+   * Asked for on the delete, and by an object that woke once it has read the log to its end (the feed's `reached`):
+   * a stream's start leaves on the event, before the log holds it, so the object before this one may have begun one
+   * for a turn the log never came to hold. `making`: the names of the messages a fold is making now, whose answer
+   * may not be in; they are accounted for too. `left`: called once, in the same pass and before any stop is
+   * answered, when there is a stray: the turn that began it also said a status, and no close takes a status back.
    */
-  private async strays(row: ThreadState, known: Set<string>): Promise<void> {
+  private async strays(row: ThreadState, known: Set<string>, making: string[] = [], left?: () => void): Promise<void> {
     const now = read(this.o.sql);
     if (!now || now.holder !== "platform" || now.session !== row.session || now.generation !== row.generation) return;
     const { dispatch } = this.o.place(now);
     const made = dispatch.unlevel();
-    const mine = (id: string) => known.has(id) || this.stopped.has(id);
-    const after = made.findLastIndex((m) => mine(m.id)) + 1;
-    const strays = made.slice(after).filter((m) => m.call.method === "chat.startStream");
-    await Promise.all(strays.map((m) => dispatch.repeat(messageCall({ channel: now.thread.channel, recipientUserId: "" }, { op: "stop", ts: m.id, chunks: [] }), now.generation)));
+    const names = new Set(making.map((name) => `${now.session}/${name}`));
+    const mine = (m: { key: string; id: string }) => known.has(m.id) || this.stopped.has(m.id) || names.has(m.key);
+    const strays = made.filter((m) => m.call.method === "chat.startStream" && !mine(m));
+    if (strays.length) left?.();
+    await Promise.all(
+      strays.map(async (m) => {
+        const outcome = await dispatch.repeat(messageCall({ channel: now.thread.channel, recipientUserId: "" }, { op: "stop", ts: m.id, chunks: [] }), now.generation);
+        if (outcome.type === "done") dispatch.accounted(m.key, m.id);
+      }),
+    );
   }
 
   /** The session is deleted (the object's `erase`): the Feed sends and stores nothing more, and what it held goes. */
@@ -195,8 +207,9 @@ export class Fed {
     // The thread in Slack, when the platform holds it as this Feed is made; shadow otherwise.
     const place = row.holder === "platform" ? this.o.place(row) : undefined;
     let made: Feed | undefined;
+    const send = this.sender(row, place, () => made);
     made = new Feed(kept, {
-      send: this.sender(row, place, () => made),
+      send,
       // A read that fails is tried again by the feed, slower each time; said each time, or a writer that can never read its log looks well.
       log: async (after) => {
         try {
@@ -222,6 +235,16 @@ export class Fed {
       turned: (why, open) => {
         for (const _ of open) this.o.emit("thread.shortened", { why, known: false });
       },
+      // Shadow keeps no record of what it "made": its ids name nothing in Slack.
+      // A fold that is in a turn at the log's end ends its own status; one at rest says nothing more by itself.
+      ...(place
+        ? {
+            reached: (known) =>
+              void this.strays(row, new Set(known.ts), known.keys, () => {
+                if (!known.busy) void send({ n: 0, to: "session", status: "active" });
+              }),
+          }
+        : {}),
       ...(this.o.now ? { now: this.o.now } : {}),
     });
     this.now = { session, generation: row.generation, holder: row.holder, feed: made };

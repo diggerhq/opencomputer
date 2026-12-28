@@ -650,6 +650,19 @@ describe("Slack delivery boundaries", () => {
   });
 });
 
+it("an overdue recurring tick yields after eight wakes, then catches up on one timer", async () => {
+  const saved = fresh({ session: { cwd: "/w", mode: "default" } });
+  const show = new Show(saved, { send: () => new Promise(() => {}) });
+  saved.fold.timers.push({ kind: "tick", ref: "", due: START - 30_000 });
+  show.give({ type: "where", cwd: "/w" });
+  expect(saved.fold.timers.map((t) => t.due)).toEqual([START - 6_000]);
+  expect(vi.getTimerCount()).toBe(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(saved.fold.timers.map((t) => t.due)).toEqual([START + 3_000]);
+  show.end();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("counts a join even when another held note is already armed", () => {
   const saved = fresh({ session: { cwd: "/w", mode: "default" } });
   const show = new Show(saved, { send: () => new Promise(() => {}) });
