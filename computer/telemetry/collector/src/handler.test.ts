@@ -82,6 +82,18 @@ const post = (body: unknown, headers: Record<string, string> = {}) =>
 const batch = (events: unknown[] = [event()], turns: unknown[] = [turn()]) => ({ host_boot_id: 'boot-1', batch_seq: 7, events, turns });
 
 describe('collector', () => {
+  it('never accepts what it cannot forward: a missing secret is 503 on every batch and on /healthz, never a 2xx hosts would delete', async () => {
+    for (const k of ['TINYBIRD_APPEND_TOKEN', 'TINYBIRD_API_URL', 'REPO_DIGEST_KEY', 'CREDENTIAL_PUBLIC_KEY'] as const) {
+      const off = { ...env, [k]: undefined };
+      const post = await handle(new Request('https://c.example/v1/events', { method: 'POST', body: '{}' }), off);
+      expect(post.status).toBe(503);
+      const health = await handle(new Request('https://c.example/healthz'), off);
+      expect(health.status).toBe(503);
+      expect(await health.json()).toEqual({ ok: false, missing: [k] });
+    }
+    expect((await handle(new Request('https://c.example/healthz'), env)).status).toBe(200);
+  });
+
   it('overwrites a forged org_id and host_id from the credential', async () => {
     const tb = tinybird();
     await handle(post(batch([event({ org_id: 'org_victim', host_id: 'host-z' })], [turn({ org_id: 'org_victim' })])), env, tb.f, NOW);

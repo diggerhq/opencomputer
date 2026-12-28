@@ -25,11 +25,10 @@ stop collection. `npm test` enforces the import boundary (`scripts/imports.mjs`)
 | status | meaning | host does |
 |---|---|---|
 | 200 | forwarded; body `{events, turns, invalid}` | delete the segment |
-| 202 | telemetry off (no `TINYBIRD_APPEND_TOKEN`): accepted and discarded | delete the segment |
 | 400, 413 | malformed or oversized batch | drop it, count `rejected` |
 | 401 | credential missing, malformed, unsigned, expired or denylisted | drop it, count `rejected` |
 | 429 | over the per-host rate (`Retry-After`) | keep it, back off, retry |
-| 503 | Tinybird failed or the collector is misconfigured | keep it, back off, retry |
+| 503 | Tinybird failed or a secret is missing (`missing` names it) | keep it, back off, retry |
 
 ## Credentials (S5 issues them)
 
@@ -43,7 +42,7 @@ half, raw and base64url, is `CREDENTIAL_PUBLIC_KEY`).
 
 | name | kind | what |
 |---|---|---|
-| `TINYBIRD_APPEND_TOKEN` | secret | `calvin_append_collector`. Unset: telemetry off, everything answered 202 and discarded |
+| `TINYBIRD_APPEND_TOKEN` | secret | `calvin_append_collector` |
 | `TINYBIRD_API_URL` | var | regional API base, e.g. `https://api.us-west-2.aws.tinybird.co` |
 | `REPO_DIGEST_KEY` | secret | HMAC key for repository digests |
 | `CREDENTIAL_PUBLIC_KEY` | secret | the backend's Ed25519 public key; comma-separate two during rotation |
@@ -51,9 +50,11 @@ half, raw and base64url, is `CREDENTIAL_PUBLIC_KEY`).
 | `VERSION` | var | set by CI at deploy (`--var VERSION:<sha>`) |
 | `RATE_LIMITER` | binding | 120 requests / 60 s per `host_id` |
 
-With the token set but any of `TINYBIRD_API_URL`, `REPO_DIGEST_KEY` or
-`CREDENTIAL_PUBLIC_KEY` missing, the collector answers 503 so hosts keep
-spooling rather than lose data.
+With any of `TINYBIRD_APPEND_TOKEN`, `TINYBIRD_API_URL`, `REPO_DIGEST_KEY` or
+`CREDENTIAL_PUBLIC_KEY` missing, the collector answers 503 and `GET /healthz`
+answers 503 with the missing names, so hosts keep spooling rather than lose
+data and an outside check sees it. There is no off switch here: telemetry is
+off on a host without `SP_TELEMETRY_URL`.
 
 ## Deploy
 
