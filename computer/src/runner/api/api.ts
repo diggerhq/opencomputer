@@ -152,6 +152,7 @@ export class SessionApi implements Writer {
   ) {
     this.tap = new Tap(log, {
       cwd: () => session.info.cwd,
+      shown: (s) => session.display.whole(s),
       settings: () => ({ model: session.model ?? null, effort: session.info.effort ?? null, mode: session.info.mode, speed: session.info.speed ?? null }),
       actorOf: (u) => this.slackActor(u),
       idle: () => this.idle(),

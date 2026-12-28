@@ -165,15 +165,6 @@ export class SessionSecrets {
     return n;
   }
 
-  private streaming?: ReturnType<SessionSecrets['stream']>;
-
-  /** Streamed text, redacted; a tail that could start a value waits for the next delta, or for `end`. */
-  filter(text: string, end: boolean): string {
-    this.streaming ??= this.stream();
-    const out = this.streaming.push(text);
-    return end ? out + this.streaming.flush() : out;
-  }
-
   /** A filter for streamed text: redacts, and holds back a tail that could be the start of a value. */
   stream() {
     let buf = '';

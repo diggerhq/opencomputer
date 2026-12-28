@@ -52,6 +52,7 @@ export class PreparingCalls {
     private emit: (d: PreparingData) => void,
     private now: () => number,
     private rel: (path: string) => string = (p) => p,
+    private shown: (s: string) => string = (s) => s,
   ) {}
 
   /** A tool block started. */
@@ -69,8 +70,8 @@ export class PreparingCalls {
       p.head += delta.slice(0, HEAD_MAX - p.head.length);
       const path = p.path ?? PATH_KEY.exec(p.head)?.[1];
       const description = p.description ?? DESCRIPTION_KEY.exec(p.head)?.[1];
-      if (path !== undefined && p.path === null) (p.path = this.rel(jsonString(path))), (p.dirty = true);
-      if (description !== undefined && p.description === null) (p.description = jsonString(description).slice(0, DESCRIPTION_MAX)), (p.dirty = true);
+      if (path !== undefined && p.path === null) (p.path = this.rel(this.shown(jsonString(path)))), (p.dirty = true);
+      if (description !== undefined && p.description === null) (p.description = this.shown(jsonString(description)).slice(0, DESCRIPTION_MAX)), (p.dirty = true);
     }
     this.count(p, delta);
     if (p.dirty && this.now() - p.sentAt >= PREPARING_INTERVAL_MS) this.send(p);
