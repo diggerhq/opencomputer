@@ -86,7 +86,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT quantileIf(0.95)(first_visible_ms, path = 'warm' AND outcome != 'silent') AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id) HAVING countIf(first_visible_ms IS NOT NULL AND path = 'warm' AND outcome != 'silent') >= 20"
+                "rawSql": "SELECT quantileIf(0.95)(first_visible_ms, path = 'warm' AND outcome != 'silent' AND NOT self_opened) AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id) HAVING countIf(first_visible_ms IS NOT NULL AND path = 'warm' AND outcome != 'silent' AND NOT self_opened) >= 20"
               }
             },
             {
@@ -148,7 +148,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT quantileIf(0.95)(first_visible_ms, path = 'new' AND outcome != 'silent') AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id) HAVING countIf(first_visible_ms IS NOT NULL AND path = 'new' AND outcome != 'silent') >= 20"
+                "rawSql": "SELECT quantileIf(0.95)(first_visible_ms, path = 'new' AND outcome != 'silent' AND NOT self_opened) AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id) HAVING countIf(first_visible_ms IS NOT NULL AND path = 'new' AND outcome != 'silent' AND NOT self_opened) >= 20"
               }
             },
             {
@@ -210,7 +210,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT quantileIf(0.95)(first_visible_ms, path = 'resume' AND outcome != 'silent') AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id) HAVING countIf(first_visible_ms IS NOT NULL AND path = 'resume' AND outcome != 'silent') >= 20"
+                "rawSql": "SELECT quantileIf(0.95)(first_visible_ms, path = 'resume' AND outcome != 'silent' AND NOT self_opened) AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id) HAVING countIf(first_visible_ms IS NOT NULL AND path = 'resume' AND outcome != 'silent' AND NOT self_opened) >= 20"
               }
             },
             {

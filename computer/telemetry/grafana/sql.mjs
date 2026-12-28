@@ -14,7 +14,7 @@ export const VISIBLE = "outcome != 'silent'";
 /** Per KPI: the column, its source and the turns it counts. K1 comes from events, K6 from the `steers` pipe (steers a person sent; agent steers are not mixed in), the rest from `turns`; K7 and K8 are ratios (rules.mjs). */
 export const KPI = {
   K1: { title: 'Time to acknowledgement', events: ['ack.done'], col: 'duration_ms', cond: '1' },
-  K2: { title: 'Time to first visible output', col: 'first_visible_ms', cond: VISIBLE },
+  K2: { title: 'Time to first visible output', col: 'first_visible_ms', cond: `${VISIBLE} AND NOT self_opened` },
   K3: { title: 'Calvin overhead', col: 'overhead_ms', cond: VISIBLE },
   K4: { title: 'Model time to first token', col: 'ttft_ms', cond: '1' },
   K5: { title: 'Longest silence', col: 'max_silence_ms', cond: `${VISIBLE} AND first_visible_ms IS NOT NULL` },
