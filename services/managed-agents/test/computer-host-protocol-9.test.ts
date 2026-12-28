@@ -112,6 +112,25 @@ describe("a host at protocol 9", () => {
     expect((await heard("token"))[0]).toMatchObject({ id: "q1", error: expect.any(String) });
   });
 
+  // The bridge drops `params.slack` and vouches for it as `input` only beside the session's spec (host-bridge.ts `api`):
+  // a press delivered without the spec would reach the runner as nobody's. The drain sends the spec with every call.
+  it("delivers a Slack press with the session's spec, so what the gateway vouches for of it arrives", async () => {
+    const org = "nine-press";
+    const { stub, fakes } = await computer(org);
+    const from = (subject: string, id: string): InboxEntry =>
+      ({ id, kind: "answer", body: { askId: "ask_1", slack: { userId: subject, value: "allow" } }, by: `slack:${subject}`, actor: { subject, kind: "slack", via: "slack", admin: false }, trace: "req_1", at: Date.now(), surfaceId: null }) as never;
+    const { heard } = await host(org, 9);
+    await heard("welcome");
+    for (const [subject, id, authority] of [["U1", "in_owner", "owner"], ["U2", "in_other", "driver"]] as const) {
+      fakes.entries = [from(subject, id)];
+      await stub.drain(ID);
+      await until(() => fakes.delivered, (all) => all.some((d) => d.id === id), `${id} delivered`);
+      const api = (await heard("api")).find((frame) => frame.idempotencyKey === id);
+      expect(api).toMatchObject({ method: "asks.answer", session: { sessionId: ID, delivery: { mode: "slack" } }, input: { authority, as: "slack-press", press: { userId: subject, value: "allow" } } });
+      expect(api.params).toEqual({ askId: "ask_1", sessionId: ID });
+    }
+  });
+
   it("is refused above what this gateway speaks, before anything it says is taken, and leaves the host there is", async () => {
     const org = "nine-ahead";
     const { status } = await computer(org);

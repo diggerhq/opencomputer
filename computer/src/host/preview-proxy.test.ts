@@ -2,7 +2,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
-import type { PreviewConfig } from '../protocol.js';
+import type { PreviewConfig } from '../gateway-protocol.js';
 import { signPreview } from '../signed-header.js';
 import { loopbackDialer } from './preview-dial.js';
 import { previewProxy } from './preview-proxy.js';

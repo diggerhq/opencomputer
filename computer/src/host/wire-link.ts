@@ -66,7 +66,6 @@ export interface WireLink {
   readonly socket: string;
   setKey(key: string | null): void;
   setAccess(access: SessionAccess): void;
-  setAdmins(admins: string[]): void;
   revoked(keyId: string): void;
   moved(sessionId: string): void;
   /** An explicit suspend closes the session's terminals. */
@@ -94,13 +93,12 @@ export async function serveWireLink(hooks: WireLinkHooks, o: { dir?: string; gro
   rmSync(socket, { force: true });
 
   let key: string | null = null;
-  let admins: string[] = [];
   const access = new Map<string, SessionAccess>();
   const peers = new Set<net.Socket>();
   /** terminal id → its session and the relay connection that opened it. */
   const terms = new Map<string, { sessionId: string; peer: net.Socket }>();
 
-  const welcome = (): HostToWire => ({ t: 'welcome', key, admins, access: [...access.values()] });
+  const welcome = (): HostToWire => ({ t: 'welcome', key, admins: [], access: [...access.values()] });
   const push = (m: HostToWire) => {
     for (const p of peers) send(p, m);
   };
@@ -266,10 +264,6 @@ export async function serveWireLink(hooks: WireLinkHooks, o: { dir?: string; gro
     setAccess(a) {
       access.set(a.sessionId, a);
       push({ t: 'access', access: a });
-    },
-    setAdmins(a) {
-      admins = [...a];
-      push({ t: 'admins', admins });
     },
     revoked: (keyId) => push({ t: 'revoked', keyId }),
     moved: (sessionId) => push({ t: 'moved', sessionId }),
