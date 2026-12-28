@@ -10,7 +10,8 @@
 //   again another way. Part of a reply waits for the next message: in a thread
 //   that takes nothing, told at once the agent would write again, fail again
 //   and be told again;
-// - an ask nobody saw is closed, and the call that waits on it is answered; a
+// - only the platform knows whether another surface can show an ask. When
+//   none can, it closes and the call that waits on it is answered; a
 //   secret's or a connection's has none waiting, so it is told as a file is;
 // - a notice is not the agent's, so it is recorded and not told;
 // - what the log holds that no turn was told of is told by the next runner.
@@ -65,9 +66,10 @@ function nameOf(log: SessionLog, { kind, id }: Failure['item']): string | undefi
   return undefined;
 }
 
-/** What the agent is told of `f`; undefined: nothing (a notice, an ask, a kind this build does not know). */
+/** What the agent is told of `f`; undefined: nothing (a notice, a closed ask, a kind this build does not know). */
 export function noteOf(log: SessionLog, f: Failure): string | undefined {
   const { kind } = f.item;
+  if (kind === 'ask' && !f.noSurface && f.item.id && log.fold.ask(f.item.id)?.status === 'open') return `Your request did not reach the thread${why(f.code)}. It may still be answered elsewhere.`;
   if (kind === 'message') return `Part of your reply did not reach the thread${why(f.code)}; the person may not have seen it.`;
   if (kind !== 'file' && kind !== 'card') return undefined;
   const name = nameOf(log, f.item);
@@ -80,14 +82,17 @@ export function untold(log: SessionLog): string[] {
     const t = log.fold.turn(turnId);
     return t && t.status !== 'queued' && t.trigger === 'message';
   });
-  if (!last) return [];
   let running = false;
   let left: Failure[] = [];
-  for (const e of eventsAfter(log, last.seq - 1)) {
+  for (const e of eventsAfter(log, last ? last.seq - 1 : 0)) {
     if (e.type === 'turn.started') {
       running = true;
       // A person's message carried what waited; a turn a subagent's end started carried nothing.
       if ((e.data as EventDataOf<'turn.started'>).trigger === 'message') left = [];
+    } else if (e.type === 'message.received') {
+      // A mid-turn message also carries held notes, unless it answered or declined a prompt instead.
+      const m = e.data as EventDataOf<'message.received'>;
+      if (m.delivery === 'steered' && !m.answeredAskId && !m.declinedAskIds?.length) left = [];
     } else if (isEnding(e.type)) running = false;
     else if (e.type === 'delivery.failed') {
       const f = e.data as Failure;

@@ -48,8 +48,13 @@ export function dispatch(
   recorded?: (e: JournalEvent) => void,
 ): (method: string, params: unknown, ctx: CallContext) => Promise<CallOutcome> {
   return async (method, params, ctx) => {
-    if (method === RECORD_METHOD)
-      return idempotent(log, method, (params ?? {}) as Record<string, unknown>, ctx, async () => record(log, params, ctx, recorded)).catch((e) => fail('internal', (e as Error).message ?? String(e), 500));
+    if (method === RECORD_METHOD) {
+      const p = (params ?? {}) as Record<string, unknown>;
+      // The same session may have two writers projecting into different threads. Their call counters start alike.
+      const surface = (p.data as { surfaceId?: string } | undefined)?.surfaceId;
+      const scope = p.type === 'delivery.failed' && ctx.idempotencyKey ? { ...ctx, idempotencyKey: JSON.stringify([p.type, surface, ctx.idempotencyKey]) } : ctx;
+      return idempotent(log, method, p, scope, async () => record(log, params, ctx, recorded)).catch((e) => fail('internal', (e as Error).message ?? String(e), 500));
+    }
     if (!isMethod(method) || !WRITER_METHODS.has(method)) return fail('invalid_request', `unknown method ${method}`, 400, { field: 'method' });
     const p = decodeParams(method, params);
     if (!p.ok) return fail('invalid_request', p.message, 400, { field: p.field });

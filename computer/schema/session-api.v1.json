@@ -8169,6 +8169,12 @@
                   "type": "null"
                 }
               ]
+            },
+            "noSurface": {
+              "type": "boolean",
+              "enum": [
+                true
+              ]
             }
           },
           "required": [

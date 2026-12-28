@@ -256,7 +256,7 @@ export class SessionApi implements Writer {
   /** Something of the agent's could not be shown (undelivered.ts): it hears of it, and an ask nobody saw closes. */
   private undelivered(f: Failure, by: ApiActor | null) {
     const { kind, id } = f.item;
-    const ask = kind === 'ask' && id && by ? this.tap.asks.unshown(id, f.code, actorOf(by)) : undefined;
+    const ask = kind === 'ask' && f.noSurface && id && by ? this.tap.asks.unshown(id, f.code, actorOf(by)) : undefined;
     const note = ask ? requestNote(ask, f.code) : noteOf(this.log, f);
     if (note) kind === 'message' ? this.session.notes.hold(note) : this.session.notes.add(note);
   }

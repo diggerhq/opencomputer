@@ -175,7 +175,13 @@ describe('SessionApi', () => {
       };
       const fail = (kind: string, id: string, code: string) => log.append('delivery.failed', failure(kind, id, code).data, { actor: PLATFORM.actor });
       run('tn_0000000000a1', () => fail('message', 'tn_0000000000a1', 'told_with_a2'));
-      run('tn_0000000000a2', () => (log.append('attachment.shared', shared('att_2'), {}), fail('file', 'att_2', 'told_as_a_steer'), fail('message', 'tn_0000000000a2', 'untold_reply')));
+      run('tn_0000000000a2', () => {
+        log.append('attachment.shared', shared('att_2'), {});
+        fail('file', 'att_2', 'told_as_a_steer');
+        fail('message', 'tn_0000000000a2', 'told_with_steer');
+        log.append('message.received', { input: 'more', ifBusy: 'steer', delivery: 'steered', declinedAskIds: [], interruptedTurnIds: [], attachments: [], surfaceId: null }, { turnId: 'tn_0000000000a2', actor: ANN });
+        fail('message', 'tn_0000000000a2', 'untold_reply');
+      });
       fail('file', 'att_2', 'untold_file');
     });
     await w.t.settle();
@@ -184,13 +190,43 @@ describe('SessionApi', () => {
     expect(texts(w)[0]!.text).toBe('hello\nPart of your reply did not reach the thread (untold_reply); the person may not have seen it.\nYour file report.pdf did not reach the thread (untold_file).');
   });
 
+  it('two surfaces may both lose card.1, but the same surface cannot reuse the key for another card', async () => {
+    const w = await world();
+    const ctx = { ...PLATFORM, idempotencyKey: 'card.1' };
+    const f = failure('card', 'cd_a', null);
+    result(await w.call('host.record', f, ctx));
+    result(await w.call('host.record', { ...f, data: { ...f.data, surfaceId: 'sf_0000000000000002' } }, ctx));
+    expect((await w.call('host.record', failure('card', 'cd_b', null), ctx)).error?.code).toBe('idempotency_conflict');
+    expect(w.of('delivery.failed')).toHaveLength(2);
+    expect(w.sends()).toHaveLength(0);
+  });
+
+  it('one failed surface leaves the ask open for an app answer and tells the agent once', async () => {
+    const w = await world();
+    await w.call('turns.send', { input: 'go' });
+    w.t.gate('Bash', { command: 'ls' }, 'c1', 'tool');
+    await w.t.settle();
+    const askId = (w.of('ask.opened')[0]!.data as { ask: { id: string } }).ask.id;
+    const ctx = { ...PLATFORM, idempotencyKey: 'ask.' + askId };
+    const lost = () => w.call('host.record', failure('ask', askId, 'invalid_blocks'), ctx);
+    const [a, b] = await Promise.all([lost(), lost()]);
+    expect(result(a).seq).toBe(result(b).seq);
+    expect(w.of('delivery.failed')).toHaveLength(1);
+    expect(w.of('ask.closed')).toHaveLength(0);
+    expect(texts(w).slice(1)).toEqual([{ text: 'Your request did not reach the thread (invalid_blocks). It may still be answered elsewhere.', how: 'steer' }]);
+    const app = { ...ANN_CTX, actor: { ...ANN_CTX.actor, via: 'app' } };
+    expect(result(await w.call('asks.answer', { askId, answer: { decision: 'allow' } }, app)).ask.status).toBe('answered');
+    expect(w.of('ask.closed')).toHaveLength(1);
+  });
+
   it('an ask nobody saw closes, and the call that waits on it is told so; one already answered stays so', async () => {
     const w = await world();
     await w.call('turns.send', { input: 'go' });
     w.t.gate('Bash', { command: 'ls' }, 'c1', 'tool');
     await w.t.settle();
     const askId = (w.of('ask.opened')[0]!.data as { ask: { id: string } }).ask.id;
-    result(await w.call('host.record', failure('ask', askId, 'invalid_blocks'), PLATFORM));
+    const lost = failure('ask', askId, 'invalid_blocks');
+    result(await w.call('host.record', { ...lost, data: { ...lost.data, noSurface: true } }, PLATFORM));
     expect(w.of('ask.closed').map((e) => (e.data as { ask: object }).ask)).toEqual([expect.objectContaining({ id: askId, status: 'dismissed', closedBy: expect.objectContaining({ id: 'platform' }) })]);
     expect(w.rec).toContainEqual({ decision: 'c1', d: { behavior: 'deny', message: 'This could not be shown to the person (invalid_blocks), so nobody answered it.' } });
     result(await w.call('host.record', failure('ask', askId, 'late'), PLATFORM));

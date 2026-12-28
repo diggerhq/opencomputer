@@ -130,6 +130,7 @@ export const EVENT_DATA = {
     surfaceId: SurfaceId,
     item: Schema.Struct({ kind: open(['message', 'file', 'card', 'ask', 'notice']), id: NullString }),
     code: NullString,
+    noSurface: Schema.optionalKey(Schema.Literal(true)),
   }),
   'usage.recorded': Schema.Struct({
     model: NullString, inputTokens: Count, outputTokens: Count, reasoningTokens: Count, cachedTokens: Count, cacheWriteTokens: Count,
