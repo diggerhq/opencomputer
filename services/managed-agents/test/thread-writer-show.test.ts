@@ -377,6 +377,15 @@ describe("a thread, from the log to Slack", () => {
     }
   }
 
+  it("a post found from before an eviction, with less text than there is now, is written whole", async () => {
+    const t = new Thread();
+    // The second message's first post holds one word; the next object has the whole block by then, and no footer comes to write it again.
+    t.slack.faults = { "chat.startStream": Array.from({ length: 5 }, () => "refuse" as const), "chat.postMessage": [undefined, "evict"] };
+    expect(await t.play([asked, ...says(20), file("a.png"), ...says(20), file("b.png"), ...says(5), ended])).toEqual([w(1, 20), "a.png", w(21, 40), "b.png", w(41, 45)]);
+    expect(t.evictions).toBe(1);
+    expect(t.slack.faults["chat.postMessage"]).toEqual([]);
+  });
+
   it("a file whose bytes are not stored yet waits, and what follows it does not", async () => {
     const t = new Thread();
     t.stored = false;
