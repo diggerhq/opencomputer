@@ -21,6 +21,8 @@ export const person = (id: string, name?: string) => (name ? `${name} (<@${id}>)
 
 /** Whether a message mentions the bot; `inline`: only mid-message, maybe not addressed to it. */
 export type Mentioned = boolean | 'inline';
+/** Whether such a message speaks to the agent: not one said to others, nor one that names it on the way ("I'll ask @Name later"). Undefined: it came from where only the agent is spoken to. */
+export const addresses = (mentioned?: Mentioned): boolean => mentioned === undefined || mentioned === true;
 
 const MENTIONS: Record<string, string> = { true: 'mentions you', false: 'does not mention you', inline: 'mentions you mid-message' };
 

@@ -5940,6 +5940,12 @@
                   "type": "null"
                 }
               ]
+            },
+            "addressed": {
+              "type": "boolean"
+            },
+            "inlineMention": {
+              "type": "boolean"
             }
           },
           "required": [

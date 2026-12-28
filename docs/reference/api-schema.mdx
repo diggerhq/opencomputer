@@ -110,7 +110,7 @@ Envelope:
 | `session.updated` | `changes`: a map of field name to `{from, to}` |
 | `session.compaction_started` | none |
 | `session.compacted` | `beforeTokens`, `afterTokens`, `auto` |
-| `message.received` | `input`, `ifBusy`, `delivery`, `interruptedTurnIds[]`, `declinedAskIds[]`, `attachments[]` (each `id`, `name`, `mimetype`, `bytes \| null`, `external \| null`), `surfaceId \| null` |
+| `message.received` | `input`, `ifBusy`, `delivery`, `interruptedTurnIds[]`, `declinedAskIds[]`, `attachments[]` (each `id`, `name`, `mimetype`, `bytes \| null`, `external \| null`), `surfaceId \| null`, `addressed?`, `inlineMention?` |
 | `turn.queued` | `position`, `trigger`, `subagentId`, `runId?` |
 | `turn.steered` | `messageSeq` |
 | `message.withdrawn` | `messageSeq`, `messageId` |
