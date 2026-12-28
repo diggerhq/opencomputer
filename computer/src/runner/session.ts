@@ -19,7 +19,7 @@ import { Effect, Stream } from 'effect';
 import type { WebClient } from '@slack/web-api';
 import type { AgentsPanel } from './agents.js';
 import type { History, Segment, Task } from './segment.js';
-import { bashDetails, editStats, HIDDEN_TOOLS, fmtStatus, summarizeOutput, todoDetails, toolTitle } from './format.js';
+import { bashDetails, editStats, HIDDEN_TOOLS, fmtBytes, fmtStatus, summarizeOutput, todoDetails, toolTitle } from './format.js';
 import { gitDiff } from '../workspace.js';
 import { sessionNames } from './spec-view.js';
 import type { Attachment } from './attachments.js';
@@ -28,11 +28,10 @@ import { log } from '../log.js';
 import type { PermissionMode } from '../protocol.js';
 import { attends, fromOther, senderOf } from './not-the-persons.js';
 import { fileSender, type FileSender, type FileUpload } from './send-file.js';
-import { fmtBytes } from './format.js';
 import { cardSender } from './post-card.js';
 import { TIERS, takeTier } from '../tiers.js';
 import { FIRST_THINKING_CARD_MS, OPENING_THINKING_CARD_MS, THINKING_CARD_MS, ThinkingCards } from './thinking.js';
-import { ReminderFilter } from './stream.js';
+import { Display } from './display.js';
 import { TextTrail } from './text-source.js';
 import { Silence, Unmarking, unmarked } from './silence.js';
 import { SILENT } from './system-prompt.js';
@@ -99,12 +98,7 @@ export class Session {
   );
   readonly shadow: Compactor;
   private ticker?: NodeJS.Timeout;
-  private guard?: (text: string, end: boolean) => string;
-  private textFilter = new ReminderFilter((t, end) => {
-    this.guard ??= this.hooks.guard?.stream() ?? ((s) => s);
-    const g = this.guard(t, end);
-    return this.hooks.secrets?.filter(g, end) ?? g;
-  });
+  readonly display: Display; // what every reader below gets of the harness's records
   /** The current text block, less a SILENT at either end. */
   private block?: Unmarking;
   /** The model text not yet passed to the segment: held text is timed from the model's delta, not its release (design 022, 8.2). */
@@ -137,6 +131,7 @@ export class Session {
     /** What runs the model: the session spec's harness (work 082), Claude Code by default. */
     readonly kind: HarnessKind = claude,
   ) {
+    this.display = new Display(hooks);
     this.shadow = kind.compactor?.(this) ?? NO_COMPACTOR;
     this.thread = isSurface(client) ? client : new SlackSurface(client, info as ThreadInfo);
     this.fresh = !info.sdkSessionId && !info.began;
@@ -290,7 +285,7 @@ export class Session {
   async end() {
     const run = this.run;
     (this.run = undefined), run && close(run);
-    if (this.silence.shown) this.emit(this.textFilter.flush(), true), await Promise.all([this.silence.release(), this.seg?.close()]);
+    if (this.silence.shown) this.tell(this.display.ended()), this.emit('', true), await Promise.all([this.silence.release(), this.seg?.close()]);
     await this.closer.settled;
   }
 
@@ -338,8 +333,9 @@ export class Session {
   private async pump(run: Running) {
     const record = (e: HarnessEvent) => {
       if (e.t === 'live') e.at ??= Date.now(); // one stamp for the app's delta and Slack's write (design 022, 8.2)
-      this.hooks.turns?.event(e), this.hooks.event?.(e), this.hooks.api?.event(e), this.compaction.observe(e);
-      try { this.onEvent(e); } catch (err) { log.error('onEvent', err); }
+      this.hooks.turns?.event(e), this.hooks.event?.(e), this.compaction.observe(e);
+      if (e.t === 'live' && e.kind === 'text' && e.delta) (this.streamedText = true), this.trail.heard(e, this.hooks.api?.textItem?.(e.id)); // as the model wrote it
+      this.tell(this.display.shown(e));
     };
     try {
       await Effect.runPromise(Stream.runForEach(run.harness.events, (e) => Effect.sync(() => record(e))));
@@ -355,6 +351,14 @@ export class Session {
         this.hooks.turns?.harnessEnded();
         if (this.busy) this.endTurn('crashed'); // a turn the harness took down: its card shows why
       }
+    }
+  }
+
+  /** Records as they may be shown, to the API's tap and to Slack. */
+  private tell(records: HarnessEvent[]) {
+    for (const e of records) {
+      this.hooks.api?.event(e);
+      try { this.onEvent(e); } catch (err) { log.error('onEvent', err); }
     }
   }
 
@@ -397,7 +401,7 @@ export class Session {
         return;
       case 'block':
         this.output();
-        if (e.phase === 'end') return this.emit(this.textFilter.flush(), true), (this.block = undefined), this.thinking.stop(e.id);
+        if (e.phase === 'end') return this.emit('', true), (this.block = undefined), this.thinking.stop(e.id);
         if (e.kind === 'thinking')
           this.thinking.start(e.id, this.timeline.opening ? OPENING_THINKING_CARD_MS : this.addressed && !this.seg && !this.spoke ? FIRST_THINKING_CARD_MS : THINKING_CARD_MS);
         else if (e.kind === 'tool' && e.name) {
@@ -410,9 +414,7 @@ export class Session {
         return;
       case 'live':
         this.output();
-        if (e.kind === 'thinking') return this.thinking.delta(e.id, e.delta);
-        if (e.delta) (this.streamedText = true), this.trail.heard(e, this.hooks.api?.textItem?.(e.id));
-        return this.emit(this.textFilter.push(e.delta));
+        return e.kind === 'text' ? this.emit(e.delta) : this.thinking.delta(e.id, e.delta);
       case 'message':
         return this.output();
       // A message that never streamed (some SDK failures, notably external-auth
@@ -512,8 +514,7 @@ export class Session {
 
   private endTurn(failure?: string) {
     if (!this.busy) return;
-    // A stopped turn never sees its text block end: post what the filters still hold.
-    this.emit(this.textFilter.flush(), true);
+    this.tell(this.display.ended()), this.emit('', true); // a stopped turn never sees its text block end: what it holds back is shown
     this.shadow.turnEnded(this.ctxTokens, !this.pending); // a held-over message may start the next turn at once
     const { silent, hidden } = this.silence.ended(!!failure);
     const reason = failure && (failure === 'error_during_execution' ? 'interrupted' : failure); // Claude Code's word for a stop (or a failure)

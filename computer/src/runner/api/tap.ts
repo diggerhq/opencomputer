@@ -58,6 +58,8 @@ export interface SentFrom {
 /** What the tap needs from the runner. */
 export interface TapHost {
   cwd(): string;
+  /** `s` as it may be shown (display.ts): the records arrive so, a call's input does not. */
+  shown(s: string): string;
   settings(): { model: string | null; effort: string | null; mode: string; speed: string | null };
   /** A Slack user as the API names people. */
   actorOf(slackUserId: string | undefined): Actor;
@@ -212,6 +214,7 @@ export class Tap implements SessionTap {
       (data) => this.log.delta({ type: 'tool.preparing', turnId: this.cur?.id ?? null, data }),
       () => this.now(),
       (p) => (path.isAbsolute(p) ? path.relative(h.cwd(), p) || p : p),
+      (s) => h.shown(s),
     );
   }
 
@@ -425,7 +428,7 @@ export class Tap implements SessionTap {
 
   private record(e: HarnessEvent) {
     // Where Session's output() begins a turn, so does the tap (before Session's own beginTurn runs).
-    if ((e.t === 'request' && e.phase !== 'start') || e.t === 'block' || e.t === 'live' || e.t === 'message') this.began();
+    if ((e.t === 'request' && e.phase !== 'start') || e.t === 'block' || (e.t === 'live' && !e.rest) || e.t === 'message') this.began();
     const t = this.cur;
     const turnId = t?.id ?? null;
     switch (e.t) {
@@ -451,6 +454,7 @@ export class Tap implements SessionTap {
         }
         return;
       case 'live': {
+        if (e.rest && !t) return; // its turn was ended without the harness (forceCancel)
         const text = e.kind === 'text' ? this.streamed(e.id, e.delta) : e.delta;
         if (!text) return;
         return this.log.delta({ type: e.kind === 'text' ? 'message.delta' : 'reasoning.delta', turnId, data: { blockId: this.blockIdOf(e.kind, e.id), parentCallId: null, text }, ...(e.at !== undefined ? { at: e.at } : {}) });

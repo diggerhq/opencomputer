@@ -85,6 +85,8 @@ export interface Live {
   delta: string;
   /** When the runner heard it (epoch ms), stamped once where it enters the session (design 022, 8.2). */
   at?: number;
+  /** What the display held back of a block that is over (display.ts): the model wrote nothing now. */
+  rest?: true;
 }
 
 export type BlockKind = 'text' | 'thinking' | 'tool' | 'other';
