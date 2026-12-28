@@ -148,13 +148,15 @@ check("front half: nothing waited behind an earlier turn", mine["queue_busy_ms"]
 
 # Where the person sees the answer, by what proves where the turn came from
 # (work 216), never by what is missing:
-#   - the gateway's `session_kind` on `dispatch.sent`: thread → Slack's writes,
-#     api → the first shown block;
+#   - the gateway's `via` on `dispatch.sent`: a message from Slack → Slack's
+#     writes, also into a session started elsewhere and bound to its thread;
+#   - else its `session_kind` (where the session is rendered): thread → Slack's
+#     writes, api → the first shown block;
 #   - else the runner's own `surface` = slack (#1744) → Slack's writes;
 #   - else a Slack key (`team:channel:thread`, runners before host protocol 9);
 #   - else blank, counted. Since protocol 9 every runner key is `cs_…`, which
 #     proves nothing: a Slack turn that never answered must not read as fast.
-def turn_case(key, gateway_key, by, steer_by=None, busy_ms=0, session_kind=None, surface=None, silent=False):
+def turn_case(key, gateway_key, by, steer_by=None, busy_ms=0, session_kind=None, surface=None, silent=False, via=None):
     out = [json.loads(line) for line in (HERE / "fixtures" / "runner-facts.ndjson").read_text().splitlines()]
     out = [{**f, "session_key": key, "surface": ""} for f in out]  # the runner says nothing of its origin unless `surface`
     if silent:  # nothing ever written to Slack
@@ -171,7 +173,7 @@ def turn_case(key, gateway_key, by, steer_by=None, busy_ms=0, session_kind=None,
     ended1["occurred_at"] = at(-3000 + busy_ms)
     out.append({**t2, "event_id": t2["event_id"][:-4] + "d15f", "event_name": "dispatch.sent", "service_name": "gateway",
                 "session_key": gateway_key, "turn_id": "", "trace_id": "", "dispatch_id": "tn_case0000002",
-                "occurred_at": at(-1000), "data": json.dumps({"wait_ms": 2000, "method": "turns.send", **({"session_kind": session_kind} if session_kind else {})})})
+                "occurred_at": at(-1000), "data": json.dumps({"wait_ms": 2000, "method": "turns.send", **({"session_kind": session_kind} if session_kind else {}), **({"via": via} if via else {})})})
     for f in out:
         if f["event_name"] == "prompt.pushed" and f["occurred_at"] == t2["occurred_at"]:
             f["data"] = json.dumps({"steer": False, "by": by, "public_turn_id": "tn_case0000002"})
@@ -201,6 +203,10 @@ r, _ = turn_case("cs_case00000001", "cs_case00000001", "person", silent=True)
 check("shown: a cs_ key alone proves nothing (protocol 9): blank", (r["shown_source"], r["shown_ms"]) == ("", None), (r["shown_source"], r["shown_ms"]))
 r, _ = turn_case("cs_case00000001", "cs_case00000001", "person", session_kind="thread", silent=True)
 check("shown: a Slack turn under a cs_ key that never answered has no shown time", (r["shown_source"], r["shown_ms"]) == ("slack", None), (r["shown_source"], r["shown_ms"]))
+r, _ = turn_case("cs_case00000001", "cs_case00000001", "person", session_kind="api", via="slack", silent=True)
+check("shown: a Slack reply to an api session bound to its thread waits in Slack, unanswered", (r["shown_source"], r["shown_ms"]) == ("slack", None), (r["shown_source"], r["shown_ms"]))
+r, shown = turn_case("cs_case00000001", "cs_case00000001", "person", session_kind="api", via="app")
+check("shown: an app message to an api session shows at its first shown block", (r["shown_source"], r["shown_ms"]) == ("session", shown), (r["shown_source"], r["shown_ms"], shown))
 r, _ = turn_case("cs_case00000001", "cs_case00000001", "person", surface="slack", silent=True)
 check("shown: the runner's surface proves Slack without the gateway's kind", (r["shown_source"], r["shown_ms"]) == ("slack", None), (r["shown_source"], r["shown_ms"]))
 r, _ = turn_case("k", "k", "", busy_ms=1200)

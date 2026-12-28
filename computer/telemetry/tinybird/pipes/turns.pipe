@@ -247,11 +247,11 @@ SQL >
 
 NODE origin_facts
 DESCRIPTION >
-    Whether each turn's session was rendered to Slack (`thread`) or not (`api`), as the gateway sent it (`turn_origins`).
+    Where each turn's session was rendered (`thread`: Slack, `api`: not) and where its message came from (`via`), as the gateway sent it (`turn_origins`).
 
 SQL >
-    SELECT dispatch_id, argMin(session_kind, at) AS session_kind
-    FROM (SELECT dispatch_id, dispatched_at AS at, session_kind FROM turn_origins LIMIT 1 BY event_id)
+    SELECT dispatch_id, argMin(session_kind, at) AS session_kind, argMin(via, at) AS via
+    FROM (SELECT dispatch_id, dispatched_at AS at, session_kind, via FROM turn_origins LIMIT 1 BY event_id)
     GROUP BY dispatch_id
 
 NODE derived
@@ -291,12 +291,13 @@ SQL >
             NULL,
             least(assumeNotNull(queue_ms), greatest(0, ifNull(dateDiff('millisecond', received_at, prev_ended_at), 0)))
         ) AS queue_busy_ms,
-        -- Where the person sees the answer, chosen by where the turn came from (the session key proves it):
-        -- the Slack actor's sessions (`team:channel:thread`, a colon) by Slack's writes, a session's own clients (`cs_…`) by the first shown block.
-        -- Anything else stays blank, so it can be counted.
-        -- Only what proves it: the gateway's session kind, else the runner's own `surface`, else a Slack key (runners
-        -- before host protocol 9). Since protocol 9 every runner key is `cs_…`, which proves nothing: left blank.
+        -- Where the sender waits for the answer, from what proves it: a message from Slack (`via`) waits in Slack;
+        -- else where the gateway rendered the session (`session_kind`: thread → Slack, so one written in the app to a
+        -- Slack session is timed by Slack's first write too; api → the session's first shown block); else the runner's
+        -- `surface`; else a Slack key (runners before host protocol 9). Since protocol 9 every runner key is `cs_…`,
+        -- which proves nothing: left blank, so it can be counted.
         multiIf(
+            og.via = 'slack', 'slack',
             og.session_kind = 'thread', 'slack',
             og.session_kind = 'api', 'session',
             tf.slack_surface, 'slack',

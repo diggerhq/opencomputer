@@ -59,8 +59,8 @@ export const CATALOG = {
   'dispatch.created': gateway('attempt'),
   // `wait_ms`: since the dispatch row was created (work 068); on the inbox path, since the entry was accepted.
   // Inbox path (the Computer's drain): dispatch_id = the inbox entry's id, session_key = the runner's key.
-  // `session_kind` (inbox path): thread, a session rendered to Slack, or api; what proves where a turn's answer is shown.
-  'dispatch.sent': gateway('attempt', 'wait_ms', 'method', 'session_kind'),
+  // `session_kind` (inbox path): where the session is rendered, thread (Slack) or api; `via`: where the message came from (slack, app, api, …).
+  'dispatch.sent': gateway('attempt', 'wait_ms', 'method', 'session_kind', 'via'),
   'dispatch.parked': gateway('method'),
   // Inbox path: the connected host's protocol cannot name this session truthfully; the entry stays owed (host-bridge.ts).
   'dispatch.blocked': gateway('method', 'reason'),
