@@ -44,6 +44,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 function fakeApi(put: () => unknown, down = false) {
   const calls: { method: string; route: string; body?: any }[] = [];
+  const streamed: unknown[] = [];
   const api: CloudApi = {
     call: async (method, route, o) => {
       calls.push({ method, route, body: o?.body });
@@ -55,13 +56,14 @@ function fakeApi(put: () => unknown, down = false) {
       if (down) throw new CloudError(503, 'unavailable', 'down');
       return {};
     },
+    stream: async (route, body) => (streamed.push([route, body]), new Response(PNG)),
   };
-  return { api, calls };
+  return { api, calls, streamed };
 }
 
 describe('copyPersonFiles', () => {
   const taken = (cwd: string): Waiting[] => {
-    const [f] = personFiles({ ts: '10.1', files: [file('F1')] }, SF, 'user:usr_ann');
+    const [f] = personFiles({ ts: '10.1', files: [file('F1', { pass: 'p1' })] }, SF, 'user:usr_ann');
     return [{ file: f!, eventId: 'ev_1', turnId: 'tn_1' }];
   };
   const deps = (cwd: string, api: CloudApi, counts: number[], sleep?: (ms: number) => Promise<void>) => ({
@@ -69,7 +71,6 @@ describe('copyPersonFiles', () => {
     cwd: () => cwd,
     sessionId: () => 'cs_x',
     api: () => api,
-    slackToken: () => 'xoxb-test',
     dir: () => path.join(cwd, 'att'),
     uploading: (d: 1 | -1) => void counts.push(d),
   });
@@ -82,7 +83,7 @@ describe('copyPersonFiles', () => {
   it('downloads the file, creates the row with author, external and Slack ids, uploads it and drops the copy', async () => {
     const cwd = mkdtempSync(path.join(HOME, 'ok-'));
     const urls = stubFetch();
-    const { api, calls } = fakeApi(() => ({ attachment: { state: 'uploading' }, upload: { url: 'https://store.test/put', method: 'PUT', headers: {} } }));
+    const { api, calls, streamed } = fakeApi(() => ({ attachment: { state: 'uploading' }, upload: { url: 'https://store.test/put', method: 'PUT', headers: {} } }));
     const counts: number[] = [];
     const w = taken(cwd);
     await copyPersonFiles(w, deps(cwd, api, counts));
@@ -98,7 +99,9 @@ describe('copyPersonFiles', () => {
       slack: { fileId: 'F1', messageTs: '10.1' },
     });
     expect(calls[1]!.route).toMatch(/\/complete$/);
-    expect(urls).toEqual(['https://files.slack.com/files-pri/T1-F1/x.png', 'https://store.test/put']);
+    // The file by its pass, through the API; nothing here asks Slack.
+    expect(streamed).toEqual([['/sessions/cs_x/slack-file', { pass: 'p1' }]]);
+    expect(urls).toEqual(['https://store.test/put']);
     expect(counts).toEqual([1, -1]);
     expect(existsSync(sentDir(cwd)) ? readdirSync(sentDir(cwd)).filter((n) => n.startsWith('at_')) : []).toEqual([]);
   });

@@ -30,7 +30,7 @@ import type { LinkedMessage } from '../links.js';
 import { log } from '../log.js';
 import type { SlackFile } from '../protocol.js';
 import { mintId } from '../session-ids.js';
-import { fetchAttachments, safeName } from './attachments.js';
+import { fetchAttachments, httpReason, type Open, type PassedFile, safeName } from './attachments.js';
 import type { CloudApi } from './cloud.js';
 import type { PersonFile, Waiting } from './api/person-files.js';
 import type { SentFrom } from './api/tap.js';
@@ -96,8 +96,6 @@ export interface CopyDeps {
   cwd: () => string;
   sessionId: () => string | undefined;
   api: () => CloudApi | undefined;
-  /** The bot token, for Slack's file hosts only (attachments.ts). */
-  slackToken: () => string | undefined;
   /** The session's attachments directory: a file the message's download put there is not fetched again. */
   dir: () => string;
   /** Uploads running, for the idle report. */
@@ -141,13 +139,39 @@ async function copyOne({ file, eventId, turnId }: Waiting, api: CloudApi, sessio
 }
 
 /** The file on disk, as the message's download left it (or finishes it): its path and size, or why not. */
-async function downloaded(f: SlackFile, d: CopyDeps): Promise<{ path: string; bytes: number } | { error: string }> {
-  const [a] = await fetchAttachments([f], { slack: d.slackToken() }, d.dir());
+async function downloaded(f: PassedFile, d: CopyDeps): Promise<{ path: string; bytes: number } | { error: string }> {
+  const [a] = await fetchAttachments([f], { slack: byPass(d.api(), d.sessionId()) }, d.dir());
   if (!a?.path) return { error: a?.error ?? 'no download' };
   if (a.pending) await a.pending;
   const st = await stat(a.path).catch(() => undefined);
   return st ? { path: a.path, bytes: st.size } : { error: 'the download did not finish' };
 }
+
+/** A Slack file's fetch: its pass, for the bytes, at the session's own route. The API asks Slack, and checks what it answers; this machine never does. */
+export const byPass = (api: CloudApi | undefined, sessionId: string | undefined) => ({ pass }: PassedFile): Open => {
+  const stream = api?.stream;
+  if (!stream || !sessionId) throw new Error('no session credential');
+  if (!pass) throw new Error('Slack gave no address it can be downloaded from');
+  return async (signal) => {
+    const r = await stream(`/sessions/${encodeURIComponent(sessionId)}/slack-file`, { pass }, signal);
+    if (!r.ok) throw new Error(await httpReason(r));
+    return r;
+  };
+};
+
+/** `m` with each file's pass on the file itself, so it goes wherever the file does. */
+export function withPasses<M extends SlackFiles>(m: M, passes: Record<string, string> = {}): M {
+  const passed = (f: SlackFile): PassedFile => (passes[f.id] ? { ...f, pass: passes[f.id] } : f);
+  const held = (msg: LinkedMessage) => (msg.slackFiles ? { ...msg, slackFiles: msg.slackFiles.map(passed) } : msg);
+  return {
+    ...m,
+    ...(m.files && { files: m.files.map(passed) }),
+    ...(m.context && { context: m.context.map((c) => (c.messages ? { ...c, messages: c.messages.map(held) } : c)) }),
+  };
+}
+
+/** The files of the messages held for the thread since its last turn. */
+export const heldFiles = (m: SlackFiles): PassedFile[] => (m.context ?? []).flatMap((c) => (c.ok ? (c.messages ?? []).flatMap((msg) => msg.slackFiles ?? []) : []));
 
 /** The copy the upload reads, under `.sent/<id>/` with what it is (sent-copy.ts), so the re-drive on start finds it. */
 async function stage(file: string, cwd: string, meta: SentMeta): Promise<string> {

@@ -1,5 +1,5 @@
 // Files attached to a message, from two sources: a Slack message's files
-// (downloaded with the bot token from Slack's hosts) and attachments uploaded
+// (`Credentials.slack` says how: slack-files.ts `byPass`) and attachments uploaded
 // over the API (work 126: the session's attachment route gives a short-lived
 // signed URL, and the bytes come from there). Both land in the session's
 // attachment directory on the home volume (attachment-dir.ts: outside the
@@ -11,9 +11,10 @@
 // not the writer's own upload.
 //
 // The rules are the same for both sources:
-// - the bot token goes only to Slack's file hosts, whatever URL a file object
-//   carries; the session's key goes only to the API (it never leaves cloud.ts),
-//   and a signed URL is fetched with no credential at all, wherever it points;
+// - the session's key goes only to the API (it never leaves cloud.ts), and a
+//   signed URL is fetched with no credential at all, wherever it points;
+// - a pass ends minutes after its message was sent, so every file that has one
+//   is asked for as the message arrives (person-input.ts), never later;
 // - a file already downloaded is not fetched again: ids are unique and a
 //   file's bytes never change;
 // - an image is inlined only when it is small enough and the declared type and
@@ -44,7 +45,7 @@ import { downloading, later, LIMITS, type Limits, type Open, transfer } from './
 import { CloudError, type CloudApi } from './cloud.js';
 import { fmtBytes } from './format.js';
 
-export type { SlackFile, Limits };
+export type { SlackFile, Limits, Open };
 export { attachmentsDir } from './attachment-dir.js';
 export { interruptDownloads } from './attachment-download.js';
 
@@ -69,16 +70,18 @@ const MAX_INLINE_IMAGE = 3_932_160;
 /** How much of an error body is read for its code. */
 const ERROR_BODY_MAX = 4096;
 
+/** A Slack file with the pass its message carried for it (contracts/host/input.ts `passes`); without one it cannot be fetched. */
+export type PassedFile = SlackFile & { pass?: string };
 /** A Slack message's file: the message's own, or with `from` one of a linked message (links.ts `linkedFiles`). */
-export type SlackWanted = SlackFile & { from?: string; source?: undefined };
+export type SlackWanted = PassedFile & { from?: string; source?: undefined };
 /** An attachment of an API message (work 126): the `message.received` metadata, and the session it belongs to. */
 export type ApiWanted = ApiAttachment & { source: 'api'; sessionId: string };
 /** A file to fetch, from either source. */
 export type Wanted = SlackWanted | ApiWanted;
 
-/** What each source is fetched with: the bot token for Slack's hosts, the session's own API client for the attachment route. */
+/** What each source is fetched with: a Slack file's own fetch (throws when it has none), the session's API client for the attachment route. */
 export interface Credentials {
-  slack?: string;
+  slack?: (f: PassedFile) => Open;
   api?: Pick<CloudApi, 'call'>;
 }
 
@@ -116,7 +119,7 @@ async function fetchOne(f: Wanted, creds: Credentials, dir: string, limits: Limi
   const mimetype = f.mimetype ?? 'application/octet-stream';
   const from = f.source === undefined && f.from ? { from: f.from } : {};
   try {
-    const open = f.source === 'api' ? apiSource(f, creds.api) : slackSource(f, creds.slack, mimetype);
+    const open = f.source === 'api' ? apiSource(f, creds.api) : fromSlack(f, creds.slack);
     const size = f.source === 'api' ? f.bytes : f.size;
     if ((size ?? 0) > limits.maxBytes) throw new Error(`too large (${size} bytes)`);
     const file = fileOf(dir, f);
@@ -135,6 +138,11 @@ async function fetchOne(f: Wanted, creds: Credentials, dir: string, limits: Limi
     log.warn(`attachment ${name} failed: ${error}`);
     return { name, path: '', mimetype: f.mimetype ?? '?', ...from, error };
   }
+}
+
+function fromSlack(f: SlackWanted, open: Credentials['slack']): Open {
+  if (!open) throw new Error('nothing to download it with');
+  return open(f);
 }
 
 /** The inline image for the model, when the declared type, the size and the bytes themselves all say a small raster image. */
@@ -174,26 +182,6 @@ function fitName(name: string): string {
   let stem = [...(ext ? name.slice(0, dot) : name)];
   while (Buffer.byteLength(stem.join('') + ext) > NAME_BYTES_MAX) stem = stem.slice(0, -1);
   return stem.join('').trimEnd() + ext;
-}
-
-/** Where the bot token may go: Slack's file hosts, over https. A file object's URL is not trusted to be one. */
-function slackHosted(url: string) {
-  const u = URL.canParse(url) ? new URL(url) : undefined;
-  return u?.protocol === 'https:' && /(^|\.)(slack\.com|slack-gov\.com|slack-files\.com)$/.test(u.hostname);
-}
-
-/** A Slack file's fetch: the bot token, to Slack's hosts only. */
-function slackSource(f: SlackWanted, token: string | undefined, mimetype: string): Open {
-  const url = f.url_private_download ?? f.url_private;
-  if (!url || !token) throw new Error('no download URL or token');
-  return async (signal) => {
-    if (!slackHosted(url)) throw new Error('not a Slack file URL');
-    const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    // Without files:read Slack answers with its HTML login page instead of the file.
-    if ((r.headers.get('content-type') ?? '').startsWith('text/html') && mimetype !== 'text/html') throw new Error('got an HTML page (missing files:read scope?)');
-    return r;
-  };
 }
 
 /**
@@ -256,7 +244,7 @@ export async function restoreAttachments(sessionId: string, creds: Credentials, 
 }
 
 /** `HTTP <status>`, with the API's error code when the body carries one (`attachment_deleted`, `attachment_not_found`, …). */
-async function httpReason(r: Response): Promise<string> {
+export async function httpReason(r: Response): Promise<string> {
   const text = await r.text().catch(() => '');
   try {
     const e = JSON.parse(text.slice(0, ERROR_BODY_MAX))?.error;

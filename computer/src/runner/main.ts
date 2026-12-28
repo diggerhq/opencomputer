@@ -64,7 +64,7 @@ import { log } from '../log.js';
 import { askKey, cloudApi } from './cloud.js';
 import { anchoredApi } from './anchor.js';
 import { redriveSent } from './sent-redrive.js';
-import { copyPersonFiles as copySlackFiles } from './slack-files.js';
+import { byPass, copyPersonFiles as copySlackFiles } from './slack-files.js';
 import { StartBlock } from './start-block.js';
 import { SlackTraces } from './slack-trace.js';
 import { renderTarget, sessionInfo, specView } from './spec-view.js';
@@ -350,7 +350,7 @@ async function link(b: Bound, a: RunnerApi | undefined = spec.api) {
   if (!a?.token || !s || api) return;
   // A suspend ends the session, so its devices stop first (device.ts endDevices). An idle exit or a restart
   // does not: Limrun's inactivity timeout ends an unused device, and the edge stops them when the thread is done.
-  api = await attachApi(a, s, { owner: b.owner, ownerSlackId: renderTarget(b)?.ownerSlackId, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), said, copyPersonFiles: (t) => void copySlackFiles(t, { cwd: () => s!.info.cwd, sessionId: () => ss?.sessionId, api: () => work.api, slackToken: () => botToken, dir: () => attachmentsOf(ss!), uploading: (d) => hooks.uploading?.(d) }), attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
+  api = await attachApi(a, s, { owner: b.owner, ownerSlackId: renderTarget(b)?.ownerSlackId, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), said, copyPersonFiles: (t) => void copySlackFiles(t, { cwd: () => s!.info.cwd, sessionId: () => ss?.sessionId, api: () => work.api, dir: () => attachmentsOf(ss!), uploading: (d) => hooks.uploading?.(d) }), attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
   writes = a.sessionId;
   // Files shared before a stop whose store upload did not finish (design 022 5.1), off the turn.
   void redriveSent(s.info.cwd, api.api.tap.files, work.api, (d) => hooks.uploading?.(d), (l) => s?.notes.add(l)).catch((e) => log.warn('send_file: re-drive failed:', e?.message ?? e));
@@ -419,7 +419,8 @@ const people = new PersonInput({
     return s;
   },
   refusal: () => sub.refusal(),
-  fetch: (files) => turns.timed('attachments', fetchAttachments(files, { slack: botToken }, attachmentsOf(ss!), lateNotes), { count: files.length }),
+  fetch: (files) => turns.timed('attachments', fetchAttachments(files, { slack: byPass(work.api, ss!.sessionId) }, attachmentsOf(ss!), lateNotes), { count: files.length }),
+  stage: (files) => void fetchAttachments(files, { slack: byPass(work.api, ss!.sessionId) }, attachmentsOf(ss!)).catch((e) => log.warn('slack files: held ones not downloaded:', e?.message ?? e)),
 });
 
 // A Slack message is a `turns.send` with the gateway's `input` (work 118, section 40.11;
