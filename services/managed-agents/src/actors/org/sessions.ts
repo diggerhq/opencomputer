@@ -7,10 +7,9 @@ import type { Access } from "../../auth/principal.js";
 import type { CreateSession, ListQuery, OrgCiSettings, OrgSettings, OrgSettingsPatch, SessionPage, SessionPatch, SessionRow, SlackAccessDefault } from "./contract.js";
 import type { Reply, Refusal } from "../../durable/rpc-reply.js";
 import { cursor } from "../../durable/cursor.js";
-import { apiVia, byOf, isPerson, mayWrite, type Principal } from "../../auth/principal.js";
+import { apiVia, byOf, mayWrite, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
 import { runMutation, type MutationOutcome } from "./mutations/run.js";
-import { makeBot } from "./mutations/thread.js";
 import { fullName, storedRepository } from "./repository.js";
 import { FEED_TABLES, type FeedTable } from "./schema.js";
 import { accessOf } from "./access.js";
@@ -31,7 +30,7 @@ import { transact, type NewSession, type Tx } from "./tx.js";
 import { startThread } from "./start-thread.js";
 import { connect, surfacesOf } from "./surfaces.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
-import { isMember, ownsSession, reach, seesSession, visible } from "./who-may.js";
+import { isMember, memberSees, ownsSession, reach, seesSession, visible } from "./who-may.js";
 
 export const refusal = (code: string, status: number, message?: string, more: Record<string, unknown> = {}): Refusal => ({ ...more, ok: false, code, status, ...(message ? { message } : {}) });
 const notFound = (): Refusal => refusal("session_not_found", 404, "No such session.");
@@ -232,9 +231,7 @@ export function createSession(
       const from = parse<Origin>(starter.origin, { type: "api", client: null, slack: null });
       origin = { type: from.type, client: from.client, slack: null };
       // What a bot's conversation starts goes beneath the bot (design 028 5.1): a runner names itself when it is told no place.
-      // A bot is a top-level thread, whoever starts it.
-      if ((named === undefined && !body.bot) || named === starter.id) parent = selfOf(sql, starter) ?? starter;
-      else if (named === undefined) parent = null;
+      if (named === undefined || named === starter.id) parent = selfOf(sql, starter) ?? starter;
       else if (named !== null) {
         // Under a thread it acts on, or another top-level thread of the same owner.
         const t = readSession(sql, named);
@@ -255,10 +252,6 @@ export function createSession(
       return refusal("taken", 409, "A session with this id exists.");
     }
 
-    // A bot's own thread takes no person's words (design 028 4.1), so a person makes one without any and writes to their
-    // conversation with it: with words, nothing is made, rather than a bot whose first message is refused.
-    if (body.bot && body.input !== undefined && isPerson(p)) return refusal("refused", 409, WORDS.bot_input, { reason: "bot_input" });
-    if (parent && body.bot) return refusal("refused", 409, "A bot is a top-level session: start it without a parent.", { reason: "not_top" });
     const no = parent ? placeRefusal(sql, null, parent.id) : null;
     if (no === "is_conversation") return refusal("refused", 409, "Nothing is started under a bot's conversation. Start it under the bot.", { reason: "is_conversation" });
     if (no) return refusal("refused", 409, "Threads go at most three deep. Start it under a thread higher up, or at the top level.", { reason: "too_deep" });
@@ -307,14 +300,7 @@ export function createSession(
       audience: rows.audience,
       parentSession: parent?.id ?? null,
     };
-    // A bot is made of the thread once it is there, the one way a thread becomes one (design 028 4.5): refused, nothing is made.
-    let refused: Refusal | null = null;
-    tx.attempt(() => {
-      startThread(tx, made, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments }, surfaces);
-      if (body.bot) refused = refusalFrom(makeBot(tx, p, { sid: id, bot: true }, true));
-      return { ok: refused === null };
-    });
-    if (refused) return refused;
+    startThread(tx, made, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments }, surfaces);
     if (starter?.slack_thread_key) tx.owe({ group: id, call: "Slack.announce", body: { sessionId: id, parent: starter.id, brief: (body.input ?? "").slice(0, 280) } });
     const s = readSession(sql, id)!;
     return { ok: true, session: apiSession(sql, s, p), place: null, duplicate: false, acts: acts(s) };
@@ -359,7 +345,6 @@ const STATUS_OF: Record<string, number> = { not_found: 404, invalid_request: 400
 
 const WORDS: Record<string, string> = {
   not_top: "Only a top-level session can be a bot.",
-  bot_input: "A bot's own thread takes no message from a person: make the bot without input, then write to your conversation with it.",
   conversation_taken: "Another session has the id its owner's conversation with it would have.",
   slack_thread: "A thread in Slack cannot be a bot yet.",
   is_conversation: "A bot's conversation ends with its bot, stays where it is, and is not a bot itself.",
@@ -384,7 +369,7 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
     // Owner first (spec 36.1): to anyone who may not use it the session does not exist, an admin included.
     if (!s || !seesSession(sql, p, s)) return notFound();
     // A person it is shared with uses it but changes nothing of it: its title, archive, metadata and settings are its owner's.
-    const fields = patch.title !== undefined || patch.archived !== undefined || patch.bot !== undefined || patch.metadata !== undefined || patch.settings !== undefined;
+    const fields = patch.title !== undefined || patch.archived !== undefined || patch.metadata !== undefined || patch.settings !== undefined;
     if (fields && isMember(p) && !ownsSession(p, s)) return ownerOnly("Only the session's owner can rename, archive or change its settings.");
     // An agent changes only what it acts on, and its parent, as `reach` has it; one that merely reads a thread changes nothing of it.
     if (fields && p.kind === "agent" && !["act", "tell"].includes(reach(sql, p, s) ?? "")) return notFound();
@@ -395,7 +380,6 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
       if (patch.title !== undefined && patch.title !== s.title) refused = mutation(tx, p, "thread.rename", { sid: id, title: patch.title });
       if (!refused && patch.archived === true && done === null) refused = ended(mutation(tx, p, "thread.done", { sid: id }));
       if (!refused && patch.archived === false && done !== null) refused = mutation(tx, p, "thread.reopen", { sid: id });
-      if (!refused && patch.bot !== undefined) refused = mutation(tx, p, "thread.bot", { sid: id, bot: patch.bot });
       if (!refused && patch.metadata !== undefined) {
         const metadata = parse<Record<string, string>>(s.metadata, {});
         for (const [key, value] of Object.entries(patch.metadata)) {
@@ -473,8 +457,9 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
     where.push("id IN (WITH RECURSIVE under(id) AS (SELECT ? UNION SELECT c.id FROM session c JOIN under ON c.parent_session = under.id) SELECT id FROM under)");
     args.push(p.session ?? "");
   } else if (p.kind !== "platform") {
-    where.push("(audience = 'org' OR owner = ? OR EXISTS (SELECT 1 FROM json_each(session.writers) WHERE value = ?))");
-    args.push(p.subject, byOf(p));
+    const sees = memberSees(p);
+    where.push(sees.sql);
+    args.push(...sees.args);
   }
   if (owner === "me") {
     where.push("owner = ?");
@@ -513,7 +498,6 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
     where.push("parent_session = ?");
     args.push(q.parent);
   }
-  if (q.bot !== undefined) where.push(`bot = ${q.bot ? 1 : 0}`);
   if (q.slackThread) {
     const match = slackThreadMatch(q.slackThread);
     where.push(match.sql);
@@ -525,7 +509,7 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
   const limit = q.limit ?? 20;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return invalid("limit", "limit is 1 to 100.");
   // The cursor binds the filters it was made under: another set is invalid_cursor.
-  const filter = fnv1a(JSON.stringify([owner, [...statuses].sort(), [...origins].sort(), archived, [...metadata].sort(), q.q ?? "", q.slackThread ?? "", ...(q.parent ? [q.parent] : []), ...(q.bot === undefined ? [] : [{ bot: q.bot }])]));
+  const filter = fnv1a(JSON.stringify([owner, [...statuses].sort(), [...origins].sort(), archived, [...metadata].sort(), q.q ?? "", q.slackThread ?? "", ...(q.parent ? [q.parent] : [])]));
   if (q.cursor) {
     const c = cursor.read("p", q.cursor);
     if (!c || c[0] !== order || c[3] !== filter || typeof c[1] !== "number" || !isSessionId(c[2])) {

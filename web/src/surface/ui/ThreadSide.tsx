@@ -5,11 +5,11 @@ import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
-import { useHighlights, useS, useSurface, useUnder } from '../hooks'
+import { useChat, useHighlights, useS, useSurface, useUnder } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { paneMoves, paneRole, scrimMoves, usePaneFocus } from '../phone/pane'
 import { SIDE_WIDTH } from '../store/surface-state'
-import { askLine, failureLine, nameOf, type ThreadView } from '../store/views'
+import { askLine, failureLine, nameIn, pageOf, type ThreadView } from '../store/views'
 import { foldMade, type SideOf } from './side-of'
 import { DeviceLabel, DevicePanel } from './DevicePanel'
 import { DocView } from './DocView'
@@ -22,6 +22,7 @@ import { CheckIn, NoSchedule, ScheduleLine, SchedulePanel } from './Schedules'
 import { ResultIcon } from './ResultIcon'
 import { sideDrag } from './side-drag'
 import { Tip } from './Tip'
+import { Summary } from './Tray'
 
 // A thread page's side column (design 026 4.3): what waits on the person here and under it, the
 // threads under it with their state, its schedules, and what it made, with its thing's Doc. A device,
@@ -169,6 +170,9 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
   const surface = useSurface()
   const phone = useIsPhone()
   const under = useUnder(thread.id)
+  const chat = useChat(thread.id)
+  // The tray under the chat is the conversation's; what the bot says of itself stands here (design 028 8.3).
+  const about = chat !== thread.id ? thread.session.page?.summary : null
   const [doneOpen, setDoneOpen] = useState(false)
   const [filesOpen, setFilesOpen] = useState(false)
   const [allOpen, setAllOpen] = useState(false)
@@ -183,6 +187,11 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
   return (
     <div className="flex-1 overflow-y-auto pr-3 pb-4 pl-1.5">
       {/* A bot is what its Doc says: first (design 028 4.3). */}
+      {about && (
+        <div className="text-muted-foreground px-2.5 pt-1 pb-3" data-bot-summary>
+          <Summary text={about} />
+        </div>
+      )}
       {thread.bot && doc}
       {side.needs.length > 0 && (
         <Section title="Needs you" count={side.needs.length}>
@@ -267,7 +276,21 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
           {allOpen && hidden.map((m) => <Made key={m.result.id} m={m} page={thread.id} />)}
         </Section>
       )}
-      <Highlights sid={thread.id} />
+      <Highlights sid={chat ?? thread.id} />
+      {/* What the bot did when no one was talking to it is not in the conversation: here, quietly (design 028 8.3). */}
+      {chat !== null && chat !== thread.id && (
+        <Pressable
+          type="button"
+          data-own
+          className={cn(ROW, 'text-muted-foreground mt-3 text-xs')}
+          onClick={() => {
+            surface.openOwn()
+            if (phone) surface.closePane()
+          }}
+        >
+          What it did on its own
+        </Pressable>
+      )}
       {!side.schedules.length && !thread.done && !thread.standIn && !thread.session.runOf && (
         <Section title="Schedules">
           <NoSchedule sid={thread.id} className={ROW} />
@@ -344,6 +367,9 @@ function Child({ t, end }: { t: ThreadView; end?: ReactNode }) {
 function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
   const surface = useSurface()
   const s = useS((st) => st.rows.session.get(r.threadId))
+  // One asked in the reader's conversation with a bot is asked on the bot's page, and goes by the bot's name anywhere.
+  const where = useS((st) => pageOf(st.rows, st.me, r.threadId))
+  const name = useS((st) => nameIn(st.rows, r.threadId))
   const ask = r.kind === 'ask' ? s?.asks.find((a) => a.id === r.id) : undefined
   const text =
     r.what ?? (ask ? askLine(ask) : r.kind === 'failure' ? (s && failureLine(s)) || 'It stopped with an error' : 'Needs you')
@@ -356,12 +382,12 @@ function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
       <TitleMk
         mark={r.kind === 'failure' ? 'failed' : 'needs'}
         small
-        className={cn(MARK, r.threadId === here && 'self-center')}
+        className={cn(MARK, where === here && 'self-center')}
       />
       <span className="min-w-0 flex-1">
         <span className="block truncate">{text}</span>
-        {r.threadId !== here && (
-          <span className="text-muted-foreground block truncate text-xs">{nameOf(s)}</span>
+        {where !== here && (
+          <span className="text-muted-foreground block truncate text-xs">{name}</span>
         )}
       </span>
     </Pressable>

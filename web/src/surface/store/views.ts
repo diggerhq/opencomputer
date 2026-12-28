@@ -209,6 +209,39 @@ function markOf(ix: Ix, t: SessionRow, state: derive.ThreadState): Mark {
   return null
 }
 
+// A bot is unread by the caller's conversation with it alone (design 028 8.3): its own log is not theirs to read.
+const unreadIn = (ix: Ix, me: string, s: SessionRow | null): boolean => !!s && (s.lastAgentSeq ?? 0) > derive.readSeq(ix, me, s.id)
+
+/** The session a page talks in (design 028 8.3): a bot's is the caller's conversation with it, null until there is one; any other page's is its own. */
+export function chatOf(rows: Rows, me: string, sid: string): string | null {
+  const ix = ixOf(rows)
+  return derive.isBot(ix, sid) ? (derive.conversationOf(ix, sid, me)?.id ?? null) : sid
+}
+
+/**
+ * The thread the open page talks to and shows: a bot's page talks to the reader's conversation with it, every other
+ * page to its own thread. The bot itself while its own turns are shown, or while the reader has no conversation yet.
+ * What acts on "the open thread's conversation" (find, the box's keys, stop) asks here, never `loc.thread`.
+ */
+export function talkOf(s: { rows: Rows; me: string; loc: { thread: string | null }; own: string | null }): string | null {
+  const sid = s.loc.thread
+  if (!sid || s.own === sid) return sid
+  return chatOf(s.rows, s.me, sid) ?? sid
+}
+
+/** The page a thread is read on: the caller's own conversation with a bot is on the bot's page, every other thread on its own. */
+export function pageOf(rows: Rows, me: string, sid: string): string {
+  const ix = ixOf(rows)
+  const t = ix.threads.get(sid)
+  return t?.parentSession && t.conversation === `user:${me}` && derive.isConversation(ix, sid) ? t.parentSession : sid
+}
+
+/** What a thread is called where it is named: a bot's conversation goes by the bot's name. */
+export function nameIn(rows: Rows, sid: string): string {
+  const s = rows.session.get(sid)
+  return nameOf(s?.parentSession && derive.isConversation(ixOf(rows), sid) ? rows.session.get(s.parentSession) : s)
+}
+
 export function threadView(rows: Rows, me: string, sid: string): ThreadView | undefined {
   const c = cacheOf(rows, me)
   const hit = c.views.get(sid)
@@ -245,7 +278,7 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
     title: nameOf(session),
     state,
     mark,
-    unread: (session.lastAgentSeq ?? 0) > derive.readSeq(ix, me, sid),
+    unread: unreadIn(ix, me, bot ? derive.conversationOf(ix, sid, me) : session),
     line: readLine(
       needs[0]?.what ??
       (ask ? askLine(ask) : null) ??

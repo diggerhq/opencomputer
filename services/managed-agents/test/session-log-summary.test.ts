@@ -92,6 +92,14 @@ describe("the summary slot", () => {
     await log.stub.accept(member(), { id: "ds_1", kind: "dismiss", body: { entryId: "tn_a" } });
     await log.flush();
     expect(log.fakes.summaries.at(-1)!.summary).toMatchObject({ revision: 7, inbox: [{ id: "in_c" }, { id: "tn_d" }] });
+    // Its row goes with the day's sweep, which a reader does not hear of: they were told when it was cleared.
+    await log.inside(async (instance, state) => {
+      state.storage.sql.exec("UPDATE inbox SET done_at = 0 WHERE state != 'waiting'");
+      state.storage.sql.exec("UPDATE _alarm SET at = 0 WHERE purpose = 'sweep'");
+      await instance.alarm();
+      expect(state.storage.sql.exec("SELECT id FROM inbox ORDER BY n").toArray()).toEqual([{ id: "in_c" }, { id: "tn_d" }]);
+    });
+    expect(await revision(log)).toBe(7);
   });
 
   it("says of a person's message why it came: an answer to one need keeps that cause, any other claim does not", async () => {

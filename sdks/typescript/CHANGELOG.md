@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `@opencomputer/sdk/computer`: `client.bots`, the bots API (`/bots`): make
+  one, open a conversation with it by a key of yours or `me`, send messages,
+  read its feed from a cursor, answer what it asks and read or write its Doc.
+  An ended bot can still be read (`Bot.endedAt`; `list({ archived })`).
+  A session that is a conversation says its key (`Session.conversation`).
 - Breaking: removed the `@opencomputer/sdk/agents` entry point (the
   Serverless Agents management client). `@opencomputer/sdk/computer` is
   unchanged. Code that needs `/agents` pins 3.9.0 or earlier.

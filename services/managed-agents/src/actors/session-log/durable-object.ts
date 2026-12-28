@@ -35,7 +35,7 @@ import { hashOf } from "../../encoding/canonical-json.js";
 import { migrate } from "../../durable/migrations.js";
 import { owed, OWED_PURPOSE } from "../../durable/outbox.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
-import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, HANDUP_CAUSE, type Inbox, type InboxEntry, type InboxKind, type Summary } from "./contract.js";
+import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, INBOX_MAX_WAITING, HANDUP_CAUSE, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type Summary } from "./contract.js";
 import { type ComputerRpc } from "../computer/contract.js";
 import { type LiveRpc } from "../live/contract.js";
 import { type OrgRpc, type SummaryPub } from "../org/contract.js";
@@ -117,8 +117,6 @@ export function blobPrefix(organizationId: string, sessionId: string): string {
   return `sessions/${organizationId}/${sessionId}/`;
 }
 
-/** The inbox holds at most this many waiting entries (the host's `QUEUE_MAX`). */
-export const INBOX_MAX_WAITING = 20;
 /** A delivered or refused entry is kept this long (idempotency; "not sent" in the list), then removed. */
 export const INBOX_KEEP_MS = 24 * 60 * 60 * 1_000;
 /**
@@ -178,7 +176,8 @@ type InboxRow = {
   actor: string;
   trace: string | null;
   at: number;
-  state: "waiting" | "delivered" | "refused";
+  /** `cleared`: refused, and no longer shown: dismissed, or sent past. Kept as long as any, so its id still answers what became of it. */
+  state: "waiting" | "delivered" | "refused" | "cleared";
   result: string | null;
   error: string | null;
   done_at: number | null;
@@ -654,13 +653,14 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           surfaceId,
         );
       if (entry.kind === "dismiss") {
-        // A dismiss naming a refused entry removes it, and is itself done: nothing goes to the host.
+        // A dismiss naming a refused entry clears it, and is itself done: nothing goes to the host.
         // The platform's names the admission it read as refused (Org's, of a hand-up: design 028 4.2): that one
         // goes, and not the same id taken anew since.
         const admission = p.kind === "platform" ? (body as { admission?: unknown } | null)?.admission : undefined;
         for (const id of namedEntry(body)) {
-          const gone = typeof admission === "number" ? this.sql.exec("DELETE FROM inbox WHERE id = ? AND state = 'refused' AND n = ? RETURNING n", id, admission) : this.sql.exec("DELETE FROM inbox WHERE id = ? AND state = 'refused' RETURNING n", id);
-          if (gone.toArray().length === 0) continue;
+          const refused = this.sql.exec<{ n: number }>("SELECT n FROM inbox WHERE id = ? AND state = 'refused'", id).toArray()[0];
+          if (!refused || (typeof admission === "number" && admission !== refused.n)) continue;
+          this.putAway("n = ?", refused.n);
           insert("delivered");
           alarms.set(this.db, SWEEP_PURPOSE, now + INBOX_KEEP_MS);
           this.bump(this.meta, now);
@@ -709,7 +709,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   private outcome(id: string): EntryOutcome {
     const row = this.sql.exec<InboxRow>("SELECT * FROM inbox WHERE id = ?", id).toArray()[0];
     if (!row || row.state === "delivered") return { state: "delivered", result: row?.result ? (JSON.parse(row.result) as unknown) : null };
-    if (row.state === "refused") return { state: "refused", error: JSON.parse(row.error ?? "{}") as EntryError, n: row.n };
+    if (row.state === "refused" || row.state === "cleared") return { state: "refused", error: JSON.parse(row.error ?? "{}") as EntryError, n: row.n };
     return { state: "waiting" };
   }
 
@@ -731,8 +731,8 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       // A person's turn taken on clears their earlier "not sent" ones: they sent again, and the agent is working.
       // Any turn taken on clears the earlier refused turns of agents and the platform (work 207): the agent is working again.
       if (ok)
-        this.sql.exec(
-          `DELETE FROM inbox WHERE state = 'refused' AND kind = 'turn' AND n < ? AND EXISTS (SELECT 1 FROM inbox WHERE n = ? AND kind = 'turn')
+        this.putAway(
+          `kind = 'turn' AND n < ? AND EXISTS (SELECT 1 FROM inbox WHERE n = ? AND kind = 'turn')
              AND ("by" NOT LIKE 'user:%' OR "by" = (SELECT "by" FROM inbox WHERE n = ?))`,
           row.n,
           row.n,
@@ -744,7 +744,17 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     this.kick();
   }
 
-  /** Delivered and refused entries leave after 24 h. */
+  /**
+   * In the caller's transaction: the refused entries `where` names are shown no more. Each is kept as `cleared`, so that
+   * its id sent again is answered as refused. Not a hand-up (design 028 4.2): Org sends its range again under the same
+   * id to have it taken anew, so its row goes.
+   */
+  private putAway(where: string, ...args: number[]): void {
+    this.sql.exec(`DELETE FROM inbox WHERE state = 'refused' AND cause = ? AND ${where}`, HANDUP_CAUSE, ...args);
+    this.sql.exec(`UPDATE inbox SET state = 'cleared' WHERE state = 'refused' AND ${where}`, ...args);
+  }
+
+  /** Delivered, refused and cleared entries leave after 24 h. */
   private sweep() {
     const now = Date.now();
     this.db.transaction(() => {

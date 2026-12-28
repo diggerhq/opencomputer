@@ -15,11 +15,12 @@ import { platformPrincipal, type Access, type Principal } from "../../auth/princ
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
 import { type StartSpec } from "../computer/contract.js";
-import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgCiSettings, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type Quoted, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
+import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgCiSettings, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type Quoted, type RepositoriesQuery, type Repository, type RepositoryChoice, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
 import { type Reply } from "../../durable/rpc-reply.js";
 import { memberId, mintId } from "../../ids/session-ids.js";
 import { begunOf, begunText, begunTold, begunTurn, ROUTE_DUE, routesDue } from "./actor.js";
 import { cursor } from "../../durable/cursor.js";
+import * as bots from "./bots.js";
 import * as feeds from "./feed.js";
 import * as repositories from "./repository.js";
 import { orgOut, type OrgOut } from "./out.js";
@@ -627,6 +628,62 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async getRun(p: Principal, sessionId: string, id: string, runId: string): ReturnType<OrgRpc["getRun"]> {
     this.seen(p);
     return reads.getRun(this.sql, p, sessionId, id, runId);
+  }
+
+  async listBots(p: Principal, q: bots.BotsQuery): ReturnType<OrgRpc["listBots"]> {
+    this.seen(p);
+    return bots.listBots(this.sql, p, q);
+  }
+
+  async getBot(p: Principal, id: string): ReturnType<OrgRpc["getBot"]> {
+    this.seen(p);
+    return bots.getBot(this.sql, p, id);
+  }
+
+  async listConversations(p: Principal, bot: string, q: bots.PageQuery): ReturnType<OrgRpc["listConversations"]> {
+    this.seen(p);
+    return bots.listConversations(this.sql, p, bot, q);
+  }
+
+  async getConversation(p: Principal, bot: string, key: string): ReturnType<OrgRpc["getConversation"]> {
+    this.seen(p);
+    return bots.getConversation(this.sql, p, bot, key);
+  }
+
+  async botEvents(p: Principal, bot: string, q: BotEventsQuery): ReturnType<OrgRpc["botEvents"]> {
+    this.seen(p);
+    return bots.readFeed(this.sql, p, bot, q);
+  }
+
+  async botNeeds(p: Principal, bot: string, conversation?: string): ReturnType<OrgRpc["botNeeds"]> {
+    this.seen(p);
+    return bots.listNeeds(this.sql, p, bot, conversation);
+  }
+
+  async botDoc(p: Principal, bot: string): ReturnType<OrgRpc["botDoc"]> {
+    this.seen(p);
+    return bots.getDoc(this.sql, p, bot);
+  }
+
+  async writeBot(p: Principal, w: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
+    this.seen(p);
+    const hash = await hashOf(w);
+    if (w.op === "create" && w.body.access !== undefined) w = { ...w, body: { ...w.body, access: await memberIds(w.body.access) } };
+    if (w.op === "update" && w.patch.access !== undefined) w = { ...w, patch: { ...w.patch, access: await memberIds(w.patch.access) } };
+    const access = w.op === "update" ? w.patch.access : undefined;
+    const beforeWriters = w.op === "update" && access ? readSession(this.sql, w.bot)?.writers : undefined;
+    const id = mintId("cs");
+    const out = bots.write(this.sql, Date.now(), p, w, edge.idem, hash, {
+      id,
+      machine: this.org,
+      surfaces: w.op === "create" ? await surfaces.newSurfaces(id, p, undefined) : [],
+      ...(edge.person ? { person: edge.person } : {}),
+      ...(edge.trace ? { trace: edge.trace } : {}),
+    });
+    if (out.ok && !out.replayed && w.op === "create") this.reportSessionCreated(p, id, edge.analyticsUserId, false);
+    if (out.ok && w.op === "update" && access && readSession(this.sql, w.bot)?.writers !== beforeWriters) this.reportShare(p, w.bot, access.mode, access.mode === "people" ? (access.people?.length ?? 0) : 0);
+    this.flush();
+    return out;
   }
 
   async memberLeft(member: string): Promise<void> {

@@ -359,14 +359,16 @@ export class Tx {
    * `runId`: the run of a schedule it is the turn of. It goes on its own, not behind what else is owed the thread,
    * tried for less than RUN_PENDING_MAX_MS, and the sender writes back what became of it (schedule-result.ts).
    * `starts`: it is what the thread was started with, so its log takes it from whoever started it.
+   * `apart`: it goes in a line of its own, so that waiting for room in the inbox it holds nothing else owed the thread.
    */
-  accept(sessionId: string, entry: { id: string; kind: string; body: unknown; trace?: string; cause?: string; runId?: string; starts?: boolean }, as?: Principal): void {
+  accept(sessionId: string, entry: { id: string; kind: string; body: unknown; trace?: string; cause?: string; runId?: string; starts?: boolean; apart?: boolean }, as?: Principal): void {
     const run = entry.runId === undefined ? null : `run:${entry.runId}`;
     const cause = run ?? entry.cause;
+    const group = run ?? (entry.apart ? `apart:${sessionId}` : sessionId);
     // Another turn for a bot's own thread while its feed holds what it was not told (design 028 4.2): that goes first.
-    if (entry.kind === "turn" && entry.cause !== HANDUP_CAUSE && handUpAhead(this, sessionId)) this.owe({ group: run ?? sessionId, call: HANDUP_CALL, body: { sessionId, ahead: true } });
+    if (entry.kind === "turn" && entry.cause !== HANDUP_CAUSE && handUpAhead(this, sessionId)) this.owe({ group, call: HANDUP_CALL, body: { sessionId, ahead: true } });
     this.owe({
-      group: run ?? sessionId,
+      group,
       ...(run === null ? {} : { key: run, schedule: NOTICE_RETRY_MS }),
       call: "SessionLog.accept",
       body: { sessionId, id: entry.id, kind: entry.kind, body: entry.body, ...(entry.trace ? { trace: entry.trace } : {}), ...(cause ? { cause } : {}), ...(entry.runId ? { runId: entry.runId } : {}), ...(entry.starts ? { starts: true } : {}), ...(as ? { principal: as } : {}) },

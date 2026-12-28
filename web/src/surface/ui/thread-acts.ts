@@ -48,8 +48,11 @@ const listed = (titles: string[]) =>
 // it waits on the person. Returns the question to ask, or null when it can be done at once.
 export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
   const rows = surface.get().rows
-  const under = derive.closedByDone(ixOf(rows), thread.id).threads
-  const ending = [thread.id, ...under.map((t) => t.id)].flatMap((sid) => schedulesOf(rows, sid)).map((s) => `“${whenInWords(s.when)}”`)
+  const ix = ixOf(rows)
+  const closed = derive.closedByDone(ix, thread.id).threads
+  // A bot's conversations end with it, and are no threads of the list: neither counted nor named, others' least of all.
+  const under = closed.filter((t) => !derive.isConversation(ix, t.id))
+  const ending = [thread.id, ...closed.map((t) => t.id)].flatMap((sid) => schedulesOf(rows, sid)).map((s) => `“${whenInWords(s.when)}”`)
   const ends = ending.length ? `This ends the ${ending.length === 1 ? 'schedule' : 'schedules'} ${listed(ending)}.` : ''
   const done = () => surface.done(thread.id)
   if (under.length)
@@ -76,9 +79,12 @@ export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
   return null
 }
 
-/** Whether the person may make it a bot, or make it one no longer: their own open thread, at the top (design 028 2). */
+/**
+ * Whether the person may make it a bot, or make it one no longer: their own open thread, at the top (design 028 2).
+ * Not one that runs on a Slack thread: people write to a bot in their own conversations with it, and that thread's are Slack's.
+ */
 export const mayBeBot = (surface: Surface, t: ThreadView): boolean =>
-  !t.done && !t.parent && !t.standIn && t.session.owner.id === surface.get().me
+  !t.done && !t.parent && !t.standIn && t.session.owner.id === surface.get().me && (t.bot || !t.session.origin.slack)
 
 /** The switch, both ways. */
 export const botItem = (surface: Surface, t: ThreadView) => ({
@@ -95,13 +101,17 @@ export function markDone(surface: Surface, thread: ThreadView, confirm: (a: Ask)
   else surface.done(thread.id)
 }
 
-// Delete: with threads under it, the person chooses whether they go too or move to the top.
+// Delete: with threads under it, the person chooses whether they go too or move to the top. A bot's conversations
+// go with it either way, are not counted among them, and never move to the list.
 export function deleteAsk(surface: Surface, thread: ThreadView): Ask {
-  const kids = derive.descendantsOf(ixOf(surface.get().rows), thread.id).length
+  const ix = ixOf(surface.get().rows)
+  const kids = derive.descendantsOf(ix, thread.id).filter((t) => !derive.isConversation(ix, t.id)).length
+  // What each person said to a bot, and it to them, goes with the bot.
+  const gone = thread.bot ? " Everyone's messages with it go too." : ''
   if (!kids)
     return {
       title: `Delete "${thread.title}"?`,
-      description: 'This cannot be undone.',
+      description: `This cannot be undone.${gone}`,
       confirmLabel: 'Delete',
       destructive: true,
       onConfirm: () => surface.deleteThread(thread.id),
@@ -109,7 +119,7 @@ export function deleteAsk(surface: Surface, thread: ThreadView): Ask {
   const n = kids === 1 ? 'the thread under it' : `the ${kids} threads under it`
   return {
     title: `Delete "${thread.title}"?`,
-    description: `This cannot be undone. Delete only this, and ${n} ${kids === 1 ? 'moves' : 'move'} to the top of the list; or delete ${kids === 1 ? 'it' : 'them'} too.`,
+    description: `This cannot be undone. Delete only this, and ${n} ${kids === 1 ? 'moves' : 'move'} to the top of the list; or delete ${kids === 1 ? 'it' : 'them'} too.${gone}`,
     confirmLabel: kids === 1 ? 'Delete both' : 'Delete all',
     destructive: true,
     onConfirm: () => surface.deleteThread(thread.id, 'delete'),

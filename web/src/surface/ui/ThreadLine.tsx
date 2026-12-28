@@ -30,11 +30,14 @@ export function ThreadLine({
   working,
   menu,
   onDone,
+  onStop,
 }: {
   thread: ThreadView
   working: boolean
   menu: () => MenuItem[]
   onDone: () => void
+  // Stops the agent the page talks to: on a bot's page that is the reader's conversation, never the bot itself.
+  onStop: () => void
 }) {
   const surface = useSurface()
   // Read here so the button follows a pin made elsewhere, on another device too.
@@ -55,7 +58,7 @@ export function ThreadLine({
             <Mk mark="working" small />
             Working
           </span>
-          <Button key="stop" variant="ghost" size="meta" onClick={() => surface.stop(sid)}>
+          <Button key="stop" variant="ghost" size="meta" onClick={onStop}>
             {I.stop}Stop
           </Button>
         </>

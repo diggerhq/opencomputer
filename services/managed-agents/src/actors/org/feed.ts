@@ -225,7 +225,7 @@ function apply(tx: Tx, p: Principal, m: MutateRequest): { protocol: 1; value?: u
 }
 
 /** The key of a mutation's `Idempotency-Key`: a member's is the person's, since signing in again changes the credential. */
-function idemKey(p: Principal, key: string): string | null {
+export function idemKey(p: Principal, key: string): string | null {
   if (p.kind === "agent") return `tool:${p.session ?? p.subject}:${key}`;
   if (p.kind === "member") return `member:${p.subject}:${key}`;
   if (p.kind === "key") return `key:${p.credential.id}:${key}`;

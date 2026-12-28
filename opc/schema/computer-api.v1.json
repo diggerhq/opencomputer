@@ -307,6 +307,96 @@
       "scope": "work:read"
     },
     {
+      "name": "bots.create",
+      "method": "POST",
+      "path": "/bots",
+      "scope": "sessions:write"
+    },
+    {
+      "name": "bots.list",
+      "method": "GET",
+      "path": "/bots",
+      "scope": "sessions:read"
+    },
+    {
+      "name": "bots.get",
+      "method": "GET",
+      "path": "/bots/{bot}",
+      "scope": "sessions:read"
+    },
+    {
+      "name": "bots.update",
+      "method": "PATCH",
+      "path": "/bots/{bot}",
+      "scope": "sessions:write"
+    },
+    {
+      "name": "bots.delete",
+      "method": "DELETE",
+      "path": "/bots/{bot}",
+      "scope": "sessions:write"
+    },
+    {
+      "name": "bots.messages.send",
+      "method": "POST",
+      "path": "/bots/{bot}/conversations/{key}/messages",
+      "scope": "sessions:write"
+    },
+    {
+      "name": "bots.conversations.list",
+      "method": "GET",
+      "path": "/bots/{bot}/conversations",
+      "scope": "sessions:read"
+    },
+    {
+      "name": "bots.conversations.get",
+      "method": "GET",
+      "path": "/bots/{bot}/conversations/{key}",
+      "scope": "sessions:read"
+    },
+    {
+      "name": "bots.conversations.put",
+      "method": "PUT",
+      "path": "/bots/{bot}/conversations/{key}",
+      "scope": "sessions:write"
+    },
+    {
+      "name": "bots.events",
+      "method": "GET",
+      "path": "/bots/{bot}/events",
+      "scope": "sessions:read"
+    },
+    {
+      "name": "bots.needs.list",
+      "method": "GET",
+      "path": "/bots/{bot}/needs",
+      "scope": "sessions:read"
+    },
+    {
+      "name": "bots.needs.answer",
+      "method": "POST",
+      "path": "/bots/{bot}/needs/{need}/answer",
+      "scope": "sessions:write"
+    },
+    {
+      "name": "bots.doc.get",
+      "method": "GET",
+      "path": "/bots/{bot}/doc",
+      "scope": "sessions:read"
+    },
+    {
+      "name": "bots.doc.put",
+      "method": "PUT",
+      "path": "/bots/{bot}/doc",
+      "scope": "sessions:write"
+    },
+    {
+      "name": "bots.tell",
+      "method": "POST",
+      "path": "/bots/{bot}/tell",
+      "scope": "sessions:write"
+    },
+    {
       "name": "schedules.listAll",
       "method": "GET",
       "path": "/schedules",
@@ -891,6 +981,21 @@
     "work.repository.get": "GET /work/repository",
     "work.repository.put": "PUT /work/repository",
     "work.repositories": "GET /work/repositories",
+    "bots.create": "POST /bots",
+    "bots.list": "GET /bots",
+    "bots.get": "GET /bots/{bot}",
+    "bots.update": "PATCH /bots/{bot}",
+    "bots.delete": "DELETE /bots/{bot}",
+    "bots.messages.send": "POST /bots/{bot}/conversations/{key}/messages",
+    "bots.conversations.list": "GET /bots/{bot}/conversations",
+    "bots.conversations.get": "GET /bots/{bot}/conversations/{key}",
+    "bots.conversations.put": "PUT /bots/{bot}/conversations/{key}",
+    "bots.events": "GET /bots/{bot}/events",
+    "bots.needs.list": "GET /bots/{bot}/needs",
+    "bots.needs.answer": "POST /bots/{bot}/needs/{need}/answer",
+    "bots.doc.get": "GET /bots/{bot}/doc",
+    "bots.doc.put": "PUT /bots/{bot}/doc",
+    "bots.tell": "POST /bots/{bot}/tell",
     "schedules.listAll": "GET /schedules",
     "sessions.get": "GET /sessions/{sessionId}",
     "sessions.update": "PATCH /sessions/{sessionId}",
@@ -1001,6 +1106,21 @@
         "ScheduleRun": {
           "$ref": "#/$defs/ScheduleRun"
         },
+        "Bot": {
+          "$ref": "#/$defs/Bot"
+        },
+        "Conversation": {
+          "$ref": "#/$defs/Conversation"
+        },
+        "BotNeed": {
+          "$ref": "#/$defs/BotNeed"
+        },
+        "BotEvent": {
+          "$ref": "#/$defs/BotEvent"
+        },
+        "BotDoc": {
+          "$ref": "#/$defs/BotDoc"
+        },
         "Result": {
           "$ref": "#/$defs/Result"
         },
@@ -1027,6 +1147,11 @@
         "Secret",
         "Schedule",
         "ScheduleRun",
+        "Bot",
+        "Conversation",
+        "BotNeed",
+        "BotEvent",
+        "BotDoc",
         "Result",
         "Error",
         "Event",
@@ -2683,6 +2808,715 @@
               "required": [
                 "runs",
                 "nextCursor"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "bots.create": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "idempotencyKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "model": {
+                  "type": "string"
+                },
+                "effort": {
+                  "type": "string"
+                },
+                "speed": {
+                  "type": "string",
+                  "enum": [
+                    "fast",
+                    "standard"
+                  ]
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "access": {
+                  "$ref": "#/$defs/AccessBody"
+                },
+                "metadata": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "doc": {
+                  "type": "string",
+                  "maxLength": 200000,
+                  "description": "What it knows from the start"
+                },
+                "from": {
+                  "$ref": "#/$defs/SessionId_1"
+                }
+              },
+              "additionalProperties": true
+            },
+            "result": {
+              "$ref": "#/$defs/Bot"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "bots.list": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "cursor": {
+                  "type": "string"
+                },
+                "archived": {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false",
+                    "all"
+                  ],
+                  "description": "Ended ones: `false` leaves them out (default), `true` gives only them"
+                }
+              },
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "bots": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Bot"
+                  }
+                },
+                "nextCursor": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "bots",
+                "nextCursor"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "bots.get": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/SessionId"
+                }
+              },
+              "required": [
+                "bot"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "$ref": "#/$defs/Bot"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "bots.update": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "idempotencyKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "model": {
+                  "type": "string"
+                },
+                "effort": {
+                  "type": "string"
+                },
+                "speed": {
+                  "type": "string",
+                  "enum": [
+                    "fast",
+                    "standard"
+                  ]
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "access": {
+                  "$ref": "#/$defs/AccessBody"
+                },
+                "metadata": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "required": [
+                "bot"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "$ref": "#/$defs/Bot"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "bots.delete": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "idempotencyKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                }
+              },
+              "required": [
+                "bot"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "null"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "bots.messages.send": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "idempotencyKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100000
+                }
+              },
+              "required": [
+                "bot",
+                "key",
+                "text"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "conversation": {
+                  "type": "string"
+                },
+                "sessionId": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "messageId": {
+                  "type": "string",
+                  "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
+                  "description": "`tn_` + 12 lowercase Crockford base32"
+                },
+                "cursor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "conversation",
+                "sessionId",
+                "messageId",
+                "cursor"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "bots.conversations.list": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "cursor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bot"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "conversations": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Conversation"
+                  }
+                },
+                "nextCursor": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "conversations",
+                "nextCursor"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "bots.conversations.get": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "key": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bot",
+                "key"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "$ref": "#/$defs/Conversation"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "bots.conversations.put": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "idempotencyKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                }
+              },
+              "required": [
+                "bot",
+                "key"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "$ref": "#/$defs/Conversation"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "bots.events": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "after": {
+                  "type": "string",
+                  "description": "What came since this cursor, oldest first; omitted: from the start"
+                },
+                "before": {
+                  "type": "string",
+                  "description": "Newest first, from the event at this cursor and including it, or `latest`, from the end. Not with `after`"
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 500,
+                  "description": "Default 100"
+                },
+                "conversation": {
+                  "type": "string",
+                  "description": "Only of the conversation with this key"
+                },
+                "types": {
+                  "type": "string",
+                  "description": "Event types, comma separated, at most 20, each whole or a beginning and `*`"
+                }
+              },
+              "required": [
+                "bot"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "events": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/BotEvent"
+                  }
+                },
+                "cursor": {
+                  "type": "string"
+                },
+                "hasMore": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "events",
+                "cursor",
+                "hasMore"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "bots.needs.list": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "conversation": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bot"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "needs": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/BotNeed"
+                  }
+                }
+              },
+              "required": [
+                "needs"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "bots.needs.answer": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "need": {
+                  "type": "string"
+                },
+                "idempotencyKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "option": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100000
+                }
+              },
+              "required": [
+                "bot",
+                "need"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "open",
+                    "answered",
+                    "withdrawn",
+                    "void"
+                  ]
+                },
+                "turnId": {
+                  "type": "string",
+                  "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
+                  "description": "`tn_` + 12 lowercase Crockford base32"
+                }
+              },
+              "required": [
+                "state"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "bots.doc.get": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/SessionId"
+                }
+              },
+              "required": [
+                "bot"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "$ref": "#/$defs/BotDoc"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "bots.doc.put": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "idempotencyKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 200000
+                },
+                "baseRev": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "bot",
+                "text",
+                "baseRev"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "rev": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "rev"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        "bots.tell": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/SessionId"
+                },
+                "idempotencyKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100000
+                }
+              },
+              "required": [
+                "bot",
+                "text"
+              ],
+              "additionalProperties": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "turnId": {
+                  "type": "string",
+                  "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
+                  "description": "`tn_` + 12 lowercase Crockford base32"
+                }
+              },
+              "required": [
+                "turnId"
               ],
               "additionalProperties": true
             }
@@ -6005,6 +6839,21 @@
         "schedules.end",
         "schedules.runs.create",
         "schedules.runs.list",
+        "bots.create",
+        "bots.list",
+        "bots.get",
+        "bots.update",
+        "bots.delete",
+        "bots.messages.send",
+        "bots.conversations.list",
+        "bots.conversations.get",
+        "bots.conversations.put",
+        "bots.events",
+        "bots.needs.list",
+        "bots.needs.answer",
+        "bots.doc.get",
+        "bots.doc.put",
+        "bots.tell",
         "schedules.runs.get",
         "work.threads",
         "work.thread",
@@ -6349,6 +7198,12 @@
         "updateSchedule": {
           "$ref": "#/$defs/UpdateScheduleBody"
         },
+        "createBot": {
+          "$ref": "#/$defs/CreateBotBody"
+        },
+        "updateBot": {
+          "$ref": "#/$defs/UpdateBotBody"
+        },
         "settings": {
           "$ref": "#/$defs/OrganizationSettings"
         }
@@ -6359,6 +7214,8 @@
         "answerAsk",
         "createSchedule",
         "updateSchedule",
+        "createBot",
+        "updateBot",
         "settings"
       ],
       "additionalProperties": true
@@ -7527,6 +8384,17 @@
           "type": "boolean",
           "description": "Whether it is a bot: a top-level session that does not end. The API always sends it; absent only from a computer's own answer, which does not know"
         },
+        "conversation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The key of the conversation with a bot it is, its `parent`; null for any other. Sent as `bot` is"
+        },
         "owner": {
           "$ref": "#/$defs/Person"
         },
@@ -8240,6 +9108,405 @@
         "createdAt",
         "updatedAt",
         "endedAt"
+      ],
+      "additionalProperties": true
+    },
+    "Bot": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "doc": {
+          "type": "object",
+          "properties": {
+            "rev": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "at": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "description": "ISO 8601, UTC, milliseconds",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "rev",
+            "at"
+          ],
+          "additionalProperties": true
+        },
+        "settings": {
+          "$ref": "#/$defs/Settings"
+        },
+        "access": {
+          "$ref": "#/$defs/SessionAccess"
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        },
+        "lastActiveAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "ISO 8601, UTC, milliseconds",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "ISO 8601, UTC, milliseconds",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "summary",
+        "doc",
+        "settings",
+        "access",
+        "metadata",
+        "cursor",
+        "createdAt",
+        "lastActiveAt",
+        "endedAt"
+      ],
+      "additionalProperties": true
+    },
+    "BotNeed": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "conversation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "what": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "then": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "recommend": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "holds": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "answered",
+            "withdrawn",
+            "void"
+          ]
+        },
+        "answer": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "option": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "sessionId",
+        "conversation",
+        "what",
+        "options",
+        "recommend",
+        "holds",
+        "state",
+        "answer",
+        "createdAt"
+      ],
+      "additionalProperties": true
+    },
+    "Conversation": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "botId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "status": {
+          "type": "string",
+          "description": "One of `starting`, `running`, `waiting`, `idle`, `suspended`; may gain values.",
+          "examples": [
+            "starting"
+          ]
+        },
+        "needs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BotNeed"
+          }
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        },
+        "lastMessageAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "ISO 8601, UTC, milliseconds",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "botId",
+        "sessionId",
+        "status",
+        "needs",
+        "createdAt",
+        "lastMessageAt"
+      ],
+      "additionalProperties": true
+    },
+    "BotEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        },
+        "conversation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
+              "description": "`tn_` + 12 lowercase Crockford base32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "data": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "createdAt",
+        "conversation",
+        "sessionId",
+        "turnId",
+        "seq",
+        "actor",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "BotDoc": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "ISO 8601, UTC, milliseconds",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "text",
+        "rev",
+        "by",
+        "at"
       ],
       "additionalProperties": true
     },
@@ -12467,26 +13734,6 @@
       ],
       "additionalProperties": true
     },
-    "Limits": {
-      "type": "object",
-      "properties": {
-        "maxMessageBytes": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "maxRequestsPerSecond": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        }
-      },
-      "required": [
-        "maxMessageBytes",
-        "maxRequestsPerSecond"
-      ],
-      "additionalProperties": true
-    },
     "AccessBody": {
       "type": "object",
       "properties": {
@@ -12510,6 +13757,31 @@
       },
       "required": [
         "mode"
+      ],
+      "additionalProperties": true
+    },
+    "SessionId_1": {
+      "type": "string",
+      "pattern": "^cs_[0-9a-hjkmnp-tv-z]{16}$",
+      "description": "A top-level session that becomes a bot. Sent alone"
+    },
+    "Limits": {
+      "type": "object",
+      "properties": {
+        "maxMessageBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxRequestsPerSecond": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "maxMessageBytes",
+        "maxRequestsPerSecond"
       ],
       "additionalProperties": true
     },
@@ -12557,9 +13829,6 @@
             }
           ]
         },
-        "bot": {
-          "type": "boolean"
-        },
         "access": {
           "$ref": "#/$defs/AccessBody"
         }
@@ -12591,9 +13860,6 @@
           "type": "string"
         },
         "archived": {
-          "type": "boolean"
-        },
-        "bot": {
           "type": "boolean"
         },
         "metadata": {
@@ -12726,6 +13992,82 @@
             "active",
             "paused"
           ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "CreateBotBody": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "model": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "speed": {
+          "type": "string",
+          "enum": [
+            "fast",
+            "standard"
+          ]
+        },
+        "mode": {
+          "type": "string"
+        },
+        "access": {
+          "$ref": "#/$defs/AccessBody"
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "doc": {
+          "type": "string",
+          "maxLength": 200000,
+          "description": "What it knows from the start"
+        },
+        "from": {
+          "$ref": "#/$defs/SessionId_1"
+        }
+      },
+      "additionalProperties": true
+    },
+    "UpdateBotBody": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "model": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "speed": {
+          "type": "string",
+          "enum": [
+            "fast",
+            "standard"
+          ]
+        },
+        "mode": {
+          "type": "string"
+        },
+        "access": {
+          "$ref": "#/$defs/AccessBody"
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": true
         }
       },
       "additionalProperties": true

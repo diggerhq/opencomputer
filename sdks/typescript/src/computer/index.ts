@@ -3,6 +3,7 @@
 // 39 (mutations) and 42.1 (this SDK). Shared by the client and the surface's store.
 
 export * from "./session-objects.js";
+export * from "./bot-objects.js";
 export * from "./feed-rows.js";
 export * from "./http-bodies.js";
 // Mutations (section 39; routes in section 37.3): the server's table, copied.
