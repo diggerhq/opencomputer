@@ -30,12 +30,14 @@
       { "name": "SESSION_LOG", "class_name": "SessionLogDurableObject" },
       { "name": "ORGS", "class_name": "OrgDurableObject" },
       { "name": "SLACK", "class_name": "SlackDurableObject" },
+      { "name": "THREAD_WRITERS", "class_name": "ThreadWriterDurableObject" },
       { "name": "LIVE", "class_name": "LiveDurableObject" },
       { "name": "ACCOUNTS", "class_name": "SelfhostAccountDurableObject" }
     ]
   },
   "services": [{ "binding": "EDGE", "service": "selfhost-gateway", "entrypoint": "LiveCredentials" }],
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["ComputerDurableObject", "SessionLogDurableObject", "OrgDurableObject", "SlackDurableObject", "LiveDurableObject", "SelfhostAccountDurableObject"] }
+    { "tag": "v1", "new_sqlite_classes": ["ComputerDurableObject", "SessionLogDurableObject", "OrgDurableObject", "SlackDurableObject", "LiveDurableObject", "SelfhostAccountDurableObject"] },
+    { "tag": "v2", "new_sqlite_classes": ["ThreadWriterDurableObject"] }
   ]
 }

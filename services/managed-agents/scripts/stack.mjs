@@ -617,6 +617,8 @@ function writeConfigs(stack, { bootstrap }) {
         // stack's own `live` Worker.
         { name: "ORGS", class_name: "OrgDurableObject" },
         { name: "SLACK", class_name: "SlackDurableObject" },
+        // Design 029 (S4): one per Slack thread, the platform's writer to it.
+        { name: "THREAD_WRITERS", class_name: "ThreadWriterDurableObject" },
         ...(full ? [{ name: "LIVE", class_name: "LiveDurableObject", script_name: names.live }] : []),
       ],
     },
@@ -635,6 +637,7 @@ function writeConfigs(stack, { bootstrap }) {
         tag: "v8",
         new_sqlite_classes: ["OrgDurableObject", "SlackDurableObject"],
       },
+      { tag: "v9", new_sqlite_classes: ["ThreadWriterDurableObject"] },
     ],
     observability,
   });

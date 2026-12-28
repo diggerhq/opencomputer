@@ -511,6 +511,7 @@ export default defineConfig({
             "test/computer-org-model-key.test.ts",
             "test/computer-disk-growth.test.ts",
             "test/deployment-region.test.ts",
+            "test/thread-writer.test.ts",
             "test/session-runtime-selection.test.ts",
             "test/egress-exit.test.ts",
             "test/egress-exits.test.ts",
