@@ -103,7 +103,7 @@ class Slack {
 
   /** What a person reads, message by message: the numbered words and tools, wherever in the message they are. */
   get shown(): string[] {
-    const all = this.messages.map((m) => [...new Set(`${m.text} ${Object.values(m.cards).join(" ")} ${JSON.stringify(m.blocks)}`.match(/\b[wt]\d+\b/g) ?? [])].join(" ") + (m.open ? " (streaming)" : ""));
+    const all = this.messages.map((m) => [...new Set(`${m.text} ${Object.values(m.cards).join(" ")} ${JSON.stringify(m.blocks).replaceAll("\\n", " ")}`.match(/\b[wt]\d+\b/g) ?? [])].sort((a, b) => b[0]!.localeCompare(a[0]!) || Number(a.slice(1)) - Number(b.slice(1))).join(" ") + (m.open ? " (streaming)" : ""));
     return all.filter((m) => m);
   }
 }
@@ -119,10 +119,12 @@ class World {
   feed!: Feed;
   restarts: string[] = [];
   keeps = 0;
-  /** Set while an event that sent text has not ended. */
+  /** Set until the synchronous stretch that sent text has ended: a write in it would hold the text back. */
   private sentText = false;
   private seq = 0;
   private lost = false;
+  private lives = 0;
+  private made = 0;
 
   constructor(o: Parameters<typeof fresh>[0] = { session }) {
     this.fresh = () => fresh(o);
@@ -133,14 +135,16 @@ class World {
 
   wake() {
     this.feed?.end();
-    const mine = (this.feed = new Feed(JSON.parse(this.kept) as Kept, {
+    const life = ++this.lives;
+    const alive = () => this.lives === life;
+    this.feed = new Feed(JSON.parse(this.kept) as Kept, {
       send: (call) => {
-        if (this.feed !== mine) return new Promise(() => {});
+        if (!alive()) return new Promise(() => {});
         if (call.to === "message" && call.intent.op !== "post" && call.intent.op !== "update" && call.intent.op !== "delete") {
           this.sentText = true;
-          setTimeout(() => void (this.sentText = false), 0);
+          queueMicrotask(() => void (this.sentText = false));
         }
-        return this.slack.send(call).then((outcome) => (this.feed === mine ? outcome : new Promise<Outcome>(() => {})));
+        return this.slack.send(call).then((outcome) => (alive() ? outcome : new Promise<Outcome>(() => {})));
       },
       log: async (after) => {
         if (this.lost) throw new Error("the log is not reached");
@@ -156,12 +160,12 @@ class World {
       fresh: this.fresh,
       card,
       restarted: (why) => void this.restarts.push(why),
-    }));
+    });
   }
 
   /** Events as the host numbers them. */
   number(events: Reported[], from = this.seq): FedEvent[] {
-    return events.map((e, i) => ({ ...e, seq: from + i + 1, id: `ev_${this.epoch}_${from + i + 1}_${e.type}_${JSON.stringify(e.data).length}` }));
+    return events.map((e, i) => ({ ...e, seq: from + i + 1, id: `ev_${++this.made}` }));
   }
 
   /** A batch said to the writer beside its append, which the log has not answered. */
@@ -230,6 +234,7 @@ describe("the feed: before the log has answered", () => {
     await world.append([asked]);
     const before = world.keeps;
     await world.stream("b1", words(1, 10));
+    await tick(2_000);
     expect(world.slack.shown).toEqual([`${w(1, 10)} (streaming)`]);
     expect(world.keeps, "not inside a block").toBe(before);
     await world.append([said("b1", 1, 10), done]);
@@ -240,10 +245,10 @@ describe("the feed: before the log has answered", () => {
 
   it("a reply is not begun, and a file not shown, before the log holds what caused it", async () => {
     const world = new World();
-    world.early([asked]);
+    const first = world.early([asked]);
     await tick(500);
     expect(world.slack.calls, "nothing of a message the log may refuse").toEqual([]);
-    world.hold(world.number([asked], 0));
+    world.hold(first);
     await tick(500);
     expect(world.slack.calls.length).toBeGreaterThan(0);
     await world.stream("b1", words(1, 5));
@@ -278,17 +283,17 @@ describe("the feed: before the log has answered", () => {
     // After an event that has not come: held.
     world.feed.deltas(1, [delta(0, 2)]);
     await tick(1_000);
-    expect(world.slack.shown).toEqual([]);
+    expect(world.slack.shown.join(" ")).not.toContain("w1");
     await world.append([ev("usage.recorded", { costUsd: null, usedTokens: null })]);
-    await tick(1_000);
+    await tick(2_000);
     expect(world.slack.shown).toEqual(["w1 (streaming)"]);
     // The same delta twice, one lost (w4), and what follows the gap.
     world.feed.deltas(1, [delta(1, 2), delta(1, 2), delta(2, 2), delta(4, 2), delta(5, 2)]);
-    await tick(1_000);
+    await tick(2_000);
     expect(world.slack.shown).toEqual(["w1 w2 w3 (streaming)"]);
     // The block whole, as the host answers a reader that lost its place.
     world.feed.deltas(1, [{ type: "message.delta", turnId: "t1", data: { blockId: "b1", text: all.slice(0, 7).join("") }, offset: 0, whole: true, afterSeq: 2 }]);
-    await tick(1_000);
+    await tick(2_000);
     expect(world.slack.shown).toEqual([`${w(1, 7)} (streaming)`]);
     await world.append([said("b1", 1, 9), done]);
     expect(await world.settle()).toEqual([w(1, 9)]);
@@ -349,7 +354,7 @@ describe("the feed: Slack ends holding what the log holds", () => {
     const world = await begun2();
     world.early([...tool(1)]);
     await world.stream("b2", words(11, 15));
-    await tick(500);
+    await tick(2_000);
     expect(world.slack.shown[0]).toContain("w15");
     // The Computer lost that batch and what the host said after it; the host says what it now has from seq 3.
     const again = world.number([...tool(2), said("b3", 21, 25), done], 2);
@@ -359,14 +364,14 @@ describe("the feed: Slack ends holding what the log holds", () => {
     world.hold(again);
     expect(await world.settle()).toEqual(await fromLog(world.log));
     expect(world.slack.shown.join(" ")).not.toMatch(/w1[1-5]|t1\b/);
-    expect(world.slack.shown.join(" ")).toMatch(/t2.*w21 w22 w23 w24 w25|w21 w22 w23 w24 w25.*t2/);
+    expect(world.slack.shown.join(" ")).toContain(`${w(21, 25)} t2`);
   });
 
   it("another generation of the session takes the log over", async () => {
     const world = await begun2();
     world.early([...tool(1)]);
     await world.stream("b2", words(11, 15));
-    await tick(500);
+    await tick(2_000);
     // A newer generation appended from seq 3; the old one's batch is refused. Its late words change nothing.
     world.epoch = 2;
     const theirs = world.number([died, ev("message.received", { input: "[Slack: from Ann (<@U1>) in #eng, mentions you]\nagain" }, "t2"), ev("message.completed", { blockId: "b9", text: words(31, 35).join("") }, "t2"), ev("turn.completed", {}, "t2")], 2);

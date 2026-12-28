@@ -33,7 +33,7 @@ export interface Reader {
   answered?: string;
   /** The open text block's deltas so far. */
   said: string;
-  /** The turn's text comes in deltas: a block none of whose deltas came is read whole at its end. */
+  /** This model call's text came in deltas (the fold's `streamed`): a block none of whose deltas came is read whole at its end. */
   streams?: true;
   /** Tool calls announced before their input was whole. */
   prepared: Record<string, true>;
@@ -71,7 +71,7 @@ export function read(r: Reader, x: Reported, o: { card?: (spec: unknown) => { te
   };
   // A turn's end leaves no block open.
   if (x.type === 'turn.completed' || x.type === 'turn.cancelled' || x.type === 'turn.failed') {
-    r.text = r.thinking = r.streams = undefined;
+    r.text = r.thinking = undefined;
     r.said = '';
   }
   switch (x.type) {
@@ -84,6 +84,7 @@ export function read(r: Reader, x: Reported, o: { card?: (spec: unknown) => { te
     }
     case 'model.responding':
       // A model call began to answer, with what it was given to read.
+      r.streams = undefined;
       return records({ t: 'request', phase: 'first_token', ...(typeof d.contextTokens === 'number' ? { usage: { input: d.contextTokens } } : {}) });
     case 'reasoning.started':
       return records({ t: 'block', phase: 'start', id: (r.thinking = d.blockId as string), kind: 'thinking' });

@@ -255,7 +255,10 @@ export class Feed {
 
   /** Send what waited for the log, as far as the log has come. */
   private release(): void {
-    while (this.queue.length && (this.queue[0].after <= this.held || early(this.queue[0].call))) this.queue.shift()!.go();
+    for (let next = this.queue[0]; next && (next.after <= this.held || early(next.call)); next = this.queue[0]) {
+      this.queue.shift();
+      next.go();
+    }
   }
 
   // ---- keeping ----
