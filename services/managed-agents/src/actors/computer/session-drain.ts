@@ -1080,18 +1080,23 @@ export class ComputerSessionsApi {
           // The thread feed's watch has the host send a Slack turn's text whether or not a browser reads it.
           // A browser can resubscribe before its new watch reaches us. While its old lease
           // still has the host sending, give that browser the same first frame as before.
-          if (this.unread.has(sessionId) && (this.watches.get(sessionId) ?? 0) <= this.now()) return true;
+          if (this.unread.has(sessionId) && (this.watches.get(sessionId) ?? 0) <= this.now()) {
+            this.deps.telemetry?.liveFrame(sessionId, frame.deltas, true);
+            return true;
+          }
           // Each stamped delta notes when it got here (design 022, 8.2).
           const c = Date.now();
           const deltas = frame.deltas.map((d) => (d && typeof d.at === "number" ? { ...d, hops: { ...d.hops, c } } : d));
           // `afterSeq` is the thread writer's: Live's subscribers do not have it yet (design 029, 4.3.1).
           const push = { epoch: frame.epoch, deltas: deltas.map((d) => (d && typeof d === "object" && "afterSeq" in d ? (({ afterSeq: _, ...delta }) => delta)(d) : d)) } as unknown as DeltaPush;
           const asked = this.watched;
+          const published = this.deps.live().publish(`deltas:${sessionId}`, push);
+          const counts = this.deps.telemetry?.liveFrame(sessionId, frame.deltas, false);
           this.deps.waitUntil(
-            this.deps
-              .live()
-              .publish(`deltas:${sessionId}`, push)
-              .then((said) => void (said?.watched === false && asked === this.watched && this.unread.add(sessionId)), () => undefined),
+            published.then((said) => {
+              if (said?.watched === false && asked === this.watched) this.unread.add(sessionId);
+              if (said?.watched && counts) for (const count of counts) count.watched = true;
+            }, () => undefined),
           );
         }
         return true;
