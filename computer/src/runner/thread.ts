@@ -13,7 +13,7 @@ import { log } from '../log.js';
 import { statusCall } from '../../contracts/slack/slack-call.js';
 import type { Target } from './segment.js';
 import type { FileUpload } from './send-file.js';
-import { fileCalls } from './file-calls.js';
+import { fileCalls } from '../../contracts/slack/file-calls.js';
 import { describeChannel, type Names } from './names.js';
 import { gitBranch } from '../workspace.js';
 import { fmtTokens } from './format.js';

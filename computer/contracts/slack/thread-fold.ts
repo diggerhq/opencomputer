@@ -16,7 +16,7 @@
 //
 // Folded so far: reply text, step cards, thinking cards, a long turn's
 // history, the close and its footer, a message that rotates, the session's
-// status, asks, the agents panel. Not yet: files, cards, notes, a
+// status, asks, the agents panel, files, cards. Not yet: notes, a
 // compaction's card, a turn no person is in (it is shown as it comes here,
 // never withheld).
 //
@@ -31,6 +31,7 @@
 
 import { type Agent, type AgentRecord, headline, heardOf, panelBlocks, started } from './agents-panel.js';
 import { approvalPrompt, decidedPlan, MODE_LABEL, PLAN_TITLE, previewFor, type Question, questionPrompt } from './ask-prompts.js';
+import type { SlackFile } from './file-calls.js';
 import { historyBlocks, summarize } from './history.js';
 import { taskKey } from './message-render.js';
 import { type Block, cards, endsWithText, type Input as WriterInput, type Intent, isEmpty, isFull, openTasks, step as write, type Task, type Writer, writer } from './message-writer.js';
@@ -72,10 +73,17 @@ export type Heard =
   | { t: 'turn_ended'; reason: 'done' | 'interrupted' | 'error'; detail?: string; costTotalUsd?: number }
   /** A subagent started, moved on or ended. They outlive the turn that started them. */
   | ({ t: 'task' } & AgentRecord)
+  /** The agent shared a file (the journal's `attachment.shared`, in its shape). */
+  | { t: 'file'; shared: Shared }
+  /** The agent posted a card, as Slack shows it. */
+  | { t: 'card'; text: string; blocks: Block[] }
   /** An ask was opened (the journal's `ask.opened`; the runner makes it itself): an approval of call `call`, or questions. `remembers`: what `Allow for this session` would allow. */
   | { t: 'ask'; id: string; approval?: { tool: string; call: string; input: unknown; title: string; remembers?: string | null }; questions?: Question[] }
   /** It was closed. `by`: who answered, as the thread names them; `typed`: by a message sent to the thread, which now sits below. */
   | { t: 'ask_closed'; id: string; status: 'answered' | 'dismissed' | 'declined' | 'interrupted'; decision?: 'allow' | 'always' | 'deny'; mode?: string; answers?: string[]; by?: string; typed?: boolean };
+
+/** A shared file: what Slack's calls carry of it, and the id its bytes are stored under. */
+export type Shared = SlackFile & { attachment: { id: string } };
 
 /** What the session is, where a card or the footer says it. */
 export interface SessionFacts {
@@ -95,8 +103,16 @@ export type Status = 'processing' | 'active';
  * message's calls, as the writer decided it, with the session's status a stop
  * carries; `to: 'session'`: the session's status alone. `person`: whose
  * message the session is answering (a message's is who it was opened for).
+ * `to: 'file'`: `upload` asks Slack for an upload URL and puts the file's
+ * bytes there, and its outcome carries Slack's id of the file; `share` shows
+ * that file (`slack`) in the thread (file-calls.ts has both).
  */
-export type Call = { n: number; person?: string } & ({ to: 'message'; message: string; intent: Intent; status?: Status } | { to: 'session'; status: Status });
+export type Call = { n: number; person?: string } & Body;
+type Body =
+  | { to: 'message'; message: string; intent: Intent; status?: Status }
+  | { to: 'session'; status: Status }
+  | { to: 'file'; op: 'upload'; file: Shared }
+  | { to: 'file'; op: 'share'; file: Shared; slack: string };
 
 export type FoldInput = { at: number } & (
   /** A person's message went to the model. `person`: who sent it, as Slack knows them; `addressed`: to the agent, not one it may stay silent on. */
@@ -104,8 +120,8 @@ export type FoldInput = { at: number } & (
   | { type: 'record'; turn?: string; record: Heard }
   /** The time `wake` named has come. */
   | { type: 'wake' }
-  /** Call `call` succeeded; `ts`: the message it made. */
-  | { type: 'done'; call: number; ts?: string }
+  /** Call `call` succeeded; `ts`: the message it made; `file`: Slack's id of the file it uploaded. */
+  | { type: 'done'; call: number; ts?: string; file?: string }
   | { type: 'failed'; call: number; code?: string; message?: string }
 );
 
@@ -191,6 +207,19 @@ interface Panel {
   again: boolean;
 }
 
+/**
+ * A file or a card, shown below what the turn had shown (the runner's
+ * `below`): it waits for that message's close (`after`), a file also for its
+ * bytes to be with Slack (`slack`), which go up meanwhile.
+ */
+interface Below {
+  id: number;
+  after?: string;
+  card?: { text: string; blocks: Block[] };
+  file?: Shared;
+  slack?: string;
+}
+
 interface Timer {
   due: number;
   kind: 'write' | 'think' | 'tick' | 'panel' | 'panel-tick';
@@ -210,7 +239,7 @@ export interface Fold {
   /** A live message that does not end with text and holds this many step cards is folded before more text is written. */
   foldAt: number;
   /** Who hears of a call's outcome. */
-  out: Record<string, { message?: string; job?: number; past?: number; ask?: string; panel?: string }>;
+  out: Record<string, { message?: string; job?: number; past?: number; ask?: string; panel?: string; below?: number }>;
   timers: Timer[];
   msgs: Record<string, Msg>;
   /** The live message. */
@@ -241,6 +270,7 @@ export interface Fold {
   asks: Record<string, Asked>;
   /** The last takes new agents while any of its agents run. */
   panels: Panel[];
+  below: Below[];
 }
 
 export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: number; foldAt?: number }): Fold {
@@ -272,6 +302,7 @@ export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: 
     pasts: {},
     asks: {},
     panels: [],
+    below: [],
   };
 }
 
@@ -308,8 +339,6 @@ export function step(f: Fold, i: FoldInput): FoldOut {
 }
 
 // ---- calls, timers, messages ----
-
-type Body = { to: 'message'; message: string; intent: Intent; status?: Status } | { to: 'session'; status: Status };
 
 function call(c: Ctx, body: Body, heardBy?: Fold['out'][string]) {
   const f = c.f;
@@ -505,6 +534,10 @@ function heard(c: Ctx, e: Heard) {
       return onToolResult(c, e);
     case 'task':
       return onAgent(c, e);
+    case 'file':
+      return onFile(c, e.shared);
+    case 'card':
+      return onCard(c, e);
     case 'ask':
       return ask(c, e);
     case 'ask_closed':
@@ -612,6 +645,7 @@ function begin(c: Ctx, j: Job) {
 
 /** A message's close is through. `stopped`: a stream was stopped, and carried the session's status. */
 function closed(c: Ctx, m: Msg, stopped: boolean) {
+  released(c, m.name);
   if (folded(c, m)) return;
   const j = c.f.closer[0];
   if (!j || j.msg !== m.name || j.phase !== 'closing') return; // a rotated message: nothing follows
@@ -651,6 +685,7 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' }>) {
   delete f.out[`c${i.call}`];
   const head = f.closer[0];
   if (who.past !== undefined) return pastLanded(c, who.past, i.type === 'done');
+  if (who.below !== undefined) return uploaded(c, who.below, i.type === 'done' ? i.file : undefined);
   if (who.panel !== undefined) return panelLanded(c, who.panel, i.type === 'done' ? i.ts : undefined);
   if (who.ask !== undefined) return askLanded(c, who.ask, i.type === 'done' ? i.ts : undefined);
   if (who.job !== undefined) {
@@ -661,6 +696,61 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' }>) {
   if (!m) return;
   feed(c, m, i.type === 'done' ? { type: 'done', ...(i.ts === undefined ? {} : { ts: i.ts }) } : { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }), ...(i.message === undefined ? {} : { message: i.message }) });
   if (head && head.msg === m.name && head.phase === 'deleting' && !m.w.call) status(c, head, false);
+}
+
+// ---- files and cards (the runner's Session.below) ----
+
+/** The live message closes and output goes on under what is posted next; the message that post waits for. */
+function under(c: Ctx): string | undefined {
+  const m = live(c.f);
+  rotate(c);
+  return m && c.f.msgs[m.name] && m.w.settled === undefined ? m.name : undefined;
+}
+
+/** The bytes go up while the message before closes; the file is shared only after it, so it lands below. */
+function onFile(c: Ctx, file: Shared) {
+  const f = c.f;
+  const b: Below = { id: ++f.jobs, file };
+  f.below.push(b);
+  call(c, { to: 'file', op: 'upload', file }, { below: b.id });
+  const after = under(c);
+  if (after !== undefined) b.after = after;
+}
+
+function onCard(c: Ctx, e: { text: string; blocks: Block[] }) {
+  const f = c.f;
+  const b: Below = { id: ++f.jobs, card: { text: e.text, blocks: e.blocks } };
+  const after = under(c);
+  if (after !== undefined) b.after = after;
+  f.below.push(b);
+  shown(c);
+}
+
+/** `slack`: Slack's id of the file; none: the upload failed, and the file is not shown. */
+function uploaded(c: Ctx, id: number, slack?: string) {
+  const f = c.f;
+  const b = f.below.find((x) => x.id === id);
+  if (!b) return;
+  if (!slack) return void (f.below = f.below.filter((x) => x !== b));
+  b.slack = slack;
+  shown(c);
+}
+
+function released(c: Ctx, msg: string) {
+  let any = false;
+  for (const b of c.f.below) if (b.after === msg) (b.after = undefined), (any = true);
+  if (any) shown(c);
+}
+
+/** What waits for nothing more is shown, in the order it was asked for. */
+function shown(c: Ctx) {
+  const f = c.f;
+  for (const b of [...f.below]) {
+    if (b.after !== undefined || (b.file && !b.slack)) continue;
+    f.below = f.below.filter((x) => x !== b);
+    if (b.card) call(c, { to: 'message', message: `card.${b.id}`, intent: { op: 'post', text: b.card.text, blocks: b.card.blocks, placeholder: false } });
+    else if (b.file) call(c, { to: 'file', op: 'share', file: b.file, slack: b.slack! });
+  }
 }
 
 // ---- the agents panel (the runner's agents.ts and Session.onTask) ----

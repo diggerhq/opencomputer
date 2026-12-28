@@ -2,17 +2,17 @@
 // 022 8.1): the item function for `attachment.shared`, as `cardCalls` is for
 // `card.posted`. SlackThread.upload makes its two calls from it, so a file's
 // record and what Slack shows cannot drift; the bytes go to the upload URL
-// between them.
+// between them. The thread fold (thread-fold.ts) names the same two calls.
 
-import type { SharedData } from './api/files.js';
+import type { SlackCall } from './slack-call.js';
 
-export interface SlackCall {
-  method: string;
-  args: Record<string, unknown>;
+/** What of a shared file Slack's calls carry: the record's fields, by their names in the log (`attachment.shared`). */
+export interface SlackFile {
+  attachment: { name: string; bytes: number };
+  caption: string | null;
+  title: string | null;
+  alt: string | null;
 }
-
-/** What of a shared file Slack's calls carry: the record's fields, by their names in the log. */
-export type SlackFile = Pick<SharedData, 'caption' | 'title' | 'alt'> & { attachment: { name: string; bytes: number } };
 
 /**
  * Slack's two calls for `s`: the upload URL asked for, then the file shared into the thread under `fileId` (Slack's,

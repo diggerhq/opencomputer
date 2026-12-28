@@ -15,14 +15,17 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { fileCalls } from '../../../contracts/slack/file-calls.js';
 import { began, read, reader } from '../../../contracts/slack/journal-records.js';
 import { messageCall, statusCall } from '../../../contracts/slack/slack-call.js';
 import { type Call as FoldCall, fold, type FoldInput, type Heard, step } from '../../../contracts/slack/thread-fold.js';
+import type { Block } from '../../../contracts/slack/message-writer.js';
+import { toSlack } from '../post-card.js';
 import type { Entry, Fixture } from './record.js';
 
 const DIR = path.join(import.meta.dirname, 'fixtures');
 const READS = new Set(['conversations.info', 'users.info', 'auth.test']);
-const FOLDED = new Set((process.env.FOLDED ?? 'append-refused,approval,background-agent,interrupted,multi-block,normal,paywall,question,requests,rotation,silent,steer-taken,stream-refused-once,stream-unavailable,subagent-tools,tool-across-request,tool-only,unaddressed-spoken').split(','));
+const FOLDED = new Set((process.env.FOLDED ?? 'append-refused,approval,background-agent,card,file,interrupted,multi-block,normal,paywall,question,requests,rotation,silent,steer-taken,stream-refused-once,stream-unavailable,subagent-tools,tool-across-request,tool-only,unaddressed-spoken').split(','));
 /** The session the fixtures were recorded in (api/testing.ts). */
 const CWD = '/tmp/calvin-golden/work';
 /** Where the fixtures' session is in Slack: a thread, or a code channel. */
@@ -61,6 +64,7 @@ function run(fx: Fixture): Call[] {
   const made: Call[] = [];
   let seq = 0;
   let ts = 0;
+  let files = 0;
   /** Outcomes on their way, and the one wake the fold asked for. */
   const landing: { at: number; seq: number; call: FoldCall; method: string; error?: string }[] = [];
   let wake: { due: number; at: number; seq: number } | undefined;
@@ -70,7 +74,7 @@ function run(fx: Fixture): Call[] {
     const out = step(f, { ...input, at } as FoldInput);
     for (const c of out.calls) {
       const person = c.person ?? 'U1';
-      const { method, args } = c.to === 'session' ? statusCall({ ...place(fx), title: 'golden', userId: person }, c.status) : messageCall({ ...place(fx), recipientUserId: person, recipientTeamId: 'T1' }, c.intent, c.status);
+      const { method, args } = c.to === 'file' ? fileCalls(c.file, place(fx), c.op === 'share' ? c.slack : '')[c.op === 'upload' ? 0 : 1] : c.to === 'session' ? statusCall({ ...place(fx), title: 'golden', userId: person }, c.status) : messageCall({ ...place(fx), recipientUserId: person, recipientTeamId: 'T1' }, c.intent, c.status);
       made.push({ at, method, args });
       const k = (nth.get(method) ?? 0) + 1;
       nth.set(method, k);
@@ -92,7 +96,7 @@ function run(fx: Fixture): Call[] {
       } else if (first === 'landing' && l!.at <= until) {
         landing.splice(landing.indexOf(l!), 1);
         if (l!.error) give(l!.at, { type: 'failed', call: l!.call.n, code: l!.error, message: `An API error occurred: ${l!.error}` }, true);
-        else give(l!.at, { type: 'done', call: l!.call.n, ...(/^chat\.(postMessage|startStream)$/.test(l!.method) ? { ts: `1.${++ts}` } : {}) }, true);
+        else give(l!.at, { type: 'done', call: l!.call.n, ...(/^chat\.(postMessage|startStream)$/.test(l!.method) ? { ts: `1.${++ts}` } : {}), ...(l!.method === 'files.getUploadURLExternal' ? { file: `F${++files}` } : {}) }, true);
       } else if (wake && l && first === 'wake' && l.at <= until) {
         // the wake is later than `until`, the landing is not
         landing.splice(landing.indexOf(l), 1);
@@ -114,6 +118,8 @@ function run(fx: Fixture): Call[] {
     if (e.in === 'source') {
       const s = e.what;
       if ('act' in s && s.act === 'press') pressed = s.user;
+      // A card the agent posted: the journal has no event for it yet.
+      if ('act' in s && s.act === 'card') give(e.at, { type: 'record', record: { t: 'card', ...(toSlack(s.spec as Parameters<typeof toSlack>[0]) as { text: string; blocks: Block[] }) } }, false);
       if (!('t' in s)) continue;
       if (s.t === 'request' && s.phase === 'first_token') give(e.at, { type: 'record', record: s as Heard }, false);
       if (s.t === 'block' && s.phase === 'start' && s.kind === 'thinking') began(r, s.id), give(e.at, { type: 'record', record: s as Heard }, false);
