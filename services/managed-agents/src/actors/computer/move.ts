@@ -58,6 +58,17 @@ const PAGE_BYTES = 8 * 1024 * 1024;
 /** How long a frozen object keeps its rows: the one whole copy of the organization as it was, should the new object prove wrong. */
 export const EMPTY_AFTER_MS = 7 * 24 * 3_600_000;
 const FREEZE_TRIES = 4;
+/**
+ * An arriving object looks at its own move this often (its platform alarm; it has no other while it
+ * arrives): a copy whose instance died, or whose asker gave up, is asked for again, and after
+ * `WATCH_RESUMES` of those it is taken back. Nobody has to notice that an organization answers nowhere.
+ */
+export const WATCH_MS = 30_000;
+export const WATCH_RESUMES = 2;
+const WATCH_MAX_MS = 5 * 60_000;
+/** A deletion that could not empty the old copy at once is tried again this soon, then twice as late each time, up to the cap. */
+export const FORGET_RETRY_MS = 60_000;
+const FORGET_RETRY_MAX_MS = 3_600_000;
 
 const read = (sql: SqlStorage, key: string): string | null => {
   const row = [...sql.exec<{ value: string }>("SELECT value FROM _move WHERE key = ?", key)][0];
@@ -285,6 +296,24 @@ function forgetWatch(sql: SqlStorage): void {
   }
 }
 
+/**
+ * The arriving object's alarm found its move not running: what it does about it, and when it looks again.
+ * Counted in storage, so instances that die one after another still reach the take-back. A take-back that
+ * was begun is only ever finished (`back`): the old object may already be in use again.
+ */
+export function moveWatch(sql: SqlStorage, state: MoveState): { act: "resume" | "back"; tries: number; again: number } {
+  const tries = Number(read(sql, "watched") ?? 0) + 1;
+  write(sql, "watched", String(tries));
+  return { act: state.back || tries > WATCH_RESUMES ? "back" : "resume", tries, again: Math.min(WATCH_MS * 2 ** (tries - 1), WATCH_MAX_MS) };
+}
+
+/** How long after a failed emptying of the old copy the next one is tried; counted in storage. */
+export function moveForgetRetry(sql: SqlStorage): number {
+  const tries = Number(read(sql, "forgetTries") ?? 0) + 1;
+  write(sql, "forgetTries", String(tries));
+  return Math.min(FORGET_RETRY_MS * 2 ** (tries - 1), FORGET_RETRY_MAX_MS);
+}
+
 /** Whether something a person deleted since go-live is still in the old object. */
 export const moveForgot = (sql: SqlStorage): boolean => read(sql, "forget") !== null;
 
@@ -301,7 +330,7 @@ export async function moveForgetOld(ctx: DurableObjectState, state: MoveState, e
   const at = await empty(old);
   ctx.storage.transactionSync(() => {
     for (const trigger of [...sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'trigger' AND substr(name, 1, 13) = '_move_forget_'")]) sql.exec(`DROP TRIGGER ${quoted(trigger.name)}`);
-    sql.exec("DELETE FROM _move WHERE key = 'forget'");
+    sql.exec("DELETE FROM _move WHERE key IN ('forget', 'forgetTries')");
     write(sql, "oldEmptied", String(at));
   });
   state.holdsOld = null;
@@ -343,7 +372,7 @@ export async function moveBack(ctx: DurableObjectState, state: MoveState, thaw: 
   await thaw(Number(read(ctx.storage.sql, "attempt") ?? 0));
   const sql = ctx.storage.sql;
   ctx.storage.transactionSync(() => {
-    sql.exec("DELETE FROM _move WHERE key = 'arrivingFrom' OR key LIKE 'cursor:%' OR key LIKE 'done:%'");
+    sql.exec("DELETE FROM _move WHERE key IN ('arrivingFrom', 'watched') OR key LIKE 'cursor:%' OR key LIKE 'done:%'");
     clearCopy(sql);
     sql.exec("DELETE FROM _move WHERE key = 'takingBack'");
     write(sql, "movedTo", from);
@@ -387,9 +416,13 @@ export async function moveArrive(
     // Each asking is an attempt with a number above the last: the old object refuses the freeze of one taken back.
     write(sql, "attempt", String(Math.max(Date.now(), Number(read(sql, "attempt") ?? 0) + 1)));
     write(sql, "arrivingFrom", from);
+    sql.exec("DELETE FROM _move WHERE key = 'watched'");
     state.arrivingFrom = from;
+    await ctx.storage.setAlarm(Date.now() + WATCH_MS);
     await ctx.storage.sync();
   } else if (state.arrivingFrom !== from) throw new Error(ARRIVING);
+  // An arrival from before the watch, or one whose alarm was lost: watched from here.
+  else if ((await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now() + WATCH_MS);
 
   const attempt = Number(read(sql, "attempt") ?? 0);
   for (let tries = 1; ; tries++) {
@@ -450,7 +483,7 @@ export async function moveArrive(
   if (state.back) throw new Error("move: taken back");
   const arrival: Arrival = { outcome: "live", pages, rows: copied, ms: Date.now() - started };
   ctx.storage.transactionSync(() => {
-    sql.exec("DELETE FROM _move WHERE key = 'arrivingFrom' OR key LIKE 'cursor:%' OR key LIKE 'done:%'");
+    sql.exec("DELETE FROM _move WHERE key IN ('arrivingFrom', 'watched') OR key LIKE 'cursor:%' OR key LIKE 'done:%'");
     // A crash after this commit must leave the same answer as a completed RPC.
     write(sql, "arrival", JSON.stringify(arrival));
     write(sql, "arrivedFrom", from);

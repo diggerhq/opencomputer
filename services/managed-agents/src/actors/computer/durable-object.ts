@@ -135,7 +135,7 @@ import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, un
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
 import { POOL_OBJECT, isPoolId, ruleName } from "../../ids/computer-names.js";
 import { besideHosts } from "../../deployment-region.js";
-import { ARRIVING, behindTheDoor, MOVED, moveArrive, moveBack, moveEmpty, moveForgetOld, moveForgot, moveFreeze, moveInUse, movePage, movePointBack, moveState, moveTables, moveThaw, type Arrival, type MovePage, type MoveSource, type MoveState, type MoveStatus, type MoveTable } from "./move.js";
+import { ARRIVING, behindTheDoor, MOVED, moveArrive, moveBack, moveEmpty, moveForgetOld, moveForgetRetry, moveForgot, moveFreeze, moveInUse, movePage, movePointBack, moveState, moveTables, moveThaw, moveWatch, WATCH_MS, type Arrival, type MovePage, type MoveSource, type MoveState, type MoveStatus, type MoveTable } from "./move.js";
 import { ComputerPool, type PoolClaim, type PoolProbeResult, type PoolSlot, type PoolSlotStatus, SLOT_PROBE_TIMEOUT_MS, poolSize } from "../computer-pool/pool.js";
 import { ComputerPreviews } from "./previews.js";
 import { workspaceFile } from "./workspace-file.js";
@@ -354,7 +354,7 @@ const DEFINITION_TIMEOUT_MS = 10_000;
 /** A drain re-reads the organization's repositories at most this often (`definitionCheckedAt`). */
 const DEFINITION_RECHECK_MS = 60_000;
 
-type AlarmPurpose = typeof OWED_PURPOSE | "lifecycle" | "slack" | "idle" | "pool" | "assign" | "billing" | "size" | "model" | "agent" | "recover" | "machine" | "dial" | "fallback" | "org-codex";
+type AlarmPurpose = typeof OWED_PURPOSE | "lifecycle" | "slack" | "idle" | "pool" | "assign" | "billing" | "size" | "model" | "agent" | "recover" | "machine" | "dial" | "fallback" | "org-codex" | "forget";
 
 /** How soon a refused `Org.acceptMachine` is tried again. */
 const MACHINE_RETRY_MS = 30_000;
@@ -842,8 +842,52 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const old = state.holdsOld;
     if (!old || !moveForgot(this.ctx.storage.sql)) return;
     state.holdsOld = null;
-    // Not emptied (the old object unreachable): looked at again after the next call.
-    this.ctx.waitUntil(this.moveForgetOld(true).catch(() => void (state.holdsOld = old)));
+    // Not emptied (the old object unreachable): the alarm tries again (`forgetRetry`), traffic or none. Its
+    // entry is stored before the first try, so an instance that dies during the try leaves it behind.
+    const sql = this.ctx.storage.sql;
+    if (![...sql.exec("SELECT 1 FROM alarms WHERE purpose = 'forget'")].length) sql.exec("INSERT INTO alarms (purpose, at) VALUES ('forget', ?)", Date.now() + moveForgetRetry(sql));
+    this.ctx.waitUntil(
+      this.armAlarm()
+        .then(() => this.moveForgetOld(true))
+        .then(() => void sql.exec("DELETE FROM alarms WHERE purpose = 'forget'"))
+        .catch((error) => {
+          state.holdsOld = old;
+          console.error(JSON.stringify({ level: "error", event: "computer.move_forget_failed", old, message: errorText(error) }));
+        }),
+    );
+  }
+
+  /** The alarm's try at emptying the old copy after a deletion, when the try at once failed: until it is empty. */
+  private async forgetRetry(): Promise<void> {
+    const sql = this.ctx.storage.sql;
+    if (!moveForgot(sql)) return;
+    try {
+      await this.moveForgetOld(true);
+    } catch (error) {
+      await this.schedule("forget", Date.now() + moveForgetRetry(sql));
+      throw error;
+    }
+  }
+
+  /**
+   * The alarm of an arriving object whose move is not live: no copy runs in this instance, so its asker is
+   * gone. The move is asked for again here; after `WATCH_RESUMES` of those, or when a take-back was begun,
+   * it is taken back, and that is tried until it holds. The next look is set before anything is tried.
+   */
+  private async moveWatched(): Promise<void> {
+    const state = this.move!;
+    const from = state.arrivingFrom!;
+    if (this.copying) return void (await this.ctx.storage.setAlarm(Date.now() + WATCH_MS));
+    const { act, tries, again } = moveWatch(this.ctx.storage.sql, state);
+    await this.ctx.storage.setAlarm(Date.now() + again);
+    console.log(JSON.stringify({ level: "warn", event: "computer.move_watched", from, to: this.ctx.id.name, act, tries }));
+    try {
+      if (act === "back") await this.moveBack();
+      else await this.moveArrive(from, false, true);
+    } catch (error) {
+      // Both end by aborting this instance, which fails them here: what is stored says how it went.
+      console.error(JSON.stringify({ level: "error", event: "computer.move_watch_failed", from, to: this.ctx.id.name, act, tries, message: errorText(error) }));
+    }
   }
 
   /**
@@ -1347,11 +1391,12 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   override async alarm(): Promise<void> {
-    // A frozen object deleted its alarm and an arriving one has none yet: one that fires all the same does nothing, and is not retried.
+    // A frozen object deleted its alarm: one that fires all the same does nothing, and is not retried. An arriving one's alarm watches its move.
     if (this.move!.movedTo) return;
     if (this.move!.arrivingFrom) {
       // Live in storage and about to be aborted (`moveArrive`): the alarm armed at go-live is kept for the instance that follows.
       if ([...this.ctx.storage.sql.exec("SELECT 1 FROM _move WHERE key = 'arrivedFrom'")].length) await this.ctx.storage.setAlarm(Date.now() + 200);
+      else await this.moveWatched();
       return;
     }
     const now = Date.now();
@@ -1382,6 +1427,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         else if (purpose === "dial") await this.dialCheck();
         else if (purpose === "fallback") await this.fallbackRecovered();
         else if (purpose === "org-codex") await this.access.orgCodex?.expire();
+        else if (purpose === "forget") await this.forgetRetry();
       } catch (error) {
         failed(purpose)(error);
       }
@@ -4019,6 +4065,6 @@ const MOVE_REFUSED_IN: ReadonlySet<string> = new Set(["provisioning", "resizing"
 behindTheDoor(
   ComputerDurableObject.prototype,
   (self) => (self as unknown as { move?: MoveState }).move,
-  ["moveAsked", "moveInUse", "moveEmpty", "moveForgetOld", "moveForgotCheck", "moveFreeze", "moveTables", "movePage", "moveThaw", "moveArrive", "moveBack", "moveStatus", "exactly", "alarm", "fetch", "webSocketMessage", "webSocketClose", "webSocketError", "setting"],
+  ["moveAsked", "moveInUse", "moveEmpty", "moveForgetOld", "moveForgotCheck", "moveFreeze", "moveTables", "movePage", "moveThaw", "moveArrive", "moveBack", "moveStatus", "moveWatched", "exactly", "alarm", "fetch", "webSocketMessage", "webSocketClose", "webSocketError", "setting"],
   (self) => self.moveForgotCheck(),
 );
