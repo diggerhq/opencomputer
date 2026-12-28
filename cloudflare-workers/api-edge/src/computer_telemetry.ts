@@ -150,6 +150,7 @@ export function edgeRequestEvent(
   facts: EdgeRequestFacts,
   response: Response | null,
   now = Date.now(),
+  skipped = 0,
 ): Record<string, unknown> {
   const method = req.method.toUpperCase();
   const ua = req.headers.get("user-agent") ?? "";
@@ -167,6 +168,7 @@ export function edgeRequestEvent(
     rate_limited: facts.rateLimited,
     ...(blue !== undefined ? { blue_ms: blue } : {}),
     ...(facts.keyId && ID.test(facts.keyId) ? { key_id: facts.keyId } : {}),
+    ...(skipped > 0 ? { skipped } : {}),
   };
   return {
     schema_version: 1,
@@ -188,6 +190,44 @@ export function edgeRequestEvent(
 }
 
 /**
+ * Rows from callers we don't know are capped, as blue's `slack.delivery` caps
+ * its unsigned requests: anyone can call these doors without a key, and every
+ * row lands in the store the alert rules read. A request is droppable when it
+ * has no organization and was refused (4xx), except a Slack call that
+ * succeeded; a known organization's, a succeeded Slack call's and any 5xx are
+ * always sent. Beyond one droppable row per isolate every
+ * `UNKNOWN_EVERY_MS`, rows are dropped, and the next one sent says how many
+ * (`skipped`).
+ */
+export const UNKNOWN_EVERY_MS = 10_000;
+const unknown = { sentAt: -Infinity, skipped: 0 };
+
+/** Tests only: start the cap afresh. */
+export function forgetUnknownCallers(): void {
+  unknown.sentAt = -Infinity;
+  unknown.skipped = 0;
+}
+
+export function droppableEdgeRequest(status: number, facts: EdgeRequestFacts): boolean {
+  if (facts.orgId || status >= 500) return false;
+  if (facts.door === "slack" && status < 400) return false;
+  return status >= 400 || facts.auth !== "ok";
+}
+
+/** Whether to send this request's row, and how many were dropped before it; null to drop it. */
+function admitEdgeRequest(status: number, facts: EdgeRequestFacts, now: number): { skipped: number } | null {
+  if (!droppableEdgeRequest(status, facts)) return { skipped: 0 };
+  if (now - unknown.sentAt < UNKNOWN_EVERY_MS) {
+    unknown.skipped++;
+    return null;
+  }
+  const skipped = unknown.skipped;
+  unknown.sentAt = now;
+  unknown.skipped = 0;
+  return { skipped };
+}
+
+/**
  * Sends one request's `edge.request` off the response path. Never throws;
  * a failed POST is retried once on 5xx, 429 or a timeout, then dropped.
  */
@@ -201,8 +241,11 @@ export function reportEdgeRequest(
 ): void {
   try {
     if (!ctx || !edgeTelemetryEnabled(env)) return;
+    const status = response?.status ?? 500;
+    const admitted = admitEdgeRequest(status, facts, Date.now());
+    if (!admitted) return;
     const line = JSON.stringify(
-      edgeRequestEvent(env, req, suffix, response?.status ?? 500, facts, response),
+      edgeRequestEvent(env, req, suffix, status, facts, response, Date.now(), admitted.skipped),
     );
     ctx.waitUntil(post(env, line).catch(() => {}));
   } catch {

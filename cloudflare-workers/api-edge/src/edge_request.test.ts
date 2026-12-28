@@ -1,8 +1,9 @@
 // `edge.request` (work 216): one event per computer request at the edge, for every
 // door, labelled with who answered it. Refusals made here are `upstream: edge`.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import worker, { type Env } from "./index";
+import { forgetUnknownCallers, UNKNOWN_EVERY_MS } from "./computer_telemetry";
 import { mintSessionKey } from "./session_key";
 
 const ORIGIN = "https://app.opencomputer.dev";
@@ -47,6 +48,8 @@ async function call(req: Request, blue: () => Response = () => Response.json({ o
 }
 
 const sessionKey = async () => (await mintSessionKey(SECRET, ORG, "cs_0123456789abcdef")).key;
+
+beforeEach(() => forgetUnknownCallers());
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -131,5 +134,34 @@ describe("edge.request", () => {
     await worker.fetch(new Request(`${ORIGIN}/api/managed-agents/v1/computer/me`), env, ctx);
     await Promise.all(pending);
     expect(fetchMock.mock.calls.filter(([u]) => String(u).startsWith(TB))).toHaveLength(0);
+  });
+
+  it("caps rows from callers we don't know, and says how many it dropped", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const anonymous = () => call(new Request(`${ORIGIN}/api/managed-agents/v1/computer/me`));
+      expect((await anonymous()).data).toHaveLength(1);
+      expect((await anonymous()).data).toHaveLength(0);
+      expect((await anonymous()).data).toHaveLength(0);
+      // A known organization's, a Slack call that succeeded and a 5xx always go out.
+      const keyed = await call(
+        new Request(`${ORIGIN}/api/managed-agents/v1/computer/me`, { headers: { "x-api-key": await sessionKey() } }),
+      );
+      expect(keyed.data).toMatchObject([{ status: 404, auth: "ok" }]);
+      const slack = await call(
+        new Request(`${ORIGIN}/api/managed-agents/computer/slack/events`, { method: "POST", body: "{}" }),
+      );
+      expect(slack.data).toMatchObject([{ door: "slack", status: 200 }]);
+      const failed = await call(
+        new Request(`${ORIGIN}/api/managed-agents/computer/slack/events`, { method: "POST", body: "{}" }),
+        () => new Response("down", { status: 502 }),
+      );
+      expect(failed.data).toHaveLength(1);
+      vi.setSystemTime(Date.now() + UNKNOWN_EVERY_MS);
+      const next = await anonymous();
+      expect(next.data).toMatchObject([{ status: 401, skipped: 2 }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -374,21 +374,24 @@ export const CATALOG = {
   // from blue's Server-Timing; auth ok|missing|invalid|conflicting|project_key|not_member|origin|key_required|
   // disabled|scope|none; via key|dashboard|none; rate_limited: the per-key limit refused it; key_id: the API key row
   // id; door api (the computer API) | v1 (the generic /api/managed-agents/v1/computer mount) | slack (Slack's own
-  // calls) | connect (the connect pages).
+  // calls) | connect (the connect pages). Refused or anonymous requests with no org are capped at one row per
+  // isolate every 10 s; skipped: how many were dropped before this one.
   'edge.request': edge(
-    'route', 'method', 'status', 'upstream', 'blue_ms', 'auth', 'via', 'rate_limited', 'key_id', 'door',
+    'route', 'method', 'status', 'upstream', 'blue_ms', 'auth', 'via', 'rate_limited', 'key_id', 'door', 'skipped',
   ),
   // Billing funnel (work 086; opencomputer api-edge src/billing_events.ts), also sent to PostHog
   // under the same names. trial_started at org creation: plan_intent pro|max from the signup's `?plan=`, via
   // browser|cli. work_minutes_recorded per segment tracked to Autumn: minutes, surface computer|automation, plan
   // trial|pro|max. first_work_minute once per org. checkout_opened: plan, from paywall|warning|billing_page|signup.
   // From the Autumn webhook: plan_changed kind trial_converted|upgrade|downgrade|cancel|lapsed; payment_failed
-  // plan (top_up for a failed auto top-up, with reason); credits_purchased amount in credits, auto true|false.
+  // plan (top_up for a failed auto top-up, with reason: Autumn's failure mode from a closed list, else other);
+  // credits_purchased amount in credits, auto true|false. promo: the org's promo id; campaign: its signup campaign
+  // when it is a plain token (A-Z a-z 0-9 _ . -, at most 64), else other.
   'billing.trial_started': edge('plan_intent', 'via'),
   'billing.work_minutes_recorded': edge('minutes', 'surface', 'plan'),
   'billing.first_work_minute': edge('surface', 'minutes_since_signup'),
-  'billing.checkout_opened': edge('plan', 'from'),
-  'billing.plan_changed': edge('from', 'to', 'kind'),
+  'billing.checkout_opened': edge('plan', 'from', 'promo'),
+  'billing.plan_changed': edge('from', 'to', 'kind', 'campaign', 'promo'),
   'billing.payment_failed': edge('plan', 'reason'),
   'billing.payment_recovered': edge('plan'),
   'billing.credits_purchased': edge('amount', 'auto'),
