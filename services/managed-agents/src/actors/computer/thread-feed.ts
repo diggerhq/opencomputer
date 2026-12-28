@@ -124,6 +124,9 @@ export class ThreadFeed {
     if (writer) {
       // A claim that failed and was not asked again here: the row names the writer now, and what it kept is of no use.
       if (this.claiming.get(sessionId)?.asking === false) this.claiming.delete(sessionId);
+      // Owed before it is sent, as the one that waits on a claim is: a Computer reset while the `open` is out has
+      // nothing in memory, and an `open` that never arrived would be said again by nobody.
+      for (const input of opens) this.deps.owe(sessionId, writer, input);
       return this.tell(sessionId, writer, shown, opens);
     }
     // Until the claim answers nothing is fed (design 029, S6). The `open` is owed from here, not from the claim's
@@ -193,11 +196,10 @@ export class ThreadFeed {
         "open",
         async (w) => {
           await w.open(input);
-          // It began at the owed one's place or before it: that one would only be a late `open` of an earlier turn.
-          const before = this.deps.owed(sessionId, input.surface.id);
-          if (before && before.epoch === input.epoch && (before.seq ?? 0) >= (input.seq ?? 0)) this.deps.settled(sessionId, input.surface.id);
+          // The one owed is this one: it arrived. A later turn's stays owed until its own arrives.
+          if (same(this.deps.owed(sessionId, input.surface.id), input)) this.deps.settled(sessionId, input.surface.id);
         },
-        () => this.deps.owe(sessionId, id, this.from(sessionId, input)),
+        // One that fails stays owed, as it is from the dispatch: the outbox says it again.
       );
     }
   }
@@ -220,6 +222,9 @@ export class ThreadFeed {
         if (this.claiming.get(sessionId)?.asking === false) this.claiming.delete(sessionId);
         return;
       }
+      // While the claim was asked a later turn's claim answered and its `open` arrived, or took this one's place: this
+      // one, said now, would be the last the writer hears, and put an earlier turn's title and facts back.
+      if (!same(this.deps.owed(sessionId, open.surface.id), open)) return;
       this.deps.keep(sessionId, id);
     }
     await this.deps.writer(id).open(open);
@@ -269,8 +274,15 @@ export class ThreadFeed {
     }
     out.live.push([epoch, deltas]);
     out.kept += deltas.length;
-    // The last `LIVE_MOST`, as the writer keeps what is ahead of the log: the oldest go first.
-    while (out.kept > LIVE_MOST && out.live.length > 1) out.kept -= out.live.shift()![1].length;
+    // The last `LIVE_MOST` deltas, as the writer keeps what is ahead of the log: the oldest go first, out of a batch
+    // that holds more than the rest allows as well.
+    while (out.kept > LIVE_MOST) {
+      const first = out.live[0]!;
+      const gone = Math.min(first[1].length, out.kept - LIVE_MOST);
+      if (gone === first[1].length) out.live.shift();
+      else first[1] = first[1].slice(gone);
+      out.kept -= gone;
+    }
   }
 
   private live(sessionId: string, id: string, epoch: number, deltas: CalvinDelta[]): void {
@@ -291,7 +303,7 @@ export class ThreadFeed {
     return told;
   }
 
-  private say(sessionId: string, id: string, what: string, call: (writer: Writer) => Promise<void>, failed?: () => void): void {
+  private say(sessionId: string, id: string, what: string, call: (writer: Writer) => Promise<void>): void {
     const said = new Promise<void>((resolve) => {
       let writer = this.writers.get(id);
       if (!writer) this.writers.set(id, (writer = this.deps.writer(id)));
@@ -299,7 +311,6 @@ export class ThreadFeed {
     }).catch((error: unknown) => {
       this.writers.delete(id);
       warn(sessionId, what, error);
-      failed?.();
     });
     this.deps.waitUntil(said);
   }
@@ -323,6 +334,11 @@ interface Claim {
 /** `next`, from where `first` began when that is an `open` of the same epoch and an earlier place. */
 function later(first: ThreadOpen | undefined, next: ThreadOpen): ThreadOpen {
   return first && first.epoch === next.epoch && (first.seq ?? 0) < (next.seq ?? 0) ? { ...next, seq: first.seq ?? 0 } : next;
+}
+
+/** The `open` owed is `open` itself: not one of another turn in its slot, and not gone. */
+function same(owed: ThreadOpen | undefined, open: ThreadOpen): boolean {
+  return owed !== undefined && JSON.stringify(owed) === JSON.stringify(open);
 }
 
 function warn(sessionId: string, what: string, error: unknown): void {

@@ -152,6 +152,7 @@ describe("the Computer's thread feed", () => {
     w.feed.committed("cs_1", 2, 5);
     await w.settle();
     expect(w.owed.map((o) => [o.session, o.writer, o.open.seq, o.open.surface.id])).toEqual([["cs_1", W, 4, "sf_1"]]);
+    expect(w.slots.size, "owed at the dispatch, and still").toBe(1);
     // Said again from the outbox: it throws while the writer is not reached, and is the same `open` when it is.
     await expect(w.feed.again("cs_1", W, w.owed[0]!.open)).rejects.toThrow();
     w.mend();
@@ -219,6 +220,66 @@ describe("the Computer's thread feed", () => {
     ]);
     expect(w.slots.size).toBe(0);
     expect(w.owed.length).toBe(1);
+  });
+
+  it("an owed `open` asked again while a later turn's claim answers and opens: the earlier one is not said after it", async () => {
+    let answer!: (id: string) => void;
+    const w = world({ bound: [new Error("not reached"), new Promise<string | null>((resolve) => (answer = resolve)), W] });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+    await w.settle();
+    // The outbox asks again, and its claim is slow.
+    const retry = w.feed.again("cs_1", null, w.owed[0]!.open);
+    // The next turn is dispatched meanwhile: its claim answers and its `open` arrives, from the first turn's place.
+    w.feed.open("cs_1", { ...spec, title: "Second" } as CalvinSessionSpec, [slack], { epoch: 2, lastSeq: 9 }, null);
+    await w.settle();
+    expect(w.slots.size).toBe(0);
+    answer(W);
+    await retry;
+    await w.settle();
+    expect(w.said.map((s) => [s.what, (s.input as ThreadOpen).seq, (s.input as ThreadOpen).about.title])).toEqual([["open", 4, "Second"]]);
+    expect(w.slots.size).toBe(0);
+
+    // The later turn's `open` did not arrive and is owed in the slot: the earlier one is still not said; the outbox says the later.
+    let slow!: (id: string) => void;
+    const f = world({ bound: [new Error("not reached"), new Promise<string | null>((resolve) => (slow = resolve)), W, W], fail: ["open"] });
+    f.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+    await f.settle();
+    const early = f.feed.again("cs_1", null, f.owed[0]!.open);
+    f.feed.open("cs_1", { ...spec, title: "Second" } as CalvinSessionSpec, [slack], { epoch: 2, lastSeq: 9 }, null);
+    await f.settle();
+    f.mend();
+    slow(W);
+    await early;
+    expect(f.said).toEqual([]);
+    const last = f.owed.at(-1)!;
+    expect([last.writer, last.open.seq, last.open.about.title]).toEqual([null, 4, "Second"]);
+    await f.feed.again("cs_1", last.writer, last.open);
+    expect(f.said.map((s) => [s.what, (s.input as ThreadOpen).seq, (s.input as ThreadOpen).about.title])).toEqual([["open", 4, "Second"]]);
+  });
+
+  it("an `open` to a writer the row names is owed before it is sent, so a Computer reset before its answer still opens the turn; its arrival settles it", async () => {
+    const w = world();
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, W);
+    // Sent, not answered: a reset here leaves this row, and the outbox says it to the writer it names.
+    expect(w.owed.map((o) => [o.writer, o.open.seq, o.open.surface.id])).toEqual([[W, 4, "sf_1"]]);
+    expect(w.slots.size).toBe(1);
+    // The Computer after the reset has nothing in memory but the row.
+    const after = world({ row: JSON.stringify([slack]) });
+    await after.feed.again("cs_1", W, w.owed[0]!.open);
+    expect(after.said.map((s) => [s.writer, s.what, (s.input as ThreadOpen).seq])).toEqual([[W, "open", 4]]);
+    // Without a reset its answer settles it.
+    await w.settle();
+    expect(w.slots.size).toBe(0);
+    expect(w.owed.length).toBe(1);
+
+    // A later turn's `open`, owed while this one is out, is not settled by this one's arrival.
+    const two = world();
+    two.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, W);
+    two.feed.open("cs_1", { ...spec, title: "Second" } as CalvinSessionSpec, [slack], { epoch: 2, lastSeq: 9 }, W);
+    expect(two.slots.get("cs_1:sf_1")?.about.title).toBe("Second");
+    await two.settle();
+    expect(two.slots.size).toBe(0);
+    expect(two.said.map((s) => (s.input as ThreadOpen).about.title)).toEqual(["A thread", "Second"]);
   });
 
   it("the outbox opens while the claim is still out: the claim's late answer opens nothing more, and a later turn's title stands", async () => {
@@ -321,6 +382,15 @@ describe("the Computer's thread feed", () => {
     await many.settle();
     const offsets = many.said.filter((s) => s.what === "deltas").map((s) => (s.input as { deltas: { offset: number }[] }).deltas[0]!.offset);
     expect([offsets.length, offsets[0], offsets.at(-1)]).toEqual([LIVE_MOST, 50, LIVE_MOST + 49]);
+
+    // By deltas, not by batches: one batch that alone is over the bound loses its oldest.
+    const one = world({ bound: W });
+    one.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+    one.feed.deltas("cs_1", 2, Array.from({ length: LIVE_MOST + 1 }, (_, n) => delta(n, "x")) as never);
+    one.feed.deltas("cs_1", 2, [delta(LIVE_MOST + 1, "x"), delta(LIVE_MOST + 2, "x")] as never);
+    await one.settle();
+    const kept = one.said.filter((s) => s.what === "deltas").flatMap((s) => (s.input as { deltas: { offset: number }[] }).deltas.map((d) => d.offset));
+    expect([kept.length, kept[0], kept.at(-1)]).toEqual([LIVE_MOST, 3, LIVE_MOST + 2]);
 
     // A claim that failed, over two turns: the first turn's text is in the log and is not said; the second's is, whole.
     const two = world({ bound: [new Error("not reached"), new Error("nor at the next dispatch"), W], row: JSON.stringify([slack]) });
