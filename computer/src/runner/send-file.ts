@@ -14,6 +14,7 @@
 // posted back) can be sent, so a prompt cannot talk the agent into posting
 // host files such as credentials into a channel.
 
+import * as tools from '../../contracts/slack/tool-titles.js';
 import { realpath, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,7 +29,7 @@ import { checkAndCopy, dropCopy, type Leaks, type SentMeta, writeMeta } from './
 import { uploadToStore } from './store-upload.js';
 import { tool } from './tool.js';
 
-export const SEND_FILE_TOOL = 'mcp__calvin__send_file';
+export const SEND_FILE_TOOL = tools.SEND_FILE_TOOL;
 /** The store's limit for one file (design 022 5.1); the leak check reads a stream, so size no longer costs memory. */
 const MAX_BYTES = 1024 * 1024 * 1024;
 /** Bounds uploads per runner; a loop that posts files would flood the thread. */

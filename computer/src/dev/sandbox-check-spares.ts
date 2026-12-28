@@ -40,14 +40,19 @@ import { IMAGE_LOCK } from '../host/sandbox/image-lock.js';
 import { containerName, pidArgs, unitName, volumeName } from '../host/sandbox/podman-args.js';
 import type { Records } from '../host/sandbox/records.js';
 import { sandboxRunFor } from '../ipc.js';
-import type { HostToGateway, Person, SessionSpec, TraceContext } from '../protocol.js';
+import type { HostToGateway } from '../gateway-protocol.js';
+import type { Owner, SessionSpec } from '../protocol.js';
 import type { TelemetryEvent } from '../telemetry/envelope.js';
+
+/** Which session a start was for, and when it was sent. */
+type Started = { sessionId: string; at: number };
 
 export interface SpareThread {
   key: string;
+  sessionId: string;
   spec: SessionSpec;
   id(): string;
-  start(trace?: TraceContext, text?: string): Promise<{ reply?: { ok?: boolean; error?: string }; ms: number; trace: TraceContext }>;
+  start(text?: string): Promise<{ reply?: { ok?: boolean; error?: string }; ms: number } & Started>;
   inspect(format: string): Promise<string>;
   inside(script: string, as?: string): Promise<string>;
   logs(): Promise<string>;
@@ -67,13 +72,14 @@ export interface SpareKit {
   podman(args: string[], timeoutMs?: number): Promise<string>;
   events: HostToGateway[];
   tel: TelemetryEvent[];
-  /** The session keys the gateway was asked a token for. */
+  /** The sessions the gateway was asked a token for. */
   tokenSessions: (string | undefined)[];
-  mkTrace(): TraceContext;
-  people: [Person, Person];
+  /** The event `name` of a start. */
+  startEvent(d: Started, name: string): TelemetryEvent | undefined;
+  people: [Owner, Owner];
   records(): Records;
-  clone(p: Person, name: string): string;
-  thread(owner: Person, n: number): SpareThread;
+  clone(p: Owner, name: string): string;
+  thread(owner: Owner, n: number): SpareThread;
   /** What the gateway's welcome carries from now on, sent to a connected host at once. */
   welcome(about: string, repos: boolean): void;
   start(env: Record<string, string>): ChildProcess;
@@ -152,8 +158,7 @@ export async function spareChecks(k: SpareKit) {
     }, ms);
     return got ?? [];
   }
-  const ev = (trace: TraceContext, name: string) => k.tel.find((e) => e.trace_id === trace.id && e.event_name === name);
-  const evLater = (trace: TraceContext, name: string) => until(() => ev(trace, name), 10_000);
+  const evLater = (d: Started, name: string) => until(() => k.startEvent(d, name), 10_000);
   const started = () => k.tel.filter((e) => e.event_name === 'pool.spare_started');
   /** Remove the containers of measured threads, so that a batch does not run beside the last one's. */
   async function drop(ts: SpareThread[]) {
@@ -186,8 +191,8 @@ export async function spareChecks(k: SpareKit) {
         check(false, `${what}: delivery ${i} failed: ${d.reply?.error}`);
         continue;
       }
-      const c = pool ? await evLater(d.trace, 'runner.claimed') : undefined;
-      const e = c ?? (await evLater(d.trace, 'runner.launched'));
+      const c = pool ? await evLater(d, 'runner.claimed') : undefined;
+      const e = c ?? (await evLater(d, 'runner.launched'));
       if (c) claimed++;
       rows.reply.push(d.ms);
       rows.host.push(num(e?.duration_ms));
@@ -229,12 +234,12 @@ export async function spareChecks(k: SpareKit) {
   check(started().length === POOL && started().every((e) => e.data?.launch_mode === 'podman' && typeof e.data.image === 'string'), `pool.spare_started: ${JSON.stringify(started().map((e) => e.data))}`);
 
   // ---- what an unclaimed spare holds
-  const dataMounts = `grep -c -e ' ${k.data}/' -e ' /workspace ' -e ' /clones' /proc/self/mountinfo`;
+  const dataMounts = `grep -v -e ' /nix/store ' -e ' /home/agent ' /proc/self/mountinfo | grep -c -e ' ${k.data}/' -e ' /workspace ' -e ' /clones'`;
   for (const id of first) {
     const run = sandboxRunFor(k.run, id);
     const mounts = (await podman(['inspect', '--format', '{{range .Mounts}}{{.Destination}} {{end}}', containerName(id)])).trim().split(' ').sort();
-    check(mounts.length === 4 && mounts.includes('/home/agent') && mounts.includes(run) && !mounts.some((m) => m.startsWith(k.data) || m === '/workspace' || m.startsWith('/clones')),
-      `spare ${id} was created with its home, its run directory, the model proxy's API socket and the releases, and nothing else: ${mounts.join(' ')}`);
+    check(mounts.length === 5 && mounts.includes('/home/agent') && mounts.includes('/nix/store') && mounts.includes(run) && !mounts.some((m) => m.startsWith(k.data) || m === '/workspace' || m.startsWith('/clones')),
+      `spare ${id} was created with its home, its run directory, the model proxy's API socket, the releases and the Nix store, and nothing else: ${mounts.join(' ')}`);
     const seen = await inside(id, `${dataMounts}; ls -A /workspace 2>&1 | wc -l; ls ${k.data} 2>&1 | grep -c -v 'No such file'; find ${run}/secrets -type f ! -name env.sh ! -name values.sh | wc -l; cat ${run}/secrets/*/values.sh | grep -c =; true`);
     if (id === first[0]) say(`its home: ${(await inside(id, 'LC_ALL=C ls -A /home/agent; find /home/agent -type f | wc -l')).split('\n').join(' ')}`);
     check(seen === '0\n0\n0\n0\n0', `inside it: no mount from ${k.data}, none at /workspace or /clones, an empty /workspace, no ${k.data}, no secret file and no secret value in its run directory (${JSON.stringify(seen)})`);
@@ -246,7 +251,7 @@ export async function spareChecks(k: SpareKit) {
     check(Object.keys(spec).sort().join() === 'id,socket,version' && spec.id === id, `its boot.env names no session, no API, no journal: RUNNER_SPEC ${JSON.stringify(spec)}; names ${env0.split('\n').map((l) => l.split('=')[0]).filter(Boolean).join(' ')}`);
     check(!k.records().get(id) && !existsSync(path.join(run, 'api')), 'it has no record');
     const before = k.tokenSessions.length;
-    const tok = await inside(id, `node -e 'const s=require("net").createConnection(process.env.SP_TOKEN_SOCKET,()=>s.write(JSON.stringify({sessionKey:"C_OTHER:1.1"})+"\\n"));let b="";s.on("data",d=>b+=d).on("end",()=>console.log(b.trim())).on("error",e=>{console.log("error "+e.message)})'`);
+    const tok = await inside(id, `node -e 'const s=require("net").createConnection(process.env.SP_TOKEN_SOCKET,()=>s.write(JSON.stringify({sessionId:"cs_other000000000000"})+"\\n"));let b="";s.on("data",d=>b+=d).on("end",()=>console.log(b.trim())).on("error",e=>{console.log("error "+e.message)})'`);
     check(!/"token"/.test(tok) && /serves no thread|error/.test(tok) && k.tokenSessions.length === before, `its token socket gives no token, and the gateway is not asked: ${tok}`);
   }
   await sleep(5000);
@@ -260,10 +265,10 @@ export async function spareChecks(k: SpareKit) {
 
   // ---- the claim
   const one = newThread();
-  const d1 = await one.start();
-  const c1 = await evLater(d1.trace, 'runner.claimed');
+  const d1 = await one.start('!status');
+  const c1 = await evLater(d1, 'runner.claimed');
   check(!!d1.reply?.ok && !!c1 && first.includes(one.id()), `a new thread's first delivery → ok in ${d1.ms} ms, in the container of spare ${one.id()} (${d1.reply?.error ?? ''})`);
-  check(c1?.data?.launch_mode === 'podman' && typeof c1.data['container.mount_ms'] === 'number' && typeof c1.data['container.add_ms'] === 'number' && !ev(d1.trace, 'runner.launched'),
+  check(c1?.data?.launch_mode === 'podman' && typeof c1.data['container.mount_ms'] === 'number' && typeof c1.data['container.add_ms'] === 'number' && !k.startEvent(d1, 'runner.launched'),
     `runner.claimed: ${JSON.stringify(c1?.data)} duration ${c1?.duration_ms} ms, and no runner.launched`);
   const rec = k.records().get(one.id());
   check(rec?.key === one.key && rec.person === PAT.dir && !!rec.repos?.hello, `the record under the spare's id is the thread's: ${JSON.stringify(rec)}`);
@@ -275,7 +280,7 @@ export async function spareChecks(k: SpareKit) {
   const st = (await one.logs()).split('\n').find((l) => /chat\.postMessage .*cwd/.test(l)) ?? '';
   check(/\/workspace\b/.test(st) && !st.includes(k.data), 'its cwd is /workspace, and it names no host path');
   const tk = await one.askToken();
-  check(tk.startsWith('ghs_fake') && k.tokenSessions.at(-1) === one.key, `its token socket now asks for this thread (${tk}, ${k.tokenSessions.at(-1)})`);
+  check(tk.startsWith('ghs_fake') && k.tokenSessions.at(-1) === one.sessionId, `its token socket now asks for this thread (${tk}, ${k.tokenSessions.at(-1)})`);
   const other = first.find((id) => id !== one.id()) as string;
   check((await inside(other, `${dataMounts}; true`)) === '0' && !k.records().get(other), `the other spare ${other} still has no mount and no record`);
   const d1b = await one.start();
@@ -302,7 +307,7 @@ export async function spareChecks(k: SpareKit) {
     await until(async () => ((await spares()).length === POOL ? true : undefined), 15_000, 50); // the pool is being topped up now
     beside.push((await one.start()).ms);
     if (d.reply?.ok) reply.push(d.ms);
-    if (await evLater(d.trace, 'runner.claimed')) took++;
+    if (await evLater(d, 'runner.claimed')) took++;
   }
   say(`TIMING spare, no repository: first reply ${row(reply)}`);
   say(`TIMING a delivery to a running thread: ${row(quiet)} with the pool full; ${row(beside)} while a spare is made after a claim`);
@@ -315,7 +320,7 @@ export async function spareChecks(k: SpareKit) {
   const out: string[] = [];
   const ds = [];
   for (const t of burst) ds.push(await t.start());
-  for (const d of ds) out.push(`${d.ms} ms (${(await evLater(d.trace, 'runner.claimed')) ? 'spare' : 'no spare'}${d.reply?.ok ? '' : ` FAILED ${d.reply?.error}`})`);
+  for (const d of ds) out.push(`${d.ms} ms (${(await evLater(d, 'runner.claimed')) ? 'spare' : 'no spare'}${d.reply?.ok ? '' : ` FAILED ${d.reply?.error}`})`);
   say(`TIMING three new threads back to back, 1 repository, pool of ${POOL}: ${out.join(', ')}`);
   await drop(burst);
   const total = started().length;
@@ -327,9 +332,9 @@ export async function spareChecks(k: SpareKit) {
   const f = newThread();
   const df = await f.start();
   for (const id of now) await podman(['unpause', containerName(id)]).catch(() => {}); // the one taken is gone
-  const missed = await evLater(df.trace, 'pool.spare_missed');
-  const cold = await evLater(df.trace, 'runner.launched');
-  check(!!df.reply?.ok && !!missed && !!cold && !ev(df.trace, 'runner.claimed'),
+  const missed = await evLater(df, 'pool.spare_missed');
+  const cold = await evLater(df, 'runner.launched');
+  check(!!df.reply?.ok && !!missed && !!cold && !k.startEvent(df, 'runner.claimed'),
     `a spare that cannot be claimed: the delivery is answered in ${df.ms} ms by a cold start (pool.spare_missed ${JSON.stringify(missed?.data)}, runner.launched ${JSON.stringify(cold?.data)}) ${df.reply?.error ?? ''}`);
   check(now.includes(f.id()) && (await status(f.id())) === 'running' && (await f.inside(dataMounts)) !== '0', `under the id of the spare that was taken (${f.id()}), in a container made anew, with its workspace mounted`);
   const left = now.find((id) => id !== f.id()) as string;
@@ -373,7 +378,7 @@ export async function spareChecks(k: SpareKit) {
       `SP_POOL_SIZE=1: one spare, from the new release and the new image (${next.join(', ')})`);
     const g = newThread();
     const dg = await g.start();
-    check(!!dg.reply?.ok && g.id() === next[0] && !!(await evLater(dg.trace, 'runner.claimed')), `a new thread takes it: ok in ${dg.ms} ms`);
+    check(!!dg.reply?.ok && g.id() === next[0] && !!(await evLater(dg, 'runner.claimed')), `a new thread takes it: ok in ${dg.ms} ms`);
     // ---- idle: the thread stops, the spare beside it stays
     const stay = await full(1);
     const idleAt = Date.now();

@@ -37,9 +37,7 @@ import os from 'node:os';
 import { WebClient } from '@slack/web-api';
 import { Session, type SessionHooks } from './session.js';
 import { attachmentsDir, fetchAttachments, interruptDownloads, restoreAttachments } from './attachments.js';
-import { linkedFiles, slackLinked, withLinked } from '../links.js';
-import { commandAction, commandWord } from '../access.js';
-import type { SlackTurn } from './api/api.js';
+import { PersonInput, type SaidInput } from './person-input.js';
 import type { SentFrom } from './api/tap.js';
 import { SessionSecrets, redactingClient, sessionVars } from './session-secrets.js';
 import { PromptGuard } from './prompt-guard.js';
@@ -66,8 +64,9 @@ import { log } from '../log.js';
 import { askKey, cloudApi } from './cloud.js';
 import { anchoredApi } from './anchor.js';
 import { redriveSent } from './sent-redrive.js';
-import { copyPersonFiles as copySlackFiles, withPersonFiles } from './slack-files.js';
+import { copyPersonFiles as copySlackFiles } from './slack-files.js';
 import { StartBlock } from './start-block.js';
+import { SlackTraces } from './slack-trace.js';
 import { renderTarget, sessionInfo, specView } from './spec-view.js';
 import { type Work, workSession } from './work.js';
 import { endDevices } from './device.js';
@@ -189,8 +188,8 @@ let botToken = env.SLACK_BOT_TOKEN;
 function applyCredentials(c: HostCredentials) {
   const route = sub.apply(c.model);
   if (route === 'switch') hooks.restart?.(); // another harness environment: finish the turn, exit
-  if (c.slackBotToken && c.slackBotToken !== botToken) {
-    botToken = c.slackBotToken;
+  if (c.slack && c.slack.botToken !== botToken) { // null may be a read that failed at the gateway: a live thread keeps its token
+    botToken = c.slack.botToken;
     if (s?.thread.slack) s.client = makeClient(botToken);
   }
   // The host sends credentials on connect, so Claude Code starts before the first
@@ -214,7 +213,7 @@ const out = (m: RunnerToHost) => send(host, m);
 let writes: string | undefined; // the `cs_` id this runner is the API writer of, once it is (`link`): said with every report, for a host that finds it running
 
 const report = (status: SessionReport['status'] = s!.isBusy ? 'busy' : 'idle'): SessionReport => ({
-  key: ss!.key,
+  sessionId: ss!.sessionId,
   status,
   sdkSessionId: s!.info.sdkSessionId,
   forkPath: s!.info.cwd,
@@ -226,7 +225,11 @@ const report = (status: SessionReport['status'] = s!.isBusy ? 'busy' : 'idle'): 
   ...(ss!.harness === 'codex' && { harness: 'codex' as const }), // absent for Claude: its report is unchanged
   ...(tasks.size > 0 && { subagents: tasks.size }), // absent: none (work 084)
   ...(uploads > 0 && { uploads }),
+  delivery: { mode: ss!.delivery.mode, generation: ss!.delivery.generation, surfaceId: ss!.delivery.surfaceId },
+  features: [...FEATURES],
 });
+/** What this runner takes, by FEATURES_9's names (contracts/host/frames.ts). */
+const FEATURES = ['previews', 'typed-input'];
 const sendSpare = () => spare && out({ t: 'spare', spare: { id: spec.id!, ready: spare.ready, version: spec.version, kind: spare.kind } });
 
 const previews = servedPreviews(env.SP_PREVIEW_SOCKET, {
@@ -236,7 +239,7 @@ const previews = servedPreviews(env.SP_PREVIEW_SOCKET, {
 // The public API as this session's agent (section 41): the key is the token socket's, bound to the session. What a
 // tool call sends carries that call's anchor (design 026 5.1), from the tap of the session's API writer.
 const work: Work = {
-  api: anchoredApi(cloudApi({ key: () => askKey(env.SP_TOKEN_SOCKET!) }), () => api?.api.tap.anchors),
+  api: anchoredApi(cloudApi({ key: (refused) => askKey(env.SP_TOKEN_SOCKET!, refused) }), () => api?.api.tap.anchors),
   role: () => ss?.role,
   session: () => workSession(ss),
 };
@@ -248,7 +251,7 @@ const hooks: SessionHooks = {
     if (!busy && ((exiting && !working()) || restarting)) quit();
     else if (!busy) sub.idle(); // a turn refused its model: retried on the one below (work 077)
   },
-  output: () => clearFeedback(),
+  output: () => people.output(),
   uploading: (d) => {
     uploads += d;
     out({ t: 'report', report: report(), writes });
@@ -317,12 +320,14 @@ async function codexFor(b: Bound): Promise<HarnessKind | undefined> {
   );
 }
 
+const slackTraces = new SlackTraces(); // a Slack turn's surface and path (slack-trace.ts)
 let s: Session | undefined;
 let files: ReturnType<typeof serveFiles> | undefined;
 /** This runner becomes the session's: from the start, or at its claim. `kind` absent: Claude. */
 function bind(b: Bound, kind?: HarnessKind) {
   ss = b;
-  telemetryBase.session_key = specView(b).key;
+  slackTraces.bound({ spare: !!spare, resumes: !!(b.began || b.sdkSessionId) });
+  telemetryBase.session_key = b.sessionId;
   secrets.base(sessionVars(b));
   s = new Session(
     sessionInfo(b),
@@ -343,12 +348,12 @@ async function link(b: Bound, a: RunnerApi | undefined = spec.api) {
   if (!a?.token || !s || api) return;
   // A suspend ends the session, so its devices stop first (device.ts endDevices). An idle exit or a restart
   // does not: Limrun's inactivity timeout ends an unused device, and the edge stops them when the thread is done.
-  api = await attachApi(a, s, { owner: b.owner, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), slack: slackMessage, copyPersonFiles: (t) => void copySlackFiles(t, { cwd: () => s!.info.cwd, sessionId: () => ss?.sessionId, api: () => work.api, slackToken: () => botToken, dir: () => attachmentsOf(ss!), uploading: (d) => hooks.uploading?.(d) }), attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
+  api = await attachApi(a, s, { owner: b.owner, ownerSlackId: renderTarget(b)?.ownerSlackId, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), said, copyPersonFiles: (t) => void copySlackFiles(t, { cwd: () => s!.info.cwd, sessionId: () => ss?.sessionId, api: () => work.api, slackToken: () => botToken, dir: () => attachmentsOf(ss!), uploading: (d) => hooks.uploading?.(d) }), attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
   writes = a.sessionId;
   // Files shared before a stop whose store upload did not finish (design 022 5.1), off the turn.
   void redriveSent(s.info.cwd, api.api.tap.files, work.api, (d) => hooks.uploading?.(d), (l) => s?.notes.add(l)).catch((e) => log.warn('send_file: re-drive failed:', e?.message ?? e));
   // A resume on a machine without them: the API attachments the conversation named come back at their paths, off the turn.
-  if (b.sessionId) void restoreAttachments(b.sessionId, { api: work.api }, attachmentsOf(b)).catch((e) => log.warn('attachments: not restored:', e?.message ?? e));
+  void restoreAttachments(b.sessionId, { api: work.api }, attachmentsOf(b)).catch((e) => log.warn('attachments: not restored:', e?.message ?? e));
 }
 
 // A spare's Claude Code starts with what a session's would, reaching the session late-bound.
@@ -381,9 +386,6 @@ async function claim(b: Bound, a?: RunnerApi) {
   session.claimed(run, c?.parkedMs);
   await link(b, a);
   out({ t: 'report', report: report(), writes });
-  // The first message is labelled with these; looked up now, they are cached by then.
-  if (b.owner.slackUserId) void session.thread.nameOf(b.owner.slackUserId);
-  void session.thread.where();
 }
 
 /** `claim` for a Codex session or a person's actor: the parked Claude Code goes, its own harness starts now. */
@@ -397,32 +399,33 @@ async function claimCold(b: Bound, a?: RunnerApi) {
   session.prewarm();
   await link(b, a);
   out({ t: 'report', report: report(), writes });
-  if (b.owner.slackUserId) void session.thread.nameOf(b.owner.slackUserId);
-  void session.thread.where();
 }
 
 // A cold start: Codex answers a thread it cannot resume by starting one; Claude Code is asked first (harness/claude/resume.ts).
 if (ss?.harness === 'codex') bind(ss, await codexFor(ss)), await link(ss);
 else if (ss) bind({ ...ss, began: !!ss.sdkSessionId, sdkSessionId: await resumable(ss.sdkSessionId, ss.forkPath) }), await link(ss);
 
-// The gateway acknowledges a message on receipt with 👀 (or the assistant
-// thread status, which Slack clears when we post). Once output starts, the 👀
-// comes off messages that started a turn; messages queued into a running turn
-// keep theirs, as they always have.
-const awaitingOutput: string[] = [];
-function clearFeedback(ts?: string) {
-  const all = ts ? [ts] : awaitingOutput.splice(0);
-  const channel = s?.thread.slack && s.info.channel;
-  if (!s || !channel) return;
-  for (const t of all) void s.client.reactions.remove({ channel, timestamp: t, name: 'eyes' }).catch(() => {});
-}
+// What a person says in Slack (person-input.ts), of either form the gateway sends it in.
+const people = new PersonInput({
+  take(turnId, who) {
+    // On the way out: the host waits for this process to go and starts a new one.
+    if (quitting) throw new Error('runner gone');
+    if (!s || !ss) throw new Error('this runner has no session yet');
+    const at = renderTarget(ss);
+    turns.delivered(at && slackTraces.next(who, { teamId: at.team, channel: at.channel }), turnId);
+    exiting = false; // new work cancels a pending idle exit
+    return s;
+  },
+  refusal: () => sub.refusal(),
+  fetch: (files) => turns.timed('attachments', fetchAttachments(files, { slack: botToken }, attachmentsOf(ss!), lateNotes), { count: files.length }),
+});
 
-// A Slack message is a `turns.send` with `slack` (work 118, section 40.11;
+// A Slack message is a `turns.send` with the gateway's `input` (work 118, section 40.11;
 // api/api.ts): they are handled one at a time up to their push, so a later
 // message can't overtake an earlier one. One that hangs (a stuck interrupt or
 // command) holds the rest for 20 s at most.
 const ordered = new Ordered(20_000, () => log.warn('a message is still being handled after 20 s; handling the next one'));
-const slackMessage = (text: string, m: SlackTurn, from: SentFrom) => ordered.run(() => handle(text, m, from));
+const said = (text: string, input: SaidInput, from: SentFrom) => ordered.run(() => people.handle(text, input, from));
 
 // Where the session's attachments land (attachment-dir.ts): under the runner's home, the sandbox's one volume. A
 // download that outlasts its message's wait tells the model when it settles (late-notes.ts).
@@ -432,37 +435,9 @@ const lateNotes = { late: (note: string) => s?.notes.add(note) };
 // An API message's attachments (work 126): fetched through the session's own attachment route with its key (`work.api`),
 // into the same directory and under the same rules as a Slack message's files.
 function apiAttachments(atts: ApiAttachment[]) {
-  if (!ss?.sessionId) return Promise.reject(new Error('this session has no id on the API yet'));
-  const wanted = atts.map((a) => ({ ...a, source: 'api' as const, sessionId: ss!.sessionId! }));
+  if (!ss) return Promise.reject(new Error('this session has no id on the API yet'));
+  const wanted = atts.map((a) => ({ ...a, source: 'api' as const, sessionId: ss!.sessionId }));
   return turns.timed('attachments', fetchAttachments(wanted, { api: work.api }, attachmentsOf(ss), lateNotes), { count: atts.length });
-}
-
-async function handle(text: string, m: SlackTurn, from: SentFrom) {
-  // On the way out: the host waits for this process to go and starts a new one.
-  if (quitting) throw new Error('runner gone');
-  if (!s || !ss) throw new Error('this runner has no session yet');
-  turns.delivered(undefined, from.turnId);
-  exiting = false; // new work cancels a pending idle exit
-  // The owner rule (section 40.11): the session's owner, or someone who may write to it (SessionLog let the message in).
-  const owner = !ss.owner.slackUserId || m.userId === ss.owner.slackUserId;
-  if (text.startsWith('!') && !text.startsWith('!!')) {
-    if (!owner && commandAction(text) === 'settings') await s.say(`<@${m.userId}> only the session's owner can use \`!${commandWord(text)}\`.`);
-    else await s.command(text, m.userId);
-    return clearFeedback(m.ts);
-  }
-  // No route this harness can run on (model-access.ts): the turn is refused; commands still run.
-  const refused = sub.refusal();
-  if (refused) return void (await s.say(refused), clearFeedback(m.ts));
-  if (!s.isBusy) awaitingOutput.push(m.ts);
-  else if (s.thread.slack) void s.client.reactions.add({ channel: s.info.channel!, timestamp: m.ts, name: 'eyes' }).catch(() => {});
-  const linked = slackLinked(m);
-  const files = [...(m.files ?? []), ...linkedFiles(linked)];
-  const fetching = fetchAttachments(files, { slack: botToken }, attachmentsOf(ss), lateNotes);
-  const atts = files.length ? turns.timed('attachments', fetching, { count: files.length }) : fetching;
-  await s.send(withLinked(text, linked), m.userId, atts, m.mentioned && m.mentionedInline ? 'inline' : m.mentioned, withPersonFiles(m, from), owner ? 'owner' : 'driver');
-  // The Slack actor set the status to `processing` on receipt. A reply that only
-  // answered an open prompt starts no turn, and nothing would clear it.
-  if (!s.isBusy) void s.setStatus('active');
 }
 
 const toHost = (m: RunnerToHost) => !!host && (out(m), true);
@@ -502,7 +477,7 @@ function requestConnection(req: ConnectionRequest) {
   return asks.ask((id) => ({ t: 'connection-request', id, req }), refused);
 }
 
-async function onHost(m: HostToRunner) {
+async function onHost(m: HostToRunner): Promise<unknown> {
   const reply = (p: Promise<unknown>) =>
     p.then(
       () => out({ t: 'reply', id: (m as any).id, ok: true }),
@@ -516,6 +491,11 @@ async function onHost(m: HostToRunner) {
     case 'api': // a cold start's API token: never in RUNNER_SPEC, which is in the unit's argv and environment
       return void ((spec.api = m.api), ss && link(ss));
     case 'credentials':
+      // A host from before 9 (a rollback) takes a runner it cannot place for a spare; it would hold its session's journal.
+      if (m.credentials.slack === undefined) {
+        log.warn('the host is of an older release; leaving');
+        return onHost({ t: 'exit', ms: 8000 });
+      }
       return applyCredentials(m.credentials);
     case 'previewed':
       return gateway.answer(m.id, m);
@@ -532,6 +512,8 @@ async function onHost(m: HostToRunner) {
       return checkouts.answer(m);
     case 'deps-added':
       return deps.answer(m);
+    case 'ask': // `delivery.drain` is the first there will be
+      return out({ t: 'reply', id: m.id, ok: false, error: `unknown method ${m.method}` });
     case 'exit': // with `ms` (retired): its turn is interrupted, and it quits after `ms` even if busy, ending its own harness (the host may not signal it)
       exiting = true;
       if (m.ms !== undefined) void s?.interrupt().catch(() => {});
@@ -545,7 +527,7 @@ async function onHost(m: HostToRunner) {
 function quit() {
   if (quitting) return;
   quitting = true;
-  log.info('runner exiting', ss?.key ?? `spare ${spec.id}`);
+  log.info('runner exiting', ss?.sessionId ?? `spare ${spec.id}`);
   if (s) out({ t: 'report', report: report('stopped') });
   const said = s?.end().catch(() => {}); // what its turn withheld from Slack
   void api?.close();
@@ -581,7 +563,7 @@ const server = net.createServer((sock) => {
 server.listen(spec.socket, () => {
   chmodSync(spec.socket, 0o660); // the host may run as another user in this socket's group (work 077)
   writeFileSync(pidFileFor(spec.socket), String(process.pid));
-  log.info(ss ? `runner ${ss.key} (${spec.version}) in ${ss.forkPath}, pid ${process.pid}` : `spare runner ${spec.id} (${spec.version}), pid ${process.pid}`);
+  log.info(ss ? `runner ${ss.sessionId} (${spec.version}) in ${ss.forkPath}, pid ${process.pid}` : `spare runner ${spec.id} (${spec.version}), pid ${process.pid}`);
 });
 process.on('SIGTERM', quit);
 process.on('SIGINT', quit);

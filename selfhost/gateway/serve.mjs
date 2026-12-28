@@ -234,6 +234,7 @@ const mf = new Miniflare({
       SESSION_LOG: sqlite("SessionLogDurableObject"),
       ORGS: sqlite("OrgDurableObject"),
       SLACK: sqlite("SlackDurableObject"),
+      THREAD_WRITERS: sqlite("ThreadWriterDurableObject"),
       LIVE: sqlite("LiveDurableObject"),
       ACCOUNTS: sqlite("SelfhostAccountDurableObject"),
     },

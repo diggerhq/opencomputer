@@ -80,7 +80,8 @@
      "interruptedTurnIds": [],
      "declinedAskIds": [],
      "attachments": [],
-     "surfaceId": null
+     "surfaceId": "sf_cccccccccccccccc",
+     "addressed": false
     }
    }
   },
@@ -117,6 +118,7 @@
     "type": "turn.started",
     "actor": null,
     "data": {
+     "cwd": "/tmp/calvin-golden/work",
      "model": "claude-opus-5-5",
      "effort": null,
      "mode": "default",
@@ -182,6 +184,18 @@
      "input": 1000,
      "cacheRead": 200
     }
+   }
+  },
+  {
+   "at": 1080,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
    }
   },
   {

@@ -134,46 +134,21 @@ describe("/internal/computer-keys", () => {
     expect((await post("admin", "org-x", authEnv)).status).toBe(401);
   });
 
-  it("mints a one-hour key for an existing org", async () => {
-    const runs: unknown[][] = [];
-    const db = {
-      prepare: (sql: string) => ({
-        bind: (...args: unknown[]) => ({
-          first: async () => (sql.includes("FROM orgs") && args[0] === "org-x" ? { id: "org-x" } : null),
-          run: async () => { runs.push(args); return {}; },
-        }),
-      }),
-    };
-    const authEnv = { ...env, OC_MANAGED_CRED_HMAC_SECRET: MANAGED, OPENCOMPUTER_DB: db } as unknown as Env;
-    expect((await post(MANAGED, "org-missing", authEnv, { session_key: SESSION })).status).toBe(404);
+  it("mints a one-hour key and touches no database for it", async () => {
+    const authEnv = { ...env, SESSION_JWT_SECRET: "test-secret", OC_MANAGED_CRED_HMAC_SECRET: MANAGED, OPENCOMPUTER_DB: { prepare: () => { throw new Error("asked the database"); } } } as unknown as Env;
     const res = await post(MANAGED, "org-x", authEnv, { session_key: SESSION });
     expect(res.status).toBe(200);
     const out = (await res.json()) as { key: string; expiresAt: string };
-    expect(out.key).toMatch(/^osb_/);
+    expect(out.key).toMatch(/^osb_s1_[\w-]+\.[\w-]+\.[\w-]+$/);
     const ttl = Date.parse(out.expiresAt) - Date.now();
     expect(ttl).toBeGreaterThan(3500_000);
     expect(ttl).toBeLessThanOrEqual(3600_000);
-    expect(runs[0][1]).toBe("org-x");
-    expect(runs[0][2]).toBe("computer");
-    expect(runs[0][8]).toBe(SESSION);
-    // Work 095: an explicit list, never a wildcard, never secrets:write; spec 34.3: never terminals.
-    expect(runs[0][9]).toBe("sessions:read,sessions:write,asks:answer");
   });
 
   it("refuses a key without a cs_ session: none reaches the whole organization", async () => {
-    const runs: unknown[][] = [];
-    const db = {
-      prepare: (sql: string) => ({
-        bind: (...args: unknown[]) => ({
-          first: async () => (sql.includes("FROM orgs") ? { id: "org-x" } : null),
-          run: async () => { runs.push(args); return {}; },
-        }),
-      }),
-    };
-    const authEnv = { ...env, OC_MANAGED_CRED_HMAC_SECRET: MANAGED, OPENCOMPUTER_DB: db } as unknown as Env;
+    const authEnv = { ...env, SESSION_JWT_SECRET: "test-secret", OC_MANAGED_CRED_HMAC_SECRET: MANAGED } as unknown as Env;
     expect((await post(MANAGED, "org-x", authEnv)).status).toBe(400);
     expect((await post(MANAGED, "org-x", authEnv, { session_key: "T1:C1:1.2" })).status).toBe(400);
     expect((await post(MANAGED, "org-x", authEnv, { session_key: 7 })).status).toBe(400);
-    expect(runs).toHaveLength(0);
   });
 });

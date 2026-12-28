@@ -89,7 +89,7 @@ const def = (repos: string[], lazy: string[] = []) => {
 };
 def(names);
 
-const owner: Person = { slackUserId: 'U1', dir: 'owner', gitName: 'Owner', gitEmail: 'owner@example.com' };
+const owner: Person = { dir: 'owner', gitName: 'Owner', gitEmail: 'owner@example.com' };
 const root = ws.personRoot(owner);
 const clone = (n: string) => path.join(root, 'ws', n);
 
@@ -102,12 +102,12 @@ check('ensureWorkspace again is a no-op', true, `${ms} ms`);
 
 // ---- forks
 const k1 = 'C0TEST:1791495325.000001';
-const [f1, forkMs] = await timed(() => ws.forkSession(owner, k1));
+const [f1, forkMs] = await timed(() => ws.forkSession(owner, { key: k1 }));
 check('fork path', f1 === path.join(root, 'sessions', 'C0TEST-1791495325-000001'), f1);
 check('fork has a worktree per repo on sp/<key>', names.every((n) => git(path.join(f1, n), 'symbolic-ref', '--short', 'HEAD') === 'sp/C0TEST-1791495325-000001'), `${forkMs} ms for 4 repos`);
 check('fork has root AGENTS.md', readFileSync(path.join(f1, 'AGENTS.md'), 'utf8').includes('test workspace'));
 check('fork branch has no upstream', (() => { try { git(path.join(f1, 'alpha'), 'rev-parse', '--abbrev-ref', '@{u}'); return false; } catch { return true; } })());
-const [again, againMs] = await timed(() => ws.forkSession(owner, k1));
+const [again, againMs] = await timed(() => ws.forkSession(owner, { key: k1 }));
 check('forkSession again returns the same fork', again === f1, `${againMs} ms`);
 
 // ---- fork-time fetch: skipped while the clones are fresh; a push notification makes the next fork fetch
@@ -115,13 +115,13 @@ check('the first fork, right after the clones, skips its fetch', skipped(0).leng
 const base1 = git(path.join(f1, 'alpha'), 'rev-parse', 'HEAD');
 const p1 = push('alpha', 'pushed-1');
 let mark = forked.length;
-const [fFresh, freshMs] = await timed(() => ws.forkSession(owner, 'C0TEST:7'));
+const [fFresh, freshMs] = await timed(() => ws.forkSession(owner, { key: 'C0TEST:7' }));
 check('a fork right after a fetch skips it and uses the fetched refs (no notification yet)', skipped(mark).every((s) => s) &&
   git(path.join(fFresh, 'alpha'), 'rev-parse', 'HEAD') === base1, `${freshMs} ms`);
 check('a push to a session branch marks nothing', (await ws.markPushed('acme/alpha', [owner], 'refs/heads/sp/C0TEST-7')).length === 0);
 check('a push to the default branch marks that clone', (await ws.markPushed('acme/alpha', [owner], 'refs/heads/main')).length === 1);
 mark = forked.length;
-const [f2, f2ms] = await timed(() => ws.forkSession(owner, 'C0TEST:2'));
+const [f2, f2ms] = await timed(() => ws.forkSession(owner, { key: 'C0TEST:2' }));
 check('next fork starts from the pushed commit (fetch at fork)', git(path.join(f2, 'alpha'), 'rev-parse', 'HEAD') === p1, `${f2ms} ms`);
 check('only the pushed repository was fetched', forked.slice(mark).filter((t) => !t.fetchSkipped).map((t) => t.repo).join() === 'alpha');
 check('the first fork keeps its base', git(path.join(f1, 'alpha'), 'rev-parse', 'HEAD') !== p1);
@@ -144,7 +144,7 @@ await rm(path.join(clone('gamma'), 'local.txt'));
 // ---- fetch failure at fork: proceed with cached refs and record it
 await rename(path.join(remotes, 'delta.git'), path.join(remotes, 'delta.moved'));
 await ws.markPushed('acme/delta', [owner], 'refs/heads/main'); // else housekeeping's fetch just now would be fresh
-const f3 = await ws.forkSession(owner, 'C0TEST:3');
+const f3 = await ws.forkSession(owner, { key: 'C0TEST:3' });
 const info3 = ws.forkInfo(f3);
 check('fork proceeds when a fetch fails, and records it', existsSync(path.join(f3, 'delta')) && !!info3?.repos.delta.fetchError, info3?.repos.delta.fetchError);
 await rename(path.join(remotes, 'delta.moved'), path.join(remotes, 'delta.git'));
@@ -169,10 +169,10 @@ check('removed repo is reported and kept', status.repos.find((r) => r.name === '
 def(names);
 
 // ---- no session waits on a clone (work 056): a new person's first fork, a lazy repository, checkout_repo
-const ada: Person = { slackUserId: 'U2', dir: 'ada', gitName: 'Ada', gitEmail: 'ada@example.com' };
+const ada: Person = { dir: 'ada', gitName: 'Ada', gitEmail: 'ada@example.com' };
 const adaClone = (n: string) => path.join(ws.personRoot(ada), 'ws', n);
 def([...names, 'epsilon'], ['epsilon']);
-const [fm, fmMs] = await timed(() => ws.forkSession(ada, 'C0TEST:5'));
+const [fm, fmMs] = await timed(() => ws.forkSession(ada, { key: 'C0TEST:5' }));
 check('first fork of a new person does not wait for clones', names.every((n) => !existsSync(path.join(fm, n))), `${fmMs} ms`);
 const moAgents = readFileSync(path.join(fm, 'AGENTS.md'), 'utf8');
 check('its AGENTS.md lists every repository, none checked out', moAgents.includes('test workspace') && moAgents.includes('5 repositories are available') && moAgents.includes('`epsilon` (acme/epsilon) | —'));
@@ -200,7 +200,7 @@ await rm(path.join(fm, 'beta'), { recursive: true, force: true });
 push('epsilon', 'pushed-5');
 git(adaClone('epsilon'), 'fetch', '-q', 'origin');
 await rename(path.join(remotes, 'epsilon.git'), path.join(remotes, 'epsilon.moved'));
-const [fu, fuMs] = await timed(() => ws.forkSession(ada, 'C0TEST:6'));
+const [fu, fuMs] = await timed(() => ws.forkSession(ada, { key: 'C0TEST:6' }));
 check('a repository that cannot be forked is left out, not fatal', !existsSync(path.join(fu, 'epsilon')) && existsSync(path.join(fu, 'alpha')) && !ws.forkInfo(fu)?.repos.epsilon, `${fuMs} ms`);
 check('and the index lists it as not here', readFileSync(path.join(fu, 'AGENTS.md'), 'utf8').includes('`epsilon` (acme/epsilon) | —'));
 await rename(path.join(remotes, 'epsilon.moved'), path.join(remotes, 'epsilon.git'));
@@ -213,7 +213,7 @@ writeFileSync(path.join(f1, 'beta', 'rs', 'Cargo.toml'), '[package]\n');
 git(path.join(f1, 'beta'), 'add', '-A');
 git(path.join(f1, 'beta'), 'commit', '-qm', 'unpushed work');
 writeFileSync(path.join(f3, 'alpha', 'scratch.txt'), 'wip');
-const f4 = await ws.forkSession(owner, 'C0TEST:4'); // recent: left alone
+const f4 = await ws.forkSession(owner, { key: 'C0TEST:4' }); // recent: left alone
 const old = new Date(Date.now() - 30 * 86400e3);
 async function age(fork: string) {
   const paths = [fork, path.join(fork, '.fork.json')];
@@ -293,16 +293,16 @@ if (process.argv.includes('--real')) {
   const files = seed.map((n) => `${n} ${git(path.join(ws.personRoot(real), 'ws', n), 'ls-files').split('\n').length} files`).join(', ');
   console.log(`real: cloned ${seed.length} repos in ${cloneMs} ms (${files})`);
   for (const k of ['R:1', 'R:2', 'R:3']) {
-    const [, t] = await timed(() => ws.forkSession(real, k));
+    const [, t] = await timed(() => ws.forkSession(real, { key: k }));
     console.log(`real: fork ${k} of ${seed.length} repos in ${t} ms (fetch included)`);
   }
 }
 
 // ---- timings: the same fork with a fetch per repository (SP_FORK_FETCH_FRESH=0) and from fresh refs
 process.env.SP_FORK_FETCH_FRESH = '0';
-const [, fetchingMs] = await timed(() => ws.forkSession(owner, 'C0TEST:8'));
+const [, fetchingMs] = await timed(() => ws.forkSession(owner, { key: 'C0TEST:8' }));
 delete process.env.SP_FORK_FETCH_FRESH;
-const [, freshAgainMs] = await timed(() => ws.forkSession(owner, 'C0TEST:9'));
+const [, freshAgainMs] = await timed(() => ws.forkSession(owner, { key: 'C0TEST:9' }));
 
 console.log(`\nfork of 4 synthetic repos: ${forkMs} ms first, ${fetchingMs} ms fetching, ${freshAgainMs} ms from fresh refs (${freshMs} ms earlier); ${failures ? `${failures} FAILED` : 'all checks passed'}; ${tmp}`);
 if (!process.argv.includes('--keep')) await rm(tmp, { recursive: true, force: true });

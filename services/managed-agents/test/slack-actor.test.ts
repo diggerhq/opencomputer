@@ -1,9 +1,14 @@
-import { createExecutionContext, env, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
+import { createExecutionContext, env, evictDurableObject, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { ruleName } from "../src/ids/computer-names.js";
 import { describe, expect, it } from "vitest";
 
+import type { ActorEnv } from "../src/actors/addresses.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
+import { claimThreadWriter } from "../src/actors/thread-writer/contract.js";
+import type { ThreadWriterDurableObject } from "../src/actors/thread-writer/durable-object.js";
+import { oweLost, type LostRecord } from "../src/actors/thread-writer/lost.js";
 import { seal } from "../src/crypto/seal.js";
+import type { Sql } from "../src/durable/sql.js";
 import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../src/http/slack/webhooks.js";
 import { entryIdFor, sessionIdFor, turnIdFor } from "../src/ids/slack-ids.js";
 import { memberId } from "../src/ids/session-ids.js";
@@ -15,6 +20,7 @@ const bindings = env as unknown as {
   ORGS: DurableObjectNamespace<FakeOrg>;
   SESSION_LOG: DurableObjectNamespace<FakeSessionLog>;
   COMPUTERS: DurableObjectNamespace<FakeComputer>;
+  THREAD_WRITERS: DurableObjectNamespace<ThreadWriterDurableObject>;
   BLUE_CHANNEL_ENCRYPTION_KEY: string;
 };
 
@@ -134,7 +140,7 @@ describe("the Slack actor: accept, the queue, turns", () => {
     expect(entry).toEqual({
       id: await turnIdFor(key, "200.1"),
       kind: "turn",
-      body: { input: "fix the build", slack: { userId: "U1", ts: "200.1", files: [], mentioned: true, context: [], linked: [] } },
+      body: { input: "fix the build", slack: { userId: "U1", ts: "200.1", files: [], mentioned: true, context: [], linked: [], named: { people: { U1: "Person U1" }, where: "#general" } } },
       // The thread's surface (design 022 3.1).
       surfaceId: await surfaceIdFor(sid, "slack", key),
     });
@@ -162,6 +168,85 @@ describe("the Slack actor: accept, the queue, turns", () => {
       expect(body.mentioned).toBe(true);
       expect(body).not.toHaveProperty("mentionedInline");
     }
+  });
+
+  it("keeps with a turn what Slack calls the people in it and its conversation, and does not hold it when Slack does not say", async () => {
+    const org = "org_names";
+    await linked(org);
+    const turnOf = async (key: string) => ((await callsOf(logOf(await sessionIdFor(key)))).at(-1)!.args[1] as { body: { slack: { context: unknown[]; named: unknown } } }).body.slack;
+    await slackOf(org).accept(message({ text: "ask <@U0OTHER01> and <@UBOT>", ts: "220.1" }));
+    await settled(org);
+    expect((await turnOf("T1:C1:220.1")).named).toEqual({ people: { U1: "Person U1", U0OTHER01: "Person U0OTHER01" }, where: "#general" });
+    expect(await inSlack(org, (exec) => exec("SELECT id, name FROM called ORDER BY id"))).toEqual([{ id: "C1", name: "#general" }, { id: "U0OTHER01", name: "Person U0OTHER01" }, { id: "U1", name: "Person U1" }]);
+
+    // Someone only a held message mentions is named too.
+    await inSlack(org, (exec) => exec("INSERT INTO session_context (key, user_id, ts, text, files, at) VALUES ('T1:C1:220.1', 'U2', '220.2', 'see @U0THIRD01', NULL, ?)", Date.now()));
+    await slackOf(org).accept(message({ text: "go on", ts: "220.3", thread: "220.1" }));
+    await settled(org);
+    const second = await turnOf("T1:C1:220.1");
+    expect(second.context).toHaveLength(1);
+    expect(second.named).toEqual({ people: { U1: "Person U1", U0THIRD01: "Person U0THIRD01" }, where: "#general" });
+
+    // A DM is known by its id; a conversation Slack would not describe goes by its id, and is asked again next time.
+    await slackOf(org).accept(message({ text: "hi", ts: "221.1", channel: "D9" }));
+    await slackOf(org).accept(message({ text: "hi", ts: "222.1", channel: "CRATE1" }));
+    await settled(org);
+    expect((await turnOf("T1:D9:221.1")).named).toMatchObject({ where: "a DM" });
+    expect((await turnOf("T1:CRATE1:222.1")).named).toMatchObject({ where: "channel CRATE1" });
+    expect(await inSlack(org, (exec) => exec("SELECT id FROM called WHERE id LIKE 'C%'"))).toEqual([{ id: "C1" }]);
+  });
+
+  it("goes without a name Slack is slow to say, its status shown, and has it for the next message", async () => {
+    const org = "org_slow_names";
+    await linked(org);
+    const answers: (() => void)[] = [];
+    const calls = await recordSlack(org, (method, body) => {
+      if (method === "users.info" && body.user === "U1") return { ok: true, user: { id: "U1", team_id: "T1", real_name: "Ana" } };
+      if (method === "users.info") return new Promise((resolve) => answers.push(() => resolve({ ok: true, user: { id: body.user, team_id: "T1", real_name: "Bo" } })));
+      if (method === "conversations.info") return new Promise((resolve) => answers.push(() => resolve({ ok: true, channel: { id: "C1", name: "eng" } })));
+      return undefined;
+    });
+    const log = logOf(await sessionIdFor("T1:C1:225.1"));
+    const named = async () => ((await callsOf(log)).at(-1)!.args[1] as { body: { slack: { named: unknown } } }).body.slack.named;
+    await slackOf(org).accept(message({ text: "ask <@U0OTHER01>", ts: "225.1" }));
+    for (let i = 0; i < 100 && !(await callsOf(log)).length; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    // Slack has still not answered.
+    expect(answers).toHaveLength(2);
+    expect(await named()).toEqual({ people: { U1: "Ana" }, where: "channel C1" });
+    const asked = (await calls()).map(([method, body]) => `${method} ${body.user ?? body.status ?? ""}`);
+    expect(asked[0]).toBe("agents.sessions.setStatus processing");
+    // The member check and the names ask for the sender once between them; the other is `registerPerson`'s, behind the message.
+    expect(asked.filter((call) => call === "users.info U1")).toHaveLength(2);
+
+    await inSlack(org, () => answers.forEach((answer) => answer()));
+    await slackOf(org).accept(message({ text: "and <@U0OTHER01>?", ts: "225.2", thread: "225.1" }));
+    await settled(org);
+    expect(await named()).toEqual({ people: { U1: "Ana", U0OTHER01: "Bo" }, where: "#eng" });
+    expect((await calls()).filter(([method]) => method === "users.info" || method === "conversations.info")).toEqual([]);
+  });
+
+  it("bounds the name cache, refreshes a rename and ignores a late answer after a departure", async () => {
+    const org = "org_rename";
+    await linked(org);
+    const answers: (() => void)[] = [];
+    await recordSlack(org, (method, body) => {
+      if (method === "users.info" && body.user === "U0OTHER01") return new Promise((resolve) => answers.push(() => resolve({ ok: true, user: { id: body.user, real_name: "Former" } })));
+      if (method === "users.info") return { ok: true, user: { id: body.user, real_name: "Ana", team_id: "T1" } };
+      if (method === "conversations.info") return { ok: true, channel: { name: "renamed" } };
+      return undefined;
+    });
+    await inSlack(org, (exec) => {
+      exec("WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<4094) INSERT INTO called SELECT 'W'||i, 'old', i FROM ids");
+      exec("INSERT INTO called VALUES ('C1', '#past', ?), ('U0OTHER01', 'Old', ?)", Date.now() - 7200000, Date.now() - 7200000);
+    });
+    await slackOf(org).accept(message({ text: "ask <@U0OTHER01>", ts: "226.1" }));
+    await settled(org);
+    expect(answers).toHaveLength(1);
+    expect(await inSlack(org, (exec) => exec("SELECT COUNT(*) AS n FROM called"))).toEqual([{ n: 4096 }]);
+    expect(await inSlack(org, (exec) => exec("SELECT name FROM called WHERE id = 'C1'"))).toEqual([{ name: "#renamed" }]);
+    await slackOf(org).accept({ kind: "event", id: "EvGone", body: { type: "event_callback", event_id: "EvGone", team_id: "T1", event: { type: "team_leave", user: { id: "U0OTHER01" } } } });
+    await inSlack(org, () => answers.forEach((answer) => answer()));
+    expect(await inSlack(org, (exec) => exec("SELECT * FROM called WHERE id = 'U0OTHER01'"))).toEqual([]);
   });
 
   it("goes on in a thread Computer ran before tracks and threads, unmentioned, and no other", async () => {
@@ -264,7 +349,7 @@ describe("the Slack actor: the working status", () => {
     await settled(org);
     seen.push(...(await calls()));
     expect(statuses(seen)).toEqual(["processing"]);
-    expect(await inSlack(org, (exec) => exec("SELECT thread_key, ts FROM acks"))).toEqual([{ thread_key: "T1:C1:1100.1", ts: "1100.1" }]);
+    expect(await inSlack(org, (exec) => exec("SELECT thread_key, ts FROM marks"))).toEqual([{ thread_key: "T1:C1:1100.1", ts: "1100.1" }]);
   });
 
   it("acknowledges an inline mention even when Slack needs the eyes fallback", async () => {
@@ -306,7 +391,7 @@ describe("the Slack actor: the working status", () => {
       expect(status).toEqual(["processing", off]);
       expect(seen.filter(([m, b]) => m === "reactions.remove" && b.timestamp === ts).map(([, b]) => b.name)).toEqual(["eyes"]);
     }
-    expect(await inSlack(org, (exec) => exec("SELECT * FROM acks"))).toEqual([]);
+    expect(await inSlack(org, (exec) => exec("SELECT * FROM marks"))).toEqual([]);
   });
 
   it("is not started in a thread nobody addressed, even while an earlier message there is still queued", async () => {
@@ -319,7 +404,7 @@ describe("the Slack actor: the working status", () => {
     await slackOf(org).accept(message({ text: "more chat", ts: "1150.3", thread: "1150.1", mention: false }));
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(statuses(await calls())).toEqual([]);
-    expect(await inSlack(org, (exec) => exec("SELECT * FROM acks"))).toEqual([]);
+    expect(await inSlack(org, (exec) => exec("SELECT * FROM marks"))).toEqual([]);
   });
 
   it("is not started for a command", async () => {
@@ -329,7 +414,124 @@ describe("the Slack actor: the working status", () => {
     await slackOf(org).accept(message({ text: "!stop", ts: "1140.1" }));
     await settled(org);
     expect(statuses(await calls())).toEqual([]);
-    expect(await inSlack(org, (exec) => exec("SELECT * FROM acks"))).toEqual([]);
+    expect(await inSlack(org, (exec) => exec("SELECT * FROM marks"))).toEqual([]);
+  });
+
+  /** A thread whose messages `ts` SessionLog took; `eyes` answers what 👀 did since the last time it was asked. */
+  async function took(org: string, tss: string[], status = true) {
+    await linked(org);
+    const calls = await recordSlack(org, (m, b) => (m === "agents.sessions.setStatus" && !status ? { ok: false, error: "missing_scope" } : people(m, b)));
+    const [root] = tss;
+    const key = `T1:C1:${root}`;
+    const sid = await sessionIdFor(key);
+    for (const ts of tss) {
+      await slackOf(org).accept(message({ text: "hi", ts, ...(ts === root ? {} : { thread: root }) }));
+      await settled(org);
+    }
+    const eyes = async () => {
+      await until(async () => (await inSlack(org, (exec) => exec("SELECT COUNT(*) AS n FROM _owed WHERE call = 'post'")))[0]!.n === 0);
+      return (await calls()).filter(([m]) => m.startsWith("reactions.")).map(([m, b]) => [m.slice("reactions.".length), b.timestamp]);
+    };
+    return { sid, eyes, id: (ts: string) => turnIdFor(key, ts), left: () => inSlack(org, (exec) => exec("SELECT ts FROM marks ORDER BY rowid").map((r) => r.ts)) };
+  }
+
+  it("takes 👀 off when the message's turn begins, once however often it is told, and calls nothing where the status was shown", async () => {
+    const fallback = await took("org_eyes_begin", ["1160.1"], false);
+    const began = [{ is: "began" as const, seq: 1, turnId: await fallback.id("1160.1") }];
+    await slackOf("org_eyes_begin").progress(fallback.sid, began);
+    await slackOf("org_eyes_begin").progress(fallback.sid, began);
+    expect(await fallback.eyes()).toEqual([["add", "1160.1"], ["remove", "1160.1"]]);
+    expect(await fallback.left()).toEqual([]);
+
+    const shown = await took("org_eyes_status", ["1161.1"]);
+    await slackOf("org_eyes_status").progress(shown.sid, [{ is: "began", seq: 1, turnId: await shown.id("1161.1") }]);
+    expect(await shown.eyes()).toEqual([]);
+    expect(await shown.left()).toEqual([]);
+  });
+
+  it("puts 👀 on a steer until the turn reads it, or that turn ends", async () => {
+    const org = "org_eyes_steer";
+    const t = await took(org, ["1170.1", "1170.2", "1170.3"]);
+    await slackOf(org).progress(t.sid, [{ is: "began", seq: 1, turnId: await t.id("1170.1") }]);
+    const steered = [{ is: "steered" as const, turnId: "tn_running", messageSeq: 2, id: await t.id("1170.2") }];
+    await slackOf(org).progress(t.sid, steered);
+    await slackOf(org).progress(t.sid, steered);
+    expect(await t.eyes()).toEqual([["add", "1170.2"]]);
+    await slackOf(org).progress(t.sid, [{ is: "read", messageSeq: 2 }, { is: "steered", turnId: "tn_running", messageSeq: 4, id: await t.id("1170.3") }]);
+    expect(await t.eyes()).toEqual([["remove", "1170.2"], ["add", "1170.3"]]);
+    await slackOf(org).progress(t.sid, [{ is: "began", seq: 1, turnId: await t.id("1170.1") }, { is: "read", messageSeq: 2 }]);
+    expect(await t.eyes()).toEqual([]);
+    // Cancelling a different queued turn leaves the steer alone. Ending its own turn retires it.
+    await slackOf(org).progress(t.sid, [{ is: "ended", turnId: "tn_elsewhere" }]);
+    expect(await t.eyes()).toEqual([]);
+    await slackOf(org).progress(t.sid, [{ is: "ended", turnId: "tn_running" }, { is: "read", messageSeq: 4 }]);
+    expect(await t.eyes()).toEqual([["remove", "1170.3"]]);
+    expect(await t.left()).toEqual([]);
+  });
+
+  it("keeps 👀 on a queued message until its own turn begins or it is taken back", async () => {
+    const org = "org_eyes_queue";
+    const t = await took(org, ["1180.1", "1180.2", "1180.3", "1180.4"]);
+    const [, b, c, d] = await Promise.all(["1180.1", "1180.2", "1180.3", "1180.4"].map(t.id));
+    await slackOf(org).progress(t.sid, [{ is: "began", seq: 1, turnId: await t.id("1180.1") }, { is: "queued", id: b! }, { is: "queued", id: c! }, { is: "queued", id: d! }]);
+    expect(await t.eyes()).toEqual([["add", "1180.2"], ["add", "1180.3"], ["add", "1180.4"]]);
+    // `!!` puts a later one first: the others still wait.
+    await slackOf(org).progress(t.sid, [{ is: "read", messageSeq: 2 }, { is: "began", seq: 1, turnId: d! }]);
+    expect(await t.eyes()).toEqual([["remove", "1180.4"]]);
+    await slackOf(org).progress(t.sid, [{ is: "over", id: b! }, { is: "began", seq: 1, turnId: c! }]);
+    expect(await t.eyes()).toEqual([["remove", "1180.2"], ["remove", "1180.3"]]);
+  });
+
+  it("a refused message loses only its own reaction, whichever notice arrives first", async () => {
+    const org = "org_eyes_refused";
+    const t = await took(org, ["1181.1", "1181.2"], false);
+    await slackOf(org).notify({ kind: "refused", threadKey: "T1:C1:1181.1", person: "slack:T1:U1", code: "computer_unavailable" });
+    await slackOf(org).progress(t.sid, [{ is: "over", id: await t.id("1181.1") }]);
+    expect(await t.eyes()).toEqual([["add", "1181.1"], ["add", "1181.2"], ["remove", "1181.1"]]);
+    expect(await t.left()).toEqual(["1181.2"]);
+  });
+
+  it("remembers 👀 across eviction and keeps its removal behind a rate-limited post", async () => {
+    const org = "org_eyes_restart";
+    const t = await took(org, ["1182.1"], false);
+    expect(await t.eyes()).toEqual([["add", "1182.1"]]);
+    await evictDurableObject(slackOf(org));
+    const calls = await recordSlack(org, (method) => method === "chat.postMessage" ? { ok: false, error: "http_429" } : undefined);
+    await slackOf(org).notify({ kind: "machine", state: "waking", threadKeys: ["T1:C1:1182.1"] });
+    const began = { is: "began" as const, turnId: await t.id("1182.1"), seq: 2 };
+    await slackOf(org).progress(t.sid, [began, began]);
+    expect((await calls()).map(([method]) => method)).toEqual(["chat.postMessage"]);
+    expect(await t.left()).toEqual([]);
+    await evictDurableObject(slackOf(org));
+    const retried = await recordSlack(org);
+    await inSlack(org, (exec) => {
+      exec("UPDATE _owed SET at = 0 WHERE call = 'post'");
+      exec("UPDATE _alarm SET at = 0 WHERE purpose = 'owed'");
+    });
+    await runDurableObjectAlarm(slackOf(org));
+    expect((await retried()).map(([method]) => method)).toEqual(["chat.postMessage", "reactions.remove"]);
+  });
+
+  it("takes 👀 off after it lands, when the turn begins while Slack still adds it", async () => {
+    const org = "org_eyes_race";
+    await linked(org);
+    const order: string[] = [];
+    await runInDurableObject(slackOf(org), ((instance: any) => {
+      instance.slack = async (method: string, body: Record<string, unknown>) => {
+        if (method === "agents.sessions.setStatus") return { ok: false, error: "missing_scope" };
+        if (method === "reactions.add") await new Promise((resolve) => setTimeout(resolve, 300));
+        if (method.startsWith("reactions.")) order.push(method);
+        return people(method, body) ?? { ok: true, ts: "9.9" };
+      };
+    }) as never);
+    const key = "T1:C1:1190.1";
+    const sid = await sessionIdFor(key);
+    await slackOf(org).accept(message({ text: "hi", ts: "1190.1" }));
+    await until(async () => (await callsOf(logOf(sid))).length > 0);
+    expect(order).toEqual([]);
+    await slackOf(org).progress(sid, [{ is: "began", seq: 1, turnId: await turnIdFor(key, "1190.1") }]);
+    await until(async () => order.length === 2);
+    expect(order).toEqual(["reactions.add", "reactions.remove"]);
   });
 });
 
@@ -482,7 +684,7 @@ describe("the Slack actor: commands, buttons, held messages", () => {
     await slackOf(org).accept(press);
     await settled(org);
     const entries = (await callsOf(logOf(sid))).map((c) => c.args[1]);
-    expect(entries.slice(1)).toEqual([{ id: await entryIdFor("an", "I7"), kind: "answer", body: { askId: "pr1", slack: { userId: "U1", value: "allow" } }, surfaceId: await surfaceIdFor(sid, "slack", key) }]);
+    expect(entries.slice(1)).toEqual([{ id: await entryIdFor("an", "I7"), kind: "answer", body: { askId: "pr1", slack: { userId: "U1", value: "allow", name: "Person U1" } }, surfaceId: await surfaceIdFor(sid, "slack", key) }]);
   });
 
   it("posts into a thread for whoever may read its session, and announces a child once", async () => {
@@ -641,7 +843,9 @@ describe("the Slack actor: install, unlink, import", () => {
       installer: { slackUser: "UINST", member: "usr_admin" },
     });
     expect((await callsOf(orgOf(org))).filter((c) => c.method === "linkPerson")).toEqual([{ method: "linkPerson", args: ["slack:T1:UINST", "usr_admin"] }]);
+    await inSlack(org, (exec) => exec("INSERT INTO called VALUES ('C1', '#previous', ?)", Date.now()));
     await slackOf(org).unlink(p as never);
+    expect(await inSlack(org, (exec) => exec("SELECT * FROM called"))).toEqual([]);
     expect((await slackOf(org).forHost()).slack).toBeNull();
     expect((await callsOf(computerOf(org))).filter((c) => c.method === "changed")).toHaveLength(2);
   });
@@ -649,7 +853,7 @@ describe("the Slack actor: install, unlink, import", () => {
 
 /** Slack's Web API replaced inside the object: each call recorded, answered by `answer` (default: ok, a DM channel D1). */
 type Recorded = [string, any][];
-async function recordSlack(org: string, answer?: (method: string, body: Record<string, unknown>) => Record<string, unknown> | undefined): Promise<() => Promise<Recorded>> {
+async function recordSlack(org: string, answer?: (method: string, body: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>> | undefined): Promise<() => Promise<Recorded>> {
   const inside = <T>(fn: (instance: any) => T) => runInDurableObject(slackOf(org), fn as never) as Promise<T>;
   await inside((instance) => {
     instance.recorded = [];
@@ -1013,3 +1217,288 @@ describe("the Slack actor: alert events and Slack's rate limit", () => {
   });
 });
 
+
+describe("a session's thread writer (design 029, S6)", () => {
+  const writers = bindings as unknown as ActorEnv;
+  const writerOf = (id: string) => bindings.THREAD_WRITERS.get(bindings.THREAD_WRITERS.idFromString(id));
+  const claim = (org: string, key: string, session: string) => claimThreadWriter(writers, slackOf(org) as never, key, session, () => {});
+  const [team, channel] = ["T1", "C1"];
+  /** Thread `ts` of a linked organization, held by `session`. */
+  const thread = async (org: string, ts: string, session: string) => {
+    await linked(org);
+    await inSlack(org, (exec) => exec("INSERT INTO thread (key, session_id) VALUES (?, ?)", `${team}:${channel}:${ts}`, session));
+    return `${team}:${channel}:${ts}`;
+  };
+
+  it("is the first one claimed, for every claim after it, also of two at once", async () => {
+    const key = await thread("org_claim", "1.1", "cs_a");
+    const [one, two] = await Promise.all([claim("org_claim", key, "cs_a"), claim("org_claim", key, "cs_a")]);
+    expect(one).toMatch(/^[0-9a-f]{64}$/);
+    expect(two).toBe(one);
+    expect(await claim("org_claim", key, "cs_a")).toBe(one);
+  });
+
+  it("is not given to a session that does not hold the thread, which then has no writer to open or erase", async () => {
+    const key = await thread("org_loser", "2.1", "cs_winner");
+    const [lost, won] = await Promise.all([claim("org_loser", key, "cs_loser"), claim("org_loser", key, "cs_winner")]);
+    expect(lost).toBeNull();
+    expect(won).not.toBeNull();
+    expect(await inSlack("org_loser", (exec) => exec("SELECT session_id, id FROM writer"))).toEqual([{ session_id: "cs_winner", id: won }]);
+  });
+
+  it("is asked for again while the thread is not recorded yet: a turn from the app, as a message still starts the session", async () => {
+    await linked("org_early_claim");
+    await expect(claim("org_early_claim", "T1:C1:2.9", "cs_a")).rejects.toThrow("no session has the thread yet");
+    const key = await thread("org_early_claim", "2.9", "cs_a");
+    expect(await claim("org_early_claim", key, "cs_a")).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("is never one that was another session's", async () => {
+    const key = await thread("org_twice", "3.1", "cs_a");
+    const id = (await claim("org_twice", key, "cs_a"))!;
+    await inSlack("org_twice", (exec) => exec("INSERT INTO thread (key, session_id) VALUES ('T1:C1:3.2', 'cs_b')"));
+    await expect((async () => slackOf("org_twice").threadWriter("T1:C1:3.2", "cs_b", id))()).rejects.toThrow("another session's");
+    expect(await claim("org_twice", "T1:C1:3.2", "cs_b")).not.toBe(id);
+  });
+
+  it("stores nothing until it is opened", async () => {
+    const key = await thread("org_empty", "4.1", "cs_a");
+    const id = (await claim("org_empty", key, "cs_a"))!;
+    await writerOf(id).city();
+    const tables = () => runInDurableObject(writerOf(id), (_o, state) => state.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf%' ESCAPE '\\'").toArray());
+    expect(await tables()).toEqual([]);
+    // Nor do the feed's calls make its tables: said of an object nothing was opened on, they end.
+    await writerOf(id).events({ session: "cs_a", epoch: 1, events: [] });
+    await writerOf(id).deltas({ session: "cs_a", epoch: 1, deltas: [] });
+    await writerOf(id).committed({ session: "cs_a", epoch: 1, seq: 3 });
+    expect(await tables()).toEqual([]);
+    expect(await writerOf(id).state()).toBeNull();
+  });
+
+  it("is fed for its own session alone, and for none once that one is deleted", async () => {
+    const key = await thread("org_fed", "5.1", "cs_a");
+    const id = (await claim("org_fed", key, "cs_a"))!;
+    const open = (session: string) => ({ org: "org_fed", machine: "m_1", session, surface: { id: "sf_1", thread: { team, channel, ts: "5.1" } }, epoch: 1, dispatched: 1, head: 4, seq: 4, about: { facts: { cwd: "/w", key: "C1-5.1", mode: "default" }, title: "A thread", starter: "U1" } });
+    const rows = () => runInDurableObject(writerOf(id), (_o, state) => ({
+      thread: state.storage.sql.exec("SELECT session, opened_seq FROM thread").toArray(),
+      alarms: state.storage.sql.exec("SELECT purpose FROM _alarm").toArray(),
+    }));
+    await writerOf(id).open(open("cs_a") as never);
+    expect(await rows()).toEqual({ thread: [{ session: "cs_a", opened_seq: 4 }], alarms: [{ purpose: "reread" }] });
+    // Another session's turn: refused before the fold, the mark and the alarm.
+    await runInDurableObject(writerOf(id), (_o, state) => void state.storage.sql.exec("DELETE FROM _alarm"));
+    await writerOf(id).open({ ...open("cs_b"), seq: 9 } as never);
+    expect(await rows()).toEqual({ thread: [{ session: "cs_a", opened_seq: 4 }], alarms: [] });
+    // Deleted: its own session's `open` and feed calls end too, and nothing is armed.
+    await writerOf(id).erase();
+    await writerOf(id).open(open("cs_a") as never);
+    await writerOf(id).events({ session: "cs_a", epoch: 1, events: [] });
+    await writerOf(id).committed({ session: "cs_a", epoch: 1, seq: 9 });
+    expect(await rows()).toEqual({ thread: [], alarms: [] });
+    expect(await writerOf(id).state()).toBeNull();
+  });
+
+  const [slackSeam, writerSeam] = [
+    <T>(org: string, fn: (o: { sendOwed(call: string, body: unknown): Promise<void>; origin(...a: unknown[]): unknown }) => T) => runInDurableObject(slackOf(org), (o) => fn(o as never)),
+    <T>(id: string, fn: (exec: Exec, o: { to(org: string, thread: object): { slack: { call: unknown } } }) => T | Promise<T>) =>
+      runInDurableObject(writerOf(id), (o, state) => fn((q, ...p) => state.storage.sql.exec(q, ...(p as never[])).toArray() as Record<string, unknown>[], o as never)),
+  ];
+  const opened = (org: string, key: string, session: string) => {
+    const [t, c, ts] = key.split(":") as [string, string, string];
+    return { org, machine: "m_1", session, epoch: 1, dispatched: 1, head: 0, about: { facts: { key: "C1", mode: "default" }, title: "A thread", starter: "U1" }, surface: { id: "sf_1", thread: { team: t, channel: c, ts } } };
+  };
+  /** The session's writer, holding the thread as after the handoff (S7). `posts`: the texts it sent to Slack. */
+  async function holding(org: string, key: string, session: string, reply: (text: string) => Promise<unknown> = async () => ({ did: "done", id: "9.9" })) {
+    const id = (await claim(org, key, session))!;
+    await writerOf(id).open(opened(org, key, session) as never);
+    const posts: string[] = [];
+    await writerSeam(id, (exec, o) => {
+      exec("UPDATE thread SET holder = 'platform', generation = 1");
+      const [t, c, ts] = key.split(":");
+      o.to(org, { team: t, channel: c, ts }).slack.call = async (call: { method: string; args: { text?: string } }) => {
+        if (call.method === "chat.postMessage") posts.push(call.args.text!);
+        return reply(call.args.text ?? "");
+      };
+    });
+    return { id, posts };
+  }
+  /** What is left of a writer: every row but the mark and the count of its steps, and its alarm. */
+  const left = (id: string) =>
+    runInDurableObject(writerOf(id), async (_o, state) => {
+      const all = (q: string) => state.storage.sql.exec(q).toArray() as Record<string, unknown>[];
+      const tables = all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf%' ESCAPE '\\' AND name NOT LIKE 'sqlite%' AND name <> '_migrations'").map((t) => t.name as string);
+      return { rows: tables.filter((t) => all(`SELECT * FROM "${t}"`).length > 0), alarm: await state.storage.getAlarm() };
+    });
+  it("asks the machine for the session's owed failure record when a turn is announced, and the turn does not wait for the answer", async () => {
+    const key = await thread("org_lost", "5.1", "cs_a");
+    const { id } = await holding("org_lost", key, "cs_a");
+    const answer = Promise.withResolvers<undefined>();
+    const asked: string[] = [];
+    await runInDurableObject(writerOf(id), (o) => {
+      const writer = o as unknown as { sql: Sql; record(lost: LostRecord): Promise<string | undefined> };
+      writer.record = (lost) => (asked.push(lost.idempotencyKey), answer.promise);
+      oweLost(writer.sql, { org: "org_lost", session: "cs_a", surface: "sf_1" }, "cs_a/one", { what: "reply" });
+      // Tried while the machine was parked: the next try is an hour away.
+      writer.sql.exec("UPDATE _owed SET at = ?, tries = 4", Date.now() + 3_600_000);
+    });
+    const owes = () => writerSeam(id, (exec) => exec("SELECT key FROM _owed").length);
+    await writerOf(id).open({ ...opened("org_lost", key, "cs_a"), dispatched: 2 } as never);
+    expect(asked).toEqual(["cs_a/one"]);
+    expect(await owes()).toBe(1);
+    await writerSeam(id, () => answer.resolve(undefined));
+    await until(async () => (await owes()) === 0);
+    // Nothing owed: a turn asks for nothing.
+    await writerOf(id).open({ ...opened("org_lost", key, "cs_a"), dispatched: 3 } as never);
+    expect(asked).toHaveLength(1);
+  });
+
+  const erased = { rows: ["retired"], alarm: null };
+  const until = async (done: () => Promise<boolean>) => {
+    for (let i = 0; i < 200; i++) {
+      if (await done()) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error("it did not come to that");
+  };
+  const owedOf = (org: string, call: string) => inSlack(org, (exec) => exec("SELECT tries FROM _owed WHERE call = ?", call));
+  const notice = (org: string, key: string) => slackOf(org).notify({ kind: "refused", threadKey: key, person: "slack:T1:U1", code: "computer_unavailable" });
+
+  it("goes with its session: a turn announced late, or a claim, finds nothing, also after an eviction", async () => {
+    const key = await thread("org_gone", "5.1", "cs_a");
+    const { id } = await holding("org_gone", key, "cs_a");
+    await slackOf("org_gone").sessionGone("cs_a");
+    await until(async () => (await left(id)).rows.join() === "retired");
+    expect(await left(id)).toEqual(erased);
+    await Promise.all([evictDurableObject(writerOf(id)), evictDurableObject(slackOf("org_gone"))]);
+    await writerOf(id).open(opened("org_gone", key, "cs_a") as never);
+    expect(await writerOf(id).post({ org: "org_gone", thread: { team: "T1", channel: "C1", ts: "5.1" }, method: "chat.postMessage", args: { text: "late" }, key: "k" })).toBe("gone");
+    expect(await left(id)).toEqual(erased);
+    expect(await claim("org_gone", key, "cs_a")).toBeNull();
+  });
+
+  it("is claimed for no session whose deletion came before its thread was recorded", async () => {
+    await linked("org_early");
+    await slackOf("org_early").sessionGone("cs_a");
+    const key = await thread("org_early", "6.1", "cs_a");
+    expect(await claim("org_early", key, "cs_a")).toBeNull();
+  });
+
+  it("is erased again when the first answer was lost, and is as it was", async () => {
+    const org = "org_ack";
+    const key = await thread(org, "7.1", "cs_a");
+    const { id } = await holding(org, key, "cs_a");
+    await slackSeam(org, (o) => {
+      const send = o.sendOwed.bind(o);
+      let lost = false;
+      o.sendOwed = async (call, body) => {
+        await send(call, body);
+        if (call === "eraseWriter" && !lost) throw ((lost = true), new Error("the answer was lost"));
+      };
+    });
+    await slackOf(org).sessionGone("cs_a");
+    await until(async () => (await owedOf(org, "eraseWriter"))[0]?.tries === 1);
+    expect(await left(id)).toEqual(erased);
+    await inSlack(org, (exec) => (exec("UPDATE _owed SET at = 0"), exec("UPDATE _alarm SET at = 0")));
+    await runDurableObjectAlarm(slackOf(org));
+    expect(await owedOf(org, "eraseWriter")).toEqual([]);
+    expect(await left(id)).toEqual(erased);
+  });
+
+  it("writes nothing when a call that was out at the deletion is answered", async () => {
+    const org = "org_out";
+    const key = await thread(org, "8.1", "cs_a");
+    const answer = Promise.withResolvers<unknown>();
+    const { id, posts } = await holding(org, key, "cs_a", () => answer.promise);
+    await notice(org, key);
+    await until(async () => posts.length === 1);
+    await writerOf(id).erase();
+    await writerSeam(id, async () => {
+      answer.resolve({ did: "done", id: "9.9" });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(await left(id)).toEqual(erased);
+    expect(posts).toHaveLength(1);
+  });
+
+  it("takes the platform's posts where it holds the thread; where the runner does, Slack's own object sends them", async () => {
+    const org = "org_route";
+    const key = await thread(org, "9.1", "cs_a");
+    const calls = await recordSlack(org);
+    const id = (await claim(org, key, "cs_a"))!;
+    await writerOf(id).open(opened(org, key, "cs_a") as never);
+    await notice(org, key);
+    expect((await calls()).filter(([m]) => m === "chat.postMessage")).toHaveLength(1);
+
+    const { posts } = await holding(org, key, "cs_a");
+    // The writer takes it, and the answer is lost: asked again, it posts it no second time.
+    await slackSeam(org, (o) => {
+      const send = o.sendOwed.bind(o);
+      let lost = false;
+      o.sendOwed = async (call, body) => {
+        await send(call, body);
+        if (!lost) throw ((lost = true), new Error("the answer was lost"));
+      };
+    });
+    await notice(org, key);
+    expect((await owedOf(org, "post"))[0]).toEqual({ tries: 1 });
+    await until(async () => posts.length === 1);
+    await inSlack(org, (exec) => (exec("UPDATE _owed SET at = 0"), exec("UPDATE _alarm SET at = 0")));
+    await runDurableObjectAlarm(slackOf(org));
+    expect(await owedOf(org, "post")).toEqual([]);
+    expect(posts).toHaveLength(1);
+    expect(await calls()).toEqual([]);
+  });
+
+  it("is not passed by when the session is deleted before a post is asked for again", async () => {
+    const org = "org_stale";
+    const key = await thread(org, "10.1", "cs_a");
+    const calls = await recordSlack(org);
+    await holding(org, key, "cs_a");
+    await slackSeam(org, (o) => {
+      const send = o.sendOwed.bind(o);
+      let away = true;
+      o.sendOwed = async (call, body) => {
+        if (call === "post" && away) throw ((away = false), new Error("the writer could not be reached"));
+        await send(call, body);
+      };
+    });
+    await notice(org, key);
+    await slackOf(org).sessionGone("cs_a");
+    await until(async () => (await owedOf(org, "eraseWriter")).length === 0);
+    await inSlack(org, (exec) => (exec("UPDATE _owed SET at = 0"), exec("UPDATE _alarm SET at = 0")));
+    await runDurableObjectAlarm(slackOf(org));
+    expect(await owedOf(org, "post")).toEqual([]);
+    expect(await calls()).toEqual([]);
+  });
+
+  it("follows the one session that has the thread, when a message and an announcement both start one", async () => {
+    const org = "org_both";
+    const key = `T1:C1:11.1`;
+    await linked(org);
+    await inSlack(org, (exec) => exec("INSERT INTO thread (key, session_id) VALUES ('T1:C1:11.0', 'cs_parent')"));
+    // The announcement is recorded while the message's session is being created.
+    await runInDurableObject(slackOf(org), (o, state) => {
+      const seam = o as unknown as { origin(...a: unknown[]): unknown };
+      const origin = seam.origin.bind(o);
+      seam.origin = (...a) => (state.storage.sql.exec("INSERT OR IGNORE INTO thread (key, session_id) VALUES (?, 'cs_child')", key), origin(...a));
+    });
+    await slackOf(org).accept(message({ text: "hello", ts: "11.1" }));
+    await settled(org, 400);
+    expect((await callsOf(logOf("cs_child"))).map((c) => c.method)).toEqual(["accept"]);
+    expect(await callsOf(logOf(await sessionIdFor(key)))).toEqual([]);
+
+    // And the other way round: a person writes under the brief before it is recorded.
+    await runInDurableObject(slackOf(org), (o, state) => {
+      const seam = o as unknown as { slack(method: string, body: object): Promise<{ ts?: string }> };
+      const slack = seam.slack.bind(o);
+      seam.slack = async (method, body) => {
+        const r = await slack(method, body);
+        if (method === "chat.postMessage") state.storage.sql.exec("INSERT INTO thread (key, session_id) VALUES (?, 'cs_person')", `T1:C1:${r.ts}`);
+        return r;
+      };
+    });
+    const child = { sessionId: "cs_late", parent: "cs_parent", brief: "a child" };
+    expect(await slackOf(org).announce(child)).toEqual({ threadKey: null });
+    expect(await slackOf(org).announce(child)).toEqual({ threadKey: null });
+  });
+});

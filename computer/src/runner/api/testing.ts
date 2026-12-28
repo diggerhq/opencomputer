@@ -147,9 +147,9 @@ export function fakeSession(rec: Rec, o: SetupOptions = {}) {
       await settle();
     },
     /** A gated call: its decision lands in the log when it is made. */
-    gate(name: string, input: Record<string, unknown>, id: string, kind: GateKind, canRemember = true) {
+    gate(name: string, input: Record<string, unknown>, id: string, kind: GateKind, canRemember = true, description?: string) {
       step(`gate ${name}`);
-      const ask: GateAsk = { id, kind, signal: new AbortController().signal, canRemember };
+      const ask: GateAsk = { id, kind, signal: new AbortController().signal, canRemember, description };
       void st.gate!(name, input, ask).then((d) => rec.push({ decision: id, d }));
     },
     /** A button on the newest open prompt. */

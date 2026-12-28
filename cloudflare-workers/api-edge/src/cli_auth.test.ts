@@ -213,7 +213,7 @@ describe("CLI device authorization edge contract", () => {
     expect(insert?.args[3]).toMatch(/^[0-9a-f]{64}$/);
     expect(insert?.args).not.toContain(body.credential.key);
     expect(insert?.sql).not.toContain("sandbox:*");
-    expect(insert?.args[9]).toBe("sessions:read,sessions:write,asks:answer,terminals");
+    expect(insert?.args[8]).toBe("sessions:read,sessions:write,asks:answer,terminals");
     const [, providerInit] = providerFetch.mock.calls[0];
     const providerForm = new URLSearchParams(String(providerInit?.body));
     expect(providerForm.get("grant_type")).toBe("urn:ietf:params:oauth:grant-type:device_code");

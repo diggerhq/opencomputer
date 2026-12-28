@@ -23,13 +23,14 @@ import { bashDetails, editStats, HIDDEN_TOOLS, fmtBytes, fmtStatus, summarizeOut
 import { gitDiff } from '../workspace.js';
 import { sessionNames } from './spec-view.js';
 import type { Attachment } from './attachments.js';
-import { labelled, type Mentioned } from './names.js';
+import { addresses, labelled, messageParts, type Mentioned, type Said } from './names.js';
+import type { WithLinked } from '../links.js';
 import { log } from '../log.js';
 import type { PermissionMode } from '../protocol.js';
 import { attends, fromOther, senderOf } from './not-the-persons.js';
 import { fileSender, type FileSender, type FileUpload } from './send-file.js';
 import { cardSender } from './post-card.js';
-import { TIERS, takeTier } from '../tiers.js';
+import { TIERS } from '../tiers.js';
 import { FIRST_THINKING_CARD_MS, OPENING_THINKING_CARD_MS, THINKING_CARD_MS, ThinkingCards } from './thinking.js';
 import { Display } from './display.js';
 import { TextTrail } from './text-source.js';
@@ -39,7 +40,7 @@ import { close, type Compactor, type Gate, type Harness, type HarnessEvent, type
 import { claude } from './harness/claude/harness.js';
 import type { SessionStatus, ThreadInfo } from './thread.js';
 import { isSurface, SlackSurface, type Surface } from './api/surface.js';
-import type { SentFrom } from './api/tap.js';
+import type { By, SentFrom } from './api/tap.js';
 import { FOLD_AT, Timeline, tail } from './timeline.js';
 import { replyToPrompts } from './prompt-replies.js';
 import { permissionPrompt, prompts, questionPrompt } from './prompts.js';
@@ -121,12 +122,12 @@ export class Session {
   private streamedText = false;
   readonly notes = new LateNotes(() => this.busy, (t) => ((this.pending = true), Effect.runSync(this.ensureHarness().send({ text: t, attachments: [] }, 'steer')))); // no person's message: unrecorded
   readonly sendFile: FileSender; // send_file and `calvin-send-file` (the runner serves it): one limit for both
-  readonly postCard = cardSender((text, blocks) => this.below(async (b) => void (await b, await this.thread.post(text, blocks))), (b) => this.hooks.secrets?.foundIn(b), (at) => this.hooks.turns?.cardPosted(at));
+  readonly postCard = cardSender({ slack: () => (this.thread.slack ? (text, blocks) => this.below(async (b) => void (await b, await this.thread.post(text, blocks))) : undefined), log: () => this.hooks.api?.cards, display: (s) => this.display.whole(s), leaks: (b) => this.hooks.secrets?.foundIn(b), posted: (at) => this.hooks.turns?.cardPosted(at) });
 
   constructor(
     public info: SessionInfo,
     client: WebClient | Surface,
-    public persist: () => void,
+    private save: () => void,
     public hooks: SessionHooks = {},
     /** What runs the model: the session spec's harness (work 082), Claude Code by default. */
     readonly kind: HarnessKind = claude,
@@ -163,72 +164,70 @@ export class Session {
   get isBusy() { return this.busy; }
 
   /** The thread's id in a copyable form: the fork directory and branch suffix (`sp/<id>`). */
-  get threadId() { return sessionNames(this.info).storage.dir; }
+  get threadId() { return sessionNames(this.info).dir; }
 
   private get out(): Segment {
     if (this.seg?.full) this.rotate();
     return (this.seg ??= this.segment());
   }
 
-  /** A new live message; it streams only after the intro and the last turn's message, so the thread reads in order. */
+  /** A new live message; it streams only after the intro, the last turn's message and what was echoed, so the thread reads in order. */
   private segment() {
-    return this.thread.segment(this.silence.after(this.introducing, this.closer.settled));
+    return this.thread.segment(this.silence.after(this.introducing, this.closer.settled, this.thread.echoed));
   }
 
   // ---------------------------------------------------------------- input
 
   /**
-   * A person's message. The intro, the names lookup and the attachments run
-   * side by side; the message goes to the model once names and attachments
-   * are in, and output waits for the intro only to be posted below it.
+   * Start the intro, names and attachments together. Only output waits for the intro.
+   * `written`: the message as the platform wrote it (contracts/host/input.ts): nothing is looked up.
    */
-  async send(raw: string, userId: string | undefined, files: Attachment[] | Promise<Attachment[]> = [], mentioned?: Mentioned, from?: SentFrom, role?: 'owner' | 'driver' | 'participant') {
+  async send(message: string | WithLinked, userId: string | undefined, files: Attachment[] | Promise<Attachment[]> = [], mentioned?: Mentioned, from?: SentFrom, role?: 'owner' | 'driver' | 'participant', written?: Said) {
     this.shadow.cancel();
     this.info.userId = userId ?? this.info.userId;
     if (role !== 'participant') this.driver = role === 'driver' ? userId : undefined;
-    const bang = raw.startsWith('!!');
+    const { own: raw, linked } = typeof message === 'string' ? { own: message, linked: '' } : message;
+    const { bang, tier, words: typed, body: modelText } = messageParts(raw, linked);
     const urgent = bang && !(this.busy && this.compaction.running); // a compaction is stopped by a stop only: the message steers
-    const { tier, rest: typed } = takeTier(bang ? raw.slice(2).trim() : raw);
     const intro = this.intro();
     if (tier) {
       await intro; // the model switch answers below the intro
-      await switchModel(this, tier);
-      if (!typed && !(await files).length) return;
+      await switchModel(this, tier, from?.actor ?? userId);
+      if (!(written ? written.input : typed || linked) && !(await files).length) return;
     }
-    const named = mentioned === undefined ? typed : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned));
+    const named = written ?? (mentioned === undefined ? { words: typed, input: modelText } : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned, modelText)));
     const start = this.hooks.start?.read(this.busy && !urgent);
-    const [text, atts] = await Promise.all([named, files]);
-    // What the model reads; the log keeps the text as sent.
+    const [{ words, input: text }, atts] = await Promise.all([named, files]);
     const person = !senderOf(from?.actor);
-    const input = () => (from?.sender ? fromOther(from.sender, text, this.hooks.start?.speaker(from.actor)) : text); // read once `start` is
-    if (await replyToPrompts(this, input(), userId ?? '', from, (declined) => this.hooks.api?.replied(text, userId, declined, from) ?? 0)) return void (person && this.silence.joined());
+    const input = () => (from?.sender ? fromOther(from.sender, text, this.hooks.start?.speaker(from.actor)) : text); // what the model reads, read once `start` is; the log keeps the text as sent
+    if (await replyToPrompts(this, { words, input: input() }, userId ?? '', from, (closes) => this.hooks.api?.replied(text, userId, closes, from, mentioned) ?? 0)) return void (person && this.silence.joined());
     // `!! text` is Esc + type: stop what's running, then redirect. The API records the message before the harness stops.
     const stopping = urgent && this.busy;
-    if (stopping) this.hooks.api?.sent(text, userId, false, from);
+    if (stopping) this.hooks.api?.sent(text, userId, false, from, mentioned);
     if (stopping) await (this.hooks.turns?.interrupting('interrupted'), this.stopTurn());
-    await start;
+    await (this.hooks.turns?.awaited(start) ?? start); // the same wait, reported (`start.read`)
     if (!stopping && this.busy) this.rotate();
     const h = this.ensureHarness();
     const body = this.notes.with(this.hooks.start?.before(input(), mentioned === false, () => this.hooks.api?.earlier() ?? '') ?? input());
     this.used = true;
     if (this.busy) this.pending = true;
-    if (!stopping) this.hooks.api?.sent(text, userId, this.busy && !urgent, from);
+    if (!stopping) this.hooks.api?.sent(text, userId, this.busy && !urgent, from, mentioned);
     // Mid-turn messages land at the next tool boundary, like Claude Code's queue.
     Effect.runSync(h.send({ text: body, attachments: atts }, this.busy && !urgent ? 'steer' : 'queue', from?.turnId));
     this.hooks.turns?.pushed(this.busy && !urgent, person ? 'person' : 'agent', from?.turnId);
     this.silence.sent(attends(from?.actor, { first: this.fresh && !this.turnStart, actor: this.hooks.work?.role()?.name === 'actor' }), this.busy && !urgent, mentioned === false);
     if (this.busy) return void (person && !urgent && this.heldSteer.arm());
-    this.addressed = mentioned === undefined || mentioned === true;
+    this.addressed = addresses(mentioned);
     this.beginTurn();
     // An addressed turn's message opens now, before the model answers (work 068); a steer's output follows its turn's.
     if (this.addressed) this.timeline.open();
   }
 
-  async command(raw: string, _userId: string) {
+  async command(raw: string, userId: string) {
     this.shadow.cancel();
     const [cmd, ...rest] = raw.slice(1).trim().split(/\s+/);
     // A command that throws answers in the thread; otherwise the gateway would report it as "couldn't reach the session".
-    return runCommand(this, cmd, rest.join(' ')).catch((e) => this.say(`:warning: \`!${cmd}\` failed: ${e?.message ?? e}`));
+    return runCommand(this, cmd, rest.join(' '), userId).catch((e) => this.say(`:warning: \`!${cmd}\` failed: ${e?.message ?? e}`));
   }
 
   /** The session's model, else its harness's default tier (Claude's honours $MODEL). */
@@ -236,8 +235,9 @@ export class Session {
     return this.info.model ?? TIERS[this.kind.id].default;
   }
 
-  async interrupt() {
+  async interrupt(by?: By) {
     this.shadow.cancel();
+    if (by !== undefined) this.hooks.api?.stopping(by);
     for (const p of [...prompts.values()]) if (p.session === this) await p.cancel();
     if (this.busy) await (this.hooks.turns?.interrupting('cancelled'), this.stopTurn());
   }
@@ -249,16 +249,16 @@ export class Session {
   get asks() { return this.hooks.api?.asks; }
 
   /** Stop the running turn; never fails. */
-  private stopTurn() {
-    return this.run && Effect.runPromise(this.run.harness.interrupt);
-  }
+  private stopTurn() { return this.run && Effect.runPromise(this.run.harness.interrupt); }
 
-  async setMode(mode: PermissionMode) {
+  persist(by?: By) { this.hooks.api?.syncSettings(by); this.save(); } // the one way `info` is kept, so no setting changes unlogged
+
+  async setMode(mode: PermissionMode, by?: By) {
+    if (this.run) await Effect.runPromise(this.run.harness.setMode(mode));
     if (mode !== 'plan') this.info.modeBeforePlan = undefined;
     else if (this.info.mode !== 'plan') this.info.modeBeforePlan = this.info.mode;
     this.info.mode = mode;
-    this.persist();
-    if (this.run) await Effect.runPromise(this.run.harness.setMode(mode));
+    this.persist(by);
     if (this.info.kind === 'channel') void this.updateContextBar();
   }
 
@@ -337,19 +337,19 @@ export class Session {
       if (e.t === 'live' && e.kind === 'text' && e.delta) (this.streamedText = true), this.trail.heard(e, this.hooks.api?.textItem?.(e.id)); // as the model wrote it
       this.tell(this.display.shown(e));
     };
+    let last: string | undefined; // the process's last word, once it died
     try {
       await Effect.runPromise(Stream.runForEach(run.harness.events, (e) => Effect.sync(() => record(e))));
     } catch (e: any) {
       if (this.run !== run) return void log.info('replaced harness ended', e?.message ?? e); // prewarm(true) closed it
       log.error('harness died', e);
-      this.hooks.turns?.harnessDied();
-      await this.say(`:warning: agent process ended: ${e?.message ?? e}`);
+      this.hooks.turns?.harnessDied(), (last = this.display.reason(String(e?.message ?? e)));
     } finally {
-      // A harness replaced before its first message (prewarm) leaves the turn to its successor.
-      if (this.run === run) {
+      if (this.run === run) { // one replaced before its first message (prewarm) leaves the turn to its successor
         this.run = undefined;
         this.hooks.turns?.harnessEnded();
-        if (this.busy) this.endTurn('crashed'); // a turn the harness took down: its card shows why
+        if (this.busy) this.endTurn('crashed', last ?? ''); // a turn the harness took down: its card shows why
+        if (last !== undefined) this.closer.next(() => this.say(`:warning: agent process ended: ${last}`)); // below the turn's footer; not waited for: what is sent next finds no dead harness
       }
     }
   }
@@ -512,13 +512,13 @@ export class Session {
     this.patchTask(e.id, { status: e.ok ? 'complete' : 'error', details, output: e.ok ? summarizeOutput(tool.name, e.output) : tail(e.output, 240) });
   }
 
-  private endTurn(failure?: string) {
+  private endTurn(failure?: string, detail = failure) {
     if (!this.busy) return;
     this.tell(this.display.ended()), this.emit('', true); // a stopped turn never sees its text block end: what it holds back is shown
     this.shadow.turnEnded(this.ctxTokens, !this.pending); // a held-over message may start the next turn at once
     const { silent, hidden } = this.silence.ended(!!failure);
     const reason = failure && (failure === 'error_during_execution' ? 'interrupted' : failure); // Claude Code's word for a stop (or a failure)
-    this.hooks.turns?.ended(hidden, failure), this.hooks.api?.ended(failure, silent);
+    this.hooks.turns?.ended(hidden, failure), this.hooks.api?.ended(failure, silent, detail);
     clearInterval(this.ticker), this.heldSteer.cancel();
     this.thinking.clear();
     this.timeline.endTurn(reason);
@@ -527,7 +527,7 @@ export class Session {
     this.seg = undefined;
     this.busy = false;
     // Off the pump (turn-close.ts): the next turn's events don't wait for chat.stopStream.
-    if (hidden) return (log.info(`${this.info.key}: stayed silent`), this.closer.discard(seg));
+    if (hidden) return (log.info(`${this.threadId}: stayed silent`), this.closer.discard(seg));
     const footer = (reason ? `⏹ ${reason} · ` : '') + this.statusLine(Date.now() - this.turnStart, false);
     const touched = this.touched;
     this.closer.finish(seg ?? this.segment(), footer, () => {
@@ -562,7 +562,7 @@ export class Session {
   private async below(post: (before?: Promise<unknown>) => Promise<void>) {
     const seg = this.silence.shown ? undefined : this.seg;
     this.rotate();
-    await post((seg?.close() ?? this.introducing)?.catch(() => {}));
+    await post(Promise.allSettled([seg?.close() ?? this.introducing, this.thread.echoed]));
   }
 
   /** Finalize the current message; the next output starts a new one below. */

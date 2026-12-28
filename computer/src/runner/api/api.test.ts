@@ -18,7 +18,7 @@ vi.mock('../harness/claude/mcp.js', () => ({ calvinServer: () => ({}) }));
 vi.mock('../../workspace.js', async (orig) => ({ ...(await orig<object>()), gitBranch: async () => 'main', gitDiff: async () => '' }));
 
 const BOB = { actor: { id: 'usr_bob', name: 'Bob', via: 'api' as const, client: 'test/1' }, member: 'usr_bob' };
-const OWNER = { slackUserId: 'U1', userId: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' };
+const OWNER = { id: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' };
 
 const cleanups: Array<() => unknown> = [];
 afterEach(async () => {
@@ -40,6 +40,7 @@ async function world(before?: (log: Awaited<ReturnType<typeof openLog>>) => void
   const suspended = { n: 0, idempotent: [] as boolean[] };
   const api = new SessionApi(log, t.sess, {
     owner: OWNER,
+    ownerSlackId: 'U1',
     suspend: () => {
       suspended.n++;
       suspended.idempotent.push(log.journal.idemGet(createHash('sha256').update('usr_ann|sessions.suspend|k-suspend').digest('hex')) !== undefined);
@@ -140,6 +141,100 @@ describe('SessionApi', () => {
     expect(w.of('message.received')).toHaveLength(1);
   });
 
+  // What the platform says could not be shown (029 S3): `host.record` with the lost call's key.
+  const PLATFORM = { actor: { id: 'platform', name: 'OpenComputer', via: 'api' as const, client: null }, member: 'platform' };
+  const failure = (kind: string, id: string | null, code: string | null) => ({ type: 'delivery.failed', data: { surfaceId: 'sf_0000000000000001', item: { kind, id }, code } });
+  const shared = (id: string) => ({ subagentId: null, attachment: { id, name: 'report.pdf', mimetype: 'application/pdf', bytes: 3, external: null }, caption: null, title: null, alt: null, callId: 'c1' });
+  const texts = (w: Awaited<ReturnType<typeof world>>) => w.sends().map((s) => (s as { v: { text: string; how: string } }).v);
+
+  it('a file that was not shown is told in the running turn, once; a lost reply waits for the next message; neither starts a turn', async () => {
+    const w = await world();
+    await w.call('turns.send', { input: 'go' });
+    w.log.append('attachment.shared', shared('att_1'), { turnId: w.of('turn.started')[0]!.turnId });
+    const lost = () => w.call('host.record', failure('file', 'att_1', 'file_too_large'), { ...PLATFORM, idempotencyKey: 'file.1' });
+    const seq = result(await lost()).seq;
+    expect(result(await lost()).seq).toBe(seq); // a repeat after a lost answer
+    result(await w.call('host.record', failure('message', w.of('turn.started')[0]!.turnId!, 'msg_too_long'), PLATFORM));
+    result(await w.call('host.record', failure('notice', null, 'is_archived'), PLATFORM));
+    expect(w.of('delivery.failed')).toHaveLength(3);
+    for (const e of w.of('delivery.failed')) assertEvent(e);
+    expect(texts(w).slice(1)).toEqual([{ text: 'Your file report.pdf did not reach the thread (file_too_large).', how: 'steer' }]);
+    await w.t.feed(w.T.first(), ...w.T.text('0', 'ok'), w.T.done());
+    result(await w.call('host.record', failure('card', 'cd_gone', null), PLATFORM));
+    expect(w.sends()).toHaveLength(2);
+    await w.call('turns.send', { input: 'next' });
+    expect(texts(w)[2]!.text).toBe('next\nPart of your reply did not reach the thread (msg_too_long); the person may not have seen it.\nA card of yours did not reach the thread.');
+  });
+
+  it('a runner that starts tells what no turn was told of, and nothing twice', async () => {
+    const w = await world((log) => {
+      const run = (id: string, during: () => void) => {
+        log.append('message.received', { input: 'x', ifBusy: 'queue', delivery: 'started', interruptedTurnIds: [], declinedAskIds: [], attachments: [], surfaceId: null }, { turnId: id, actor: ANN });
+        log.append('turn.started', { model: null, effort: null, mode: null, trigger: 'message', subagentId: null }, { turnId: id, actor: ANN });
+        during();
+        log.append('turn.completed', { text: 'ok', durationMs: 1, silent: false }, { turnId: id, actor: ANN });
+      };
+      const fail = (kind: string, id: string, code: string) => log.append('delivery.failed', failure(kind, id, code).data, { actor: PLATFORM.actor });
+      run('tn_0000000000a1', () => fail('message', 'tn_0000000000a1', 'told_with_a2'));
+      run('tn_0000000000a2', () => {
+        log.append('attachment.shared', shared('att_2'), {});
+        fail('file', 'att_2', 'told_as_a_steer');
+        fail('message', 'tn_0000000000a2', 'told_with_steer');
+        log.append('message.received', { input: 'more', ifBusy: 'steer', delivery: 'steered', declinedAskIds: [], interruptedTurnIds: [], attachments: [], surfaceId: null }, { turnId: 'tn_0000000000a2', actor: ANN });
+        fail('message', 'tn_0000000000a2', 'untold_reply');
+      });
+      fail('file', 'att_2', 'untold_file');
+    });
+    await w.t.settle();
+    expect(w.sends()).toHaveLength(0);
+    await w.call('turns.send', { input: 'hello' });
+    expect(texts(w)[0]!.text).toBe('hello\nPart of your reply did not reach the thread (untold_reply); the person may not have seen it.\nYour file report.pdf did not reach the thread (untold_file).');
+  });
+
+  it('two surfaces may both lose card.1, but the same surface cannot reuse the key for another card', async () => {
+    const w = await world();
+    const ctx = { ...PLATFORM, idempotencyKey: 'card.1' };
+    const f = failure('card', 'cd_a', null);
+    result(await w.call('host.record', f, ctx));
+    result(await w.call('host.record', { ...f, data: { ...f.data, surfaceId: 'sf_0000000000000002' } }, ctx));
+    expect((await w.call('host.record', failure('card', 'cd_b', null), ctx)).error?.code).toBe('idempotency_conflict');
+    expect(w.of('delivery.failed')).toHaveLength(2);
+    expect(w.sends()).toHaveLength(0);
+  });
+
+  it('one failed surface leaves the ask open for an app answer and tells the agent once', async () => {
+    const w = await world();
+    await w.call('turns.send', { input: 'go' });
+    w.t.gate('Bash', { command: 'ls' }, 'c1', 'tool');
+    await w.t.settle();
+    const askId = (w.of('ask.opened')[0]!.data as { ask: { id: string } }).ask.id;
+    const ctx = { ...PLATFORM, idempotencyKey: 'ask.' + askId };
+    const lost = () => w.call('host.record', failure('ask', askId, 'invalid_blocks'), ctx);
+    const [a, b] = await Promise.all([lost(), lost()]);
+    expect(result(a).seq).toBe(result(b).seq);
+    expect(w.of('delivery.failed')).toHaveLength(1);
+    expect(w.of('ask.closed')).toHaveLength(0);
+    expect(texts(w).slice(1)).toEqual([{ text: 'Your request did not reach the thread (invalid_blocks). It may still be answered elsewhere.', how: 'steer' }]);
+    const app = { ...ANN_CTX, actor: { ...ANN_CTX.actor, via: 'app' } };
+    expect(result(await w.call('asks.answer', { askId, answer: { decision: 'allow' } }, app)).ask.status).toBe('answered');
+    expect(w.of('ask.closed')).toHaveLength(1);
+  });
+
+  it('an ask nobody saw closes, and the call that waits on it is told so; one already answered stays so', async () => {
+    const w = await world();
+    await w.call('turns.send', { input: 'go' });
+    w.t.gate('Bash', { command: 'ls' }, 'c1', 'tool');
+    await w.t.settle();
+    const askId = (w.of('ask.opened')[0]!.data as { ask: { id: string } }).ask.id;
+    const lost = failure('ask', askId, 'invalid_blocks');
+    result(await w.call('host.record', { ...lost, data: { ...lost.data, noSurface: true } }, PLATFORM));
+    expect(w.of('ask.closed').map((e) => (e.data as { ask: object }).ask)).toEqual([expect.objectContaining({ id: askId, status: 'dismissed', closedBy: expect.objectContaining({ id: 'platform' }) })]);
+    expect(w.rec).toContainEqual({ decision: 'c1', d: { behavior: 'deny', message: 'This could not be shown to the person (invalid_blocks), so nobody answered it.' } });
+    result(await w.call('host.record', failure('ask', askId, 'late'), PLATFORM));
+    expect(w.of('ask.closed')).toHaveLength(1);
+    expect(w.sends()).toHaveLength(1);
+  });
+
   it('turns.send starts the turn the caller names; a Slack message goes to the runner\'s Slack handling, a Slack button to its prompt', async () => {
     const w = await world();
     const turnId = 'tn_0000000000zz';
@@ -148,20 +243,22 @@ describe('SessionApi', () => {
     expect(w.of('turn.started').at(-1)?.turnId).toBe(turnId);
     await w.t.feed(w.T.first(), ...w.T.text('0', 'hi'), w.T.done());
 
-    // A Slack message: only from the Slack actor, through `slack` with the turn it names.
+    // A Slack message: only from the Slack actor, through `said` with the turn it names.
     const heard: unknown[] = [];
-    (w.api as unknown as { o: { slack: unknown } }).o.slack = async (text: string, m: { userId: string }, from: { actor: { id: string }; turnId: string }) => {
-      heard.push([text, m.userId, from.actor.id, from.turnId]);
-      await w.t.sess.send(text, m.userId, [], undefined, from as never);
+    (w.api as unknown as { o: { said: unknown } }).o.said = async (text: string, said: { turn: { userId: string } }, from: { actor: { id: string }; turnId: string }) => {
+      heard.push([text, said.turn.userId, from.actor.id, from.turnId]);
+      await w.t.sess.send(text, said.turn.userId, [], undefined, from as never);
     };
     const SLACK = { actor: { id: 'usr_ann', name: 'Ann', via: 'slack', client: null }, member: 'usr_ann' };
-    const slack = { userId: 'U_ANN', ts: '1.2' };
+    const slack = { input: { authority: 'owner', as: 'slack-turn', turn: { userId: 'U_ANN', ts: '1.2' } } };
+    const press = (userId: string) => ({ ...SLACK, input: { authority: 'driver', as: 'slack-press', press: { userId, value: 'allow' } } });
     const t2 = 'tn_0000000000zy';
-    const b = result(await w.call('turns.send', { input: 'from slack', turnId: t2, slack }, SLACK));
+    const b = result(await w.call('turns.send', { input: 'from slack', turnId: t2 }, { ...SLACK, ...slack }));
     expect(heard).toEqual([['from slack', 'U_ANN', 'usr_ann', t2]]);
     expect(b.delivery).toBe('started');
     expect(b.turn.id).toBe(t2);
-    result(await w.call('turns.send', { input: 'not slack', slack }, BOB));
+    // Only the gateway says so, beside the params: a caller's own `slack` in them is refused.
+    expect((await w.call('turns.send', { input: 'not slack', slack: slack.input.turn }, BOB)).error).toMatchObject({ code: 'invalid_request' });
     expect(heard).toHaveLength(1);
 
     // A Slack button: the prompt its ask id names gets the click, for the person who pressed it.
@@ -169,9 +266,9 @@ describe('SessionApi', () => {
     const clicks: unknown[] = [];
     const askId = 'ak_0000000000aa';
     prompts.set(askId, { session: w.t.sess as never, asked: 'U_BOB', onAction: async (v, u) => void clicks.push([v, u]), onText: async () => {}, cancel: async () => {} });
-    const no = await w.call('asks.answer', { askId, slack: { userId: 'U_CAT', value: 'allow' } }, SLACK);
+    const no = await w.call('asks.answer', { askId }, press('U_CAT'));
     expect((no.error as { code: string }).code).toBe('not-asked');
-    result(await w.call('asks.answer', { askId, slack: { userId: 'U_BOB', value: 'allow' } }, SLACK));
+    result(await w.call('asks.answer', { askId }, press('U_BOB')));
     expect(clicks).toEqual([['allow', 'U_BOB']]);
     prompts.delete(askId);
   });
@@ -188,6 +285,64 @@ describe('SessionApi', () => {
     expect(c.find(([id]) => id !== q.turn.id)?.[1]).toMatchObject({ reason: 'interrupted', forced: false, text: 'on it' }); // what people saw stays on record
     await w.t.settle(10_000);
     expect(w.of('turn.cancelled')).toHaveLength(2);
+  });
+
+  it.each(['!stop', '!esc', 'retire'])('distinguishes %s from a harness failure during retirement', async (action) => {
+    const w = await world();
+    await w.call('turns.send', { input: 'job' });
+    await w.t.feed(w.T.first());
+    w.t.h.onInterrupt = () => w.t.h.push({ t: 'error', kind: 'network', message: 'connection lost' }, { t: 'turn_ended', reason: 'error', detail: 'error_during_execution' });
+    const stop = action === 'retire' ? w.t.sess.interrupt() : w.t.sess.command(action, 'U1');
+    await w.t.settle();
+    await stop;
+    if (action === 'retire') {
+      expect(w.of('turn.status_changed')).toHaveLength(0);
+      expect(w.of('turn.failed')[0]?.data).toMatchObject({ error: { code: 'model_stream_failed' } });
+      expect(w.of('turn.cancelled')).toHaveLength(0);
+    } else {
+      expect(w.of('turn.status_changed')).toMatchObject([{ actor: { id: 'usr_ann' }, data: { to: 'cancelling' } }]);
+      expect(w.of('turn.cancelled')).toHaveLength(1);
+      expect(w.of('turn.failed')).toHaveLength(0);
+    }
+  });
+
+  it.each(['answer', 'cancel'])('a partial answer has its own actor, separate from the later %s', async (end) => {
+    const w = await world();
+    await w.call('turns.send', { input: 'go' });
+    await w.t.feed(w.T.first(), ...w.T.tool('tu_q', 'AskUserQuestion', {}));
+    w.t.gate('AskUserQuestion', { questions: [{ question: 'Which?', options: [{ label: 'A' }] }, { question: 'Where?', options: [{ label: 'Paris' }] }] }, 'tu_q', 'question');
+    await w.t.settle();
+    await w.t.press('0.0', 'U2');
+    const id = (w.of('ask.opened')[0].data as { ask: { id: string } }).ask.id;
+    expect(w.of('ask.updated')).toMatchObject([{ actor: { id: 'U2' }, data: { ask: { given: { answers: [{ questionId: 'q0', choices: ['A'] }] } } } }]);
+    if (end === 'cancel') {
+      w.t.h.onInterrupt = () => w.t.h.push({ t: 'turn_ended', reason: 'interrupted' });
+      const stop = w.t.sess.command('!stop', 'U1');
+      await w.t.settle();
+      await stop;
+      expect(w.of('ask.closed')).toMatchObject([{ data: { ask: { status: 'interrupted', closedBy: null } } }]);
+      return;
+    }
+    const from = { actor: { id: 'usr_bob', name: 'Bob', via: 'slack', client: null }, turnId: 'tn_0000000000zy' };
+    const reply = w.t.sess.send('Lisbon', 'U2', [], true, from);
+    await w.t.settle();
+    await reply;
+    expect(w.of('message.received').at(-1)?.data).toMatchObject({ answeredAskId: id, declinedAskIds: [], messageId: from.turnId });
+    expect(w.of('ask.closed')).toMatchObject([{ data: { ask: { status: 'answered', closedBy: { id: 'usr_bob' } } } }]);
+  });
+
+  it.each(['', 'A'])('records only the typed words %j even when empty or matching an option', async (words) => {
+    const w = await world();
+    await w.call('turns.send', { input: 'go' });
+    await w.t.feed(w.T.first(), ...w.T.tool('tu_file', 'AskUserQuestion', {}));
+    w.t.gate('AskUserQuestion', { questions: [{ question: 'Which?', options: [{ label: 'A' }] }] }, 'tu_file', 'question');
+    await w.t.settle();
+    const from = { actor: { id: 'usr_ann', name: 'Ann', via: 'slack', client: null }, turnId: 'tn_0000000000zy' };
+    const reply = w.t.sess.send(words, 'U1', words ? [] : [{ name: 'a.txt', path: '/tmp/a.txt', mimetype: 'text/plain' }], true, from);
+    await w.t.settle();
+    await reply;
+    expect(w.of('message.received').at(-1)?.data).toMatchObject({ input: expect.stringMatching(/^\[Slack: from /), answeredAskId: expect.any(String) });
+    expect(w.of('ask.closed')).toMatchObject([{ data: { ask: { status: 'answered', answer: { answers: [{ text: words, choices: [] }] } } } }]);
   });
 
   it('an API answer resolves the Slack prompt: the gate gets the decision and the prompt message goes', async () => {

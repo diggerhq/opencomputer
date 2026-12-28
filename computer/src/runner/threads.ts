@@ -24,7 +24,8 @@ export const READ_THREAD_TOOL = 'mcp__calvin__read_thread';
 export const LINKS_TOOL = 'mcp__calvin__links';
 /** Tools that only read what the API already checked: they never ask for approval. */
 export const READ_TOOLS: readonly string[] = [READ_THREAD_TOOL, LINKS_TOOL];
-export const POST_THREAD_TOOL = 'mcp__calvin__post_thread';
+export { POST_THREAD_TOOL } from '../../contracts/slack/ask-prompts.js';
+import { POST_THREAD_TOOL } from '../../contracts/slack/ask-prompts.js';
 export const MAX_POST_CHARS = 4_000;
 const MAX_READ_CHARS = 60_000;
 /** A linked message is read with this many messages before it and after it. */

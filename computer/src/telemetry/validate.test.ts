@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SCHEMA_VERSION, tbTime, uuidv7 } from './envelope.js';
-import { checkEvent } from './validate.js';
+import { checkEvent, refusal } from './validate.js';
 
 const at = tbTime(Date.UTC(2026, 9, 12, 10, 0, 0, 123));
 const event = (over: Record<string, unknown> = {}) => ({
@@ -38,5 +38,17 @@ describe('checkEvent', () => {
     ['an infinite duration', { duration_ms: Number.POSITIVE_INFINITY }],
   ])('drops %s', (_, over) => {
     expect(checkEvent(event(over)).ok).toBe(false);
+  });
+});
+
+describe('refusal', () => {
+  it('names a record by its event (a turn row as turn) and the field before the reason; anything else is unknown', () => {
+    expect(refusal({ event_name: 'runner.launched' }, 'data.image: contains /')).toEqual({ event: 'runner.launched', field: 'data.image' });
+    expect(refusal({ turn_id: 'tn_1' }, 'outcome: not one of')).toEqual({ event: 'turn', field: 'outcome' });
+    expect(refusal({ event_name: 'Has Spaces/x' }, 'not a record')).toEqual({ event: 'unknown', field: 'unknown' });
+    expect(refusal('nope', 'x')).toEqual({ event: 'unknown', field: 'unknown' });
+    expect(refusal({ event_name: 'made.up' }, 'data.image: contains /')).toEqual({ event: 'unknown', field: 'data.unknown' });
+    expect(refusal({ event_name: 'runner.launched' }, 'data.made_up: contains /')).toEqual({ event: 'runner.launched', field: 'data.unknown' });
+    expect(refusal({ event_name: 'runner.launched' }, 'made_up: unknown field')).toEqual({ event: 'runner.launched', field: 'unknown' });
   });
 });

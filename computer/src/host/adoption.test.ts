@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { RunnerToHost, SessionReport } from '../protocol.js';
 import { adoption } from './adoption.js';
 
-const report = (forkPath: string): RunnerToHost => ({ t: 'report', report: { key: 'k', status: 'idle', forkPath } as SessionReport });
+const report = (forkPath: string): RunnerToHost => ({ t: 'report', report: { sessionId: 'k', status: 'idle', forkPath } as SessionReport });
 
 function setup(verify: boolean, complete = (p?: string) => p === '/done', timeoutMs = 1000) {
   const log: string[] = [];

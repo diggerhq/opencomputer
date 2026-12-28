@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createTelemetry } from '../telemetry/emitter.js';
-import type { HostToGateway } from '../protocol.js';
+import type { HostToGateway } from '../gateway-protocol.js';
 import { tokenSocketFor } from '../ipc.js';
 import { freshTokenDir, tokenRelay } from './tokens.js';
 
@@ -47,7 +47,7 @@ describe('token relay', () => {
       });
     try {
       expect(await ask({ repos: ['acme/widgets.git'] })).toMatchObject({ token: 'ghs_h' });
-      expect(asked).toEqual([expect.objectContaining({ repos: ['acme/widgets.git'], sessionKey: undefined })]);
+      expect(asked).toEqual([expect.objectContaining({ repos: ['acme/widgets.git'] })]);
       expect(await ask({ repos: ['acme/widgets', 'acme/other'] })).toEqual({ error: 'not a repository of this workspace' });
       expect(await ask({})).toEqual({ error: 'not a repository of this workspace' });
       expect(await ask({ repos: 'acme/widgets' })).toEqual({ error: 'not a repository of this workspace' });
@@ -82,7 +82,7 @@ describe('token relay', () => {
       });
     try {
       expect(await ask(socket, { kind: 'thread-mirror', repos: ['Acme/Widgets'] })).toMatchObject({ token: 't_thread-mirror' });
-      expect(asked).toEqual([expect.objectContaining({ kind: 'thread-mirror', repos: ['acme/widgets'], sessionKey: undefined })]);
+      expect(asked).toEqual([expect.objectContaining({ kind: 'thread-mirror', repos: ['acme/widgets'] })]);
       expect(await ask(socket, { kind: 'thread-mirror', repos: ['acme/other'] })).toEqual({ error: 'not a repository of this workspace' });
       expect(await ask(socket, { kind: 'thread-mirror' })).toEqual({ error: 'not a repository of this workspace' });
       expect(await ask(socket, { kind: 'thread-mirror', repos: ['acme/widgets', 'acme/widgets'] })).toEqual({ error: 'a thread mirror is for one repository' });
