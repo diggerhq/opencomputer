@@ -48,6 +48,7 @@ import {
 import { cronProblem } from "../cron.js";
 import { OUTCOME_EVENT_TYPES } from "../protocol.js";
 import {
+  besideHosts,
   parseDeploymentRegion,
   SUPPORTED_REGIONS,
   regionHeaders,
@@ -880,7 +881,7 @@ async function operatorComputer(
   if (admin instanceof Response) return admin;
   const namespace = env.COMPUTERS as DurableObjectNamespace<ComputerDurableObject> | undefined;
   if (!namespace) return problem(503, "not_configured", "Computers are not configured");
-  const computer = namespace.getByName(admin.accountId);
+  const computer = besideHosts(namespace, admin.accountId, env);
   if (action === "status") {
     const status = await computer.operatorStatus(admin.accountId);
     return status ? json(status) : problem(404, "no_computer", "This organization has no computer");

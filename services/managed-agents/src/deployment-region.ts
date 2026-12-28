@@ -106,6 +106,22 @@ export interface HostRegionEnv {
   AZURE_COMPUTER_REGION?: string;
 }
 
+/** A Durable Object namespace as a Worker here binds it: all of it, or the methods it calls. */
+interface ByName<S> {
+  getByName(name: string, options?: DurableObjectNamespaceGetDurableObjectOptions): S;
+}
+
+/**
+ * A stub by name, its object made beside the hosts if this is the first time anything reaches it.
+ * The only way a stub of a Computer, a Live or a thread writer is made, in every Worker that binds one:
+ * the hint counts once, at the first `get`, and an object made without it stays where it fell
+ * (test/deployment-region.test.ts holds the rule).
+ */
+export function besideHosts<S>(namespace: ByName<S>, name: string, env: HostRegionEnv): S {
+  const placement = hostPlacement(env);
+  return placement ? namespace.getByName(name, placement) : namespace.getByName(name);
+}
+
 /** `getByName` options placing a new object beside the hosts. */
 export function hostPlacement(
   env: HostRegionEnv,

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { orgOf, logOf, liveOf } from "../src/actors/addresses.js";
+import { computerOf, orgOf, logOf, liveOf } from "../src/actors/addresses.js";
 import type { ComputerEdgeEnv } from "../src/actors/computer/config.js";
 import type { ComputerApiStub } from "../src/http/api/dispatch.js";
 import { timedActors, type RequestFacts } from "../src/http/api/request-facts.js";
@@ -54,6 +54,13 @@ describe("timedActors", () => {
     await run();
     await all;
     expect(f.doMs).toBe(40);
+  });
+
+  it("passes a location hint through to the namespace", () => {
+    const getByName = vi.fn(() => ({}));
+    const { env } = timed({ COMPUTERS: { getByName }, AZURE_COMPUTER_REGION: "eastus" }, facts());
+    computerOf(env, "o");
+    expect(getByName).toHaveBeenCalledWith("o", { locationHint: "enam" });
   });
 
   it("leaves LIVE, and a binding the deployment lacks, as they are", () => {
