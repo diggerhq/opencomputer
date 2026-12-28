@@ -149,7 +149,10 @@ export class ThreadFeed {
       .bound(shown[0]!.thread, sessionId)
       .then(
         (id) => {
-          if (this.claiming.get(sessionId) === mine) this.claiming.delete(sessionId);
+          // The outbox asked meanwhile and its writer has the `open` and what was kept (`again`): a second `open` here
+          // would come after a later turn's, and put this turn's title and facts back.
+          if (this.claiming.get(sessionId) !== mine) return;
+          this.claiming.delete(sessionId);
           // The session holds no thread: no writer shows it, and nothing is owed.
           if (!id) {
             for (const surface of mine.opens.keys()) this.deps.settled(sessionId, surface);
@@ -223,7 +226,7 @@ export class ThreadFeed {
     // What was heard while no writer was fed, after the `open` and before the session's frames are fed from the row.
     const out = this.claiming.get(sessionId);
     if (out && !this.shown.get(sessionId)) {
-      if (!out.asking) this.claiming.delete(sessionId);
+      this.claiming.delete(sessionId);
       this.caught(sessionId, id, out);
       const { held } = out;
       if (held && (held.epoch !== open.epoch || held.seq > (open.seq ?? 0))) this.say(sessionId, id, "committed", (w) => w.committed({ session: sessionId, epoch: held.epoch, seq: held.seq }));

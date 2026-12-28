@@ -16,7 +16,7 @@ const spec = { channel: "C1", threadTs: thread.ts, teamId: "T1", key: "T1:C1:170
 
 const W = "w".repeat(64);
 
-function world(o: { row?: string | null; own?: typeof own | null; fail?: boolean | string[]; writer?: string | null; bound?: string | null | Error | (string | null | Error)[] } = {}) {
+function world(o: { row?: string | null; own?: typeof own | null; fail?: boolean | string[]; writer?: string | null; bound?: string | null | Error | (string | null | Error | Promise<string | null>)[] } = {}) {
   const said: { writer: string; what: string; input: unknown }[] = [];
   const waited: Promise<unknown>[] = [];
   const kept: [string, string][] = [];
@@ -41,6 +41,7 @@ function world(o: { row?: string | null; own?: typeof own | null; fail?: boolean
       asked.push([thread, session]);
       const answer = answers ? answers.shift() : (o.bound as string | null | Error | undefined);
       if (answer instanceof Error) throw answer;
+      if (answer instanceof Promise) return answer;
       return answer ?? null;
     },
     keep: (session, writer) => void kept.push([session, writer]),
@@ -218,6 +219,22 @@ describe("the Computer's thread feed", () => {
     ]);
     expect(w.slots.size).toBe(0);
     expect(w.owed.length).toBe(1);
+  });
+
+  it("the outbox opens while the claim is still out: the claim's late answer opens nothing more, and a later turn's title stands", async () => {
+    let answer!: (id: string) => void;
+    const w = world({ bound: [new Promise<string | null>((resolve) => (answer = resolve)), W] });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+    await w.feed.again("cs_1", null, w.owed[0]!.open);
+    w.slots.clear(); // the outbox drops what it sent
+    // The next turn finds the writer in the row.
+    w.feed.open("cs_1", { ...spec, title: "Second" } as CalvinSessionSpec, [slack], { epoch: 2, lastSeq: 9 }, W);
+    answer(W);
+    await w.settle();
+    expect(w.said.map((s) => [s.what, (s.input as ThreadOpen).seq, (s.input as ThreadOpen).about.title])).toEqual([
+      ["open", 4, "A thread"],
+      ["open", 9, "Second"],
+    ]);
   });
 
   it("the first `open` starts at the first turn nobody was shown: a later turn's names the owed one's place", async () => {
