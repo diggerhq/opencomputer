@@ -216,6 +216,18 @@
    }
   },
   {
+   "at": 1080,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
    "at": 1160,
    "in": "source",
    "what": {
@@ -468,6 +480,7 @@
       "answer": null,
       "approval": null,
       "question": {
+       "callId": "tu_q",
        "questions": [
         {
          "id": "q0",
@@ -651,6 +664,7 @@
       },
       "approval": null,
       "question": {
+       "callId": "tu_q",
        "questions": [
         {
          "id": "q0",
@@ -817,6 +831,18 @@
      "input": 1000,
      "cacheRead": 200
     }
+   }
+  },
+  {
+   "at": 5040,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
    }
   },
   {

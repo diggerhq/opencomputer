@@ -7,10 +7,12 @@
 // that holds the clock, as a writer on the platform would hold it. Beside the
 // journal it is given the two records the journal lacks for these fixtures
 // (replay.test.ts, FACTS): where a model call began to answer, where
-// reasoning began; and the harness's word for a failed turn.
+// reasoning began; and the Slack name of who pressed a button, which the
+// interaction brings (design 029, S5).
 //
-// FOLDED names the fixtures that are equal today; the others wait for the
-// part of the fold that shows them (thread-fold.ts says which).
+// FOLDED names the fixtures that are equal today. `notice-command` is not
+// among them and will not be: a command's answer is not the machine's to
+// report (design 029); what the command changed is in the journal.
 
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -26,7 +28,7 @@ import type { Entry, Fixture } from './record.js';
 
 const DIR = path.join(import.meta.dirname, 'fixtures');
 const READS = new Set(['conversations.info', 'users.info', 'auth.test']);
-const FOLDED = new Set((process.env.FOLDED ?? 'append-refused,approval,background-agent,card,channel,compaction,file,interrupted,multi-block,normal,paywall,question,requests,rotation,silent,steer-taken,stream-refused-once,stream-unavailable,subagent-tools,tool-across-request,tool-only,unaddressed-spoken').split(','));
+const FOLDED = new Set((process.env.FOLDED ?? 'append-refused,approval,approval-stopped,inline-steer,notice-failure,question-partial,steer-held,background-agent,card,channel,compaction,file,interrupted,multi-block,normal,paywall,question,requests,rotation,silent,steer-taken,stream-refused-once,stream-unavailable,subagent-tools,tool-across-request,tool-only,unaddressed-spoken').split(','));
 /** The session the fixtures were recorded in (api/testing.ts). */
 const CWD = '/tmp/calvin-golden/work';
 /** Where the fixtures' session is in Slack: a thread, or a code channel. */
@@ -76,7 +78,7 @@ function run(fx: Fixture): Call[] {
     const out = step(f, { ...input, at } as FoldInput);
     for (const c of out.calls) {
       const person = c.person ?? 'U1';
-      const { method, args } = c.to === 'channel' ? barCall(place(fx).channel, c.bar) : c.to === 'file' ? fileCalls(c.file, place(fx), c.op === 'share' ? c.slack : '')[c.op === 'upload' ? 0 : 1] : c.to === 'session' ? statusCall({ ...place(fx), title: 'golden', userId: person }, c.status) : messageCall({ ...place(fx), recipientUserId: person, recipientTeamId: 'T1' }, c.intent, c.status);
+      const { method, args } = c.to === 'thread' ? { method: 'chat.postMessage', args: { channel: place(fx).channel, ...('threadTs' in place(fx) ? { thread_ts: (place(fx) as { threadTs: string }).threadTs } : {}), text: c.text } } : c.to === 'channel' ? barCall(place(fx).channel, c.bar) : c.to === 'file' ? fileCalls(c.file, place(fx), c.op === 'share' ? c.slack : '')[c.op === 'upload' ? 0 : 1] : c.to === 'session' ? statusCall({ ...place(fx), title: 'golden', userId: person }, c.status) : messageCall({ ...place(fx), recipientUserId: person, recipientTeamId: 'T1' }, c.intent, c.status);
       made.push({ at, method, args });
       const k = (nth.get(method) ?? 0) + 1;
       nth.set(method, k);
@@ -107,7 +109,6 @@ function run(fx: Fixture): Call[] {
     }
   };
 
-  const told = fx.entries.flatMap((e) => ('in' in e && e.in === 'source' && 't' in e.what && e.what.t === 'turn_ended' ? [{ at: e.at, detail: e.what.detail }] : []));
   let end = 0;
   let pressed: string | undefined;
   // A subagent as its buttons name it: the harness's task id, where the journal has its own id.
@@ -120,19 +121,13 @@ function run(fx: Fixture): Call[] {
     if (e.in === 'source') {
       const s = e.what;
       if ('act' in s && s.act === 'press') pressed = s.user;
-      // A card the agent posted: the journal has no event for it yet.
-      if ('act' in s && s.act === 'card') give(e.at, { type: 'record', record: { t: 'card', ...(toSlack(s.spec as Parameters<typeof toSlack>[0]) as { text: string; blocks: Block[] }) } }, false);
       if (!('t' in s)) continue;
       if (s.t === 'request' && s.phase === 'first_token') give(e.at, { type: 'record', record: s as Heard }, false);
       if (s.t === 'block' && s.phase === 'start' && s.kind === 'thinking') began(r, s.id), give(e.at, { type: 'record', record: s as Heard }, false);
       continue;
     }
     const x = e.in === 'event' ? e.event : e.delta;
-    for (const input of read(r, x)) {
-      if (input.type === 'record' && input.record.t === 'turn_ended' && input.record.reason === 'error') {
-        const near = [...told].sort((a, b) => Math.abs(a.at - e.at) - Math.abs(b.at - e.at))[0];
-        if (near) input.record.detail = near.detail;
-      }
+    for (const input of read(r, x, { card: (spec) => toSlack(spec as Parameters<typeof toSlack>[0]) as { text: string; blocks: Block[] } })) {
       // Who answered, as Slack names them: the journal has the account's name.
       if (input.type === 'record' && input.record.t === 'ask_closed' && pressed) input.record.by = `name-${pressed}`;
       if (input.type === 'record' && input.record.t === 'task') {

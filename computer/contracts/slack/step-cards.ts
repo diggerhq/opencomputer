@@ -97,3 +97,8 @@ export function fmtDuration(ms: number) {
   const s = Math.round(ms / 1000);
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s`;
 }
+
+/** A message sent mid-turn that still waits behind a running step after this long is told so. */
+export const HELD_STEER_MS = 8_000;
+/** What the thread says of a message held behind a step running for `ms`. */
+export const stillIn = (title: string, ms: number) => `Still in \`${title}\` (${fmtDuration(ms)}). I'll read your message when it finishes; start a message with \`!!\` to stop it now.`;
