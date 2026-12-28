@@ -47,6 +47,7 @@ export const LIVE = new Set([
   'calvin-api-freshness-p95',
   'calvin-delivery-bot-failed',
   'calvin-delivery-rules-failing',
+  'calvin-outside-telemetry-healthz',
 ]);
 
 // What a firing rule asks of the bot: `now`, production is broken for someone; `later`, a trend to read in the day.

@@ -2087,6 +2087,75 @@
             "team": "calvin",
             "route": "person"
           }
+        },
+        {
+          "uid": "calvin-outside-telemetry-healthz",
+          "title": "Telemetry collector unhealthy (outside check)",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 300,
+                "to": 0
+              },
+              "datasourceUid": "grafanacloud-infinity",
+              "model": {
+                "refId": "A",
+                "type": "json",
+                "source": "url",
+                "format": "table",
+                "parser": "backend",
+                "url": "https://telemetry.opencomputer.dev/healthz",
+                "url_options": {
+                  "method": "GET"
+                },
+                "root_selector": "",
+                "columns": [],
+                "summarizeExpression": "count(ok)"
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last"
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "lt",
+                      "params": [
+                        1
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "5m",
+          "annotations": {
+            "summary": "https://telemetry.opencomputer.dev/healthz has not answered 200 for 5 minutes. A 503 names the missing secrets; hosts keep their spools and retry, so nothing is lost until disks fill.",
+            "description": "Runbook: serverless-agents-ws work/216, Track 1 note on the collector."
+          },
+          "labels": {
+            "team": "calvin",
+            "email": "true"
+          }
         }
       ]
     }
