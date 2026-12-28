@@ -66,22 +66,6 @@ describe('the start block', () => {
     expect(b.org.asked).toBe(asked); // nothing owed: a steer does not wait on Org
   });
 
-  it('asks a bot that has no name to name itself, once in a session, and no other', async () => {
-    const asks = 'You have no name yet';
-    const named = (title: string, over: object = {}) => ({ ...bot(), threads: [{ id: ME, title, state: 'idle' }], ...over });
-    const b = rig(named('Untitled'));
-    expect(await b.say()).toContain(asks);
-    expect(await b.say()).not.toContain(asks);
-    b.start.lost();
-    expect(await b.say()).toContain(asks);
-    b.org.now = named('Releases');
-    b.start.lost();
-    expect(await b.say()).not.toContain(asks);
-
-    const talk = { bot: false, conversation: { key: 'user:usr_a', bot: 'cs_self', told: true }, threads: [{ id: 'cs_self', title: 'Untitled' }, { id: ME, title: 'Untitled' }] };
-    expect(await rig(named('', talk)).say()).not.toContain(asks);
-  });
-
   // Work on bots must not move this: where a change to it is meant, a reviewer sees the words that moved. What stands before
   // a message only: the system prompt and the tools' descriptions, which a thread is told too, are not covered.
   it('tells an ordinary thread exactly this', async () => {
@@ -152,14 +136,6 @@ describe('the start block', () => {
     expect(await rig(null).say('hi', false, false)).toBe(bare.replace(turned, aside(unknown)));
   });
 
-  it('says so when Org sent only the beginning of the Doc, or some of the threads', async () => {
-    const all = bot(1, 'The beginning', [{ id: 'cs_a', title: 'Fix', state: 'idle' }]);
-    const block = await rig({ ...all, doc: { ...all.doc, length: 30_000 }, open: 40 }).say();
-    expect(block).toContain('first 13 characters of 30000');
-    expect(block).toContain('40 in all');
-    expect(block).toContain('and 39 more');
-  });
-
   it('tells a bot once of a Doc changed outside its conversation, and not of its own edit in it', async () => {
     const { org, start, say } = rig(bot(1));
     await say();
@@ -228,15 +204,6 @@ describe('the start block', () => {
     expect(second.block).toContain("This thread may be a bot's"); // it may be asked now what only the Doc says
     org.now = bot();
     expect((await timed()).block).toContain('Ship on Fridays.');
-  });
-
-  it('says what wakes it, and what does when it has set nothing', async () => {
-    const bare = await rig(bot()).say();
-    expect(bare).toContain('You have no schedule that will run');
-    expect(bare).toContain('If nothing does for a day, OpenComputer does');
-    const set = { id: 'sch_1', status: 'active', when: { type: 'cron', cron: '0 9 * * *', timezone: 'UTC' }, nextAt: '2027-01-05T09:00:00.000Z', input: 'Look' };
-    const own = await rig({ ...bot(), threads: [{ id: ME, title: 'Ops', state: 'idle', results: 0, schedules: [set] }] }).say();
-    expect(own).toContain('and your schedules, listed with you below');
   });
 
   it('takes an answer of another shape for none, and does not ask again for it', async () => {

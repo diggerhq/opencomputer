@@ -58,11 +58,11 @@ export class Unmarking {
   }
 }
 
-/** Where the SILENT that may yet end `s` begins, with the space before it; its length when none can. */
+/** Where the SILENT that may yet end `s` begins, with the space before it: that space alone, when only it is there yet. */
 function mayEnd(s: string): number {
   const at = s.lastIndexOf(SILENT[0]);
   const last = at < 0 ? '' : s.slice(at);
-  return last && (SILENT.startsWith(last) || last.trimEnd() === SILENT) ? s.slice(0, at).trimEnd().length : s.length;
+  return (last && (SILENT.startsWith(last) || last.trimEnd() === SILENT) ? s.slice(0, at) : s).trimEnd().length;
 }
 
 /** Calls the words before are still the reply after. */

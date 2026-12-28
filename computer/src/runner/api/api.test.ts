@@ -107,8 +107,8 @@ describe('SessionApi', () => {
     await w.t.feed(w.T.first(), ...block('0', 'a ', SILENT.slice(0, 3)), ...block('0', 'b\n', SILENT.slice(0, 4), SILENT.slice(4)), ...block('0', SILENT), w.T.done());
     const completed = w.of('message.completed').map((e) => e.data as { blockId: string; text: string });
     expect(completed.map((c) => c.text)).toEqual([`a ${SILENT.slice(0, 3)}`, 'b']);
-    // Nothing empty is streamed, and what was held back at a block's end is in its `message.completed`.
-    expect(got.filter((d) => d.type === 'message.delta').map((d) => d.data)).toMatchObject([{ blockId: completed[0]!.blockId, text: 'a ' }, { blockId: completed[1]!.blockId, text: 'b\n' }]);
+    // Nothing empty is streamed, and what was held back at a block's end (the space before a marker too) is in its `message.completed`.
+    expect(got.filter((d) => d.type === 'message.delta').map((d) => d.data)).toMatchObject([{ blockId: completed[0]!.blockId, text: 'a' }, { blockId: completed[1]!.blockId, text: 'b' }]);
     sub.close();
   });
 

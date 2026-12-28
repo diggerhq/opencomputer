@@ -11,16 +11,19 @@
 //   word while the copy continues, become one WITHHELD marker.
 // Paraphrase and translation pass: they need a model to catch.
 //
-// Streaming holds back the last SHINGLE + RUN - 1 words, which is exactly
-// what a leak covers when it is first detected, so nothing of it is posted.
+// Streaming holds back the words that could still turn out to be a leak: the
+// longest end of the text that a copy could begin with, at most one word short
+// of the SHINGLE + RUN - 1 a leak covers when it is first detected, so nothing
+// of it is posted. Ordinary text matches a word or two at a time, and waits no
+// longer than that.
 // Each delta is scanned once; a run of MAX_TOKEN characters without
 // whitespace (a minified line, base64) is passed on as one word, so cost stays
 // linear and a blob is never held to the end of its block.
 //
 // main.ts makes the one PromptGuard (SP_PROMPT_GUARD=off disables it, for a
 // deployment that works on Calvin itself): the Slack client redacts every call
-// with it, and Session filters streamed text through `stream()` ahead of the
-// secrets filter, since the client only sees streamed text a chunk at a time.
+// with it, and Session filters what the model writes through `stream()` ahead
+// of the secrets filter (display.ts), since its readers see a chunk at a time.
 
 import { CANARY, SYSTEM_APPEND } from './system-prompt.js';
 
@@ -33,12 +36,12 @@ const MAX_TOKEN = 2000;
 const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 const canaryNorm = norm(CANARY);
 
-/** Every SHINGLE-word run of `texts`, normalized. */
+/** Every SHINGLE-word run of `texts`, normalized, and every beginning of one: what a copy may have come to so far. */
 export function shingles(texts: string[]): Set<string> {
   const set = new Set<string>();
   for (const t of texts) {
     const words = t.split(/\s+/).map(norm).filter(Boolean);
-    for (let i = 0; i + SHINGLE <= words.length; i++) set.add(words.slice(i, i + SHINGLE).join(' '));
+    for (let i = 0; i + SHINGLE <= words.length; i++) for (let n = 1; n <= SHINGLE; n++) set.add(words.slice(i, i + n).join(' '));
   }
   return set;
 }
@@ -85,11 +88,19 @@ export function guardStream(set: Set<string>, onTrip: (words: number) => void = 
     } else for (let i = held.length - 1; i >= 0 && (i === held.length - 1 || !held[i].word); i--) held[i].cut = true;
   };
 
+  /** How many of the last words a leak found later could still cover: once one is found, all that a longer copy would. */
+  const undecided = () => {
+    if (streak) return Math.min(SHINGLE + streak - 1, HOLD - 1);
+    let n = Math.min(window.length, SHINGLE - 1);
+    while (n && !set.has(window.slice(-n).join(' '))) n--;
+    return n;
+  };
+
   const emit = (all: boolean) => {
     let words = 0;
     let keep = held.length;
     if (!all)
-      while (keep > 0 && words < HOLD) {
+      for (const wait = undecided(); keep > 0 && words < wait; ) {
         keep--;
         if (held[keep].word) words++;
       }
@@ -155,10 +166,10 @@ export class PromptGuard {
     return g.push(s) + g.flush();
   }
 
-  /** One session's streamed-text filter, shaped like SessionSecrets.filter. */
-  stream(): (text: string, end: boolean) => string {
+  /** A filter for one stream of text; `end` gives up what it holds. `counted: false` for text that already passed one (a block's whole record after its deltas). */
+  stream(counted = true): (text: string, end: boolean) => string {
     if (!this.enabled) return (t) => t;
-    const g = guardStream(this.shingles(), (n) => this.onTrip(n, 'stream'));
+    const g = guardStream(this.shingles(), counted ? (n) => this.onTrip(n, 'stream') : undefined);
     return (text, end) => (end ? g.push(text) + g.flush() : g.push(text));
   }
 }

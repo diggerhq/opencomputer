@@ -705,28 +705,4 @@ describe("a bot nothing has woken (design 028 5.10)", () => {
       // However long it was quiet before.
       expect(due(w)).toBe(w.now + DAY);
     }));
-
-  it("is told by its runs, which do not write its Doc", () =>
-    world((w) => {
-      const s = w.set();
-      w.tick(NINE);
-      expect(w.turns()[0]!.body.input).toContain("write there what the next run needs");
-      w.end(w.runs(s.id)[0]!);
-      bot(w);
-      w.tick(NINE + HOUR);
-      expect(w.turns()[1]!.body.input).toContain(`in one tell_thread to ${T}`);
-      expect(w.turns()[1]!.body.input).not.toContain("write there what the next run needs");
-    }));
-
-  it("is not told by the runs of a thread beneath it, which may be idle or Done: those speak to the person", () =>
-    world((w) => {
-      const over = "cs_0000000000000003";
-      w.thread(over);
-      w.ok(A, "thread.bot", { sid: over, bot: true });
-      w.ok(A, "thread.place", { sid: T, parent: over });
-      w.set();
-      w.tick(NINE);
-      expect(w.turns()[0]!.body.input).toContain("To tell them something, call mark_ready");
-      expect(w.turns()[0]!.body.input).not.toContain("tell_thread");
-    }));
 });

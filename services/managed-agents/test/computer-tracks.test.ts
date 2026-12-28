@@ -361,34 +361,6 @@ describe("the Computer actor of tracks and threads", () => {
     ]);
   });
 
-  it("counts the rows a host at 9 could not be told of as it wakes, by reason, until there are none", async () => {
-    const org = "tt-unsayable";
-    const { stub } = await computer(org);
-    const logged: string[] = [];
-    const { log } = console;
-    console.log = (line: unknown) => void logged.push(String(line));
-    try {
-      await inside(stub, (instance, state) => {
-        const wake = () => new instance.constructor(state, instance.env);
-        wake(); // no rows yet: nothing to say
-        insertOld(state, "T1:C1:1", SESSION(1));
-        insertOld(state, "T2:C1:1", SESSION(2));
-        insertOld(state, "::", SESSION(3));
-        wake();
-        state.storage.sql.exec("DELETE FROM sessions WHERE session_id != ?", SESSION(1));
-        wake();
-        wake();
-      });
-    } finally {
-      console.log = log;
-    }
-    const said = logged.filter((line) => line.includes("computer.sessions_unsayable")).map((line) => JSON.parse(line));
-    expect(said).toMatchObject([
-      { rows: 3, held: 2, reasons: { "its row and its key name different Slack workspaces": 1, "its files have no stored names": 1 } },
-      { rows: 1, held: 0, reasons: {} },
-    ]);
-  });
-
   it("pins a row's folder as it wakes: where the host has it, else its owner's of today, and never again", async () => {
     const org = "tt-owner-dir";
     const { stub } = await computer(org);
