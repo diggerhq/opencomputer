@@ -275,7 +275,8 @@ export class Feed {
     return new Show(saved, {
       hold,
       send: (call) => this.send(call, life),
-      gave: () => life === this.life && this.settle(),
+      // One that was given up still says so: the answer of its last close is what takes it out of what is kept.
+      gave: () => (life === this.life || this.left.has(life)) && this.settle(),
       now: this.now,
     });
   }
@@ -393,7 +394,7 @@ export class Feed {
         const open = this.open;
         this.open = [];
         // A reset answers a place below the one asked for, and this object's first read asks for the one kept:
-        // the fold is given up, and its messages stand as they are.
+        // the fold is given up, and its messages are closed with the text that was kept.
         if ("reset" in page) return this.reset(page.reset);
         if (open.length && page.epoch > this.epoch) this.o.turned?.("epoch", open);
         this.event(() => {
@@ -555,7 +556,7 @@ export class Feed {
   private close(owed: Saved): void {
     const life = ++this.life;
     this.left.add(life);
-    this.gone.set(life, new Show(owed, { send: (call) => this.send(call, life), now: this.now }));
+    this.gone.set(life, new Show(owed, { send: (call) => this.send(call, life), gave: () => this.settle(), now: this.now }));
   }
 
   /** Begin a Show from `kept`; the one before it sends and hears nothing more, unless it was given up (`leave`). */
