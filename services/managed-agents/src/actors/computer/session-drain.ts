@@ -659,6 +659,21 @@ export class ComputerSessionsApi {
   }
 
   /**
+   * A thread's writer says what Slack would not show (contract.ts `record`): the host's writer appends it. Sent to a
+   * host that is there and never wakes one; the host's code is the answer, unchanged, for the caller to try again by.
+   */
+  async record(lost: { idempotencyKey: string; params: { sessionId: string; type: "delivery.failed"; data: Record<string, unknown> } }): Promise<string | undefined> {
+    const { sessionId } = lost.params;
+    const outcome = await this.ask({
+      t: "api", id: crypto.randomUUID(), sessionId, method: "host.record", params: lost.params,
+      actor: { id: "platform", name: null, via: "system", client: null },
+      member: "platform",
+      idempotencyKey: lost.idempotencyKey,
+    });
+    return outcome.error?.code;
+  }
+
+  /**
    * Spec 36.3, called only by the session's SessionLog (its owed `drain`): the session's drain is owed here,
    * on the shared outbox, and run. Resolves when the waiting entries were delivered, or wait for the host.
    */

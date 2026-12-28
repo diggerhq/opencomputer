@@ -1150,6 +1150,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return { settings, people, links };
   }
 
+  async record(lost: Parameters<ComputerRpc["record"]>[0]): Promise<string | undefined> {
+    return this.api.record(lost);
+  }
+
   async slackThreadRan(key: string): Promise<boolean> {
     return this.api.rowByKey(key)?.originType === "slack";
   }
