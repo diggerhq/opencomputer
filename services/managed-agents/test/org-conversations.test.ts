@@ -369,6 +369,44 @@ describe("a bot's conversations", () => {
       sql.exec("UPDATE session SET done_at = 5 WHERE id = ?", mine);
       await org.alarm();
       expect(ended()).toEqual([false, false]);
+      // And so does Reopen asked of it, though its bot was open already.
+      sql.exec("UPDATE session SET done_at = 5 WHERE id = ?", mine);
+      await run("thread.reopen", { sid: mine });
+      expect(ended()).toEqual([false, false]);
+    });
+  });
+
+  it("undoes a Reopen from beneath a conversation, and under `rest` leaves what a Done closed on a conversation it leaves ended", async () => {
+    await withActor("conv-beneath", async (org, _fakes, sql) => {
+      const a = member("usr_a", "conv-beneath");
+      const run = async (name: string, args: Record<string, unknown>) => {
+        const r = await org.mutate(a, { name: name as never, args, idem: crypto.randomUUID() });
+        expect(r).not.toHaveProperty("error");
+        return (r as { opId: string }).opId;
+      };
+      const ended = (...ids: string[]) => ids.map((id) => row(sql, id).done_at !== null);
+      await org.createSession(a, { id: BOT, bot: true });
+      const mine = conversationId(BOT, personKey("usr_a"));
+      // Nothing is placed beneath a conversation (placement.ts), so this one is put there as a row: Reopen and Undo hold all the same.
+      await org.createSession(a, { id: UNDER });
+      sql.exec("UPDATE session SET parent_session = ?, audience = ?, writers = ? WHERE id = ?", mine, row(sql, BOT).audience, row(sql, BOT).writers, UNDER);
+
+      // Reopened from beneath, the conversation is open because its bot is: a plain Undo ends all three again.
+      await run("thread.done", { sid: BOT });
+      const opened = await run("thread.reopen", { sid: UNDER });
+      expect(ended(BOT, mine, UNDER)).toEqual([false, false, false]);
+      await run("undo", { opId: opened });
+      expect(ended(BOT, mine, UNDER)).toEqual([true, true, true]);
+      await run("thread.reopen", { sid: UNDER });
+
+      // A Done closes a question open in the conversation. The bot's row changes after; Undo of the rest opens the thread
+      // beneath and leaves the bot ended, its conversation with it, and the question closed.
+      sql.exec("INSERT INTO need (id, session_id, what, options, state, at_seq, created_at, version, audience) VALUES ('need_1', ?, 'Which?', '[]', 'open', 4, 5, 1, 'org')", mine);
+      const done = await run("thread.done", { sid: BOT });
+      sql.exec("UPDATE session SET outcome = 'since' WHERE id = ?", BOT);
+      await run("undo", { opId: done, resolution: "rest" });
+      expect(ended(BOT, mine, UNDER)).toEqual([true, true, false]);
+      expect(sql.exec("SELECT state FROM need WHERE id = 'need_1'")[0]).toEqual({ state: "void" });
     });
   });
 
@@ -393,7 +431,7 @@ describe("a bot's conversations", () => {
       // Its owner's alone again, and a bot again; then the Undo undone, which would replay the sharing with everyone.
       expect(await org.patchSession(a, BOT, { access: { mode: "owner", people: [] } })).not.toHaveProperty("error");
       await run("thread.bot", { sid: BOT, bot: true });
-      await org.mutate(a, { name: "undo", args: { opId: undone }, idem: crypto.randomUUID() });
+      await run("undo", { opId: undone });
       expect([row(sql, BOT).bot, access(BOT), access(mine)]).toEqual([1, alone, alone]);
     });
   });

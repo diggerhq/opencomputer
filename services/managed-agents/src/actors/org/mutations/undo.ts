@@ -106,8 +106,8 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   const rows = [...Object.keys(plan.fields.rows), ...Object.keys(plan.inverse.rows)];
   if (op.version <= things || rows.some((rk) => !TABLES.has(split(rk)[0]))) return refuse("refused", "no_inverse");
 
-  // A conversation's writers and whether it is ended are its bot's (design 028 3.4, 5.1), at Undo too: only its bot's op
-  // puts them back, and a bot's op puts back only the threads that are its conversations now. Judged as the rows are
+  // A conversation's writers and whether it is ended are its bot's (design 028 3.4, 5.1), at Undo too: only an op that
+  // wrote its bot puts them back, and a bot's op puts back only the threads that are its conversations now. Judged as the rows are
   // before anything is put back.
   const asBot = new Set(plan.fields.conversations ?? []);
   const left = new Set<string>();
@@ -116,8 +116,8 @@ const undo: MutationFn = (tx, p: Principal, args) => {
     const [table, key] = split(rk);
     const s = table === "session" ? readSession(tx.sql, key) : null;
     const conversation = s !== null && isConversation(tx.sql, s);
-    // What the bot's op wrote to a conversation it had: that thread is gone, or no conversation of its any more.
-    if (asBot.has(key)) (conversation && s.parent_session === op.session_id) || left.add(rk);
+    // What the op wrote to a conversation of a bot it wrote: that thread is gone, or no conversation of that bot any more.
+    if (asBot.has(key)) (conversation && `session:${s.parent_session}` in plan.inverse.rows) || left.add(rk);
     // An op of the thread's own, from when it was no conversation: drifted, and never forced.
     else if (conversation && OF_ITS_BOT.some((c) => c in values)) {
       left.add(rk);
@@ -126,8 +126,15 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   }
   const changed = [...drift(tx, plan, left), ...taken];
   const theirs = new Set([...left, ...(resolution === "rest" ? changed.map((c) => c.row as string) : [])]);
-  // Where the bot's own row is left as it is, so is what the op wrote to its conversations because of it.
-  if (theirs.has(`session:${op.session_id}`)) for (const id of asBot) theirs.add(`session:${id}`);
+  // Where a bot's own row is left as it is, so is what the op wrote to its conversations because of it.
+  for (const id of asBot) if (theirs.has(`session:${readSession(tx.sql, id)?.parent_session}`)) theirs.add(`session:${id}`);
+  // And where a conversation's row is left, or that of a thread that was one, so is what the op closed or opened on it.
+  for (const rk of Object.keys(plan.inverse.rows)) {
+    const [table, key] = split(rk);
+    const on = table === "session" || table === "arrangement" ? null : tx.sql.exec<{ sid: string | null }>(`SELECT ${table === "proposal" ? "target" : "session_id"} AS sid FROM ${table} WHERE id = ?`, key)[0]?.sid;
+    const s = on && theirs.has(`session:${on}`) ? readSession(tx.sql, on) : null;
+    if (s && (asBot.has(s.id) || isConversation(tx.sql, s))) theirs.add(rk);
+  }
   const inverse = Object.entries(plan.inverse.rows).filter(([rk]) => !theirs.has(rk));
   if (changed.length > 0 && resolution !== "force" && !(resolution === "rest" && inverse.length > 0)) return refuse("refused", "changed", { would: changed });
   if (taken.length > 0 && inverse.length === 0) return refuse("refused", "changed", { would: changed });
