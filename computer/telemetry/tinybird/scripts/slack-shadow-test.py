@@ -255,5 +255,27 @@ for i in range(30):
                   shadow("stall", t + (5000 if i == 10 else 0), "chat.appendStream", "block", i + 1, first=i)])
 same("one of 30 writes stalls for five seconds even when later writes arrive sooner",
      [r["p95"] for r in measures(stall) if r["split"] == "worst_character"], [5000])
+# The runner renames a thread when it likes; the writer never does. A turn with runner renames is counted once and owes
+# the writer nothing; a rename the writer makes is extra, beside a runner's or alone, and no other method is excused.
+titled = [started("tt", 1000), runner("tt", 1100, "chat.startStream", "b1", 10), shadow("tt", 1110, "chat.startStream", "b1", 10),
+          runner("tt", 1900, "chat.stopStream"), shadow("tt", 1910, "chat.stopStream")]
+RENAME = "agents.sessions.rename"
+
+
+def named(events):
+    rows = measures(events)
+    return ({r["split"]: (r["n"], r["missing"], r["extra"]) for r in rows if r["measure"] == "calls" and r["split"] not in ("chat.startStream", "chat.stopStream")},
+            [(r["n"], r["differ"]) for r in rows if r["measure"] == "order"],
+            [r["split"] for r in rows if r["measure"] == "ready_lag" and r["split"] == "other"])
+
+
+same("two runner renames in a turn count it once, with nothing missing, ordered or timed",
+     named(titled + [runner("tt", 1050, RENAME), runner("tt", 1500, RENAME)]), ({RENAME: (1, 0, 0)}, [(2, 0)], []))
+same("a rename the writer makes is extra", named(titled + [shadow("tt", 1500, RENAME)]), ({RENAME: (0, 0, 1)}, [(2, 0)], []))
+same("a writer's rename is not paired with the runner's", named(titled + [shadow("tt", 1500, RENAME), shadow("tt", 1700, RENAME), runner("tt", 1550, RENAME)]),
+     ({RENAME: (1, 0, 2)}, [(2, 0)], []))
+same("a turn of the runner's with a rename alone is no turn to cover", turns(titled + [started("tr", 5000), runner("tr", 5100, RENAME)]), {"warm": (1, 0, 0)})
+same("another method the writer does not make is still missing",
+     named(titled + [runner("tt", 1500, "agents.sessions.setTitle")])[0], {"agents.sessions.setTitle": (1, 1, 0)})
 print(f"{failed} FAILED" if failed else "all passed")
 sys.exit(1 if failed else 0)
