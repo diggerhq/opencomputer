@@ -148,11 +148,30 @@ export async function deleteOrKey(env: OpenRouterEnv, hash: string): Promise<voi
   }
 }
 
-// listOrKeys lists all keys on the account (audit / reconcile, §5.7).
+// listOrKeys lists every key on the account, disabled ones too, with the same
+// usage + limit as getOrKey, one request per page (OR pages by offset). The
+// management API allows 256 requests per window for the whole OR account, and the
+// model meter reading ~1000 keys one get_key at a time kept running into it.
 export async function listOrKeys(env: OpenRouterEnv): Promise<OpenRouterKey[]> {
-  const out = (await orFetch(env, "list_keys", "GET", "/keys")) as { data?: OpenRouterKey[] };
-  return out.data ?? [];
+  const all: OpenRouterKey[] = [];
+  const seen = new Set<string>();
+  for (let page = 0; page < LIST_MAX_PAGES; page++) {
+    const out = (await orFetch(env, "list_keys", "GET", `/keys?include_disabled=true&offset=${all.length}`)) as {
+      data?: OpenRouterKey[];
+    };
+    const data = out?.data ?? [];
+    // An empty page ends the list; a page of keys already seen means the offset
+    // was ignored, which would otherwise loop to LIST_MAX_PAGES.
+    const fresh = data.filter((k) => !seen.has(k.hash));
+    if (fresh.length === 0) break;
+    for (const k of fresh) seen.add(k.hash);
+    all.push(...fresh);
+  }
+  return all;
 }
+
+// Safety stop for listOrKeys: 200 pages is ~20k keys, far past the account today.
+const LIST_MAX_PAGES = 200;
 
 // getOrCredits reads our OR account float (§5.7 / §8 — alert when low).
 export async function getOrCredits(env: OpenRouterEnv): Promise<OpenRouterCredits> {
