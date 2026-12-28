@@ -53,7 +53,7 @@ export const dashboards = (t) => [
         undefined,
         {
           width: 24,
-          description: `\`queue_ms\`: from the gateway's receipt to the turn's start; \`queue_busy_ms\`: the part of it spent behind the session's previous turn (the rest is launch, park and resume). Shows whether a slow answer was queueing. ${SHOWN_SINCE}`,
+          description: `\`queue_ms\`: from the gateway's receipt to the turn's start; \`queue_busy_ms\`: the part of it spent behind the session's previous turn (the rest is launch, park and resume). Shows whether a slow answer was queueing. A wait of 0 is not drawn on the log axis, so a series in the legend with no line waited 0, not missing data. Values start on 2026-12-24 at 14:40 UTC; most turns have one from 2026-12-25.`,
         },
       ),
       k2k3('K2 first visible output · warm', kpiSeriesSql('K2', ['warm']), thr(t, 'K2', 'warm')),
