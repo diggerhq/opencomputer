@@ -47,17 +47,21 @@ describe('Translator', () => {
     expect(end({ is_error: true })).toMatchObject({ reason: 'error', detail: 'api_error' });
     t.translate(assistant('API Error: 500', { error: 'unknown' }));
     expect(end()).toMatchObject({ reason: 'error', detail: 'unknown' });
-    // A message that recovered, a subagent's error, credits and a denied model end it `done`: the last two say why themselves.
+    // A message that recovered, a subagent's error and a denied model end it `done`: the last says why itself.
     t.translate(assistant('', { error: 'max_output_tokens' }));
     t.translate(assistant('continued'));
     expect(end()).toEqual(expect.objectContaining({ reason: 'done' }));
     t.translate(assistant('API Error: 500', { error: 'server_error', parent_tool_use_id: 'task1' }));
     expect(end()).not.toHaveProperty('detail');
+    // A refusal for credits fails it as `credits`, whatever the SDK called it.
     t.translate(assistant('API Error: 402 requires more credits', { error: 'billing_error' }));
-    expect(end({ is_error: true })).toMatchObject({ reason: 'done' });
+    expect(end({ is_error: true })).toMatchObject({ reason: 'error', detail: 'credits' });
     // OpenRouter's 403 once a key's limit is spent, as Claude Code 0.3.356 renders it (checked against the CLI).
     t.translate(assistant('API Error: 403 Key limit exceeded (total limit). Manage it using https://openrouter.ai/settings/keys', { error: 'authentication_failed' }));
-    expect(end({ is_error: true })).toMatchObject({ reason: 'done' });
+    expect(end({ is_error: true })).toMatchObject({ reason: 'error', detail: 'credits' });
+    // Without `is_error` too.
+    t.translate(assistant('API Error: 402 requires more credits', { error: 'billing_error' }));
+    expect(end()).toMatchObject({ reason: 'error', detail: 'credits' });
     // Any other 403 is still a failed turn.
     t.translate(assistant('API Error: 403 Forbidden', { error: 'authentication_failed' }));
     expect(end({ is_error: true })).toMatchObject({ reason: 'error', detail: 'authentication_failed' });

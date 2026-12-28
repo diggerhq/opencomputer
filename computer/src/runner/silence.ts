@@ -104,7 +104,7 @@ export class Silence {
     const t = this.turn;
     const nothing = !failed && !t.said && !t.worked;
     const silent = (nothing && t.passed) || (!failed && !this.attended && t.ended && !t.since && !t.answered);
-    const hidden = silent || (nothing && t.refused);
+    const hidden = silent || (t.refused && !t.said && !t.worked); // a refusal for credits ends failed
     this.running = false;
     this.show(!hidden);
     return { silent, hidden };

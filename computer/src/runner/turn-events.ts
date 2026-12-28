@@ -199,7 +199,9 @@ export class TurnEvents {
     if (!turn) return void this.closing.push(undefined); // each ended() is paired with one closed()
     let outcome: TurnOutcome = 'completed';
     let error: ErrorType | undefined;
-    if (silent) outcome = 'silent';
+    // A refusal for credits fails the turn even when Slack hides it (silence.ts): telemetry tells it from a refused key.
+    if (failure === 'credits' && !this.crashed) (outcome = 'failed'), (error = 'harness_error');
+    else if (silent) outcome = 'silent';
     else if (this.crashed) (outcome = 'failed'), (error = 'harness_crash');
     // Claude Code ends a stopped turn and some failed ones alike: it was stopped if this runner stopped it.
     else if (failure === 'error_during_execution' && this.ending) outcome = this.ending;

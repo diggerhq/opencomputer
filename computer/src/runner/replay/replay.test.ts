@@ -182,7 +182,9 @@ async function replay(fx: Fixture): Promise<Call[]> {
       case 'session.compacted':
         return push({ t: 'compaction', phase: 'end', trigger: d.auto ? 'auto' : 'manual', before: d.beforeTokens ?? undefined });
       case 'turn.failed':
-        return d.error.code === 'runtime_failed' ? w.crash(d.error.detail) : push({ t: 'turn_ended', reason: 'error', detail: d.error.detail });
+        if (d.error.code === 'runtime_failed') return w.crash(d.error.detail);
+        if (d.error.code === 'insufficient_credits') push({ t: 'limit', kind: 'credits' });
+        return push({ t: 'turn_ended', reason: 'error', detail: d.error.detail });
       case 'ask.opened': {
         const a = d.ask;
         if (a.approval) return w.gate(a.approval.toolName, a.approval.input, a.approval.callId, a.approval.toolName === 'Bash' ? 'command' : 'tool', a.approval.description);

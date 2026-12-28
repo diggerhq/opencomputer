@@ -10,8 +10,9 @@
 //   `text` record, unless it is a refusal for credits, which is a `limit`;
 // - a turn that ended on an API error (`is_error` on a `success` result, or
 //   the main thread's last message carrying an `error`) ends `error`, so it
-//   is failed, not completed; unless it was a refusal for credits or a denied
-//   model, which their own records already report;
+//   is failed, not completed; a refusal for credits ends `error` with
+//   `credits`, whatever the SDK called it; a denied model ends `done`, as its
+//   own record reports it;
 // - a `result` for no turn is dropped (`isNoTurn`), when the main thread said
 //   nothing since the last one: a turn that began always ends.
 
@@ -108,7 +109,7 @@ export class Translator {
   private streamed = false;
   /** Records a hook produced (hooks.ts), out with the next message so the stream keeps its order. */
   private held: HarnessEvent[] = [];
-  /** The main thread's last message's `error` this turn; null: one its own record reports (credits, a denied model). */
+  /** The main thread's last message's `error` this turn: `credits` for a refusal for credits; null: a denied model, which its own record reports. */
   private apiError?: string | null;
   /** The main thread said something since the last `result`: the next one ends its turn. */
   private spoke = false;
@@ -243,7 +244,7 @@ export class Translator {
     if (credits) out.push({ t: 'limit', kind: 'credits' });
     const denied = isModelDenied(m);
     if (denied) out.push({ t: 'error', kind: 'model', code: 'model_not_found', message: textOf(content) });
-    if (!parent) this.apiError = credits || denied ? null : e.error;
+    if (!parent) this.apiError = credits ? 'credits' : denied ? null : e.error;
     if (!parent && !this.streamed && !credits) {
       const text = textOf(content);
       if (text) out.push({ t: 'text', delta: text });

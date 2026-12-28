@@ -183,6 +183,14 @@ const scenarios: Record<string, Scenario> = {
       await pass(3000);
     },
   },
+  // Refused for credits after it had said something: what it said stays, the turn fails as `credits` (no ⏹ reason in Slack).
+  'paywall-spoken': {
+    async run({ T, stream, pass, send }) {
+      send('do the thing'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', 'Looking.'), { t: 'limit', kind: 'credits' }, { t: 'turn_ended', reason: 'error', detail: 'credits' });
+      await pass(3000);
+    },
+  },
   'background-agent': {
     async run({ T, stream, pass, send }) {
       send('look into the flaky test in the background'), await pass(1000);

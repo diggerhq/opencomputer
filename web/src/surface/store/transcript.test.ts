@@ -178,3 +178,16 @@ describe('refused messages still to act on', () => {
     expect(refusedNow([], [sending], [refused('a', 20)], 'cs_1', 'usr_1')).toEqual([])
   })
 })
+
+describe('a turn that failed (work 216)', () => {
+  const failed = (error: Record<string, unknown>) =>
+    buildTranscript([ev('message.received', 't1', { input: 'Fix it' }), ev('turn.started', 't1'), ev('turn.failed', 't1', { error, text: null })]).filter((i) => i.kind === 'line')
+  it('out of credits says so, with its way out, and never what the provider said', () => {
+    const lines = failed({ code: 'insufficient_credits', message: 'API Error: 403 Key limit exceeded. Manage it using https://openrouter.ai/settings/keys', detail: 'credits' })
+    expect(lines).toEqual([expect.objectContaining({ text: 'Stopped · you are out of credits', tone: 'error', fix: 'credits' })])
+    expect(JSON.stringify(lines)).not.toMatch(/openrouter/i)
+  })
+  it('a refused key is still the key', () => {
+    expect(failed({ code: 'model_rejected', message: 'the turn ended: authentication_failed' })).toEqual([expect.objectContaining({ fix: 'keys' })])
+  })
+})

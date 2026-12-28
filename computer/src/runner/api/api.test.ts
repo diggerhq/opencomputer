@@ -273,6 +273,20 @@ describe('SessionApi', () => {
     prompts.delete(askId);
   });
 
+  it('a turn refused for credits fails as insufficient_credits, with what it said before (work 216)', async () => {
+    const w = await world();
+    const refused = [{ t: 'limit', kind: 'credits' }, { t: 'turn_ended', reason: 'error', detail: 'credits' }] as const;
+    await w.call('turns.send', { input: 'job' });
+    await w.t.feed(w.T.first(), ...refused);
+    await w.t.settle();
+    await w.call('turns.send', { input: 'again' });
+    await w.t.feed(w.T.first(), ...w.T.text('0', 'on it'), ...refused);
+    await w.t.settle();
+    const failed = { code: 'insufficient_credits', message: 'you are out of credits', detail: 'credits' };
+    expect(w.of('turn.failed').map((e) => e.data)).toEqual([{ error: failed, text: null }, { error: failed, text: 'on it' }]);
+    expect(w.of('turn.completed')).toHaveLength(0);
+  });
+
   it('an interrupt the harness honours is cancelled unforced; queued turns are cancelled with their input', async () => {
     const w = await world();
     await w.call('turns.send', { input: 'job' });

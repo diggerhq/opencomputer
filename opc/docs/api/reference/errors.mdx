@@ -88,6 +88,7 @@ A turn that fails has an error in its `turn.failed` event's `error`, in the turn
 | `code` | Means | Field |
 | --- | --- | --- |
 | `model_rejected` | The model provider refused the request: credentials, quota or content policy | |
+| `insufficient_credits` | The organization is out of credits for the models OpenComputer provides. Add credits, or connect your own key or subscription | |
 | `model_unavailable` | The model is no longer available to your organization | `model` |
 | `model_stream_failed` | The model call broke off, and its retry failed too | `model` |
 | `context_too_long` | The conversation does not fit the model's context, even after compacting | |

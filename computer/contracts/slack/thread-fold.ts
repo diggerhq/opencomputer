@@ -19,9 +19,10 @@
 // status, asks, the agents panel, files, cards, a compaction's card, a code channel's
 // context bar, a turn no person is in (withheld until one is, or it ends
 // having said something), the note for a message held behind a running step,
-// the notice of a harness that died under a turn. Not yet: the agents panel
-// and what is shown below in a withheld turn, a turn refused for credits
-// before it did anything, a command's answer (not the machine's, design 029).
+// the notice of a harness that died under a turn, a turn refused for credits
+// (gone when it did nothing: the gateway's paywall stands in). Not yet: the agents panel
+// and what is shown below in a withheld turn, a command's answer (not the
+// machine's, design 029).
 //
 // Invariants:
 // - every id it mints is numbered in the order of its inputs, and a message is
@@ -794,10 +795,12 @@ function endTurn(c: Ctx, failure?: string) {
   emit(c, '', true); // a stopped turn never sees its text block end: what it holds back is shown
   const t = f.turn;
   // As silence.ts: a turn no person is in is silent when its last text is SILENT and it said nothing since its last step.
-  const silent = !failure && ((!t.said && !t.worked && t.passed) || (!f.attended && t.ended && !t.since));
+  // A turn refused for credits before it did anything shows nothing either; one that did ends with no ⏹ reason.
+  const credits = failure === 'credits';
+  const silent = credits ? !t.said && !t.worked : !failure && ((!t.said && !t.worked && t.passed) || (!f.attended && t.ended && !t.since));
   reveal(c, !silent);
   steerRead(f);
-  const reason = failure && (failure === 'error_during_execution' ? 'interrupted' : failure);
+  const reason = credits ? undefined : failure && (failure === 'error_during_execution' ? 'interrupted' : failure);
   disarm(f, 'tick');
   disarm(f, 'think');
   f.thinking = {};
