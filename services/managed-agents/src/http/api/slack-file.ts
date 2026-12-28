@@ -5,9 +5,10 @@
 // Only the session's own key is served, so a pass read out of a transcript or a log is no use without it. The pass is
 // in the body, never the path or a query, which are logged on the way here.
 
+import { slackHosted } from "../../../../../computer/contracts/slack/file-hosts.js";
 import type { Principal } from "../../auth/principal.js";
 import { fixedLength } from "../../attachments/store.js";
-import { openFilePass, slackHosted, slackOwned, type SlackFilePass } from "../../slack-api/file-pass.js";
+import { openFilePass, slackOwned, type SlackFilePass } from "../../slack-api/file-pass.js";
 import type { Reply } from "./reply.js";
 import { oneString } from "./request-body.js";
 

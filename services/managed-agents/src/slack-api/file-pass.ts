@@ -5,6 +5,7 @@
 // Made as a delivery is sent, for each try anew, and kept nowhere: not in the log, a table or a log line. A pass is
 // worth its file to whoever also holds that session's key, until it ends, and nothing to anyone else.
 
+import { slackHosted } from "../../../../computer/contracts/slack/file-hosts.js";
 import { seal, unseal } from "../crypto/seal.js";
 import type { SlackTurnInput } from "./turn-input.js";
 
@@ -35,16 +36,6 @@ export interface PassHolder {
 }
 
 const contextOf = (to: PassHolder) => `${to.organizationId}\0${to.sessionId}`;
-
-/**
- * Where the bot token may go: Slack's file hosts, over https, and no other host of Slack's. The URL of a file object is
- * not trusted to be one: an app can add a file whose address is any URL (`files.remote.add`), and on `slack.com/api/…`
- * the token would call Slack's API for whoever shared that file and read the answer as the file.
- */
-export function slackHosted(url: string): boolean {
-  const u = URL.canParse(url) ? new URL(url) : undefined;
-  return u?.protocol === "https:" && /^files(-[a-z0-9-]+)?\.(slack|slack-gov)\.com$|(^|\.)slack-files\.com$/.test(u.hostname);
-}
 
 /** Any host of Slack's: where it sends a request for a file it will not give, to sign in. */
 export function slackOwned(url: string): boolean {
