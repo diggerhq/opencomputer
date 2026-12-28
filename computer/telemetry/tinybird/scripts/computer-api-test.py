@@ -18,7 +18,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from turns_local import ROOT, endpoint, load  # noqa: E402
+from turns_local import ROOT, endpoint, load, nodes  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
 TELEMETRY = ROOT.parent
@@ -247,8 +247,9 @@ def slack(name, t, data=None, **env):
 
 
 def by_id(name, t, data=None, **env):
-    """The same of org o029w, where every row has the session id, as since the runner's key is it (design 029 W1): the gateway's say `slack`, the runner's say nothing of Slack."""
-    session = env.pop("session", "cs_29w")
+    """The same of org o029w, where the send and runner rows have the session id, as since the runner's key is it (design 029 W1): the gateway's say `slack`, the runner's say nothing of Slack."""
+    # The first ack can precede session creation. Only the send identifies this session.
+    session = env.pop("session", "" if name == "ack.done" else "cs_29w")
     slack(name, t, data, **{"org_id": "o029w", "session_key": session, **({} if env.get("service") == "runner" else {"surface": "slack"}), **env})
 
 
@@ -311,7 +312,9 @@ by_id("surface.call", 30000, dict(method="chat.postMessage", status="ok", reques
 by_id("dispatch.sent", 40000, dict(method="turns.send", wait_ms=5), dispatch_id="tn_wapi", surface="api", session="cs_29api")
 by_id("turn.started", 40100, dict(turn_seq=1, public_turn_id="tn_wapi"), turn_id="t29w-api", service="runner", session="cs_29api")
 by_id("surface.call", 40500, dict(method="chat.postMessage", status="error", requested_at=40400), turn_id="t29w-api", duration_ms=100, service="runner", session="cs_29api")
-# A message sent by a gateway from before 0b to a runner keyed by the session id.
+# The empty key on the ack must not admit an unrelated call.
+by_id("surface.call", 41000, dict(method="chat.postMessage", status="ok", requested_at=40800), duration_ms=200, service="runner", session="")
+# A send without a surface in a session marked by its acknowledgement.
 end = turn(message(0, "tn_m", status=400, slack=before_0b), "tn_m", "t29m-1", 2, 500, slack=before_0b)
 before_0b("turn.ended", end + 300, turn_id="t29m-1", outcome="completed", service="runner")
 before_0b("turn.closed", end + 600, turn_id="t29m-1", service="runner")
@@ -508,9 +511,26 @@ check("029: a runner keyed by the session id joins its message: every sent-to ro
 check("029: its write outside a turn is counted, a write of a session that is no Slack thread is not", (scwv("call_edit", "all", "chat.postMessage", "n", "p50", "failed"), sum(r["n"] + r["missing"] for r in scw if r["moment"] == "start_to_first_text")) == ((1, 200, 0), 1), scw)
 scm = rows("slack_chain", org_id="o029m", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
 check("029: a send with no surface belongs by its session", [(r.get("n"), r.get("p50")) for r in scm if r["moment"] in ("hop_accepted", "hop_sent") and r["start"] == "warm"] == [(1, 100), (1, 100)], scm)
-# Seven days of production took over 20 s when what lets a row in read `data` (a message's `tn_` id): `session_key` is what the table is sorted by.
-sc_nodes = dict(re.findall(r"NODE (\w+)\n.*?SQL >\n(.*?)(?=\nNODE |\Z)", (ROOT / "endpoints" / "slack_chain.pipe").read_text(), re.S))
-check("029: what lets a row into slack_chain reads no `data`", [n for n in ("sc_slack", "sc_events") if "data" in sc_nodes[n].split("WHERE", 1)[1]] == [])
+
+# A WHERE-only check misses a computed alias and membership through another node.
+# Keep the two scans explicit. Only sc_events projects the raw payload for later nodes.
+def narrow_scans(slack, events):
+    for sql, sources in ((slack, ["calvin_events"]), (events, ["calvin_events", "sc_slack"])):
+        sql = re.sub(r"--[^\n]*", "", sql.lower())
+        if re.findall(r"\b(?:from|join)\s+(\w+)", sql) != sources:
+            return False
+        if sources[-1] == "sc_slack":
+            sql = re.sub(r",\s*data\s+(?=from\s+calvin_events\b)", " ", sql, count=1)
+        if re.search(r"\bdata\b", sql):
+            return False
+    return True
+
+
+sc_nodes = dict(nodes(ROOT / "endpoints" / "slack_chain.pipe"))
+sessions, events_sql = sc_nodes["sc_slack"], sc_nodes["sc_events"]
+check("029: slack_chain admission reads no payload", narrow_scans(sessions, events_sql))
+check("029: reject a payload alias", not narrow_scans(sessions.replace("session_key AS session", "JSONExtractString(data, 'id') AS session"), events_sql))
+check("029: reject a hidden membership scan", not narrow_scans(sessions, events_sql.replace("FROM sc_slack", "FROM sc_slack_turns")))
 
 plr = rows("page_loads", org_id="o178", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
 plv = lambda metric, split, *keys: tuple(one(plr, metric=metric, split=split).get(k) for k in keys)  # noqa: E731
