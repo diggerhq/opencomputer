@@ -318,7 +318,8 @@ delivery("lost_early", at=74000)  # 0: before the window
 twin = delivery("lost_twin", kind="mention")
 handled("lost_twin", twin, "turn", addressed="mention")
 handled("lost_twin", delivery("lost_twin"), "ignored", "duplicate", addressed="mention")  # 0
-handled("lost_gave_up", delivery("lost_gave_up"), "failed", "gave_up", addressed="thread")  # 1
+handled("lost_gave_up", delivery("lost_gave_up"), "failed", "gave_up", addressed="thread")  # 0: calvin-k7-lost reports it (queue.failed)
+handled("lost_failed_other", delivery("lost_failed_other"), "failed", "other", addressed="thread")  # 1
 handled("lost_session", delivery("lost_session"), "refused", "session_limit", addressed="mention")  # 1
 for r in ("not_member", "forbidden", "inbox_full"):
     handled("lost_told", delivery("lost_told"), "refused", r, addressed="dm")  # 0: the person is told
@@ -327,7 +328,7 @@ handled("lost_ok_ignored", delivery("lost_ok_ignored"), "ignored", "empty", addr
 handled("lost_ok_ignored", delivery("lost_ok_ignored"), "ignored", "other_team", addressed="none")  # 0
 delivery("lost_two")
 handled("lost_two", delivery("lost_two"), "refused", "other", addressed="thread")  # 2
-LOST_WANT = {"lost_accepted": 1, "lost_failed": 1, "lost_gave_up": 1, "lost_session": 1, "lost_dm_ignored": 1, "lost_two": 2}
+LOST_WANT = {"lost_accepted": 1, "lost_failed": 1, "lost_failed_other": 1, "lost_session": 1, "lost_dm_ignored": 1, "lost_two": 2}
 
 with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as out:
     out.write("\n".join(json.dumps(f) for f in base + v4 + events))

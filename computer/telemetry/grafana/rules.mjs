@@ -394,7 +394,8 @@ WHERE ${STATUS_503} AND session_key != '' GROUP BY session_key`,
 // - unsettled: a message delivery the edge accepted, or failed to hand over after Slack already had its 200, with no
 //   `message.handled` for that event. Handled rows are looked for from an hour before the window, since a redelivery of
 //   a message already handled writes none. Only `kind` message|mention: stop and member-left are accepted and never handled.
-// - settled badly: `failed` (the queue gave up), however addressed; `refused` for a reason the person is not told
+// - settled badly: `failed` for any reason but `gave_up` (the queue giving up also emits `queue.failed`, which
+//   calvin-k7-lost reports every minute; one incident, one alert), however addressed; `refused` for a reason the person is not told
 //   (only not_member, forbidden and inbox_full answer them; the rest only log a warning); or a DM or mention `ignored`
 //   for anything but the twin of a mention (`duplicate`) or no text (`empty`).
 // The window ends LOST_LAG_S ago: the handled row's own delay plus gateway rows' arrival delay.
@@ -409,7 +410,7 @@ export const lostSql = (lagS = LOST_LAG_S, widthS = LOST_WINDOW_S) => `SELECT or
     AND ${field('surface_event_id')} NOT IN (SELECT ${field('surface_event_id')} FROM ${EVENTS(['message.handled'], `occurred_at > now() - INTERVAL ${lagS + widthS + 3600} SECOND`)})
   UNION ALL
   SELECT org_id FROM ${EVENTS(['message.handled'], lostWindow(lagS, widthS))}
-  WHERE ${field('result')} = 'failed'
+  WHERE (${field('result')} = 'failed' AND ${field('reason')} != 'gave_up')
     OR (${field('result')} = 'refused' AND ${field('reason')} NOT IN ('not_member', 'forbidden', 'inbox_full'))
     OR (${field('addressed')} IN ('dm', 'mention') AND ${field('result')} = 'ignored' AND ${field('reason')} NOT IN ('duplicate', 'empty'))
 ) GROUP BY org_id`;
@@ -424,7 +425,7 @@ const lostRules = () => [
     botOnly: true,
     once: true,
     shadow: true,
-    summary: 'A Slack message to us got no answer: lost before the Slack actor handled it, given up on, refused without telling the person, or a DM or mention ignored. Per organization; see message.handled and slack.delivery by surface_event_id.',
+    summary: 'A Slack message to us got no answer: lost before the Slack actor handled it, failed in it (a queue give-up is reported by calvin-k7-lost), refused without telling the person, or a DM or mention ignored. Per organization; see message.handled and slack.delivery by surface_event_id.',
   }),
 ];
 
