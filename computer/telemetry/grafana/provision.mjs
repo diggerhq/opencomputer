@@ -9,7 +9,8 @@
 // - rules labelled `email: "true"` (the product may be down, and the bot runs on it) → also email to ALERT_EMAIL;
 // - rules labelled `route: "person"` (delivery.mjs: the bot is not being reached) → email only.
 // Without it: no webhook (an existing `sre-bot` contact point is removed, key and all), every rule → email,
-// and `calvin-delivery-bot-failed` is paused, since there is no route to the bot to fail. Grafana stores the
+// and `calvin-delivery-bot-failed` is paused, since there is no route to the bot to fail. Rules labelled
+// `route: "bot"` (only the bot can act on them) are never emailed: without the key they show in Grafana only. Grafana stores the
 // key in plaintext, readable by its admins: never use a personal or broad key.
 
 import { readFileSync } from 'node:fs';
@@ -19,6 +20,7 @@ const BOT = process.env.SRE_BOT_ID ?? 'cs_58kq08e1j8c1amtj';
 const TELL = `https://app.opencomputer.dev/api/managed-agents/computer/bots/${BOT}/tell`;
 const FOLDER_UID = 'calvin';
 const DRY = process.argv.includes('--dry-run');
+const MUTED = 'calvin-always-muted';
 
 // Rules that are on. The dry run (2026-12-28, two weeks of production data) found these quiet on normal operation.
 // Waiting, with what they wait for:
@@ -35,12 +37,14 @@ export const LIVE = names(`
   pipeline-silent telemetry-drops telemetry-gaps api-api-gaps-1h
   api-recover-alarms-1h api-api-503-ratio api-held-write-timeouts-15m api-wire-refused-5m
   api-freshness-p95 delivery-bot-failed delivery-rules-failing outside-telemetry-healthz
+  coverage-blank-fields coverage-dispatch-join coverage-public-turn-id
 `);
 
 // What a firing rule asks of the bot: `now`, production is broken for someone; `later`, a trend to read in the day.
 const LATER = names(`
   k1-all k5-all deploy-regression-runner deploy-regression-gateway
   telemetry-drops telemetry-gaps api-freshness-p95 api-wire-refused-5m
+  coverage-blank-fields coverage-dispatch-join coverage-public-turn-id
 `);
 
 const TEMPLATE = `{{ define "sre-bot.text" -}}
@@ -57,6 +61,11 @@ Grafana alert for the SRE bot ({{ .Status }}, {{ len .Alerts.Firing }} firing, {
 {{ define "sre-bot.payload" -}}
 {{ coll.Dict "text" (tmpl.Exec "sre-bot.text" .) | data.ToJSON }}
 {{- end }}`;
+
+async function upsert(base, name, body) {
+  const all = (await api('GET', base)) ?? [];
+  await api(all.some((t) => t.name === name) ? 'PUT' : 'POST', all.some((t) => t.name === name) ? `${base}/${name}` : base, body);
+}
 
 async function api(method, path, body) {
   if (DRY && method !== 'GET') {
@@ -113,6 +122,8 @@ async function main() {
     });
   await contactPoint(existing, { name: 'person-email', type: 'email', disableResolveMessage: false, settings: { addresses: email, singleEmail: true } });
 
+  // Always muted (an interval with no limits matches every moment): `route: bot` rules while there is no bot route.
+  await upsert('/api/v1/provisioning/mute-timings', MUTED, { name: MUTED, time_intervals: [{}] });
   const policy = { group_by: ['grafana_folder', 'alertname'], group_wait: '30s', group_interval: '5m', repeat_interval: '4h' };
   await api(
     'PUT',
@@ -127,7 +138,11 @@ async function main() {
             { receiver: 'person-email', object_matchers: [['email', '=', 'true']] },
           ],
         }
-      : { ...policy, receiver: 'person-email', routes: [] },
+      : {
+          ...policy,
+          receiver: 'person-email',
+          routes: [{ receiver: 'person-email', object_matchers: [['route', '=', 'bot']], mute_time_intervals: [MUTED] }],
+        },
   );
   console.log(`notification policy: ${key ? 'bot, and email for email/person rules' : 'email only (no SRE_BOT_API_KEY)'}`);
   if (!key)
