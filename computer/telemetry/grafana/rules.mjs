@@ -6,9 +6,10 @@
 // Invariants: every query returns one numeric `value` (or one per `host_id`);
 // percentile rules return 0 below their minimum sample count so low volume
 // never fires them; absence rules treat no data as firing and also notify by
-// email (label `email: "true"`), since Slack is the product's own frontend.
+// email (label `email: "true"`), since the SRE bot they go to runs on the product.
 
 import { computerApiRules } from './computer-api.mjs';
+import { deliveryRules } from './delivery.mjs';
 import { EVENTS, kpiRuleSql, KPI } from './sql.mjs';
 
 export const DATASOURCE_UID = 'calvin-tinybird';
@@ -92,6 +93,8 @@ const fixedRules = () => [
 WHERE parked > toDateTime64(0, 3) AND sent < parked AND parked < now() - INTERVAL 60 SECOND`,
     value: 0,
     window: 900,
+    // Also by email: the SRE bot's own turns wait in the same queue when its host is gone.
+    email: true,
     summary: 'A message is waiting for a host that is not connected (dispatch.parked without a later dispatch.sent within 60 s).',
   }),
   rule({
@@ -227,6 +230,7 @@ export function renderRules(thresholds, api = []) {
       group('calvin-slow', '1h', kpis.filter((r) => slow.has(r.uid))),
       group('calvin-absence', '1m', [...fixed.filter((r) => fast.has(r.uid) || r.uid.startsWith('calvin-canary'))]),
       ...(api.length ? [group('calvin-computer-api', '5m', computerApiRules(api, rule))] : []),
+      group('calvin-delivery', '1m', deliveryRules()),
     ],
   };
 }

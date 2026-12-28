@@ -1136,7 +1136,8 @@
             "__dashboardUid__": "calvin-speed"
           },
           "labels": {
-            "team": "calvin"
+            "team": "calvin",
+            "email": "true"
           }
         },
         {
@@ -1955,6 +1956,136 @@
           },
           "labels": {
             "team": "calvin"
+          }
+        }
+      ]
+    },
+    {
+      "orgId": 1,
+      "name": "calvin-delivery",
+      "folder": "Calvin",
+      "interval": "1m",
+      "rules": [
+        {
+          "uid": "calvin-delivery-bot-failed",
+          "title": "Alerts are not reaching the SRE bot",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "grafanacloud-usage",
+              "model": {
+                "refId": "A",
+                "expr": "sum(grafanacloud_grafana_instance_alerting_notifications_failed_total:rate5m{stack_id=\"1876893\", integration=\"webhook\"}) or vector(0)",
+                "instant": true,
+                "range": false
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last"
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Alerting",
+          "for": "0s",
+          "annotations": {
+            "summary": "Grafana could not deliver an alert to the SRE bot (POST /bots/{bot}/tell failed). Look at the firing rules in the Calvin folder yourself: the bot has not seen them.",
+            "description": "Value {{ $values.B.Value }}. Runbook: serverless-agents-ws work/216, track 2."
+          },
+          "labels": {
+            "team": "calvin",
+            "route": "person"
+          }
+        },
+        {
+          "uid": "calvin-delivery-rules-failing",
+          "title": "Alert rules cannot be evaluated",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "grafanacloud-usage",
+              "model": {
+                "refId": "A",
+                "expr": "sum(grafanacloud_grafana_instance_alerting_rule_evaluation_failures_total:rate5m{stack_id=\"1876893\"}) or vector(0)",
+                "instant": true,
+                "range": false
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last"
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Alerting",
+          "for": "30m",
+          "annotations": {
+            "summary": "Calvin alert rules have failed to evaluate for 30 minutes (Tinybird or the data source). Until fixed, no rule can fire.",
+            "description": "Value {{ $values.B.Value }}. Runbook: serverless-agents-ws work/216, track 2."
+          },
+          "labels": {
+            "team": "calvin",
+            "route": "person"
           }
         }
       ]
