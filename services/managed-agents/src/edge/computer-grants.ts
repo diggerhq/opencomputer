@@ -15,6 +15,7 @@ import type { ComputerServiceAttachment, Connection } from "../protocol.js";
 import type { RequestIdentity } from "./auth.js";
 import type { AccountDurableObject } from "./account-do.js";
 import type { ComputerDurableObject } from "../actors/computer/durable-object.js";
+import { besideHosts } from "../deployment-region.js";
 
 /**
  * Whom a computer key acts for: its live session and that session's owner, as the gateway has them.
@@ -36,6 +37,7 @@ export interface ComputerGrantAudience {
 interface Env {
   ACCOUNTS: DurableObjectNamespace<AccountDurableObject>;
   COMPUTERS?: unknown;
+  AZURE_COMPUTER_REGION?: string;
 }
 
 /**
@@ -110,7 +112,7 @@ export function reachableGrantedConnections(
 async function grantAudience(env: Env, identity: RequestIdentity): Promise<ComputerGrantAudience | null> {
   const computers = env.COMPUTERS as DurableObjectNamespace<ComputerDurableObject> | undefined;
   return identity.sessionKey && computers
-    ? await computers.getByName(identity.accountId).grantAudience(identity.sessionKey)
+    ? await besideHosts(computers, identity.accountId, env).grantAudience(identity.sessionKey)
     : null;
 }
 

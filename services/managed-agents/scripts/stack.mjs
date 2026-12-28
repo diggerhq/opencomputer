@@ -516,6 +516,7 @@ function writeConfigs(stack, { bootstrap }) {
     compatibility_flags: ["nodejs_compat"],
     workers_dev: false,
     preview_urls: false,
+    ...(stack.computer ? { vars: { AZURE_COMPUTER_REGION: stack.computer.region } } : {}),
     durable_objects: {
       bindings: [
         { name: "LIVE", class_name: "LiveDurableObject" },
