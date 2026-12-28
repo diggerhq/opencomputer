@@ -904,10 +904,15 @@ async function operatorComputerMove(
   env: Env & PlatformEnv & ComputerEdgeEnv,
 ): Promise<Response> {
   if (request.method !== "GET" && request.method !== "POST") return problem(405, "method_not_allowed", "Method not allowed");
-  const admin = await operatorAdminAccount(request, env);
-  if (admin instanceof Response) return admin;
-  if (!env.COMPUTERS) return problem(503, "not_configured", "Computers are not configured");
+  const refused = await operatorRefusal(request, env);
+  if (refused) return refused;
   const url = new URL(request.url);
+  const accountId = url.searchParams.get("account_id");
+  if (!accountId || accountId.length > 200 || !/^[A-Za-z0-9_-]+$/.test(accountId)) {
+    return problem(400, "invalid_account_id", "A valid account_id is required");
+  }
+  const admin = { accountId };
+  if (!env.COMPUTERS) return problem(503, "not_configured", "Computers are not configured");
   const to = movedName(admin.accountId);
   const status = async () => ({ old: await computerOf(env, admin.accountId, true).moveStatus(), new: await computerOf(env, to, true).moveStatus() });
   if (request.method === "GET") return json(await status());
