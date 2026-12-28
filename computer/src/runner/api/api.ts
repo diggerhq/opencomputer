@@ -285,7 +285,7 @@ export class SessionApi implements Writer {
 
   /** A message into the session, as `turns.send` has it; `turnId`: the turn it starts, when the caller named one (the cloud's inbox). */
   async send(text: string, actor: Actor, asked: IfBusy, turnId: string = mintId('tn'), origin: MessageOrigin = {}): Promise<CallOutcome> {
-    await this.echo(text, actor);
+    this.echo(text, actor);
     // The next turn would start a stopped compaction over, so a message never stops one: only `sessions.interrupt` does.
     const ifBusy = asked === 'interrupt' && this.session.compaction.running ? 'steer' : asked;
     const w: Waiting = { turnId, text, actor, attachments: origin.attachments ?? [], surfaceId: origin.surfaceId };
@@ -323,17 +323,18 @@ export class SessionApi implements Writer {
     return { result: { ask: this.log.fold.ask(askId) ?? folded, seq: this.log.lastSeq } };
   }
 
-  /** A message from outside Slack, into a Slack session's thread (never throws: `say` logs Slack's refusals). The owner's
+  /** A message from outside Slack, into a Slack session's thread, beside the turn it starts (thread.ts `echo`). The owner's
    * own words post under their Slack name and photo when the app may (`chat:write.customize`); anyone else's, quoted.
    * Only a person's: an agent's or the platform's message (a `<platform-notice>`) is for the agent, not the thread. */
-  private async echo(text: string, actor: Actor) {
+  private echo(text: string, actor: Actor) {
     if (actor.via === 'slack' || !this.session.thread.slack || senderOf(actor)) return;
     text = this.session.display.kept(text); // before echoPlain cuts it
     const { owner } = this.o;
-    if (owner.slackUserId && actor.id === owner.userId && (await this.session.thread.sayAs(owner.slackUserId, echoPlain(text)))) return;
     // A message over the wire carries only the member id: the owner's own name is known here; anyone else's is not.
     const name = actor.id === owner.userId ? personName(owner) : actor.name === actor.id ? 'Someone' : actor.name;
-    await this.session.thread.say(echoText(text, { ...actor, name }));
+    const as = owner.slackUserId && actor.id === owner.userId ? { id: owner.slackUserId, text: echoPlain(text) } : undefined;
+    // Slack may clear the thread's status when something is posted: a turn that began meanwhile sets its own again.
+    void this.session.thread.echo(echoText(text, { ...actor, name }), as).then(() => void (this.session.isBusy && this.session.setStatus('processing')));
   }
 
   private async start(w: Waiting, from: Omit<SentFrom, 'actor' | 'turnId'>): Promise<CallOutcome> {

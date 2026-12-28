@@ -126,6 +126,44 @@ describe('SessionApi', () => {
     expect(plain).toMatchObject({ text: expect.stringContaining('from the web:\n> ship &lt;it&gt;') });
   });
 
+  it('a turn from the web does not wait for its message to show in Slack; what the turn posts goes below it, two messages in order', async () => {
+    const w = await world();
+    const slackCall = w.t.sess.thread.client;
+    const calls: string[] = [];
+    const held: (() => void)[] = [];
+    const node = (names: string[]): unknown =>
+      new Proxy(() => {}, {
+        get: (_, k) => (k === 'then' ? undefined : node([...names, String(k)])),
+        apply: async (_, __, [args]) => {
+          const method = names.join('.');
+          if (/^chat\.(postMessage|startStream)$/.test(method)) calls.push(`${method} ${args.text ?? ''}`.trim());
+          if (method === 'agents.sessions.setStatus') calls.push(`status ${args.status}`);
+          if (method === 'chat.postMessage' && /from the API/.test(args.text)) await new Promise<void>((r) => held.push(r));
+          return names.reduce<any>((o, k) => o[k], slackCall)(args); // biome-ignore lint/suspicious/noExplicitAny: a method by its path
+        },
+      });
+    w.t.sess.thread.client = node([]) as typeof slackCall;
+    result(await w.call('turns.send', { input: 'one' }, BOB));
+    result(await w.call('turns.send', { input: 'two', ifBusy: 'steer' }, BOB));
+    await w.t.feed(w.T.first(), ...w.T.text('0', 'an answer'));
+    void w.t.sess.say('a note');
+    await w.t.settle();
+    // Both reached the agent with Slack still holding the first echo, and nothing else was posted.
+    expect(w.sends()).toHaveLength(2);
+    expect(calls.filter((c) => !c.startsWith('status'))).toEqual(['chat.postMessage *Bob* from the API:\n> one']);
+    held.shift()!();
+    await w.t.settle();
+    // The second only after the first; the turn's own message was free to open once its echo was in.
+    expect(calls.filter((c) => !c.startsWith('status'))[1]).toBe('chat.postMessage *Bob* from the API:\n> two');
+    expect(calls).not.toContain('chat.postMessage a note');
+    held.shift()!();
+    await w.t.settle();
+    const posts = calls.filter((c) => !c.startsWith('status'));
+    expect(posts.slice(2)).toEqual(expect.arrayContaining(['chat.postMessage a note', 'chat.startStream']));
+    // Posting may clear the thread's status: the running turn's is set again after each.
+    expect(calls.slice(calls.indexOf(posts[1]!) + 1)).toContain('status processing');
+  });
+
   it('an inbox entry the journal already holds (the host recorded it, its idempotency record is gone) is answered, not run twice', async () => {
     const turnId = 'tn_0000000000r1';
     const w = await world((log) => {

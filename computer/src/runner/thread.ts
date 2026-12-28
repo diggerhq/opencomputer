@@ -50,6 +50,8 @@ export class SlackThread implements Names {
   /** Whether the app may post under another name and photo (`chat:write.customize`), asked once per process. */
   private static customize?: Promise<boolean>;
   private channelName?: string;
+  /** The echoes still on their way (`echo`), one after another; never rejects. What the session posts goes below them. */
+  echoed?: Promise<void>;
 
   constructor(
     public client: WebClient,
@@ -74,11 +76,17 @@ export class SlackThread implements Names {
 
   /** A plain message; a failure is logged, never thrown. */
   async say(text: string) {
+    if (this.echoed) await this.echoed;
+    await this.sayNow(text);
+  }
+
+  private async sayNow(text: string) {
     await this.client.chat.postMessage({ channel: this.info.channel, ...this.thread, text }).catch((e) => this.warn('say', e));
   }
 
   /** A message with blocks; returns its ts. Throws when Slack refuses, for callers that need the message. */
   async post(text: string, blocks: KnownBlock[]): Promise<string> {
+    if (this.echoed) await this.echoed;
     const r = await this.client.chat.postMessage({ channel: this.info.channel, ...this.thread, text, blocks });
     return r.ts!;
   }
@@ -220,8 +228,25 @@ export class SlackThread implements Names {
     return { name, image };
   }
 
+  /**
+   * A message sent from outside Slack, shown here: under Slack user `as.id`'s name and photo when Slack allows it, else
+   * `quoted`. The turn never waits for it (029 S5); what the session posts does, so the thread reads in order.
+   */
+  echo(quoted: string, as?: { id: string; text: string }): Promise<void> {
+    const post = async () => {
+      if (!as || !(await this.sayAs(as.id, as.text))) await this.sayNow(quoted);
+    };
+    const mine: Promise<void> = (this.echoed ?? Promise.resolve())
+      .then(post)
+      .catch((e) => void this.warn('echo', e))
+      .then(() => {
+        if (this.echoed === mine) this.echoed = undefined;
+      });
+    return (this.echoed = mine);
+  }
+
   /** `text` posted under Slack user `id`'s name and photo, as Devin does; false (nothing posted) when the app lacks `chat:write.customize` or Slack can't name them. */
-  async sayAs(id: string, text: string): Promise<boolean> {
+  private async sayAs(id: string, text: string): Promise<boolean> {
     SlackThread.customize ??= within(() => this.client.auth.test())
       .then((r) => !!r?.response_metadata?.scopes?.includes('chat:write.customize'))
       .catch((e) => (this.warn('auth.test', e), false));
