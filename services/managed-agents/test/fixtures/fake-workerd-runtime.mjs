@@ -12,6 +12,10 @@
 // Prompt directives, for tests only:
 //   [stall Nms]              keep streaming after the first delta for N ms,
 //                            or until a stop ends the stream
+//   [stall until GATE]       the same, until the test releases GATE with
+//                            POST /__test/release: for a test that must do
+//                            something while the turn runs, which no fixed
+//                            time guarantees on a slow machine
 //   [hold-interrupt Nms]     the next /stop for this runtime session
 //                            answers only after N ms
 //   [fail-interrupt N]       the next N /stop calls answer 500
@@ -99,6 +103,19 @@ let created = 0;
 let creationDelayMs = 0;
 const creationsInFlight = [];
 
+// Gates of `[stall until GATE]`, by name. A release that comes before the
+// stall is kept, so the order of the two does not matter.
+const gates = new Map();
+
+function gate(name) {
+  let entry = gates.get(name);
+  if (!entry) {
+    entry = Promise.withResolvers();
+    gates.set(name, entry);
+  }
+  return entry;
+}
+
 function state(runtimeSessionId) {
   let entry = sessions.get(runtimeSessionId);
   if (!entry) {
@@ -168,6 +185,12 @@ export async function fakeWorkerdRuntime(request) {
       creationDelayMs = Math.max(0, Number(body.delayMs ?? 0));
     }
     return Response.json({ delayMs: creationDelayMs, inFlight: [...creationsInFlight] });
+  }
+
+  if (request.method === "POST" && url.pathname === "/__test/release") {
+    const { gate: name } = await request.json();
+    gate(name).resolve();
+    return Response.json({ released: name });
   }
 
   if (request.method === "POST" && url.pathname === "/sessions") {
@@ -320,6 +343,7 @@ export async function fakeWorkerdRuntime(request) {
   const failTerminate = /\[fail-terminate (\d+)\]/.exec(text);
   if (failTerminate) entry.failTerminates = Number(failTerminate[1]);
   const stallMs = /\[stall (\d+)ms\]/.exec(text);
+  const stallGate = /\[stall until ([^\]]+)\]/.exec(text)?.[1];
   const pauseAfterToolMs = /\[pause-after-tool (\d+)ms\]/.exec(text);
   const longProgress = /\[long-progress\]/.test(text);
   const resultCall = /\[result-call ([^\]]+)\]/.exec(text)?.[1];
@@ -489,11 +513,12 @@ export async function fakeWorkerdRuntime(request) {
         send(toolProgress(resultCall, { stage: "verifying" }));
       }
       let ending = "finished";
-      if (stallMs) {
+      if (stallMs || stallGate) {
         // A stop during the stall ends the stream the way OpenCode does,
         // instead of finishing the turn.
         ending = await new Promise((resolve) => {
-          const timer = setTimeout(() => resolve("finished"), Number(stallMs[1]));
+          const timer = stallMs && setTimeout(() => resolve("finished"), Number(stallMs[1]));
+          if (stallGate) void gate(stallGate).promise.then(() => resolve("finished"));
           live.stall = (value) => {
             clearTimeout(timer);
             resolve(value);
