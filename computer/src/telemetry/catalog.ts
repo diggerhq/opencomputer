@@ -274,6 +274,10 @@ export const CATALOG = {
     'method', 'status', 'rate_limited', 'retry_after_s', 'placeholder', 'queued_ms', 'text_queued_ms',
     'requested_at', 'offset_unit', 'first_text_at', 'first_item', 'first_offset', 'last_text_at', 'last_item', 'last_offset', 'released_at', 'withheld_until',
   ),
+  // The session's Slack thread refused `calls` writes in a row for a reason that cannot heal by itself (channel deleted or
+  // archived, bot removed, token revoked; `error_code`): the runner sends it nothing more until the thread is heard from or
+  // the token changes (slack-reach.ts). Once per latch; the session goes on working, in the app and through the API.
+  'surface.gone': runner('method', 'calls'),
   // The runner's event-loop delay over one window while a turn is open or closing (work 082, `loop.lag`): `max_ms` and `mean_ms` of
   // node's delay histogram, `window_ms` its length. Windows, not ticks: a fact per tick would outweigh the turn it measures.
   'loop.lag': runner('max_ms', 'mean_ms', 'window_ms'),

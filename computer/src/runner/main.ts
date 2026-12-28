@@ -75,6 +75,7 @@ import type { Dimensions } from '../telemetry/envelope.js';
 import { TIERS, tierOf } from '../tiers.js';
 import { codexRoot } from '../codex-home.js';
 import { meteredClient } from './surface-meter.js';
+import { type Reach, reaching } from './slack-reach.js';
 import { serveFiles } from './send-file-socket.js';
 import { servedPreviews } from './preview-socket.js';
 import { Waiters } from './waiters.js';
@@ -173,8 +174,10 @@ const sub = runnerModelAccess({ env, cacheTtl: { explicit: env.SP_PROMPT_CACHE_T
 } });
 
 const guard = new PromptGuard(env.SP_PROMPT_GUARD !== 'off', (words, where) => turns.promptWithheld(words, where));
-const makeClient = (token?: string) =>
-  meteredClient(
+// The session's own thread stops being written once Slack says it is gone (slack-reach.ts); `reach` hears it come back.
+let reach: Reach<WebClient> | undefined;
+const makeClient = (token?: string, channel?: string) =>
+  (reach = reaching(meteredClient(
     redactingClient(
       env.SP_FAKE_SLACK === '1'
         ? fakeSlack((l) => log.info(l))
@@ -182,7 +185,7 @@ const makeClient = (token?: string) =>
       (t) => guard.redact(secrets.redact(t)),
     ),
     (c) => turns.surfaceCall(c),
-  );
+  ), channel, (g) => turns.surfaceGone(g))).client;
 let botToken = env.SLACK_BOT_TOKEN;
 
 function applyCredentials(c: HostCredentials) {
@@ -190,7 +193,7 @@ function applyCredentials(c: HostCredentials) {
   if (route === 'switch') hooks.restart?.(); // another harness environment: finish the turn, exit
   if (c.slack && c.slack.botToken !== botToken) { // null may be a read that failed at the gateway: a live thread keeps its token
     botToken = c.slack.botToken;
-    if (s?.thread.slack) s.client = makeClient(botToken);
+    if (s?.thread.slack) s.client = makeClient(botToken, ss && renderTarget(ss)?.channel);
   }
   // The host sends credentials on connect, so Claude Code starts before the first
   // message, replacing one no message went into yet. A spare parks one with them,
@@ -333,7 +336,7 @@ function bind(b: Bound, kind?: HarnessKind) {
   work.api.ready?.(); // the host knows the session now: its key is minted before the first turn reads Org with it
   s = new Session(
     sessionInfo(b),
-    renderTarget(b) ? makeClient(botToken) : new NullSurface(),
+    renderTarget(b) ? makeClient(botToken, renderTarget(b)!.channel) : new NullSurface(),
     () => out({ t: 'report', report: report(), writes }),
     hooks,
     kind,
@@ -416,6 +419,7 @@ const people = new PersonInput({
     const at = renderTarget(ss);
     turns.delivered(at && slackTraces.next(who, { teamId: at.team, channel: at.channel }), turnId);
     exiting = false; // new work cancels a pending idle exit
+    reach?.heard(); // a message from the thread: it takes writes again
     return s;
   },
   refusal: () => sub.refusal(),
