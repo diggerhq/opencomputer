@@ -98,8 +98,11 @@ export interface Session {
   starter: string;
 }
 
+/** What the sender asks of a dispatch: the thread's (durable/dispatch.ts), or one that sends nothing (fed.ts, shadow). */
+export type Sends = Pick<Dispatch, "create" | "repeat" | "once" | "aside" | "apart">;
+
 export interface SenderOptions {
-  dispatch: Dispatch;
+  dispatch: Sends;
   slack: Pick<SlackPlace, "upload">;
   thread: SlackThread;
   session(): Session;

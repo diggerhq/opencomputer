@@ -183,6 +183,9 @@ export class Feed {
     if (o.woke) void this.catchUp();
   }
 
+  /** Where the live text given to the fold ends: the block, and the characters of it so far. For what a call's text covers. */
+  at: { item: string; offset: number } | undefined;
+
   /** The epoch and seq the stored state stands at. */
   get cursor(): At {
     const k = JSON.parse(this.kept) as Kept;
@@ -310,6 +313,7 @@ export class Feed {
       const rest = data.text.slice(have - d.offset);
       if (!rest) return;
       this.blocks[id] = have + rest.length;
+      this.at = { item: id, offset: have + rest.length };
       d = { ...d, data: { ...data, text: rest } };
     }
     for (const input of read(this.r, d, {})) this.show.give(input);

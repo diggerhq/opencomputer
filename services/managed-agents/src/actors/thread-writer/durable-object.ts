@@ -4,22 +4,30 @@
 
 import { DurableObject } from "cloudflare:workers";
 
+import { attachmentKey, attachmentsOf, type AttachmentsEnv } from "../../attachments/store.js";
+import { platformPrincipal } from "../../auth/principal.js";
 import { alarms } from "../../durable/alarms.js";
+import { cursor } from "../../durable/cursor.js";
 import { Dispatch } from "../../durable/dispatch.js";
 import { migrate } from "../../durable/migrations.js";
 import { errorText, owed } from "../../durable/outbox.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import type { TelemetryEnv } from "../../telemetry/gateway.js";
 import { emitter } from "../../telemetry/log-emitter.js";
-import { slackOf, type ActorEnv } from "../addresses.js";
-import { THREAD_GROUP, type ThreadOpen, type ThreadPost, type ThreadState, type ThreadWriterRpc } from "./contract.js";
+import { logOf, slackOf, type ActorEnv } from "../addresses.js";
+import { THREAD_GROUP, type ThreadFed, type ThreadOpen, type ThreadPost, type ThreadState, type ThreadWriterRpc } from "./contract.js";
+import { Fed } from "./fed.js";
+import type { At, FedDelta, FedEvent, FeedOptions } from "./feed.js";
 import { named, SlackPlace } from "./slack-thread.js";
 import { STEPS, bind, holds, read } from "./store.js";
+
+/** Events asked of the log in one read. */
+const PAGE = 200;
 
 /** A post's waits between tries, or Slack's Retry-After when longer: about nine minutes in all, as the Slack actor's. */
 const POST_SCHEDULE = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000];
 
-export class ThreadWriterDurableObject extends DurableObject<ActorEnv & TelemetryEnv> implements ThreadWriterRpc {
+export class ThreadWriterDurableObject extends DurableObject<ActorEnv & TelemetryEnv & AttachmentsEnv> implements ThreadWriterRpc {
   private readonly sql: Sql;
   private place: { slack: SlackPlace; dispatch: Dispatch } | undefined;
   private org: string | undefined;
@@ -29,22 +37,71 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     dims: () => ({ surface: "slack" }),
   });
 
-  constructor(ctx: DurableObjectState, env: ActorEnv & TelemetryEnv) {
+  private readonly fed: Fed;
+
+  constructor(ctx: DurableObjectState, env: ActorEnv & TelemetryEnv & AttachmentsEnv) {
     super(ctx, env);
     this.sql = sqlOf(ctx.storage);
     migrate(this.sql, STEPS);
+    this.fed = new Fed({
+      sql: this.sql,
+      emit: this.emit,
+      log: (session, after) => this.log(session, after),
+      place: (state) => this.to(state.org, state.thread),
+      stored: async (state, attachment) => (await attachmentsOf(this.env)?.read(attachmentKey(state.org, state.session, attachment))) ?? null,
+      // The fact itself is S3's (`delivery.failed`, appended by the machine): until it is built the loss is said here.
+      lost: async (_state, key, lost) => {
+        this.emit("thread.lost", { key, what: lost.what, code: lost.code }, "warn");
+        return { type: "done" };
+      },
+    });
   }
 
   async open(input: ThreadOpen): Promise<void> {
     // One commit, before the turn has output: a message that text opens then waits for no write (`ahead`).
     const platform = this.sql.transaction(() => {
+      const was = read(this.sql);
       bind(this.sql, input);
+      this.org = input.org;
+      // The fold is there before the turn's first event; one that begins now has missed nothing.
+      this.fed.opened(input.session, was?.session !== input.session);
       if (read(this.sql)?.holder !== "platform") return false;
       this.to(input.org, input.surface.thread).dispatch.ahead();
       return true;
     });
     // The token too is there before the first text needs it.
     if (platform) this.ctx.waitUntil(this.to(input.org, input.surface.thread).slack.ready().catch(() => undefined));
+  }
+
+  async events(input: ThreadFed & { events: FedEvent[] }): Promise<void> {
+    this.fed.events(input);
+  }
+
+  async deltas(input: ThreadFed & { deltas: FedDelta[] }): Promise<void> {
+    this.fed.deltas(input);
+  }
+
+  async committed(input: ThreadFed & { seq: number }): Promise<void> {
+    this.fed.committed(input);
+  }
+
+  /** The session's log after a place in it, as the feed reads it. A place the log does not have: where it still agrees. */
+  private async log(session: string, after: At): ReturnType<FeedOptions["log"]> {
+    const org = this.org ?? read(this.sql)?.org;
+    if (org === undefined) throw new Error("the thread shows no session");
+    const page = await logOf(this.env, session).events({ after: cursor.encode("e", [after.epoch, after.seq]), limit: PAGE }, platformPrincipal(org));
+    const place = (text: string | null): At | undefined => {
+      const parts = text === null ? null : (cursor.read("e", text) as [number, number] | null);
+      return parts ? { epoch: parts[0], seq: parts[1] } : undefined;
+    };
+    if (page.ok) {
+      const at = place(page.cursor);
+      if (!at) throw new Error("the log's cursor is not read");
+      return { epoch: at.epoch, events: page.events as FedEvent[], more: page.hasMore };
+    }
+    const reset = page.error === "reset" ? place(page.cursor) : undefined;
+    if (!reset) throw new Error(`the log is not read: ${page.error}`);
+    return { reset };
   }
 
   async post(input: ThreadPost): Promise<void> {
