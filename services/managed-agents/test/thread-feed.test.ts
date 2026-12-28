@@ -2,7 +2,7 @@
 // with what the writer's fold needs, and never in the way of the frame that caused it.
 
 import { describe, expect, it } from "vitest";
-import { ThreadFeed, slackThreads } from "../src/actors/computer/thread-feed.js";
+import { LIVE_MOST, ThreadFeed, slackThreads } from "../src/actors/computer/thread-feed.js";
 import type { CalvinApiSurface } from "../src/host-protocol/frames.js";
 import type { CalvinSessionSpec } from "../src/host-protocol/session.js";
 import type { SlackThread, ThreadOpen } from "../src/actors/thread-writer/contract.js";
@@ -197,7 +197,10 @@ describe("the Computer's thread feed", () => {
     await expect(w.feed.again("cs_1", null, w.owed[0]!.open)).rejects.toThrow("nor now");
     await w.feed.again("cs_1", null, w.owed[0]!.open);
     expect(w.kept).toEqual([["cs_1", W]]);
-    expect(w.said.map((s) => [s.writer, s.what, (s.input as { seq?: number }).seq])).toEqual([[W, "open", 4]]);
+    expect(w.said.map((s) => [s.writer, s.what, (s.input as { seq?: number }).seq])).toEqual([
+      [W, "open", 4],
+      [W, "committed", 5],
+    ]);
   });
 
   it("the `open` is owed from the dispatch, so a Computer reset while its claim is out still opens the turn; the writer that has it settles it", async () => {
@@ -256,6 +259,51 @@ describe("the Computer's thread feed", () => {
     w.feed.committed("cs_1", 2, 9);
     await w.settle();
     expect(w.said.at(-1)).toMatchObject({ what: "committed", input: { seq: 9 } });
+  });
+
+  it("live text heard while the claim is out is said after the `open`, in order and before `committed`: a block that began meanwhile is not blank", async () => {
+    const delta = (offset: number, text: string) => ({ type: "message.delta", turnId: "tn_1", data: { blockId: "b1", text }, offset, afterSeq: 4 });
+    const w = world({ bound: W });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+    w.feed.deltas("cs_1", 2, [delta(0, "Hel")] as never);
+    w.feed.deltas("cs_1", 2, [delta(3, "lo")] as never);
+    w.feed.committed("cs_1", 2, 5);
+    await w.settle();
+    expect(w.said.map((s) => [s.what, (s.input as { deltas?: { offset: number }[] }).deltas?.map((d) => d.offset)])).toEqual([
+      ["open", undefined],
+      ["deltas", [0]],
+      ["deltas", [3]],
+      ["committed", undefined],
+    ]);
+    // What comes after goes as it comes.
+    w.feed.deltas("cs_1", 2, [delta(5, "!")] as never);
+    await w.settle();
+    expect(w.said.at(-1)).toMatchObject({ what: "deltas", input: { deltas: [{ offset: 5 }] } });
+
+    // A claim that threw: kept until the owed one answers, with what came between. The row names the writer then.
+    const f = world({ bound: [new Error("not reached"), W], row: JSON.stringify([slack]) });
+    f.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+    f.feed.deltas("cs_1", 2, [delta(0, "Hel")] as never);
+    await f.settle();
+    f.feed.deltas("cs_1", 2, [delta(3, "lo")] as never);
+    f.feed.committed("cs_1", 2, 5);
+    expect(f.said).toEqual([]);
+    await f.feed.again("cs_1", null, f.owed[0]!.open);
+    await f.settle();
+    expect(f.said.map((s) => [s.what, (s.input as { deltas?: { offset: number }[] }).deltas?.map((d) => d.offset)])).toEqual([
+      ["open", undefined],
+      ["deltas", [0]],
+      ["deltas", [3]],
+      ["committed", undefined],
+    ]);
+
+    // Bounded: past the most kept, none more is, so what is said still begins at the block's start.
+    const many = world({ bound: W });
+    many.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+    for (let n = 0; n < LIVE_MOST + 50; n++) many.feed.deltas("cs_1", 2, [delta(n, "x")] as never);
+    await many.settle();
+    const offsets = many.said.filter((s) => s.what === "deltas").map((s) => (s.input as { deltas: { offset: number }[] }).deltas[0]!.offset);
+    expect([offsets.length, offsets[0], offsets.at(-1)]).toEqual([LIVE_MOST, 0, LIVE_MOST - 1]);
   });
 
   it("a thread another session holds leaves the runner holding it: nothing is fed, and nothing is owed", async () => {

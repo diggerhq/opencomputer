@@ -76,7 +76,7 @@ import { migrate } from "../../durable/migrations.js";
 import { type Sql, sqlOf } from "../../durable/sql.js";
 import { turnIdFor } from "../../ids/slack-ids.js";
 import { surfaceIdFor } from "../../ids/surface-ids.js";
-import { claimThreadWriter } from "../thread-writer/claim.js";
+import { claimThreadWriter } from "../thread-writer/contract.js";
 import { liveOf, logOf, orgOf, slackOf, threadWriterOf } from "../addresses.js";
 import { DurableObject } from "cloudflare:workers";
 

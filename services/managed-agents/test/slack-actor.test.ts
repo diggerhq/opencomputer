@@ -1103,7 +1103,7 @@ describe("a session's thread writer (design 029, S6)", () => {
   ];
   const opened = (org: string, key: string, session: string) => {
     const [t, c, ts] = key.split(":") as [string, string, string];
-    return { org, session, epoch: 1, surface: { id: "sf_1", thread: { team: t, channel: c, ts } } };
+    return { org, machine: "m_1", session, epoch: 1, about: { facts: { key: "C1", mode: "default" }, title: "A thread", starter: "U1" }, surface: { id: "sf_1", thread: { team: t, channel: c, ts } } };
   };
   /** The session's writer, holding the thread as after the handoff (S7). `posts`: the texts it sent to Slack. */
   async function holding(org: string, key: string, session: string, reply: (text: string) => Promise<unknown> = async () => ({ did: "done", id: "9.9" })) {

@@ -19,6 +19,10 @@
 //   first the thread was not shown from: while an `open` of an earlier turn is still owed, a later one names that
 //   turn's place, so the writer's first `open`, which is where its fold begins, never starts past a turn nobody saw.
 //   A claim that answers null is not owed: the session holds no thread, and no writer shows it.
+// - Live text heard while no writer is fed is kept, in memory and up to `LIVE_MOST` deltas, and said after the
+//   `open` and before `committed`: the writer takes a delta only where it continues what it holds, and the log has no
+//   text of a block before it ends, so text that began while the claim was out would stay blank until then. It is
+//   kept past a claim that failed, until the owed one answers. Nothing reaches a writer before its `open`.
 // - Calls to one writer leave in the order they were said: one stub per id is kept, and calls on a stub arrive
 //   in order. A stub whose call failed is dropped, and the next call makes another.
 // - Only the session's own thread is told: the one its runner writes to (`kind: "thread"`, its channel and ts). A
@@ -95,10 +99,11 @@ export class ThreadFeed {
   /** The writer each session's own thread has, and the surfaces that are that thread, as its last dispatch or its row said; null: none is fed. */
   private readonly shown = new Map<string, { writer: string; surfaces: Shown[] } | null>();
   /**
-   * While a session's claim is out: the `open` each of its surfaces is owed (the last dispatch's, from the first one's
-   * place), and the last place its log said it holds. In memory alone.
+   * While a session's claim is out (`asking`), or failed and is owed: the `open` each of its surfaces is owed (the
+   * last dispatch's, from the first one's place), the last place its log said it holds, and the live text heard
+   * meanwhile. In memory alone.
    */
-  private readonly claiming = new Map<string, { opens: Map<string, ThreadOpen>; surfaces: Shown[]; held?: { epoch: number; seq: number } }>();
+  private readonly claiming = new Map<string, Claim>();
   /** One stub per writer id. */
   private readonly writers = new Map<string, Writer>();
 
@@ -116,13 +121,17 @@ export class ThreadFeed {
     const org = this.deps.organizationId();
     const machine = this.deps.machine();
     const opens = shown.map((surface): ThreadOpen => this.from(sessionId, { org, machine, session: sessionId, surface, epoch: at.epoch, about, seq: at.lastSeq }));
-    if (writer) return this.tell(sessionId, writer, shown, opens);
+    if (writer) {
+      // A claim that failed and was not asked again here: the row names the writer now, and what it kept is of no use.
+      if (this.claiming.get(sessionId)?.asking === false) this.claiming.delete(sessionId);
+      return this.tell(sessionId, writer, shown, opens);
+    }
     // Until the claim answers nothing is fed (design 029, S6). The `open` is owed from here, not from the claim's
     // failure: a Computer that is reset while its claim or its `open` is out has neither in memory, and the turn
     // would be shown by nobody, this one and the rest of it. The writer that has the `open` settles it (`tell`).
     this.shown.set(sessionId, null);
     const out = this.claiming.get(sessionId);
-    if (out) {
+    if (out?.asking) {
       // A claim is out, asked at a dispatch before this one: one `open` follows it, this turn's from that turn's place.
       for (const input of opens) {
         const next = later(out.opens.get(input.surface.id), input);
@@ -133,13 +142,14 @@ export class ThreadFeed {
       return;
     }
     for (const input of opens) this.deps.owe(sessionId, null, input);
-    const mine: { opens: Map<string, ThreadOpen>; surfaces: Shown[]; held?: { epoch: number; seq: number } } = { opens: new Map(opens.map((input) => [input.surface.id, input])), surfaces: shown };
+    // One that failed and is owed keeps what it heard: this claim may answer before the owed one is asked again.
+    const mine: Claim = { asking: true, opens: new Map(opens.map((input) => [input.surface.id, input])), surfaces: shown, live: out?.live ?? [], kept: out?.kept ?? 0, ...(out?.held ? { held: out.held } : {}) };
     this.claiming.set(sessionId, mine);
     const asked = this.deps
       .bound(shown[0]!.thread, sessionId)
       .then(
         (id) => {
-          this.claiming.delete(sessionId);
+          if (this.claiming.get(sessionId) === mine) this.claiming.delete(sessionId);
           // The session holds no thread: no writer shows it, and nothing is owed.
           if (!id) {
             for (const surface of mine.opens.keys()) this.deps.settled(sessionId, surface);
@@ -148,18 +158,27 @@ export class ThreadFeed {
           this.deps.keep(sessionId, id);
           const said = [...mine.opens.values()];
           this.tell(sessionId, id, mine.surfaces, said);
+          this.caught(sessionId, id, mine);
           // What the session made while the claim was out: the writer reads it from the log now.
           const { held } = mine;
           if (held && said.some((input) => held.epoch !== input.epoch || held.seq > (input.seq ?? 0))) this.committed(sessionId, held.epoch, held.seq);
         },
         (error: unknown) => {
-          this.claiming.delete(sessionId);
+          // What it heard is kept until the owed one answers (`again`).
+          mine.asking = false;
           warn(sessionId, "bound", error);
           // No object or Slack answered: asked again within the turn (the outbox), with the `open` owed at the dispatch.
         },
       )
       .catch((error: unknown) => warn(sessionId, "claimed", error));
     this.deps.waitUntil(asked);
+  }
+
+  /** After a writer has its `open`: the live text kept for it, in the order it was heard. Once: what is heard from here on is fed as it comes. */
+  private caught(sessionId: string, id: string, claim: Claim): void {
+    const { live } = claim;
+    claim.live = [];
+    for (const [epoch, deltas] of live) this.live(sessionId, id, epoch, deltas);
   }
 
   private tell(sessionId: string, id: string, surfaces: Shown[], opens: ThreadOpen[]): void {
@@ -194,10 +213,21 @@ export class ThreadFeed {
     if (!id) {
       id = await this.deps.bound(open.surface.thread, sessionId);
       // The session holds no thread: no writer shows it.
-      if (!id) return;
+      if (!id) {
+        if (this.claiming.get(sessionId)?.asking === false) this.claiming.delete(sessionId);
+        return;
+      }
       this.deps.keep(sessionId, id);
     }
     await this.deps.writer(id).open(open);
+    // What was heard while no writer was fed, after the `open` and before the session's frames are fed from the row.
+    const out = this.claiming.get(sessionId);
+    if (out && !this.shown.get(sessionId)) {
+      if (!out.asking) this.claiming.delete(sessionId);
+      this.caught(sessionId, id, out);
+      const { held } = out;
+      if (held && (held.epoch !== open.epoch || held.seq > (open.seq ?? 0))) this.say(sessionId, id, "committed", (w) => w.committed({ session: sessionId, epoch: held.epoch, seq: held.seq }));
+    }
     // The row names the writer now, and the writer has its `open`: the session's next frame reads the row and is fed.
     // Not before the `open`: a writer takes nothing of a session it was not opened for.
     if (!this.shown.get(sessionId)) this.shown.delete(sessionId);
@@ -221,11 +251,19 @@ export class ThreadFeed {
   /** Live text, with `afterSeq`: the writer is its reader (design 029, 4.3.1). */
   deltas(sessionId: string, epoch: number, deltas: CalvinDelta[]): void {
     const told = this.threads(sessionId);
-    if (!told) return;
+    if (told) return this.live(sessionId, told.writer, epoch, deltas);
+    const out = this.claiming.get(sessionId);
+    if (!out) return;
+    // Kept from the first on, so what is said later continues from a block's start; past the bound none is.
+    if (out.kept + deltas.length <= LIVE_MOST) out.live.push([epoch, deltas]);
+    out.kept += deltas.length;
+  }
+
+  private live(sessionId: string, id: string, epoch: number, deltas: CalvinDelta[]): void {
     // One that is not a delta is not passed on: Live's readers take it as it came, the fold does not.
     const fed = deltas.filter((d) => d && typeof d === "object" && typeof d.type === "string").map(({ type, turnId, data, offset, whole, afterSeq }) => ({ type, turnId, data, offset, ...(whole ? { whole } : {}), ...(afterSeq === undefined ? {} : { afterSeq }) }));
     if (!fed.length) return;
-    this.say(sessionId, told.writer, "deltas", (w) => w.deltas({ session: sessionId, epoch, deltas: fed }));
+    this.say(sessionId, id, "deltas", (w) => w.deltas({ session: sessionId, epoch, deltas: fed }));
   }
 
   private threads(sessionId: string): { writer: string; surfaces: Shown[] } | null {
@@ -251,6 +289,19 @@ export class ThreadFeed {
     });
     this.deps.waitUntil(said);
   }
+}
+
+/** The most deltas kept while no writer is fed: what the writer itself holds of live text ahead of the log (feed.ts `HELD_MAX`). */
+export const LIVE_MOST = 2_000;
+
+interface Claim {
+  /** The claim is out; false: it failed, and the outbox asks it again. */
+  asking: boolean;
+  opens: Map<string, ThreadOpen>;
+  surfaces: Shown[];
+  held?: { epoch: number; seq: number };
+  live: [epoch: number, deltas: CalvinDelta[]][];
+  kept: number;
 }
 
 /** `next`, from where `first` began when that is an `open` of the same epoch and an earlier place. */
