@@ -797,6 +797,20 @@
    }
   },
   {
+   "at": 1990,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " \n\n"
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
    "at": 2020,
    "in": "source",
    "what": {

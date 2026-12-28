@@ -1019,6 +1019,20 @@
    }
   },
   {
+   "at": 4440,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#5",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
    "at": 4520,
    "in": "source",
    "what": {
