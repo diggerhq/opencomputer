@@ -42,6 +42,8 @@ export interface Outside {
   find(key: string, call: Call, since: number): Promise<string | undefined>;
   /** Whether this generation holds the place now. */
   holds(generation: number): boolean;
+  /** An instance found that the one before it was ahead, and looked for the create it may have sent. For counting doubles. */
+  recovered?(what: "found" | "absent" | "unreadable"): void;
   now?(): number;
   sleep?(ms: number): Promise<void>;
 }
@@ -186,8 +188,10 @@ export class Dispatch {
     if (mark) {
       if (this.unsure) {
         // It was sent only if that instance went within a commit of sending it, so not finding it is believed at once.
-        const id = await this.outside.find(key, call, mark.at).catch(() => undefined);
+        let readable = true;
+        const id = await this.outside.find(key, call, mark.at).catch(() => void (readable = false));
         this.unsure = false;
+        this.outside.recovered?.(id !== undefined ? "found" : readable ? "absent" : "unreadable");
         if (id !== undefined) {
           this.sent(key, args);
           this.landed(key, { did: "done", id });

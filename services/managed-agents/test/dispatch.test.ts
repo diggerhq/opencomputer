@@ -20,6 +20,7 @@ class Thread {
   clock = 1_000_000;
   reads = 0;
   unreadable = false;
+  recovered: string[] = [];
   /** Runs while a call is out, after it landed. */
   during?: () => void;
 
@@ -32,6 +33,7 @@ class Thread {
         return this.messages.find((m) => m.key === key)?.id;
       },
       holds: (generation) => generation === this.generation,
+      recovered: (what) => void this.recovered.push(what),
       now: () => this.clock,
       sleep: async (ms) => void (this.clock += ms),
     });
@@ -181,6 +183,11 @@ describe("dispatch", () => {
       later.ahead();
       await later.create("e", post("e", "five"), 1);
       expect(thread.reads).toBe(1);
+
+      await thread.dispatch(sql).create("f", post("f", "six"), 1);
+      thread.unreadable = true;
+      await thread.dispatch(sql).create("g", post("g", "seven"), 1);
+      expect(thread.recovered).toEqual(["found", "absent", "unreadable"]);
     });
   });
 
