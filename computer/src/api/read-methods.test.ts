@@ -117,6 +117,10 @@ describe('idempotency', () => {
     expect(again).toMatchObject({ duplicate: true, turn: { id: first.turn.id, status: 'running' } });
     expect(s.runs()).toBe(1);
     expect((await h.call('turns.send', { sessionId: h.sid, input: 'other' }, ctx)).error).toMatchObject({ code: 'idempotency_conflict', status: 409 });
+    // A turn the log has is that message, whatever was hashed with it (the release before protocol 9 hashed `slack` too).
+    const named = await h.call('turns.send', { sessionId: h.sid, input: 'hi', turnId: first.turn.id }, ctx);
+    expect(named.result).toMatchObject({ duplicate: true, turn: { id: first.turn.id } });
+    expect(s.runs()).toBe(1);
     // Another member's key is its own.
     await h.call('turns.send', { sessionId: h.sid, input: 'hi' }, { ...ctx, member: 'usr_bob' });
     expect(s.runs()).toBe(2);

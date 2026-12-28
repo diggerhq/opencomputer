@@ -12,8 +12,8 @@
 //   journal after the write succeeded (24 h). A repeat with the same params
 //   gets the first result with the objects in it re-read from the fold (the
 //   current state) and `duplicate: true` where the result has that field; a
-//   different body is `409 idempotency_conflict`; a concurrent repeat waits for
-//   the first. Errors are not recorded: a retry of a failed write runs again.
+//   different body is `409 idempotency_conflict`, unless it names a turn the
+//   log has (below); a concurrent repeat waits for the first. Errors are not recorded: a retry of a failed write runs again.
 // - A `turns.send` naming a turn already in the log answers that turn,
 //   `duplicate: true`, with or without a key: the log, not the idempotency
 //   record, says a turn was taken, so a redelivery after a crash (or onto a
@@ -59,7 +59,7 @@ export function dispatch(
       if (!handler) return fail('feature_unavailable', `${method} is not available on this writer`, 409, { feature: method });
       const run = async () => repeat(log, method, v) ?? handler(v, ctx);
       const key = ctx.idempotencyKey ?? v.idempotencyKey;
-      return key ? await idempotent(log, method, v, { ...ctx, idempotencyKey: key }, run) : await run();
+      return key ? await idempotent(log, method, v, { ...ctx, idempotencyKey: key }, run, () => repeat(log, method, v)) : await run();
     } catch (e) {
       return fail('internal', (e as Error).message ?? String(e), 500);
     }
@@ -250,6 +250,7 @@ export async function idempotent(
   params: Record<string, unknown>,
   ctx: CallContext,
   run: () => Promise<CallOutcome>,
+  taken?: () => CallOutcome | undefined,
 ): Promise<CallOutcome> {
   const key = ctx.idempotencyKey;
   if (!key) return run();
@@ -261,7 +262,9 @@ export async function idempotent(
   if (pending) await pending.catch(() => undefined);
   const seen = log.journal.idemGet(id);
   if (seen) {
-    if (seen.hash !== hash) return fail('idempotency_conflict', 'this idempotency key was used for a different request', 409);
+    // A turn the log has is that message whatever was hashed with it: the release before protocol 9 hashed `slack` too,
+    // and a message it took is redelivered without, when its answer was lost as the host changed release (either way).
+    if (seen.hash !== hash) return taken?.() ?? fail('idempotency_conflict', 'this idempotency key was used for a different request', 409);
     return ok(current(log, seen.result));
   }
   const p = run();
