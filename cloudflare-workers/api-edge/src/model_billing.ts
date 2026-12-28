@@ -317,6 +317,9 @@ export async function enableManagedBilling(
   // Re-checks Autumn for a halted Autumn org (selfHealHalt); resolves to
   // whether it is still halted.
   selfHeal?: (orgId: string) => Promise<boolean>,
+  // The caller found no credential for the org (its computer asks only then): an
+  // active row is checked against the managed agents backend, not taken at its word.
+  opts: { verifyBinding?: boolean } = {},
 ): Promise<EnableResult> {
   const org = await getOrg(env, orgId);
   if (!org) throw new Error(`model-billing: org ${orgId} not found`);
@@ -333,10 +336,8 @@ export async function enableManagedBilling(
   if (org.model_billing_status === "active") {
     const active = await getActiveKeyRow(env, orgId);
     if (active) {
-      return {
-        status: "active",
-        credentialId: active.managed_credential_id ?? undefined,
-      };
+      const credentialId = opts.verifyBinding ? await verifiedCredential(env, active) : active.managed_credential_id;
+      if (credentialId) return { status: "active", credentialId };
     }
   }
   // Managed is available to ANY org (decoupled from billing). Autumn orgs meter
@@ -363,6 +364,22 @@ export async function enableManagedBilling(
     }
   }
   return driveProvisioning(env, org, row);
+}
+
+// The credential the backend holds for an active row, or null once the row is
+// superseded because it holds none: a key bound to the backend before this one
+// (2026-08) reads active here while the org's computer has no key and spends our
+// shared one, which no top-up reaches. The plaintext is gone, so the org needs a new
+// key. The old key is kept as superseded, not deleted: the meter debits its last spend.
+async function verifiedCredential(env: ModelBillingEnv, row: ManagedModelKeyRow): Promise<string | null> {
+  const bound = await lookupManagedCredential(env, { ownerId: ownerIdForOrg(row.org_id), orKeyHash: row.or_key_hash! });
+  if (bound) {
+    if (bound !== row.managed_credential_id) await updateRow(env, row.id, { managed_credential_id: bound });
+    return bound;
+  }
+  await updateRow(env, row.id, { status: "superseded", superseded_at: Math.floor(Date.now() / 1000) });
+  console.warn(`model-billing: org ${row.org_id} key ${row.or_key_hash} is not bound in the managed agents backend; replacing it`);
+  return null;
 }
 
 async function driveProvisioning(env: ModelBillingEnv, org: OrgBillingRow, row: ManagedModelKeyRow): Promise<EnableResult> {

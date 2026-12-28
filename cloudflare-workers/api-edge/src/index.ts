@@ -2422,7 +2422,7 @@ const edge = {
           await disableManagedBilling(env, parsed.org_id);
           return json({ ok: true });
         }
-        const res = await enableManagedBilling(env, parsed.org_id);
+        const res = await enableManagedBilling(env, parsed.org_id, undefined, { verifyBinding: true });
         return json(res, res.status === "active" ? 200 : 500);
       } catch (e) {
         return json({ error: e instanceof Error ? e.message : String(e) }, 500);

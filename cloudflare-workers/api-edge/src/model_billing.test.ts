@@ -243,6 +243,52 @@ describe("enableManagedBilling state machine", () => {
   });
 });
 
+describe("enableManagedBilling, asked by a computer that has no key", () => {
+  function boundElsewhere(db: FakeDb): string {
+    const orgId = seedOrg(db, { model_billing_status: "active", usage_plan: "max" });
+    db.keys.push({
+      id: "mmk_old", org_id: orgId, or_key_hash: "hash-old", managed_credential_id: "cred_old", operation_id: "op_old", status: "active",
+      committed_micro: 4_605_542, pending_from_micro: null, pending_to_micro: null, pending_idem: null, attempts: 0, last_error: null, created_at: 1, superseded_at: null,
+    });
+    return orgId;
+  }
+  const verify = (db: FakeDb, orgId: string) => enableManagedBilling(makeEnv(db), orgId, undefined, { verifyBinding: true });
+
+  it("replaces an active key the backend does not hold, capped at the org's credits", async () => {
+    const db = new FakeDb();
+    const orgId = boundElsewhere(db);
+    const { spy, calls } = makeFetch({ lookupCredId: null, remainingCredits: 3865.5, createdHash: "hash-new" });
+    vi.stubGlobal("fetch", spy);
+
+    await expect(verify(db, orgId)).resolves.toEqual({ status: "active", credentialId: "cred_bound" });
+    expect(db.keys.find((k) => k.id === "mmk_old")).toMatchObject({ status: "superseded", or_key_hash: "hash-old", committed_micro: 4_605_542, superseded_at: expect.any(Number) });
+    expect(db.keys.filter((k) => k.status === "active")).toEqual([expect.objectContaining({ or_key_hash: "hash-new", managed_credential_id: "cred_bound" })]);
+    expect(calls.find((c) => c.method === "POST" && c.url.endsWith("/keys"))!.body).toMatchObject({ limit: 3865.5 });
+    // Its last spend is still to be debited.
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
+  it("keeps a key the backend holds, and adopts the id it holds it under", async () => {
+    const db = new FakeDb();
+    const orgId = boundElsewhere(db);
+    const { spy, calls } = makeFetch({ lookupCredId: "mmc_1" });
+    vi.stubGlobal("fetch", spy);
+
+    await expect(verify(db, orgId)).resolves.toEqual({ status: "active", credentialId: "mmc_1" });
+    expect(db.keys).toEqual([expect.objectContaining({ id: "mmk_old", status: "active", managed_credential_id: "mmc_1" })]);
+    expect(calls.map((c) => c.method)).toEqual(["GET"]);
+  });
+
+  it("changes nothing when the backend cannot answer", async () => {
+    const db = new FakeDb();
+    const orgId = boundElsewhere(db);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("down", { status: 503 })));
+
+    await expect(verify(db, orgId)).rejects.toThrow("503");
+    expect(db.keys).toEqual([expect.objectContaining({ id: "mmk_old", status: "active" })]);
+  });
+});
+
 describe("disableManagedBilling (rollback / hard offboard)", () => {
   it("deletes the OR key, revokes the managed credential, drops rows, flips off", async () => {
     const db = new FakeDb();
