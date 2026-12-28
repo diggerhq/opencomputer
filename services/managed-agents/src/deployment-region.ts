@@ -77,3 +77,56 @@ export function parseLocationHint(
 ): DurableObjectLocationHint | undefined {
   return Object.values(LOCATION_HINTS).find((hint) => hint === value);
 }
+
+/**
+ * Where an organization's session objects are created (design 029, S4): beside
+ * the hosts, which produce every session's stream, so each consumer (a viewer,
+ * Slack, the log's readers) crosses its own distance once. The hosts' region
+ * is the platform's `AZURE_COMPUTER_REGION` (platform/computers/resources.ts
+ * creates every computer there); the edge is given the same value so it can
+ * place an object before the organization has a computer.
+ *
+ * Only regions computers have run in are listed: an unknown one places
+ * nothing, as before, and test/deployment-region.test.ts fails on a config
+ * that names one. A hint counts at an object's first `get` only: this moves
+ * no object that exists.
+ */
+const HOST_REGION_HINTS: Record<string, DurableObjectLocationHint> = {
+  eastus: "enam",
+  eastus2: "enam",
+  centralus: "enam",
+  westus2: "wnam",
+  westus3: "wnam",
+  westeurope: "weur",
+  northeurope: "weur",
+};
+
+export interface HostRegionEnv {
+  /** The Azure region computers are created in; unset where the operator runs the hosts (self-hosted): no hint. */
+  AZURE_COMPUTER_REGION?: string;
+}
+
+/** A Durable Object namespace as a Worker here binds it: all of it, or the methods it calls. */
+interface ByName<S> {
+  getByName(name: string, options?: DurableObjectNamespaceGetDurableObjectOptions): S;
+}
+
+/**
+ * A stub by name, its object made beside the hosts if this is the first time anything reaches it.
+ * The only way a stub of a Computer, a Live or a thread writer is made, in every Worker that binds one:
+ * the hint counts once, at the first `get`, and an object made without it stays where it fell
+ * (test/deployment-region.test.ts holds the rule).
+ */
+export function besideHosts<S>(namespace: ByName<S>, name: string, env: HostRegionEnv): S {
+  const placement = hostPlacement(env);
+  return placement ? namespace.getByName(name, placement) : namespace.getByName(name);
+}
+
+/** `getByName` options placing a new object beside the hosts. */
+export function hostPlacement(
+  env: HostRegionEnv,
+): DurableObjectNamespaceGetDurableObjectOptions | undefined {
+  const region = env.AZURE_COMPUTER_REGION;
+  const locationHint = region && Object.hasOwn(HOST_REGION_HINTS, region) ? HOST_REGION_HINTS[region] : undefined;
+  return locationHint ? { locationHint } : undefined;
+}

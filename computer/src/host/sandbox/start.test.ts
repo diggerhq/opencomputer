@@ -8,13 +8,19 @@ import type { RunnerApi } from '../../protocol-api.js';
 import { createTelemetry } from '../../telemetry/emitter.js';
 import type { TelemetryEvent } from '../../telemetry/envelope.js';
 import type { ContainerInfo } from './containers.js';
+import { storageNames } from '../../workspaces/clones.js';
 import { sandboxRecords } from './records.js';
 import { type SandboxStartDeps, sandboxStarts } from './start.js';
 import { threadLocks } from './thread-lock.js';
 
 const IMAGE = 'ghcr.io/diggerhq/computer-session:64a672bb773b059c82f67c9f52741a0540ca1d1c';
-const owner = { dir: 'pat', gitName: 'Pat', gitEmail: 'pat@example.com' };
-const spec: SessionSpec = { key: 'C1:1.1', kind: 'thread', owner, title: 't', mode: 'default' };
+const owner = { id: 'usr_pat', dir: 'pat', gitName: 'Pat', gitEmail: 'pat@example.com' };
+const thread = (key: string, sessionId: string): SessionSpec => ({
+  sessionId, storage: storageNames({ key }), owner, title: 't', mode: 'default',
+  origin: { type: 'slack', slack: { teamId: 'T1', channelId: 'C1', channelName: null, threadTs: '1.1', url: null } },
+  delivery: { generation: 1, mode: 'slack', team: 'T1', channel: 'C1', threadTs: '1.1', buttonAddress: key },
+});
+const spec = thread('C1:1.1', 'cs_0000000000000001');
 const sock = { destroyed: false } as net.Socket;
 
 function rig(o: { have?: ContainerInfo[]; homes?: string[]; fail?: Partial<Record<'create' | 'up' | 'inventory' | 'mount' | 'prepare', Error>>; stale?: boolean;
@@ -155,7 +161,7 @@ describe('sandbox start', () => {
     const id = 'aaaaaaaaaaaaaaaa';
     // A record alone: the first start's Create failed (and took the home with it), or the volume was removed.
     for (const o of [{ have: [] }, { have: [container(id)] }]) {
-      const { t, s } = await resume(o, id, { sdkSessionId: 'sdk1', forkPath: '/data/people/pat/sessions/C1-1.1' });
+      const { t, s } = await resume(o, id, { sdkSessionId: 'sdk1' });
       expect(t.log).toContain(`mint ${id} /run/sp/sandbox/${id} sdk=-`);
       expect(t.ups[0].session).not.toHaveProperty('sdkSessionId');
       expect(s.session.sdkSessionId).toBeUndefined();

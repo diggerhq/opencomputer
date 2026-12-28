@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CallContext, CallOutcome, SubscribeOptions } from '../api/writer.js';
-import type { ApiActor, HostToGateway, JournalEvent } from '../protocol.js';
+import type { HostToGateway } from '../gateway-protocol.js';
+import type { ApiActor, JournalEvent } from '../protocol.js';
 import { apiBridge, type WriterPort } from './api-bridge.js';
 
 const S = 'cs_0000000000000000';
@@ -142,7 +143,7 @@ describe('apiBridge', () => {
     await tick(150);
     const deltas = g.sent.flatMap((m) => (m.t === 'delta' ? [m] : []));
     expect(deltas.map((m) => [m.epoch, m.deltas.map((d) => (d.data as { text: string }).text)])).toEqual([[2, ['so far']]]);
-    expect(deltas[0]?.deltas[0]).not.toHaveProperty('afterSeq'); // not on this wire
+    expect(deltas[0]?.deltas[0]).toHaveProperty('afterSeq', 1);
     expect(b.openBlocks(S)).toMatchObject({ epoch: 2, afterSeq: 1, blocks: [{ data: { text: 'so far' }, whole: true }] });
     b.stop();
   });

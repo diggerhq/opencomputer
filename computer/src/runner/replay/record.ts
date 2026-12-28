@@ -51,7 +51,8 @@ export interface Fixture {
 export type Answer = { error?: string; ms?: number };
 export type Script = (method: string, args: Record<string, unknown>, nth: number) => Answer | undefined;
 
-const LATENCY_MS = 40;
+/** What a Slack call takes to answer here. */
+export const LATENCY_MS = 40;
 
 export class Timeline {
   readonly entries: Entry[] = [];

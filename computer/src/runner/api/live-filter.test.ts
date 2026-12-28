@@ -40,7 +40,7 @@ async function world() {
   Object.assign(t.sess.hooks, { secrets, guard });
   const tmp = tempSession();
   const log = await openLog(tmp.file, tmp.sessionId, { redact: (s) => guard.redact(secrets.redact(s)) });
-  const api = new SessionApi(log, t.sess, { owner: { slackUserId: 'U1', userId: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' }, suspend: () => {} });
+  const api = new SessionApi(log, t.sess, { owner: { id: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' }, ownerSlackId: 'U1', suspend: () => {} });
   cleanups.push(async () => (t.sess.end(), await log.release(), tmp.cleanup(), rmSync(dir, { recursive: true, force: true })));
   const watch = () => {
     const got: JournalDelta[] = [];
@@ -82,9 +82,9 @@ it.each([['text', 'message'], ['thinking', 'reasoning']] as const)('%s streams, 
 it('a call being written is shown without them', async () => {
   const w = await world();
   const input = JSON.stringify({ description: `use ${VALUE}`, file_path: `/tmp/${VALUE}/x`, content: 'a' });
-  await w.t.feed({ t: 'block', phase: 'start', id: 'c1', kind: 'tool', name: 'Write' });
+  await w.t.feed({ t: 'block', phase: 'start', id: 'c1', kind: 'tool', name: `Write-${VALUE}` });
   await w.t.feed({ t: 'tool_input', id: 'c1', delta: input.slice(0, 25) }, { t: 'tool_input', id: 'c1', delta: input.slice(25) });
-  expect(w.got.filter((d) => d.type === 'tool.preparing').at(-1)?.data).toMatchObject({ description: 'use [secret:DEMO]', path: expect.stringContaining('[secret:DEMO]') });
+  expect(w.got.filter((d) => d.type === 'tool.preparing').at(-1)?.data).toMatchObject({ toolName: 'Write-[secret:DEMO]', description: 'use [secret:DEMO]', path: expect.stringContaining('[secret:DEMO]') });
 });
 
 it('a subagent at work is shown without them', async () => {
@@ -103,7 +103,7 @@ it('a call whose title is cut through a value shows none of it, in the log or in
 });
 
 it('a call\'s output cut through a value shows none of it, in the log or in Slack', async () => {
-  const { TOOL_JSON_MAX } = await import('./tap.js');
+  const { TOOL_JSON_MAX } = await import('./tool-json.js');
   // The log keeps the output's beginning; of a failed call Slack keeps the last 240 characters, of any other the first
   // 250 of its last lines. Each cut falls inside a value: after its first character, in its middle, before its last.
   for (const ok of [false, true])

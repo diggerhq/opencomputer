@@ -112,15 +112,15 @@ export function offloadJobs(d: JobsDeps) {
 
   function admit(f: unknown): Fence {
     const x = f as Fence;
-    if (!x || typeof x.org !== 'string' || typeof x.sessionKey !== 'string' || !x.sessionKey || typeof x.runnerId !== 'string' || !Number.isSafeInteger(x.epoch))
+    if (!x || typeof x.org !== 'string' || typeof x.sessionId !== 'string' || !x.sessionId || typeof x.runnerId !== 'string' || !Number.isSafeInteger(x.epoch))
       throw new Refused('no fence: ask through the host', 'refused');
-    const k = `${x.org}\0${x.sessionKey}`;
+    const k = `${x.org}\0${x.sessionId}`;
     const l = latest.get(k);
     if (l !== undefined && x.epoch < l) throw new Refused('this session has moved to another runner', 'stale-fence');
     if (l === undefined || x.epoch > l) {
       latest.set(k, x.epoch);
       for (const r of ledger.all())
-        if (!TERMINAL.has(r.state) && r.fence.org === x.org && r.fence.sessionKey === x.sessionKey && r.fence.epoch < x.epoch) cancel(r.id, 'cancelled', 'the session moved to another runner');
+        if (!TERMINAL.has(r.state) && r.fence.org === x.org && r.fence.sessionId === x.sessionId && r.fence.epoch < x.epoch) cancel(r.id, 'cancelled', 'the session moved to another runner');
     }
     return x;
   }
@@ -297,7 +297,7 @@ export function offloadJobs(d: JobsDeps) {
     fetch: fetchArtifact,
     list: (f: unknown) => {
       const x = admit(f);
-      return ledger.all().filter((r) => r.fence.org === x.org && r.fence.sessionKey === x.sessionKey).map((r) => view(r, positionOf(r.id)));
+      return ledger.all().filter((r) => r.fence.org === x.org && r.fence.sessionId === x.sessionId).map((r) => view(r, positionOf(r.id)));
     },
     /** The host's: every live job of exactly this fence is cancelled. */
     cancelFence: (f: Fence) => ledger.all().filter((r) => sameFence(r.fence, f) && cancel(r.id, 'cancelled', 'the runner went away')).length,

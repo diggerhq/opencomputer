@@ -19,14 +19,14 @@ import { CODEX_CAPS, CodexHarness, type CodexOptions } from './harness.js';
 export { CODEX_CAPS, type CodexOptions } from './harness.js';
 
 /** Codex, run as `o` says; `started` hears of each harness it starts. */
-export function codexKind(o: Omit<CodexOptions, 'sessionKey'>, sessionKey: string, started?: (h: CodexHarness) => void): HarnessKind {
+export function codexKind(o: Omit<CodexOptions, 'codexName'>, codexName: string, started?: (h: CodexHarness) => void): HarnessKind {
   return {
     id: 'codex',
     caps: CODEX_CAPS,
     start(spec) {
       // Its shell cannot be taken away, and a person's actor must have none (../../actor.ts).
       if (actorWork(spec.tools.hooks)) throw new Error("a person's actor does not run on Codex");
-      const harness = new CodexHarness(spec, { ...o, sessionKey });
+      const harness = new CodexHarness(spec, { ...o, codexName });
       started?.(harness);
       const scope = Effect.runSync(Scope.make());
       Effect.runSync(

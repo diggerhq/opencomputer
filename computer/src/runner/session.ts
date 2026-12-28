@@ -23,7 +23,7 @@ import { bashDetails, editStats, HIDDEN_TOOLS, fmtBytes, fmtStatus, summarizeOut
 import { gitDiff } from '../workspace.js';
 import { sessionNames } from './spec-view.js';
 import type { Attachment } from './attachments.js';
-import { addresses, labelled, messageParts, type Mentioned } from './names.js';
+import { addresses, labelled, messageParts, type Mentioned, type Said } from './names.js';
 import type { WithLinked } from '../links.js';
 import { log } from '../log.js';
 import type { PermissionMode } from '../protocol.js';
@@ -164,7 +164,7 @@ export class Session {
   get isBusy() { return this.busy; }
 
   /** The thread's id in a copyable form: the fork directory and branch suffix (`sp/<id>`). */
-  get threadId() { return sessionNames(this.info).storage.dir; }
+  get threadId() { return sessionNames(this.info).dir; }
 
   private get out(): Segment {
     if (this.seg?.full) this.rotate();
@@ -180,8 +180,9 @@ export class Session {
 
   /**
    * Start the intro, names and attachments together. Only output waits for the intro.
+   * `written`: the message as the platform wrote it (contracts/host/input.ts): nothing is looked up.
    */
-  async send(message: string | WithLinked, userId: string | undefined, files: Attachment[] | Promise<Attachment[]> = [], mentioned?: Mentioned, from?: SentFrom, role?: 'owner' | 'driver' | 'participant') {
+  async send(message: string | WithLinked, userId: string | undefined, files: Attachment[] | Promise<Attachment[]> = [], mentioned?: Mentioned, from?: SentFrom, role?: 'owner' | 'driver' | 'participant', written?: Said) {
     this.shadow.cancel();
     this.info.userId = userId ?? this.info.userId;
     if (role !== 'participant') this.driver = role === 'driver' ? userId : undefined;
@@ -192,9 +193,9 @@ export class Session {
     if (tier) {
       await intro; // the model switch answers below the intro
       await switchModel(this, tier, from?.actor ?? userId);
-      if (!typed && !linked && !(await files).length) return;
+      if (!(written ? written.input : typed || linked) && !(await files).length) return;
     }
-    const named = mentioned === undefined ? { words: typed, input: modelText } : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned, modelText));
+    const named = written ?? (mentioned === undefined ? { words: typed, input: modelText } : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned, modelText)));
     const start = this.hooks.start?.read(this.busy && !urgent);
     const [{ words, input: text }, atts] = await Promise.all([named, files]);
     const person = !senderOf(from?.actor);
@@ -526,7 +527,7 @@ export class Session {
     this.seg = undefined;
     this.busy = false;
     // Off the pump (turn-close.ts): the next turn's events don't wait for chat.stopStream.
-    if (hidden) return (log.info(`${this.info.key}: stayed silent`), this.closer.discard(seg));
+    if (hidden) return (log.info(`${this.threadId}: stayed silent`), this.closer.discard(seg));
     const footer = (reason ? `⏹ ${reason} · ` : '') + this.statusLine(Date.now() - this.turnStart, false);
     const touched = this.touched;
     this.closer.finish(seg ?? this.segment(), footer, () => {

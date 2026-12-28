@@ -10,6 +10,10 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "preview_urls": false,
+  "vars": {
+    // Where the hosts are, as wrangler.platform.jsonc names it: an object this Worker is the first to reach is made beside them.
+    "AZURE_COMPUTER_REGION": "eastus"
+  },
   "durable_objects": {
     "bindings": [
       { "name": "LIVE", "class_name": "LiveDurableObject" },

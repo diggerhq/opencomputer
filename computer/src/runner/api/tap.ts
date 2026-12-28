@@ -37,6 +37,7 @@ import { PreparingCalls } from './preparing.js';
 import { aside, type Closes, messageOrigin } from './received.js';
 import { type Settings, SettingsLog } from './settings-log.js';
 import { Subagents } from './subagents.js';
+import { clip, TOOL_JSON_MAX } from './tool-json.js';
 
 export type IfBusy = 'queue' | 'steer' | 'interrupt';
 
@@ -103,8 +104,6 @@ export interface SessionTap {
   earlier(): string;
 }
 
-/** Inline limit of a tool's input or output in an event. */
-export const TOOL_JSON_MAX = 64 * 1024;
 const LAUNCHERS = new Set(['Task', 'Agent']);
 
 interface Call {
@@ -125,10 +124,6 @@ interface OpenTurn {
   error?: Extract<HarnessEvent, { t: 'error' }>; context?: boolean;
 }
 
-const clip = (v: unknown): { value: unknown; truncated: boolean } => {
-  const s = typeof v === 'string' ? v : JSON.stringify(v ?? null);
-  return s.length <= TOOL_JSON_MAX ? { value: v ?? null, truncated: false } : { value: s.slice(0, TOOL_JSON_MAX), truncated: true };
-};
 /** What the agent said in a turn, however it ended. */
 const said = (t: OpenTurn) => t.texts.join('\n\n') || null;
 const count = (n: number | undefined) => Math.max(0, Math.round(n ?? 0));
@@ -462,9 +457,13 @@ export class Tap implements SessionTap {
     switch (e.t) {
       case 'request':
         if (e.usage) this.usedTokens = count(e.usage.input + (e.usage.cacheRead ?? 0) + (e.usage.cacheWrite ?? 0));
-        if (e.phase === 'first_token') this.compacting = undefined; // the next request: one that failed is over too
-        if (e.phase === 'first_token' && t) this.log.delta({ type: 'model.responding', turnId, data: { contextTokens: e.usage ? this.usedTokens : null } });
-        if (e.phase === 'first_token' && t && t.firstTokenMs === null) t.firstTokenMs = count(this.now() - t.started);
+        if (e.phase === 'first_token') {
+          this.compacting = undefined; // the next request: one that failed is over too
+          if (t) {
+            t.firstTokenMs ??= count(this.now() - t.started);
+            this.log.delta({ type: 'model.responding', turnId, data: { contextTokens: e.usage ? this.usedTokens : null } });
+          }
+        }
         // Claude Code says nothing when it takes a steer in (/tmp/build084/claude-steer-signal-noreplay.ndjson): its next request carries it.
         if (e.phase === 'start' && t) for (const s of this.steers.splice(0)) this.append('turn.steered', { messageSeq: s.seq }, t.id, s.actor);
         if (e.phase === 'start' && t) this.personFiles.steeredInto(t.id);

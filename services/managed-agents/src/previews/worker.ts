@@ -8,6 +8,7 @@
 // Every response that did not come from the host proxy (no marker header)
 // is replaced by one of our pages, so no upstream error page is ever shown.
 
+import { besideHosts } from "../deployment-region.js";
 import { previewKey, signPreview } from "./auth.js";
 import { PREVIEW_DOMAIN, previewHost } from "./names.js";
 import { type PreviewPage, WAKE_PATH, renderPage } from "./pages.js";
@@ -37,6 +38,8 @@ export interface PreviewEnv {
   PREVIEWS: { getByName(name: string): PreviewNameStub };
   /** The ComputerDurableObject namespace of `managed-agents`, bound by script name. */
   COMPUTERS?: { getByName(organizationId: string): PreviewComputerStub };
+  /** Where the hosts are (deployment-region.ts `besideHosts`). */
+  AZURE_COMPUTER_REGION?: string;
   /** Shared with the gateway; derives each computer's key. A secret. */
   PREVIEW_PLATFORM_KEY?: string;
   PREVIEW_DOMAIN?: string;
@@ -94,7 +97,7 @@ export function createPreviewHandler(options: PreviewHandlerOptions = {}) {
     const value = (async (): Promise<PreviewComputerState> => {
       if (!env.COMPUTERS) return "gone";
       try {
-        return await env.COMPUTERS.getByName(organizationId).previewState();
+        return await besideHosts(env.COMPUTERS, organizationId, env).previewState();
       } catch (error) {
         console.error(JSON.stringify({ event: "preview.computer_state_failed", error: String(error) }));
         return "gone";
@@ -119,7 +122,7 @@ export function createPreviewHandler(options: PreviewHandlerOptions = {}) {
     if (at - (hits.get(name) ?? 0) < HIT_WRITE_INTERVAL_MS) return;
     remember(hits, name, at);
     ctx.waitUntil(env.PREVIEWS.getByName(name).hit(at).catch(() => undefined));
-    if (env.COMPUTERS) ctx.waitUntil(env.COMPUTERS.getByName(organizationId).notePreviewHit().catch(() => undefined));
+    if (env.COMPUTERS) ctx.waitUntil(besideHosts(env.COMPUTERS, organizationId, env).notePreviewHit().catch(() => undefined));
   }
 
   async function wake(request: Request, env: PreviewEnv, name: string, organizationId: string): Promise<Response> {
@@ -130,7 +133,7 @@ export function createPreviewHandler(options: PreviewHandlerOptions = {}) {
     // A computer that is not asleep has nothing to wake; the cached state keeps a scripted POST off the computer object.
     if ((await computerState(env, organizationId)) !== "asleep") return renderPage({ kind: "unavailable" });
     try {
-      const outcome = await env.COMPUTERS.getByName(organizationId).wakeForPreview(name);
+      const outcome = await besideHosts(env.COMPUTERS, organizationId, env).wakeForPreview(name);
       if (outcome === "refused") return renderPage({ kind: "unavailable" });
     } catch (error) {
       console.error(JSON.stringify({ event: "preview.wake_failed", error: String(error) }));
