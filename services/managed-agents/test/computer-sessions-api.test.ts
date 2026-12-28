@@ -15,6 +15,7 @@ import {
   GAP_CLOSE_INTERVAL_MS,
   RECOVER_AFTER_MS,
   PREPARE_WAITS_MS,
+  PLAN_AWAITED_MS,
 } from "../src/actors/computer/session-drain.js";
 import { ApiTelemetry } from "../src/actors/computer/telemetry/api.js";
 import { createTelemetry } from "../src/telemetry/emitter.js";
@@ -161,7 +162,7 @@ const event = (seq: number, sessionId = SID): ApiEvent => ({
   data: {},
 });
 
-function fixture(options: { protocol?: number | null; status?: "ready" | "asleep" | "not_set_up"; admitted?: boolean | "throws"; ticketKey?: boolean; wireUrl?: string; events?: Record<string, any>[]; telemetry?: ApiTelemetry; ahead?: Ahead; routeSession?: SessionsApiDeps["routeSession"]; planRefusal?: string; secretsFor?: SessionsApiDeps["secretsFor"] } = {}) {
+function fixture(options: { protocol?: number | null; status?: "ready" | "asleep" | "not_set_up"; admitted?: boolean | "throws"; ticketKey?: boolean; wireUrl?: string; events?: Record<string, any>[]; telemetry?: ApiTelemetry; ahead?: Ahead; routeSession?: SessionsApiDeps["routeSession"]; planRefusal?: string | "throws"; secretsFor?: SessionsApiDeps["secretsFor"] } = {}) {
   const sql = sqlStorage();
   sql.exec(`
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -221,7 +222,10 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
       state.wakes++;
     },
     computerStatus: () => options.status ?? "ready",
-    planRefusal: async () => options.planRefusal,
+    planRefusal: async () => {
+      if (options.planRefusal === "throws") throw new Error("billing down");
+      return options.planRefusal;
+    },
     admitted: async (row) => {
       state.admissions.push(row.sessionId);
       if (options.admitted === "throws") throw new Error("billing down");
@@ -642,6 +646,42 @@ describe("the drain's alert events (no-host, dark dispatch, held writes)", () =>
       ["ie_0000000000000002", "failed"],
     ]);
     expect(JSON.parse(of("dispatch.replied")[1]!.data)).toMatchObject({ code: "turn_not_cancellable" });
+  });
+
+  it("a trial with no plan connected: its settings wait unreported and wake nothing, then go once a plan brings a host", async () => {
+    const events: Record<string, any>[] = [];
+    const options: Parameters<typeof fixture>[0] = { events, planRefusal: "Connect your Claude or ChatGPT plan.", protocol: null, status: "asleep" };
+    const f = fixture(options);
+    await created(f);
+    f.answers.set("sessions.update", () => ({ result: {} }));
+    f.logOf(SID).entries = [entry("ie_0000000000000001", "settings", { title: "Renamed" })];
+    const before = Date.now();
+    await f.api.drain(SID);
+    await f.api.drain(SID);
+    await Promise.all(f.pending());
+    expect(f.state.wakes).toBe(0);
+    expect(events.filter((e) => e.event_name === "dispatch.parked")).toEqual([]);
+    expect(f.logOf(SID).entries).toHaveLength(1);
+    const [row] = f.store.exec<{ at: number }>("SELECT at FROM _owed WHERE key = ?", `drain:${SID}`);
+    expect(row!.at).toBeGreaterThanOrEqual(before + PLAN_AWAITED_MS);
+    // A plan is connected: the computer it brings says hello, and the update goes.
+    options.planRefusal = undefined;
+    f.state.protocol = 6;
+    f.api.onHello([]);
+    await sent(f, events, 2);
+    expect(f.frames("api").map((frame) => [frame.idempotencyKey, frame.method])).toEqual([["ie_0000000000000001", "sessions.update"]]);
+    expect(events.filter((e) => e.event_name === "dispatch.parked")).toEqual([]);
+  });
+
+  it("billing that cannot say whether the plan refuses: the entries are parked and wake the machine as ever", async () => {
+    const events: Record<string, any>[] = [];
+    const f = fixture({ events, planRefusal: "throws", protocol: null, status: "asleep" });
+    await created(f);
+    f.logOf(SID).entries = [entry("ie_0000000000000001", "settings", { title: "Renamed" })];
+    await f.api.drain(SID);
+    await sent(f, events, 1);
+    expect(events.filter((e) => e.event_name === "dispatch.parked").map((e) => e.dispatch_id)).toEqual(["ie_0000000000000001"]);
+    expect(f.state.wakes).toBe(1);
   });
 });
 
