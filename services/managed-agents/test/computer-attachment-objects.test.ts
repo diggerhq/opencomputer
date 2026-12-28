@@ -51,7 +51,8 @@ describe("the object route on R2", () => {
     expect([head.status, head.headers.get("content-length")]).toEqual([200, "5"]);
     const preflight = await send(url, { method: "OPTIONS", headers: { origin: "https://anywhere.example", "access-control-request-method": "PUT" } });
     expect([preflight.status, preflight.headers.get("access-control-allow-origin"), preflight.headers.get("access-control-allow-headers")]).toEqual([204, "*", "content-type, range"]);
-    const forged = await send(url.replace(/sig=../, "sig=00"));
+    // A first character that differs whatever the signature is: writing a fixed value forged nothing one run in 256.
+    const forged = await send(url.replace(/sig=(.)/, (_, first: string) => `sig=${first === "0" ? "1" : "0"}`));
     await forged.arrayBuffer();
     expect(forged.status).toBe(403);
   });
