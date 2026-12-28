@@ -22,7 +22,7 @@
 //   (asks.ts, prompts.ts); a stop of a subagent is the panel's Stop button;
 // - Slack sees what it saw before, plus the words: a message into a Slack
 //   session from anywhere else (the dashboard, the CLI, the API) is posted
-//   into its thread above whatever the session posts for it, so the thread reads as the
+//   into its thread before the session takes it, so the thread reads as the
 //   whole conversation: the owner's own words under their Slack name and photo
 //   when the app has `chat:write.customize`, anyone else's quoted under their name. Nothing else here posts
 //   to it beyond what the session's own commands (a model switch) say.
@@ -275,8 +275,7 @@ export class SessionApi implements Writer {
 
   /** A message into the session, as `turns.send` has it; `turnId`: the turn it starts, when the caller named one (the cloud's inbox). */
   async send(text: string, actor: Actor, asked: IfBusy, turnId: string = mintId('tn'), origin: MessageOrigin = {}): Promise<CallOutcome> {
-    // Never waited for: what the session posts from here on waits for it instead, so the thread keeps its order.
-    this.session.above = this.echoed = this.echoed.then(() => this.echo(text, actor)).catch(() => {});
+    await this.echo(text, actor);
     // The next turn would start a stopped compaction over, so a message never stops one: only `sessions.interrupt` does.
     const ifBusy = asked === 'interrupt' && this.session.compaction.running ? 'steer' : asked;
     const w: Waiting = { turnId, text, actor, attachments: origin.attachments ?? [], surfaceId: origin.surfaceId };
@@ -302,8 +301,6 @@ export class SessionApi implements Writer {
     const t = this.log.fold.turn(turnId);
     return { result: { turn: t ?? (cur && this.log.fold.turn(cur)) ?? null, delivery: t ? 'started' : cur ? 'steered' : 'none', duplicate: false, seq: this.log.lastSeq } };
   }
-
-  private echoed: Promise<void> = Promise.resolve();
 
   /** A Slack button: it acts on its prompt as a click does, for the person who pressed it. */
   private async button(askId: string, b: { userId: string; value: string; name?: string }, authority: Authority): Promise<CallOutcome> {

@@ -26,7 +26,7 @@ afterEach(async () => {
 
 type Rec = { slack?: string; args?: Record<string, unknown>; harness?: string; v?: { text: string; how: string } };
 
-async function world(o: { refusal?: string; fresh?: boolean; scopes?: string[] } = {}) {
+async function world(o: { refusal?: string } = {}) {
   vi.resetModules();
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'], now: new Date('2026-12-28T00:00:00Z') });
   const T = await import('./api/testing.js');
@@ -189,26 +189,5 @@ describe('the message as Slack has it, until host protocol 10', () => {
     await w.old('go', { files: [file('F1')] });
     expect(w.fetched).toEqual([[file('F1')]]);
     expect(w.model().map((m) => m.text)).toEqual(['[Slack: from name-U1 (<@U1>) in #eng, mentions you]\ngo']);
-  });
-});
-
-describe('a message from the app into the thread', () => {
-  it('goes to the model without waiting for its echo; what the session posts comes below it', async () => {
-    const w = await world({ fresh: true, scopes: ['chat:write'] });
-    let echoed!: () => void;
-    const say = w.t.sess.thread.say.bind(w.t.sess.thread);
-    vi.spyOn(w.t.sess.thread, 'say').mockImplementation(async (text) => (await new Promise<void>((r) => (echoed = r)), say(text)));
-    const app = (input: string) => w.api.call('turns.send', { sessionId: w.sessionId, input }, { actor: { id: 'usr_ann', name: 'Ann', via: 'app', client: null }, member: 'usr_ann' } as never);
-    const r = app('from the app');
-    await w.t.settle();
-    expect(await r).toMatchObject({ result: { delivery: 'started' } });
-    expect(w.model()).toHaveLength(1);
-    await w.t.feed(w.T.first(), ...w.T.text('0', 'hello'));
-    const posts = () => w.slack().filter((s) => /postMessage|startStream/.test(s.slack!));
-    expect(posts()).toEqual([]);
-    echoed();
-    await w.t.settle();
-    expect(String(posts()[0]!.args!.text)).toContain('from the app');
-    expect(posts().length).toBeGreaterThan(1);
   });
 });

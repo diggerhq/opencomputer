@@ -72,7 +72,6 @@ export class Session {
   /** A brand-new session (nothing to resume when it was created), and its thread-id header once started. */
   private readonly fresh: boolean;
   private introducing?: Promise<void>;
-  above?: Promise<void>; // the echo of an app message (api.ts): output waits for it, to be posted below
   private closer = new TurnCloser({
     busy: () => this.busy,
     setStatus: (s) => this.setStatus(s),
@@ -173,7 +172,7 @@ export class Session {
 
   /** A new live message; it streams only after the intro and the last turn's message, so the thread reads in order. */
   private segment() {
-    return this.thread.segment(this.silence.after(this.introducing, this.above, this.closer.settled));
+    return this.thread.segment(this.silence.after(this.introducing, this.closer.settled));
   }
 
   // ---------------------------------------------------------------- input
@@ -192,7 +191,7 @@ export class Session {
     const { tier, rest: typed } = takeTier(bang ? raw.slice(2).trim() : raw);
     const intro = this.intro();
     if (tier) {
-      await Promise.all([intro, this.above]); // the model switch answers below them
+      await intro; // the model switch answers below the intro
       await switchModel(this, tier);
       if (!(written ?? typed) && !(await files).length) return;
     }
@@ -287,7 +286,7 @@ export class Session {
     const run = this.run;
     (this.run = undefined), run && close(run);
     if (this.silence.shown) this.tell(this.display.ended()), this.emit('', true), await Promise.all([this.silence.release(), this.seg?.close()]);
-    await Promise.all([this.above, this.closer.settled]);
+    await this.closer.settled;
   }
 
   /** The harness, started if it is not up. */
@@ -563,7 +562,7 @@ export class Session {
   private async below(post: (before?: Promise<unknown>) => Promise<void>) {
     const seg = this.silence.shown ? undefined : this.seg;
     this.rotate();
-    await post((seg?.close() ?? Promise.all([this.introducing, this.above])).catch(() => {}));
+    await post((seg?.close() ?? this.introducing)?.catch(() => {}));
   }
 
   /** Finalize the current message; the next output starts a new one below. */
@@ -581,16 +580,17 @@ export class Session {
 
   // ---------------------------------------------------------------- slack
 
-  /** A new session's first reply, above any output (thread.ts); posted once, never throws. */
+  /** A brand-new session's first reply, above any output (thread.ts); posted once, never throws. */
   private intro() {
-    if (this.fresh) this.introducing ??= this.timed('intro', this.underEcho(() => this.thread.intro(this.threadId, sessionNames(this.info).buttonAddress)));
+    if (this.fresh) this.introducing ??= this.timed('intro', this.thread.intro(this.threadId, sessionNames(this.info).buttonAddress));
     return this.introducing;
   }
 
-  private timed<T>(part: 'names' | 'intro', p: Promise<T>): Promise<T> { return this.hooks.turns?.timed(part, p) ?? p; }
+  private timed<T>(part: 'names' | 'intro', p: Promise<T>): Promise<T> {
+    return this.hooks.turns?.timed(part, p) ?? p;
+  }
 
-  say(text: string) { return this.underEcho(() => this.thread.say(text)); }
-  private underEcho(post: () => Promise<void>) { return this.above ? this.above.then(post) : post(); }
+  say(text: string) { return this.thread.say(text); }
   setStatus(status: SessionStatus) { return this.thread.setStatus(status); }
 
   updateContextBar() {
