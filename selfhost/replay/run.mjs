@@ -5,7 +5,8 @@
 //
 // Appends `{ cohort, label, since, until, turns }` to `<rows-dir>/runs.ndjson`:
 // the window slack_gate.py reads this run in (`NAME=calvin_events.ndjson@since/until`).
-// Two runs of a cohort with different labels are its A/A pair.
+// Three runs of a cohort with different labels: the one judged, and the two
+// extra replays its A/A rows come from.
 //
 // Invariants: it reads the product only through what the stand-in wrote
 // (a turn has closed when the runner's `turn.closed` row is there); it sends

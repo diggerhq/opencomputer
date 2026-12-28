@@ -30,7 +30,8 @@ text sent many times, and both writers see the same turn.
 ```sh
 node standin.mjs 9100 ~/replay/rows &
 SIGNING_SECRET=… node run.mjs ~/replay/rows warm 21 1   # a cohort
-SIGNING_SECRET=… node run.mjs ~/replay/rows warm 21 2   # the same again: its A/A pair
+SIGNING_SECRET=… node run.mjs ~/replay/rows warm 21 2   # the same again, twice: the two
+SIGNING_SECRET=… node run.mjs ~/replay/rows warm 21 3   # extra replays its A/A rows come from
 ```
 
 `run.mjs` appends each run's window to `<rows-dir>/runs.ndjson`. The table:
@@ -38,8 +39,12 @@ SIGNING_SECRET=… node run.mjs ~/replay/rows warm 21 2   # the same again: its 
 ```sh
 E=~/replay/rows/calvin_events.ndjson
 python computer/telemetry/tinybird/scripts/slack_gate.py \
-  "warm=$E@<since 1>/<until 1>" --aa "warm=$E@<since 2>/<until 2>"
+  "warm=$E@<since 1>/<until 1>" --aa "warm=$E@<since 2>/<until 2>" --aa "warm=$E@<since 3>/<until 3>"
 ```
+
+Each run of a cohort sends the same messages in the same order, in a thread
+of its own, so turn numbers, call order and block order match across the
+three files; turn and block ids differ.
 
 Cohorts: `warm`, `new`, `cold`, `long`, `tools`, `card`, `file-small`,
 `file-mid`, `file-large`. Fewer than 20 paired turns in a cohort is a hold, so
