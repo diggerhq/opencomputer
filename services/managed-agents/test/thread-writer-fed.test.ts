@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Reported } from "../../../computer/contracts/slack/journal-records.js";
-import type { ThreadOpen } from "../src/actors/thread-writer/contract.js";
+import { NOT_BEGUN_MS, REREAD_MOST_MS, REREAD_MS, type ThreadOpen } from "../src/actors/thread-writer/contract.js";
 import { Fed } from "../src/actors/thread-writer/fed.js";
 import type { At, FedEvent, Kept } from "../src/actors/thread-writer/feed.js";
 import type { Sends } from "../src/actors/thread-writer/show.js";
@@ -19,7 +19,7 @@ import { sqlite } from "./fixtures/sqlite.js";
 const START = Date.parse("2026-12-28T12:00:00Z");
 const thread = { team: "T1", channel: "C1", ts: "1700000000.000100" };
 const about = { facts: { cwd: "/w", key: "C1-1.0", mode: "default" }, title: "A thread", starter: "U1" };
-const open = (over: Partial<ThreadOpen> = {}): ThreadOpen => ({ org: "org_1", session: "ses_a", surface: { id: "sf_1", thread }, epoch: 1, about, ...over });
+const open = (over: Partial<ThreadOpen> = {}): ThreadOpen => ({ org: "org_1", machine: "m_1", session: "ses_a", surface: { id: "sf_1", thread }, epoch: 1, about, ...over });
 
 const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 const words = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `w${from + i} `);
@@ -36,6 +36,8 @@ class World {
   sent: Call[] = [];
   emitted: { event: string; fields: Record<string, unknown> }[] = [];
   placed = 0;
+  /** How often the log was read. */
+  reads = 0;
   fed!: Fed;
   private n = 0;
   private ids = 0;
@@ -62,6 +64,7 @@ class World {
       sql: this.sql,
       emit: (event, fields) => void this.emitted.push({ event, fields: (fields ?? {}) as Record<string, unknown> }),
       log: async (_session, after: At) => {
+        this.reads++;
         const end = this.log.at(-1)?.seq ?? 0;
         if (after.seq > end) return { reset: { epoch: this.epoch, seq: end } };
         const events = this.log.filter((e) => e.seq > after.seq);
@@ -80,6 +83,22 @@ class World {
       bind(this.sql, input);
       this.fed.opened(input.session, was?.session !== input.session);
     });
+  }
+
+  /** What the log came to hold and the thread was never told: the feed's calls were lost. */
+  lose(events: Reported[]) {
+    this.log.push(...events.map((e) => ({ ...e, seq: ++this.n, id: `ev_${this.n}` })));
+  }
+
+  /** The alarm `open` armed, as the object runs it: true when it is set again. */
+  async alarm(): Promise<boolean> {
+    const again = this.fed.reread();
+    await tick(5_000);
+    return again;
+  }
+
+  get caughtUp() {
+    return this.emitted.filter((e) => e.event === "thread.caught_up").map((e) => e.fields.events);
   }
 
   /** The platform takes the thread, as S7 will: the generation rises and the fold of the holder before is dropped. */
@@ -242,5 +261,81 @@ describe("the feed in the thread writer", () => {
     const shortened = world.emitted.filter((e) => e.event === "thread.shortened");
     expect(shortened).toEqual([{ event: "thread.shortened", fields: { why: "epoch", known: false } }]);
   });
-});
 
+  describe("the alarm `open` armed (catch-up)", () => {
+    it("a last append followed by silence: the log is read, the thread shows the end of the turn, and the alarm is not set again", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      await world.append([asked]);
+      await world.stream("b1", words(1, 6));
+      world.lose([said("b1", 1, 10), done]);
+      await tick(REREAD_MS);
+      expect(world.text, "Slack is behind the log").not.toContain("w10");
+
+      expect(await world.alarm()).toBe(false);
+      expect(world.text).toContain("w10");
+      expect(world.caughtUp).toEqual([2]);
+      expect(world.sent.map((c) => c.method)).toContain("chat.stopStream");
+    });
+
+    it("the same after an eviction: the object that the alarm woke reads from its stored cursor", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      await world.append([asked]);
+      world.lose([said("b1", 1, 10), done]);
+      world.wake();
+
+      expect(await world.alarm()).toBe(false);
+      expect(world.text).toContain("w10");
+      expect((read(world.sql)!.fold as Kept | null)?.cursor ?? read(world.sql)!.cursor).toBe(3);
+    });
+
+    it("an `open` that came late, after its turn: one read reaches the head, with no other input", async () => {
+      const world = new World();
+      world.lose([asked, said("b1", 1, 4), done]);
+      world.open(open({ seq: 0 }));
+      world.take();
+      expect(await world.alarm()).toBe(false);
+      expect(world.text).toContain("w4");
+    });
+
+    it("is set again while a turn runs, and reads nothing when the log was heard since the last one", async () => {
+      const world = new World();
+      world.open();
+      await world.append([asked]);
+      const reads = world.reads;
+      expect(await world.alarm(), "heard within the window: no read").toBe(true);
+      expect(world.reads).toBe(reads);
+      await tick(REREAD_MS);
+      expect(await world.alarm(), "silence: read").toBe(true);
+      expect(world.reads).toBe(reads + 1);
+      expect(world.caughtUp, "nothing was missed, nothing is said").toEqual([]);
+      await world.append([said("b1", 1, 3), done]);
+      expect(await world.alarm()).toBe(false);
+    });
+
+    it("waits for a turn that is not in the log yet, but not for ever; nor for one the log never ends", async () => {
+      const world = new World();
+      world.open();
+      expect(await world.alarm()).toBe(true);
+      await tick(NOT_BEGUN_MS);
+      expect(await world.alarm()).toBe(false);
+
+      const stuck = new World();
+      stuck.open();
+      await stuck.append([asked]);
+      await tick(REREAD_MOST_MS - 60_000);
+      expect(await stuck.alarm()).toBe(true);
+      await tick(60_000);
+      expect(await stuck.alarm()).toBe(false);
+    });
+
+    it("a thread that shows no session reads nothing", async () => {
+      const world = new World();
+      expect(await world.alarm()).toBe(false);
+      expect(world.reads).toBe(0);
+    });
+  });
+});

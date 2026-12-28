@@ -29,7 +29,7 @@ import type { RoutedApiSession } from "./held-for-org/model-access/api-session-r
 import { type SessionAddress, deliveryRefusal } from "./host-bridge.js";
 import { logOf, threadWriterOf } from "../addresses.js";
 import { ThreadFeed } from "./thread-feed.js";
-import type { SlackThread, ThreadWriterRpc } from "../thread-writer/contract.js";
+import type { SlackThread, ThreadOpen, ThreadWriterRpc } from "../thread-writer/contract.js";
 import { emitter } from "../../telemetry/log-emitter.js";
 import type { Sql } from "../../durable/sql.js";
 import { owed } from "../../durable/outbox.js";
@@ -90,6 +90,9 @@ const TICKETS_PER_MINUTE = 60;
 export const PREPARE_WAITS_MS = 5 * 60_000;
 const RETRY_COMPUTER_MS = 5_000;
 
+/** The owed call that says a failed `open` to a thread's writer again (thread-feed.ts). */
+const THREAD_OPEN = "thread.open";
+
 export interface ApiRow {
   key: string;
   sessionId: string;
@@ -123,6 +126,8 @@ export interface ApiRow {
   codexName: string | null;
   /** The person's folder its workspace is in (`owner.dir` on the spec), kept from its first row on, whoever owns it later. */
   ownerDir: string | null;
+  /** The id of the writer of the session's own Slack thread, from `start` or the Slack object's answer; null: the runner holds the thread. */
+  threadWriter: string | null;
 }
 
 /**
@@ -146,7 +151,7 @@ const ROW_SELECT = `SELECT runner_key AS key, session_id AS sessionId, team_id A
   owner_email AS ownerEmail, title, mode, model, effort, speed, status, origin_type AS originType,
   origin_client AS originClient, metadata, created_at AS createdAt, updated_at AS updatedAt,
   active_turn_id AS activeTurnId, role, sdk_session_id AS sdkSessionId, surfaces,
-  storage_dir AS storageDir, codex_name AS codexName, owner_dir AS ownerDir FROM sessions`;
+  storage_dir AS storageDir, codex_name AS codexName, owner_dir AS ownerDir, thread_writer AS threadWriter FROM sessions`;
 
 /**
  * Columns work 084 adds to `sessions` (lifecycle.ts's pattern: added when missing). Objects from before
@@ -175,6 +180,8 @@ const COLUMNS: Array<[string, string]> = [
   ["codex_name", "TEXT"],
   // The person's folder they are in (design 029 3.2): the same, so a thread that gains a member keeps its workspace.
   ["owner_dir", "TEXT"],
+  // The writer of the session's own Slack thread, by id (design 029, S6): the platform's alone, never sent to a host.
+  ["thread_writer", "TEXT"],
 ];
 
 export interface SessionsApiDeps {
@@ -225,8 +232,10 @@ export interface SessionsApiDeps {
   log?: (sessionId: string) => SessionLogRpc;
   /** The organization's Live (actors/addresses.ts `liveOf`). */
   live: () => LiveRpc;
-  /** A Slack thread's writer (actors/addresses.ts `threadWriterOf`). Absent: the `THREAD_WRITERS` binding. */
-  threadWriter?: (thread: SlackThread) => ThreadWriterRpc;
+  /** A Slack thread's writer, by id (actors/addresses.ts `threadWriterOf`). Absent: the `THREAD_WRITERS` binding. */
+  threadWriter?: (id: string) => ThreadWriterRpc;
+  /** The Slack object's `threadWriter`: the id of the writer of a thread a session holds, bound if need be; null when it holds it not. Absent: no session without an id is fed. */
+  threadWriterFor?: (key: string, sessionId: string) => Promise<string | null>;
   /** `start`: the session's harness, the spec's or its owner's (model access's `harnessFor`). */
   chooseHarness?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId">, harness?: CalvinHarness) => void;
   /** The Slack user a member linked, for a Slack thread started by one. */
@@ -282,13 +291,21 @@ export class ComputerSessionsApi {
   /** What the session's Slack threads are told (thread-feed.ts). */
   private readonly threads = new ThreadFeed({
     organizationId: () => this.deps.organizationId(),
-    writer: (thread) => (this.deps.threadWriter ? this.deps.threadWriter(thread) : threadWriterOf(this.deps.env, this.deps.organizationId(), thread)),
+    // A Computer is named by its machine, and bound to that name (durable-object.ts `bind`).
+    machine: () => this.deps.organizationId(),
+    writer: (id) => (this.deps.threadWriter ? this.deps.threadWriter(id) : threadWriterOf(this.deps.env, id)),
     row: (sessionId) => {
       const row = [...this.deps.sql.exec(`${ROW_SELECT} WHERE session_id = ?`, sessionId)][0] as unknown as ApiRow | undefined;
       if (!row) return undefined;
       const at = addressOf(row);
-      return { surfaces: row.surfaces ?? null, own: at.kind === "thread" && at.channel && at.threadTs ? { channel: at.channel, ts: at.threadTs, ...(at.teamId ? { team: at.teamId } : {}) } : undefined };
+      return { surfaces: row.surfaces ?? null, own: at.kind === "thread" && at.channel && at.threadTs ? { channel: at.channel, ts: at.threadTs, ...(at.teamId ? { team: at.teamId } : {}) } : undefined, writer: row.threadWriter ?? null };
     },
+    bound: (thread: SlackThread, sessionId) => this.deps.threadWriterFor?.(sessionKey(thread.team, thread.channel, thread.ts), sessionId) ?? Promise.resolve(null),
+    // Never replaced: a bound id is the thread's for good.
+    keep: (sessionId, writer) => void this.deps.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ? AND thread_writer IS NULL", writer, sessionId),
+    // In a group of its own, so it holds up no drain; one slot per surface, so a later turn's replaces it. Not tried at
+    // once: the call just failed.
+    owe: (sessionId, writer, open: ThreadOpen) => owed.add(this.deps.store, { group: `thread-open:${sessionId}`, key: `thread-open:${sessionId}:${open.surface.id}`, call: THREAD_OPEN, body: { writer, open }, at: this.now() + 1_000 }),
     waitUntil: (promise) => this.deps.waitUntil(promise),
   });
   private readonly chains = new Map<string, Promise<void>>();
@@ -635,6 +652,7 @@ export class ComputerSessionsApi {
       );
     }
     if (s.surfaces) this.setSurfaces(s.id, s.surfaces);
+    if (spec.threadWriter) this.deps.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ?", spec.threadWriter, s.id);
     const row = this.row(s.id)!;
     this.deps.chooseHarness?.(row, spec.harness === "claude" || spec.harness === "codex" ? spec.harness : undefined);
     // Made to be written to, perhaps never: the first entry's drain brings its runner up, as it does one that was stopped.
@@ -694,6 +712,10 @@ export class ComputerSessionsApi {
   });
 
   private readonly sendOwed = async (call: string, body: unknown): Promise<void> => {
+    if (call === THREAD_OPEN) {
+      const { writer, open } = body as { writer: string; open: ThreadOpen };
+      return this.threads.again(writer, open);
+    }
     if (call !== "drain") return this.deps.sendOwed(call, body);
     const { sessionId, start, token } = body as OwedDrain;
     await this.drainNow(sessionId, start === true, token);
@@ -828,7 +850,7 @@ export class ComputerSessionsApi {
     const surfaces = row.surfaces ? (JSON.parse(row.surfaces) as CalvinApiSurface[]) : undefined;
     const dims = { ...dispatchOf(entry), session_key: row.key, method };
     // The session's threads hear of the turn before the host does: their fold is there for its first text. Not waited for.
-    this.threads.open(row.sessionId, session, surfaces, inbox);
+    this.threads.open(row.sessionId, session, surfaces, inbox, row.threadWriter ?? null);
     let sentAt: number | undefined;
     const sent = () => {
       sentAt = Date.now();

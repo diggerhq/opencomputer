@@ -10,7 +10,7 @@ import { sqlite } from "./fixtures/sqlite.js";
 
 const thread = { team: "T1", channel: "C1", ts: "1700000000.000100" };
 const about = { facts: { agent: "coder", model: "m" }, title: "A thread", starter: "U1" } as unknown as ThreadOpen["about"];
-const open = (over: Partial<ThreadOpen> = {}): ThreadOpen => ({ org: "org_1", session: "ses_a", surface: { id: "sf_1", thread }, epoch: 1, about, ...over });
+const open = (over: Partial<ThreadOpen> = {}): ThreadOpen => ({ org: "org_1", machine: "m_1", session: "ses_a", surface: { id: "sf_1", thread }, epoch: 1, about, ...over });
 
 function store(): Sql {
   const sql = sqlite();
@@ -23,7 +23,7 @@ describe("the thread writer's row (design 029, S4)", () => {
     const sql = store();
     expect(read(sql)).toBeNull();
     bind(sql, open());
-    expect(read(sql)).toEqual({ org: "org_1", thread, generation: 0, holder: "runner", session: "ses_a", epoch: 1, cursor: 0, fold: null });
+    expect(read(sql)).toEqual({ org: "org_1", machine: "m_1", thread, generation: 0, holder: "runner", session: "ses_a", epoch: 1, cursor: 0, fold: null });
   });
 
   it("keeps cursor and fold when the same session opens again, at the same epoch or a later one", () => {
@@ -95,10 +95,13 @@ describe("the thread writer's row (design 029, S4)", () => {
 });
 
 describe("a thread writer's address", () => {
-  it("is the organization's thread, made beside the hosts", () => {
-    const getByName = vi.fn(() => ({}));
-    const env = { THREAD_WRITERS: { getByName }, AZURE_COMPUTER_REGION: "eastus" } as unknown as ActorEnv;
-    threadWriterOf(env, "org_1", thread);
-    expect(getByName).toHaveBeenCalledWith("org_1:T1:C1:1700000000.000100", { locationHint: "enam" });
+  it("is the id its thread was bound to, made beside the hosts: no name is made from the thread", () => {
+    const stub = {};
+    const idFromString = vi.fn((id: string) => ({ id }));
+    const get = vi.fn(() => stub);
+    const env = { THREAD_WRITERS: { idFromString, get }, AZURE_COMPUTER_REGION: "eastus" } as unknown as ActorEnv;
+    expect(threadWriterOf(env, "ab".repeat(32))).toBe(stub);
+    expect(idFromString).toHaveBeenCalledWith("ab".repeat(32));
+    expect(get).toHaveBeenCalledWith({ id: "ab".repeat(32) }, { locationHint: "enam" });
   });
 });

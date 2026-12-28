@@ -15,7 +15,7 @@ import { sqlOf, type Sql } from "../../durable/sql.js";
 import type { TelemetryEnv } from "../../telemetry/gateway.js";
 import { emitter } from "../../telemetry/log-emitter.js";
 import { logOf, slackOf, type ActorEnv } from "../addresses.js";
-import { THREAD_GROUP, type ThreadFed, type ThreadOpen, type ThreadPost, type ThreadState, type ThreadWriterRpc } from "./contract.js";
+import { REREAD_MS, REREAD_PURPOSE, THREAD_GROUP, type ThreadFed, type ThreadOpen, type ThreadPost, type ThreadState, type ThreadWriterRpc } from "./contract.js";
 import { Fed } from "./fed.js";
 import type { At, FedDelta, FedEvent, FeedOptions } from "./feed.js";
 import { named, SlackPlace } from "./slack-thread.js";
@@ -65,6 +65,8 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
       this.org = input.org;
       // The fold is there before the turn's first event; one that begins now has missed nothing.
       this.fed.opened(input.session, was?.session !== input.session);
+      // What is said from here on may be lost: the log is read again while the turn runs (the outbox's alarm, shared).
+      alarms.set(this.sql, REREAD_PURPOSE, Date.now() + REREAD_MS);
       if (read(this.sql)?.holder !== "platform") return false;
       this.to(input.org, input.surface.thread).dispatch.ahead();
       return true;
@@ -112,7 +114,12 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
   }
 
   override async alarm(): Promise<void> {
-    await alarms.run(this.sql, Date.now(), { owed: () => this.sendOwed() });
+    await alarms.run(this.sql, Date.now(), {
+      owed: () => this.sendOwed(),
+      [REREAD_PURPOSE]: async () => {
+        if (await this.fed.reread()) alarms.set(this.sql, REREAD_PURPOSE, Date.now() + REREAD_MS);
+      },
+    });
   }
 
   async state(): Promise<ThreadState | null> {

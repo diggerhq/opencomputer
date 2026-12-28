@@ -3,11 +3,16 @@
 // log holds them (`committed`, at the append's answer) and the live text (`deltas`, beside Live's publish).
 //
 // Invariants:
-// - Nothing here is waited for. Every call is handed to `waitUntil`; one that fails is said in a log line and not
-//   tried again. The writer makes up for each: a lost delta by the block's event, lost events by reading the log at
-//   the next `committed`, a lost `committed` by the next one, a lost `open` by the next turn's.
+// - Nothing here is waited for. Every call is handed to `waitUntil`; one that fails is said in a log line. The writer
+//   makes up for each but one: a lost delta by the block's event, lost events by reading the log at the next
+//   `committed`, a lost `committed` by the next one, and the last of a turn by the alarm its `open` armed, which
+//   reads the log until the turn has ended. That alarm is why a failed `open` is the one call owed (`owe`): with it
+//   lost, nothing would read the log.
 // - A session with no Slack surface costs one map read per frame.
-// - Calls to one writer leave in the order they were said: one stub per thread is kept, and calls on a stub arrive
+// - A writer is reached by its id alone (design 029, "a thread's writer is bound before anything can be said in it"):
+//   the session's row has it from `start`. A session from before that has none: the Slack object is asked at each
+//   dispatch (`bound`), and until its answer is in the row nothing is fed and the runner holds the thread.
+// - Calls to one writer leave in the order they were said: one stub per id is kept, and calls on a stub arrive
 //   in order. A stub whose call failed is dropped, and the next call makes another.
 // - Only the session's own thread is told: the one its runner writes to (`kind: "thread"`, its channel and ts). A
 //   Slack surface that is another thread (a child announced in its parent's channel) shows nothing of the session
@@ -18,7 +23,7 @@ import type { SessionFacts } from "../../../../../computer/contracts/slack/threa
 import type { CalvinDelta, CalvinJournalEvent } from "../../host-protocol/api-shapes.js";
 import type { CalvinApiSurface } from "../../host-protocol/frames.js";
 import type { CalvinSessionSpec } from "../../host-protocol/session.js";
-import type { SlackThread, ThreadWriterRpc } from "../thread-writer/contract.js";
+import type { SlackThread, ThreadOpen, ThreadWriterRpc } from "../thread-writer/contract.js";
 
 interface Shown {
   id: string;
@@ -29,9 +34,18 @@ type Writer = Pick<ThreadWriterRpc, "open" | "events" | "deltas" | "committed">;
 
 export interface ThreadFeedDeps {
   organizationId(): string;
-  writer(thread: SlackThread): Writer;
-  /** The session's surfaces (`CalvinApiSurface[]` as JSON) and its own thread, as its row has them, for an object that woke in the middle of a turn. */
-  row(sessionId: string): { surfaces: string | null; own: Own | undefined } | undefined;
+  /** The name of the machine this Computer is: where the writer reports what the thread could not show. */
+  machine(): string;
+  /** A writer by its id. */
+  writer(id: string): Writer;
+  /** The session's surfaces (`CalvinApiSurface[]` as JSON), its own thread and its writer's id, as its row has them, for an object that woke in the middle of a turn. */
+  row(sessionId: string): { surfaces: string | null; own: Own | undefined; writer: string | null } | undefined;
+  /** For a session whose row has no writer: the Slack object binds the thread's and answers its id, or null when another session holds the thread. */
+  bound(thread: SlackThread, sessionId: string): Promise<string | null>;
+  /** The answered id, into the session's row. */
+  keep(sessionId: string, writer: string): void;
+  /** An `open` that failed: said again until the writer has it. */
+  owe(sessionId: string, writer: string, open: ThreadOpen): void;
   waitUntil(promise: Promise<unknown>): void;
 }
 
@@ -67,67 +81,100 @@ function facts(spec: CalvinSessionSpec): SessionFacts {
 }
 
 export class ThreadFeed {
-  /** The threads each session shows in, as its last dispatch or its row said. */
-  private readonly shown = new Map<string, Shown[]>();
-  /** One stub per thread, by team, channel and ts. */
+  /** The writer each session's own thread has, and the surfaces that are that thread, as its last dispatch or its row said; null: none is fed. */
+  private readonly shown = new Map<string, { writer: string; surfaces: Shown[] } | null>();
+  /** One stub per writer id. */
   private readonly writers = new Map<string, Writer>();
 
   constructor(private readonly deps: ThreadFeedDeps) {}
 
-  /** A turn is about to go to the host: each of the session's threads is told, before the turn has output. */
-  open(sessionId: string, spec: CalvinSessionSpec, surfaces: CalvinApiSurface[] | undefined, at: { epoch: number; lastSeq: number }): void {
+  /**
+   * A turn is about to go to the host: the session's thread is told, before the turn has output. `writer`: the id in
+   * the session's row, or null for a session from before threads had one.
+   */
+  open(sessionId: string, spec: CalvinSessionSpec, surfaces: CalvinApiSurface[] | undefined, at: { epoch: number; lastSeq: number }, writer: string | null): void {
     const own = spec.kind === "thread" && spec.channel && spec.threadTs ? { channel: spec.channel, ts: spec.threadTs, ...(spec.teamId ? { team: spec.teamId } : {}) } : undefined;
     const shown = slackThreads(surfaces, own);
-    this.shown.set(sessionId, shown);
+    if (!shown.length) return void this.shown.set(sessionId, null);
     const about = { facts: facts(spec), title: spec.title, starter: spec.owner.slackUserId ?? "" };
     const org = this.deps.organizationId();
-    for (const surface of shown) this.say(sessionId, surface.thread, "open", (w) => w.open({ org, session: sessionId, surface, epoch: at.epoch, about, seq: at.lastSeq }));
+    const machine = this.deps.machine();
+    const tell = (id: string) => {
+      this.shown.set(sessionId, { writer: id, surfaces: shown });
+      for (const surface of shown) {
+        const input: ThreadOpen = { org, machine, session: sessionId, surface, epoch: at.epoch, about, seq: at.lastSeq };
+        this.say(sessionId, id, "open", (w) => w.open(input), () => this.deps.owe(sessionId, id, input));
+      }
+    };
+    if (writer) return tell(writer);
+    // Until the id is in the row the runner holds the thread, and nothing is fed (design 029, S6 case 2).
+    this.shown.set(sessionId, null);
+    const asked = this.deps
+      .bound(shown[0]!.thread, sessionId)
+      .then((id) => {
+        if (!id) return;
+        this.deps.keep(sessionId, id);
+        tell(id);
+      })
+      .catch((error: unknown) => warn(sessionId, "bound", error));
+    this.deps.waitUntil(asked);
+  }
+
+  /** An owed `open`, said again (the Computer's outbox). It throws when the writer does not have it. */
+  async again(writer: string, open: ThreadOpen): Promise<void> {
+    await this.deps.writer(writer).open(open);
   }
 
   events(sessionId: string, epoch: number, events: CalvinJournalEvent[]): void {
-    const shown = this.threads(sessionId);
-    if (!shown.length) return;
+    const told = this.threads(sessionId);
+    if (!told) return;
     const fed = events.map(({ id, seq, type, turnId, actor, data }) => ({ id, seq, type, turnId, actor, data }));
-    for (const { thread } of shown) this.say(sessionId, thread, "events", (w) => w.events({ session: sessionId, epoch, events: fed }));
+    this.say(sessionId, told.writer, "events", (w) => w.events({ session: sessionId, epoch, events: fed }));
   }
 
   /** The log answered: it holds the session's events of `epoch` up to `seq`. */
   committed(sessionId: string, epoch: number, seq: number): void {
-    for (const { thread } of this.threads(sessionId)) this.say(sessionId, thread, "committed", (w) => w.committed({ session: sessionId, epoch, seq }));
+    const told = this.threads(sessionId);
+    if (told) this.say(sessionId, told.writer, "committed", (w) => w.committed({ session: sessionId, epoch, seq }));
   }
 
   /** Live text, with `afterSeq`: the writer is its reader (design 029, 4.3.1). */
   deltas(sessionId: string, epoch: number, deltas: CalvinDelta[]): void {
-    const shown = this.threads(sessionId);
-    if (!shown.length) return;
+    const told = this.threads(sessionId);
+    if (!told) return;
     // One that is not a delta is not passed on: Live's readers take it as it came, the fold does not.
     const fed = deltas.filter((d) => d && typeof d === "object" && typeof d.type === "string").map(({ type, turnId, data, offset, whole, afterSeq }) => ({ type, turnId, data, offset, ...(whole ? { whole } : {}), ...(afterSeq === undefined ? {} : { afterSeq }) }));
     if (!fed.length) return;
-    for (const { thread } of shown) this.say(sessionId, thread, "deltas", (w) => w.deltas({ session: sessionId, epoch, deltas: fed }));
+    this.say(sessionId, told.writer, "deltas", (w) => w.deltas({ session: sessionId, epoch, deltas: fed }));
   }
 
-  private threads(sessionId: string): Shown[] {
-    let shown = this.shown.get(sessionId);
-    if (!shown) {
+  private threads(sessionId: string): { writer: string; surfaces: Shown[] } | null {
+    let told = this.shown.get(sessionId);
+    if (told === undefined) {
       const row = this.deps.row(sessionId);
-      shown = slackThreads(parse(row?.surfaces), row?.own);
-      this.shown.set(sessionId, shown);
+      const surfaces = row?.writer ? slackThreads(parse(row.surfaces), row.own) : [];
+      told = row?.writer && surfaces.length ? { writer: row.writer, surfaces } : null;
+      this.shown.set(sessionId, told);
     }
-    return shown;
+    return told;
   }
 
-  private say(sessionId: string, thread: SlackThread, what: string, call: (writer: Writer) => Promise<void>): void {
-    const name = `${thread.team}:${thread.channel}:${thread.ts}`;
+  private say(sessionId: string, id: string, what: string, call: (writer: Writer) => Promise<void>, failed?: () => void): void {
     const said = new Promise<void>((resolve) => {
-      let writer = this.writers.get(name);
-      if (!writer) this.writers.set(name, (writer = this.deps.writer(thread)));
+      let writer = this.writers.get(id);
+      if (!writer) this.writers.set(id, (writer = this.deps.writer(id)));
       resolve(call(writer));
     }).catch((error: unknown) => {
-      this.writers.delete(name);
-      console.warn(JSON.stringify({ level: "warn", event: "computer.thread_feed_failed", sessionId, what, message: String(error) }));
+      this.writers.delete(id);
+      warn(sessionId, what, error);
+      failed?.();
     });
     this.deps.waitUntil(said);
   }
+}
+
+function warn(sessionId: string, what: string, error: unknown): void {
+  console.warn(JSON.stringify({ level: "warn", event: "computer.thread_feed_failed", sessionId, what, message: String(error) }));
 }
 
 function parse(surfaces: string | null | undefined): CalvinApiSurface[] | undefined {

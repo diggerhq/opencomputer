@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { ThreadFeed, slackThreads } from "../src/actors/computer/thread-feed.js";
 import type { CalvinApiSurface } from "../src/host-protocol/frames.js";
 import type { CalvinSessionSpec } from "../src/host-protocol/session.js";
-import type { SlackThread } from "../src/actors/thread-writer/contract.js";
+import type { SlackThread, ThreadOpen } from "../src/actors/thread-writer/contract.js";
 
 const thread: SlackThread = { team: "T1", channel: "C1", ts: "1700000000.000100" };
 const slack: CalvinApiSurface = { id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: "2026-12-28T00:00:00Z" };
@@ -14,22 +14,40 @@ const child: CalvinApiSurface = { id: "sf_3", kind: "slack", link: { slack: { te
 const own = { team: "T1", channel: "C1", ts: thread.ts };
 const spec = { channel: "C1", threadTs: thread.ts, teamId: "T1", key: "T1:C1:1700000000.000100", sessionId: "cs_1", kind: "thread", title: "A thread", mode: "default", model: "claude-opus-5-6", owner: { slackUserId: "U1" } } as unknown as CalvinSessionSpec;
 
-function world(o: { row?: string | null; own?: typeof own | null; fail?: boolean } = {}) {
-  const said: { thread: SlackThread; what: string; input: unknown }[] = [];
+const W = "w".repeat(64);
+
+function world(o: { row?: string | null; own?: typeof own | null; fail?: boolean | string[]; writer?: string | null; bound?: string | null | Error } = {}) {
+  const said: { writer: string; what: string; input: unknown }[] = [];
   const waited: Promise<unknown>[] = [];
+  const kept: [string, string][] = [];
+  const owed: { session: string; writer: string; open: ThreadOpen }[] = [];
+  const asked: [SlackThread, string][] = [];
   let reads = 0;
   let made = 0;
-  const say = (thread: SlackThread, what: string) => async (input: unknown) => {
-    if (o.fail) throw new Error("the writer is not reached");
-    said.push({ thread, what, input });
+  let fail = o.fail ?? false;
+  const say = (writer: string, what: string) => async (input: unknown) => {
+    if (fail === true || (Array.isArray(fail) && fail.includes(what))) throw new Error("the writer is not reached");
+    said.push({ writer, what, input });
   };
   const feed = new ThreadFeed({
     organizationId: () => "org_1",
-    writer: (thread) => (made++, { open: say(thread, "open"), events: say(thread, "events"), deltas: say(thread, "deltas"), committed: say(thread, "committed") }),
-    row: () => (reads++, o.row === undefined ? undefined : { surfaces: o.row, own: o.own === null ? undefined : (o.own ?? own) }),
+    machine: () => "m_1",
+    writer: (id) => (made++, { open: say(id, "open"), events: say(id, "events"), deltas: say(id, "deltas"), committed: say(id, "committed") }),
+    row: () => (reads++, o.row === undefined ? undefined : { surfaces: o.row, own: o.own === null ? undefined : (o.own ?? own), writer: o.writer === undefined ? W : o.writer }),
+    bound: async (thread, session) => {
+      asked.push([thread, session]);
+      if (o.bound instanceof Error) throw o.bound;
+      return o.bound ?? null;
+    },
+    keep: (session, writer) => void kept.push([session, writer]),
+    owe: (session, writer, open) => void owed.push({ session, writer, open }),
     waitUntil: (promise) => void waited.push(promise),
   });
-  return { feed, said, settle: () => Promise.all(waited), reads: () => reads, made: () => made };
+  // What is waited for may hand over more to wait for (the answer of the Slack object, then the `open`).
+  const settle = async () => {
+    for (let n = 0; n < waited.length; n++) await waited[n];
+  };
+  return { feed, said, settle, reads: () => reads, made: () => made, kept, owed, asked, mend: () => void (fail = false) };
 }
 
 const event = { id: "ev_1", seq: 5, createdAt: "2026-12-28T00:00:00Z", sessionId: "cs_1", turnId: "tn_1", type: "message.completed", actor: null, data: { blockId: "b1", text: "hello" } };
@@ -37,14 +55,15 @@ const event = { id: "ev_1", seq: 5, createdAt: "2026-12-28T00:00:00Z", sessionId
 describe("the Computer's thread feed", () => {
   it("tells the session's Slack thread of a turn before it goes to the host, with what its fold needs to know", async () => {
     const w = world();
-    w.feed.open("cs_1", spec, [web, slack], { epoch: 2, lastSeq: 7 });
+    w.feed.open("cs_1", spec, [web, slack], { epoch: 2, lastSeq: 7 }, W);
     await w.settle();
     expect(w.said).toEqual([
       {
-        thread,
+        writer: W,
         what: "open",
         input: {
           org: "org_1",
+          machine: "m_1",
           session: "cs_1",
           surface: { id: "sf_1", thread },
           epoch: 2,
@@ -57,7 +76,7 @@ describe("the Computer's thread feed", () => {
 
   it("passes events, the log's acknowledgement and live text on, a delta with its `afterSeq`", async () => {
     const w = world();
-    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, W);
     w.feed.events("cs_1", 2, [event]);
     w.feed.deltas("cs_1", 2, [{ type: "message.delta", sessionId: "cs_1", turnId: "tn_1", data: { blockId: "b2", text: "he" }, offset: 0, afterSeq: 5, at: 1000, hops: { h: 1010 } }, null as never]);
     w.feed.committed("cs_1", 2, 5);
@@ -68,7 +87,7 @@ describe("the Computer's thread feed", () => {
       ["committed", { session: "cs_1", epoch: 2, seq: 5 }],
     ]);
     expect(w.reads(), "the row is not read for a session that was opened here").toBe(0);
-    expect(w.made(), "one stub for the thread, so its calls arrive in the order they were said").toBe(1);
+    expect(w.made(), "one stub for the writer, so its calls arrive in the order they were said").toBe(1);
   });
 
   it("a session with no Slack thread tells nobody, and its row is read once", async () => {
@@ -85,35 +104,81 @@ describe("the Computer's thread feed", () => {
     const w = world({ row: JSON.stringify([slack]) });
     w.feed.committed("cs_1", 2, 5);
     await w.settle();
-    expect(w.said).toEqual([{ thread, what: "committed", input: { session: "cs_1", epoch: 2, seq: 5 } }]);
+    expect(w.said).toEqual([{ writer: W, what: "committed", input: { session: "cs_1", epoch: 2, seq: 5 } }]);
   });
 
   it("only the session's own thread is told: not another thread among its surfaces, and none for a session with no thread of its own", async () => {
     const w = world();
-    w.feed.open("cs_1", spec, [child, slack], { epoch: 2, lastSeq: 4 });
-    w.feed.open("cs_3", { ...spec, kind: "api", channel: undefined, threadTs: undefined, sessionId: "cs_3" } as unknown as CalvinSessionSpec, [child], { epoch: 1, lastSeq: 0 });
+    w.feed.open("cs_1", spec, [child, slack], { epoch: 2, lastSeq: 4 }, W);
+    w.feed.open("cs_3", { ...spec, kind: "api", channel: undefined, threadTs: undefined, sessionId: "cs_3" } as unknown as CalvinSessionSpec, [child], { epoch: 1, lastSeq: 0 }, W);
     w.feed.events("cs_3", 1, [event]);
     await w.settle();
-    expect(w.said.map((s) => [s.what, s.thread])).toEqual([["open", thread]]);
+    expect(w.said.map((s) => [s.what, (s.input as ThreadOpen).surface.thread])).toEqual([["open", thread]]);
     // The same from the row, for an object that woke.
     const woke = world({ row: JSON.stringify([child, slack]) });
     woke.feed.committed("cs_1", 2, 5);
     const announced = world({ row: JSON.stringify([child]), own: null });
     announced.feed.committed("cs_3", 1, 5);
     await Promise.all([woke.settle(), announced.settle()]);
-    expect(woke.said.map((s) => s.thread)).toEqual([thread]);
+    expect(woke.said.map((s) => s.what)).toEqual(["committed"]);
     expect(announced.said).toEqual([]);
   });
 
   it("a writer that is not reached holds nothing up and throws nothing", async () => {
     const w = world({ fail: true });
-    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, W);
     w.feed.events("cs_1", 2, [event]);
-    await expect(w.settle()).resolves.toBeDefined();
+    await expect(w.settle()).resolves.toBeUndefined();
     expect(w.made()).toBe(1);
     w.feed.committed("cs_1", 2, 5);
     await w.settle();
     expect(w.made(), "a stub whose call failed is not used again").toBe(2);
+  });
+
+  it("a failed `open` is owed, and no other call is: the writer reads the log for those", async () => {
+    const w = world({ fail: true });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, W);
+    w.feed.events("cs_1", 2, [event]);
+    w.feed.committed("cs_1", 2, 5);
+    await w.settle();
+    expect(w.owed.map((o) => [o.session, o.writer, o.open.seq, o.open.surface.id])).toEqual([["cs_1", W, 4, "sf_1"]]);
+    // Said again from the outbox: it throws while the writer is not reached, and is the same `open` when it is.
+    await expect(w.feed.again(W, w.owed[0]!.open)).rejects.toThrow();
+    w.mend();
+    await w.feed.again(W, w.owed[0]!.open);
+    expect(w.said).toEqual([{ writer: W, what: "open", input: w.owed[0]!.open }]);
+  });
+
+  it("a session whose row has no writer asks the Slack object, keeps the id and opens; until then nothing is fed", async () => {
+    const w = world({ bound: W });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+    w.feed.events("cs_1", 2, [event]);
+    await w.settle();
+    expect(w.asked).toEqual([[thread, "cs_1"]]);
+    expect(w.kept).toEqual([["cs_1", W]]);
+    expect(w.said.map((s) => [s.writer, s.what, (s.input as { seq?: number }).seq])).toEqual([[W, "open", 4]]);
+    w.feed.committed("cs_1", 2, 5);
+    await w.settle();
+    expect(w.said.map((s) => s.what)).toEqual(["open", "committed"]);
+    expect(w.reads(), "the row is not read: the answer is remembered").toBe(0);
+  });
+
+  it("a thread another session holds, or a Slack object that does not answer, leaves the runner holding it: nothing is fed", async () => {
+    for (const bound of [null, new Error("no such method")]) {
+      const w = world({ bound });
+      w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+      w.feed.events("cs_1", 2, [event]);
+      w.feed.committed("cs_1", 2, 5);
+      await w.settle();
+      expect(w.said).toEqual([]);
+      expect(w.kept).toEqual([]);
+      expect(w.made()).toBe(0);
+    }
+    // The same for an object that woke: a row with no writer names none.
+    const woke = world({ row: JSON.stringify([slack]), writer: null });
+    woke.feed.committed("cs_1", 2, 5);
+    await woke.settle();
+    expect(woke.said).toEqual([]);
   });
 
   it("a row whose surfaces do not parse names no thread", () => {
