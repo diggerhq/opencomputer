@@ -154,7 +154,8 @@ export const byPass = (api: CloudApi | undefined, sessionId: string | undefined)
   if (!pass) throw new Error('Slack gave no address it can be downloaded from');
   return async (signal) => {
     const r = await stream(`/sessions/${encodeURIComponent(sessionId)}/slack-file`, { pass }, signal);
-    if (!r.ok) throw new Error(await httpReason(r));
+    // Its message, which says what a person can do about it (a missing scope).
+    if (!r.ok) throw new Error(await httpReason(r, 'message'));
     return r;
   };
 };

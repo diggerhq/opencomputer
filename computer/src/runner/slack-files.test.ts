@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { Waiting } from './api/person-files.js';
 import { type CloudApi, CloudError } from './cloud.js';
 import { sentDir } from './sent-copy.js';
-import { copyPersonFiles, personFiles } from './slack-files.js';
+import { byPass, copyPersonFiles, personFiles } from './slack-files.js';
 
 const SF = 'sf_cccccccccccccccc';
 const file = (id: string, over: Record<string, unknown> = {}) => ({
@@ -60,6 +60,15 @@ function fakeApi(put: () => unknown, down = false) {
   };
   return { api, calls, streamed };
 }
+
+describe('byPass', () => {
+  it("says the API's reason in its words, and what is missing when there is no pass", async () => {
+    const body = { error: { code: 'slack_refused', message: 'Slack answered with an HTML page (missing files:read scope?).' } };
+    const open = byPass({ ...fakeApi(() => ({})).api, stream: async () => Response.json(body, { status: 502 }) }, 'cs_x');
+    await expect(open(file('F1', { pass: 'p' }))(new AbortController().signal)).rejects.toThrow('HTTP 502 (Slack answered with an HTML page (missing files:read scope?).)');
+    expect(() => open(file('F1'))).toThrow('no address');
+  });
+});
 
 describe('copyPersonFiles', () => {
   const taken = (cwd: string): Waiting[] => {

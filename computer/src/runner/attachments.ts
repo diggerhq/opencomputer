@@ -243,12 +243,12 @@ export async function restoreAttachments(sessionId: string, creds: Credentials, 
   return started;
 }
 
-/** `HTTP <status>`, with the API's error code when the body carries one (`attachment_deleted`, `attachment_not_found`, …). */
-export async function httpReason(r: Response): Promise<string> {
+/** `HTTP <status>`, with the API's error code (or its `message`) when the body carries one (`attachment_deleted`, `attachment_not_found`, …). */
+export async function httpReason(r: Response, say: 'code' | 'message' = 'code'): Promise<string> {
   const text = await r.text().catch(() => '');
   try {
     const e = JSON.parse(text.slice(0, ERROR_BODY_MAX))?.error;
-    const code = typeof e === 'string' ? e : e?.code;
+    const code = typeof e === 'string' ? e : e?.[say];
     return typeof code === 'string' ? `HTTP ${r.status} (${code})` : `HTTP ${r.status}`;
   } catch {
     return `HTTP ${r.status}`;
