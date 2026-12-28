@@ -104,7 +104,9 @@ export const CATALOG = {
   // A read of the session's log failed (design 029 S4, catch-up). The feed reads again, slower each time: a writer
   // that never reads its log is this event again and again, and no `thread.caught_up`.
   'thread.log_unread': gateway('epoch', 'seq'),
-  'host.connected': gateway('host_version'),
+  // `entry_city`: the Cloudflare city the host's socket entered at; `object_city`: where its Computer object runs
+  // (known only where the platform places objects beside hosts); `same_city` when both are known.
+  'host.connected': gateway('host_version', 'entry_city', 'object_city', 'same_city'),
   'host.disconnected': gateway('host_version', 'close_code'),
   'interaction.received': gateway('kind'),
   // One per request Slack sent the edge (http/slack/delivery.ts): `route` events|interactions; `result` accepted|ignored|unlinked|

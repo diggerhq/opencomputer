@@ -205,7 +205,7 @@ import { createModelAccess } from "./held-for-org/model-access/model-access-impl
 import { ConnectCodeIndex, connectCodeIndexName } from "../connect-codes/codes.js";
 import { type ApiSurface, ApiTelemetry, surfaceOfSession, surfaceOfSpec } from "./telemetry/api.js";
 import { TelemetryBatch } from "../../telemetry/batch.js";
-import { ComputerTelemetry, type HostAttachment } from "./telemetry/computer.js";
+import { ComputerTelemetry, entryTag, type HostAttachment } from "./telemetry/computer.js";
 import type { GatewayTelemetry } from "../../telemetry/gateway.js";
 import { type SlackInteraction, type SlackMessageJob, type SlackResult, slackThreadUrl } from "../../slack-api/web-api.js";
 
@@ -2770,7 +2770,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       return new Response("Forbidden", { status: 403 });
     }
     const pair = new WebSocketPair();
-    this.ctx.acceptWebSocket(pair[1]);
+    // The city the host's connection entered Cloudflare at rides the socket as a tag, for `host.connected`.
+    this.ctx.acceptWebSocket(pair[1], entryTag(request));
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
@@ -2960,7 +2961,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     // The host lists its model proxy's profiles; without them (the proxy is down) the last list stands.
     const profiles = helloProfiles(event.profiles);
     if (profiles) this.recordHostProfiles(profiles);
-    this.telemetry.connected(event.version, previous);
+    this.telemetry.connected(event.version, previous, this.ctx.getTags(ws));
     const accountId = this.setting("accountId") ?? "";
     if (isPoolId(accountId)) return this.poolHello(ws, accountId);
     if (selfManagedVms(this.env)) {
