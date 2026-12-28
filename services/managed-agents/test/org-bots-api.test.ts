@@ -265,6 +265,36 @@ describe("a conversation", () => {
     expect((await say()).status).toBe(202);
   });
 
+  it("does not take a message sent again from one who may not send it any more, nor once the bot has ended", async () => {
+    const w = world();
+    const other = w.person("usr_b");
+    const { id } = await w.made({ access: { mode: "org" } });
+    const { sessionId } = (await w.call("PUT", `/bots/${id}/conversations/k`)).body;
+    const log = (env as unknown as { SESSION_LOG: DurableObjectNamespace<SessionLog> }).SESSION_LOG.getByName(sessionId);
+    const held = (await bindings.ORGS.getByName(w.org).access(sessionId))!;
+    await log.setAccess({ ...held, owner: "usr_z", audience: "member:usr_z", writers: [], readers: [], revision: held.revision + 1_000 });
+    const say = (as: Principal) => w.call("POST", `/bots/${id}/conversations/k/messages`, { text: "x" }, { idem: "k1", as });
+    expect([(await say(other)).status, (await say(w.person(ME))).status]).toEqual([503, 503]);
+    // The log now takes anyone's, so only Org's word stands in the way.
+    await log.setAccess({ ...held, revision: held.revision + 1_000_000 });
+    await w.call("PATCH", `/bots/${id}`, { access: { mode: "owner" } });
+    expect((await say(other)).status).toBe(404);
+    await w.call("DELETE", `/bots/${id}`);
+    expect(error(await say(w.person(ME)))).toEqual([409, "refused", "bot_ended"]);
+    expect(await runInDurableObject(log, (_l, state) => sqlOf(state.storage).exec("SELECT id FROM inbox"))).toEqual([]);
+  });
+
+  it("is not found, to write in, by who sees the bot and not the conversation", async () => {
+    const w = world();
+    const other = w.person("usr_b");
+    const { id } = await w.made({ access: { mode: "org" } });
+    const { sessionId } = (await w.call("PUT", `/bots/${id}/conversations/k`)).body;
+    await w.store((sql) => sql.exec("UPDATE session SET audience = ?, writers = ? WHERE id = ?", `member:${ME}`, JSON.stringify([`user:${ME}`]), sessionId));
+    expect((await w.call("PUT", `/bots/${id}/conversations/k`, undefined, { as: other })).status).toBe(404);
+    expect((await w.call("POST", `/bots/${id}/conversations/k/messages`, { text: "x" }, { as: other })).status).toBe(404);
+    expect((await w.call("PUT", `/bots/${id}/conversations/k`)).status).toBe(200);
+  });
+
   it("says of a message sent again that it was refused, also once that was dismissed", async () => {
     const w = world();
     const { id } = await w.made();
@@ -331,7 +361,8 @@ describe("the feed", () => {
     expect(foreign).toMatchObject({ status: 409, body: { error: { code: "reset", cursor: expect.any(String) } } });
     expect((await read(`after=${foreign.body.error.cursor}`)).status).toBe(200);
     expect((await read(`after=${a.cursor}&before=${a.cursor}`)).status).toBe(400);
-    expect(error(await read("types=a,b%20c"))[2]).toBe("types");
+    for (const types of ["a,b%20c", "mess*", "a..b"]) expect([types, ...error(await read(`types=${types}`))]).toEqual([types, 400, "invalid_request", "types"]);
+    expect(foreign.body.error.message).toMatch(/cursor is not of this bot's feed/);
   });
 });
 

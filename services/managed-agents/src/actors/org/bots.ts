@@ -6,7 +6,8 @@
 //   is read as before, with what it had, and every write but its ending and its opening again is refused (`bot_ended`);
 // - seeing a bot is not seeing each session beneath it: every read asks for each (`seesSession`, or its SQL);
 // - a write runs in one transaction with the answer kept for its `Idempotency-Key`, and only an answer that did
-//   something is kept: a refusal that would pass later, as a full inbox does, is tried again;
+//   something is kept: a refusal that would pass later, as a full inbox does, is tried again. A message's is given
+//   again only while its caller may still send it;
 // - it is the same write as the app's: the mutations and `sessions.ts` do the work, and nothing is decided twice.
 
 import type { Bot, BotDoc, BotNeed, Conversation, NeedState } from "../../api-objects/bot.js";
@@ -39,6 +40,7 @@ import { isMember, ownsSession, seesSession, seesSql, writesSession } from "./wh
 // ------------------------------------------------------------------ what a caller may reach
 
 const noBot = (): Refusal => refusal("not_found", 404, "No such bot.");
+const noConversation = (): Refusal => refusal("not_found", 404, "No such conversation.");
 const ownerOnly = (message: string): Refusal => refusal("forbidden", 403, message, { reason: "owner_only" });
 const isRefusal = (v: object): v is Refusal => "ok" in v && v.ok === false;
 
@@ -72,6 +74,13 @@ function owned(sql: Sql, p: Principal, id: string, message: string): SessionRec 
 function conversationWith(sql: Sql, bot: SessionRec, key: string): SessionRec | null {
   const s = readSession(sql, conversationId(bot.id, key));
   return s && s.parent_session === bot.id && (s.done_at === null || bot.done_at !== null) ? s : null;
+}
+
+/** The conversation a caller who may write to `bot` writes in: null when there is none yet. */
+function writtenIn(sql: Sql, p: Principal, bot: SessionRec, key: string): SessionRec | null | Refusal {
+  if (!conversationFree(sql, bot, key)) return taken();
+  const s = conversationWith(sql, bot, key);
+  return s && !seesSession(sql, p, s) ? noConversation() : s;
 }
 
 // ------------------------------------------------------------------ rows as the API says them
@@ -158,11 +167,13 @@ export function getBot(sql: Sql, p: Principal, id: string): Reply<{ bot: Bot }> 
   return isRefusal(bot) ? bot : { ok: true, bot: botView(sql, bot) };
 }
 
-export function readFeed(sql: Sql, p: Principal, id: string, q: BotEventsQuery): FeedPage | Refusal {
+export function readFeed(sql: Sql, p: Principal, id: string, q: BotEventsQuery): Extract<FeedPage, { ok: true }> | Refusal {
   const bot = botFor(sql, p, id);
   if (isRefusal(bot)) return bot;
   // Seeing the bot is not seeing all beneath it: work there may be its owner's alone, and access is as it is now.
-  return feedOf(sql, bot.id, q, seesSql(sql, p, () => [bot, ...descendantsOf(sql, bot.id)]));
+  const page = feedOf(sql, bot.id, q, seesSql(sql, p, () => [bot, ...descendantsOf(sql, bot.id)]));
+  if (page.ok) return page;
+  return { ...page, message: page.code === "reset" ? "The cursor is not of this bot's feed. Read on from the one here, or from the start." : `${page.field} is not valid.` };
 }
 
 export function listConversations(sql: Sql, p: Principal, id: string, q: PageQuery): Reply<{ conversations: Conversation[]; nextCursor: string | null }> {
@@ -180,7 +191,7 @@ export function getConversation(sql: Sql, p: Principal, id: string, key: string)
   const bot = botFor(sql, p, id);
   if (isRefusal(bot)) return bot;
   const s = conversationWith(sql, bot, key);
-  return s && seesSession(sql, p, s) ? { ok: true, conversation: conversationView(sql, bot, s) } : refusal("not_found", 404, "No such conversation.");
+  return s && seesSession(sql, p, s) ? { ok: true, conversation: conversationView(sql, bot, s) } : noConversation();
 }
 
 export function listNeeds(sql: Sql, p: Principal, id: string, conversation?: string): Reply<{ needs: BotNeed[] }> {
@@ -217,6 +228,12 @@ export function write(sql: Sql, now: number, p: Principal, w: BotWrite, key: str
   if (stored !== null) {
     const first = idem.get(sql, stored, hash);
     if (first && "conflict" in first) return refusal("idempotency_conflict", 409, "This Idempotency-Key was used for another request.");
+    // The edge sends a message on again, which may be the first time its log takes it: only where it may be sent now.
+    if (first && w.op === "message") {
+      const bot = writable(sql, p, w.bot);
+      const at = isRefusal(bot) ? bot : writtenIn(sql, p, bot, w.key);
+      if (at && isRefusal(at)) return at;
+    }
     if (first) return { ...(first.result as { ok: true } & BotWritten), replayed: true };
   }
   // `attempt` takes back what a refused write had done in the functions it calls, each of which ends its own transaction.
@@ -253,18 +270,18 @@ function run(tx: Tx, p: Principal, w: BotWrite, edge: WriteEdge): Reply<BotWritt
     case "conversation": {
       const bot = writable(sql, p, w.bot);
       if (isRefusal(bot)) return bot;
-      if (!conversationFree(sql, bot, w.key)) return taken();
-      const found = conversationWith(sql, bot, w.key);
+      const found = writtenIn(sql, p, bot, w.key);
+      if (found && isRefusal(found)) return found;
       const { s } = conversationOf(tx, bot, w.key);
       return { ok: true, op: "conversation", conversation: conversationView(sql, bot, s), made: found === null };
     }
     case "message": {
       const bot = writable(sql, p, w.bot);
       if (isRefusal(bot)) return bot;
-      if (!conversationFree(sql, bot, w.key)) return taken();
+      const found = writtenIn(sql, p, bot, w.key);
+      if (found && isRefusal(found)) return found;
       const end = feedEnd(sql, bot.id);
       const messageId = crockfordId("tn", 12);
-      const found = conversationWith(sql, bot, w.key);
       // One made here is owed its first message with it. To one there was, the edge sends it, and hears if it is full.
       const { s } = conversationOf(tx, bot, w.key, found ? {} : { firstInput: w.text, turnId: messageId, as: p, ...(edge.trace ? { trace: edge.trace } : {}) });
       return { ok: true, op: "message", conversation: w.key, sessionId: s.id, messageId, cursor: end, owed: found === null };
