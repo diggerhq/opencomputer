@@ -33,7 +33,11 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     this.sql = sqlOf(ctx.storage);
     migrate(this.sql, STEPS);
     // What an instance before this one still owed takes its place before anything new is asked for.
-    if (owed.groups(this.sql).length) ctx.waitUntil(this.sendOwed());
+    if (owed.groups(this.sql).length) {
+      // An alarm may only have failure records to report, without ever opening a Slack connection.
+      this.org = this.sql.exec<{ org: string }>("SELECT org FROM thread WHERE k = 1")[0]?.org;
+      ctx.waitUntil(this.sendOwed());
+    }
   }
 
   async open(input: ThreadOpen): Promise<void> {
