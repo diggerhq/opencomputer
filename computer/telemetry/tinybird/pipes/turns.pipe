@@ -366,10 +366,12 @@ SQL >
         tr.intro_ms AS intro_ms,
         if(tr.names_n > 0, tr.names_sum, NULL) AS names_ms,
         tr.attachments_ms AS attachments_ms,
-        -- Blank under 50 ms: when the harness opens a turn itself (no message started it), the first token is what opens
-        -- it, so `turn.started` carries the same time and the span is 0 to 1 ms. Real first tokens are never under 50 ms
-        -- (12-10 to 12-28: one turn between 50 and 199 ms, at 53; on 12-27/28 none with a public turn id under 50 ms). Work 216.
-        if(dateDiff('millisecond', requested_at, tf.first_token_at) < 50, NULL, dateDiff('millisecond', requested_at, tf.first_token_at)) AS ttft_ms,
+        -- The harness opened the turn itself (no message started it): the first token is what opens it, so `turn.started`
+        -- carries the same time and the span is 0 to 1 ms. Real first tokens are never under 50 ms (12-10 to 12-28: one turn
+        -- between 50 and 199 ms, at 53; on 12-27/28 none with a public turn id under 50 ms). Such a turn has no TTFT and no
+        -- K3, and K2 leaves it out; its offsets stay true offsets from its opening, and K5 keeps it. Work 216.
+        ifNull(dateDiff('millisecond', requested_at, tf.first_token_at) < 50, false) AS self_opened,
+        if(self_opened, NULL, dateDiff('millisecond', requested_at, tf.first_token_at)) AS ttft_ms,
         -- Each later request's first token after the tool result before it (work 068, 059 §8): the model's wait between steps.
         arrayFilter(
             g -> g >= 0,
@@ -405,7 +407,7 @@ SQL >
         -- Blank for a turn whose first content landed after `turn.ended` (a held answer): K3 leaves those out, so a release
         -- that pushes more answers past the end loses samples here; watch their share, not this column (work 216).
         if(
-            tf.outcome != 'silent' AND renderable_at IS NOT NULL AND first_content_at IS NOT NULL,
+            tf.outcome != 'silent' AND NOT self_opened AND renderable_at IS NOT NULL AND first_content_at IS NOT NULL,
             model_requested_ms + greatest(0, dateDiff('millisecond', renderable_at, first_content_at)),
             NULL
         ) AS overhead_ms,
@@ -521,7 +523,8 @@ SQL >
         queue_busy_ms,
         shown_source,
         shown_ms,
-        started_by
+        started_by,
+        self_opened
     FROM derived
     UNION ALL
     SELECT
@@ -600,7 +603,8 @@ SQL >
         CAST(NULL, 'Nullable(Int64)') AS queue_busy_ms,
         '' AS shown_source,
         CAST(NULL, 'Nullable(Int64)') AS shown_ms,
-        '' AS started_by
+        '' AS started_by,
+        false AS self_opened
     FROM calvin_turns
     -- No anti-join: a turn is either derived or legacy, never both. Runners from
     -- calvin#49 on write no row, and older ones report no `turn.started`.
