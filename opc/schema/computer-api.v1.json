@@ -5379,7 +5379,7 @@
                 "text",
                 "base"
               ],
-              "description": "What the caller has typed and not sent in one box (work 215): `box` is `new` (the new-thread box) or a thread's id. Private to the caller, like `read.set` and `pref.set`. `base` is the `rev` of the draft the text was typed on, 0 for none. When the box moved on the server since `base` (another device), the server keeps both texts rather than choose, and keeps what is there when the text sent is empty. `unsent`: the text was sent as this turn, not yet accepted. The reply's value is the draft as stored (`MutationValues`)."
+              "description": "What the caller has typed and not sent in one box (work 215): `box` is `new` (the new-thread box) or a thread's id. Private to the caller, like `read.set` and `pref.set`. `base` is the `rev` of the draft the text was typed on, 0 for none. When the box moved on the server since `base` (another device), the server keeps both texts rather than choose, and keeps what is there when the text sent is empty. `unsent`: the text was sent, not yet accepted, as this turn (`tn_…`) or, from `new`, as the first message of this thread (`cs_…`). The reply's value is the draft as stored (`MutationValues`)."
             },
             "result": {
               "type": "object",

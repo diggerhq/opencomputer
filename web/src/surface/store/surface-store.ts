@@ -205,6 +205,7 @@ export function createSurface(o: SurfaceOptions) {
     })
     for (const sid of watching.keys()) begin(sid)
     recompose()
+    if (frame.rows.some((r) => r.kind === 'session')) boxes.threadsChanged()
     if (s.synced || frame.more || frame.held) return
     // Set once the rows are in: what this first answer brings is not announced as new.
     set({ synced: true })

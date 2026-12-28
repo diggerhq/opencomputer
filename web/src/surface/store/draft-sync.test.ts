@@ -211,6 +211,21 @@ describe('drafts kept on the server', () => {
     expect(srv.boxes.get('cs_1')?.text ?? '').toBe('')
   })
 
+  it("another device's message shown as not arrived goes once it arrives", async () => {
+    const srv = server()
+    const b = device(srv)
+    b.sync.row({ kind: 'draft', id: 'cs_1', version: 2, member: 'me', box: 'cs_1', text: 'deploy it', rev: 2, unsent: 'tn_1', at: '' })
+    srv.boxes.set('cs_1', { rev: 2, text: 'deploy it', unsent: 'tn_1' })
+    await pause()
+    expect(b.drafts['t:cs_1']).toBe('deploy it')
+    expect(b.seen()['t:cs_1']?.elsewhere).toBe('tn_1')
+    b.arrived.add('tn_1')
+    b.sync.threadsChanged()
+    await pause()
+    expect(b.drafts['t:cs_1']).toBe('')
+    expect(srv.boxes.get('cs_1')?.text).toBe('')
+  })
+
   it('a save that failed is tried again when the app is hidden', async () => {
     const srv = server()
     const a = device(srv)

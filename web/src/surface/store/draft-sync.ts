@@ -19,10 +19,10 @@ import type { DraftRow } from '@opencomputer/sdk/computer'
 
 /**
  * What this device and the server last agreed a box held. `unsent`: the message this device sent from it, not yet
- * accepted. `elsewhere`: the text is a message another device sent and the server has not accepted, as far as this
- * device knows; the box says so.
+ * accepted. `elsewhere`: the text is a message (this id) another device sent and this device has not seen arrive;
+ * the box says so.
  */
-export type Seen = { rev: number; text: string; unsent?: string; elsewhere?: true }
+export type Seen = { rev: number; text: string; unsent?: string; elsewhere?: string }
 
 export interface DraftSyncDeps {
   save(box: string, text: string, base: number, unsent: string | null): Promise<{ rev: number; text: string }>
@@ -52,6 +52,8 @@ export interface DraftSync {
   sent(key: string, text: string, id: string): void
   /** This device's queue changed: a message sent from a box may have been answered. */
   pendingChanged(): void
+  /** Threads changed: a message another device sent may have arrived. */
+  threadsChanged(): void
   /** Save every box with typing the server lacks, now: the app is being hidden, or the network is back. */
   flush(): void
   stop(): void
@@ -115,7 +117,7 @@ export function draftSync(d: DraftSyncDeps): DraftSync {
         return save(key, box, '', r.rev)
       }
       if (clean && !(s.unsent && r.unsent === s.unsent)) {
-        setSeen(key, { rev: r.rev, text: r.text, ...(r.unsent && r.text && { elsewhere: true as const }) })
+        setSeen(key, { rev: r.rev, text: r.text, ...(r.unsent && r.text && { elsewhere: r.unsent }) })
         if (local !== r.text) d.put(key, r.text)
         return
       }
@@ -185,6 +187,16 @@ export function draftSync(d: DraftSyncDeps): DraftSync {
     },
     pendingChanged() {
       for (const [key, s] of Object.entries(d.seen())) if (s.unsent && !d.sending(s.unsent)) later(key)
+    },
+    threadsChanged() {
+      for (const [key, s] of Object.entries(d.seen())) {
+        const box = boxOf(key)
+        if (!box || !s.elsewhere || inflight.has(key) || !idle(key) || d.text(key) !== s.text || !d.arrived(box, s.elsewhere)) continue
+        // It is in the thread now: the box and the server's draft are emptied, as the device that sent it would have.
+        setSeen(key, { rev: s.rev, text: s.text })
+        d.put(key, '')
+        save(key, box, '', s.rev)
+      }
     },
     flush() {
       for (const key of new Set([...timers.keys(), ...typedAt.keys(), ...Object.keys(d.seen()), ...remote.keys()])) {
