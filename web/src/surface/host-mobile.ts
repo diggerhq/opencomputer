@@ -1,7 +1,7 @@
 import { SecureStorage } from '@aparajita/capacitor-secure-storage'
 import { App } from '@capacitor/app'
 import { Browser } from '@capacitor/browser'
-import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core'
+import { Capacitor, registerPlugin, SystemBars, SystemBarsStyle, type PluginListenerHandle } from '@capacitor/core'
 import { Haptics, ImpactStyle } from '@capacitor/haptics'
 import { Keyboard, KeyboardStyle } from '@capacitor/keyboard'
 import type { Principal } from '@opencomputer/sdk/computer'
@@ -26,6 +26,42 @@ const EARLY_MS = 60_000
 
 type Stored = { refreshToken: string; deviceId: string }
 type Reply = { access_token: string; expires_in: number; refresh_token: string; device_id: string }
+
+// The shell's half of keeping the UI current (mobile/README.md). An app from before it has no such
+// plugin, and every call is refused.
+const Ui = registerPlugin<{
+  ready(): Promise<void>
+  busy(o: { busy: boolean }): Promise<void>
+  state(): Promise<{ version: number; outdated: boolean }>
+  addListener(event: 'outdated', cb: () => void): Promise<PluginListenerHandle>
+}>('UiUpdates')
+
+/** This page works: the shell keeps the bundle it is from. */
+export const up = () => void Ui.ready().catch(() => {})
+/** A reload would lose something: the shell waits. */
+const busy = (yes: boolean) => void Ui.busy({ busy: yes }).catch(() => {})
+
+/** What the shell gives any host here, recorded data's too. */
+export async function uiShell(): Promise<Pick<Host, 'ready' | 'busy' | 'app'>> {
+  const state = await Ui.state().catch(() => null)
+  return {
+    ready: up,
+    busy,
+    app: {
+      uiDate: state?.version ? new Date(state.version * 1000) : null,
+      outdated(cb) {
+        cb(!!state?.outdated)
+        const heard = Ui.addListener('outdated', () => cb(true))
+        heard.catch(() => {})
+        return () => void heard.then((h) => h.remove()).catch(() => {})
+      },
+    },
+  }
+}
+
+/** The edge did not answer: nothing is wrong with the page. */
+export class NoAnswer extends Error {}
+const ANSWER_MS = 15_000
 
 const ios = () => Capacitor.getPlatform() === 'ios'
 
@@ -136,6 +172,8 @@ export async function signIn(): Promise<void> {
     state,
     device_name: deviceName(),
   }).toString()
+  // The verifier is this page's: the person may be long in the browser.
+  busy(true)
   const back = await new Promise<URLSearchParams>((resolve, reject) => {
     const handles = [
       App.addListener('appUrlOpen', ({ url }) => {
@@ -155,7 +193,7 @@ export async function signIn(): Promise<void> {
     ]
     const done = () => handles.forEach((h) => void h.then((l) => l.remove()))
     void Browser.open({ url: url.toString(), presentationStyle: 'popover' })
-  })
+  }).finally(() => busy(false))
   void Browser.close().catch(() => {})
   const code = back.get('code')
   if (!code) throw new Error(back.get('error_description') ?? back.get('error') ?? 'refused')
@@ -178,15 +216,21 @@ async function call(path: string, init?: RequestInit): Promise<Response> {
 export async function mobileHost(): Promise<Host | null> {
   stored = await load()
   if (!stored) return null
-  const feed = await call('/feed?kinds=pref&things=1')
+  const feed = await Promise.race([
+    call('/feed?kinds=pref&things=1').catch((e: unknown) => {
+      throw new NoAnswer(String(e))
+    }),
+    new Promise<never>((_, reject) => setTimeout(() => reject(new NoAnswer('no answer')), ANSWER_MS)),
+  ])
   if (feed.status === 401) {
     if (!stored) return null
     // A token that verifies yet is refused: sign in again.
     await signedOut()
     return null
   }
-  if (!feed.ok) throw new Error(`feed ${feed.status}`)
+  if (!feed.ok) throw new NoAnswer(`feed ${feed.status}`)
   const { org, subject } = (await feed.json()) as Principal
+  const shell = await uiShell()
   return {
     platform: 'mobile',
     principal: { org, subject },
@@ -230,6 +274,7 @@ export async function mobileHost(): Promise<Host | null> {
     // Pushes come from the edge, not the page.
     notify() {},
     badge() {},
+    ...shell,
     openExternal: (url) => void Browser.open({ url }),
     signOut: () => {
       const id = stored?.deviceId

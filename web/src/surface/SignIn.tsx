@@ -1,9 +1,11 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 
 // The phone app signed out (work 195): one button, to the system browser and
 // back. Nothing else is shown, so nothing of anyone's work is on screen here.
-export function SignIn({ signIn }: { signIn: () => Promise<void> }) {
+// `up` tells the shell that the page works, signed in or not (host-mobile.ts).
+export function SignIn({ signIn, up }: { signIn: () => Promise<void>; up: () => void }) {
+  useEffect(up, [up])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const go = async () => {
@@ -31,7 +33,8 @@ export function SignIn({ signIn }: { signIn: () => Promise<void> }) {
 }
 
 /** Signed in, but the app opened without reaching the edge. */
-export function Unreachable() {
+export function Unreachable({ up }: { up?: () => void }) {
+  useEffect(() => up?.(), [up])
   return (
     <Front line="Could not connect.">
       <Button size="touch" className="w-full max-w-72" onClick={() => location.replace('/')}>

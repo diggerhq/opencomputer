@@ -72,10 +72,10 @@ export interface Host {
     choices?: { id: string; label: string }[]
   }): void
   badge(count: number): void
-  // The surface has rendered (desktop only): the shell goes back to the
+  // The surface has rendered (desktop and phone): the shell goes back to the
   // bundle before a new one that never says so (work 186).
   ready?(): void
-  // Whether a reload would lose something, an upload under way (desktop only):
+  // Whether a reload would lose something, an upload under way (desktop and phone):
   // the shell reloads the page to update it, and waits while it would.
   busy?(busy: boolean): void
   openExternal(url: string): void
@@ -88,6 +88,12 @@ export interface Host {
   appUpdate?: {
     on(cb: (u: AppUpdate | null) => void): () => void
     install(): void
+  }
+  // The phone app itself (work 195): when its UI was built, and whether the app
+  // is too old to take the newest.
+  app?: {
+    uiDate: Date | null
+    outdated(cb: (outdated: boolean) => void): () => void
   }
   // The member's orgs, moving to another, and the web app's pages, where the
   // host owns the session and the dashboard is elsewhere (desktop, shell API 3).
