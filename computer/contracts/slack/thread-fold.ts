@@ -149,7 +149,11 @@ export type FoldInput = { at: number } & (
    * someone else in the thread; `answers`: it answers this ask and does not join the turn.
    */
   | { type: 'message'; turn: string; person?: string; addressed: boolean; attended?: boolean; aside?: boolean; answers?: string }
-  | { type: 'record'; turn?: string; record: Heard }
+  /**
+   * `old`: read back from the log by a state that woke (`woken` with `hold`), so it was heard before whoever drove
+   * the state was gone, and text of a block after it may be in Slack. It does not end the hold.
+   */
+  | { type: 'record'; turn?: string; record: Heard; old?: true }
   /** Where the session works, as its turn said (`turn.started.cwd`): paths are shown from it from here on. */
   | { type: 'where'; cwd: string }
   /** The time `wake` named has come. */
@@ -163,8 +167,9 @@ export type FoldInput = { at: number } & (
    * This state was kept, and whoever drove it is gone: appends and stops may have gone out that it does not know of.
    * The driver sends the other calls that were out again (`again`); their outcomes come as they would have.
    * `hold`: the state was kept before text that may have gone out since (a block was open), and that text is still
-   * to come: an open message is left as it is, so that it never gets shorter, until the block it may be in has
-   * ended, a tool begins, or the message closes; then it is written whole. Without it, it is written whole now.
+   * to come: an open message is left as it is, so that it never gets shorter, until a block has ended or a tool
+   * begun that was not heard before (a record not `old`), or the message closes; then it is written whole. Without
+   * it, it is written whole now.
    */
   | { type: 'woken'; hold?: true }
   /**
@@ -397,6 +402,8 @@ interface Ctx {
   f: Fold;
   at: number;
   turn?: string;
+  /** The record was heard before the state woke: see `record`'s `old`. */
+  old?: true;
   calls: Call[];
 }
 
@@ -414,6 +421,7 @@ export function step(f: Fold, i: FoldInput): FoldOut {
       break;
     case 'record':
       c.turn = i.turn;
+      if (i.old) c.old = true;
       heard(c, i.record);
       break;
     case 'where':
@@ -995,6 +1003,7 @@ export function seen(f: Fold): { message: string; ts: string; stream: boolean; o
 
 /** What the fold has of each held message is now what the log has: see `woken`. */
 function sure(c: Ctx) {
+  if (c.old) return; // a block after this one may be in Slack: the state was kept more than one block ago
   delete c.f.held;
   for (const m of Object.values(c.f.msgs)) if (m.w.doubt) feed(c, m, { type: 'sure' });
 }
