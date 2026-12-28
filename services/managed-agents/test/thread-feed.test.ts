@@ -16,17 +16,18 @@ function world(o: { row?: string | null; fail?: boolean } = {}) {
   const said: { thread: SlackThread; what: string; input: unknown }[] = [];
   const waited: Promise<unknown>[] = [];
   let reads = 0;
+  let made = 0;
   const say = (thread: SlackThread, what: string) => async (input: unknown) => {
     if (o.fail) throw new Error("the writer is not reached");
     said.push({ thread, what, input });
   };
   const feed = new ThreadFeed({
     organizationId: () => "org_1",
-    writer: (thread) => ({ open: say(thread, "open"), events: say(thread, "events"), deltas: say(thread, "deltas"), committed: say(thread, "committed") }),
+    writer: (thread) => (made++, { open: say(thread, "open"), events: say(thread, "events"), deltas: say(thread, "deltas"), committed: say(thread, "committed") }),
     surfaces: () => (reads++, o.row),
     waitUntil: (promise) => void waited.push(promise),
   });
-  return { feed, said, settle: () => Promise.all(waited), reads: () => reads };
+  return { feed, said, settle: () => Promise.all(waited), reads: () => reads, made: () => made };
 }
 
 const event = { id: "ev_1", seq: 5, createdAt: "2026-12-28T00:00:00Z", sessionId: "cs_1", turnId: "tn_1", type: "message.completed", actor: null, data: { blockId: "b1", text: "hello" } };
@@ -65,6 +66,7 @@ describe("the Computer's thread feed", () => {
       ["committed", { session: "cs_1", epoch: 2, seq: 5 }],
     ]);
     expect(w.reads(), "the row is not read for a session that was opened here").toBe(0);
+    expect(w.made(), "one stub for the thread, so its calls arrive in the order they were said").toBe(1);
   });
 
   it("a session with no Slack thread tells nobody, and its row is read once", async () => {
@@ -89,6 +91,10 @@ describe("the Computer's thread feed", () => {
     w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 });
     w.feed.events("cs_1", 2, [event]);
     await expect(w.settle()).resolves.toBeDefined();
+    expect(w.made()).toBe(1);
+    w.feed.committed("cs_1", 2, 5);
+    await w.settle();
+    expect(w.made(), "a stub whose call failed is not used again").toBe(2);
   });
 
   it("a row whose surfaces do not parse names no thread", () => {

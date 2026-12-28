@@ -633,6 +633,69 @@ describe("the Computer actor of tracks and threads", () => {
     expect(frames.filter((frame) => frame.t === "block")).toEqual([{ t: "block", sessionId: SESSION(1), blockId: "blk_1" }]);
   });
 
+  // Design 029, S4, decision 4 at the Computer's seam: the thread's writer hears events beside the append and
+  // `committed` only with the log's own answer, and nothing on the journal's path waits for the writer.
+  it("says a batch to the thread's writer beside the append, and `committed` only when the log answered that it holds it", async () => {
+    const org = "tt-thread-feed";
+    const { stub } = await computer(org);
+    const { frames, socket } = await host(org);
+    const thread = { team: `T${org}`, channel: "C1", ts: "1.2" };
+    const start = slackSpec(org, SESSION(1)) as any;
+    start.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: new Date().toISOString() }];
+    await stub.start(start);
+    const said: [string, any][] = [];
+    const answers: ((result: unknown) => void)[] = [];
+    let hang = false;
+    await inside(stub, (instance) => {
+      const log = instance.actors.log();
+      instance.actors.log = () => ({ ...log, append: () => new Promise((resolve) => answers.push(resolve)) });
+      const say = (what: string) => (input: unknown) => (said.push([what, input]), hang ? new Promise<void>(() => undefined) : Promise.resolve());
+      instance.actors.threadWriter = (to: unknown) => (expect(to).toEqual(thread), { open: say("open"), events: say("events"), deltas: say("deltas"), committed: say("committed") });
+    });
+    const event = (seq: number) => ({ id: `ev_${seq}`, seq, createdAt: new Date().toISOString(), sessionId: SESSION(1), turnId: "turn_1", type: "message.completed", actor: null, data: { blockId: `b${seq}`, text: "hello" } });
+    const batch = (epoch: number, ...seqs: number[]) => socket.send(JSON.stringify({ t: "journal", sessionId: SESSION(1), epoch, events: seqs.map(event) }));
+    const summary = { lastSeq: 8, logEpoch: 3, epochStartSeq: 1, status: "idle", title: null, settings: null, activeTurnId: null, queued: [], asks: [], subagents: [], lastTurn: null, lastText: null, context: { usedTokens: null, windowTokens: null }, lastActiveAt: null, syncedAt: null };
+    const acks = () => frames.filter((frame) => frame.t === "journal-ack");
+    // Answered inside the object: a promise made there is settled there.
+    const answer = (result: unknown) => inside(stub, () => answers.shift()!(result));
+
+    // An append that is late: the writer has the events while the log has not answered, and is not told they are held.
+    batch(3, 8);
+    await until(() => said, (all) => all.length === 1, "events said");
+    expect(said[0]).toEqual(["events", { session: SESSION(1), epoch: 3, events: [{ id: "ev_8", seq: 8, type: "message.completed", turnId: "turn_1", actor: null, data: { blockId: "b8", text: "hello" } }] }]);
+    await sleep(40);
+    expect(said).toHaveLength(1);
+    expect(acks()).toEqual([]);
+    await answer({ ok: true, ack: 8, summary });
+    await until(acks, (all) => all.length === 1, "journal-ack");
+    expect(said[1]).toEqual(["committed", { session: SESSION(1), epoch: 3, seq: 8 }]);
+
+    // The batch said again (a host that reconnected, a Computer that restarted): said again, and `committed` is the
+    // log's answer, not the batch's last seq.
+    batch(3, 8, 9);
+    await until(() => said, (all) => all.length === 3, "events said again");
+    await answer({ ok: true, ack: 8, summary });
+    await until(acks, (all) => all.length === 2, "second journal-ack");
+    expect(said[3]).toEqual(["committed", { session: SESSION(1), epoch: 3, seq: 8 }]);
+
+    // An append the log refuses (a writer of an older generation): the events were said, and are never said to be held.
+    batch(2, 9);
+    await until(() => said, (all) => all.length === 5, "refused events said");
+    await answer({ ok: false, reason: "stale_epoch", logEpoch: 3, ack: 8 });
+    await sleep(60);
+    expect(said.map(([what]) => what)).toEqual(["events", "committed", "events", "committed", "events"]);
+    expect(acks()).toHaveLength(2);
+
+    // A writer that never answers holds nothing up: the host has its ack.
+    hang = true;
+    batch(3, 9);
+    await until(() => answers, (all) => all.length === 1, "append asked");
+    await answer({ ok: true, ack: 9, summary: { ...summary, lastSeq: 9 } });
+    await until(acks, (all) => all.length === 3, "ack past a writer that hangs");
+    expect(acks()[2]).toEqual({ t: "journal-ack", sessionId: SESSION(1), epoch: 3, seq: 9 });
+    expect(said.slice(5).map(([what]) => what)).toEqual(["events", "committed"]);
+  });
+
   it("takes the Slack actor's interactions as the presser, and forgets a person who left", async () => {
     const { stub } = await computer("tt-interact");
     await inside(stub, (instance) => {

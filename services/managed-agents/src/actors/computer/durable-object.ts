@@ -76,7 +76,8 @@ import { migrate } from "../../durable/migrations.js";
 import { type Sql, sqlOf } from "../../durable/sql.js";
 import { turnIdFor } from "../../ids/slack-ids.js";
 import { surfaceIdFor } from "../../ids/surface-ids.js";
-import { liveOf, logOf, orgOf, slackOf } from "../addresses.js";
+import type { SlackThread } from "../thread-writer/contract.js";
+import { liveOf, logOf, orgOf, slackOf, threadWriterOf } from "../addresses.js";
 import { DurableObject } from "cloudflare:workers";
 
 import type { ComputerGrantScope, GitHubInstallation, GitHubTokenMint, OwnComputerConnection } from "../../protocol.js";
@@ -388,6 +389,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     org: () => orgOf(this.env, this.accountId()),
     slack: () => slackOf(this.env, this.accountId()),
     live: () => liveOf(this.env, this.accountId()),
+    threadWriter: (thread: SlackThread) => threadWriterOf(this.env, this.accountId(), thread),
   };
   private readonly lifecycle: ComputerLifecycle;
   private readonly secrets: SecretsStore;
@@ -733,6 +735,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       telemetry: this.apiTelemetry,
       log: (sessionId) => this.actors.log(sessionId),
       live: () => this.actors.live(),
+      threadWriter: (thread) => this.actors.threadWriter(thread),
       chooseHarness: (row, harness) => this.chooseHarness(row.key, row.ownerId ?? row.ownerUserId ?? "", harness),
       slackOfMember: (member) => this.slackOfMember(member),
       transaction: (fn) => ctx.storage.transactionSync(fn),

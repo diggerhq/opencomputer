@@ -7,6 +7,8 @@
 //   tried again. The writer makes up for each: a lost delta by the block's event, lost events by reading the log at
 //   the next `committed`, a lost `committed` by the next one, a lost `open` by the next turn's.
 // - A session with no Slack surface costs one map read per frame.
+// - Calls to one writer leave in the order they were said: one stub per thread is kept, and calls on a stub arrive
+//   in order. A stub whose call failed is dropped, and the next call makes another.
 // - `committed` is said only with what the log answered (its ack), never with what was sent to it.
 
 import type { SessionFacts } from "../../../../../computer/contracts/slack/thread-fold.js";
@@ -20,9 +22,11 @@ interface Shown {
   thread: SlackThread;
 }
 
+type Writer = Pick<ThreadWriterRpc, "open" | "events" | "deltas" | "committed">;
+
 export interface ThreadFeedDeps {
   organizationId(): string;
-  writer(thread: SlackThread): Pick<ThreadWriterRpc, "open" | "events" | "deltas" | "committed">;
+  writer(thread: SlackThread): Writer;
   /** The session's surfaces as its row has them (`CalvinApiSurface[]` as JSON), for an object that woke in the middle of a turn. */
   surfaces(sessionId: string): string | null | undefined;
   waitUntil(promise: Promise<unknown>): void;
@@ -51,6 +55,8 @@ function facts(spec: CalvinSessionSpec): SessionFacts {
 export class ThreadFeed {
   /** The threads each session shows in, as its last dispatch or its row said. */
   private readonly shown = new Map<string, Shown[]>();
+  /** One stub per thread, by team, channel and ts. */
+  private readonly writers = new Map<string, Writer>();
 
   constructor(private readonly deps: ThreadFeedDeps) {}
 
@@ -94,8 +100,14 @@ export class ThreadFeed {
     return shown;
   }
 
-  private say(sessionId: string, thread: SlackThread, what: string, call: (writer: ReturnType<ThreadFeedDeps["writer"]>) => Promise<void>): void {
-    const said = new Promise<void>((resolve) => resolve(call(this.deps.writer(thread)))).catch((error: unknown) => {
+  private say(sessionId: string, thread: SlackThread, what: string, call: (writer: Writer) => Promise<void>): void {
+    const name = `${thread.team}:${thread.channel}:${thread.ts}`;
+    const said = new Promise<void>((resolve) => {
+      let writer = this.writers.get(name);
+      if (!writer) this.writers.set(name, (writer = this.deps.writer(thread)));
+      resolve(call(writer));
+    }).catch((error: unknown) => {
+      this.writers.delete(name);
       console.warn(JSON.stringify({ level: "warn", event: "computer.thread_feed_failed", sessionId, what, message: String(error) }));
     });
     this.deps.waitUntil(said);
