@@ -107,6 +107,7 @@ import {
   type Principal,
 } from "./principal";
 import { appDeviceLive, appTokenPrincipal, handleAppAuth, verifyAppToken } from "./app_auth";
+import { type SessionKey, isSignedSessionKey, sessionKeyIdExpiry, verifySessionKey } from "./session_key";
 import { createdKeyForSync, revokeComputerKey, revokeLiveCredential, syncComputerKey } from "./computer_keys";
 import { mintSessionJWT, SESSION_TTL_SEC, verifySessionJWT } from "./jwt";
 import { fetchAsset, withWhoCookie, withWhoOfSession } from "./page_assets";
@@ -227,6 +228,27 @@ function callerFromRow(row: AuthRow): Caller {
           userEmail: row.user_email ?? null,
         }
       : {}),
+  };
+}
+
+/** The caller of a computer session's signed key (session_key.ts). */
+function callerOfSessionKey(key: SessionKey): Caller {
+  return {
+    orgID: key.orgID,
+    userID: COMPUTER_PRINCIPAL,
+    principal: "computer",
+    sessionKey: key.sessionKey,
+    key: {
+      id: key.id,
+      hash: key.hash,
+      name: "Computer session",
+      kind: "user",
+      scopes: [...key.scopes],
+      expiresAt: epochToISO(key.expiresAt),
+      createdAt: new Date(key.createdAt * 1000).toISOString(),
+    },
+    userName: null,
+    userEmail: null,
   };
 }
 
@@ -412,6 +434,12 @@ async function authenticate(req: Request, env: Env, ctx?: ExecutionContext, prob
 }
 
 async function authenticateKey(apiKey: string, env: Env, ctx?: ExecutionContext, probe?: AuthProbe): Promise<Caller | null> {
+  // A session's key says all there is to know of it: no cache, no D1.
+  if (isSignedSessionKey(apiKey)) {
+    const key = await verifySessionKey(env.SESSION_JWT_SECRET, apiKey);
+    if (probe) probe.tier = 0;
+    return key && callerOfSessionKey(key);
+  }
   const tHash = Date.now();
   const hash = await hashAPIKey(apiKey);
   if (probe) probe.hashMs = Date.now() - tHash;
@@ -1794,6 +1822,10 @@ async function authCLIRevoke(req: Request, env: Env, ctx?: ExecutionContext): Pr
   if (!caller) {
     return finish(cliAuthError("missing or invalid API key", 401), "unauthorized");
   }
+  // Nothing is stored to delete: say so, rather than answer that a key which still works is gone.
+  if (isSignedSessionKey(plainKey)) {
+    return finish(cliAuthError("a session's key ends by itself within the hour", 403), "invalid_request");
+  }
   let keyID: string | null = caller.key?.id ?? null;
   try {
     const hash = await hashAPIKey(plainKey);
@@ -1912,6 +1944,8 @@ async function credentialLive(id: string, env: Env): Promise<boolean> {
       .first<{ ok: number }>();
     return member !== null;
   }
+  const sessionKeyExp = sessionKeyIdExpiry(id);
+  if (sessionKeyExp !== null) return sessionKeyExp > nowSec;
   if (id.startsWith("dev_")) return appDeviceLive(env.OPENCOMPUTER_DB, id);
   // The same holder rule as key auth: a person's key dies with their membership.
   const key = await env.OPENCOMPUTER_DB.prepare(

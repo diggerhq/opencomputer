@@ -2,10 +2,14 @@
 // the assertion, the allowlist, principal_mismatch, the /live upgrade, Live's
 // credential check and the Mac app's sign-in, against the real D1 schema.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { base64url } from "jose";
 
 import worker, { type Env, LiveCredentials } from "./index";
 import { hashAPIKey } from "./api_keys";
 import { memberId } from "./principal";
+import { mintSessionKey } from "./session_key";
+import { mintSessionJWT, signJWT, verifySessionJWT } from "./jwt";
+import { verifyAppToken } from "./app_auth";
 import { d1Of, schemaDB, type DatabaseSync } from "./test_sqlite_d1";
 
 const ORIGIN = "https://app.opencomputer.dev";
@@ -85,6 +89,7 @@ function assertedPrincipal(fetchMock: ReturnType<typeof vi.fn>, call = 0): Recor
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -150,6 +155,88 @@ describe("the principal in the assertion", () => {
     expect(res.status).toBe(401);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(await new LiveCredentials(ctx(), env).principal(key)).toBeNull();
+  });
+});
+
+describe("a session's signed key", () => {
+  const SECRET = "test-session-secret";
+  const noDB = (env: Env) => ({ ...env, OPENCOMPUTER_DB: { prepare: (sql: string) => { throw new Error(`asked the database: ${sql}`); } } }) as unknown as Env;
+  const call = async (key: string, env: Env) => {
+    const fetchMock = vi.fn().mockImplementation(async () => Response.json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await worker.fetch(api("/work/overview", { headers: { authorization: `Bearer ${key}` } }), env, ctx());
+    return { status: res.status, fetchMock };
+  };
+
+  it("is that session's agent, and no database is asked about it", async () => {
+    const env = noDB(seeded().env);
+    const { key, expiresAt } = await mintSessionKey(SECRET, ORG, SESSION);
+    const { status, fetchMock } = await call(key, env);
+    expect(status).toBe(200);
+    const expected = {
+      org: ORG,
+      subject: SESSION,
+      kind: "agent",
+      via: "agent",
+      scopes: ["sessions:read", "sessions:write", "asks:answer", "work:read", "work:write"],
+      audiences: [],
+      session: SESSION,
+      admin: false,
+      credential: { id: `sk:${ORG}:${SESSION}:${Date.parse(expiresAt) / 1000}`, expiresAt: Date.parse(expiresAt) },
+    };
+    expect(assertedPrincipal(fetchMock)).toEqual(expected);
+    expect(await new LiveCredentials(ctx(), env).principal(key)).toMatchObject({ subject: SESSION, kind: "agent" });
+  });
+
+  it("is refused when changed, signed by another secret, of another kind or past its hour", async () => {
+    const { env } = seeded();
+    const { key } = await mintSessionKey(SECRET, ORG, SESSION);
+    const [header, payload, signature] = key.slice("osb_s1_".length).split(".");
+    const b64 = (value: unknown) => base64url.encode(JSON.stringify(value));
+    const claims = JSON.parse(new TextDecoder().decode(base64url.decode(payload)));
+    const ours = (changed: Record<string, unknown>) => signJWT(SECRET, { ...claims, ...changed }).then((jwt) => `osb_s1_${jwt}`);
+    const forged = [
+      `osb_s1_${header}.${b64({ ...claims, org_id: "org_other" })}.${signature}`,
+      `osb_s1_${header}.${payload}.${"A".repeat(signature.length)}`,
+      `osb_s1_${header}.${payload}.`,
+      `osb_s1_${header}.${payload}`,
+      `osb_s1_${b64({ alg: "none", typ: "JWT" })}.${payload}.`,
+      "osb_s1_",
+      (await mintSessionKey("another-secret", ORG, SESSION)).key,
+      // Signed with the right secret, but not a session's key: a cookie, an app token, and claims we never sign.
+      `osb_s1_${await mintSessionJWT(SECRET, ORG, "user_1", "pro")}`,
+      await ours({ iss: "opensandbox-app" }),
+      await ours({ exp: undefined }),
+      await ours({ sub: "usr_1" }),
+      await ours({ sub: undefined }),
+      await ours({ org_id: "" }),
+      await ours({ org_id: 7 }),
+    ];
+    for (const bad of forged) expect((await call(bad, env)).status, bad).toBe(401);
+    // Nor is a session's key a cookie or an app token when its prefix is taken off.
+    expect(await verifySessionJWT(SECRET, key.slice("osb_s1_".length))).toBeNull();
+    expect(await verifyAppToken(SECRET, key.slice("osb_s1_".length))).toBeNull();
+    expect((await call(key.slice("osb_s1_".length), env)).status).toBe(401);
+    expect((await call(key, env)).status).toBe(200);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3_601_000 });
+    expect((await call(key, env)).status).toBe(401);
+    expect(await new LiveCredentials(ctx(), env).principal(key)).toBeNull();
+  });
+
+  it("holds for Live until its hour", async () => {
+    const env = noDB(seeded().env);
+    const now = Math.floor(Date.now() / 1000);
+    const live = `sk:${ORG}:${SESSION}:${now + 60}`;
+    const ended = `sk:${ORG}:${SESSION}:${now - 60}`;
+    expect(await new LiveCredentials(ctx(), env).revoked([live, ended])).toEqual([ended]);
+  });
+
+  it("is not called revoked when it cannot be", async () => {
+    const { env } = seeded();
+    const { key } = await mintSessionKey(SECRET, ORG, SESSION);
+    const res = await worker.fetch(new Request(`${ORIGIN}/auth/cli/credential`, { method: "DELETE", headers: { "x-api-key": key } }), env, ctx());
+    expect(res.status).toBe(403);
+    expect((await call(key, env)).status).toBe(200);
   });
 });
 
