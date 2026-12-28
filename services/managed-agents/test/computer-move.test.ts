@@ -113,6 +113,46 @@ describe("moving a Computer under the rule's name", () => {
     expect(await dispatch(`machine:${org}`)).toBe(after + 1);
   });
 
+  it("ignores a late platform alarm on the frozen source without consuming due work or rearming", async () => {
+    const org = "org_move_late_alarm";
+    await seed(org, "idle");
+    await arrive(org);
+    // Simulate a delivery even though the freeze requested cancellation.
+    await inside(org, async (_, state) => {
+      state.storage.sql.exec("UPDATE alarms SET at = 0 WHERE purpose = 'lifecycle'");
+      await state.storage.setAlarm(Date.now() + 60_000);
+    });
+    const before = await dump(org);
+    expect(await runDurableObjectAlarm(computer(org))).toBe(true);
+    expect(await dump(org)).toEqual(before);
+    expect(await inside(org, (_, state) => state.storage.getAlarm())).toBeNull();
+    expect((await computer(org).moveStatus()).movedTo).toBe(`machine:${org}`);
+  });
+
+  it("a busy refusal leaves the empty destination forwarding, including after restart and another refusal", async () => {
+    const org = "org_move_refused_restart";
+    const target = `machine:${org}`;
+    await seed(org, "busy");
+    await computer(org).moveAsked(target);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(await failure(() => arrive(org))).toContain("move: busy");
+      await inside(target, async (_, state) => {
+        await state.storage.sync();
+        state.abort("restart after refusal");
+      }).catch(() => undefined);
+      expect((await moveStatusOf(env as never, org)).new).toMatchObject({
+        movedTo: org, arrivingFrom: null, settled: false, arrival: null,
+      });
+      expect(await failure(() => computer(target).slackThreadRan("k1"))).toContain(`computer_moved:${org}`);
+      expect(await computerOf(env as never, org).slackThreadRan("k1")).toBe(true);
+      expect(await inside(target, (instance) => instance.setting("accountId"))).toBeUndefined();
+    }
+    await inside(org, (_, state) => { state.storage.sql.exec("UPDATE sessions SET status = 'idle'"); });
+    await arrive(org);
+    expect(await computer(target).slackThreadRan("k1")).toBe(true);
+    expect((await computer(org).moveStatus()).movedTo).toBe(target);
+  });
+
   it("refuses while a turn runs and points callers back to the serving object, unless forced", async () => {
     const org = "org_move_busy";
     await seed(org, "busy");

@@ -64,7 +64,7 @@ for (const [position, accountId] of accountIds.entries()) {
   if (live(before) || before.new.settled) {
     if (before.old.movedTo !== `machine:${accountId}`) throw new Error(`${accountId}: old name still active`);
     counts.already++;
-    say("already moved");
+    say(before.new.settled ? "already under the new name" : "already moved");
     continue;
   }
   if (flags.has("--dry")) {
