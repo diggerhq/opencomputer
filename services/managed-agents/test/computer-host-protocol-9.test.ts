@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
 import type { DeliveredOutcome, InboxEntry } from "../src/actors/session-log/contract.js";
+import { openFilePass } from "../src/slack-api/file-pass.js";
 import { linkSlack } from "./fixtures/computer-link.js";
 
 /**
@@ -110,6 +111,68 @@ describe("a host at protocol 9", () => {
     // A request for a session this computer has not is told so.
     say({ t: "token", id: "q1", sessionId: "cs_unknown" });
     expect((await heard("token"))[0]).toMatchObject({ id: "q1", error: expect.any(String) });
+  });
+
+  it("delivers a Slack message with a pass per file, new at each try beside the same turn, by the token Slack last gave", async () => {
+    const org = "nine-files";
+    const { stub, fakes } = await computer(org);
+    const { heard, frames } = await host(org, 9);
+    await heard("welcome");
+    let botToken: string | null = "xoxb-one";
+    let asked = 0;
+    await inside(stub, (instance) => {
+      instance.actors.slack = () => ({ forHost: async () => (asked++, { people: [], slack: botToken && { botToken, teamId: `T${org}` } }), import: async () => undefined, billing: async () => "shown" });
+      // As after an eviction: nothing is held.
+      instance.slackToken.held = undefined;
+    });
+    const file = (id: string, host = "files.slack.com") => ({ id, name: "a.png", mimetype: "image/png", url_private: `https://${host}/${id}` });
+    const send = async (id: string, files: unknown[], context: unknown[] = []) => {
+      const slack = { userId: "U1", ts: "1.2", files, mentioned: true, context, linked: [] };
+      fakes.entries = [{ id, kind: "turn", body: { input: "look", turnId: `turn_${id}`, slack }, by: "slack:U1", actor: { subject: "U1", kind: "slack", via: "slack", admin: false }, trace: "req_1", at: Date.now(), surfaceId: null } as never];
+      const before = frames.length;
+      await stub.drain(ID);
+      return (await until(() => frames.slice(before).filter((frame) => frame.t === "api"), (all) => all.length > 0, id))[0];
+    };
+    const { BLUE_CHANNEL_ENCRYPTION_KEY: key } = env as unknown as { BLUE_CHANNEL_ENCRYPTION_KEY: string };
+    const open = (pass: string) => openFilePass(pass, { organizationId: org, sessionId: ID }, key);
+
+    // A message without files asks nobody anything.
+    expect((await send("in_none", [])).input).not.toHaveProperty("passes");
+    expect(asked).toBe(0);
+
+    // Its own files and those of a message held for the thread; none for a file kept elsewhere.
+    const held = [{ ok: true, messages: [{ ts: "1.1", userId: "U2", text: "before", slackFiles: [file("F2")] }] }];
+    const first = await send("in_1", [file("F1"), file("F3", "drive.google.com")], held);
+    expect(first.input.as).toBe("slack-turn");
+    expect(Object.keys(first.input.passes).sort()).toEqual(["F1", "F2"]);
+    expect(first).not.toHaveProperty("filePasses");
+    expect(JSON.stringify(first)).not.toContain("xoxb-one");
+    expect(await open(first.input.passes.F1)).toMatchObject({ url: "https://files.slack.com/F1", token: "xoxb-one" });
+    expect(asked).toBe(1);
+
+    // Tried again: the same turn, whose hash tells the retry, and another pass, with no more asking.
+    const again = await send("in_1", [file("F1"), file("F3", "drive.google.com")], held);
+    expect(again.input.turn).toEqual(first.input.turn);
+    expect(again.input.passes.F1).not.toBe(first.input.passes.F1);
+    expect(asked).toBe(1);
+
+    // Slack was installed again, then taken away.
+    botToken = "xoxb-two";
+    await stub.changed("slack");
+    await until(() => asked, (n) => n > 1, "the change read");
+    expect(await open((await send("in_2", [file("F1")])).input.passes.F1)).toMatchObject({ token: "xoxb-two" });
+    botToken = null;
+    const seen = asked;
+    await stub.changed("slack");
+    await until(() => asked, (n) => n > seen, "the removal read");
+    expect((await send("in_3", [file("F1")])).input.passes).toEqual({});
+
+    // The Slack actor cannot be asked: the message goes all the same.
+    await inside(stub, (instance) => {
+      instance.slackToken.held = undefined;
+      instance.actors.slack = () => ({ forHost: async () => Promise.reject(new Error("down")) });
+    });
+    expect((await send("in_4", [file("F1")])).input).not.toHaveProperty("passes");
   });
 
   // The bridge drops `params.slack` and vouches for it as `input` only beside the session's spec (host-bridge.ts `api`):

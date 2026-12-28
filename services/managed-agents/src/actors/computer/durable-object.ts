@@ -65,6 +65,7 @@ import { threadHistoryUrls, type ThreadHistoryEnv } from "../../edge/thread-hist
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
 import type { AccessCarry, CiAnswer, CiAsk, CiReadiness, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
 import { actorRefusal, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, standing, welcomed, HOST_AGAIN } from "./ci-link.js";
+import { SlackToken } from "./slack-token.js";
 import { asSlackHasIt, type BridgeRows, decode, deliveryRefusal, encode } from "./host-bridge.js";
 import type { OrgCiSettings } from "../org/contract.js";
 import type { SessionSurface } from "../../api-objects/objects.js";
@@ -105,6 +106,7 @@ import { sizeShape } from "./machine/placement.js";
 import { DEFAULT_HARNESS, computerHarnesses, helloProfiles, profileHarnesses } from "./held-for-org/model-access/harnesses.js";
 import { type SealPurpose, seal, unseal } from "../../crypto/seal.js";
 import { type DiskReport, diskDecision } from "./machine/disk-growth.js";
+import { filePasses } from "../../slack-api/file-pass.js";
 import { LOOKUP_FAILED_TEXT, driversCommandText } from "../../slack-api/threads.js";
 import { type ComputerInstallation, type ComputerRepository, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
 import { hostToken } from "./host-link/host-token.js";
@@ -436,6 +438,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private reconcileAgain = false;
   /** Unsealed values by purpose, context and ciphertext (work 068 §3d); a changed ciphertext is a new entry. Memory only. */
   private readonly unsealed = new Map<string, string>();
+  private readonly slackToken = new SlackToken(() => this.actors.slack().forHost());
   /** The size reconciliation and the billing tick in flight: run off the alarm's path, never twice at once. */
   private reconciling?: Promise<void>;
   private billingRun?: Promise<void>;
@@ -727,6 +730,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       slackPerson: (slackUserId) => this.person(slackUserId),
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
       secretsFor: (row) => this.secrets.forSession(row.key, this.secretsOwner(row), this.scheduleKey(row.key)),
+      filePasses: async (sessionId, files) => {
+        const token = await this.slackToken.get();
+        return token ? filePasses(files, token, { organizationId: this.accountId(), sessionId }, env.BLUE_CHANNEL_ENCRYPTION_KEY) : {};
+      },
       slackTeamId: () => this.setting("slackTeamId"),
       keys: this.keys,
       tunnelId: () => this.previews.tunnelId(),
@@ -998,10 +1005,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
   }
 
-  /** The Slack actor's part: people and the bot's credentials (passed to the host, never kept here). Never throws. */
+  /** The Slack actor's part: people and the bot's credentials (passed to the host; the token stays in memory, slack-token.ts). Never throws. */
   private async readSlack(changed = false): Promise<void> {
     try {
-      const got = await this.actors.slack().forHost();
+      const got = await this.slackToken.read();
       await this.slackChanged(got.slack, changed);
       if (!this.socket()) return;
       if (got.people.length) this.send({ t: "people", people: got.people });
@@ -3154,7 +3161,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         const { key, source } = await this.organizationModelKey();
         const model = await this.managedModel(key);
         if (model.fallback) console.warn(JSON.stringify({ level: "warn", event: "computer.model_key_fallback", accountId: this.setting("accountId") }));
-        // The bot token is the Slack actor's: asked for each time, never kept here.
+        // The bot token is the Slack actor's: asked for each time, never stored here.
         const slack = known !== undefined ? known : await this.slackForHost();
         const credentials = {
           slackBotToken: slack?.botToken ?? "",
@@ -3402,7 +3409,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** The Slack actor's credentials for the host; none when it cannot be asked (the host keeps what it had until the next `credentials`). */
   private async slackForHost(): Promise<Awaited<ReturnType<SlackRpc["forHost"]>>["slack"]> {
     try {
-      return (await this.actors.slack().forHost()).slack;
+      return (await this.slackToken.read()).slack;
     } catch (error) {
       console.warn(JSON.stringify({ level: "warn", event: "computer.slack_read_failed", message: errorText(error) }));
       return null;

@@ -37,6 +37,14 @@ describe("a frame to a host at 9", () => {
     }
   });
 
+  it("carries the passes to a Slack message's files beside its turn, and only there", () => {
+    const turn = { userId: "U03ANA", ts: "1.2", files: [{ id: "F1" }], mentioned: true, context: [], linked: [] };
+    const frame = { ...slackApi, params: { sessionId: SLACK_ID, input: "look", slack: turn }, filePasses: { F1: "sealed" } } as unknown as CalvinGatewayToHost;
+    expect(encoded(frame).input).toEqual({ authority: "owner", as: "slack-turn", turn, passes: { F1: "sealed" } });
+    expect(encoded(frame)).not.toHaveProperty("filePasses");
+    expect(asSlackHasIt(frame)).not.toHaveProperty("filePasses");
+  });
+
   it("is typed to a runner that takes it: by its own report when there is one, else by its host's", () => {
     const named = { people: { U03ANA: "Ana" }, where: "#general" };
     const frame = { ...slackApi, params: { sessionId: SLACK_ID, input: "look", slack: { userId: "U03ANA", ts: "1.2", files: [], mentioned: true, context: [], linked: [], named } } } as CalvinGatewayToHost;

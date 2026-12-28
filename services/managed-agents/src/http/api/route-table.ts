@@ -161,6 +161,8 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: "POST", path: "/sessions/{sessionId}/attachments/{attachmentId}/complete", op: "attachments.complete", scope: W, actors: true },
   { method: "POST", path: "/sessions/{sessionId}/attachments/{attachmentId}/fail", op: "attachments.fail", scope: W, actors: true },
   { method: "GET", path: "/sessions/{sessionId}/attachments/{attachmentId}/url", op: "attachments.url", scope: R, actors: true },
+  // A file sent in Slack, to the session's own machine by the pass its delivery carried (slack-file.ts); not in the public docs.
+  { method: "POST", path: "/sessions/{sessionId}/slack-file", op: "attachments.slack", scope: R },
   // A connection ask in the app (work 080): the caller's connections for a service, and a grant of one.
   { method: "GET", path: "/sessions/{sessionId}/connections/{service}", op: "connections.session.get", scope: R },
   { method: "POST", path: "/sessions/{sessionId}/connections/{service}", op: "connections.session.grant", scope: W },

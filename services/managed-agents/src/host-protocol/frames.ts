@@ -223,6 +223,8 @@ export type CalvinGatewayToHostV4 =
       surfaceId?: string;
       /** Design 022 3.1: the session's surfaces, as Org last gave them. */
       surfaces?: CalvinApiSurface[];
+      /** Passes to a Slack message's files, by file id (slack-api/file-pass.ts): the bridge's, which puts them in `input`. No host reads this. */
+      filePasses?: Record<string, string>;
     }
   /** Protocol 6: someone watches the session until `until` (ms): its deltas come up as `delta` frames until then. */
   | { t: "watch"; sessionId: string; until: number }

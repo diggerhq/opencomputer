@@ -610,6 +610,7 @@ export default defineConfig({
             "test/slack-model-text.test.ts",
             "test/host-protocol-9.test.ts",
             "test/host-bridge.test.ts",
+            "test/slack-file-pass.test.ts",
             "test/computer-telemetry.test.ts",
             "test/computer-api-telemetry.test.ts",
             "test/request-facts.test.ts",
