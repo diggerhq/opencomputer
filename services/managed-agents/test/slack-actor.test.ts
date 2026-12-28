@@ -1044,11 +1044,18 @@ describe("a session's thread writer (design 029, S6)", () => {
     expect(await inSlack("org_loser", (exec) => exec("SELECT session_id, id FROM writer"))).toEqual([{ session_id: "cs_winner", id: won }]);
   });
 
+  it("is asked for again while the thread is not recorded yet: a turn from the app, as a message still starts the session", async () => {
+    await linked("org_early_claim");
+    await expect(claim("org_early_claim", "T1:C1:2.9", "cs_a")).rejects.toThrow("no session has the thread yet");
+    const key = await thread("org_early_claim", "2.9", "cs_a");
+    expect(await claim("org_early_claim", key, "cs_a")).toMatch(/^[0-9a-f]{64}$/);
+  });
+
   it("is never one that was another session's", async () => {
     const key = await thread("org_twice", "3.1", "cs_a");
     const id = (await claim("org_twice", key, "cs_a"))!;
     await inSlack("org_twice", (exec) => exec("INSERT INTO thread (key, session_id) VALUES ('T1:C1:3.2', 'cs_b')"));
-    expect(await slackOf("org_twice").threadWriter("T1:C1:3.2", "cs_b", id)).toBeNull();
+    await expect((async () => slackOf("org_twice").threadWriter("T1:C1:3.2", "cs_b", id))()).rejects.toThrow("another session's");
     expect(await claim("org_twice", "T1:C1:3.2", "cs_b")).not.toBe(id);
   });
 

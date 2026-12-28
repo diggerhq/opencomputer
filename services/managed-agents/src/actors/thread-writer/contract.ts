@@ -75,7 +75,8 @@ export interface ThreadPost {
 export interface ThreadWriterBinder {
   /**
    * The writer of `session` in the thread named `key` (`sessionKey`): `candidate` when it had none, else the one it
-   * has. Null when the session does not hold the thread, or is deleted: it has no writer then, and nothing was stored.
+   * has. Null, for good, when another session has the thread or this one is deleted: nothing was stored. Throws while no
+   * session has the thread yet.
    */
   threadWriter(key: string, session: string, candidate: string): Promise<string | null>;
 }
