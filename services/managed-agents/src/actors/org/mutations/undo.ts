@@ -7,10 +7,10 @@
 
 import { actorOwner, correction, nameOf } from "../actor.js";
 import { isPerson } from "../audience.js";
-import { conversationFree, personKey } from "../conversations.js";
+import { conversationFree, follow, isSelf, personKey } from "../conversations.js";
 import { parse } from "../parse-json.js";
 import { placeRefusal } from "../placement.js";
-import { readSession } from "../records.js";
+import { isConversation, readSession } from "../records.js";
 import type { Tx } from "../tx.js";
 import { isMember } from "../who-may.js";
 import type { Principal } from "../../../auth/principal.js";
@@ -45,12 +45,16 @@ const split = (rk: string): [Table, string] => {
   return [rk.slice(0, i) as Table, rk.slice(i + 1)];
 };
 
+/** What of a conversation follows from its bot. */
+const OF_ITS_BOT = ["audience", "writers", "done_at"];
+
 const same = (a: unknown, b: unknown): boolean => (a ?? null) === (b ?? null);
 
 /** Where the rows are not as the op left them: `{ row, column, now, op, back }`. */
-function drift(tx: Tx, plan: Plan): Values[] {
+function drift(tx: Tx, plan: Plan, left: ReadonlySet<string>): Values[] {
   const out: Values[] = [];
   for (const [rk, values] of Object.entries(plan.fields.rows)) {
+    if (left.has(rk)) continue;
     const [table, key] = split(rk);
     const row = tx.sql.exec<Values>(`SELECT * FROM ${table} WHERE id = ?`, key)[0];
     for (const [column, value] of Object.entries(values)) {
@@ -102,10 +106,31 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   const rows = [...Object.keys(plan.fields.rows), ...Object.keys(plan.inverse.rows)];
   if (op.version <= things || rows.some((rk) => !TABLES.has(split(rk)[0]))) return refuse("refused", "no_inverse");
 
-  const changed = drift(tx, plan);
-  const theirs = new Set(resolution === "rest" ? changed.map((c) => c.row as string) : []);
+  // A conversation's writers and whether it is ended are its bot's (design 028 3.4, 5.1), at Undo too: only its bot's op
+  // puts them back, and a bot's op puts back only the threads that are its conversations now. Judged as the rows are
+  // before anything is put back.
+  const asBot = new Set(plan.fields.conversations ?? []);
+  const left = new Set<string>();
+  const taken: Values[] = [];
+  for (const [rk, values] of Object.entries(plan.inverse.rows)) {
+    const [table, key] = split(rk);
+    const s = table === "session" ? readSession(tx.sql, key) : null;
+    const conversation = s !== null && isConversation(tx.sql, s);
+    // What the bot's op wrote to a conversation it had: that thread is gone, or no conversation of its any more.
+    if (asBot.has(key)) (conversation && s.parent_session === op.session_id) || left.add(rk);
+    // An op of the thread's own, from when it was no conversation: drifted, and never forced.
+    else if (conversation && OF_ITS_BOT.some((c) => c in values)) {
+      left.add(rk);
+      taken.push({ row: rk, column: OF_ITS_BOT.find((c) => c in values), now: "conversation", op: null, back: null });
+    }
+  }
+  const changed = [...drift(tx, plan, left), ...taken];
+  const theirs = new Set([...left, ...(resolution === "rest" ? changed.map((c) => c.row as string) : [])]);
+  // Where the bot's own row is left as it is, so is what the op wrote to its conversations because of it.
+  if (theirs.has(`session:${op.session_id}`)) for (const id of asBot) theirs.add(`session:${id}`);
   const inverse = Object.entries(plan.inverse.rows).filter(([rk]) => !theirs.has(rk));
   if (changed.length > 0 && resolution !== "force" && !(resolution === "rest" && inverse.length > 0)) return refuse("refused", "changed", { would: changed });
+  if (taken.length > 0 && inverse.length === 0) return refuse("refused", "changed", { would: changed });
 
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
@@ -134,11 +159,22 @@ const undo: MutationFn = (tx, p: Principal, args) => {
     // The schedule an op set is ended by who undid it, not by who set it.
     if (table === "schedule" && back.status_reason === "undone") back.status_by = by;
     const ended = table === "schedule" && readSchedule(tx.sql, key)?.status === "ended";
+    if (asBot.has(key)) ch.conversations.add(key);
     ch.set(table, key, back);
     const l = ended ? readSchedule(tx.sql, key) : null;
     const limit = l && l.status !== "ended" ? overLimit(tx, readSession(tx.sql, l.session_id)!) : null;
     if (limit) return limit;
   }
+
+  // Whatever was put back, a conversation is shared, set and ended as its bot is when this commits (design 028 3.4, 5.1):
+  // for every bot this left, and the bot of every conversation it wrote.
+  const bots = new Set<string>();
+  for (const [rk] of inverse) {
+    const s = split(rk)[0] === "session" ? readSession(tx.sql, split(rk)[1]) : null;
+    if (s && isSelf(s)) bots.add(s.id);
+    else if (s && isConversation(tx.sql, s)) bots.add(s.parent_session!);
+  }
+  for (const id of bots) follow(tx, readSession(tx.sql, id)!);
 
   tx.sql.exec("UPDATE op SET undone_by = ? WHERE id = ?", by, op.id);
   tx.stamp("op", op.id);

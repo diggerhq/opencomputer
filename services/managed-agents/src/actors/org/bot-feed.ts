@@ -344,9 +344,9 @@ export type FeedPage =
  * `before`: the events up to that cursor, newest first; `latest`, from the feed's end. The answer's `cursor` continues
  * the way the read went: forward with no more to read it is the feed's end as of this read, so a reader of a sparse
  * filter does not pass the same rows again. The caller has established that `bot` is a bot its caller reads; `sees`
- * leaves out the rows of sessions that caller may not see.
+ * leaves out the rows of sessions that caller may not see, and is not optional: a read without it would be every row.
  */
-export function feedOf(sql: Sql, bot: string, q: FeedQuery = {}, sees?: Sees): FeedPage {
+export function feedOf(sql: Sql, bot: string, q: FeedQuery, sees: Sees): FeedPage {
   if (q.after !== undefined && q.before !== undefined) return { ok: false, code: "invalid_request", field: "after" };
   const limit = q.limit ?? FEED_LIMIT_DEFAULT;
   if (!Number.isInteger(limit) || limit < 1 || limit > FEED_LIMIT_MAX) return { ok: false, code: "invalid_request", field: "limit" };
@@ -362,7 +362,7 @@ export function feedOf(sql: Sql, bot: string, q: FeedQuery = {}, sees?: Sees): F
     limit,
     ...(q.conversation !== undefined ? { conversation: q.conversation } : {}),
     ...(q.types !== undefined ? { types: q.types } : {}),
-    ...(sees !== undefined ? { sees } : {}),
+    sees,
   });
   const keys = new Map<string, string | null>();
   const last = rows.at(-1);

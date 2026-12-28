@@ -14,7 +14,7 @@ const person = (slackUserId: string, gitName = 'A', gitEmail = 'a@x'): Person =>
 const creds = (slackBotToken: string): HostCredentials => ({ slackBotToken, slackBotUserId: 'B' });
 const model = (profile: string): RunnerModel => ({ profile, key: 'k', harness: {}, endpoint: { unixSocket: '/s' }, placeholder: 'ph' });
 /** model-access.ts's shape: Slack's fields, plus the session's model (a spare's is key ''). */
-const shaped = (key: string, c: HostCredentials): HostCredentials => ({ ...c, model: model(key || 'spare') });
+const shaped = ({ key }: { key: string }, c: HostCredentials): HostCredentials => ({ ...c, model: model(key || 'spare') });
 
 function setup() {
   const a = runner('a', person('U1'));
@@ -37,5 +37,14 @@ describe('gateway updates (welcome, credentials, people)', () => {
     t.org.welcome({ t: 'welcome', protocol: 1, credentials: creds(''), people: [] });
     expect(t.a.sent).toEqual([]);
     expect(t.spare.sent.length).toBe(1);
+  });
+
+  it("a people update changes how a session's owner signs commits, never who the owner is", () => {
+    const t = setup();
+    t.a.owner = { ...person('U1'), userId: 'usr_1', admin: true };
+    t.org.peopleChanged({ t: 'people', people: [{ slackUserId: 'U9', dir: 'U1', gitName: 'New', gitEmail: 'new@x' }] });
+    const owner = { slackUserId: 'U1', userId: 'usr_1', admin: true, dir: 'U1', gitName: 'New', gitEmail: 'new@x' };
+    expect(t.a.sent).toEqual([{ t: 'owner', owner }]);
+    expect(t.a.owner).toMatchObject(owner);
   });
 });

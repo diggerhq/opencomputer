@@ -37,7 +37,7 @@ function rig(o: { settleMs?: number; deferMs?: number; fail?: Partial<Record<'cr
         proxy.push(`spare ${id} after ${log.length}`);
         if (o.unbound) throw new Error('not bound');
       },
-      closed: (key, id) => void proxy.push(`closed '${key}' ${id}`),
+      closed: (id) => void proxy.push(`closed ${id}`),
     },
     deleteRun: async (id) => (rmSync(runRoot(id), { recursive: true, force: true }), step(`deleteRun ${id}`, true)),
     containers: {
@@ -86,7 +86,7 @@ describe('a spare container', () => {
       `prepare ${id} hello`,
     ]);
     // Until its claim is answered the record says so: whatever is found under this id is not known to be the thread's runner.
-    expect(t.records.find('pat', 'C1:1.1')).toMatchObject({ id, person: 'pat', key: 'C1:1.1', repos: { hello: {} }, unclaimed: true });
+    expect(t.records.find('pat', { key: 'C1:1.1' })).toMatchObject({ id, person: 'pat', key: 'C1:1.1', repos: { hello: {} }, unclaimed: true });
     expect(b.record.unclaimed).toBe(true);
     expect(t.claimed(id)).not.toHaveProperty('unclaimed');
     expect(t.records.get(id)).not.toHaveProperty('unclaimed');

@@ -186,8 +186,9 @@ describe("a bot's conversations", () => {
       sql.exec("UPDATE session SET owner_name = 'Ada' WHERE id = ?", BOT);
       const raised = await org.mutate(agentOf(a, BOT), { name: "thread.attention", args: { sid: BOT, what: "Ship it?", options: [{ label: "Yes" }, { label: "No" }] }, idem: "n1" });
       expect(raised).not.toHaveProperty("error");
+      await org.mutate(agentOf(a, BOT), { name: "thread.attention", args: { sid: BOT, what: "And then?" }, idem: "n1b" });
       await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b1" });
-      const need = sql.exec<{ id: string }>("SELECT id FROM need WHERE session_id = ? AND state = 'open'", BOT)[0]!;
+      const [need, second] = sql.exec<{ id: string }>("SELECT id FROM need WHERE session_id = ? AND state = 'open' ORDER BY rowid", BOT) as [{ id: string }, { id: string }];
       fakes.calls.length = 0;
       expect(await org.mutate(a, { name: "need.answer", args: { needId: need.id, option: 0, text: "On Friday" }, idem: "n2" })).not.toHaveProperty("error");
       await org.drain();
@@ -205,6 +206,13 @@ describe("a bot's conversations", () => {
       expect(told[0]![1].body.input).toContain("Ship it?");
       expect(told[0]![1].body.input).toContain("Yes");
       expect(told[0]![1].body.input).toContain("On Friday");
+      // The same when the answer is what starts their conversation: its first turn carries the cause.
+      sql.exec("DELETE FROM session WHERE id = ?", conversationId(BOT, personKey("usr_a")));
+      fakes.calls.length = 0;
+      expect(await org.mutate(a, { name: "need.answer", args: { needId: second.id, text: "Next week" }, idem: "n3" })).not.toHaveProperty("error");
+      await org.drain();
+      const first = fakes.calls.filter((c) => c[0] === "SessionLog.accept" && (c[1] as { kind: string }).kind === "turn" && (c[2] as Principal).kind !== "platform");
+      expect(first.map((c) => (c[1] as { cause?: string }).cause)).toEqual([`answer:${second.id}`]);
     });
   });
 
@@ -303,6 +311,119 @@ describe("a bot's conversations", () => {
       expect(await org.mutate(a, { name: "thread.place", args: { sid: BOT, parent: PLAIN }, idem: "p1" })).not.toHaveProperty("error");
       expect(await org.mutate(a, { name: "thread.delete", args: { sid: PLAIN, threads: "delete" }, idem: "x1" })).not.toHaveProperty("error");
       expect([PLAIN, BOT, mine, later].map((id) => readSession(sql, id))).toEqual(Array(4).fill(null));
+    });
+  });
+
+  const parse = (j: string) => JSON.parse(j) as unknown;
+
+  it("gives a keyed thread back to who read and wrote it when making its bot again is undone", async () => {
+    await withActor("conv-share", async (org, _fakes, sql) => {
+      const a = member("usr_a", "conv-share");
+      await org.createSession(a, { id: BOT, bot: true });
+      const mine = conversationId(BOT, personKey("usr_a"));
+      expect(await org.patchSession(a, BOT, { access: { mode: "org", people: [] } })).not.toHaveProperty("error");
+      await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: false }, idem: "b1" });
+      // The former conversation is made its owner's alone; made a bot again, it is shared as the bot is; undone, it is theirs alone again.
+      expect(await org.patchSession(a, mine, { access: { mode: "owner", people: [] } })).not.toHaveProperty("error");
+      const alone = [row(sql, mine).audience, row(sql, mine).writers];
+      expect(alone[0]).not.toBe(row(sql, BOT).audience);
+      const remade = await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b2" });
+      expect([row(sql, mine).audience, row(sql, mine).writers]).toEqual([row(sql, BOT).audience, row(sql, BOT).writers]);
+      expect(await org.mutate(a, { name: "undo", args: { opId: (remade as { opId: string }).opId }, idem: "u1" })).not.toHaveProperty("error");
+      expect([row(sql, BOT).bot, row(sql, mine).audience, row(sql, mine).writers]).toEqual([0, ...alone]);
+    });
+  });
+
+  it("keeps a conversation open or ended as its bot is through Reopen asked of it, an Undo that leaves the bot's row, and the hourly pass", async () => {
+    await withActor("conv-step", async (org, _fakes, sql) => {
+      const a = member("usr_a", "conv-step");
+      const run = async (name: string, args: Record<string, unknown>) => (await org.mutate(a, { name: name as never, args, idem: crypto.randomUUID() })) as { opId: string };
+      await org.createSession(a, { id: BOT, bot: true });
+      const mine = conversationId(BOT, personKey("usr_a"));
+      const ended = () => [BOT, mine].map((id) => row(sql, id).done_at !== null);
+
+      // Reopen asked of the conversation is asked of its bot: one op, and its Undo ends both again.
+      await run("thread.done", { sid: BOT });
+      const opened = await run("thread.reopen", { sid: mine });
+      expect(ended()).toEqual([false, false]);
+      expect(await run("undo", { opId: opened.opId })).not.toHaveProperty("error");
+      expect(ended()).toEqual([true, true]);
+
+      // Opened, ended and opened again: Undo of the first opening, leaving what changed since, leaves the bot's row and so its conversation's.
+      const first = await run("thread.reopen", { sid: BOT });
+      await run("thread.done", { sid: BOT });
+      sql.exec("UPDATE session SET brought_back_at = 1 WHERE id = ?", BOT);
+      await run("thread.reopen", { sid: BOT });
+      await run("undo", { opId: first.opId, resolution: "rest" });
+      expect(ended()).toEqual([false, false]);
+
+      // Whatever left one out of step, the hourly pass puts right.
+      sql.exec("UPDATE session SET done_at = 5 WHERE id = ?", mine);
+      await org.alarm();
+      expect(ended()).toEqual([false, false]);
+    });
+  });
+
+  it("leaves a conversation shared as its bot is when an Undo of an Undo replays an older sharing", async () => {
+    await withActor("conv-replay", async (org, _fakes, sql) => {
+      const a = member("usr_a", "conv-replay");
+      const run = async (name: string, args: Record<string, unknown>) => {
+        const r = await org.mutate(a, { name: name as never, args, idem: crypto.randomUUID() });
+        expect(r).not.toHaveProperty("error");
+        return (r as { opId: string }).opId;
+      };
+      const access = (id: string) => [row(sql, id).audience, row(sql, id).writers];
+      await org.createSession(a, { id: BOT, bot: true });
+      const mine = conversationId(BOT, personKey("usr_a"));
+      const alone = access(BOT);
+      // Un-made and shared with everyone, its keyed thread left its owner's; made a bot again, and that undone.
+      await run("thread.bot", { sid: BOT, bot: false });
+      expect(await org.patchSession(a, BOT, { access: { mode: "org", people: [] } })).not.toHaveProperty("error");
+      const remade = await run("thread.bot", { sid: BOT, bot: true });
+      const undone = await run("undo", { opId: remade });
+      expect(access(mine)).toEqual(alone);
+      // Its owner's alone again, and a bot again; then the Undo undone, which would replay the sharing with everyone.
+      expect(await org.patchSession(a, BOT, { access: { mode: "owner", people: [] } })).not.toHaveProperty("error");
+      await run("thread.bot", { sid: BOT, bot: true });
+      await org.mutate(a, { name: "undo", args: { opId: undone }, idem: crypto.randomUUID() });
+      expect([row(sql, BOT).bot, access(BOT), access(mine)]).toEqual([1, alone, alone]);
+    });
+  });
+
+  it("puts back at Undo a conversation's writers and Done only by its bot's op, and by a bot's op only what is its conversation now", async () => {
+    await withActor("conv-undo", async (org, _fakes, sql) => {
+      const a = member("usr_a", "conv-undo");
+      const run = async (name: string, args: Record<string, unknown>) => {
+        const r = await org.mutate(a, { name: name as never, args, idem: crypto.randomUUID() });
+        expect(r).not.toHaveProperty("error");
+        return (r as { opId: string }).opId;
+      };
+      const undo = (opId: string, resolution?: string) => org.mutate(a, { name: "undo", args: { opId, resolution }, idem: crypto.randomUUID() });
+      await org.createSession(a, { id: BOT, bot: true });
+      const mine = conversationId(BOT, personKey("usr_a"));
+      const [open, wide] = ['["user:usr_a"]', '["user:usr_a","user:usr_b"]'];
+      await run("thread.writers", { sid: BOT, writers: ["user:usr_a"] });
+
+      // Un-made, its keyed thread is an ordinary one: another is let write there, then not. Made a bot again, that
+      // thread is its conversation, and the Undo of its own op would let the other in beside a bot that does not.
+      await run("thread.bot", { sid: BOT, bot: false });
+      await run("thread.writers", { sid: mine, writers: ["user:usr_a", "user:usr_b"] });
+      const revoked = await run("thread.writers", { sid: mine, writers: ["user:usr_a"] });
+      await run("thread.bot", { sid: BOT, bot: true });
+      for (const resolution of [undefined, "force", "rest"]) expect(await undo(revoked, resolution)).toMatchObject({ error: { code: "refused", reason: "changed" } });
+      expect([BOT, mine].map((id) => row(sql, id).writers)).toEqual([open, open]);
+
+      // The bot's own op: a writer added and taken away. The bot is un-made, the keyed thread deleted, and a thread of
+      // nobody's conversation has its id. Undo of the bot's op puts the bot's row back and leaves that thread alone.
+      await run("thread.writers", { sid: BOT, writers: ["user:usr_a", "user:usr_b"] });
+      const taken = await run("thread.writers", { sid: BOT, writers: ["user:usr_a"] });
+      expect(parse(sql.exec<{ fields: string }>("SELECT fields FROM op WHERE id = ?", taken)[0]!.fields)).toMatchObject({ conversations: [mine] });
+      await run("thread.bot", { sid: BOT, bot: false });
+      await run("thread.delete", { sid: mine });
+      await org.createSession(a, { id: mine });
+      await run("thread.writers", { sid: mine, writers: ["user:usr_a"] });
+      expect(await undo(taken)).not.toHaveProperty("error");
+      expect([BOT, mine].map((id) => row(sql, id).writers)).toEqual([wide, open]);
     });
   });
 

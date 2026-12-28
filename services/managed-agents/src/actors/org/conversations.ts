@@ -127,7 +127,7 @@ export function conversationOf(tx: Tx, bot: SessionRec, key: string, first: Star
  * may have been shared, set or ended by themselves. While it is a bot, each change to it reaches them where it is
  * made: access and settings in sessions.ts, Done and open again in mutations/changes.ts.
  */
-function follow(tx: Tx, bot: SessionRec): void {
+export function follow(tx: Tx, bot: SessionRec): void {
   const settings = summaryOf(bot).settings ?? {};
   for (const c of conversationsOf(tx.sql, bot)) {
     if (c.audience !== bot.audience || c.writers !== bot.writers) shareAs(tx, c, bot);
@@ -190,6 +190,8 @@ export function convertBots(tx: Tx, unmake: (s: SessionRec) => void): void {
       continue;
     }
     if (s.done_at === null && !readSession(tx.sql, conversationId(s.id, personKey(s.owner)))) becomeBot(tx, s);
+    // Whatever left a conversation out of step with its bot (shared, set or ended otherwise) is put right here.
+    else follow(tx, s);
     tx.sendAccess(s.id);
     for (const c of conversationsOf(tx.sql, s)) tx.sendAccess(c.id);
   }

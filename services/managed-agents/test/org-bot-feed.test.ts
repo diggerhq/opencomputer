@@ -11,7 +11,7 @@ import { conversationId, personKey } from "../src/actors/org/conversations.js";
 import { platformNeed } from "../src/actors/org/needs.js";
 import { acceptSummary, mutate } from "../src/actors/org/feed.js";
 import { FEED_TYPES_MAX, feedCursor, feedEnd, feedOf, type BotEvent, type FeedPage, type Sees } from "../src/actors/org/bot-feed.js";
-import { HANDUP_CAUSE, HANDUP_CHARS, HANDUP_OPENING, HANDUP_QUIET_MS, HANDUP_RETRY_MS, handUpId } from "../src/actors/org/hand-up.js";
+import { HANDUP_CAUSE, HANDUP_CHARS, HANDUP_OPENING, HANDUP_QUIET_MS, HANDUP_RETRY_MS, beginHandUp, handUpId, retryHandUp, settleHandUp } from "../src/actors/org/hand-up.js";
 
 /**
  * A bot's feed and the hand-up to its own thread (design 028 3.4, 4.2, 6.1, 7.3), on a real Org object with its
@@ -23,11 +23,19 @@ const sid = (n: number) => `cs_${String(n).padStart(16, "0")}`;
 const [BOT, TALK, TALK2, WORK, PLAIN, OTHER] = [sid(1), sid(2), sid(3), sid(4), sid(5), sid(6)];
 const PERSON = "user:usr_p";
 
-type Entry = { id: string; kind: string; body: { input?: string; entryId?: string }; cause?: string; state: "waiting" | "delivered" | "refused"; error?: { code: string; message: string } };
+type Entry = { id: string; kind: string; body: { input?: string; entryId?: string }; cause?: string; state: "waiting" | "delivered" | "refused"; error?: { code: string; message: string }; n?: number; named?: boolean };
 
 class World {
   /** What the self's log holds, by entry id: what it took, in order. */
   held: Entry[] = [];
+  /** The dismisses the self's log took; `named`: it found a refused entry and removed it. */
+  dismisses: Entry[] = [];
+  /** Admissions so far: each entry taken has its own number, as the log's rows do. */
+  admitted = 0;
+  /** As the real log: `accept` answers `waiting`, and the runner's answer comes after, with `runs`. */
+  late = false;
+  /** An older log: its refused answer names no admission. */
+  old = false;
   /** Every call of `accept` on the self's log. */
   tries = 0;
   /** The next answers of the self's log: `before` fails without taking the entry, `after` takes it and loses the answer. */
@@ -96,10 +104,23 @@ class World {
     const inbox = this.held.filter((e) => e.state !== "delivered").map((e) => ({ id: e.id, kind: e.kind, by: "platform", at: new Date().toISOString(), text: "", error: e.state === "refused" ? e.error!.code : null }));
     expect(acceptSummary(this.sql, Date.now(), { sessionId: BOT, revision: this.revision, summary: { ...emptySummary({}, null), revision: this.revision, inbox } as never, occurrences: [] }).accepted).toBe(true);
   }
+  /** The log's drain in `late`: the runner answers each entry that waits, as `runner` says. */
+  answers(): void {
+    for (const e of this.held.filter((e) => e.state === "waiting")) {
+      if (this.runner === "waits") continue;
+      const refused = this.runner !== "takes";
+      e.state = refused ? "refused" : "delivered";
+      if (refused) e.error = { code: this.runner, message: "" };
+    }
+  }
   handUps(): Entry[] {
     return this.held.filter((e) => e.cause === HANDUP_CAUSE);
   }
 }
+
+/** A reader that sees every session. */
+const ALL: Sees = { sql: "1", args: [] };
+const feedAll = (sql: Sql, bot: string, q: Parameters<typeof feedOf>[2]): FeedPage => feedOf(sql, bot, q, ALL);
 
 let made = 0;
 async function world(fn: (w: World) => Promise<void> | void): Promise<void> {
@@ -124,20 +145,28 @@ async function world(fn: (w: World) => Promise<void> | void): Promise<void> {
           const how = w.lose.shift();
           if (how === "before") throw new Error("lost before admission");
           if (entry.kind === "dismiss") {
-            // A dismiss naming a refused entry removes it (SessionLog.accept).
-            w.held = w.held.filter((e) => !(e.id === (entry.body as { entryId?: string }).entryId && e.state === "refused"));
+            // As SessionLog.accept: one of an id it holds is a duplicate; one naming a refused entry removes it; the
+            // platform's naming none is done too, and nothing goes to the host.
+            const before = w.dismisses.find((e) => e.id === entry.id);
+            if (before) return { ok: true, id: entry.id, duplicate: true, outcome: { state: before.state } } as never;
+            const { entryId, admission } = entry.body as { entryId?: string; admission?: number };
+            const it = (e: Entry) => e.id === entryId && e.state === "refused" && (admission === undefined || e.n === admission);
+            const named = w.held.some(it);
+            w.held = w.held.filter((e) => !it(e));
+            w.dismisses.push({ ...(entry as Entry), state: "delivered", named });
             return { ok: true, id: entry.id, duplicate: false, outcome: { state: "delivered", result: null } } as never;
           }
           let same = w.held.find((e) => e.id === entry.id);
-          if (same && JSON.stringify(same.body) !== JSON.stringify(entry.body)) return { ok: false, code: "idempotency_conflict" } as never;
+          // As SessionLog.accept: other text under a held id is a conflict, but for a hand-up, which is its range's one entry.
+          if (same && JSON.stringify(same.body) !== JSON.stringify(entry.body) && !(same.cause === HANDUP_CAUSE && entry.cause === HANDUP_CAUSE)) return { ok: false, code: "idempotency_conflict" } as never;
           const duplicate = same !== undefined;
           if (!same) {
             const refused = w.runner === "queue_full" || w.runner === "invalid_request";
-            same = { ...(entry as Entry), state: refused ? "refused" : w.runner === "waits" ? "waiting" : "delivered", ...(refused ? { error: { code: w.runner, message: "" } } : {}) };
+            same = { ...(entry as Entry), n: (w.admitted += 1), state: w.late || w.runner === "waits" ? "waiting" : refused ? "refused" : "delivered", ...(refused && !w.late ? { error: { code: w.runner, message: "" } } : {}) };
             w.held.push(same);
           }
           if (how === "after") throw new Error("lost after admission");
-          const outcome = same.state === "refused" ? { state: "refused", error: same.error } : same.state === "delivered" ? { state: "delivered", result: null } : { state: "waiting" };
+          const outcome = same.state === "refused" ? { state: "refused", error: same.error, ...(w.old ? {} : { n: same.n }) } : same.state === "delivered" ? { state: "delivered", result: null } : { state: "waiting" };
           return { ok: true, id: entry.id, duplicate, outcome } as never;
         },
       }),
@@ -196,7 +225,7 @@ describe("a bot's feed: what is written", () => {
         [WORK, "turn.cancelled"],
         [BOT, "turn.failed"],
       ]);
-      const events = page(feedOf(w.sql, BOT, {})).events;
+      const events = page(feedAll(w.sql, BOT, {})).events;
       expect(events[0]).toMatchObject({ type: "message.received", conversation: "support:1", sessionId: TALK, actor: PERSON, turnId: m, data: { messageId: m, text: "Is the deploy out?", truncated: false } });
       expect(events[0]!.id).toMatch(/^ev_[0-9a-z]{20}$/);
       expect(events[1]!.data).toEqual({ text: "It is.", truncated: false, unasked: false });
@@ -215,7 +244,7 @@ describe("a bot's feed: what is written", () => {
       // The log sends again what Org did not acknowledge, under a newer revision.
       expect(acceptSummary(w.sql, Date.now(), { ...pub, revision: pub.revision + 50, summary: { ...pub.summary, revision: pub.revision + 50 } }).accepted).toBe(true);
       expect(w.rows()).toEqual(before);
-      expect(page(feedOf(w.sql, BOT, {})).events.map((e) => e.id)).toHaveLength(2);
+      expect(page(feedAll(w.sql, BOT, {})).events.map((e) => e.id)).toHaveLength(2);
     });
   });
 
@@ -250,7 +279,7 @@ describe("a bot's feed: what is written", () => {
         ["need.opened", `need:${id}:${created}:opened`],
         ["need.closed", `need:${id}:${created}:closed`],
       ]);
-      const [open, closed] = page(feedOf(w.sql, BOT, { types: ["need.*"] })).events as [BotEvent, BotEvent];
+      const [open, closed] = page(feedAll(w.sql, BOT, { types: ["need.*"] })).events as [BotEvent, BotEvent];
       expect(open.data.need).toMatchObject({ id, sessionId: TALK, conversation: "support:1", what: "Which database?", options: [{ label: "Postgres" }, { label: "SQLite" }], state: "open", answer: null });
       expect(closed.data.need).toMatchObject({ id, state: "withdrawn" });
       // A need of an ordinary thread is on no feed.
@@ -265,32 +294,32 @@ describe("feedOf", () => {
     await world((w) => {
       for (let i = 0; i < 5; i++) w.says(i % 2 ? TALK2 : TALK, `m${i}`);
       w.replies(TALK, "r");
-      const first = page(feedOf(w.sql, BOT, { limit: 2 }));
+      const first = page(feedAll(w.sql, BOT, { limit: 2 }));
       expect(first.events.map((e) => e.data.text)).toEqual(["m0", "m1"]);
       expect(first.hasMore).toBe(true);
-      const rest = page(feedOf(w.sql, BOT, { after: first.cursor, limit: 500 }));
+      const rest = page(feedAll(w.sql, BOT, { after: first.cursor, limit: 500 }));
       expect(rest.events.map((e) => e.data.text)).toEqual(["m2", "m3", "m4", "r"]);
       expect(rest.hasMore).toBe(false);
       // At the end: nothing, and the cursor stays where it is.
       expect(rest.cursor).toBe(feedEnd(w.sql, BOT));
-      expect(page(feedOf(w.sql, BOT, { after: rest.cursor }))).toMatchObject({ events: [], cursor: rest.cursor, hasMore: false });
+      expect(page(feedAll(w.sql, BOT, { after: rest.cursor }))).toMatchObject({ events: [], cursor: rest.cursor, hasMore: false });
       // Before the end, newest first; and on from there.
-      const back = page(feedOf(w.sql, BOT, { before: feedEnd(w.sql, BOT), limit: 4 }));
+      const back = page(feedAll(w.sql, BOT, { before: feedEnd(w.sql, BOT), limit: 4 }));
       expect(back.events.map((e) => e.data.text)).toEqual(["r", "m4", "m3", "m2"]);
-      expect(page(feedOf(w.sql, BOT, { before: back.cursor })).events.map((e) => e.data.text)).toEqual(["m1", "m0"]);
-      expect(page(feedOf(w.sql, BOT, { conversation: "support:2" })).events.map((e) => e.data.text)).toEqual(["m1", "m3"]);
-      expect(page(feedOf(w.sql, BOT, { types: ["message.sent", "turn.*"] })).events.map((e) => e.type)).toEqual(["message.sent"]);
+      expect(page(feedAll(w.sql, BOT, { before: back.cursor })).events.map((e) => e.data.text)).toEqual(["m1", "m0"]);
+      expect(page(feedAll(w.sql, BOT, { conversation: "support:2" })).events.map((e) => e.data.text)).toEqual(["m1", "m3"]);
+      expect(page(feedAll(w.sql, BOT, { types: ["message.sent", "turn.*"] })).events.map((e) => e.type)).toEqual(["message.sent"]);
       // A filtered page's cursor is a place in the whole feed: what follows is not read twice.
-      const some = page(feedOf(w.sql, BOT, { types: ["message.received"], limit: 2 }));
-      expect(page(feedOf(w.sql, BOT, { after: some.cursor })).events.map((e) => e.data.text)).toEqual(["m2", "m3", "m4", "r"]);
+      const some = page(feedAll(w.sql, BOT, { types: ["message.received"], limit: 2 }));
+      expect(page(feedAll(w.sql, BOT, { after: some.cursor })).events.map((e) => e.data.text)).toEqual(["m2", "m3", "m4", "r"]);
       // With no more to read it is the feed's end, also when nothing matched: a sparse filter is not read over again.
-      expect(page(feedOf(w.sql, BOT, { types: ["message.received"], limit: 5 }))).toMatchObject({ hasMore: false, cursor: feedEnd(w.sql, BOT) });
-      expect(page(feedOf(w.sql, BOT, { types: ["need.*"] }))).toMatchObject({ events: [], hasMore: false, cursor: feedEnd(w.sql, BOT) });
+      expect(page(feedAll(w.sql, BOT, { types: ["message.received"], limit: 5 }))).toMatchObject({ hasMore: false, cursor: feedEnd(w.sql, BOT) });
+      expect(page(feedAll(w.sql, BOT, { types: ["need.*"] }))).toMatchObject({ events: [], hasMore: false, cursor: feedEnd(w.sql, BOT) });
       // `before` holds the cursor's own event: back from the end gives the newest, and `latest` is the end as it is now.
-      expect(page(feedOf(w.sql, BOT, { before: feedEnd(w.sql, BOT), limit: 1 })).events.map((e) => e.data.text)).toEqual(["r"]);
-      expect(page(feedOf(w.sql, BOT, { before: "latest", limit: 2 })).events.map((e) => e.data.text)).toEqual(["r", "m4"]);
-      expect(feedOf(w.sql, BOT, { before: "" })).toMatchObject({ ok: false, code: "reset" });
-      expect(feedOf(w.sql, BOT, { after: "latest" })).toMatchObject({ ok: false, code: "reset" });
+      expect(page(feedAll(w.sql, BOT, { before: feedEnd(w.sql, BOT), limit: 1 })).events.map((e) => e.data.text)).toEqual(["r"]);
+      expect(page(feedAll(w.sql, BOT, { before: "latest", limit: 2 })).events.map((e) => e.data.text)).toEqual(["r", "m4"]);
+      expect(feedAll(w.sql, BOT, { before: "" })).toMatchObject({ ok: false, code: "reset" });
+      expect(feedAll(w.sql, BOT, { after: "latest" })).toMatchObject({ ok: false, code: "reset" });
     });
   });
 
@@ -299,14 +328,14 @@ describe("feedOf", () => {
       w.seed(OTHER, { bot: true });
       w.says(TALK, "one");
       const end = feedEnd(w.sql, BOT);
-      expect(feedOf(w.sql, BOT, { after: end, before: end })).toMatchObject({ ok: false, code: "invalid_request" });
-      expect(feedOf(w.sql, BOT, { limit: 0 })).toMatchObject({ ok: false, code: "invalid_request" });
-      expect(feedOf(w.sql, BOT, { limit: 501 })).toMatchObject({ ok: false, code: "invalid_request" });
-      expect(feedOf(w.sql, BOT, { types: ["Message"] })).toMatchObject({ ok: false, code: "invalid_request" });
+      expect(feedAll(w.sql, BOT, { after: end, before: end })).toMatchObject({ ok: false, code: "invalid_request" });
+      expect(feedAll(w.sql, BOT, { limit: 0 })).toMatchObject({ ok: false, code: "invalid_request" });
+      expect(feedAll(w.sql, BOT, { limit: 501 })).toMatchObject({ ok: false, code: "invalid_request" });
+      expect(feedAll(w.sql, BOT, { types: ["Message"] })).toMatchObject({ ok: false, code: "invalid_request" });
       // More types than one statement takes: refused, not thrown.
-      expect(feedOf(w.sql, BOT, { types: Array.from({ length: FEED_TYPES_MAX }, () => "turn.*") })).toMatchObject({ ok: true });
-      expect(feedOf(w.sql, BOT, { types: Array.from({ length: 60 }, () => "turn.*") })).toEqual({ ok: false, code: "invalid_request", field: "types" });
-      for (const bad of ["nonsense", feedEnd(w.sql, OTHER), feedCursor(BOT, 1_000_000)]) expect(feedOf(w.sql, BOT, { after: bad })).toEqual({ ok: false, code: "reset", cursor: end });
+      expect(feedAll(w.sql, BOT, { types: Array.from({ length: FEED_TYPES_MAX }, () => "turn.*") })).toMatchObject({ ok: true });
+      expect(feedAll(w.sql, BOT, { types: Array.from({ length: 60 }, () => "turn.*") })).toEqual({ ok: false, code: "invalid_request", field: "types" });
+      for (const bad of ["nonsense", feedEnd(w.sql, OTHER), feedCursor(BOT, 1_000_000)]) expect(feedAll(w.sql, BOT, { after: bad })).toEqual({ ok: false, code: "reset", cursor: end });
     });
   });
 
@@ -319,7 +348,7 @@ describe("feedOf", () => {
       w.sql.exec("DELETE FROM bot_event WHERE session_id = ?", TALK2);
       expect(feedEnd(w.sql, BOT)).toBe(end);
       w.says(TALK, "after");
-      expect(page(feedOf(w.sql, BOT, { after: end })).events.map((e) => e.data.text)).toEqual(["after"]);
+      expect(page(feedAll(w.sql, BOT, { after: end })).events.map((e) => e.data.text)).toEqual(["after"]);
     });
   });
 });
@@ -348,10 +377,10 @@ describe("feedOf: whose rows", () => {
       expect(back.events.map((e) => e.data.text)).toEqual(["c", "b"]);
       expect(back.hasMore).toBe(true);
       expect(page(feedOf(w.sql, BOT, { before: back.cursor, limit: 2 }, sees))).toMatchObject({ events: [{ data: { text: "a" } }], hasMore: false });
-      // With every filter at once, and without a reader: every row.
+      // With every filter at once; and for a reader that sees every session, every row.
       expect(texts(feedOf(w.sql, BOT, { conversation: "support:2" }, sees))).toEqual([]);
       expect(texts(feedOf(w.sql, BOT, { types: ["message.*"], limit: 500 }, sees))).toEqual(["a", "b", "c"]);
-      expect(texts(feedOf(w.sql, BOT, {}))).toHaveLength(6);
+      expect(texts(feedAll(w.sql, BOT, {}))).toHaveLength(6);
     });
   });
 
@@ -367,17 +396,17 @@ describe("feedOf: whose rows", () => {
       // The self asks nobody by itself; one the platform raises on it is no conversation's.
       expect(send(w.sql, agent(BOT), "thread.attention", { sid: BOT, what: "The self's own" })).toMatchObject({ error: { reason: "bot_no_need" } });
       transact(w.sql, Date.now(), (tx) => platformNeed(tx, { id: "nd_platform0002", session: { id: BOT, audience: "members" as never }, what: "The platform's", options: null }));
-      const needs = page(feedOf(w.sql, BOT, { types: ["need.opened"] })).events.map((e) => [e.sessionId, e.conversation, (e.data.need as { conversation: string | null }).conversation]);
+      const needs = page(feedAll(w.sql, BOT, { types: ["need.opened"] })).events.map((e) => [e.sessionId, e.conversation, (e.data.need as { conversation: string | null }).conversation]);
       // The event's `conversation` is where it happened; the need's is whose work it is.
       expect(needs).toEqual([
         [deeper, null, "support:1"],
         [WORK, null, "support:1"],
         [BOT, null, null],
       ]);
-      const mine = page(feedOf(w.sql, BOT, { conversation: "support:1" })).events;
+      const mine = page(feedAll(w.sql, BOT, { conversation: "support:1" })).events;
       expect(mine.map((e) => e.type)).toEqual(["message.received", "need.opened", "need.opened"]);
       expect((mine[1]!.data.need as { id: string }).id).toBe(needId);
-      expect(page(feedOf(w.sql, BOT, { conversation: "support:2" })).events).toEqual([]);
+      expect(page(feedAll(w.sql, BOT, { conversation: "support:2" })).events).toEqual([]);
     });
   });
 
@@ -606,6 +635,127 @@ describe("the hand-up to the self", () => {
     });
   });
 
+  it("sends one dismiss when two calls read the same refusal, and a new one for the next refusal", async () => {
+    await world(async (w) => {
+      w.runner = "queue_full";
+      w.says(TALK, "First", QUIET);
+      const handUp = () => (w.org as unknown as { handUp(bot: string, now: boolean): Promise<void> }).handUp(BOT, true);
+      // Two calls for one range, each past its `accept` before the other dismisses.
+      await Promise.all([handUp(), handUp()]);
+      expect(w.dismisses).toMatchObject([{ named: true }]);
+      expect(w.held).toEqual([]);
+      // Refused again a minute on: that refusal's dismiss is another, so the entry is put away again.
+      await w.drain();
+      expect(w.dismisses).toMatchObject([{ named: true }, { named: true }]);
+      expect(w.held).toEqual([]);
+      w.runner = "takes";
+      await w.drain();
+      expect(w.handUps()).toMatchObject([{ state: "delivered" }]);
+      expect(w.dismisses.filter((e) => !e.named)).toEqual([]);
+    });
+  });
+
+  it("leaves what a call that overlapped owes when its own dismiss returns late", async () => {
+    await world(async (w) => {
+      w.says(TALK2, "Earlier", QUIET);
+      w.says(TALK, "a".repeat(HANDUP_CHARS - 1_000), QUIET);
+      w.says(TALK2, "b".repeat(HANDUP_CHARS - 1_000));
+      // One call read the range as refused and waits on its dismiss; meanwhile another sent the range, the runner
+      // took it, and the rest of what the budget cut is owed at once.
+      const range = transact(w.sql, Date.now(), (tx) => beginHandUp(tx, BOT, true))!;
+      transact(w.sql, Date.now(), (tx) => settleHandUp(tx, BOT, range));
+      const [rest] = w.handUpsOwed();
+      expect(JSON.parse(rest!.body)).toMatchObject({ now: true });
+      transact(w.sql, Date.now(), (tx) => retryHandUp(tx, BOT, range));
+      expect(w.handUpsOwed()).toEqual([rest]);
+      await w.drain();
+      expect(w.handUps().at(-1)!.body.input).toContain("bbbb");
+      expect(w.self()).toEqual({ told: w.rows().at(-1)!.n, telling: null });
+    });
+  });
+
+  it("puts each refusal away under a dismiss of its own when the log names no admission", async () => {
+    await world(async (w) => {
+      w.runner = "queue_full";
+      w.old = true;
+      w.says(TALK, "First", QUIET);
+      for (const round of [1, 2, 3]) {
+        await w.drain();
+        expect(w.held).toEqual([]);
+        expect(w.dismisses).toHaveLength(round);
+        expect(w.dismisses.every((e) => e.named && e.body.entryId !== undefined && !("admission" in e.body))).toBe(true);
+        expect(new Set(w.dismisses.map((e) => e.id)).size).toBe(round);
+      }
+    });
+  });
+
+  it("puts a second refusal away with its first dismiss, when each refusal comes after the log's answer and is read by a plain call", async () => {
+    await world(async (w) => {
+      w.runner = "queue_full";
+      w.late = true;
+      w.says(TALK, "First", QUIET);
+      const range = w.rows().at(-1)!.n;
+      // Each round as the real log has it: taken and waiting; refused by the runner after; read by the call the
+      // self's summary owes, which dismisses it and owes the retry; the retry takes it anew.
+      for (const round of [1, 2, 3]) {
+        await w.drain();
+        expect(w.handUps()).toMatchObject([{ state: "waiting", n: round }]);
+        w.answers();
+        w.selfSummary();
+        await w.drain();
+        expect(w.held).toEqual([]);
+        expect(w.dismisses).toHaveLength(round);
+        expect(w.dismisses.every((e) => e.named)).toBe(true);
+        expect(new Set(w.dismisses.map((e) => e.id)).size).toBe(round);
+        expect(w.self()).toEqual({ told: null, telling: range });
+      }
+      w.runner = "takes";
+      await w.drain();
+      w.answers();
+      w.selfSummary();
+      await w.drain();
+      expect(w.self()).toEqual({ told: range, telling: null });
+      expect(w.dismisses).toHaveLength(3);
+    });
+  });
+
+  it("does not count as sent a refused hand-up whose text changed before the next try", async () => {
+    await world(async (w) => {
+      w.runner = "queue_full";
+      w.says(TALK, "First", QUIET);
+      w.says(TALK, "Second", QUIET);
+      const range = w.rows().at(-1)!.n;
+      // The log took the range's entry and the runner refused it; Org has not read that yet.
+      w.held.push({ id: handUpId(BOT, 0, range), kind: "turn", body: { input: "the text as an earlier build worded it" }, cause: HANDUP_CAUSE, state: "refused", error: { code: "queue_full", message: "" } });
+      await w.drain();
+      // Not a conflict: the refusal is read, the entry put away, and nothing counted as told.
+      expect(w.held).toEqual([]);
+      expect(w.self()).toEqual({ told: null, telling: range });
+      w.runner = "takes";
+      await w.drain();
+      expect(w.handUps()).toMatchObject([{ state: "delivered" }]);
+      expect(w.handUps()[0]!.body.input).toContain("> Second");
+      expect(w.self()).toEqual({ told: range, telling: null });
+    });
+  });
+
+  it("keeps the rest of a cut range owed at once when a try ahead of another turn finds nothing quiet", async () => {
+    await world(async (w) => {
+      // A conversation's first turn end is told at once, so the second one's is not its first here.
+      w.says(TALK2, "Earlier", QUIET);
+      w.says(TALK, "a".repeat(HANDUP_CHARS - 1_000), QUIET);
+      w.says(TALK2, "b".repeat(HANDUP_CHARS - 1_000));
+      // The first part goes; the rest, in a conversation not quiet, is owed at once.
+      const first = transact(w.sql, Date.now(), (tx) => beginHandUp(tx, BOT, true))!;
+      transact(w.sql, Date.now(), (tx) => settleHandUp(tx, BOT, first));
+      const [rest] = w.handUpsOwed();
+      expect(JSON.parse(rest!.body)).toMatchObject({ now: true });
+      // A try ahead of another turn, come late: it waits for quiet itself, and leaves that call as it is.
+      expect(transact(w.sql, Date.now(), (tx) => beginHandUp(tx, BOT, false))).toBeNull();
+      expect(w.handUpsOwed()).toEqual([rest]);
+    });
+  });
+
   it("moves on from a hand-up the runner refused for good, and from one whose id the log holds with other text", async () => {
     await world(async (w) => {
       w.runner = "invalid_request";
@@ -618,11 +768,11 @@ describe("the hand-up to the self", () => {
 
       w.runner = "takes";
       w.says(TALK, "Second", QUIET);
-      // The log already holds this range's id with other text (a source row deleted between two tries).
+      // The log already holds this range's id with other text, as something that is not a hand-up.
       const next = w.rows().at(-1)!.n;
-      w.held.push({ id: handUpId(BOT, w.self().told ?? 0, next), kind: "turn", body: { input: "as it was first sent" }, cause: HANDUP_CAUSE, state: "delivered" });
+      w.held.push({ id: handUpId(BOT, w.self().told ?? 0, next), kind: "turn", body: { input: "as it was first sent" }, cause: "platform:system", state: "delivered" });
       await w.drain();
-      expect(w.handUps()).toHaveLength(2);
+      expect(w.handUps()).toHaveLength(1);
       expect(w.self()).toEqual({ told: next, telling: null });
     });
   });
@@ -727,7 +877,7 @@ describe("the hand-up to the self", () => {
       expect(second!.body.input).toContain("> after it");
       expect(w.self()).toEqual({ told: w.rows().at(-1)!.n, telling: null });
       // The feed keeps the whole.
-      expect((page(feedOf(w.sql, BOT, { limit: 1 })).events[0]!.data.text as string).length).toBe(big.length);
+      expect((page(feedAll(w.sql, BOT, { limit: 1 })).events[0]!.data.text as string).length).toBe(big.length);
     });
   });
 
