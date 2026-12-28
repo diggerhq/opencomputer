@@ -1,5 +1,5 @@
 DESCRIPTION >
-    `turns` read from the copies `turn_runner_events` and `turn_trace_events` instead of `calvin_events` (work 216 gap 3), kept beside `turns` until they agree; `turns_copies_diff` compares them. Otherwise the same derivation, so a change to `turns` must be made here too until this replaces it.
+    The old derivation of `turns`, from `calvin_events`, kept for a week after the switch to the copies (work 216 gap 3, 12-28) as the way back and for `turns_copies_diff`. Remove after 01-04 when the daily diffs stay empty.
 
     One row per turn (work 054, "The turn row"), derived from the facts in `calvin_events`: the runner reports what happened and to which turn and trace (runner/turn-events.ts), and every interval, offset and KPI input is computed here. The gateway and host join on `trace_id`. `*_ms` offsets are from `sent_at` and null when the milestone did not happen. Read it like a table: `SELECT … FROM turns WHERE sent_at …`. A dead runner never ends its turn; `turn.abandoned` covers that turn.
 
@@ -10,35 +10,9 @@ DESCRIPTION >
     Runner facts that belong to a turn, deduplicated (delivery is at least once).
 
 SQL >
-    SELECT
-        event_id,
-        event_name,
-        occurred_at,
-        service_version,
-        region,
-        synthetic,
-        trace_id,
-        turn_id,
-        session_key,
-        host_id,
-        org_id,
-        surface,
-        surface_workspace_id,
-        conversation_id,
-        person_id,
-        sent_at,
-        harness,
-        provider,
-        model,
-        tier,
-        substrate,
-        path,
-        tool_call_id,
-        outcome,
-        duration_ms,
-        error_type,
-        data
-    FROM turn_runner_events
+    SELECT *
+    FROM calvin_events
+    WHERE service_name = 'runner' AND turn_id != ''
     LIMIT 1 BY event_id
 
 NODE blocks
@@ -241,7 +215,13 @@ SQL >
                 duration_ms,
                 if(service_name = 'gateway', service_version, '') AS gateway_version,
                 if(service_name = 'host', service_version, '') AS host_version
-            FROM turn_trace_events
+            FROM calvin_events
+            WHERE
+                trace_id != ''
+                AND event_name IN (
+                    'message.received', 'dispatch.sent', 'deliver.received', 'runner.ready', 'delivery.received',
+                    'fork.done', 'names.resolved', 'intro.posted', 'attachments.fetched'
+                )
             LIMIT 1 BY event_id
         )
     GROUP BY trace_id

@@ -38,7 +38,7 @@ export const LIVE = names(`
   pipeline-silent telemetry-drops telemetry-gaps api-api-gaps-1h
   api-recover-alarms-1h api-api-503-ratio api-held-write-timeouts-15m api-wire-refused-5m
   api-freshness-p95 delivery-bot-failed delivery-rules-failing outside-telemetry-healthz
-  coverage-blank-fields coverage-dispatch-join coverage-public-turn-id
+  coverage-blank-fields coverage-dispatch-join coverage-public-turn-id copies-fill
 `);
 
 // What a firing rule asks of the bot: `now`, production is broken for someone; `later`, a trend to read in the day.

@@ -11,6 +11,7 @@
 
 import { computerApiRules } from './computer-api.mjs';
 import { deliveryRules, outsideRules } from './delivery.mjs';
+import { fillSql } from './copies.mjs';
 import { EVENTS, kpiRuleSql, KPI } from './sql.mjs';
 
 export const DATASOURCE_UID = 'calvin-tinybird';
@@ -160,6 +161,23 @@ HAVING count() >= 20`,
     value: 0.5,
     botOnly: true,
     summary: 'More than half of the turns started in the last hour carry no public_turn_id.',
+  }),
+  // `turns` reads copies its materialized views fill (work 216 gap 3). A view that stops copying leaves `turns` quiet, not
+  // broken, and the rules on `turns` see no data (state OK). The filters come from the views (copies.mjs). Always one row:
+  // 1 when no copy had 20 source rows, so no data means the query failed. ~0.3 s per evaluation (2026-12-28).
+  // Dry run 2026-12-21 15:00 to 12-28 15:00, hourly: every copy held every source row, never fired.
+  rule({
+    uid: 'calvin-copies-fill',
+    title: 'Copies: a copy turns reads holds < 95% of its source rows in the last hour',
+    sql: `SELECT if(count() = 0, 1, min(copied / source)) AS value FROM
+  (SELECT copy, sum(source) AS source, sum(copied) AS copied FROM (${fillSql('occurred_at > now() - INTERVAL 60 MINUTE')}) GROUP BY copy HAVING source >= 20)`,
+    op: 'lt',
+    value: 0.95,
+    forDur: '15m',
+    noData: 'Alerting',
+    botOnly: true,
+    summary:
+      "A copy `turns` reads (turn_runner_events, turn_trace_events, turn_dispatches, turn_origins, turn_prompts) is missing over 5% of the last hour's events: its view stopped copying, and `turns` looks quiet. Find it with the copies_fill endpoint.",
   }),
   rule({
     uid: 'calvin-canary-missing',
