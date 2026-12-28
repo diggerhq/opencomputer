@@ -164,7 +164,10 @@ own_name() {
   local name
   name=$(hostname)
   [[ -n $name ]] || die "this computer has no name"
-  getent -s files hosts "$name" >/dev/null || echo "127.0.1.1 $name" >> /etc/hosts
+  if ! getent -s files hosts "$name" >/dev/null; then
+    [[ -z $(tail -c1 /etc/hosts) ]] || echo >> /etc/hosts # a last line without its end would take the name as its own
+    echo "127.0.1.1 $name" >> /etc/hosts
+  fi
   getent -s files hosts "$name" >/dev/null || die "/etc/hosts does not answer for $name"
 }
 
