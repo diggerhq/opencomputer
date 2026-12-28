@@ -133,6 +133,8 @@ class World {
   private sentText = false;
   private seq = 0;
   lost = false;
+  /** Set to 1: the log answers a place of an older epoch with a reset to that very place; counts those answers. */
+  exact = 0;
   private lives = 0;
   private made = 0;
 
@@ -162,6 +164,7 @@ class World {
         if (this.lost) throw new Error("the log is not reached");
         // As the session log answers: a place of an older epoch is good below the first seq a later one wrote.
         const end = this.log.at(-1)?.seq ?? 0;
+        if (this.exact && after.epoch < this.epoch && ++this.exact < 50) return { reset: { epoch: this.epoch, seq: after.seq } };
         if (after.epoch < this.epoch && after.seq >= this.first) return { reset: { epoch: this.epoch, seq: this.first - 1 } };
         if (after.seq > end) return { reset: { epoch: this.epoch, seq: end } };
         const events = this.log.filter((e) => e.seq > after.seq);
@@ -499,6 +502,19 @@ describe("the feed: Slack ends holding what the log holds", () => {
     world.hold(batch);
     expect(await world.settle()).toEqual(await fromLog(world.log));
     expect(world.slack.shown.join(" ")).toContain(w(11, 15));
+  });
+
+  it("a reset to the very place that was kept, in a later epoch: the log is asked from there in that epoch, not again and again", async () => {
+    const world = await begun2();
+    await tick(2_000);
+    const at = (JSON.parse(world.kept) as Kept).cursor;
+    world.epoch = 2;
+    world.exact = 1;
+    world.wake();
+    await world.settle();
+    expect(world.exact, "one reset answered").toBe(2);
+    expect(world.restarts).toEqual(["reset"]);
+    expect(world.feed.cursor).toEqual({ epoch: 2, seq: at });
   });
 
   it("a later epoch replaced events the kept fold holds: it begins with nothing where the log still agrees, and folds all that follows", async () => {
