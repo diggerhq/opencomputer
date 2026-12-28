@@ -60,8 +60,10 @@ export interface SlackRpc extends ThreadWriterBinder {
   billing(n: BillingNotice): Promise<BillingNoticeResult>;
   /** Computer only, owed once a session: its messages cannot be delivered. Told in its thread; nothing where it has none. */
   held(sessionId: string): Promise<void>;
-  /** Org only. Idempotent on `sessionId`. */
-  announce(child: { sessionId: string; parent: string; brief: string }): Promise<{ threadKey: string }>;
+  /** Org only. Idempotent on `sessionId`. Null when another session has the thread under the brief. */
+  announce(child: { sessionId: string; parent: string; brief: string }): Promise<{ threadKey: string | null }>;
+  /** Org only, owed once a deleted session, in Slack or not: its thread's writer is erased, and none is claimed for it later. */
+  sessionGone(sessionId: string): Promise<void>;
   /** Org only, the echo of an occurrence (spec 40.6). */
   notify(e: SlackEcho): Promise<void>;
   /** post_thread. */

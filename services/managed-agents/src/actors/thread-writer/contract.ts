@@ -10,6 +10,9 @@ import type { Intent, Writer } from "../../../../../computer/contracts/slack/mes
 import type { SessionFacts } from "../../../../../computer/contracts/slack/thread-fold.js";
 import type { FedDelta, FedEvent } from "./feed.js";
 
+/** How the session's Computer gets the writer's id. */
+export { claimThreadWriter } from "./claim.js";
+
 /** What one Slack call should be, and the open message it comes from: the message writer's, which the runner drives too. */
 export type { Intent, Writer };
 
@@ -116,7 +119,8 @@ export interface ThreadPost {
 export interface ThreadWriterBinder {
   /**
    * The writer of `session` in the thread named `key` (`sessionKey`): `candidate` when it had none, else the one it
-   * has. Null when the session does not hold the thread, or is deleted: it has no writer then, and nothing was stored.
+   * has. Null, for good, when another session has the thread or this one is deleted: nothing was stored. Throws while no
+   * session has the thread yet.
    */
   threadWriter(key: string, session: string, candidate: string): Promise<string | null>;
 }

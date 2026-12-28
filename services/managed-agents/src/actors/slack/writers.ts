@@ -2,18 +2,36 @@
 // session that holds a thread is that session's for good. The row outlives the session, so that a claim which arrives
 // after the deletion gets nothing, and so that no other session is ever given the same writer.
 
+import { owed } from "../../durable/outbox.js";
 import { type Sql } from "../../durable/sql.js";
 import { threads } from "./tables.js";
 
+/** The owed group of the one call that erases a deleted session's writer. */
+export const eraseGroup = (session: string): string => `erase:${session}`;
+
 export const writers = {
   /**
-   * The writer of `session`, which is `candidate` when it had none. Null, with nothing stored, when the session does not
-   * hold the thread, when it is deleted, or when the candidate was once another session's. In a transaction.
+   * The writer of `session`, which is `candidate` when it had none. Null, with nothing stored, when it is deleted or
+   * another session has the thread: for good, as neither is ever undone. Throws while nobody has the thread, which the
+   * session may yet get, and for a candidate that was once another session's. In a transaction.
    */
   claim(tx: Sql, key: string, session: string, candidate: string): string | null {
-    if (threads.sessionOf(tx, key) !== session) return null;
+    if (tx.exec("SELECT 1 FROM writer WHERE session_id = ? AND gone = 1", session).length) return null;
+    const holder = threads.sessionOf(tx, key);
+    if (holder === undefined) throw new Error("no session has the thread yet");
+    if (holder !== session) return null;
     tx.exec("INSERT INTO writer (session_id, id) VALUES (?, ?) ON CONFLICT DO NOTHING", session, candidate);
-    return this.idOf(tx, session) ?? null;
+    const id = this.idOf(tx, session);
+    if (!id) throw new Error("the writer offered was another session's");
+    return id;
+  },
+  /**
+   * The session is deleted: no claim gives it a writer from here on, whether or not it had one. Its writer is owed
+   * `erase` in the same transaction, tried until it answers. Said again, it is owed again, which changes nothing.
+   */
+  gone(tx: Sql, session: string): void {
+    const { id } = tx.exec<{ id: string | null }>("INSERT INTO writer (session_id, gone) VALUES (?, 1) ON CONFLICT(session_id) DO UPDATE SET gone = 1 RETURNING id", session)[0]!;
+    if (id) owed.add(tx, { group: eraseGroup(session), key: eraseGroup(session), call: "eraseWriter", body: { id }, schedule: { every: 60_000 } });
   },
   /** The writer of a session that is not deleted. */
   idOf(sql: Sql, session: string): string | undefined {

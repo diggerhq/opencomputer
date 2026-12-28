@@ -186,9 +186,9 @@ export async function madeIn(wanted: string | null, make: () => Candidate): Prom
     if (answered.city !== wanted) throw new Error(`made in ${answered.city}`);
     return answered;
   });
-  const late = Promise.withResolvers<undefined>();
-  const timer = setTimeout(() => late.resolve(undefined), PICK_MS);
-  const there = await Promise.race([Promise.any(asked).catch(() => undefined), late.promise]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), PICK_MS)));
+  const there = await Promise.race([Promise.any(asked).catch(() => undefined), late]);
   clearTimeout(timer);
   const kept = there ?? first;
   if (!kept) throw new Error("no object answered");
