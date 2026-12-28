@@ -31,6 +31,7 @@ import type { LinkedMessage } from '../links.js';
 import { log } from '../log.js';
 import type { SlackFile } from '../protocol.js';
 import { mintId } from '../session-ids.js';
+import { LIMITS } from './attachment-download.js';
 import { fetchAttachments, httpReason, type Open, type PassedFile, safeName } from './attachments.js';
 import type { CloudApi } from './cloud.js';
 import type { PersonFile, Waiting } from './api/person-files.js';
@@ -181,8 +182,19 @@ export function withPasses<M extends SlackFiles>(m: M, passes: Record<string, st
   };
 }
 
-/** The files of the messages held for the thread since its last turn. */
-export const heldFiles = (m: SlackFiles): PassedFile[] => (m.context ?? []).flatMap((c) => (c.ok ? (c.messages ?? []).flatMap((msg) => msg.slackFiles ?? []) : []));
+/**
+ * The files of the messages held for the thread since its last turn that are downloaded as the message arrives: the
+ * newest that fit `room` together, by the sizes Slack gave (one with none counts as the largest a download may be).
+ * Anyone in the thread can have a message held, forty of them, so what they attached is bounded here: by the
+ * directory's own bound, which the download does not apply to the files it was asked for.
+ */
+export function heldFiles(m: SlackFiles, room = LIMITS.dirBytes): PassedFile[] {
+  const all = (m.context ?? []).flatMap((c) => (c.ok ? (c.messages ?? []).flatMap((msg) => msg.slackFiles ?? []) : []));
+  let left = room;
+  const fits = all.toReversed().filter((f) => (left -= f.size ?? LIMITS.maxBytes) >= 0);
+  if (fits.length < all.length) log.info(`slack files: ${all.length - fits.length} of ${all.length} held files not downloaded: over ${room} bytes together`);
+  return fits.reverse();
+}
 
 /** The copy the upload reads, under `.sent/<id>/` with what it is (sent-copy.ts), so the re-drive on start finds it. */
 async function stage(file: string, cwd: string, meta: SentMeta): Promise<string> {

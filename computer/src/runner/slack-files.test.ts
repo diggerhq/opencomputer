@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { Waiting } from './api/person-files.js';
 import { type CloudApi, CloudError } from './cloud.js';
 import { sentDir } from './sent-copy.js';
-import { byPass, copyPersonFiles, personFiles } from './slack-files.js';
+import { byPass, copyPersonFiles, heldFiles, personFiles } from './slack-files.js';
 
 const SF = 'sf_cccccccccccccccc';
 const file = (id: string, over: Record<string, unknown> = {}) => ({
@@ -70,6 +70,18 @@ describe('byPass', () => {
     expect(() => open(file('F1', { url_private: 'https://files.slack.com/a' }))).toThrow('the platform sent no pass');
     expect(() => open(file('F1', { url_private: 'https://drive.google.com/a', url_private_download: undefined }))).toThrow('not kept in Slack but at drive.google.com');
     expect(() => open(file('F1', { url_private: undefined, url_private_download: undefined }))).toThrow('Slack gave no address');
+  });
+});
+
+describe('heldFiles', () => {
+  it('are the newest that fit the room together, a file of no stated size counting as the largest', () => {
+    const held = (id: string, size?: number) => ({ id, name: id, ...(size !== undefined && { size }) });
+    const m = { context: [{ url: '', ok: true, where: '', context: true, messages: [{ name: 'a', ts: '1', text: '', slackFiles: [held('F1', 60), held('F2', 30)] }, { name: 'b', ts: '2', text: '', slackFiles: [held('F3', 50), held('F4', 20)] }] }] };
+    expect(heldFiles(m as never, 1000).map((f) => f.id)).toEqual(['F1', 'F2', 'F3', 'F4']);
+    // Newest first for the room: F4, F3, then F2 fits where F1 does not.
+    expect(heldFiles(m as never, 100).map((f) => f.id)).toEqual(['F2', 'F3', 'F4']);
+    expect(heldFiles({ context: [{ ...m.context[0]!, messages: [{ name: 'a', ts: '1', text: '', slackFiles: [held('F5')] }] }] } as never, 100)).toEqual([]);
+    expect(heldFiles({ context: [{ ...m.context[0]!, ok: false }] } as never)).toEqual([]);
   });
 });
 
