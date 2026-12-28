@@ -13,6 +13,7 @@ import {
   type ResultRow,
   type Row,
   type ScheduleRow,
+  type SessionRow,
   type SettingsPatch,
   THREAD_DEPTH_MAX,
   derive,
@@ -329,19 +330,73 @@ export function createSurface(o: SurfaceOptions) {
     return chat === sid && made.has(sid) && !s.rows.session.has(sid) ? null : chat
   }
   const meeting = new Map<string, Promise<string | null>>()
-  // What was being written on the bot's page before its conversation was there goes on in the conversation's box.
-  function carryDraft(bot: string, chat: string) {
-    const typed = get().drafts[`t:${bot}`]
-    if (!typed || get().drafts[`t:${chat}`]) return
-    actions.setDraft(`t:${chat}`, typed)
-    actions.setDraft(`t:${bot}`, '')
+  // Why the caller has no conversation with a bot, as the server said it, and the bot's row then: asked again when
+  // the row has changed (a bot opened again), or when they next send.
+  const refusedBy = new Map<string, { why: Refused; row: SessionRow | undefined }>()
+  const noConversation = (bot: string) => {
+    const why = refusedBy.get(bot)?.why
+    return `Not sent: ${why ? sayFailure(why) : 'the bot could not be reached'}`
   }
-  function conversationWith(bot: string): Promise<string | null> {
+  // A composer's files, uploaded for another session, go up again for this one from the bytes this page holds.
+  // `kept`: the ones that did not, which stay where they were.
+  function uploadedFor(sid: string, ids: string[]) {
+    const again: string[] = []
+    const kept: string[] = []
+    for (const id of ids) {
+      const blob = blobs.get(id)
+      if (!blob) {
+        kept.push(id)
+        continue
+      }
+      try {
+        const next = client.attach(sid, blob)
+        blobs.set(next.id, blob)
+        again.push(next.id)
+        void client.removeAttachment(id)
+      } catch (e) {
+        kept.push(id)
+        const name = (blob as File).name || 'A file'
+        toast({
+          text: `${name} was not sent: ${e instanceof Refused ? sayFailure(e) : 'something went wrong'}`,
+          tone: 'error',
+        })
+      }
+    }
+    return { again, kept }
+  }
+  const joined = (...texts: (string | undefined)[]) =>
+    texts.filter((t) => t?.trim()).join('\n\n')
+  // What was being written on the bot's page before its conversation was there, words and files, goes on in the
+  // conversation's box.
+  function carryDraft(bot: string, chat: string) {
+    const from = `t:${bot}`
+    const to = `t:${chat}`
+    const typed = get().drafts[from]
+    if (typed) {
+      actions.setDraft(to, joined(get().drafts[to], typed))
+      actions.setDraft(from, '')
+    }
+    const files = get().draftAttachments[from]
+    if (files?.length) {
+      const { again, kept } = uploadedFor(chat, files)
+      setDraftAttachments(to, [...(get().draftAttachments[to] ?? []), ...again])
+      setDraftAttachments(from, kept)
+    }
+  }
+  // `again`: asked of the server even when it refused before.
+  function conversationWith(
+    bot: string,
+    again = false,
+  ): Promise<string | null> {
     // By the rows' own word, not `chatOf`: a bot just made has no row yet, and would pass for a thread.
     const have = derive.conversationOf(ixOf(get().rows), bot, me)?.id
     if (have) return Promise.resolve(have)
     let p = meeting.get(bot)
     if (p) return p
+    const refused = refusedBy.get(bot)
+    if (refused && !again && refused.row === get().rows.session.get(bot))
+      return Promise.resolve(null)
+    refusedBy.delete(bot)
     p = (async () => {
       try {
         const c = await client.bots.conversations.open(bot, 'me')
@@ -349,13 +404,48 @@ export function createSurface(o: SurfaceOptions) {
         addUnder((await client.read<{ rows: Row[] }>(`/work/threads/${encodeURIComponent(c.sessionId)}`)).rows)
         return c.sessionId
       } catch (e) {
-        // A refusal stands until the page is loaded again; anything else is asked again.
-        if (!(e instanceof Refused)) meeting.delete(bot)
+        if (e instanceof Refused)
+          refusedBy.set(bot, { why: e, row: get().rows.session.get(bot) })
         return null
+      } finally {
+        meeting.delete(bot)
       }
     })()
     meeting.set(bot, p)
     return p
+  }
+  // The caller's first message to a bot waits for their conversation with it to be made. One at a time for a bot:
+  // the box it was written in is emptied when the message is taken, so a second Enter has nothing to send twice,
+  // and what it held is back in `back`'s box when the conversation cannot be had.
+  const first = new Set<string>()
+  async function sendFirst(
+    bot: string,
+    input: string,
+    opt: { now?: boolean; draftKey?: string; back: string },
+  ) {
+    if (first.has(bot)) return
+    first.add(bot)
+    const held = `first:${bot}`
+    if (opt.draftKey) {
+      setDraftAttachments(held, get().draftAttachments[opt.draftKey] ?? [])
+      setDraftAttachments(opt.draftKey, [])
+      actions.setDraft(opt.draftKey, '')
+    }
+    const chat = await conversationWith(bot, true)
+    first.delete(bot)
+    if (chat) {
+      // The held files were uploaded for another session: the send takes them to the conversation.
+      actions.send(chat, input, { now: opt.now, draftKey: held })
+      setDraftAttachments(held, [])
+      return
+    }
+    actions.setDraft(opt.back, joined(input, get().drafts[opt.back]))
+    setDraftAttachments(opt.back, [
+      ...(get().draftAttachments[held] ?? []),
+      ...(get().draftAttachments[opt.back] ?? []),
+    ])
+    setDraftAttachments(held, [])
+    toast({ text: noConversation(bot), tone: 'error' })
   }
 
   // ---- where the person is ----
@@ -926,20 +1016,15 @@ export function createSurface(o: SurfaceOptions) {
       }
       made.add(bot)
       const key = `t:${bot}`
-      actions.setDraft(key, input)
       setDraftAttachments(key, get().draftAttachments.new ?? [])
       actions.setDraft('new', '')
       setDraftAttachments('new', [])
       set({ startSession: null, startSettings: {}, startBot: false })
       makingBot = false
       sync()
+      const sent = sendFirst(bot, input, { draftKey: key, back: key })
       go({ ...NOWHERE, thread: bot }, { started: true, replace: opt?.replace })
-      const chat = await conversationWith(bot)
-      if (chat) {
-        actions.send(chat, input, { draftKey: key })
-        // Opening the page may have carried the words to the conversation's box already.
-        if (get().drafts[`t:${chat}`] === input) actions.setDraft(`t:${chat}`, '')
-      } else toast({ text: 'Not sent: the bot could not be reached', tone: 'error' })
+      await sent
     },
     // Elsewhere (work 182): the person says only that it is not for this thread, and their actor finds
     // where it goes. They stay where they are, and so does what they wrote, saying where it went: the `route` op (store/routes.ts).
@@ -969,9 +1054,10 @@ export function createSurface(o: SurfaceOptions) {
       const chat = chatIn(get(), to)
       // No one writes in the bot's own thread: when the conversation cannot be had, what was written stays in the box.
       if (!chat)
-        return void conversationWith(to).then((c) =>
-          c ? actions.send(c, input, opt) : toast({ text: 'Not sent: the bot could not be reached', tone: 'error' }),
-        )
+        return void sendFirst(to, input, {
+          ...opt,
+          back: opt?.draftKey ?? `t:${to}`,
+        })
       const sid = chat
       const st = get().rows.session.get(sid)?.status
       const busy = st === 'running' || st === 'starting'
@@ -981,24 +1067,8 @@ export function createSurface(o: SurfaceOptions) {
       // holds. One it no longer holds (after a reload) stays in the box.
       const kept: string[] = []
       if (attachments && opt?.draftKey && sessionOf(opt.draftKey) !== sid) {
-        const again: string[] = []
-        for (const id of attachments) {
-          const blob = blobs.get(id)
-          if (!blob) {
-            kept.push(id)
-            continue
-          }
-          try {
-            const next = client.attach(sid, blob)
-            blobs.set(next.id, blob)
-            again.push(next.id)
-            void client.removeAttachment(id)
-          } catch (e) {
-            kept.push(id)
-            const name = (blob as File).name || 'A file'
-            toast({ text: `${name} was not sent: ${e instanceof Refused ? sayFailure(e) : 'something went wrong'}`, tone: 'error' })
-          }
-        }
+        const { again, kept: stay } = uploadedFor(sid, attachments)
+        kept.push(...stay)
         if (kept.length && !again.length && !input) return
         attachments = again.length ? again : undefined
         if (opt.draftKey === 'new' && !kept.length) set({ startSession: null })
@@ -1100,9 +1170,11 @@ export function createSurface(o: SurfaceOptions) {
     stop(sid: string) {
       settle(client.interrupt(sid))
     },
-    // The model, effort or mode of an open session (spec 19.1).
+    // The model, effort or mode of an open session (spec 19.1). A bot's model and effort are the bot's, and its conversations take them: asked of a conversation, the server
+    // refuses (`is_conversation`), so one's are set on its bot.
     setSettings(sid: string, settings: SettingsPatch) {
-      settle(client.settings(sid, settings))
+      const ix = ixOf(get().rows)
+      settle(client.settings((derive.isConversation(ix, sid) && ix.threads.get(sid)?.parentSession) || sid, settings))
     },
     // A secret goes to the session's sealed store, never through the
     // conversation; the agent's next message then closes its ask.

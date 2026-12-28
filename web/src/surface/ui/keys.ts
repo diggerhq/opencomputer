@@ -61,6 +61,11 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
     const sid = surface.get().loc.thread
     return sid ? surface.thread(sid) : undefined
   }
+  // The thread the page talks in: on a bot's page the reader's conversation, whose step is the one above the box.
+  const talkThread = () => {
+    const sid = talkOf(surface.get())
+    return sid ? surface.thread(sid) : undefined
+  }
   const move = (by: number) => {
     const rows = [
       ...root.querySelectorAll<HTMLElement>(
@@ -83,7 +88,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
     next.scrollIntoView({ block: 'nearest' })
   }
   const review = () => {
-    const t = openThread()
+    const t = talkThread()
     const r = t?.results.find((x) => x.type === 'pr' || x.type === 'changes')
     if (r) surface.openResult(r)
   }
@@ -156,7 +161,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
       },
       // Merge, while the thread offers it above the box (work 118, 189).
       '$mod+Shift+m': mod(() => {
-        const t = openThread()
+        const t = talkThread()
         const step = t && !t.done ? nextStep(t) : null
         if (step?.kind === 'merge') surface.merge(step.pull.id)
       }),
@@ -170,7 +175,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
           surface.setReviewMode(s.reviewMode === 'full' ? 'summary' : 'full')
       }),
       // Inspect (work 026, 4.4): every thread, raw, on the open one.
-      '$mod+i': mod(() => surface.host.inspect?.(surface.get().loc.thread)),
+      '$mod+i': mod(() => surface.host.inspect?.(talkOf(surface.get()))),
       '[': plain(() => surface.toggleList()),
       // The thread page's side column.
       ']': plain(() => surface.toggleSide()),

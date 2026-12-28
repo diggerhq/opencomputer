@@ -304,7 +304,7 @@ export function ThreadPane({ sid, sheet = false }: {
   const owner =
     thread.session.owner.id === me ? null : thread.session.owner.name
   const slack = thread.session.origin.slack
-  const settings = talk.session.settings
+  const settings = thread.session.settings
   const working = !lone && (status === 'running' || status === 'starting' || liveTurn)
 
   const next = lone ? null : nextStep(talk, turned, refused)
@@ -380,7 +380,7 @@ export function ThreadPane({ sid, sheet = false }: {
         <div className={cn(!phone && COMPOSER, 'mb-0 flex items-center gap-3 rounded-xl border py-1.5 pr-1.5 pl-4')} data-slot="own">
           <p className="text-muted-foreground text-meta min-w-0 flex-1">What {thread.title} did on its own: schedules, reports from its threads.</p>
           <Button size="sm" variant="outline" onClick={() => surface.closeOwn()}>
-            Back to the conversation
+            Back
           </Button>
         </div>
       ) : thread.standIn ? (
@@ -434,7 +434,8 @@ export function ThreadPane({ sid, sheet = false }: {
                   model: settings.model ?? undefined,
                   effort: settings.effort ?? undefined,
                 }}
-                onChange={(p) => surface.setSettings(cid, p)}
+                // A bot's model and effort are set on the bot, which its conversations take (design 028 4.1).
+                onChange={(p) => surface.setSettings(sid, p)}
               />
             )
           }

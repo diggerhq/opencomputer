@@ -30,10 +30,13 @@ export function sideOf(rows: Rows, thread: ThreadView, device: ResultRow | null,
     ...shown.flatMap((t) =>
       [...rows.result.values()]
         .filter((r) => r.sessionId === t.id && r.type !== 'device')
-        .map((result) => ({ result, from: nameOf(rows.session.get(t.id)) })),
+        // The reader's own conversation with a bot is the page's chat: what it made is listed as the bot's.
+        .map((result) => ({ result, from: t.id === chat ? null : nameOf(rows.session.get(t.id)) })),
     ),
   ].map((m) => ({ ...m, visible: visible(m.result) }))
-  const under = derive.childrenOf(ix, thread.id).length > 0
+  // The threads the column lists: a bot's conversations are not among them.
+  const listed = derive.threadsUnder(ix, thread.id)
+  const under = listed.open.length + listed.finished.length + listed.done.length > 0
   // A thing's Doc: one written, or room to write one on a top-level thread with threads under it. A bot starts from its own.
   const doc = thread.bot || rows.doc.has(thread.id) || (!thread.parent && (thread.thing || under))
   // The needs of the page's own chat are in front of the reader; the column lists them only beside others.
