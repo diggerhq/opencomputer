@@ -227,6 +227,28 @@ describe("the feed in the thread writer", () => {
     expect(world.shadow.some((c) => c.method === "chat.stopStream")).toBe(true);
   });
 
+  it.each([100, 800])("a stop crossing into a whole-only block after %i ms names both sides of the boundary", async (delay) => {
+    const world = new World();
+    world.open();
+    await world.append([asked]);
+    await world.stream("a", ["start of the reply "]);
+    await tick(delay);
+    const a = "start of the reply " + "x".repeat(54);
+    await world.append([
+      ev("message.completed", { blockId: "a", text: a }),
+      ev("message.completed", { blockId: "b", text: "OK" }),
+      done,
+    ]);
+    await tick(1000);
+    const writes = world.shadow.filter((r) => r.text_chars);
+    const earlier = writes.at(-2)!;
+    expect(earlier.last_item).toBe("a");
+    expect(writes.at(-1)).toMatchObject({
+      method: "chat.stopStream", first_item: "a", first_offset: earlier.last_offset, last_item: "b", last_offset: 2,
+    });
+    expect(world.shadow.reduce((n, r) => n + Number(r.text_chars ?? 0), 0)).toBe(a.length + 4);
+  });
+
   it("while the runner writes the thread, sends nothing and says each call it would have made, without its text", async () => {
     const world = new World();
     world.open();

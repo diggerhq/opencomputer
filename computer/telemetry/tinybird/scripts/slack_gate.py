@@ -94,7 +94,7 @@ ENDS = {
     "status": "working status",
     "other": "",
 }
-PARITY = ("turns", "calls", "order", "text")
+PARITY = ("turns", "calls", "appends", "order", "text")
 # Not compared: the writer uploads nothing in shadow and outbound files stay on the runner's path (029 4.8).
 APART = {"file": "not compared: the runner uploads, the shadow does not"}
 
@@ -215,11 +215,18 @@ def against_itself(first: tuple[str, str, str], second: tuple[str, str, str], pa
     out = [r for r in rows if r["event_name"] not in ("shadow.call", "thread.writer_claimed")]
 
     def blocks(of):
-        return list(dict.fromkeys(c["_data"]["last_item"] for c in of if c["_data"].get("last_item")))
+        return list(dict.fromkeys(item for c in of for item in (c["_data"].get("first_item"), c["_data"].get("last_item")) if item))
 
     def shape(of, names):
         rank = {name: i for i, name in enumerate(names)}
-        return [(d["method"], rank.get(d.get("last_item"))) for d in (c["_data"] for c in of)]  # not where a write was cut: the clock cuts it, so two runs differ
+        result = []
+        for call in of:
+            d = call["_data"]
+            part = (d["method"], rank.get(d.get("last_item")))
+            if part[0] == "chat.appendStream" and result and result[-1] == part:
+                continue
+            result.append(part)
+        return result
 
     def public(t):
         return t["_data"]["public_turn_id"]
@@ -241,6 +248,8 @@ def against_itself(first: tuple[str, str, str], second: tuple[str, str, str], pa
             d = c["_data"]
             at = d.get("requested_at", c["_at"]) - other["_at"] + mine["_at"]
             text = {"offset_unit": "shown", "last_item": same.get(d["last_item"], d["last_item"]), "last_offset": d.get("last_offset", 0)} if d.get("last_item") else {}
+            if text and d.get("first_item"):
+                text.update(first_item=same[d["first_item"]], first_offset=d.get("first_offset", 0))
             out.append({"schema_version": 1, "event_id": f"aa-{mine['event_id']}-{i}", "event_name": "shadow.call", "service_name": "gateway", "turn_id": "", "synthetic": mine.get("synthetic", False), "org_id": mine.get("org_id", ""), "surface": "slack",
                         "occurred_at": datetime.datetime.fromtimestamp(at / 1000, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:23], "session_key": mine["session_key"],
                         "data": json.dumps({"method": d.get("method"), "requested_at": at, "public_turn_id": mine["_data"]["public_turn_id"], **text})})

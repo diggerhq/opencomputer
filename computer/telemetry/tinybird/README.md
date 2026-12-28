@@ -113,6 +113,15 @@ the held suffix. For example, the fold can receive three units and send two. Onl
 writer `text_chars` exceeding that block’s last offset fails the count check. A write explicitly spanning
 blocks has no per-block count and contributes nothing to this lower bound.
 
+When a write crosses blocks, its positions start in the first block and end in the last.
+The writer includes text recovered at completion, even if the block arrived without a live delta.
+The two line breaks between adjacent text blocks count toward the write size but neither block’s offset.
+
+The 600 ms clock can split an append into two. For order and call counts, both A/A and shadow
+compare consecutive `chat.appendStream` calls ending in the same block as one run. The `appends`
+rows show the raw counts for runner and writer. A different block or intervening method starts another
+run. Every cut still contributes to the text comparison.
+
 The `text` lag averages the writer's added wait over the UTF-16 positions observed on both sides of a turn.
 Each pair of adjacent cuts contributes its width times the difference in request times of the writes
 covering those positions. The nearest covering offset wins even if a later write was requested earlier.

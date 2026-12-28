@@ -228,7 +228,24 @@ export class Feed {
   }
 
   /** Where the live text given to the fold ends: the block, and the characters of it so far. For what a call's text covers. */
-  at: { item: string; offset: number } | undefined;
+  private at: { item: string; offset: number } | undefined;
+  private first: { item: string; offset: number } | undefined;
+
+  private mark(item: string, offset: number) {
+    this.first ??= this.at ?? { item, offset: 0 };
+    this.at = { item, offset };
+  }
+
+  /** The next call can carry the tail of one block and the start of another. */
+  textSpan(chars: number) {
+    const last = this.at;
+    let first = this.first ?? last;
+    this.first = undefined;
+    // The boundary adds two line breaks outside both offsets. If the entire
+    // write fits in the new block, no part of that boundary was carried here.
+    if (last && first?.item !== last.item && chars <= last.offset) first = { item: last.item, offset: 0 };
+    return { first, last };
+  }
 
 
   /** The epoch and seq the stored state stands at. */
@@ -365,10 +382,11 @@ export class Feed {
   private fold(e: FedEvent): void {
     this.applied = e.seq;
     const d = e.data as { blockId?: string } | null;
+    if (e.type === "message.received" && e.turnId !== this.turn) this.first = this.at = undefined;
     if ((e.type === "message.completed" || e.type === "reasoning.completed") && d?.blockId) {
       // Its event has the block whole: text a lost delta left out is shown from it, so live text ends at its end.
       const whole = (d as { text?: unknown }).text;
-      if (this.blocks[d.blockId] !== undefined && typeof whole === "string") this.at = { item: d.blockId, offset: whole.length };
+      if (e.type === "message.completed" && typeof whole === "string" && whole.length) this.mark(d.blockId, whole.length);
       delete this.blocks[d.blockId];
       this.ended.add(d.blockId);
     }
@@ -416,7 +434,7 @@ export class Feed {
       const rest = data.text.slice(have - d.offset);
       if (!rest) return;
       this.blocks[id] = have + rest.length;
-      this.at = { item: id, offset: have + rest.length };
+      if (d.type === "message.delta") this.mark(id, have + rest.length);
       d = { ...d, data: { ...data, text: rest } };
     }
     for (const input of read(this.r, d, {})) this.show.give(input);
