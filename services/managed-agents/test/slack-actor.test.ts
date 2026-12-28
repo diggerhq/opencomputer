@@ -169,7 +169,7 @@ describe("the Slack actor: accept, the queue, turns", () => {
     await slackOf(org).accept(message({ text: "ask <@U0OTHER01> and <@UBOT>", ts: "220.1" }));
     await settled(org);
     expect((await turnOf("T1:C1:220.1")).named).toEqual({ people: { U1: "Person U1", U0OTHER01: "Person U0OTHER01" }, where: "#general" });
-    expect(await inSlack(org, (exec) => exec("SELECT id, label FROM channel"))).toEqual([{ id: "C1", label: "#general" }]);
+    expect(await inSlack(org, (exec) => exec("SELECT id, name FROM called ORDER BY id"))).toEqual([{ id: "C1", name: "#general" }, { id: "U0OTHER01", name: "Person U0OTHER01" }, { id: "U1", name: "Person U1" }]);
 
     // Someone only a held message mentions is named too.
     await inSlack(org, (exec) => exec("INSERT INTO session_context (key, user_id, ts, text, files, at) VALUES ('T1:C1:220.1', 'U2', '220.2', 'see @U0THIRD01', NULL, ?)", Date.now()));
@@ -185,7 +185,36 @@ describe("the Slack actor: accept, the queue, turns", () => {
     await settled(org);
     expect((await turnOf("T1:D9:221.1")).named).toMatchObject({ where: "a DM" });
     expect((await turnOf("T1:CRATE1:222.1")).named).toMatchObject({ where: "channel CRATE1" });
-    expect(await inSlack(org, (exec) => exec("SELECT id FROM channel"))).toEqual([{ id: "C1" }]);
+    expect(await inSlack(org, (exec) => exec("SELECT id FROM called WHERE id LIKE 'C%'"))).toEqual([{ id: "C1" }]);
+  });
+
+  it("goes without a name Slack is slow to say, its status shown, and has it for the next message", async () => {
+    const org = "org_slow_names";
+    await linked(org);
+    const answers: (() => void)[] = [];
+    const calls = await recordSlack(org, (method, body) => {
+      if (method === "users.info" && body.user === "U1") return { ok: true, user: { id: "U1", team_id: "T1", real_name: "Ana" } };
+      if (method === "users.info") return new Promise((resolve) => answers.push(() => resolve({ ok: true, user: { id: body.user, team_id: "T1", real_name: "Bo" } })));
+      if (method === "conversations.info") return new Promise((resolve) => answers.push(() => resolve({ ok: true, channel: { id: "C1", name: "eng" } })));
+      return undefined;
+    });
+    const log = logOf(await sessionIdFor("T1:C1:225.1"));
+    const named = async () => ((await callsOf(log)).at(-1)!.args[1] as { body: { slack: { named: unknown } } }).body.slack.named;
+    await slackOf(org).accept(message({ text: "ask <@U0OTHER01>", ts: "225.1" }));
+    for (let i = 0; i < 100 && !(await callsOf(log)).length; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    // Slack has still not answered.
+    expect(answers).toHaveLength(2);
+    expect(await named()).toEqual({ people: { U1: "Ana" }, where: "channel C1" });
+    const asked = (await calls()).map(([method, body]) => `${method} ${body.user ?? body.status ?? ""}`);
+    expect(asked).toContain("agents.sessions.setStatus processing");
+    // The member check and the names ask for the sender once between them; the other is `registerPerson`'s, behind the message.
+    expect(asked.filter((call) => call === "users.info U1")).toHaveLength(2);
+
+    await inSlack(org, () => answers.forEach((answer) => answer()));
+    await slackOf(org).accept(message({ text: "and <@U0OTHER01>?", ts: "225.2", thread: "225.1" }));
+    await settled(org);
+    expect(await named()).toEqual({ people: { U1: "Ana", U0OTHER01: "Bo" }, where: "#eng" });
+    expect((await calls()).filter(([method]) => method === "users.info" || method === "conversations.info")).toEqual([]);
   });
 
   it("goes on in a thread Computer ran before tracks and threads, unmentioned, and no other", async () => {
@@ -673,7 +702,7 @@ describe("the Slack actor: install, unlink, import", () => {
 
 /** Slack's Web API replaced inside the object: each call recorded, answered by `answer` (default: ok, a DM channel D1). */
 type Recorded = [string, any][];
-async function recordSlack(org: string, answer?: (method: string, body: Record<string, unknown>) => Record<string, unknown> | undefined): Promise<() => Promise<Recorded>> {
+async function recordSlack(org: string, answer?: (method: string, body: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>> | undefined): Promise<() => Promise<Recorded>> {
   const inside = <T>(fn: (instance: any) => T) => runInDurableObject(slackOf(org), fn as never) as Promise<T>;
   await inside((instance) => {
     instance.recorded = [];

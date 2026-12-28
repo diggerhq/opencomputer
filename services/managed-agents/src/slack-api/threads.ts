@@ -222,6 +222,8 @@ interface Channel {
 export class ThreadAccess {
   private own?: { host: string; teamId: string };
   private readonly users = new Map<string, User>();
+  /** Being asked now: two that need the same person ask once. */
+  private readonly asking = new Map<string, Promise<User>>();
 
   constructor(
     private readonly slack: Slack,
@@ -387,6 +389,15 @@ export class ThreadAccess {
   private async user(id: string): Promise<User> {
     const cached = this.users.get(id);
     if (cached && Date.now() - cached.at < USERS_TTL_MS) return cached;
+    let asked = this.asking.get(id);
+    if (!asked) {
+      asked = this.askUser(id).finally(() => this.asking.delete(id));
+      this.asking.set(id, asked);
+    }
+    return asked;
+  }
+
+  private async askUser(id: string): Promise<User> {
     const r = await this.slack("users.info", { user: id });
     const u = r.ok ? r.user : undefined;
     if (!u) throw new Error(`users.info failed: ${r.error ?? "no user"}`);

@@ -26,15 +26,6 @@ export const threads = {
   },
 };
 
-export const channels = {
-  labelOf(sql: Sql, id: string): { label: string; at: number } | undefined {
-    return sql.exec<{ label: string; at: number }>("SELECT label, at FROM channel WHERE id = ?", id)[0];
-  },
-  put(sql: Sql, id: string, label: string): void {
-    sql.exec("INSERT INTO channel (id, label, at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET label = excluded.label, at = excluded.at", id, label, Date.now());
-  },
-};
-
 export const links = {
   memberOf(sql: Sql, slackUser: string): string | undefined {
     return sql.exec<{ member: string }>("SELECT member FROM link WHERE slack_user = ?", slackUser)[0]?.member;
