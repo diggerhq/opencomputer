@@ -198,16 +198,39 @@ describe("dispatch", () => {
       const old = [d.create("a", post("a", "one"), 1), d.once(append("m1", " old"), 1)];
       const next = d.create("a", post("a", "one"), 2);
       expect(await Promise.all(old)).toEqual([{ type: "stale" }, { type: "stale" }]);
-      expect(await next).toEqual({ type: "done", id: "m1" });
+      expect(await next).toEqual({ type: "done", id: "m1", earlier: true });
       expect(thread.calls).toEqual(["post"]);
       expect(thread.texts).toEqual(["one"]);
+    });
+  });
+
+  it("what goes beside the queue holds nothing back: a status only while it is the latest, long work until it is through", async () => {
+    await withThread("beside", async (sql, thread) => {
+      const d = thread.dispatch(sql);
+      await d.create("a", post("a", "one"), 1);
+      let latest = 1;
+      thread.faults = { update: ["lost"] };
+      thread.during = () => void (latest = 2);
+      const said = [d.aside(update("m1", "old"), 1, () => latest === 1), d.aside(update("m1", "new"), 1, () => latest === 2)];
+      expect(await Promise.all(said)).toEqual([{ type: "done" }, { type: "done" }]);
+      expect(thread.calls).toEqual(["post", "update", "update"]);
+      expect(thread.texts).toEqual(["new"]);
+
+      let tries = 0;
+      let through = (_: Reply) => {};
+      const work = d.apart(() => (++tries === 1 ? Promise.resolve({ did: "unknown", code: "transport" }) : new Promise((resolve) => void (through = resolve))), 1);
+      await d.create("b", post("b", "two"), 1);
+      expect(thread.texts).toEqual(["new", "two"]);
+      through({ did: "done", id: "F1" });
+      expect(await work).toEqual({ type: "done", id: "F1" });
+      expect(tries).toBe(2);
     });
   });
 
   it("an owed post takes its turn in the queue; a limited or lost one waits in its row, not in the queue", async () => {
     await withThread("owed", async (sql, thread) => {
       const d = thread.dispatch(sql);
-      const run = (now: number) => owed.run(sql, (_call, body) => d.owed((body as { call: Call }).call, (body as { key?: string }).key), now, () => undefined);
+      const run = (now: number) => owed.run(sql, (_call, body) => d.owed((body as { call: Call }).call, (body as { key?: string }).key).then(() => {}), now, () => undefined);
       const owe = (key: string, text: string) => owed.add(sql, { group: "posts", call: "post", body: { key, call: post(key, text) }, at: 0, schedule: [1_000, 1_000, 1_000] });
       owe("n1", "notice");
       const running = run(Date.now());
@@ -223,6 +246,9 @@ describe("dispatch", () => {
       await run(Date.now() + 5_000);
       expect(thread.texts).toEqual(["notice", "answer goes on", "second"]);
       expect(owed.pending(sql, "posts")).toBe(false);
+
+      thread.faults = { post: ["refuse"] };
+      expect(await d.owed(post("n3", "never"), "n3")).toBe("channel_not_found");
     });
   });
 });

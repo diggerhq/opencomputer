@@ -1,5 +1,3 @@
-import { DatabaseSync } from "node:sqlite";
-
 import { describe, expect, it, vi } from "vitest";
 
 import { threadWriterOf, type ActorEnv } from "../src/actors/addresses.js";
@@ -8,31 +6,7 @@ import { STEPS, advance, bind, holds, read } from "../src/actors/thread-writer/s
 import { migrate } from "../src/durable/migrations.js";
 import { owed } from "../src/durable/outbox.js";
 import type { Sql } from "../src/durable/sql.js";
-
-/** `Sql` over node:sqlite, with a transaction that rolls back on a throw as a Durable Object's does. */
-function sqlite(): Sql {
-  const db = new DatabaseSync(":memory:");
-  return {
-    exec: <T>(query: string, ...params: unknown[]) => {
-      const statement = db.prepare(query);
-      if (/^\s*SELECT/i.test(query) || /RETURNING/i.test(query)) return statement.all(...(params as never[])) as T[];
-      statement.run(...(params as never[]));
-      return [];
-    },
-    transaction: (fn) => {
-      db.exec("BEGIN");
-      try {
-        const out = fn();
-        db.exec("COMMIT");
-        return out;
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
-    },
-    arm: () => {},
-  };
-}
+import { sqlite } from "./fixtures/sqlite.js";
 
 const thread = { team: "T1", channel: "C1", ts: "1700000000.000100" };
 const open = (over: Partial<ThreadOpen> = {}): ThreadOpen => ({ org: "org_1", session: "ses_a", surface: { id: "sf_1", thread }, epoch: 1, ...over });

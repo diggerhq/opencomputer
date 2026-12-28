@@ -1,0 +1,316 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Heard } from "../../../computer/contracts/slack/thread-fold.js";
+import { fresh, sender, Show, type Saved, type ShowInput } from "../src/actors/thread-writer/show.js";
+import { named, SlackPlace } from "../src/actors/thread-writer/slack-thread.js";
+import { SlackApiError, type slackRequest } from "../src/channels/slack-api.js";
+import { Dispatch, dispatchTable } from "../src/durable/dispatch.js";
+import { sqlite } from "./fixtures/sqlite.js";
+
+/**
+ * The thread writer from the fold to Slack (work 211, S6), over a Slack that keeps what lands. Whatever happens to a
+ * call, or to the object, the thread ends holding what the log holds, once. The log's text is numbered words, so
+ * a word lost, doubled or out of place shows.
+ */
+
+type Fault = "limit" | "lost" | "dropped" | "evict" | "newer";
+type Args = Record<string, any>; // biome-ignore lint/suspicious/noExplicitAny: Slack's arguments, as they come
+interface Message {
+  ts: string;
+  user: string;
+  text: string;
+  blocks: unknown[];
+  metadata?: unknown;
+  files?: { id: string; title: string }[];
+  open: boolean;
+}
+
+const START = Date.parse("2026-12-28T12:00:00Z");
+const thread = { team: "T1", channel: "C1", ts: `${START / 1_000 - 60}.000100` };
+
+class FakeSlack {
+  messages: Message[] = [];
+  uploads: string[] = [];
+  calls: string[] = [];
+  faults: Record<string, (Fault | undefined)[]> = {};
+  /** What a fault other than an answer does. */
+  on: Record<"evict" | "newer", () => void> = { evict: () => {}, newer: () => {} };
+  private n = 0;
+
+  /** The API as one instance of the object reaches it: once it is gone nothing it sends arrives and it hears nothing. */
+  reach(alive: () => boolean): { request: typeof slackRequest; fetch: typeof fetch } {
+    const never = new Promise<never>(() => {});
+    const call = async (method: string, land: () => Record<string, unknown>) => {
+      if (!alive()) return never;
+      this.calls.push(method);
+      const fault = this.faults[method]?.shift();
+      if (fault === "limit") throw new SlackApiError(method, "rejected", "ratelimited", { retryAfterMs: 7_000 });
+      if (fault === "dropped") throw new SlackApiError(method, "uncertain", "transport");
+      const answer = land();
+      if (fault === "evict" || fault === "newer") this.on[fault]();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      if (!alive()) return never;
+      if (fault === "lost") throw new SlackApiError(method, "uncertain", "request_timeout");
+      return answer;
+    };
+    return {
+      request: (_token, method, args) => call(method, () => this.land(method, args)),
+      fetch: async (url, init) => {
+        const bytes = await new Response(init?.body).text();
+        await call("upload", () => (this.uploads.push(`${String(url)}:${bytes}`), {}));
+        return new Response("OK");
+      },
+    };
+  }
+
+  private land(method: string, args: Args): Record<string, unknown> {
+    const no = (code: string) => new SlackApiError(method, "rejected", code);
+    const make = (m: Partial<Message>) => {
+      const made = { ts: `${Math.floor(Date.now() / 1_000)}.${String(++this.n).padStart(6, "0")}`, user: "UBOT", text: "", blocks: [], open: false, ...m };
+      this.messages.push(made);
+      return { ts: made.ts };
+    };
+    const said = (chunks: Args[] = []) => chunks.flatMap((c) => (c.type === "markdown_text" ? [c.text] : [])).join("");
+    const at = this.messages.find((m) => m.ts === args.ts);
+    switch (method) {
+      case "chat.startStream":
+        return make({ text: said(args.chunks), blocks: args.chunks.filter((c: Args) => c.type !== "markdown_text"), open: true });
+      case "chat.appendStream":
+      case "chat.stopStream":
+        if (!at?.open) throw no("message_not_in_streaming_state");
+        at.text += said(args.chunks);
+        if (method === "chat.stopStream") at.open = false;
+        return {};
+      case "chat.postMessage":
+        return make({ blocks: args.blocks, metadata: args.metadata });
+      case "chat.update":
+        if (!at) throw no("message_not_found");
+        if (at.open) throw no("streaming_state_conflict");
+        at.text = "";
+        at.blocks = args.blocks;
+        return {};
+      case "chat.delete":
+        if (!at) throw no("message_not_found");
+        this.messages = this.messages.filter((m) => m !== at);
+        return {};
+      case "conversations.replies":
+        return { messages: this.messages.filter((m) => Number(m.ts) >= Number(args.oldest)), has_more: false };
+      case "files.getUploadURLExternal":
+        return { upload_url: `https://files.test/${++this.n}`, file_id: `F${this.n}` };
+      case "files.completeUploadExternal":
+        return make({ files: args.files });
+      default:
+        return {};
+    }
+  }
+
+  /** What a person reads, message by message: the words, and the files' titles. */
+  get shown(): string[] {
+    return this.messages.map((m) => `${m.text} ${JSON.stringify(m.blocks).replaceAll("\\n", " ")} ${(m.files ?? []).map((f) => f.title).join(" ")}`.match(/\b(w\d+|[\w-]+\.png|notice)\b/g)?.join(" ") ?? "");
+  }
+}
+
+type Entry = { log: ShowInput } | { delta: ShowInput };
+let words = 0;
+const record = (r: Heard): ShowInput => ({ type: "record", turn: "trn_1", record: r });
+/** One answer of the model: its deltas, then the event that holds it whole. */
+function says(count: number): Entry[] {
+  const deltas = Array.from({ length: count }, () => `w${++words} `);
+  return [
+    { log: record({ t: "request", phase: "first_token" }) },
+    ...deltas.map((delta): Entry => ({ delta: record({ t: "live", kind: "text", id: "b", delta }) })),
+    { log: record({ t: "text", delta: deltas.join("") }) },
+  ];
+}
+const file = (name: string): Entry => ({ log: record({ t: "file", shared: { attachment: { id: `at_${name}`, name, bytes: 5 }, caption: null, title: null, alt: null } }) });
+const asked: Entry = { log: { type: "message", turn: "trn_1", person: "U1", addressed: true } };
+const ended: Entry = { log: record({ t: "turn_ended", reason: "done" }) };
+
+/** The object and what it leaves in storage: evicted, the next one goes on from what was kept. */
+class Thread {
+  slack = new FakeSlack();
+  sql = sqlite();
+  found: string[] = [];
+  evictions = 0;
+  stored = true;
+  private generation = 1;
+  private kept: { saved: string; cursor: number } = { saved: JSON.stringify(fresh({ session: { cwd: "/w", mode: "default" } })), cursor: 0 };
+  private instance = 0;
+  private place!: SlackPlace;
+  private shows: Show[] = [];
+  private show!: Show;
+  dispatch!: Dispatch;
+  /** The one before went inside a block: its text comes whole with the event. */
+  private missed = false;
+
+  constructor() {
+    dispatchTable(this.sql);
+    this.slack.on = {
+      evict: () => {
+        this.evictions += 1;
+        this.begin();
+        this.hold();
+      },
+      newer: () => {
+        this.generation += 1;
+        this.hold();
+      },
+    };
+    this.begin();
+    this.hold();
+  }
+
+  /** An instance of the object. The one before it ends where it was: it sends, hears and writes nothing more. */
+  private begin() {
+    const mine = ++this.instance;
+    const alive = () => this.instance === mine;
+    for (const show of this.shows.splice(0)) show.end();
+    const sql = { exec: (query: string, ...args: unknown[]) => (alive() ? this.sql.exec(query, ...args) : []) } as typeof this.sql;
+    const slack: SlackPlace = new SlackPlace({ thread, bot: async () => ({ token: "t", user: "UBOT" }), taken: (id) => dispatch.made(id), ...this.slack.reach(alive) });
+    const dispatch: Dispatch = new Dispatch(sql, {
+      call: (call) => slack.call(call),
+      find: (key, call, since) => slack.find(key, call, since),
+      holds: (g) => g === this.generation,
+      recovered: (what) => void this.found.push(what),
+      sleep: (ms) => new Promise((resolve) => setTimeout(() => alive() && resolve(), ms)),
+    });
+    dispatch.ahead();
+    this.dispatch = dispatch;
+    this.place = slack;
+  }
+
+  /** A holder of the thread: it takes up what was kept. */
+  private hold() {
+    const send = sender({
+      dispatch: this.dispatch,
+      slack: this.place,
+      thread,
+      session: () => ({ id: "ses_a", title: "Work", starter: "U1" }),
+      generation: this.generation,
+      stored: async () => (this.stored ? new Response("bytes").body : null),
+    });
+    this.show = new Show(JSON.parse(this.kept.saved) as Saved, { send });
+    this.shows.push(this.show);
+    this.missed = true;
+  }
+
+  /** The log as the feed gives it, `ms` apart; then time for all of it to end. */
+  async play(entries: Entry[], ms = 90): Promise<string[]> {
+    const log = entries.flatMap((e) => ("log" in e ? [e.log] : []));
+    this.missed = false;
+    for (let i = 0, given = 0; i < entries.length; i++) {
+      const entry = entries[i]!;
+      if ("delta" in entry) {
+        if (!this.missed) this.show.give(entry.delta);
+      } else {
+        given += 1;
+        this.upTo(log, given);
+      }
+      await vi.advanceTimersByTimeAsync(ms);
+      this.upTo(log, given);
+    }
+    // An instance made meanwhile is given what the log holds past what was kept.
+    for (let s = 0; s < 900; s += 10) {
+      await vi.advanceTimersByTimeAsync(10_000);
+      this.upTo(log, log.length);
+    }
+    const [open, out] = [this.slack.messages.filter((m) => m.open).length, this.show.saved().calls.length];
+    return [...this.slack.shown.filter((m) => m), ...(open ? [`${open} still streaming`] : []), ...(out ? [`${out} calls out`] : [])];
+  }
+
+  private upTo(log: ShowInput[], cursor: number) {
+    while (this.kept.cursor < cursor) {
+      const show = this.show;
+      show.give(log[this.kept.cursor]!);
+      this.missed = false;
+      if (show !== this.show) continue; // gone inside the step: nothing of it was kept
+      this.kept = { saved: JSON.stringify(show.saved()), cursor: this.kept.cursor + 1 };
+    }
+  }
+}
+
+const w = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `w${from + i}`).join(" ");
+
+beforeEach(() => {
+  words = 0;
+  vi.useFakeTimers({ now: START, toFake: ["Date", "setTimeout", "clearTimeout"] });
+});
+afterEach(() => void vi.useRealTimers());
+
+describe("a thread, from the log to Slack", () => {
+  it("shows a turn's text as it comes, and a file below what came before it", async () => {
+    const t = new Thread();
+    expect(await t.play([asked, ...says(20), file("a.png"), ...says(20), ended])).toEqual([w(1, 20), "a.png", w(21, 40)]);
+    expect(t.slack.calls.filter((c) => c === "chat.appendStream").length).toBeGreaterThan(2);
+    expect(t.slack.calls).not.toContain("conversations.replies");
+  });
+
+  const turn = () => [asked, ...says(20), file("a.png"), ...says(20), ended];
+  const methods = ["chat.startStream", "chat.appendStream", "chat.stopStream", "files.getUploadURLExternal", "upload", "files.completeUploadExternal", "agents.sessions.setStatus"];
+  for (const [fault, says] of [
+    ["limit", "is rate limited"],
+    ["lost", "lands and its answer is lost"],
+    ["dropped", "never arrives and nothing says so"],
+    ["evict", "lands and the object is gone before the answer"],
+    ["newer", "is out when another generation takes the thread"],
+  ] as const) {
+    for (const method of methods) {
+      it(`${method} ${says}`, async () => {
+        const t = new Thread();
+        t.slack.faults = { [method]: [fault] };
+        const got = await t.play(turn());
+        // A file held up goes below what the agent wrote meanwhile, as one whose upload is slow does today.
+        expect(got.filter((m) => m !== "a.png")).toEqual([w(1, 20), w(21, 40)]);
+        expect([1, 2]).toContain(got.indexOf("a.png"));
+        expect(got).toHaveLength(3);
+        expect(t.slack.faults[method]).toEqual([]);
+      });
+    }
+  }
+
+  it("a file whose bytes are not stored yet waits, and what follows it does not", async () => {
+    const t = new Thread();
+    t.stored = false;
+    setTimeout(() => void (t.stored = true), 30_000);
+    expect(await t.play(turn())).toEqual([w(1, 20), w(21, 40), "a.png"]);
+  });
+
+  it("a post of the platform's own goes between, once", async () => {
+    const t = new Thread();
+    t.slack.faults = { "chat.postMessage": ["lost"] };
+    const call = named({ method: "chat.postMessage", args: { channel: "C1", thread_ts: thread.ts, blocks: ["notice"] } }, "post:n");
+    const post = () => t.dispatch.owed(call, "post:n");
+    const first = expect(post()).rejects.toThrow("request_timeout");
+    setTimeout(() => void post(), 10_000);
+    expect(await t.play(turn())).toEqual(["notice", w(1, 20), "a.png", w(21, 40)]);
+    await first;
+  });
+
+  it("any run of faults, seeded: the thread ends holding what the log holds, once", async () => {
+    const wrong: string[] = [];
+    const [from, to] = (process.env.SEEDS ?? "1-200").split("-").map(Number) as [number, number];
+    for (let seed = from; seed <= to; seed++) {
+      let x = seed;
+      const random = () => ((x = (Math.imul(x ^ (x >>> 15), 2_246_822_519) + 0x9e3779b9) | 0) >>> 0) / 2 ** 32;
+      words = 0;
+      const t = new Thread();
+      const kinds: Fault[] = ["limit", "lost", "dropped", "evict", "newer"];
+      // At most two tries of a call end in doubt: after a third the writer gives up, by design.
+      const faulty = () => {
+        let doubts = 0;
+        return Array.from({ length: 6 }, () => {
+          const fault = random() < 0.3 ? kinds[Math.floor(random() * kinds.length)] : undefined;
+          return fault && ["limit", "lost", "dropped"].includes(fault) && ++doubts > 2 ? undefined : fault;
+        });
+      };
+      t.slack.faults = Object.fromEntries(methods.map((m) => [m, faulty()]));
+      const faults = JSON.stringify(t.slack.faults);
+      const got = await t.play([asked, ...says(20), file("a.png"), ...says(20), file("b.png"), ...says(5), ended]);
+      const files = got.filter((m) => m.endsWith(".png"));
+      const below = (name: string, word: string) => got.indexOf(name) > got.findIndex((m) => m.split(" ").includes(word));
+      const right = got.filter((m) => !files.includes(m)).join(" ") === w(1, 45) && files.length === 2 && below("a.png", "w20") && below("b.png", "w40");
+      if (!right) wrong.push(`${seed}: ${got.join(" | ")}\n   ${faults}`);
+    }
+    expect(wrong).toEqual([]);
+  }, 30_000);
+});

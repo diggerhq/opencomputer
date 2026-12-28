@@ -512,6 +512,7 @@ export default defineConfig({
             "test/computer-disk-growth.test.ts",
             "test/deployment-region.test.ts",
             "test/thread-writer.test.ts",
+            "test/thread-writer-show.test.ts",
             "test/session-runtime-selection.test.ts",
             "test/egress-exit.test.ts",
             "test/egress-exits.test.ts",

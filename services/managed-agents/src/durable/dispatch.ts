@@ -14,7 +14,8 @@
 // One call is out at a time, whichever kind. A rate limit holds the queue until the time it names: the call
 // was not taken, and what follows must not overtake it. The queue is in memory: an actor that is evicted
 // loses the calls nobody stored, and its caller derives them again. `aside` is for what has no place in the
-// order (a status): it goes beside the queue, so that it holds nothing back.
+// order (a status): it goes beside the queue, so that it holds nothing back. `apart` is for long work whose result
+// a later call needs (a file's bytes): beside the queue too, and beside each other.
 
 import { RetryAfter } from "./outbox.js";
 import type { Sql } from "./sql.js";
@@ -76,6 +77,15 @@ interface Created {
   id: string | null;
 }
 
+/** An attempt that may be made again after a lost answer, a bounded number of times. */
+function repeatable(attempt: () => Promise<Reply>): () => Promise<Reply> {
+  let lost = 0;
+  return async () => {
+    const reply = await attempt();
+    return reply.did === "unknown" && ++lost >= REPEATS ? { did: "refused", code: reply.code } : reply;
+  };
+}
+
 /** Make one per actor and keep it: the order is held in it. */
 export class Dispatch {
   private tail: Promise<unknown> = Promise.resolve();
@@ -116,11 +126,7 @@ export class Dispatch {
   }
 
   repeat(call: Call, generation: number): Promise<Outcome> {
-    let lost = 0;
-    return this.held(generation, async () => {
-      const reply = await this.send(call);
-      return reply.did === "unknown" && ++lost >= REPEATS ? { did: "refused", code: reply.code } : reply;
-    });
+    return this.held(generation, repeatable(() => this.send(call)));
   }
 
   once(call: Call, generation: number): Promise<Outcome> {
@@ -129,21 +135,14 @@ export class Dispatch {
 
   /** A repeatable call beside the queue, after the asides before it; tried only while it is still `wanted`. */
   aside(call: Call, generation: number, wanted: () => boolean): Promise<Outcome> {
-    const attempt = async (): Promise<Outcome> => {
-      for (let lost = 0; ; ) {
-        if (!this.outside.holds(generation)) return { type: "stale" };
-        if (!wanted()) return { type: "done" };
-        const reply = await this.send(call);
-        if (!this.outside.holds(generation)) return { type: "stale" };
-        if (reply.did === "done") return { type: "done" };
-        if (reply.did === "refused") return { type: "failed", code: reply.code };
-        if (reply.did === "unknown" && lost + 1 >= REPEATS) return { type: "failed", code: reply.code };
-        await this.sleep(reply.did === "limited" ? reply.ms : AGAIN_MS[lost++]!);
-      }
-    };
-    const result = this.asides.then(attempt);
+    const result = this.asides.then(() => this.tries(generation, repeatable(async () => (wanted() ? this.send(call) : { did: "done" }))));
     this.asides = result.catch(() => undefined);
     return result;
+  }
+
+  /** `work` can be done again from its start: what a try that was lost left behind shows nowhere. */
+  apart(work: () => Promise<Reply>, generation: number): Promise<Outcome> {
+    return this.tries(generation, repeatable(work));
   }
 
   /**
@@ -175,19 +174,21 @@ export class Dispatch {
     this.sql.exec("DELETE FROM _created WHERE id IS NOT NULL AND at < ?", before);
   }
 
-  /** Try until it is over, in the queue, under the generation before each try and after it. */
   private held(generation: number, attempt: () => Promise<Reply & { earlier?: true }>, once = false): Promise<Outcome> {
-    return this.queued(async () => {
-      for (let lost = 0; ; ) {
-        if (!this.outside.holds(generation)) return { type: "stale" };
-        const reply = await attempt();
-        if (!this.outside.holds(generation)) return { type: "stale" };
-        if (reply.did === "done") return { type: "done", ...(reply.id === undefined ? {} : { id: reply.id }), ...(reply.earlier ? { earlier: true } : {}) };
-        if (reply.did === "refused") return { type: "failed", code: reply.code };
-        if (reply.did === "unknown" && once) return { type: "unknown" };
-        await this.sleep(reply.did === "limited" ? reply.ms : AGAIN_MS[Math.min(lost++, AGAIN_MS.length - 1)]!);
-      }
-    });
+    return this.queued(() => this.tries(generation, attempt, once));
+  }
+
+  /** Try until it is over, under the generation before each try and after it. */
+  private async tries(generation: number, attempt: () => Promise<Reply & { earlier?: true }>, once = false): Promise<Outcome> {
+    for (let lost = 0; ; ) {
+      if (!this.outside.holds(generation)) return { type: "stale" };
+      const reply = await attempt();
+      if (!this.outside.holds(generation)) return { type: "stale" };
+      if (reply.did === "done") return { type: "done", ...(reply.id === undefined ? {} : { id: reply.id }), ...(reply.earlier ? { earlier: true } : {}) };
+      if (reply.did === "refused") return { type: "failed", code: reply.code };
+      if (reply.did === "unknown" && once) return { type: "unknown" };
+      await this.sleep(reply.did === "limited" ? reply.ms : AGAIN_MS[Math.min(lost++, AGAIN_MS.length - 1)]!);
+    }
   }
 
   private queued<T>(run: () => Promise<T>): Promise<T> {

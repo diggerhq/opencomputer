@@ -5,10 +5,11 @@
 // that are out. A Show made from it takes up where that one stood, and is then given the log from the kept cursor.
 
 import { fold as begin, step, type Call, type Fold, type FoldInput } from "../../../../../computer/contracts/slack/thread-fold.js";
+import { fileCalls } from "../../../../../computer/contracts/slack/file-calls.js";
 import { messageCall, statusCall, type SlackCall } from "../../../../../computer/contracts/slack/slack-call.js";
 import type { Dispatch, Outcome } from "../../durable/dispatch.js";
 import type { SlackThread } from "./contract.js";
-import { named } from "./slack-thread.js";
+import { named, type SlackPlace } from "./slack-thread.js";
 
 type Without<T> = T extends unknown ? Omit<T, "at"> : never;
 export type ShowInput = Without<FoldInput>;
@@ -43,7 +44,7 @@ export class Show {
   ) {
     this.fold = saved.fold;
     this.now = o.now ?? Date.now;
-    if (saved.calls.length === 0 && Object.keys(this.fold.msgs).length === 0) return;
+    if (this.fold.n === 0) return;
     this.wasIdle = false;
     // Appends and stops cannot be sent twice: the fold ends those streams and writes the messages whole.
     for (const call of saved.calls) if (!(call.to === "message" && (call.intent.op === "append" || call.intent.op === "stop"))) this.send(call);
@@ -76,7 +77,7 @@ export class Show {
       if (outcome.type === "stale") return this.end();
       this.out.delete(call.n);
       const { n } = call;
-      if (outcome.type === "done") this.give({ type: "done", call: n, ...(outcome.id === undefined ? {} : { ts: outcome.id }), ...(outcome.earlier ? { earlier: true } : {}) });
+      if (outcome.type === "done") this.give({ type: "done", call: n, ...(outcome.id === undefined ? {} : call.to === "file" ? { file: outcome.id } : { ts: outcome.id }), ...(outcome.earlier ? { earlier: true } : {}) });
       else if (outcome.type === "failed") this.give({ type: "failed", call: n, code: outcome.code });
       else this.give({ type: "unknown", call: n });
     });
@@ -84,19 +85,39 @@ export class Show {
 }
 
 export interface Session {
+  id: string;
   /** Its name, which Slack's list of agent sessions shows. */
   title: string;
   /** The Slack user it answers when a call names nobody. */
   starter: string;
 }
 
-/** Send the fold's calls to the thread through `dispatch`, under the generation that holds it. */
-export function sender(dispatch: Dispatch, thread: SlackThread, session: () => Session, generation: number): (call: Call) => Promise<Outcome> {
+export interface SenderOptions {
+  dispatch: Dispatch;
+  slack: Pick<SlackPlace, "upload">;
+  thread: SlackThread;
+  session(): Session;
+  /** The generation that holds the thread, which every call goes under. */
+  generation: number;
+  /** The bytes of one of the session's attachments, or null while they are not stored. */
+  stored(attachment: string): Promise<ReadableStream | null>;
+}
+
+/** Send the fold's calls to the thread. */
+export function sender({ dispatch, slack, thread, session, generation, stored }: SenderOptions): (call: Call) => Promise<Outcome> {
   const place = { channel: thread.channel, threadTs: thread.ts };
   /** Counts what was said of the session's status: only the latest is worth repeating. */
   let said = 0;
   return (call) => {
-    const { title, starter } = session();
+    const { id, title, starter } = session();
+    /** The fold names things within its session; the thread may show another later. */
+    const keyed = (name: string) => `${id}/${name}`;
+    if (call.to === "file") {
+      const { file } = call;
+      if (call.op === "upload") return dispatch.apart(slack.upload(file, () => stored(file.attachment.id)), generation);
+      // By the attachment and not Slack's id: a session taken up again may have uploaded it anew.
+      return dispatch.create(keyed(`file.${file.attachment.id}`), fileCalls(file, place, call.slack)[1], generation);
+    }
     const person = call.person ?? starter;
     if (call.status) said += 1;
     if (call.to === "session") {
@@ -108,7 +129,7 @@ export function sender(dispatch: Dispatch, thread: SlackThread, session: () => S
     switch (intent.op) {
       case "start":
       case "post": {
-        const key = call.key ?? call.message;
+        const key = keyed(call.key ?? call.message);
         return dispatch.create(key, named(made, key), generation);
       }
       case "append":

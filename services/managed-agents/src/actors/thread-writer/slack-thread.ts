@@ -1,6 +1,8 @@
 // One Slack thread as the place `Dispatch` sends to (durable/dispatch.ts): how a call to Slack ended, and
 // whether what a create made is in the thread. It keeps nothing but the bot's token, in memory.
 
+import { fileCalls, type SlackFile } from "../../../../../computer/contracts/slack/file-calls.js";
+import { fixedLength } from "../../attachments/store.js";
 import { slackRequest, SlackApiError } from "../../channels/slack-api.js";
 import type { Call, Outside, Reply } from "../../durable/dispatch.js";
 import type { SlackThread } from "./contract.js";
@@ -17,9 +19,17 @@ export interface ThreadAccess {
   /** Whether a message is known to be another create's. */
   taken(ts: string): boolean;
   request?: typeof slackRequest;
+  /** For a file's bytes, which go to a URL Slack names. */
+  fetch?: typeof fetch;
 }
 
 const CREATES = new Set(["chat.postMessage", "chat.startStream"]);
+const SHARE = "files.completeUploadExternal";
+/** Asked again this often, for this long, for bytes the session's machine is still storing. */
+const STORED_MS = 2_000;
+const STORING_MS = 10 * 60_000;
+/** A file's way to Slack: this, and what its size takes at 100 KB/s, as the runner's. */
+const UPLOAD_MS = 30_000;
 const LIMITED = new Set(["ratelimited", "rate_limited", "http_429"]);
 const TOKEN_REFUSED = new Set(["invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive"]);
 /** Refusals that say the thread already is as asked: what an earlier try whose answer was lost left behind. */
@@ -41,7 +51,54 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
     this.bot ??= (await this.o.bot()) ?? undefined;
   }
 
-  async call(call: Call): Promise<Reply> {
+  call(call: Call): Promise<Reply> {
+    return this.asBot((bot) => this.send(bot, call));
+  }
+
+  /**
+   * Put a file's bytes at Slack, which shows nobody anything until the file is shared: a try whose end is unknown is
+   * made again from the start, and Slack drops what was never shared. Its id is the answer's. The log says a file is
+   * shared before its bytes are stored, so they may be a while.
+   */
+  upload(file: SlackFile, stored: () => Promise<ReadableStream | null>): () => Promise<Reply> {
+    const until = Date.now() + STORING_MS;
+    return () =>
+      this.asBot(async (bot) => {
+        const bytes = await stored().catch(() => null);
+        if (!bytes) return Date.now() < until ? { did: "limited", ms: STORED_MS } : { did: "refused", code: "not_stored" };
+        const reply = await this.put(bot, file, bytes);
+        if (!bytes.locked) await bytes.cancel().catch(() => undefined);
+        return reply;
+      });
+  }
+
+  private async put(bot: Bot, file: SlackFile, bytes: ReadableStream): Promise<Reply> {
+    const [{ method, args }] = fileCalls(file, { channel: this.o.thread.channel }, "");
+    let asked: Record<string, unknown>;
+    try {
+      asked = await this.request()(bot.token, method, args, "GET"); // Slack takes no JSON here
+    } catch (error) {
+      return ended(method, error);
+    }
+    const { upload_url: url, file_id: id } = asked;
+    if (typeof url !== "string" || typeof id !== "string") return { did: "unknown", code: "no_upload_url" };
+    const { bytes: length } = file.attachment;
+    const sized = fixedLength(length);
+    const over = new AbortController();
+    void bytes.pipeTo(sized.writable, { signal: over.signal }).catch(() => undefined); // the request fails with it
+    try {
+      const response = await (this.o.fetch ?? fetch)(url, { method: "POST", body: sized.readable, signal: AbortSignal.timeout(UPLOAD_MS + Math.ceil(length / 100)) });
+      await response.body?.cancel();
+      if (response.ok) return { did: "done", id };
+      return { did: response.status < 500 && response.status !== 429 ? "refused" : "unknown", code: `upload_http_${response.status}` };
+    } catch {
+      return { did: "unknown", code: "transport" };
+    } finally {
+      over.abort(); // Slack may answer without reading it all
+    }
+  }
+
+  private async asBot(attempt: (bot: Bot) => Promise<Reply>): Promise<Reply> {
     try {
       await this.ready();
     } catch {
@@ -49,18 +106,19 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
     }
     const used = this.bot;
     if (!used) return { did: "refused", code: "not_connected" };
-    const reply = await this.send(used, call);
+    const reply = await attempt(used);
     if (reply.did !== "refused" || !TOKEN_REFUSED.has(reply.code)) return reply;
     // The workspace may have been connected again since the token was read.
     this.bot = undefined;
     await this.ready().catch(() => undefined);
     const fresh = this.bot as Bot | undefined;
-    return fresh && fresh.token !== used.token ? this.send(fresh, call) : reply;
+    return fresh && fresh.token !== used.token ? attempt(fresh) : reply;
   }
 
   /**
    * Read the thread from when the create was sent. A post is known by its metadata. Slack documents none for a
-   * stream, so a stream is a message of ours that no other create made and that begins as this one did.
+   * stream, so a stream is a message of ours that no other create made and that begins as this one did. A shared file
+   * is known by its id, or by its title when an instance before this one uploaded it under another.
    */
   async find(key: string, call: Call, since: number): Promise<string | undefined> {
     await this.ready();
@@ -74,9 +132,14 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
     );
     const user = this.bot.user;
     const ours = ((page.messages ?? []) as Read[]).filter((m) => m.ts !== ts && m.user === user);
-    const found = call.method === "chat.startStream" ? ours.find((m) => m.metadata?.event_type !== EVENT && !this.o.taken(m.ts) && begins(m, call)) : ours.find((m) => m.metadata?.event_type === EVENT && m.metadata.event_payload?.key === key);
+    const found =
+      call.method === SHARE
+        ? ours.flatMap((m) => m.files ?? []).find((f) => sameFile(f, call, (id) => this.o.taken(id)))?.id
+        : call.method === "chat.startStream"
+          ? ours.find((m) => m.metadata?.event_type !== EVENT && !m.files && !this.o.taken(m.ts) && begins(m, call))?.ts
+          : ours.find((m) => m.metadata?.event_type === EVENT && m.metadata.event_payload?.key === key)?.ts;
     if (!found && page.has_more) throw new Error("the thread went on past one page");
-    return found?.ts;
+    return found;
   }
 
   private request(): typeof slackRequest {
@@ -86,14 +149,26 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
   private async send(bot: Bot, { method, args }: Call): Promise<Reply> {
     try {
       const { ts } = await this.request()(bot.token, method, args);
+      if (method === SHARE) return { did: "done", id: shared(args).id };
       return { did: "done", ...(CREATES.has(method) && typeof ts === "string" ? { id: ts } : {}) };
     } catch (error) {
-      if (!(error instanceof SlackApiError)) return { did: "unknown", code: "transport" };
-      if (LIMITED.has(error.code)) return { did: "limited", ms: error.retryAfterMs ?? 0 };
-      if (error.outcome === "uncertain") return { did: "unknown", code: error.code };
-      return ALREADY[method] === error.code ? { did: "done" } : { did: "refused", code: error.code };
+      return ended(method, error);
     }
   }
+}
+
+function ended(method: string, error: unknown): Reply {
+  if (!(error instanceof SlackApiError)) return { did: "unknown", code: "transport" };
+  if (LIMITED.has(error.code)) return { did: "limited", ms: error.retryAfterMs ?? 0 };
+  if (error.outcome === "uncertain") return { did: "unknown", code: error.code };
+  return ALREADY[method] === error.code ? { did: "done" } : { did: "refused", code: error.code };
+}
+
+const shared = (args: Record<string, unknown>) => (args.files as [{ id: string; title: string }])[0];
+
+function sameFile(f: { id: string; title?: string }, call: Call, taken: (id: string) => boolean): boolean {
+  const { id, title } = shared(call.args);
+  return f.id === id || (f.title === title && !taken(f.id));
 }
 
 /** The call with what `find` knows its message by. */
@@ -105,6 +180,7 @@ interface Read {
   user?: string;
   text?: string;
   blocks?: unknown;
+  files?: { id: string; title?: string }[];
   metadata?: { event_type?: string; event_payload?: { key?: unknown } };
 }
 
