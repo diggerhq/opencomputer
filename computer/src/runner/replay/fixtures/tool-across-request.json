@@ -80,7 +80,7 @@
      "interruptedTurnIds": [],
      "declinedAskIds": [],
      "attachments": [],
-     "surfaceId": null
+     "surfaceId": "sf_cccccccccccccccc"
     }
    }
   },
@@ -213,6 +213,18 @@
      "input": 1000,
      "cacheRead": 200
     }
+   }
+  },
+  {
+   "at": 1080,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
    }
   },
   {
@@ -558,6 +570,18 @@
    }
   },
   {
+   "at": 2360,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
    "at": 2440,
    "out": "call",
    "n": 7,
@@ -736,6 +760,18 @@
      "input": 1000,
      "cacheRead": 200
     }
+   }
+  },
+  {
+   "at": 7000,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 1200
+    },
+    "sessionId": "cs#1"
    }
   },
   {

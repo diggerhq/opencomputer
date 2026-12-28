@@ -63,7 +63,7 @@ Change both sides together, or keep the old shape readable:
 - **Computer protocols**: `computer/src/protocol*.ts` (gateway, host, runner)
   and the backend's hand-written port of the gateway side in
   `services/managed-agents/src/host-protocol/`. A test holds its version
-  numbers to those in `computer/src/protocol.ts` and `protocol-ci.ts`; the
+  numbers to the one in `computer/src/protocol.ts`; the
   frames' shapes it does not check. From protocol 9 there is one source,
   `computer/contracts/host/`, which managed-agents imports; no host speaks it
   yet. Editing any `computer/src/protocol*.ts`

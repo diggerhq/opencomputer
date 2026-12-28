@@ -90,7 +90,7 @@ export const CATALOG = {
   'sandbox.helper': host('script'),
   // What one sweep of a `podman` host removed, by kind (work 103); emitted only when it removed something.
   'sandbox.swept': host('containers', 'volumes', 'run_dirs', 'units'),
-  // One per start that found its thread's sandbox under another session's id and took it over (work 211); 0 before the wire release refuses it.
+  // One per start that found its thread's sandbox under another session's id, as the thread's row got a new one, and took it over (work 211).
   'sandbox.record_rebound': host(),
   'runner.ready': host('polls'),
   'deliver.forwarded': host('credentials_sent', 'secrets_count'),

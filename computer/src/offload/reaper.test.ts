@@ -4,7 +4,7 @@ import type { JobRow } from './ledger.js';
 import { reap } from './reaper.js';
 
 const NOW = 10_000_000;
-const fence = { org: 'o', sessionKey: 's', runnerId: 'r', epoch: 1 };
+const fence = { org: 'o', sessionId: 's', runnerId: 'r', epoch: 1 };
 const row = (id: string, p: Partial<JobRow>): JobRow => ({ id, fence, state: 'running', size: 's', cmd: 'x', artifacts: [], minutes: 5, sourceBytes: 1, createdAt: 0, ...p });
 
 function fake(vms: { id: string; state?: string; age?: number }[], fail = new Set<string>()) {

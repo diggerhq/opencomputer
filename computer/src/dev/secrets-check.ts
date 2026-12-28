@@ -18,7 +18,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { WebClient } from '@slack/web-api';
-import type { RunnerSpec, SessionSecret, SlackPerson } from '../protocol.js';
+import type { Owner, RunnerSpec, SessionSecret } from '../protocol.js';
 import { SessionSecrets, redactingClient } from '../runner/session-secrets.js';
 import { secretNameProblem } from '../secret-names.js';
 import { lines, send } from '../ipc.js';
@@ -159,14 +159,19 @@ const bash = (envFile: string, cmd: string) =>
 // ---------------------------------------------------------------- 3. a real runner
 
 {
-  const owner: SlackPerson = { slackUserId: 'U_OWNER', dir: 'owner', gitName: 'Owner', gitEmail: 'i@x', admin: true };
+  const owner: Owner = { id: 'usr_owner', dir: 'owner', gitName: 'Owner', gitEmail: 'i@x' };
   const RUN = mkdtempSync('/tmp/scr-'); // short: unix socket paths are limited
   const fork = path.join(tmp, 'fork');
   execFileSync('git', ['init', '-q', fork]);
-  const key = 'C9:900.1';
+  const sessionId = 'cs_secretscheck0000';
   const sock = path.join(RUN, 'runners', 'r.sock');
   const rs: RunnerSpec = {
-    session: { key, kind: 'thread', channel: 'C9', threadTs: '900.1', owner, title: 't', mode: 'default', forkPath: fork },
+    id: 'r',
+    session: {
+      sessionId, storage: { dir: 'C9-900-1', codexName: '0'.repeat(24) }, owner, title: 't', mode: 'default', forkPath: fork,
+      origin: { type: 'slack', slack: { teamId: 'T9', channelId: 'C9', channelName: null, threadTs: '900.1', url: null } },
+      delivery: { mode: 'slack', generation: 0, team: 'T9', channel: 'C9', threadTs: '900.1', buttonAddress: 'C9:900.1' },
+    },
     socket: sock,
     version: 'check',
   };
@@ -189,7 +194,7 @@ const bash = (envFile: string, cmd: string) =>
   if (conn) {
     const replies: Payload[] = [];
     lines(conn, (m) => replies.push(m));
-    const dir = path.join(RUN, 'secrets', Buffer.from(key).toString('base64url'));
+    const dir = path.join(RUN, 'secrets', Buffer.from(sessionId).toString('base64url'));
     const secrets: SessionSecret[] = [
       { name: 'RUNNER_CHECK_KEY', value: 'rck_9876543210', scope: 'session' },
       { name: 'RUNNER_CHECK_ORG', value: 'public-org-name-42', scope: 'workspace', variable: true },

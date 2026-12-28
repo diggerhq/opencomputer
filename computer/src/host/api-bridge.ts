@@ -32,12 +32,13 @@
 //   `WriterPort` for whichever writes now, and `follow` is called whenever that
 //   changes.
 
-import { type Attached, apiError, type CallContext, type CallOutcome, callContext, type SubscribeOptions, type Writer } from '../api/writer.js';
+import { type Attached, apiError, type CallContext, type CallOutcome, callContext, PLATFORM_RECORDS, RECORD_METHOD, type SubscribeOptions, type Writer } from '../api/writer.js';
 import { isMethod, WRITER_METHODS } from '../api/schema-methods.js';
-import type { ApiError, GatewayToHost, HostToGateway, JournalDelta, JournalEvent, SubagentProgress } from '../protocol.js';
+import type { ApiError, JournalDelta, JournalEvent, SubagentProgress } from '../protocol.js';
+import type { GatewayToHost, HostToGateway } from '../gateway-protocol.js';
 import { log } from '../log.js';
 import { type DiskRead, Spool, SPOOL_BYTES } from './api-spool.js';
-import { deltaLink, type OpenBlocks, unplaced } from './delta-link.js';
+import { deltaLink, type OpenBlocks } from './delta-link.js';
 import { unavailable } from './unavailable.js';
 import type { MirrorMeter } from './mirror-meter.js';
 
@@ -106,7 +107,7 @@ export function apiBridge(d: BridgeDeps) {
   const holdBytes = d.holdBytes ?? HOLD_BYTES;
   /** Since when flushes have waited for the socket to drain (0: they do not). */
   let heldSince = 0;
-  const deltas = deltaLink({ send: (m) => d.send(unplaced(m)), buffered: () => d.buffered?.() ?? 0, holdBytes });
+  const deltas = deltaLink({ send: (m) => d.send(m), buffered: () => d.buffered?.() ?? 0, holdBytes });
   /** Per session: the latest progress of each running subagent, whether it changed since the last frame, and when that went. */
   type Progress = { by: Map<string, SubagentProgress>; dirty: boolean; at: number; timer?: NodeJS.Timeout };
   const progress = new Map<string, Progress>();
@@ -301,7 +302,8 @@ export function apiBridge(d: BridgeDeps) {
   /** Hand the frame to the session's writer, in arrival order per session; the result once its events went up. */
   async function api(m: ApiFrame): Promise<void> {
     const reply = (o: CallOutcome) => void d.send({ t: 'api-result', id: m.id, ...(o.error ? { error: o.error } : { result: o.result }) });
-    if (!isMethod(m.method) || !WRITER_METHODS.has(m.method))
+    const records = m.method === RECORD_METHOD && (m.params as { type?: unknown } | null)?.type === PLATFORM_RECORDS;
+    if (!records && (!isMethod(m.method) || !WRITER_METHODS.has(m.method)))
       return reply({ error: apiError('invalid_request', `${m.method} is not a session writer's method`, 400, { field: 'method' }) });
     const params = withSession(m.params, m.sessionId);
     if ('error' in params) return reply(params);

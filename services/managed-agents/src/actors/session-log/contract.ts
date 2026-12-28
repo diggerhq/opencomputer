@@ -305,3 +305,20 @@ export interface Summary extends LogSummary {
 
 /** Why a bot's own thread runs a hand-up (design 028 4.2). Only the platform can say it (`causeOf`). */
 export const HANDUP_CAUSE = "platform:handup";
+
+/**
+ * What became of the messages sent to a session's turns, as its events say: told to the actor of the surface they came
+ * from, which shows it on the message there (Slack's 👀). It names a message by its entry's id, and nothing of the surface.
+ */
+export type MessageProgress =
+  /** A turn began. It takes in the messages steered into the turn before it that were not read there. */
+  | { is: "began"; turnId: string; seq: number }
+  /** Message `id` waits: for its own turn, or for the running one to read it. */
+  | { is: "queued"; id: string }
+  | { is: "steered"; id: string; messageSeq: number; turnId: string }
+  /** The running turn read the steer recorded at this sequence. */
+  | { is: "read"; messageSeq: number }
+  /** A turn finished, or was cancelled before it began. Its steers no longer wait on it. */
+  | { is: "ended"; turnId: string }
+  /** Message `id` was taken back, or its answer started no turn. */
+  | { is: "over"; id: string };

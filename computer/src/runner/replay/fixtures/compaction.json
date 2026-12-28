@@ -80,7 +80,7 @@
      "interruptedTurnIds": [],
      "declinedAskIds": [],
      "attachments": [],
-     "surfaceId": null
+     "surfaceId": "sf_cccccccccccccccc"
     }
    }
   },
@@ -213,6 +213,18 @@
      "input": 180000,
      "cacheRead": 200
     }
+   }
+  },
+  {
+   "at": 1080,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 180200
+    },
+    "sessionId": "cs#1"
    }
   },
   {
@@ -462,6 +474,16 @@
    "what": {
     "t": "compaction",
     "phase": "start"
+   }
+  },
+  {
+   "at": 1960,
+   "in": "delta",
+   "delta": {
+    "type": "session.compacting",
+    "turnId": "tn#1",
+    "data": {},
+    "sessionId": "cs#1"
    }
   },
   {
@@ -730,6 +752,18 @@
      "input": 30000,
      "cacheRead": 200
     }
+   }
+  },
+  {
+   "at": 22280,
+   "in": "delta",
+   "delta": {
+    "type": "model.responding",
+    "turnId": "tn#1",
+    "data": {
+     "contextTokens": 30200
+    },
+    "sessionId": "cs#1"
    }
   },
   {

@@ -890,8 +890,7 @@ impl Model {
                         _ => self.settings.mode = to_s.clone(),
                     }
                     let after = if field == "model" { self.model_name() } else { label(to_s.as_deref().unwrap_or_default()) };
-                    let when = if self.turn.is_some() && field != "mode" { ", from the next turn" } else { "" };
-                    self.note(&format!("{field}: {before} {} {after}{when}", g().arrow));
+                    self.note(&format!("{field}: {before} {} {after}", g().arrow));
                     settings_changed = true;
                 }
                 _ => {}
@@ -2327,6 +2326,18 @@ mod tests {
         assert_eq!(mode_label("bypassPermissions"), None);
         assert_eq!(mode_label("plan").as_deref(), Some("plan mode"));
         assert_eq!(mode_choice("default"), "ask before acting");
+    }
+
+    #[test]
+    fn partial_settings_preserve_the_running_turn() {
+        let mut m = model();
+        m.event(&ev(1, "turn.started", "tn_1", json!({})), 0);
+        m.event(&ev(2, "session.updated", "", json!({"changes": {"speed": {"from": null, "to": "standard"}}})), 0);
+        m.event(&ev(3, "session.updated", "", json!({"changes": {"mode": {"from": "default", "to": "plan"}}})), 0);
+        assert!(m.turn.is_some());
+        assert_eq!(m.settings.speed.as_deref(), Some("standard"));
+        assert_eq!(m.settings.mode.as_deref(), Some("plan"));
+        assert!(!texts(&mut m).iter().any(|l| l.contains("from the next turn")));
     }
 
     #[test]

@@ -2,18 +2,18 @@
 // trace gives every host event, and the events a runner's exit emits.
 //
 // Invariants: pure. A missing trace gives just the session.
-// `session_key` keeps protocol 8's key, which the dashboards join on; the
-// `cs_` id goes beside it as `gateway_session_id` (work 211).
+// `session_key` is the session's `cs_` id from protocol 9 on, as
+// `gateway_session_id` always was: a query by either finds it.
 
 import type { TraceContext } from '../protocol.js';
-import { type SessionNames, idOf } from './session-index.js';
+import type { SessionNames } from './session-index.js';
 import { type Dimensions, tbTime } from '../telemetry/envelope.js';
 import type { Telemetry } from '../telemetry/emitter.js';
 
 /** Envelope fields for an event about this session and (if any) this message. */
 export function traceFields(session: SessionNames, trace?: TraceContext): Dimensions & { synthetic?: boolean } {
-  const id = idOf(session);
-  const names = { session_key: session.key, ...(id && { gateway_session_id: id }) };
+  const { sessionId } = session;
+  const names = sessionId ? { session_key: sessionId, gateway_session_id: sessionId } : {};
   if (!trace) return names;
   return {
     ...names,
