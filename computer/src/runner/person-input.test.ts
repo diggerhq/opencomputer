@@ -56,7 +56,7 @@ async function world(o: { refusal?: string } = {}) {
     typed: (input: Exclude<TypedInput9, { kind: 'answer' }>) => call('turns.send', { input: input.original, turnId: `tn_00000000000${++n}` }, input.sender.id, { as: 'typed', input }),
     message: (original: string, over: Partial<Extract<TypedInput9, { kind: 'message' }>> = {}) => {
       const sender = { ...ANN, addressed: true, ...over.sender };
-      return call('turns.send', { input: original, turnId: `tn_00000000000${++n}` }, sender.id, { as: 'typed', input: { kind: 'message', original, text: `[header]\n${original}`, ...over, sender } });
+      return call('turns.send', { input: original, turnId: `tn_00000000000${++n}` }, sender.id, { as: 'typed', input: { kind: 'message', original, words: original, text: `[header]\n${original}`, ...over, sender } });
     },
     old: (text: string, turn: object = {}) => call('turns.send', { input: text, turnId: `tn_00000000000${++n}` }, 'U1', { as: 'slack-turn', turn: { userId: 'U1', ts: '9.9', mentioned: true, ...turn } }),
     answer: (askId: string, value: string, sender: Sender9) => call('asks.answer', { askId }, sender.id, { as: 'typed', input: { kind: 'answer', askId, value, sender } }),
@@ -192,7 +192,7 @@ describe('a typed command and a typed answer', () => {
     const params = { input: 'hi', turnId: 'tn_000000000001', idempotencyKey: 'message-1' };
     const turn = { userId: 'U1', ts: '1.2', mentioned: true };
     const hash = requestHash('turns.send', { ...params, sessionId: w.sessionId }, turn);
-    const input = { kind: 'message', original: 'hi', text: '[header] hi', sender: { ...ANN, addressed: true } };
+    const input = { kind: 'message', original: 'hi', words: 'hi', text: '[header] hi', sender: { ...ANN, addressed: true } };
     await w.call('turns.send', params, 'U1', { as: 'typed', requestHash: hash, input });
     const again = await w.call('turns.send', params, 'U1', { as: 'slack-turn', turn });
     expect(again.result).toMatchObject({ duplicate: true });
