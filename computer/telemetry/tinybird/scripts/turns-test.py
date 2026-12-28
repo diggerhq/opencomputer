@@ -206,6 +206,7 @@ r, _ = turn_case("T1:C1:1.1", "T1:C1:1.1", "agent", late=True)
 check("shown: a Slack answer written only after the turn ended still shows, at its first write",
       r["ended_ms"] + 100 <= r["first_visible_ms"] < r["ended_ms"] + 200 and r["shown_ms"] == r["first_visible_ms"] + ms(r["sent_at"]) - ms(r["received_at"]),
       (r["first_visible_ms"], r["ended_ms"], r["shown_ms"]))
+check("shown: a write after the end is not K3's first content", (r["first_content_ms"], r["overhead_ms"]) == (None, None), (r["first_content_ms"], r["overhead_ms"]))
 check("shown: writes after the end are not silence", (r["stream_flushes"], r["max_silence_ms"]) == (0, 0), (r["stream_flushes"], r["max_silence_ms"]))
 r, _ = turn_case("T1:C1:1.1", "cs_case00000001", "agent", steer_by="person")
 check("shown: #1696's shape (gateway cs_, runner Slack key) stays Slack", r["shown_source"] == "slack", r["shown_source"])
