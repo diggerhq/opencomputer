@@ -184,7 +184,7 @@ it('a subagent\'s answer cut through a value shows none of it, in the log or in 
     expect(all).toContain('look for [secret:DEMO]');
     expect(JSON.stringify(w.rec)).toContain('y'.repeat(100)); // the panel does show the answer
     for (let n = 1; n < VALUE.length; n++) {
-      expect(all.includes(`x${VALUE.slice(0, n)}"`)).toBe(false);
+      expect(all.includes(`${'x'.repeat(8)}${VALUE.slice(0, n)}"`)).toBe(false); // eight: a random id may end in `xm`
       expect(all.includes(`y${VALUE.slice(0, n)}…`)).toBe(false);
     }
   }
@@ -196,7 +196,7 @@ it('why a turn failed is shown without them, cut after they are taken out', asyn
   const clean = (w: Awaited<ReturnType<typeof world>>, pad: string) => {
     const all = JSON.stringify([w.got, w.log.journal.read(0, 1000), w.rec]);
     for (const s of [VALUE, w.guarded.slice(20, 80)]) expect(all.includes(s)).toBe(false);
-    for (let n = 1; n < VALUE.length; n++) expect(all.includes(`${pad}${VALUE.slice(0, n)}"`)).toBe(false);
+    for (let n = 1; n < VALUE.length; n++) expect(all.includes(`${pad.repeat(8)}${VALUE.slice(0, n)}"`)).toBe(false); // eight: a random id may end in `zm`
   };
   for (const k of [1, 12, VALUE.length - 1]) {
     const cut = (pad: string) => `${pad.repeat(1000 - k)}${VALUE} and more`;
