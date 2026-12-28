@@ -829,23 +829,26 @@ export function createSurface(o: SurfaceOptions) {
       lookUp(sid)
     },
     openResult(r: ResultRow) {
-      // A preview opens in the browser: the app's shell allows no frames (spec 24.2).
-      if (r.type === 'preview') return host.openExternal(r.ref)
+      // A preview opens in the side column on the web, where the comment script can reach the app; in the
+      // browser elsewhere: the desktop shell allows no frames (spec 24.2), and a phone has no room for one.
+      const framed = r.type === 'preview' && host.platform === 'web' && /^https?:\/\//.test(r.ref)
+      if (r.type === 'preview' && !framed) return host.openExternal(r.ref)
       // A file at an address opens there; one in the workspace opens in the review pane.
       if ((r.type === 'file' || r.type === 'document') && /^https?:/.test(r.ref)) return host.openExternal(r.ref)
       const s = get()
       // A device opens in the side column of the page it is opened from, when it is that thread's or
       // one under it; else on its own thread's page.
-      if (r.type === 'device') {
+      if (r.type === 'device' || framed) {
         const page = s.loc.thread
         const ix = ixOf(s.rows)
         const here = page && (page === r.sessionId || derive.ancestorsOf(ix, r.sessionId).some((a) => a.id === page))
+        const preview = framed ? r.id : undefined
         if (here && !s.loc.result) {
-          set({ device: { page, sid: r.sessionId }, doc: null, schedule: null, sideHidden: false })
+          set({ device: { page, sid: r.sessionId, preview }, doc: null, schedule: null, sideHidden: false })
           return after()
         }
         go({ ...NOWHERE, thread: r.sessionId })
-        return set({ device: { page: r.sessionId, sid: r.sessionId }, doc: null, schedule: null, sideHidden: false })
+        return set({ device: { page: r.sessionId, sid: r.sessionId, preview }, doc: null, schedule: null, sideHidden: false })
       }
       go({ ...NOWHERE, thread: s.loc.thread, result: r.id })
     },

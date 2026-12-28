@@ -125,8 +125,9 @@ export interface State extends Kept {
   scope: string | null
   // Home's box starts a bot, not a plain thread.
   startBot: boolean
-  // The device shown in a thread page's side column, in place of its sections: the page's id and the device's session.
-  device: { page: string; sid: string } | null
+  // The device shown in a thread page's side column, in place of its sections: the page's id and the device's session;
+  // `preview`, a preview result shown there instead (web only: the desktop shell allows no frames).
+  device: { page: string; sid: string; preview?: string } | null
   // The page whose side column shows its thing's Doc, in place of its sections.
   doc: string | null
   // The schedule shown in a thread page's side column, in place of its sections: the page's id and the schedule's.

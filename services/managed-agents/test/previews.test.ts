@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { PREVIEW_SIGNATURE_TTL_MS, previewKey, signPreview, verifyPreview } from "../src/previews/auth.js";
 import { RESERVED_NAMES, WORD_LIST_SIZES, generatePreviewName, previewHost, validPreviewName } from "../src/previews/names.js";
+import { ANNOTATE_PATH, ANNOTATE_TAG, annotateScript, appOrigins } from "../src/previews/annotate.js";
 import { WAKE_PATH } from "../src/previews/pages.js";
 import { type PreviewClaim, type PreviewRecord, type PreviewResolution, claimOutcome } from "../src/previews/registry.js";
 import { type PreviewComputerState, type PreviewEnv, createPreviewHandler, visitorHeaders } from "../src/previews/worker.js";
@@ -202,6 +203,35 @@ describe("the previews Worker", () => {
     expect(response.status).toBe(404);
     expect(await response.text()).toBe("no");
     expect(h.hits).toHaveLength(0);
+  });
+
+  it("adds the comment script's tag to an HTML page shown in a frame, and to nothing else", async () => {
+    const html = { "content-type": "text/html; charset=utf-8", "content-length": "13", etag: '"a"', "x-preview-origin": "computer" };
+    const { h, request } = harness({ respond: () => new Response("<p>hello</p>\n", { headers: html }) });
+    const framed = await request("https://amber-owl-k3x9.opencomputer.app/", { headers: { "sec-fetch-dest": "iframe", "if-none-match": '"a"' } });
+    expect(await framed.text()).toBe(`<p>hello</p>\n${ANNOTATE_TAG}`);
+    expect(framed.headers.get("content-length")).toBeNull();
+    expect(framed.headers.get("etag")).toBeNull();
+    expect(framed.headers.get("vary")).toContain("sec-fetch-dest");
+    expect(new Headers(h.calls[0]!.init.headers).get("if-none-match")).toBeNull();
+    const own = await request("https://amber-owl-k3x9.opencomputer.app/", { headers: { "sec-fetch-dest": "document" } });
+    expect(await own.text()).toBe("<p>hello</p>\n");
+    expect(own.headers.get("etag")).toBe('"a"');
+    const js = harness({ respond: () => new Response("x()", { headers: { "content-type": "text/javascript", "x-preview-origin": "computer" } }) });
+    const script = await js.request("https://amber-owl-k3x9.opencomputer.app/a.js", { headers: { "sec-fetch-dest": "iframe" } });
+    expect(await script.text()).toBe("x()");
+  });
+
+  it("serves the comment script itself, naming only the app's origins", async () => {
+    const { h, request } = harness({});
+    const response = await request(`https://amber-owl-k3x9.opencomputer.app${ANNOTATE_PATH}`);
+    expect(response.headers.get("content-type")).toContain("javascript");
+    expect(await response.text()).toContain('["https://app.opencomputer.dev"]');
+    expect(h.calls).toHaveLength(0);
+    expect(appOrigins("https://staging.example.dev/, oc://app, null,https://x.dev")).toEqual(["https://staging.example.dev", "https://x.dev"]);
+    expect(appOrigins(" ")).toEqual(["https://app.opencomputer.dev"]);
+    // The script parses.
+    expect(() => new Function(annotateScript(["https://a.dev"]))).not.toThrow();
   });
 
   it("passes the app's redirects through untouched", async () => {
