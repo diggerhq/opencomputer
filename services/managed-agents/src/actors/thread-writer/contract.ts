@@ -39,8 +39,18 @@ export interface ThreadState {
 
 /** The outbox group a thread's calls go in, one after another (durable/outbox.ts). */
 export const THREAD_GROUP = "thread";
-/** The key of one owed call: a re-fold that makes it again replaces the row, and never sends it twice. */
-export const intentKey = (generation: number, message: string, call: number) => `${generation}:${message}:${call}`;
+/**
+ * The name of a message the fold opens: the turn it belongs to and its place among that turn's messages, both read from
+ * the log, so whoever folds the same log names it the same. It is the key of the call that creates the message. The
+ * generation is not in it: a new generation must find what the old one created, not create it again.
+ */
+export const messageName = (turn: string, nth: number) => `${turn}.${nth}`;
+/**
+ * The key of a later call on a message (append, stop, update, delete), by its number among that message's calls: a
+ * re-fold that makes it again replaces the row, and never sends it twice. The generation a call was made in goes beside
+ * the key, and is checked before and after each try.
+ */
+export const intentKey = (message: string, call: number) => `${message}:${call}`;
 
 export interface ThreadOpen {
   org: string;
