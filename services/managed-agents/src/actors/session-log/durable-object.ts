@@ -646,16 +646,20 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         );
       if (entry.kind === "dismiss") {
         // A dismiss naming a refused entry removes it, and is itself done: nothing goes to the host.
+        // The platform's names the admission it read as refused (Org's, of a hand-up: design 028 4.2): that one
+        // goes, and not the same id taken anew since.
+        const admission = p.kind === "platform" ? (body as { admission?: unknown } | null)?.admission : undefined;
         for (const id of namedEntry(body)) {
-          if (this.sql.exec("DELETE FROM inbox WHERE id = ? AND state = 'refused' RETURNING n", id).toArray().length === 0) continue;
+          const gone = typeof admission === "number" ? this.sql.exec("DELETE FROM inbox WHERE id = ? AND state = 'refused' AND n = ? RETURNING n", id, admission) : this.sql.exec("DELETE FROM inbox WHERE id = ? AND state = 'refused' RETURNING n", id);
+          if (gone.toArray().length === 0) continue;
           insert("delivered");
           alarms.set(this.db, SWEEP_PURPOSE, now + INBOX_KEEP_MS);
           this.bump(this.meta, now);
           return { ok: true, duplicate: false };
         }
         // The platform's dismiss of an entry by its id (Org's, of a refused hand-up: design 028 4.2) that finds none
-        // refused: the entry went already, by an earlier dismiss or by a later turn taken on (`delivered`). Done, and
-        // nothing for the host, which knows no such entry.
+        // refused, or not of that admission: the entry went already, by an earlier dismiss or by a later turn taken
+        // on (`delivered`). Done, and nothing for the host, which knows no such entry.
         if (p.kind === "platform" && typeof (body as { entryId?: unknown } | null)?.entryId === "string") {
           insert("delivered");
           alarms.set(this.db, SWEEP_PURPOSE, now + INBOX_KEEP_MS);

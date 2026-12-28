@@ -10,7 +10,7 @@ import { transact } from "../src/actors/org/tx.js";
 import { platformNeed } from "../src/actors/org/needs.js";
 import { acceptSummary, mutate } from "../src/actors/org/feed.js";
 import { FEED_TYPES_MAX, feedCursor, feedEnd, feedOf, type BotEvent, type FeedPage, type Sees } from "../src/actors/org/bot-feed.js";
-import { HANDUP_CAUSE, HANDUP_CHARS, HANDUP_OPENING, HANDUP_QUIET_MS, HANDUP_RETRY_MS, beginHandUp, handUpId, settleHandUp } from "../src/actors/org/hand-up.js";
+import { HANDUP_CAUSE, HANDUP_CHARS, HANDUP_OPENING, HANDUP_QUIET_MS, HANDUP_RETRY_MS, beginHandUp, handUpId, retryHandUp, settleHandUp } from "../src/actors/org/hand-up.js";
 
 /**
  * A bot's feed and the hand-up to its own thread (design 028 3.4, 4.2, 6.1, 7.3), on a real Org object with its
@@ -33,6 +33,8 @@ class World {
   admitted = 0;
   /** As the real log: `accept` answers `waiting`, and the runner's answer comes after, with `runs`. */
   late = false;
+  /** An older log: its refused answer names no admission. */
+  old = false;
   /** Every call of `accept` on the self's log. */
   tries = 0;
   /** The next answers of the self's log: `before` fails without taking the entry, `after` takes it and loses the answer. */
@@ -146,8 +148,10 @@ async function world(fn: (w: World) => Promise<void> | void): Promise<void> {
             // platform's naming none is done too, and nothing goes to the host.
             const before = w.dismisses.find((e) => e.id === entry.id);
             if (before) return { ok: true, id: entry.id, duplicate: true, outcome: { state: before.state } } as never;
-            const named = w.held.some((e) => e.id === (entry.body as { entryId?: string }).entryId && e.state === "refused");
-            w.held = w.held.filter((e) => !(e.id === (entry.body as { entryId?: string }).entryId && e.state === "refused"));
+            const { entryId, admission } = entry.body as { entryId?: string; admission?: number };
+            const it = (e: Entry) => e.id === entryId && e.state === "refused" && (admission === undefined || e.n === admission);
+            const named = w.held.some(it);
+            w.held = w.held.filter((e) => !it(e));
             w.dismisses.push({ ...(entry as Entry), state: "delivered", named });
             return { ok: true, id: entry.id, duplicate: false, outcome: { state: "delivered", result: null } } as never;
           }
@@ -161,7 +165,7 @@ async function world(fn: (w: World) => Promise<void> | void): Promise<void> {
             w.held.push(same);
           }
           if (how === "after") throw new Error("lost after admission");
-          const outcome = same.state === "refused" ? { state: "refused", error: same.error, n: same.n } : same.state === "delivered" ? { state: "delivered", result: null } : { state: "waiting" };
+          const outcome = same.state === "refused" ? { state: "refused", error: same.error, ...(w.old ? {} : { n: same.n }) } : same.state === "delivered" ? { state: "delivered", result: null } : { state: "waiting" };
           return { ok: true, id: entry.id, duplicate, outcome } as never;
         },
       }),
@@ -643,6 +647,40 @@ describe("the hand-up to the self", () => {
       await w.drain();
       expect(w.handUps()).toMatchObject([{ state: "delivered" }]);
       expect(w.dismisses.filter((e) => !e.named)).toEqual([]);
+    });
+  });
+
+  it("leaves what a call that overlapped owes when its own dismiss returns late", async () => {
+    await world(async (w) => {
+      w.says(TALK2, "Earlier", QUIET);
+      w.says(TALK, "a".repeat(HANDUP_CHARS - 1_000), QUIET);
+      w.says(TALK2, "b".repeat(HANDUP_CHARS - 1_000));
+      // One call read the range as refused and waits on its dismiss; meanwhile another sent the range, the runner
+      // took it, and the rest of what the budget cut is owed at once.
+      const range = transact(w.sql, Date.now(), (tx) => beginHandUp(tx, BOT, true))!;
+      transact(w.sql, Date.now(), (tx) => settleHandUp(tx, BOT, range));
+      const [rest] = w.handUpsOwed();
+      expect(JSON.parse(rest!.body)).toMatchObject({ now: true });
+      transact(w.sql, Date.now(), (tx) => retryHandUp(tx, BOT, range));
+      expect(w.handUpsOwed()).toEqual([rest]);
+      await w.drain();
+      expect(w.handUps().at(-1)!.body.input).toContain("bbbb");
+      expect(w.self()).toEqual({ told: w.rows().at(-1)!.n, telling: null });
+    });
+  });
+
+  it("puts each refusal away under a dismiss of its own when the log names no admission", async () => {
+    await world(async (w) => {
+      w.runner = "queue_full";
+      w.old = true;
+      w.says(TALK, "First", QUIET);
+      for (const round of [1, 2, 3]) {
+        await w.drain();
+        expect(w.held).toEqual([]);
+        expect(w.dismisses).toHaveLength(round);
+        expect(w.dismisses.every((e) => e.named && e.body.entryId !== undefined && !("admission" in e.body))).toBe(true);
+        expect(new Set(w.dismisses.map((e) => e.id)).size).toBe(round);
+      }
     });
   });
 

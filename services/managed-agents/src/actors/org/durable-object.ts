@@ -38,7 +38,7 @@ import { sessionCreatedFact, shareFact } from "./session-analytics.js";
 import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { checkIn } from "./check-in.js";
-import { HANDUP_CALL, HANDUP_CAUSE, beginHandUp, dismissId, handUpAhead, owedAgain, retryHandUp, settleHandUp } from "./hand-up.js";
+import { HANDUP_CALL, HANDUP_CAUSE, beginHandUp, dismissOf, handUpAhead, owedAgain, retryHandUp, settleHandUp } from "./hand-up.js";
 import { attachmentKey, attachmentPrefix, type AttachmentsEnv } from "../../attachments/store.js";
 import { readSession, type SessionRec } from "./records.js";
 import { HELD_DUE, releaseHeld } from "./unattended.js";
@@ -261,10 +261,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     if (outcome.state === "waiting") return;
     if (outcome.state === "refused" && outcome.error.code === "queue_full") {
       // The runner's queue was full, which passes: the refused entry is put away, so the same id is taken anew.
-      // Under an id of this refusal, from the admission the log names: a call that overlaps this one sends the same
-      // dismiss, not a second, and the same range refused again is another admission and another dismiss.
-      await log.accept(platform, { id: dismissId(range.id, outcome.n ?? 0), kind: "dismiss", body: { entryId: range.id } });
-      return this.settle((tx) => retryHandUp(tx, bot));
+      // The dismiss is of this refusal, by the admission the log names: a call that overlaps this one sends the same
+      // dismiss, not a second, and it removes no later taking of the range.
+      await log.accept(platform, dismissOf(range.id, outcome.n));
+      return this.settle((tx) => retryHandUp(tx, bot, range));
     }
     // Delivered. Or refused for good: the self's thread shows that turn as not run, and the feed keeps the words.
     this.settle((tx) => settleHandUp(tx, bot, range));

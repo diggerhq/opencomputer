@@ -172,6 +172,29 @@ describe("accept", () => {
     expect(await refusal()).toBeGreaterThan(first!);
   });
 
+  it("removes by the platform's dismiss the admission it names, and no later one of the same id", async () => {
+    const log = await openLog();
+    const handUp = { id: "hu_m", kind: "turn" as const, cause: HANDUP_CAUSE, body: { input: "words" } };
+    const refused = async (code: string) => {
+      await log.stub.accept(platform, handUp);
+      await log.stub.delivered("hu_m", { ok: false, code, message: "" });
+      const again = await log.stub.accept(platform, handUp);
+      return again.ok && again.outcome.state === "refused" ? again.outcome.n! : -1;
+    };
+    const first = await refused("queue_full");
+    // A later turn taken on clears it; the range is taken anew and refused for good, before the first's dismiss arrives.
+    await log.stub.accept(platform, turn("tn_between"));
+    await log.stub.delivered("tn_between", { ok: true });
+    const second = await refused("invalid_request");
+    expect(second).toBeGreaterThan(first);
+    expect(await log.stub.accept(platform, { id: "ds_first", kind: "dismiss", body: { entryId: "hu_m", admission: first } })).toMatchObject({ ok: true, outcome: { state: "delivered" } });
+    expect(await log.stub.accept(platform, handUp)).toMatchObject({ outcome: { state: "refused", error: { code: "invalid_request" }, n: second } });
+    expect((await log.stub.inbox()).entries).toEqual([]);
+    // The one it names goes.
+    await log.stub.accept(platform, { id: "ds_second", kind: "dismiss", body: { entryId: "hu_m", admission: second } });
+    expect(await log.stub.accept(platform, handUp)).toMatchObject({ duplicate: false, outcome: { state: "waiting" } });
+  });
+
   it("takes the platform's dismiss of an entry that is gone as done, and sends the host nothing", async () => {
     const log = await openLog();
     await log.stub.accept(platform, { id: "hu_g", kind: "turn", cause: HANDUP_CAUSE, body: { input: "words" } });
