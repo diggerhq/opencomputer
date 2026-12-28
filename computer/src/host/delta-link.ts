@@ -34,7 +34,7 @@
 // - `subagent.progress` is not a block's text and never comes here
 //   (api-bridge.ts sends it as `subagent-progress`).
 
-import { blockKey, COMPLETES, endsWithTurn, textOf } from '../api/hub.js';
+import { blockKey, ClosedBlocks, ENDS_TURN, endsWithTurn, retiresBlock, textOf } from '../api/hub.js';
 import type { HostDelta, JournalDelta, JournalEvent } from '../protocol.js';
 
 export const MERGE_MS = 40;
@@ -92,12 +92,13 @@ interface Watched {
   /** The followed writer: its epoch, and its last seq when it was attached. Undefined: none is. */
   writer?: { epoch: number; lastSeq: number };
   blocks: Map<string, Block>;
+  closed: ClosedBlocks;
   timer?: NodeJS.Timeout;
 }
 
 const isOutput = (b: Block) => b.first.type === 'tool.delta';
 /** The block's data with `text` as its text; a state has none. */
-const dataOf = (b: Block, text: string) => ({ ...(b.first.data as object), ...(textOf(b.first) === undefined ? {} : { text }) });
+const dataOf = (b: Block, text: string) => textOf(b.first) === undefined ? (b.first.data as Record<string, unknown>) : { ...(b.first.data as object), text };
 
 export function deltaLink(d: DeltaLinkDeps) {
   const mergeMs = d.mergeMs ?? MERGE_MS;
@@ -107,7 +108,7 @@ export function deltaLink(d: DeltaLinkDeps) {
 
   const of = (sessionId: string): Watched => {
     let s = sessions.get(sessionId);
-    if (!s) sessions.set(sessionId, (s = { until: 0, blocks: new Map() }));
+    if (!s) sessions.set(sessionId, (s = { until: 0, blocks: new Map(), closed: new ClosedBlocks() }));
     return s;
   };
 
@@ -155,13 +156,15 @@ export function deltaLink(d: DeltaLinkDeps) {
       const key = blockKey(delta);
       if (!key) return;
       const s = sessions.get(sessionId);
-      if (!s?.writer) return;
+      if (!s?.writer || s.closed.rejects(key, delta)) return;
+      if (delta.type === 'model.responding') s.blocks.delete('compacting');
       let b = s.blocks.get(key);
-      if (!b || textOf(b.first) === undefined || textOf(delta) === undefined) {
-        s.blocks.delete(key); // what replaces a state goes after what the state came before
+      const more = textOf(delta);
+      if (!b || textOf(b.first) === undefined || more === undefined) {
+        if (b) s.blocks.delete(key); // what replaces a state goes after what the state came before
         s.blocks.set(key, (b = { first: delta, text: '', length: 0, afterSeq }));
       }
-      const text = textOf(delta) ?? '';
+      const text = more ?? '';
       b.afterSeq = Math.max(b.afterSeq, afterSeq);
       const offset = b.length;
       b.length += text.length;
@@ -180,11 +183,20 @@ export function deltaLink(d: DeltaLinkDeps) {
     /** An event of the session: a completed block (and a turn's text blocks, at its end) is forgotten, its unsent deltas with it. */
     event(sessionId: string, e: JournalEvent) {
       const s = sessions.get(sessionId);
-      if (!s?.blocks.size) return;
-      if (COMPLETES.has(e.type)) {
+      if (!s) return;
+      if (retiresBlock(e)) {
         const k = blockKey(e);
-        if (k) s.blocks.delete(k);
-      } else for (const [k, b] of s.blocks) if (endsWithTurn(e, b.first)) s.blocks.delete(k);
+        if (k) {
+          s.blocks.delete(k);
+          s.closed.retire(k, e.type);
+        }
+      } else if (ENDS_TURN.has(e.type)) {
+        for (const [k, b] of s.blocks) {
+          if (!endsWithTurn(e, b.first)) continue;
+          s.blocks.delete(k);
+          s.closed.retire(k, e.type);
+        }
+      }
     },
 
     /** `block`: the block so far, at once, to every watcher. Nothing for a block that is closed, unknown, too long to keep or a tool's. */
@@ -220,6 +232,7 @@ export function deltaLink(d: DeltaLinkDeps) {
       s.timer = undefined;
       s.writer = undefined;
       s.blocks.clear();
+      s.closed = new ClosedBlocks();
     },
 
     /** The session has no writer any more. */

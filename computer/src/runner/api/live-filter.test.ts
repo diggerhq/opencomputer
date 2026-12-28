@@ -82,9 +82,9 @@ it.each([['text', 'message'], ['thinking', 'reasoning']] as const)('%s streams, 
 it('a call being written is shown without them', async () => {
   const w = await world();
   const input = JSON.stringify({ description: `use ${VALUE}`, file_path: `/tmp/${VALUE}/x`, content: 'a' });
-  await w.t.feed({ t: 'block', phase: 'start', id: 'c1', kind: 'tool', name: 'Write' });
+  await w.t.feed({ t: 'block', phase: 'start', id: 'c1', kind: 'tool', name: `Write-${VALUE}` });
   await w.t.feed({ t: 'tool_input', id: 'c1', delta: input.slice(0, 25) }, { t: 'tool_input', id: 'c1', delta: input.slice(25) });
-  expect(w.got.filter((d) => d.type === 'tool.preparing').at(-1)?.data).toMatchObject({ description: 'use [secret:DEMO]', path: expect.stringContaining('[secret:DEMO]') });
+  expect(w.got.filter((d) => d.type === 'tool.preparing').at(-1)?.data).toMatchObject({ toolName: 'Write-[secret:DEMO]', description: 'use [secret:DEMO]', path: expect.stringContaining('[secret:DEMO]') });
 });
 
 it('a subagent at work is shown without them', async () => {
