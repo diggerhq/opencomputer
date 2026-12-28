@@ -108,5 +108,5 @@ export function daysUnpaid(haltedAt: number, now: number): number {
 
 /** The installer's day-6 DM. */
 export function unpaidWarning(origin: string): string {
-  return `:warning: Your organization's computer has been paused for 6 days because billing stopped it. Tomorrow its VM shuts down, and a day later its disk is deleted: sort billing at ${origin}/billing to keep it.`;
+  return `:warning: Your organization's computer has been paused for 6 days because billing stopped it. Tomorrow it shuts down; your threads stay and pick up where they left off on a fresh computer once billing is sorted at ${origin}/billing.`;
 }

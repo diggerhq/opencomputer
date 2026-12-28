@@ -8,7 +8,8 @@
 // ran and what each repository's ended as, which a thread is never deleted
 // without. The file is the thread's, `<person>/<thread>.json`, and outlives its
 // sandbox: a thread that comes back after the prune gets its worktrees back
-// from it (`restore`). After the worktrees, the conversation: the home's
+// from it (`restore`), or from the bucket's `turns.json` (below) on a computer
+// without it, as one whose data disk was deleted while parked. After the worktrees, the conversation: the home's
 // transcripts to the thread's object in the organization's Tigris bucket
 // (bin/ws-history.sh, a URL the gateway presigned), brought back into the
 // new home of a thread whose sandbox was pruned (`pullHistory`).
@@ -74,6 +75,24 @@ export interface SnapshotState {
 
 /** `none`: the home had no transcript yet. */
 export type HistoryResult = { ok: true; bytes: number | 'none' } | { ok: false; error: string };
+
+/** The bucket's `turns.json`: the count, the last saved manifest, and the repositories' last snapshots. */
+type Turns = { turn: number; manifest?: string; repos?: Record<string, RepoSnapshot> };
+
+const SHA = /^[0-9a-f]{40,64}$/;
+/** `repos` as `turns.json` has it, the snapshots a restore can use (they become a script's arguments); undefined: none. */
+function bucketRepos(x: unknown): Record<string, RepoSnapshot> | undefined {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return undefined;
+  const ok = Object.entries(x as Record<string, unknown>).flatMap(([name, v]): [string, RepoSnapshot][] => {
+    const s = v as Partial<Record<keyof Extract<RepoSnapshot, { ok: true }>, unknown>> | null;
+    if (!/^[A-Za-z0-9._-]+$/.test(name) || !s || s.ok !== true) return [];
+    if (typeof s.snapshot !== 'string' || !(s.snapshot === 'none' || SHA.test(s.snapshot)) || typeof s.head !== 'string' || !SHA.test(s.head)) return [];
+    if (s.base !== undefined && s.base !== null && !(typeof s.base === 'string' && SHA.test(s.base))) return [];
+    if (s.branch !== null && !(typeof s.branch === 'string' && /^[A-Za-z0-9._/-]+$/.test(s.branch))) return [];
+    return [[name, { ok: true, snapshot: s.snapshot, head: s.head, branch: s.branch, leftOut: Number(s.leftOut) || 0, ...(s.base !== undefined && { base: s.base }) }]];
+  });
+  return ok.length ? Object.fromEntries(ok) : undefined;
+}
 
 /** Whose file it is: a record, or as much of one as names it. */
 type Thread = Pick<SandboxRecord, 'person' | 'key'>;
@@ -161,20 +180,21 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
   const doFetch = d.fetch ?? fetch;
 
   /** The bucket's `turns.json`: `{ turn: 0 }` when there is none yet. Rejects when it cannot be read. */
-  async function readTurns(person: string, thread: string): Promise<{ turn: number; manifest?: string }> {
+  async function readTurns(person: string, thread: string): Promise<Turns> {
     const { getUrl } = await d.history!(person, thread, TURNS_OBJECT);
     if (!getUrl) throw new Error('the gateway gave no download URL');
     const res = await doFetch(getUrl, { signal: AbortSignal.timeout(TURNS_TIMEOUT_MS) });
     if (res.status === 404) return { turn: 0 };
     if (!res.ok) throw new Error(`download: HTTP ${res.status}`);
-    const j = (await res.json()) as { turn?: unknown; manifest?: unknown };
+    const j = (await res.json()) as { turn?: unknown; manifest?: unknown; repos?: unknown };
     if (typeof j.turn !== 'number' || !Number.isSafeInteger(j.turn) || j.turn < 0) throw new Error('turns.json has no turn');
     const manifest = typeof j.manifest === 'string' && /^[A-Za-z0-9+/=]*$/.test(j.manifest) ? j.manifest : undefined;
-    return { turn: j.turn, ...(manifest !== undefined && { manifest }) };
+    const repos = bucketRepos(j.repos);
+    return { turn: j.turn, ...(manifest !== undefined && { manifest }), ...(repos && { repos }) };
   }
 
   /** `turns.json` in the bucket; rejects when it was not written. */
-  async function writeTurns(person: string, thread: string, t: { turn: number; manifest?: string }): Promise<void> {
+  async function writeTurns(person: string, thread: string, t: Turns): Promise<void> {
     const { putUrl } = await d.history!(person, thread, TURNS_OBJECT);
     if (!putUrl) throw new Error('the gateway gave no upload URL');
     const res = await doFetch(putUrl, { method: 'PUT', body: JSON.stringify(t), headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(TURNS_TIMEOUT_MS) });
@@ -186,7 +206,7 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
    * the higher of the bucket's count and this host's (the bucket's manifest when it is at least as far). An error
    * when it cannot be read or claimed: then this run numbers no turn. Undefined where history is not kept.
    */
-  async function claimTurn(r: SandboxRecord, prev: SnapshotState | undefined): Promise<{ turn: number; manifest?: string } | { error: string } | undefined> {
+  async function claimTurn(r: SandboxRecord, prev: SnapshotState | undefined): Promise<Turns | { error: string } | undefined> {
     if (!d.history) return undefined;
     const thread = storageNames(r).dir;
     try {
@@ -194,7 +214,7 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
       const here = prev?.turn ?? 0;
       const turn = Math.max(there.turn, here) + 1;
       const manifest = there.turn >= here ? there.manifest : prev?.manifest;
-      await writeTurns(r.person, thread, { turn, ...(manifest !== undefined && { manifest }) });
+      await writeTurns(r.person, thread, { turn, ...(manifest !== undefined && { manifest }), ...(there.repos && { repos: there.repos }) });
       return { turn, ...(manifest !== undefined && { manifest }) };
     } catch (e) {
       return { error: `turn not numbered: ${String((e as Error)?.message ?? e)}` };
@@ -298,9 +318,10 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
     const history = h?.history;
     // The manifest moves on only with a turn object saved: a failed one's changes go in the next.
     const manifest = h?.turnObject?.ok ? h.manifest : from;
-    if (turn && h?.turnObject?.ok) {
-      await writeTurns(r.person, storageNames(r).dir, { turn, ...(manifest !== undefined && { manifest }) })
-        .catch((e) => log.warn(`turn ${turn} of thread ${r.key} (${r.person}): its manifest not saved, the next turn holds more: ${(e as Error)?.message ?? e}`));
+    // The repositories' snapshots go with it, for a computer that has no state of this thread to restore from.
+    if (turn) {
+      await writeTurns(r.person, storageNames(r).dir, { turn, ...(manifest !== undefined && { manifest }), repos })
+        .catch((e) => log.warn(`turn ${turn} of thread ${r.key} (${r.person}): its manifest and snapshots not saved in the bucket: ${(e as Error)?.message ?? e}`));
     }
     const turnObj = claim && 'error' in claim ? { ok: false as const, error: claim.error } : h?.turnObject;
     const s: SnapshotState = { key: r.key, person: r.person, turnAt, at, repos, ...((turn ?? prev?.turn) !== undefined && { turn: turn ?? prev?.turn }),
@@ -322,7 +343,7 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
    */
   async function restore(id: string, r: SandboxRecord, names: string[]): Promise<Map<string, string>> {
     const out = new Map<string, string>();
-    const last = read(r);
+    const last = read(r) ?? (await lastInBucket(r));
     const want = names.flatMap((name) => {
       const x = last?.repos[name];
       return x?.ok && x.snapshot !== 'none' ? [{ name, ...x, start: startOf(x) }] : [];
@@ -354,6 +375,21 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
     }
     for (const [name, what] of out) (what.startsWith('restored') ? log.info : log.warn)(`snapshot of thread ${r.key} (${r.person}), ${name}: ${what}`);
     return out;
+  }
+
+  /**
+   * The last snapshot as the bucket's `turns.json` keeps it: for a computer with no state of the thread (a new data
+   * disk, or the thread's first turn here). Undefined when there is none or it cannot be read.
+   */
+  async function lastInBucket(r: Thread): Promise<Pick<SnapshotState, 'repos'> | undefined> {
+    if (!d.history) return undefined;
+    try {
+      const t = await readTurns(r.person, storageNames(r).dir);
+      return t.repos && { repos: t.repos };
+    } catch (e) {
+      log.warn(`snapshot of thread ${r.key} (${r.person}): none here, and the bucket's not read: ${(e as Error)?.message ?? e}`);
+      return undefined;
+    }
   }
 
   /**
