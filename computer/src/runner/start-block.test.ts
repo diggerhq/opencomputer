@@ -58,6 +58,22 @@ describe('the start block', () => {
     expect(b.org.asked).toBe(asked); // nothing owed: a steer does not wait on Org
   });
 
+  it('asks a bot that has no name to name itself, once in a session, and no other', async () => {
+    const asks = 'You have no name yet';
+    const named = (title: string, over: object = {}) => ({ ...bot(), threads: [{ id: ME, title, state: 'idle' }], ...over });
+    const b = rig(named('Untitled'));
+    expect(await b.say()).toContain(asks);
+    expect(await b.say()).not.toContain(asks);
+    b.start.lost();
+    expect(await b.say()).toContain(asks);
+    b.org.now = named('Releases');
+    b.start.lost();
+    expect(await b.say()).not.toContain(asks);
+
+    const talk = { bot: false, conversation: { key: 'user:usr_a', bot: 'cs_self', told: true }, threads: [{ id: 'cs_self', title: 'Untitled' }, { id: ME, title: 'Untitled' }] };
+    expect(await rig(named('', talk)).say()).not.toContain(asks);
+  });
+
   // Work on bots must not move this: where a change to it is meant, a reviewer sees the words that moved. What stands before
   // a message only: the system prompt and the tools' descriptions, which a thread is told too, are not covered.
   it('tells an ordinary thread exactly this', async () => {
