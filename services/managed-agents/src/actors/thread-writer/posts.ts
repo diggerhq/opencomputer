@@ -19,6 +19,8 @@ export function owePost(sql: Sql, post: ThreadPost): void {
   const { key, method } = post;
   if (method === "chat.postMessage" && key === undefined) throw new Error("a posted message needs a key");
   const name = key === undefined ? undefined : `post:${key}`;
+  // Replacing a pending row would move it behind later posts on the next wake.
+  if (name !== undefined && owed.has(sql, name)) return;
   owed.add(sql, { group: name === undefined ? THREAD_GROUP : `${THREAD_GROUP}:${name}`, ...(name === undefined ? {} : { key: name }), call: "post", body: post, schedule: SCHEDULE });
 }
 
