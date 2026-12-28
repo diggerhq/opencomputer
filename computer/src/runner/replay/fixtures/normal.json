@@ -563,6 +563,20 @@
    }
   },
   {
+   "at": 2520,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#7",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
+   }
+  },
+  {
    "at": 2600,
    "in": "source",
    "what": {
@@ -1218,6 +1232,20 @@
     "phase": "end",
     "id": "0",
     "kind": "text"
+   }
+  },
+  {
+   "at": 10000,
+   "in": "delta",
+   "delta": {
+    "type": "message.delta",
+    "turnId": "tn#1",
+    "data": {
+     "blockId": "ev#11",
+     "parentCallId": null,
+     "text": " "
+    },
+    "sessionId": "cs#1"
    }
   },
   {

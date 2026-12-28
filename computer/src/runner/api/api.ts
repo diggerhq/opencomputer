@@ -331,6 +331,7 @@ export class SessionApi implements Writer {
    * Only a person's: an agent's or the platform's message (a `<platform-notice>`) is for the agent, not the thread. */
   private async echo(text: string, actor: Actor) {
     if (actor.via === 'slack' || !this.session.thread.slack || senderOf(actor)) return;
+    text = this.session.display.kept(text); // before echoPlain cuts it
     const { owner, ownerSlackId } = this.o;
     if (ownerSlackId && actor.id === owner.id && (await this.session.thread.sayAs(ownerSlackId, echoPlain(text)))) return;
     // A message over the wire carries only the member id: the owner's own name is known here; anyone else's is not.

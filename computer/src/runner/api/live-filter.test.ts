@@ -102,6 +102,94 @@ it('a call whose title is cut through a value shows none of it, in the log or in
   for (let n = 4; n <= VALUE.length; n++) expect(all.includes(`Bearer ${VALUE.slice(0, n)}`)).toBe(false);
 });
 
+it('a call\'s output cut through a value shows none of it, in the log or in Slack', async () => {
+  const { TOOL_JSON_MAX } = await import('./tap.js');
+  // The log keeps the output's beginning; of a failed call Slack keeps the last 240 characters, of any other the first
+  // 250 of its last lines. Each cut falls inside a value: after its first character, in its middle, before its last.
+  for (const ok of [false, true])
+    for (const k of [1, 12, VALUE.length - 1]) {
+      const w = await world();
+      const head = `${'x'.repeat(TOOL_JSON_MAX - k)}${VALUE}`;
+      const output = ok ? `${head}\n1\n2\n3\n${'y'.repeat(249 - 6 - k)}${VALUE}` : `${head}${'y'.repeat(300)}${VALUE}${'z'.repeat(240 - VALUE.length + k)}`;
+      await w.t.feed({ t: 'tool', id: 'c1', name: 'Bash', input: { command: 'env' } }, { t: 'tool_result', id: 'c1', ok, output }, w.T.done());
+      const all = JSON.stringify([w.got, w.log.journal.read(0, 1000), w.rec]);
+      expect(JSON.stringify(w.rec)).toContain(ok ? 'y'.repeat(200) : 'z'.repeat(200)); // Slack does show the output
+      if (k === 12) expect(all).toContain('[secret:DEMO');
+      for (let n = 1; n < VALUE.length; n++) {
+        expect(all.includes(`x${VALUE.slice(0, n)}"`)).toBe(false);
+        expect(all.includes(`y${VALUE.slice(0, n)}…`)).toBe(false);
+        expect(all.includes(`…${VALUE.slice(-n)}z`)).toBe(false);
+      }
+    }
+});
+
+it('an output too long to read whole loses its middle, and nothing withheld shows at either edge', async () => {
+  const { Display, KEPT_HEAD, KEPT_TAIL } = await import('../display.js');
+  const { SessionSecrets } = await import('../session-secrets.js');
+  const { PromptGuard, WITHHELD } = await import('../prompt-guard.js');
+  const { SYSTEM_APPEND } = await import('../system-prompt.js');
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'live-'));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const secrets = new SessionSecrets(path.join(dir, 's'));
+  secrets.apply([{ name: 'DEMO', value: VALUE, scope: 'user' }]);
+  const guard = new PromptGuard(true);
+  const d = new Display({ secrets, guard });
+  const output = (s: string) => (d.shown({ t: 'tool_result', id: 'c', ok: true, output: s })[0] as { output: string }).output;
+  const all = Array.from({ length: 350_000 }, (_, i) => `line ${String(i).padStart(6, '0')}\n`).join('');
+  const lines = (n: number) => all.slice(0, n);
+  /** Both kept parts are what reading all of it would have given there. */
+  const same = (raw: string) => {
+    const out = output(raw);
+    const whole = guard.redact(secrets.redact(raw));
+    const [head, tail, more] = out.split(/\n\[… \d+ characters left out …\]\n/);
+    if (tail === undefined || more !== undefined || !whole.startsWith(head!) || !whole.endsWith(tail)) throw new Error('not what the whole output shows');
+    return out;
+  };
+  const short = lines(KEPT_HEAD + KEPT_TAIL);
+  expect(output(short)).toBe(short);
+  const long = same(lines(4 * 1024 * 1024));
+  expect(long.length).toBeLessThan(KEPT_HEAD + KEPT_TAIL + 200);
+  expect(long.endsWith(lines(4 * 1024 * 1024).slice(-KEPT_TAIL))).toBe(true);
+  // A value at every place across each edge: taken out of the whole output, so none of it is left beside the cut.
+  for (const at of [-VALUE.length - 1, -VALUE.length, 1 - VALUE.length, -12, -1, 0, 1])
+    for (const raw of [`${lines(KEPT_HEAD + at)}${VALUE}${lines(KEPT_TAIL + 9000)}`, `${lines(KEPT_HEAD + 9000)}${VALUE}${lines(KEPT_TAIL + at + 13)}`]) {
+      const out = same(raw);
+      for (let n = 4; n < VALUE.length; n++) expect(out.includes(`${VALUE.slice(0, n)}\n[…`) || out.includes(`…]\n${VALUE.slice(-n)}`)).toBe(false);
+    }
+  // A copy of the prompt, of the fewest words that make one and of many, begun at ten places from before each edge to past it.
+  const words = SYSTEM_APPEND.split(/\s+/);
+  let withheld = 0;
+  for (const n of [10, 60])
+    for (const sep of [' ', '\n'])
+      for (let i = 0; i < 10; i++) {
+        const copy = words.slice(200, 200 + n).join(sep);
+        const step = Math.ceil(((i - 1) * (copy.length + 40)) / 8);
+        for (const before of [KEPT_HEAD - copy.length - 20 + step, KEPT_HEAD + 9000 - copy.length - 20 + step]) {
+          const out = same(`${lines(before)} ${copy} ${lines(KEPT_HEAD + KEPT_TAIL + 9000 - before - copy.length)}`);
+          for (let j = 0; j + 10 <= n; j++) expect(out.includes(words.slice(200 + j, 210 + j).join(sep))).toBe(false);
+          if (out.includes(WITHHELD)) withheld++;
+        }
+      }
+  expect(withheld).toBeGreaterThan(30);
+}, 30_000);
+
+it('a subagent\'s answer cut through a value shows none of it, in the log or in Slack', async () => {
+  // The log keeps an answer's first 8 KB inline, and the panel in Slack 140 characters of its first line.
+  for (const k of [1, 12, VALUE.length - 1]) {
+    const w = await world();
+    const result = `${'y'.repeat(140 - 1 - k)}${VALUE}\n${'x'.repeat(8 * 1024 - 140 - VALUE.length - k)}${VALUE} and more`;
+    await w.t.feed({ t: 'task', id: 'k1', state: 'started', title: `look for ${VALUE}` }, { t: 'task', id: 'k1', state: 'done', result }, w.T.done());
+    await w.t.settle();
+    const all = JSON.stringify([w.got, w.log.journal.read(0, 1000), w.rec]);
+    expect(all).toContain('look for [secret:DEMO]');
+    expect(JSON.stringify(w.rec)).toContain('y'.repeat(100)); // the panel does show the answer
+    for (let n = 1; n < VALUE.length; n++) {
+      expect(all.includes(`x${VALUE.slice(0, n)}"`)).toBe(false);
+      expect(all.includes(`y${VALUE.slice(0, n)}…`)).toBe(false);
+    }
+  }
+});
+
 it('nothing of them is shown wherever a delta ends, and a copy of the prompt is counted once', async () => {
   const { Display } = await import('../display.js');
   const { SessionSecrets } = await import('../session-secrets.js');
@@ -140,6 +228,22 @@ it('nothing of them is shown wherever a delta ends, and a copy of the prompt is 
         if (deltas.replace(/\s+/g, ' ') !== whole.replace(/\s+/g, ' ') || trips !== copies) throw new Error(`cut at ${i} of ${raws.indexOf(raw)}: ${trips} counted`);
       }
     }
+});
+
+it('the deltas of a block add up to its completed text, to its last space', async () => {
+  // What could still be a <no-reply/> waits (silence.ts): a block's end, or a stopped turn's, gives it up.
+  for (const raw of ['Done.\n\n', 'Compare a <no', 'Half a mark <no-rep', 'All of it.\n\n<no-reply/>\n', '<no-reply/>']) {
+    for (const size of [1, 4, 10_000]) {
+      const w = await world();
+      await w.t.feed(open('text'), ...live('text', raw, size), ...close('text', raw), w.T.done());
+      const completed = w.log.journal.read(0, 1000).filter((e) => e.type === 'message.completed').map((e) => (e.data as { text: string }).text).join('');
+      expect(w.shown('message.delta')).toBe(completed);
+      expect(completed).not.toContain('<no-reply/>');
+    }
+  }
+  const w = await world();
+  await w.t.feed(open('text'), ...live('text', 'Stopped at a <no', 4), { t: 'turn_ended', reason: 'interrupted' });
+  expect(w.shown('message.delta')).toBe('Stopped at a <no');
 });
 
 it('a stopped turn shows what its open block still held, and opens no other', async () => {
