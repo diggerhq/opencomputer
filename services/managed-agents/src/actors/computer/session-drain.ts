@@ -25,7 +25,7 @@ import type { DeliveredOutcome, Inbox, InboxEntry, InboxKind } from "../session-
 import type { DeltaPush, LiveRpc } from "../live/contract.js";
 import type { ApiOp, ApiReply, ApiRequest, StartSpec } from "./contract.js";
 import type { ApiTelemetry, Prepared } from "./telemetry/api.js";
-import type { RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
+import type { MemberSubscription, RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { type SessionAddress, deliveryRefusal } from "./host-bridge.js";
 import { logOf, threadWriterOf } from "../addresses.js";
 import { ThreadFeed } from "./thread-feed.js";
@@ -216,6 +216,8 @@ export interface SessionsApiDeps {
   /** Starts or wakes the computer (no Slack notice). */
   wake: () => Promise<void>;
   computerStatus: () => "ready" | "asleep" | "not_set_up";
+  /** The subscription this member's threads run on; null when they have none. */
+  subscriptionOf?: (member: string) => Promise<MemberSubscription | null>;
   /**
    * Billing's admission for a session's spending entries, asked before the machine is woken or a frame
    * sent (cached); a refusal owes the session's paywall. Throws when billing is unavailable.
@@ -555,8 +557,10 @@ export class ComputerSessionsApi {
     }
   }
 
-  private me(caller: ApiRequest): ApiReply {
+  private async me(caller: ApiRequest): Promise<ApiReply> {
     const key = caller.apiKey;
+    // A person's own, so only their own credential is told: never an agent's or a project's.
+    const personal = caller.principal.kind !== "agent" && key?.kind !== "project";
     return {
       status: 200,
       body: {
@@ -568,6 +572,7 @@ export class ComputerSessionsApi {
         computer: { status: this.deps.computerStatus(), region: null, wireUrl: this.deps.env.WIRE_PUBLIC_URL || null },
         defaults: { model: MODELS[0]!.id, effort: null, mode: DEFAULT_MODE, speed: null },
         capabilities: capabilities(attachmentsOf(this.deps.env) !== null),
+        subscription: (personal && (await this.deps.subscriptionOf?.(caller.principal.subject))) || null,
       },
     };
   }

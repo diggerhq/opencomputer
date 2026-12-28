@@ -110,7 +110,7 @@ import { type ComputerInstallation, type ComputerRepository, selectTokenTarget, 
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
 import { MANAGED_MODEL_PROVIDER, OPENAI_KEY_PROFILE, type ModelCredentials, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
-import { apiSubscriptionOwner, linkedSlackUser, routeApiSession } from "./held-for-org/model-access/api-session-route.js";
+import { apiSubscriptionOwner, linkedSlackUser, memberSubscription, routeApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { AppConnections, type ConnectionsApiOp, grantOwnerIds, isConnectionsApiOp } from "./held-for-org/app-connections.js";
 import {
   ORG_KEY_PROVIDERS,
@@ -720,6 +720,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       closeHost: (code, reason) => this.socket()?.close(code, reason),
       wake: () => this.wakeForApi(),
       computerStatus: () => this.apiComputerStatus(),
+      subscriptionOf: async (member) => {
+        const user = this.userOf(member);
+        return user ? memberSubscription(this.access, user, async (provider) => (await this.orgModelKey(provider)) !== null) : null;
+      },
       admitted: (row) => this.admitSpend(row),
       wakeAhead: () => this.wakeAhead(),
       planRefusal: async () => ((await this.needsSubscription()) ? freePlanRefusal(publicOrigin(this.env)) : undefined),
