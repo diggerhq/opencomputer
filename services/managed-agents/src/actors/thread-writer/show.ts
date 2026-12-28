@@ -1,0 +1,123 @@
+// What drives the fold (computer/contracts/slack/thread-fold.ts) for one session in one thread: inputs go in, the
+// calls it asks for are sent, and how they ended goes back in. The feed gives it the log's events and deltas.
+//
+// What is sent before the fold is kept is not lost with the object. `saved` is what to keep: the fold and the calls
+// that are out. A Show made from it takes up where that one stood, and is then given the log from the kept cursor.
+
+import { fold as begin, step, type Call, type Fold, type FoldInput } from "../../../../../computer/contracts/slack/thread-fold.js";
+import { messageCall, statusCall, type SlackCall } from "../../../../../computer/contracts/slack/slack-call.js";
+import type { Dispatch, Outcome } from "../../durable/dispatch.js";
+import type { SlackThread } from "./contract.js";
+import { named } from "./slack-thread.js";
+
+type Without<T> = T extends unknown ? Omit<T, "at"> : never;
+export type ShowInput = Without<FoldInput>;
+
+/** Plain data. */
+export interface Saved {
+  fold: Fold;
+  calls: Call[];
+}
+
+export const fresh = (o: Parameters<typeof begin>[0]): Saved => ({ fold: begin(o), calls: [] });
+
+export interface ShowOptions {
+  /** Send a call, in order, and say how it ended. */
+  send(call: Call): Promise<Outcome>;
+  /** Nothing is shown as running and no call is out. */
+  idle?(): void;
+  now?: () => number;
+}
+
+export class Show {
+  private readonly fold: Fold;
+  /** The calls that are out, by number. */
+  private readonly out = new Map<number, Call>();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private wasIdle = true;
+  private readonly now: () => number;
+
+  constructor(
+    saved: Saved,
+    private readonly o: ShowOptions,
+  ) {
+    this.fold = saved.fold;
+    this.now = o.now ?? Date.now;
+    if (saved.calls.length === 0 && Object.keys(this.fold.msgs).length === 0) return;
+    this.wasIdle = false;
+    // Appends and stops cannot be sent twice: the fold ends those streams and writes the messages whole.
+    for (const call of saved.calls) if (!(call.to === "message" && (call.intent.op === "append" || call.intent.op === "stop"))) this.send(call);
+    this.give({ type: "woken" });
+  }
+
+  give(input: ShowInput): void {
+    const { calls, wake } = step(this.fold, { ...input, at: this.now() } as FoldInput);
+    for (const call of calls) this.send(call);
+    clearTimeout(this.timer);
+    this.timer = wake === undefined ? undefined : setTimeout(() => this.give({ type: "wake" }), Math.max(0, wake - this.now()));
+    const idle = !this.fold.busy && this.fold.closer.length === 0 && this.out.size === 0;
+    if (idle && !this.wasIdle) this.o.idle?.();
+    this.wasIdle = idle;
+  }
+
+  /** Keep both in one commit with the cursor of the last event given. */
+  saved(): Saved {
+    return { fold: this.fold, calls: [...this.out.values()] };
+  }
+
+  /** Another takes the thread over: no timer fires after this. */
+  end(): void {
+    clearTimeout(this.timer);
+  }
+
+  private send(call: Call): void {
+    this.out.set(call.n, call);
+    void this.o.send(call).then((outcome) => {
+      if (outcome.type === "stale") return this.end();
+      this.out.delete(call.n);
+      const { n } = call;
+      if (outcome.type === "done") this.give({ type: "done", call: n, ...(outcome.id === undefined ? {} : { ts: outcome.id }), ...(outcome.earlier ? { earlier: true } : {}) });
+      else if (outcome.type === "failed") this.give({ type: "failed", call: n, code: outcome.code });
+      else this.give({ type: "unknown", call: n });
+    });
+  }
+}
+
+export interface Session {
+  /** Its name, which Slack's list of agent sessions shows. */
+  title: string;
+  /** The Slack user it answers when a call names nobody. */
+  starter: string;
+}
+
+/** Send the fold's calls to the thread through `dispatch`, under the generation that holds it. */
+export function sender(dispatch: Dispatch, thread: SlackThread, session: () => Session, generation: number): (call: Call) => Promise<Outcome> {
+  const place = { channel: thread.channel, threadTs: thread.ts };
+  /** Counts what was said of the session's status: only the latest is worth repeating. */
+  let said = 0;
+  return (call) => {
+    const { title, starter } = session();
+    const person = call.person ?? starter;
+    if (call.status) said += 1;
+    if (call.to === "session") {
+      const mine = said;
+      return dispatch.aside(statusCall({ ...place, title, userId: person }, call.status), generation, () => said === mine);
+    }
+    const { intent } = call;
+    const made: SlackCall = messageCall({ ...place, recipientUserId: person, recipientTeamId: thread.team }, intent, call.status);
+    switch (intent.op) {
+      case "start":
+      case "post": {
+        const key = call.key ?? call.message;
+        return dispatch.create(key, named(made, key), generation);
+      }
+      case "append":
+        return dispatch.once(made, generation);
+      case "stop":
+        return intent.chunks.length || intent.blocks ? dispatch.once(made, generation) : dispatch.repeat(made, generation);
+      case "update":
+      case "delete":
+        return dispatch.repeat(made, generation);
+    }
+  };
+}

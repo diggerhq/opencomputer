@@ -13,7 +13,8 @@
 //
 // One call is out at a time, whichever kind. A rate limit holds the queue until the time it names: the call
 // was not taken, and what follows must not overtake it. The queue is in memory: an actor that is evicted
-// loses the calls nobody stored, and its caller derives them again.
+// loses the calls nobody stored, and its caller derives them again. `aside` is for what has no place in the
+// order (a status): it goes beside the queue, so that it holds nothing back.
 
 import { RetryAfter } from "./outbox.js";
 import type { Sql } from "./sql.js";
@@ -27,7 +28,7 @@ export interface Call {
 export type Reply = { did: "done"; id?: string } | { did: "refused"; code: string } | { did: "limited"; ms: number } | { did: "unknown"; code: string };
 
 export type Outcome =
-  /** `earlier`: a create that landed in an earlier try with other arguments, so what it holds may be out of date. */
+  /** `earlier`: a create that was already there, made with other arguments or since written to, so what it holds may differ. */
   | { type: "done"; id?: string; earlier?: true }
   | { type: "failed"; code: string }
   /** `once` only. */
@@ -78,6 +79,7 @@ interface Created {
 /** Make one per actor and keep it: the order is held in it. */
 export class Dispatch {
   private tail: Promise<unknown> = Promise.resolve();
+  private asides: Promise<unknown> = Promise.resolve();
   /** An instance before this one was ahead when it went: the first create without a row may be there already. */
   private unsure: boolean;
   /** Per method, when its rate limit ends. */
@@ -125,14 +127,35 @@ export class Dispatch {
     return this.held(generation, () => this.send(call), true);
   }
 
+  /** A repeatable call beside the queue, after the asides before it; tried only while it is still `wanted`. */
+  aside(call: Call, generation: number, wanted: () => boolean): Promise<Outcome> {
+    const attempt = async (): Promise<Outcome> => {
+      for (let lost = 0; ; ) {
+        if (!this.outside.holds(generation)) return { type: "stale" };
+        if (!wanted()) return { type: "done" };
+        const reply = await this.send(call);
+        if (!this.outside.holds(generation)) return { type: "stale" };
+        if (reply.did === "done") return { type: "done" };
+        if (reply.did === "refused") return { type: "failed", code: reply.code };
+        if (reply.did === "unknown" && lost + 1 >= REPEATS) return { type: "failed", code: reply.code };
+        await this.sleep(reply.did === "limited" ? reply.ms : AGAIN_MS[lost++]!);
+      }
+    };
+    const result = this.asides.then(attempt);
+    this.asides = result.catch(() => undefined);
+    return result;
+  }
+
   /**
    * An owed call (outbox.ts), for `owed.run`'s `send`: no generation holds it, and its row says when it is tried
    * again, so nothing waits for it here. With a `key` it is a create and takes its turn in the queue; without
    * one it must be repeatable, makes nothing whose place matters (a reaction), and does not hold the queue.
+   * A refusal is final: its code is the answer, and the row is through.
    */
-  async owed(call: Call, key?: string): Promise<void> {
+  async owed(call: Call, key?: string): Promise<string | undefined> {
     const reply = await (key === undefined ? this.send(call) : this.queued(() => this.tryCreate(key, call)));
-    if (reply.did === "done") return;
+    if (reply.did === "done") return undefined;
+    if (reply.did === "refused") return reply.code;
     if (reply.did === "limited") throw new RetryAfter(`${call.method}: rate limited`, reply.ms);
     throw new Error(`${call.method}: ${reply.code}`);
   }
@@ -140,6 +163,11 @@ export class Dispatch {
   /** The id of what was created under `key`, if it is known. */
   created(key: string): string | undefined {
     return this.row(key)?.id ?? undefined;
+  }
+
+  /** Whether `id` is something created here. */
+  made(id: string): boolean {
+    return this.sql.exec("SELECT 1 FROM _created WHERE id = ?", id).length > 0;
   }
 
   /** Forget what was created before `before`: a create under its key would make it again. */
@@ -182,8 +210,9 @@ export class Dispatch {
   private async tryCreate(key: string, call: Call, mayGoAhead = false): Promise<Reply & { earlier?: true }> {
     const args = JSON.stringify(call);
     const row = this.row(key);
+    // Its id was known, so whoever learned it may have written to it since.
+    if (row?.id) return { did: "done", id: row.id, earlier: true };
     const earlier = row && row.call !== args ? { earlier: true as const } : {};
-    if (row?.id) return { did: "done", id: row.id, ...earlier };
     const mark = row || !mayGoAhead ? undefined : this.row(AHEAD);
     if (mark) {
       if (this.unsure) {

@@ -69,6 +69,9 @@ export const CATALOG = {
   'dispatch.replied': gateway('method', 'code'),
   // A call of an actor's owed outbox (durable/outbox.ts) that ran out of tries and went to the dead list.
   'owed.dead': gateway('actor', 'group', 'call', 'tries', 'error'),
+  // A thread writer went while it might have made a message it had not recorded, and the next one looked: found (one
+  // message, taken over) | absent (sent now) | unreadable (sent now, perhaps twice).
+  'thread.recovered': gateway('found'),
   'host.connected': gateway('host_version'),
   'host.disconnected': gateway('host_version', 'close_code'),
   'interaction.received': gateway('kind'),

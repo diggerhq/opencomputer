@@ -1,5 +1,6 @@
 // The thread writer's storage: one row (contract.ts `ThreadState`). The owed calls are the shared outbox's.
 
+import { dispatchTable } from "../../durable/dispatch.js";
 import type { Sql } from "../../durable/sql.js";
 import type { ThreadHolder, ThreadOpen, ThreadState } from "./contract.js";
 
@@ -11,6 +12,7 @@ export const STEPS: ((sql: Sql) => void)[] = [
       generation INTEGER NOT NULL DEFAULT 0, holder TEXT NOT NULL DEFAULT 'runner',
       session TEXT NOT NULL, epoch INTEGER NOT NULL, cursor INTEGER NOT NULL DEFAULT 0, fold TEXT)`);
   },
+  dispatchTable,
 ];
 
 interface Row {

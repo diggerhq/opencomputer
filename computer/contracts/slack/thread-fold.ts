@@ -89,8 +89,10 @@ export type Status = 'processing' | 'active';
  * message's calls, as the writer decided it, with the session's status a stop
  * carries; `to: 'session'`: the session's status alone. `person`: whose
  * message the session is answering (a message's is who it was opened for).
+ * `key`, on a call that makes a message: the message's name, and past the
+ * first its count (Slack ends a long stream, and the rest goes in another).
  */
-export type Call = { n: number; person?: string } & ({ to: 'message'; message: string; intent: Intent; status?: Status } | { to: 'session'; status: Status });
+export type Call = { n: number; person?: string } & ({ to: 'message'; message: string; key?: string; intent: Intent; status?: Status } | { to: 'session'; status: Status });
 
 export type FoldInput = { at: number } & (
   /** A person's message went to the model. `person`: who sent it, as Slack knows them; `addressed`: to the agent, not one it may stay silent on. */
@@ -98,9 +100,16 @@ export type FoldInput = { at: number } & (
   | { type: 'record'; turn?: string; record: Heard }
   /** The time `wake` named has come. */
   | { type: 'wake' }
-  /** Call `call` succeeded; `ts`: the message it made. */
-  | { type: 'done'; call: number; ts?: string }
+  /** Call `call` succeeded; `ts`: the message it made. `earlier`: made by an earlier try, so it may hold something else. */
+  | { type: 'done'; call: number; ts?: string; earlier?: true }
   | { type: 'failed'; call: number; code?: string; message?: string }
+  /** No answer says whether call `call`, an append or a stop, took. */
+  | { type: 'unknown'; call: number }
+  /**
+   * This state was kept, and whoever drove it is gone: appends and stops may have gone out that it does not know of.
+   * The driver sends the other calls that were out again; their outcomes come as they would have.
+   */
+  | { type: 'woken' }
 );
 
 export interface FoldOut {
@@ -113,6 +122,8 @@ interface Msg {
   name: string;
   person?: string;
   w: Writer;
+  /** Slack messages made for it so far. */
+  made?: number;
   /** The close it is posted after (a job of `closer`). */
   after?: number;
   /** What its stop says of the session: as it is when the stop is made (`turn`), or this. */
@@ -276,7 +287,11 @@ export function step(f: Fold, i: FoldInput): FoldOut {
       break;
     case 'done':
     case 'failed':
+    case 'unknown':
       landed(c, i);
+      break;
+    case 'woken':
+      woken(c);
       break;
   }
   sweep(f);
@@ -286,7 +301,7 @@ export function step(f: Fold, i: FoldInput): FoldOut {
 
 // ---- calls, timers, messages ----
 
-type Body = { to: 'message'; message: string; intent: Intent; status?: Status } | { to: 'session'; status: Status };
+type Body = { to: 'message'; message: string; key?: string; intent: Intent; status?: Status } | { to: 'session'; status: Status };
 
 function call(c: Ctx, body: Body, heardBy?: Fold['out'][string]) {
   const f = c.f;
@@ -342,7 +357,8 @@ function feed(c: Ctx, m: Msg, input: In) {
       m.decided ??= { status: m.status === 'turn' ? (f.busy ? undefined : 'active') : m.status };
       status = m.decided.status;
     }
-    call(c, { to: 'message', message: m.name, intent: o.intent, ...(status ? { status } : {}) }, { message: m.name });
+    const key = o.intent.op === 'start' || o.intent.op === 'post' ? { key: m.made ? `${m.name}/${m.made + 1}` : m.name } : {};
+    call(c, { to: 'message', message: m.name, ...key, intent: o.intent, ...(status ? { status } : {}) }, { message: m.name });
   }
   if (o.settled !== undefined) closed(c, m, o.settled);
 }
@@ -616,7 +632,7 @@ function finished(c: Ctx, j: Job) {
 }
 
 /** The outcome of a call. */
-function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' }>) {
+function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' | 'unknown' }>) {
   const f = c.f;
   const who = f.out[`c${i.call}`];
   if (!who) return;
@@ -630,8 +646,21 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' }>) {
   }
   const m = who.message === undefined ? undefined : f.msgs[who.message];
   if (!m) return;
-  feed(c, m, i.type === 'done' ? { type: 'done', ...(i.ts === undefined ? {} : { ts: i.ts }) } : { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }), ...(i.message === undefined ? {} : { message: i.message }) });
+  if (i.type === 'done' && (m.w.call?.op === 'start' || m.w.call?.op === 'post')) m.made = (m.made ?? 0) + 1;
+  if (i.type === 'unknown') feed(c, m, { type: 'unknown' });
+  else feed(c, m, i.type === 'done' ? { type: 'done', ...(i.ts === undefined ? {} : { ts: i.ts }), ...(i.earlier ? { earlier: true } : {}) } : { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }), ...(i.message === undefined ? {} : { message: i.message }) });
   if (head && head.msg === m.name && head.phase === 'deleting' && !m.w.call) status(c, head, false);
+}
+
+/** What an open stream shows is in doubt: each is ended and its message written whole. */
+function woken(c: Ctx) {
+  const f = c.f;
+  for (const m of Object.values(f.msgs)) {
+    const op = m.w.call?.op;
+    if (op !== undefined && op !== 'append' && op !== 'stop') continue; // sent again by the driver
+    for (const [n, who] of Object.entries(f.out)) if (who.message === m.name) delete f.out[n];
+    feed(c, m, { type: 'unknown' });
+  }
 }
 
 // ---- asks (the runner's prompts.ts) ----

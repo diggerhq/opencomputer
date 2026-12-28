@@ -61,7 +61,19 @@ export interface ThreadOpen {
   epoch: number;
 }
 
+/** A post of the platform's own (a notice, a reaction, a button), in the thread's order with the session's messages. */
+export interface ThreadPost {
+  org: string;
+  thread: SlackThread;
+  method: string;
+  args: Record<string, unknown>;
+  /** Names the message a `chat.postMessage` makes: said again under the same key, it is posted once. Required for that method. */
+  key?: string;
+}
+
 export interface ThreadWriterRpc {
+  /** Owe the thread a post: committed when this returns, sent after, retried for about nine minutes. */
+  post(input: ThreadPost): Promise<void>;
   /**
    * The session is about to produce output for this thread: at dispatch, before the turn goes to the host.
    * Commits which session the thread shows. Said again for every turn; the caller does not wait for it.
