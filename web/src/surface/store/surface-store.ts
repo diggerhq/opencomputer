@@ -470,6 +470,9 @@ export function createSurface(o: SurfaceOptions) {
     ])
     setDraftAttachments(held, [])
     toast({ text: noConversation(bot), tone: 'error' })
+    // The conversation may be there all the same (the feed brought it, and reading it back failed): what went back
+    // in the bot's box is carried on to the one shown.
+    after()
   }
 
   // ---- where the person is ----
