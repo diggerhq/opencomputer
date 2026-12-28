@@ -7,8 +7,9 @@ import type { Outcome } from "../../durable/dispatch.js";
 import { owed } from "../../durable/outbox.js";
 import type { Sql } from "../../durable/sql.js";
 
-/** The outbox's name for these calls: a group of their own, so that they and the thread's posts do not wait for each other. */
 export const LOST = "lost";
+/** Preserve order within a session without making the next session in this thread wait for its predecessor. */
+export const lostGroup = (session: string) => `${LOST}:${session}`;
 const EVERY_MS = 60_000;
 
 const KIND = { reply: "message", file: "file", card: "card", ask: "ask", note: "notice" } as const satisfies Record<Lost["what"], string>;
@@ -22,11 +23,15 @@ export interface LostRecord {
 
 /** Owe the session the fact, once under `key` (the sender's `lost`). It is kept when this returns, so the fold is through with it. Run the outbox after. */
 export function oweLost(sql: Sql, to: { org: string; session: string; surface: string }, key: string, lost: Lost): Outcome {
+  const group = lostGroup(to.session);
+  const pending = `${group}:${to.surface}:${key}`;
+  // add replaces a keyed row. A replay must keep the first payload, position and retry deadline, even during a send.
+  if (owed.has(sql, pending)) return { type: "done" };
   const body: LostRecord = {
     org: to.org,
     idempotencyKey: key,
     params: { sessionId: to.session, type: "delivery.failed", data: { surfaceId: to.surface, item: { kind: KIND[lost.what], id: lost.ref ?? null }, code: lost.code ?? null } },
   };
-  owed.add(sql, { group: LOST, key: `${LOST}:${key}`, call: LOST, body, schedule: { every: EVERY_MS } });
+  owed.add(sql, { group, key: pending, call: LOST, body, schedule: { every: EVERY_MS } });
   return { type: "done" };
 }

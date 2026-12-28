@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Heard } from "../../../computer/contracts/slack/thread-fold.js";
 import { fresh, sender, Show, type Saved, type ShowInput } from "../src/actors/thread-writer/show.js";
-import { LOST, oweLost, type LostRecord } from "../src/actors/thread-writer/lost.js";
+import { lostGroup, oweLost, type LostRecord } from "../src/actors/thread-writer/lost.js";
 import { named, SlackPlace } from "../src/actors/thread-writer/slack-thread.js";
 import { SlackApiError, type slackRequest } from "../src/channels/slack-api.js";
 import { Dispatch, dispatchTable } from "../src/durable/dispatch.js";
@@ -227,7 +227,7 @@ class Thread {
       generation: this.generation,
       stored: async () => (this.asks.push(Date.now()), this.stored ? new Response("bytes").body : null),
       lost: async (key, lost) => {
-        const outcome = oweLost(this.sql, { org: "org_1", session: "ses_a", surface: "srf_1" }, key, lost);
+        const outcome = oweLost(this.sql, { org: "org_1", session: "ses_a", surface: "sf_0000000000000001" }, key, lost);
         this.tell();
         return outcome;
       },
@@ -243,7 +243,7 @@ class Thread {
       this.recorded.push(body as LostRecord);
       if (this.deaf-- > 0) throw new Error("invalid_request");
     };
-    void owed.run(this.sql, take, Date.now(), () => {}).then(() => owed.pending(this.sql, LOST) && setTimeout(() => this.tell(), 60_000));
+    void owed.run(this.sql, take, Date.now(), () => {}).then(() => owed.pending(this.sql, lostGroup("ses_a")) && setTimeout(() => this.tell(), 60_000));
   }
 
   /** The log as the feed gives it, `ms` apart; then time for all of it to end. */
@@ -304,12 +304,15 @@ class Thread {
     this.hold();
     let fewest = before;
     for (let ms = 0; ms < 8_000; ms += 20) {
+      // A partial replay arrives before the block ends. Even an idle edit-mode message must wait:
+      // its next timed edit would otherwise replace all the visible words with this shorter prefix.
+      if (ms === 4_000) this.show.give((rest[1 + kept] as { delta: ShowInput }).delta);
       await vi.advanceTimersByTimeAsync(20);
       fewest = Math.min(fewest, read());
     }
     const resent = this.slack.calls.slice(calls);
     // The block's event, as the reader kept with the fold gives it: what it had not said, the block's end, the whole.
-    for (const delta of rest.slice(1 + kept, -1)) this.show.give((delta as { delta: ShowInput }).delta);
+    for (const delta of rest.slice(2 + kept, -1)) this.show.give((delta as { delta: ShowInput }).delta);
     this.show.give(record({ t: "block", phase: "end", id: "b", kind: "text" }));
     await give(rest.at(-1)!);
     await give(ended);
@@ -463,7 +466,7 @@ describe("a thread, from the log to Slack", () => {
     expect(t.recorded[0]).toMatchObject({
       org: "org_1",
       idempotencyKey: expect.stringMatching(/^ses_a\/file\./),
-      params: { sessionId: "ses_a", type: "delivery.failed", data: { surfaceId: "srf_1", item: { kind: "file", id: "at_a.png" }, code: "restricted_action" } },
+      params: { sessionId: "ses_a", type: "delivery.failed", data: { surfaceId: "sf_0000000000000001", item: { kind: "file", id: "at_a.png" }, code: "restricted_action" } },
     });
   });
 
@@ -602,4 +605,50 @@ it.each([
     },
   });
   expect(await place.call({ method, args: {} })).toMatchObject({ did });
+});
+
+describe("the failure outbox", () => {
+  const to = { org: "org_1", session: "ses_a", surface: "sf_0000000000000001" };
+
+  it("keeps the first payload, position and retry deadline when a pending failure replays", async () => {
+    const sql = sqlite();
+    migrate(sql, []);
+    oweLost(sql, to, "ses_a/one", { what: "ask", ref: "ask1" });
+    oweLost(sql, to, "ses_a/two", { what: "note" });
+    const seen: LostRecord[] = [];
+    const run = () => owed.run(sql, async (_, body) => {
+      seen.push(body as LostRecord);
+      if (seen.length === 1) throw new Error("offline");
+    }, Date.now(), () => {});
+    await run();
+    oweLost(sql, to, "ses_a/one", { what: "ask", ref: "ask1", code: "different" });
+    await vi.advanceTimersByTimeAsync(59_999);
+    await run();
+    expect(seen).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await run();
+    expect(seen.map((r) => r.idempotencyKey)).toEqual(["ses_a/one", "ses_a/one", "ses_a/two"]);
+    expect(seen[1]).toEqual(seen[0]);
+    expect(seen[1]?.params.data).toEqual({ surfaceId: to.surface, item: { kind: "ask", id: "ask1" }, code: null });
+  });
+
+  it("retries an unavailable session without holding a later session or another surface's record", async () => {
+    const sql = sqlite();
+    migrate(sql, []);
+    oweLost(sql, to, "ses_a/one", { what: "reply" });
+    for (const surface of [to.surface, "sf_0000000000000002"]) {
+      oweLost(sql, { ...to, session: "ses_b", surface }, "ses_b/one", { what: "card" });
+    }
+    const seen: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      await owed.run(sql, async (_, body) => {
+        const r = body as LostRecord;
+        if (r.params.sessionId === to.session) throw new Error("unavailable");
+        seen.push(r.params.data.surfaceId);
+      }, Date.now(), () => {});
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
+    expect(seen).toEqual([to.surface, "sf_0000000000000002"]);
+    expect(owed.groups(sql)).toEqual([lostGroup(to.session)]);
+  });
 });
