@@ -192,3 +192,45 @@ it('keeps the 1200 ms edit interval and cancels the wake on close', async () => 
   expect(step(state, { type: 'close', at: 1201 }).intent?.op).toBe('update');
   expect(step(state, { type: 'wake', at: 1202 })).toEqual({});
 });
+
+describe('edit mode after a refusal', () => {
+  it('a refused opening card waits for the retry interval even though first text would normally go immediately', async () => {
+    const { writer, step } = await import('../../contracts/slack/message-writer.js');
+    const s = writer({ streaming: false, flushMs: 600, gated: false });
+    step(s, { type: 'task', task: { id: 'open', opening: true, status: 'in_progress', title: 'Started' }, at: 0 });
+    expect(step(s, { type: 'wake', at: 1 }).intent?.op).toBe('post');
+    expect(step(s, { type: 'failed', at: 50 }).wake).toBe(1200);
+  });
+
+  it('retries a refused fallback post without needing another delta', async () => {
+    const { writer, step } = await import('../../contracts/slack/message-writer.js');
+    const s = writer({ streaming: true, flushMs: 600, gated: false });
+    step(s, { type: 'text', delta: 'one', at: 0 });
+    step(s, { type: 'wake', at: 1 });
+    const post = step(s, { type: 'failed', code: 'missing_scope', at: 40 }).intent;
+    expect(post?.op).toBe('post');
+    expect(step(s, { type: 'failed', at: 80 }).wake).toBe(1200);
+    expect(step(s, { type: 'wake', at: 1280 }).intent).toEqual(post);
+    expect(step(s, { type: 'done', ts: '1', at: 1320 }).wake).toBeUndefined();
+  });
+
+  it('times retries from the response and renders text received in flight exactly once', async () => {
+    const { writer, step } = await import('../../contracts/slack/message-writer.js');
+    const s = writer({ streaming: false, flushMs: 600, gated: false });
+    step(s, { type: 'text', delta: 'one', at: 0 });
+    step(s, { type: 'wake', at: 1 });
+    step(s, { type: 'text', delta: ' two', at: 2 });
+    expect(step(s, { type: 'failed', at: 100 }).wake).toBe(1200);
+    expect(step(s, { type: 'wake', at: 1300 }).intent).toMatchObject({ op: 'post', blocks: [{ text: 'one two' }] });
+    step(s, { type: 'text', delta: ' three', at: 1350 });
+    expect(step(s, { type: 'done', ts: '1', at: 1400 }).wake).toBe(1200);
+    expect(step(s, { type: 'wake', at: 2600 }).intent?.op).toBe('update');
+    step(s, { type: 'text', delta: ' four', at: 2650 });
+    expect(step(s, { type: 'failed', at: 2700 }).wake).toBe(1200);
+    expect(step(s, { type: 'wake', at: 3900 }).intent).toMatchObject({ op: 'update', ts: '1', blocks: [{ text: 'one two three four' }] });
+    expect(step(s, { type: 'done', at: 4000 }).wake).toBeUndefined();
+    expect(step(s, { type: 'text', delta: ' ', at: 6000 }).wake).toBe(0);
+    expect(step(s, { type: 'wake', at: 6001 }).intent).toBeUndefined();
+    expect(step(s, { type: 'text', delta: 'five', at: 6002 }).wake).toBe(0);
+  });
+});
