@@ -180,6 +180,28 @@ for fault, events in [
 ]:
     code, text = run(f"replay={slow}", "--aa", f"replay={file(events)}")
     check(f"A/A holds on {fault}", code == 1 and "hold:" in text and "A/A" in text, text)
+
+def cut(events, at):
+    """Turn 3's text in two writes, the first cut at `at`; the last ends where it did."""
+    out = []
+    for e in events:
+        d = json.loads(e["data"])
+        if e["event_name"] == "surface.call" and e["turn_id"] == "r_tm3" and d["method"] == "chat.startStream":
+            rest = d | {"method": "chat.appendStream", "requested_at": d["requested_at"] + 100}
+            out += [e | {"data": json.dumps(d | {"last_offset": at})}, e | {"event_id": e["event_id"] + "-rest", "data": json.dumps(rest)}]
+        else:
+            out.append(e)
+    return out
+
+
+halves = file(cut(turns(20, (-20, 30), more=True, name="tm"), 17))
+code, text = run(f"replay={halves}", "--aa", f"replay={file(cut(repeat, 21))}")
+check("A/A does not hold on a write cut at another place: the clock cuts it", "A/A mismatch" not in text and "A/A calls did not pair" not in text and "A/A over 20 turns" in text, text)
+short = [e | {"data": json.dumps(json.loads(e["data"]) | {"last_offset": 37})} if e["turn_id"] == "r_tm3" and "chat.startStream" in e["data"] else e for e in repeat]
+code, text = run(f"replay={slow}", "--aa", f"replay={file(short)}")
+check("A/A holds on a text that ends short", code == 1 and "A/A calls did not pair completely" in text, text)
+code, text = run(f"replay={halves}", "--aa", f"replay={file(repeat)}")
+check("A/A holds on a missing write", code == 1 and "A/A mismatch" in text, text)
 code, text = run(f"unknown={none}")
 check("the unknown writer start is visible", code == 1 and "writer_start_unknown" in text and "hold:" in text, text)
 code, text = run(f"noisy={slow}", "--aa", f"noisy={file(repeat)}")
