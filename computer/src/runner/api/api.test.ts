@@ -149,11 +149,11 @@ describe('SessionApi', () => {
     expect(w.of('turn.started').at(-1)?.turnId).toBe(turnId);
     await w.t.feed(w.T.first(), ...w.T.text('0', 'hi'), w.T.done());
 
-    // A Slack message: only from the Slack actor, through `slack` with the turn it names.
+    // A Slack message: only from the Slack actor, through `said` with the turn it names.
     const heard: unknown[] = [];
-    (w.api as unknown as { o: { slack: unknown } }).o.slack = async (text: string, m: { userId: string }, from: { actor: { id: string }; turnId: string }) => {
-      heard.push([text, m.userId, from.actor.id, from.turnId]);
-      await w.t.sess.send(text, m.userId, [], undefined, from as never);
+    (w.api as unknown as { o: { said: unknown } }).o.said = async (text: string, said: { turn: { userId: string } }, from: { actor: { id: string }; turnId: string }) => {
+      heard.push([text, said.turn.userId, from.actor.id, from.turnId]);
+      await w.t.sess.send(text, said.turn.userId, [], undefined, from as never);
     };
     const SLACK = { actor: { id: 'usr_ann', name: 'Ann', via: 'slack', client: null }, member: 'usr_ann' };
     const slack = { input: { authority: 'owner', as: 'slack-turn', turn: { userId: 'U_ANN', ts: '1.2' } } };

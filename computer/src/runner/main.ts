@@ -37,9 +37,7 @@ import os from 'node:os';
 import { WebClient } from '@slack/web-api';
 import { Session, type SessionHooks } from './session.js';
 import { attachmentsDir, fetchAttachments, interruptDownloads, restoreAttachments } from './attachments.js';
-import { linkedFiles, slackLinked, withLinked } from '../links.js';
-import { commandAction, commandWord } from '../access.js';
-import type { Authority, SlackTurn } from './api/api.js';
+import { PersonInput, type SaidInput } from './person-input.js';
 import type { SentFrom } from './api/tap.js';
 import { SessionSecrets, redactingClient, sessionVars } from './session-secrets.js';
 import { PromptGuard } from './prompt-guard.js';
@@ -66,7 +64,7 @@ import { log } from '../log.js';
 import { askKey, cloudApi } from './cloud.js';
 import { anchoredApi } from './anchor.js';
 import { redriveSent } from './sent-redrive.js';
-import { copyPersonFiles as copySlackFiles, withPersonFiles } from './slack-files.js';
+import { copyPersonFiles as copySlackFiles } from './slack-files.js';
 import { StartBlock } from './start-block.js';
 import { renderTarget, sessionInfo, specView } from './spec-view.js';
 import { type Work, workSession } from './work.js';
@@ -230,7 +228,7 @@ const report = (status: SessionReport['status'] = s!.isBusy ? 'busy' : 'idle'): 
   features: [...FEATURES],
 });
 /** What this runner takes, by FEATURES_9's names (contracts/host/frames.ts). */
-const FEATURES = ['previews'];
+const FEATURES = ['previews', 'typed-input'];
 const sendSpare = () => spare && out({ t: 'spare', spare: { id: spec.id!, ready: spare.ready, version: spec.version, kind: spare.kind } });
 
 const previews = servedPreviews(env.SP_PREVIEW_SOCKET, {
@@ -252,7 +250,7 @@ const hooks: SessionHooks = {
     if (!busy && ((exiting && !working()) || restarting)) quit();
     else if (!busy) sub.idle(); // a turn refused its model: retried on the one below (work 077)
   },
-  output: () => clearFeedback(),
+  output: () => people.output(),
   uploading: (d) => {
     uploads += d;
     out({ t: 'report', report: report(), writes });
@@ -347,7 +345,7 @@ async function link(b: Bound, a: RunnerApi | undefined = spec.api) {
   if (!a?.token || !s || api) return;
   // A suspend ends the session, so its devices stop first (device.ts endDevices). An idle exit or a restart
   // does not: Limrun's inactivity timeout ends an unused device, and the edge stops them when the thread is done.
-  api = await attachApi(a, s, { owner: b.owner, ownerSlackId: renderTarget(b)?.ownerSlackId, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), slack: slackMessage, copyPersonFiles: (t) => void copySlackFiles(t, { cwd: () => s!.info.cwd, sessionId: () => ss?.sessionId, api: () => work.api, slackToken: () => botToken, dir: () => attachmentsOf(ss!), uploading: (d) => hooks.uploading?.(d) }), attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
+  api = await attachApi(a, s, { owner: b.owner, ownerSlackId: renderTarget(b)?.ownerSlackId, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), said, copyPersonFiles: (t) => void copySlackFiles(t, { cwd: () => s!.info.cwd, sessionId: () => ss?.sessionId, api: () => work.api, slackToken: () => botToken, dir: () => attachmentsOf(ss!), uploading: (d) => hooks.uploading?.(d) }), attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
   writes = a.sessionId;
   // Files shared before a stop whose store upload did not finish (design 022 5.1), off the turn.
   void redriveSent(s.info.cwd, api.api.tap.files, work.api, (d) => hooks.uploading?.(d), (l) => s?.notes.add(l)).catch((e) => log.warn('send_file: re-drive failed:', e?.message ?? e));
@@ -409,24 +407,26 @@ async function claimCold(b: Bound, a?: RunnerApi) {
 if (ss?.harness === 'codex') bind(ss, await codexFor(ss)), await link(ss);
 else if (ss) bind({ ...ss, began: !!ss.sdkSessionId, sdkSessionId: await resumable(ss.sdkSessionId, ss.forkPath) }), await link(ss);
 
-// The gateway acknowledges a message on receipt with 👀 (or the assistant
-// thread status, which Slack clears when we post). Once output starts, the 👀
-// comes off messages that started a turn; messages queued into a running turn
-// keep theirs, as they always have.
-const awaitingOutput: string[] = [];
-function clearFeedback(ts?: string) {
-  const all = ts ? [ts] : awaitingOutput.splice(0);
-  const channel = s?.thread.slack && s.info.channel;
-  if (!s || !channel) return;
-  for (const t of all) void s.client.reactions.remove({ channel, timestamp: t, name: 'eyes' }).catch(() => {});
-}
+// What a person says in Slack (person-input.ts), of either form the gateway sends it in.
+const people = new PersonInput({
+  take(turnId) {
+    // On the way out: the host waits for this process to go and starts a new one.
+    if (quitting) throw new Error('runner gone');
+    if (!s || !ss) throw new Error('this runner has no session yet');
+    turns.delivered(undefined, turnId);
+    exiting = false; // new work cancels a pending idle exit
+    return s;
+  },
+  refusal: () => sub.refusal(),
+  fetch: (files) => turns.timed('attachments', fetchAttachments(files, { slack: botToken }, attachmentsOf(ss!), lateNotes), { count: files.length }),
+});
 
-// A Slack message is a `turns.send` with `slack` (work 118, section 40.11;
+// A Slack message is a `turns.send` with the gateway's `input` (work 118, section 40.11;
 // api/api.ts): they are handled one at a time up to their push, so a later
 // message can't overtake an earlier one. One that hangs (a stuck interrupt or
 // command) holds the rest for 20 s at most.
 const ordered = new Ordered(20_000, () => log.warn('a message is still being handled after 20 s; handling the next one'));
-const slackMessage = (text: string, m: SlackTurn, from: SentFrom, authority: Authority) => ordered.run(() => handle(text, m, from, authority));
+const said = (text: string, input: SaidInput, from: SentFrom) => ordered.run(() => people.handle(text, input, from));
 
 // Where the session's attachments land (attachment-dir.ts): under the runner's home, the sandbox's one volume. A
 // download that outlasts its message's wait tells the model when it settles (late-notes.ts).
@@ -439,32 +439,6 @@ function apiAttachments(atts: ApiAttachment[]) {
   if (!ss) return Promise.reject(new Error('this session has no id on the API yet'));
   const wanted = atts.map((a) => ({ ...a, source: 'api' as const, sessionId: ss!.sessionId }));
   return turns.timed('attachments', fetchAttachments(wanted, { api: work.api }, attachmentsOf(ss), lateNotes), { count: atts.length });
-}
-
-async function handle(text: string, m: SlackTurn, from: SentFrom, authority: Authority) {
-  // On the way out: the host waits for this process to go and starts a new one.
-  if (quitting) throw new Error('runner gone');
-  if (!s || !ss) throw new Error('this runner has no session yet');
-  turns.delivered(undefined, from.turnId);
-  exiting = false; // new work cancels a pending idle exit
-  if (text.startsWith('!') && !text.startsWith('!!')) {
-    if (authority !== 'owner' && commandAction(text) === 'settings') await s.say(`<@${m.userId}> only the session's owner can use \`!${commandWord(text)}\`.`);
-    else await s.command(text, m.userId);
-    return clearFeedback(m.ts);
-  }
-  // No route this harness can run on (model-access.ts): the turn is refused; commands still run.
-  const refused = sub.refusal();
-  if (refused) return void (await s.say(refused), clearFeedback(m.ts));
-  if (!s.isBusy) awaitingOutput.push(m.ts);
-  else if (s.thread.slack) void s.client.reactions.add({ channel: s.info.channel!, timestamp: m.ts, name: 'eyes' }).catch(() => {});
-  const linked = slackLinked(m);
-  const files = [...(m.files ?? []), ...linkedFiles(linked)];
-  const fetching = fetchAttachments(files, { slack: botToken }, attachmentsOf(ss), lateNotes);
-  const atts = files.length ? turns.timed('attachments', fetching, { count: files.length }) : fetching;
-  await s.send(withLinked(text, linked), m.userId, atts, m.mentioned && m.mentionedInline ? 'inline' : m.mentioned, withPersonFiles(m, from), authority);
-  // The Slack actor set the status to `processing` on receipt. A reply that only
-  // answered an open prompt starts no turn, and nothing would clear it.
-  if (!s.isBusy) void s.setStatus('active');
 }
 
 const toHost = (m: RunnerToHost) => !!host && (out(m), true);

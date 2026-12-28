@@ -17,7 +17,7 @@ import type { Harness9, Home9, HostCredentials9, SessionReport9, SessionSpec9 } 
 
 /** What a host or a runner may say it can do within 9, in `features`: it ships before the gateway asks for it, with no new number. */
 export const FEATURES_9 = [
-  /** A runner: takes `ApiInput9`'s `typed` form (input.ts). */
+  /** A runner: takes `ApiInput9`'s `typed` form (input.ts). A host: a runner it starts now does; one that runs says so for itself. */
   'typed-input',
   /** A host: puts `afterSeq` on every delta it sends and answers `open-blocks`, both of itself: no runner says either. */
   'previews',

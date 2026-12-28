@@ -9,6 +9,7 @@ import path from 'node:path';
 import { vi } from 'vitest';
 import { openLog, tempSession } from '../../api/testing.js';
 import type { GateKind, HarnessEvent } from '../harness/types.js';
+import { labelled } from '../names.js';
 import type { Script } from './record.js';
 
 export const T0 = Date.parse('2026-10-26T00:00:00Z');
@@ -25,6 +26,8 @@ export interface WorldOptions {
   script?: Script;
   kind?: 'thread' | 'channel';
   fresh?: boolean;
+  /** Messages go in typed (contracts/host/input.ts), not as Slack has them. */
+  typed?: boolean;
 }
 
 /** Returns the world and what to run when the test ends. */
@@ -46,6 +49,7 @@ export async function world(o: WorldOptions = {}) {
   const sub = log.subscribe({ deltas: true, onEvent: tl.event, onDelta: tl.delta, onDetached: () => {} });
   if ('error' in sub) throw new Error(sub.error.message);
   const pending: Promise<unknown>[] = [];
+  const named = new Set<string>();
   const close = async () => (sub.close(), sess.end(), await log.release(), tmp.cleanup());
 
   /** A file is being read until then: the disk answers in real time, so fake time waits for it. */
@@ -83,7 +87,16 @@ export async function world(o: WorldOptions = {}) {
     /** A person's message; settled by `done()`. */
     send(text: string, user = 'U1', mentioned = true) {
       tl.source({ act: 'send', text, user, mentioned });
-      pending.push(sess.send(text, user, [], mentioned));
+      if (!o.typed) return void pending.push(sess.send(text, user, [], mentioned));
+      // As the platform sends it: the names were asked there, at the same cost, and the text comes whole.
+      const asked = [user, 'where'].filter((x) => !named.has(x) && named.add(x));
+      const typed = async () => {
+        if (asked.length) await new Promise((r) => setTimeout(r, R.LATENCY_MS));
+        const written = await labelled({ nameOf: async (id) => `name-${id}`, where: async () => '#eng' }, text, user, mentioned);
+        sess.thread.called(user, `name-${user}`);
+        await sess.send(text, user, [], mentioned, undefined, undefined, written);
+      };
+      pending.push(typed());
     },
     gate(name: string, input: Record<string, unknown>, id: string, kind: GateKind) {
       tl.source({ act: 'gate', name, input, id, kind });

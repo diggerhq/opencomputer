@@ -22,7 +22,7 @@
 //   (asks.ts, prompts.ts); a stop of a subagent is the panel's Stop button;
 // - Slack sees what it saw before, plus the words: a message into a Slack
 //   session from anywhere else (the dashboard, the CLI, the API) is posted
-//   into its thread before the session takes it, so the thread reads as the
+//   into its thread above whatever the session posts for it, so the thread reads as the
 //   whole conversation: the owner's own words under their Slack name and photo
 //   when the app has `chat:write.customize`, anyone else's quoted under their name. Nothing else here posts
 //   to it beyond what the session's own commands (a model switch) say.
@@ -37,9 +37,8 @@
 import type { Waiting as TakenFile } from './person-files.js';
 import { log } from '../../log.js';
 import { mintId } from '../../session-ids.js';
-import { NOT_ASKED, type ApiActor, type ApiAttachment, type ApiError, type Owner, type Person, type SlackFile } from '../../protocol.js';
+import { NOT_ASKED, type ApiActor, type ApiAttachment, type ApiError, type Owner, type Person } from '../../protocol.js';
 import type { ApiInput9 } from '../../../contracts/host/input.js';
-import type { Linked } from '../../links.js';
 import type { EventDataOf } from '../../api/schema-events.js';
 import type { Actor } from '../../api/schema-objects.js';
 import type { SessionLog } from '../../api/session-log.js';
@@ -50,6 +49,7 @@ import { switchEffort, switchModel, switchSpeed } from '../model-switch.js';
 import type { Session } from '../session.js';
 import type { Attachment } from '../attachments.js';
 import type { AskAnswer } from './asks.js';
+import { type Authority, hasFiles, pressOf, type SaidInput, saidOf } from '../person-input.js';
 import { mayAnswer, prompts } from '../prompts.js';
 import { senderOf } from '../not-the-persons.js';
 import { type IfBusy, messageOrigin, type SentFrom, Tap } from './tap.js';
@@ -71,20 +71,6 @@ interface Waiting {
 /** What a message carries beside its text, from the `api` frame: its files and its surface. */
 type MessageOrigin = Pick<SentFrom, 'attachments' | 'surfaceId'>;
 
-/** The Slack message a turn's input is (contracts/host/input.ts `slack-turn`), as the Slack actor read it. `context`: the messages held for the thread since its last turn (none, or one `context` entry). */
-export interface SlackTurn {
-  userId: string;
-  ts: string;
-  files?: SlackFile[];
-  mentioned?: boolean;
-  mentionedInline?: boolean;
-  context?: Linked[];
-  linked?: Linked[];
-}
-
-/** Whether who sent an input has the owner's rights: the gateway's word, never worked out here. */
-export type Authority = ApiInput9['authority'];
-
 export interface SessionApiOptions {
   /** The session's owner: a Slack message from them is theirs on the API. */
   owner: Owner;
@@ -94,8 +80,8 @@ export interface SessionApiOptions {
   suspend(): void;
   /** Runs API sends in order with the runner's Slack deliveries. */
   serial?<T>(job: () => Promise<T>): Promise<T>;
-  /** A Slack message (`turns.send` with `slack`): the runner's Slack handling, in order with its others. Absent: sent as any other message. */
-  slack?(text: string, m: SlackTurn, from: SentFrom, authority: Authority): Promise<void>;
+  /** A message or command a person said in Slack: the runner's handling of them (person-input.ts), in order with its others. Absent: sent as any other message. */
+  said?(text: string, input: SaidInput, from: SentFrom): Promise<void>;
   /** The agent took the turn people's Slack files came with: copy them into the store, off the turn (slack-files.ts). */
   copyPersonFiles?(files: TakenFile[]): void;
   /**
@@ -281,7 +267,7 @@ export class SessionApi implements Writer {
     const data = e?.type === 'message.received' && e.turnId === turnId ? (e.data as Partial<EventDataOf<'message.received'>>) : undefined;
     const atts = data?.attachments;
     // Only the session's own uploads are fetched. A person's Slack file (`external`, its size perhaps unknown) is not
-    // one: a Slack message is never queued here (`slackTurn` hands it to the runner's Slack handling), so its files
+    // one: a Slack message is never queued here (`said` hands it to the runner's Slack handling), so its files
     // came with a turn that already ran, and were copied or not then (design 022 5.3).
     const attachments = Array.isArray(atts) ? atts.flatMap(({ external, bytes, ...a }) => (external || bytes === null ? [] : [{ ...a, bytes }])) : [];
     return { attachments, ...(data?.surfaceId ? { surfaceId: data.surfaceId } : {}) };
@@ -289,7 +275,8 @@ export class SessionApi implements Writer {
 
   /** A message into the session, as `turns.send` has it; `turnId`: the turn it starts, when the caller named one (the cloud's inbox). */
   async send(text: string, actor: Actor, asked: IfBusy, turnId: string = mintId('tn'), origin: MessageOrigin = {}): Promise<CallOutcome> {
-    await this.echo(text, actor);
+    // Never waited for: what the session posts from here on waits for it instead, so the thread keeps its order.
+    this.session.above = this.echoed = this.echoed.then(() => this.echo(text, actor)).catch(() => {});
     // The next turn would start a stopped compaction over, so a message never stops one: only `sessions.interrupt` does.
     const ifBusy = asked === 'interrupt' && this.session.compaction.running ? 'steer' : asked;
     const w: Waiting = { turnId, text, actor, attachments: origin.attachments ?? [], surfaceId: origin.surfaceId };
@@ -309,19 +296,22 @@ export class SessionApi implements Writer {
   }
 
   /** A Slack message: the runner's Slack handling takes it; the turn it started, if it started one (a command, a steer and an answer to a prompt start none). */
-  private async slackTurn(text: string, m: SlackTurn, actor: Actor, turnId: string, surfaceId: string | undefined, authority: Authority): Promise<CallOutcome> {
+  private async said(text: string, input: SaidInput, actor: Actor, turnId: string, surfaceId: string | undefined): Promise<CallOutcome> {
     const cur = this.tap.cur?.id;
-    await this.run(() => this.o.slack!(text, m, { actor, turnId, surfaceId }, authority));
+    await this.run(() => this.o.said!(text, input, { actor, turnId, surfaceId }));
     const t = this.log.fold.turn(turnId);
     return { result: { turn: t ?? (cur && this.log.fold.turn(cur)) ?? null, delivery: t ? 'started' : cur ? 'steered' : 'none', duplicate: false, seq: this.log.lastSeq } };
   }
 
+  private echoed: Promise<void> = Promise.resolve();
+
   /** A Slack button: it acts on its prompt as a click does, for the person who pressed it. */
-  private async button(askId: string, b: { userId: string; value: string }, authority: Authority): Promise<CallOutcome> {
+  private async button(askId: string, b: { userId: string; value: string; name?: string }, authority: Authority): Promise<CallOutcome> {
     const p = prompts.get(askId);
     const folded = this.log.fold.ask(askId);
     if (!p) return folded ? fail('ask_closed', `the ask is ${folded.status}`, 409, { ask: folded }) : fail('ask_not_found', `no ask ${askId}`, 404);
     if (!mayAnswer(p, authority, b.userId)) return fail(NOT_ASKED, 'the prompt waits on someone else', 403);
+    this.session.thread.called(b.userId, b.name);
     await p.onAction(b.value, b.userId);
     return { result: { ask: this.log.fold.ask(askId) ?? folded, seq: this.log.lastSeq } };
   }
@@ -413,12 +403,11 @@ export class SessionApi implements Writer {
     const s = this.session;
     return {
       'turns.send': (p, ctx) => {
-        const input = ctx.input as ApiInput9 | undefined;
-        const slack = this.o.slack && input?.as === 'slack-turn' ? (input.turn as unknown as SlackTurn) : undefined;
+        const said = this.o.said && saidOf(ctx.input as ApiInput9 | undefined);
         // A message is its text or its files (work 126); the schema allows empty text, so the files are checked here.
-        if (!p.input && !ctx.attachments?.length && !slack?.files?.length) return fail('invalid_request', 'a message needs text or an attachment', 400, { field: 'input' });
-        return slack
-          ? this.slackTurn(p.input, slack, actorOf(ctx.actor), p.turnId ?? mintId('tn'), ctx.surfaceId, input!.authority)
+        if (!p.input && !ctx.attachments?.length && !(said && hasFiles(said))) return fail('invalid_request', 'a message needs text or an attachment', 400, { field: 'input' });
+        return said
+          ? this.said(p.input, said, actorOf(ctx.actor), p.turnId ?? mintId('tn'), ctx.surfaceId)
           : this.send(p.input, actorOf(ctx.actor), p.ifBusy ?? 'queue', p.turnId, ctx);
       },
       'sessions.compact': (p, ctx) => this.send(`/compact${p.instructions ? ` ${p.instructions}` : ''}`, actorOf(ctx.actor), 'queue', undefined, { surfaceId: ctx.surfaceId }),
@@ -501,7 +490,8 @@ export class SessionApi implements Writer {
       },
       'asks.answer': (p, ctx) => {
         const input = ctx.input as ApiInput9 | undefined;
-        if (input?.as === 'slack-press') return this.button(p.askId, input.press, input.authority);
+        const press = pressOf(input);
+        if (press) return this.button(p.askId, press, input!.authority);
         if (!p.answer) return fail('invalid_request', 'answer is required', 400, { field: 'answer' });
         return this.ask(p.askId, (asks) => asks.answer(p.askId, p.answer as AskAnswer, actorOf(ctx.actor)));
       },

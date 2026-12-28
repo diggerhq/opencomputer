@@ -42,8 +42,8 @@ async function world(files: PersonFile[]) {
   const log = await openLog(tmp.file, tmp.sessionId);
   const copied: Waiting[][] = [];
   // As main.ts: the runner's Slack handling adds the message's files to the `from` it was given.
-  const slack = async (text: string, m: { userId: string }, from: SentFrom) => t.sess.send(text, m.userId, [], undefined, { ...from, personFiles: files });
-  const api = new SessionApi(log, t.sess, { owner: OWNER, slack, suspend: () => {}, copyPersonFiles: (w) => void copied.push(w) });
+  const said = async (text: string, _: unknown, from: SentFrom) => t.sess.send(text, 'U_ANN', [], undefined, { ...from, personFiles: files });
+  const api = new SessionApi(log, t.sess, { owner: OWNER, said, suspend: () => {}, copyPersonFiles: (w) => void copied.push(w) });
   cleanups.push(async () => (t.sess.end(), await log.release(), tmp.cleanup()));
   const send = async () => {
     const p = api.call('turns.send', { sessionId: tmp.sessionId, input: 'look', turnId: 'tn_0000000000s1' }, { ...ANN, input: { authority: 'owner', as: 'slack-turn', turn: { userId: 'U_ANN', ts: '1.2' } } });
