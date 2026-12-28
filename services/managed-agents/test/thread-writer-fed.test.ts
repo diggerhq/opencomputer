@@ -227,6 +227,74 @@ describe("the feed in the thread writer", () => {
     expect(world.shadow.some((c) => c.method === "chat.stopStream")).toBe(true);
   });
 
+  it.each([100, 800])("a stop crossing into a whole-only block after %i ms names both sides of the boundary", async (delay) => {
+    const world = new World();
+    world.open();
+    await world.append([asked]);
+    await world.stream("a", ["start of the reply "]);
+    await tick(delay);
+    const a = "start of the reply " + "x".repeat(54);
+    await world.append([
+      ev("message.completed", { blockId: "a", text: a }),
+      ev("message.completed", { blockId: "b", text: "OK" }),
+      done,
+    ]);
+    await tick(1000);
+    const writes = world.shadow.filter((r) => r.text_chars);
+    const earlier = writes.at(-2)!;
+    expect(earlier.last_item).toBe("a");
+    expect(writes.at(-1)).toMatchObject({
+      method: "chat.stopStream", first_item: "a", first_offset: earlier.last_offset, last_item: "b", last_offset: 2,
+    });
+    expect(world.shadow.reduce((n, r) => n + Number(r.text_chars ?? 0), 0)).toBe(a.length + 4);
+  });
+
+  it.each(["\n\n", "  ", "<no-reply/>"])("a stop names no block it carried nothing of: %j shows nothing", async (nothing) => {
+    const world = new World();
+    world.open();
+    await world.append([asked]);
+    await world.stream("a", words(1, 5));
+    await world.append([said("a", 1, 30), ev("message.completed", { blockId: "b", text: nothing }), done]);
+    await tick(3000);
+    const a = words(1, 30).join("");
+    expect(world.shadow.filter((r) => r.text_chars).at(-1)).toMatchObject({ method: "chat.stopStream", first_item: "a", last_item: "a", last_offset: a.length });
+  });
+
+  it("counts a block as it is shown, as the runner does: blank lines that lead it are not in its offsets", async () => {
+    const world = new World();
+    world.open();
+    await world.append([asked]);
+    await world.stream("a", ["\n\nHello ", "there"]);
+    await world.append([ev("message.completed", { blockId: "a", text: "\n\nHello there" }), done]);
+    await tick(3000);
+    const writes = world.shadow.filter((r) => r.text_chars);
+    expect(writes.at(-1)).toMatchObject({ last_item: "a", last_offset: "Hello there".length });
+    expect(writes.reduce((n, r) => n + Number(r.text_chars), 0)).toBe("Hello there".length);
+  });
+
+  it("a write that carries the break between two blocks is not counted as the second block's alone", async () => {
+    const world = new World();
+    world.open();
+    await world.append([asked]);
+    await world.stream("a", words(1, 20));
+    await tick(1000);
+    await world.append([said("a", 1, 20)]);
+    await tick(1000);
+    // The clock cuts the second block where it stands at a paragraph's end: the fold holds that break back.
+    await world.stream("b", ["para\n\n"]);
+    await tick(700);
+    world.fed.deltas({ session: "ses_a", epoch: world.epoch, deltas: [{ type: "message.delta", turnId: "t1", data: { blockId: "b", text: "second para" }, offset: 6, afterSeq: 3 }] });
+    await tick(1000);
+    await world.append([ev("message.completed", { blockId: "b", text: "para\n\nsecond para" }), done]);
+    await tick(3000);
+    const writes = world.shadow.filter((r) => r.last_item === "b");
+    expect(writes[0]).toMatchObject({ first_item: "a", last_offset: 4 });
+    // What the pipe's count check sums: the writes that lie in the block alone never exceed where it ends.
+    const alone = writes.filter((r) => r.first_item === "b").reduce((n, r) => n + Number(r.text_chars), 0);
+    expect(alone).toBeLessThanOrEqual(Number(writes.at(-1)!.last_offset));
+    expect(writes.at(-1)!.last_offset).toBe(17);
+  });
+
   it("while the runner writes the thread, sends nothing and says each call it would have made, without its text", async () => {
     const world = new World();
     world.open();

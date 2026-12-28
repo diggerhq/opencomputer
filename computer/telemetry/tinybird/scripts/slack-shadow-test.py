@@ -115,7 +115,9 @@ check("a turn both made is neither missing nor extra", ("turns", "cold", ""), n=
 check("a turn the writer never made is missing, in a thread it folds and in one it never did", ("turns", "warm", ""), n=3, missing=2, extra=0)
 check("a turn no runner names is extra, start unknown", ("turns", "unknown", ""), n=1, missing=0, extra=1)
 check("a refused runner call is not a call", ("calls", "cold", "chat.appendStream"), n=1, missing=0, extra=0)
-check("one appendStream fewer", ("calls", "warm", "chat.appendStream"), n=2, missing=1, extra=0)
+check("one appendStream fewer is a cut, not a miss", ("calls", "warm", "chat.appendStream"), n=1, missing=0, extra=0)
+check("the runner append count is visible", ("appends", "warm", "runner"), n=2, missing=0, extra=0)
+check("the writer append count is visible too", ("appends", "warm", "writer"), n=1, missing=0, extra=0)
 check("one chat.update more", ("calls", "warm", "chat.update"), n=0, missing=0, extra=1)
 check("a writer call that names no turn is extra, not dropped", ("calls", "unknown", "chat.postMessage"), n=0, missing=0, extra=1)
 check("but not one made outside the window", ("calls", "unknown", "chat.update"), n=None)
@@ -206,6 +208,10 @@ def parity(events):
 
 
 cut = {"not compared": (1, 0, 0, 0), "": (1, 0, 0, 0)}
+warm = spanning(last=2)
+for row in warm[-2:]:
+    row["data"] = json.dumps(json.loads(row["data"]) | {"first_item": "b1", "first_offset": 545, "last_offset": 2, "text_chars": 58})
+same("a stop spanning 54 units, two newlines and a final two-unit block pairs", parity(warm), cut)
 same("different intermediate cuts are not final offsets", parity(spanning()), cut)
 same("a block named only by first_item stays visible", parity(spanning(leading=False)), cut)
 same("the last block can still differ", parity(spanning(last=7)), cut | {"": (1, 0, 0, 1)})
@@ -268,6 +274,18 @@ def named(events):
             [(r["n"], r["differ"]) for r in rows if r["measure"] == "order"],
             [r["split"] for r in rows if r["measure"] == "ready_lag" and r["split"] == "other"])
 
+
+label = [runner("tt", 1200, "chat.appendStream"), shadow("tt", 1210, "chat.appendStream")]
+same("a second label append with no text position is a cut even across a runner rename",
+     named(titled + label + [runner("tt", 1300, RENAME), runner("tt", 1400, "chat.appendStream")])[0],
+     {"chat.appendStream": (1, 0, 0), RENAME: (1, 0, 0)})
+same("a second append separated by a post is still owed",
+     named(titled + label + [runner("tt", 1300, "chat.postMessage"), shadow("tt", 1310, "chat.postMessage"),
+                             runner("tt", 1400, "chat.appendStream")])[0]["chat.appendStream"], (2, 1, 0))
+same("append order across blocks is strict",
+     named(titled + [runner("tt", 1200, "chat.appendStream", "a", 5), runner("tt", 1400, "chat.appendStream", "b", 5),
+                     shadow("tt", 1200, "chat.appendStream", "b", 5), shadow("tt", 1400, "chat.appendStream", "a", 5)])[0],
+     {"chat.appendStream": (2, 2, 2)})
 
 same("two runner renames in a turn count it once, with nothing missing, ordered or timed",
      named(titled + [runner("tt", 1050, RENAME), runner("tt", 1500, RENAME)]), ({RENAME: (1, 0, 0)}, [(2, 0)], []))

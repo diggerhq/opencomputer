@@ -229,6 +229,19 @@ def cut(events, at):
 halves = file(cut(turns(20, (-20, 30), more=True, name="tm"), 17))
 code, text = run(f"replay={halves}", "--aa", f"replay={file(cut(repeat, 21))}")
 check("A/A does not hold on a write cut at another place: the clock cuts it", "A/A mismatch" not in text and "A/A calls did not pair" not in text and "A/A over 20 turns" in text, text)
+def again(events):
+    out = []
+    for event in events:
+        out.append(event)
+        data = json.loads(event["data"])
+        if data.get("method") == "chat.appendStream":
+            out.append(event | {"event_id": event["event_id"] + "-extra",
+                                "data": json.dumps(data | {"requested_at": data["requested_at"] + 50})})
+    return out
+
+
+code, text = run(f"replay={halves}", "--aa", f"replay={file(again(cut(repeat, 21)))}")
+check("A/A pairs a repeated append within a block", "A/A over 20 turns" in text and "A/A calls did not pair" not in text, text)
 short = [e | {"data": json.dumps(json.loads(e["data"]) | {"last_offset": 37})} if e["turn_id"] == "r_tm3" and "chat.startStream" in e["data"] else e for e in repeat]
 code, text = run(f"replay={slow}", "--aa", f"replay={file(short)}")
 check("A/A holds on a text that ends short", code == 1 and "A/A calls did not pair completely" in text, text)

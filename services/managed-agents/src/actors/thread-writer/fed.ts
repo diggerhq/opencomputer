@@ -49,8 +49,6 @@ function turnOf(call: FoldCall): string | undefined {
 
 export class Fed {
   private now: { session: string; generation: number; holder: ThreadHolder; feed: Feed } | undefined;
-  /** Where the text of the last shadow call that carried some ended. */
-  private covered: { item: string; offset: number } | undefined;
   private made = 0;
   /** Set by `leave`: until the closes it asked for are answered. No feed is given out after it. */
   private leaving: Promise<void> | undefined;
@@ -123,7 +121,6 @@ export class Fed {
   end(): void {
     this.now?.feed.end();
     this.now = undefined;
-    this.covered = undefined;
   }
 
   /**
@@ -201,7 +198,6 @@ export class Fed {
     if (mine && this.now!.generation === row.generation && this.now!.holder === row.holder) return this.now!.feed;
     // The thread shows another session by now, or another holder writes it: the one before sends nothing more.
     this.now?.feed.end();
-    this.covered = undefined;
     const kept = (mine ? null : (row.fold as Kept | null)) ?? begun(this.fresh(), { epoch: row.epoch, seq: row.cursor });
     // The thread in Slack, when the platform holds it as this Feed is made; shadow otherwise.
     const place = row.holder === "platform" ? this.o.place(row) : undefined;
@@ -301,12 +297,9 @@ export class Fed {
   private shadow(state: ThreadState, feed: () => Feed | undefined): Sends {
     const say = (call: Call): void => {
       const n = chars(call);
-      const last = n > 0 ? feed()?.at : undefined;
+      const { first, last } = (n > 0 ? feed()?.textSpan(n) : undefined) ?? {};
       // The call's own turn: a stop of one turn's message made after the next began counts against the first.
       const turn = this.calling ?? feed()?.turn;
-      // Filtered UTF-16 positions in the log. A call crossing blocks only records the end in its last block.
-      const first = last ? (this.covered && this.covered.item === last.item && this.covered.offset <= last.offset ? this.covered : { item: last.item, offset: 0 }) : undefined;
-      if (last) this.covered = last;
       this.o.emit("shadow.call", {
         session_key: state.session,
         gateway_session_id: state.session,

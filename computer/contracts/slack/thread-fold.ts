@@ -1121,7 +1121,6 @@ function shown(c: Ctx): void {
   if (!b || b.posting || b.after !== undefined) return;
   // An upload may fail before the preceding stream has finished closing.
   if (b.failed) return landedBelow(c, b.id);
-  if (b.file && !b.slack) return;
   b.posting = true;
   if (b.card) call(c, { to: 'message', message: `card.${b.id}`, intent: { op: 'post', text: b.card.text, blocks: b.card.blocks, placeholder: false } }, { posted: b.id, lost: { key: `card.${b.id}`, what: 'card', ref: b.card.id } });
   else if (b.file) call(c, { to: 'file', op: 'share', file: b.file, slack: b.slack! }, { posted: b.id, lost: { key: `file.${b.id}`, what: 'file', ref: b.file.attachment.id } });
