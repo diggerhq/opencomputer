@@ -232,9 +232,10 @@ export function ThreadPane({ sid, sheet = false }: {
   const listHidden = useS((s) => s.listHidden)
   const sideHidden = useS((s) => s.sideHidden)
   const rows = useS((s) => s.rows)
+  const me = useS((s) => s.me)
   const sideInfo = useMemo(
-    () => (thread ? sideOf(rows, thread, deviceOf(thread.results) ?? null) : null),
-    [rows, thread],
+    () => (thread ? sideOf(rows, thread, deviceOf(thread.results) ?? null, me) : null),
+    [rows, thread, me],
   )
   // Where it sits: the threads above it, the top one first.
   const path = useMemo(
@@ -242,7 +243,6 @@ export function ThreadPane({ sid, sheet = false }: {
     [rows, sid],
   )
   const unopened = useS((s) => s.unopened[sid] === true)
-  const me = useS((s) => s.me)
   // Where the person arrived in this thread (a need's call, a note's line): Inspect opens there.
   const arrived = useS((s) => (s.arrive?.sid === sid ? s.arrive : null))
   const ownerId = thread?.session.owner.id

@@ -14,10 +14,15 @@ export interface SideOf {
   device: ResultRow | null
 }
 
-export function sideOf(rows: Rows, thread: ThreadView, device: ResultRow | null): SideOf | null {
+export function sideOf(rows: Rows, thread: ThreadView, device: ResultRow | null, me: string): SideOf | null {
   const ix = ixOf(rows)
   const below = derive.descendantsOf(ix, thread.id).filter((t) => !derive.isDone(t))
-  const needs = [thread.id, ...below.map((t) => t.id)].flatMap((id) => derive.needsYouRows(ix, id))
+  // A need raised in a bot's conversation is its holder's (design 028 8.1), here as on Home: another member's is not listed.
+  const needs = [thread.id, ...below.filter((t) => !derive.isConversation(ix, t.id) || derive.holderOf(ix, t) === me).map((t) => t.id)].flatMap(
+    (id) => derive.needsYouRows(ix, id),
+  )
+  // The thread the page's chat is: on a bot's page, the reader's conversation.
+  const chat = derive.conversationOf(ix, thread.id, me)?.id ?? thread.id
   const visible = (r: ResultRow) => rows.arrangement.get(`${thread.id}:${r.id}`)?.visible ?? true
   const made = [
     ...thread.results.map((result) => ({ result, from: null })),
@@ -30,8 +35,8 @@ export function sideOf(rows: Rows, thread: ThreadView, device: ResultRow | null)
   const under = derive.childrenOf(ix, thread.id).length > 0
   // A thing's Doc: one written, or room to write one on a top-level thread with threads under it. A bot starts from its own.
   const doc = thread.bot || rows.doc.has(thread.id) || (!thread.parent && (thread.thing || under))
-  // The thread's own needs are in its conversation; the column lists them only beside others.
-  const others = needs.some((n) => n.threadId !== thread.id)
+  // The needs of the page's own chat are in front of the reader; the column lists them only beside others.
+  const others = needs.some((n) => n.threadId !== chat)
   const schedules = schedulesOf(rows, thread.id)
   if (!others && !made.length && !doc && !under && !schedules.length && !device) return null
   return { needs: others ? needs : [], made, doc, under, schedules, device }
