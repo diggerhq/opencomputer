@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 )
 
 // gatedUpstream records each request's bearer and holds its response open
@@ -89,4 +90,54 @@ func TestRebindUnderStream(t *testing.T) {
 	if evData(ev)["swapped"] != true {
 		t.Fatalf("event %v", ev)
 	}
+}
+
+// TestRenameUnderStream: a caller is given another sessionKey by a release and
+// a bind on the control connection (computer/src/host/model-access.ts
+// `rename`). A stream in flight ends on the token it started with, a request
+// between the two is held for the bind, and none is refused.
+func TestRenameUnderStream(t *testing.T) {
+	g := &gatedUpstream{started: make(chan string, 4), release: make(chan struct{})}
+	h := newHarness(t, g, harnessOpts{})
+	k := h.dialControl()
+	h.bindReady(k, testCaller, "C1:1.1", "tokA", "fpA")
+	k.send(map[string]any{"t": "synced"})
+
+	c := h.client(testCaller)
+	var wg sync.WaitGroup
+	stream := func() {
+		defer wg.Done()
+		res, err := c.Do(h.messagesReq(context.Background()))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Errorf("stream: %d", res.StatusCode)
+		}
+	}
+	wg.Add(1)
+	go stream()
+	<-g.started
+
+	k.send(map[string]any{"t": "release", "caller": testCaller})
+	k.waitFor(func(m map[string]any) bool { return isEvent("model.binding")(m) && evData(m)["action"] == "release" })
+	wg.Add(1)
+	go stream()
+	select {
+	case b := <-g.started:
+		t.Fatalf("a request between release and bind reached the upstream on %q", b)
+	case <-time.After(100 * time.Millisecond):
+	}
+	k.bind(testCaller, "cs_1", "tokB", "fpB")
+	if m := k.waitFor(isT("bound")); m["sessionKey"] != "cs_1" {
+		t.Fatalf("bound %v", m)
+	}
+	if b := <-g.started; b != "Bearer tokB" {
+		t.Fatalf("the held request went out on %q", b)
+	}
+	close(g.release)
+	wg.Wait() // both end 200
 }

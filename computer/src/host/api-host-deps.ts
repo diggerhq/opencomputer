@@ -42,7 +42,7 @@ export interface ApiHostDeps {
    */
   routed?(runnerId: string): Promise<unknown>;
   /** The fork of the session's runner, if it reported one. */
-  forkPath?(key: string): string | undefined;
+  forkPath?(spec: SessionSpec): string | undefined;
   /** Present where sessions run in containers (work 103): the session's sandbox, undefined when it has none yet. Its terminal and files are reached only there. */
   sandbox?(spec: SessionSpec): Promise<SandboxPlace | undefined>;
   /** Serve the relay's local socket (api-wire.ts); absent: no relay on this host. */

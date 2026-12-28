@@ -118,6 +118,9 @@ const NOW = {
   conversation: 'This thread is now a conversation of a bot.',
 };
 const REPLACES = 'What follows replaces what you were told about this session when it started.';
+/** What Org calls a thread that nobody named, and that did not name itself. */
+const UNNAMED = 'Untitled';
+const NAME_IT = 'You have no name yet, and the person finds you by it. Give yourself one with rename in this turn, from what you are for: what reached you here, or your Doc.';
 const MOVED = 'Changed since you were last shown it:';
 const LOADED = 'What could not be loaded before:';
 
@@ -284,7 +287,8 @@ export class StartBlock {
     this.page.shown();
     this.shown = { rev: got.doc.rev, open: openKey(got, this.self) };
     const who = 'conversation' in got && got.conversation?.who;
-    return inBlock(...head, who ? `The person here is ${who}.` : '', this.page.note(role), docText(got.doc), this.open(role, got), before);
+    const unnamed = role === 'self' && got.threads.some((t) => t.id === this.self && t.title === UNNAMED);
+    return inBlock(...head, unnamed ? NAME_IT : '', who ? `The person here is ${who}.` : '', this.page.note(role), docText(got.doc), this.open(role, got), before);
   }
 
   /** What is open, and in a self, which it wakes, what wakes it. */

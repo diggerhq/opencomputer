@@ -18,6 +18,7 @@
 import path from 'node:path';
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { log } from '../../log.js';
+import type { SessionNames } from '../session-index.js';
 
 export interface SandboxRecord {
   /** The runner id: the suffix of the container, the volume and the run directory. */
@@ -48,7 +49,12 @@ export interface SandboxRecord {
 export interface Records {
   all(): SandboxRecord[];
   get(id: string): SandboxRecord | undefined;
-  find(person: string, key: string): SandboxRecord | undefined;
+  /**
+   * The thread's record: of those with its person and key, the names its directories have, the one with its `sessionId`,
+   * else one with none, else one with another. The last is a thread whose row got a new id, which 8 does not say: a second
+   * sandbox over its one workspace would be worse. The wire release refuses it instead, once the frames name the old id.
+   */
+  find(person: string, s: SessionNames): SandboxRecord | undefined;
   /** Replace the record with this id, on disk and in memory. */
   write(r: SandboxRecord): void;
   delete(id: string): void;
@@ -84,7 +90,10 @@ export function sandboxRecords(dir: string): Records {
   return {
     all: () => [...byId.values()],
     get: (id) => byId.get(id),
-    find: (person, key) => [...byId.values()].find((r) => r.person === person && r.key === key),
+    find(person, { key, sessionId }) {
+      const own = [...byId.values()].filter((r) => r.person === person && r.key === key);
+      return (sessionId && own.find((r) => r.sessionId === sessionId)) || own.find((r) => !r.sessionId) || own[0];
+    },
     write(r) {
       const to = file(r.id);
       const tmp = `${to}.${process.pid}.tmp`;

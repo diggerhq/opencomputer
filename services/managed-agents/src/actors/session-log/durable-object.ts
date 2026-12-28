@@ -35,7 +35,7 @@ import { hashOf } from "../../encoding/canonical-json.js";
 import { migrate } from "../../durable/migrations.js";
 import { owed, OWED_PURPOSE } from "../../durable/outbox.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
-import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type Summary } from "./contract.js";
+import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, HANDUP_CAUSE, type Inbox, type InboxEntry, type InboxKind, type Summary } from "./contract.js";
 import { type ComputerRpc } from "../computer/contract.js";
 import { type LiveRpc } from "../live/contract.js";
 import { type OrgRpc, type SummaryPub } from "../org/contract.js";
@@ -132,8 +132,8 @@ export const INBOX_TEXT_CHARS = 280;
 export const SLOT_REFRESH_MS = 30_000;
 /** The events that count as occurrences when appended (spec 35.2). */
 const OCCURRENCES = new Set(["message.received", "message.withdrawn", "ask.opened", "ask.closed", "turn.completed", "turn.failed", "turn.cancelled"]);
-/** One summary carries at most this many characters of its occurrences' words; what is left goes with the next (design 028 6.2). */
-export const SUMMARY_WORDS_CHARS = 2_000_000;
+/** One summary carries at most this many bytes of its occurrences' words; what is left goes with the next (design 028 6.2). */
+export const SUMMARY_WORDS_BYTES = 2_000_000;
 /** The occurrences one summary carries at most. */
 export const SUMMARY_OCCURRENCES = 500;
 const SWEEP_PURPOSE = "sweep";
@@ -182,6 +182,7 @@ type InboxRow = {
   result: string | null;
   error: string | null;
   done_at: number | null;
+  cause: string | null;
   surface_id: string | null;
 };
 
@@ -619,7 +620,12 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const taken = this.db.transaction((): { ok: true; duplicate: boolean } | Extract<AcceptResult, { ok: false }> => {
       const existing = this.sql.exec<InboxRow>("SELECT * FROM inbox WHERE id = ?", entry.id).toArray()[0];
       if (existing) {
-        if (existing.hash !== hash) return { ok: false, code: "idempotency_conflict" };
+        // A hand-up (design 028 4.2) is one entry for its range, whatever its text has since become (a source row
+        // deleted, the wording changed by a deploy): the entry held answers for it, with the text it was taken with.
+        // Else a try after the runner refused the first would be a conflict, and Org would count words as sent that
+        // the runner never took.
+        const sameHandUp = entry.kind === "turn" && existing.kind === "turn" && existing.cause === HANDUP_CAUSE && causeOf(p, entry.cause) === HANDUP_CAUSE;
+        if (existing.hash !== hash && !sameHandUp) return { ok: false, code: "idempotency_conflict" };
         // Still waiting: the drain is asked again, as its last run may have been before the machine had the session.
         if (existing.state === "waiting") owed.add(this.db, { group: "drain", key: "drain", call: "drain" });
         return { ok: true, duplicate: true };
@@ -649,11 +655,23 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         );
       if (entry.kind === "dismiss") {
         // A dismiss naming a refused entry removes it, and is itself done: nothing goes to the host.
+        // The platform's names the admission it read as refused (Org's, of a hand-up: design 028 4.2): that one
+        // goes, and not the same id taken anew since.
+        const admission = p.kind === "platform" ? (body as { admission?: unknown } | null)?.admission : undefined;
         for (const id of namedEntry(body)) {
-          if (this.sql.exec("DELETE FROM inbox WHERE id = ? AND state = 'refused' RETURNING n", id).toArray().length === 0) continue;
+          const gone = typeof admission === "number" ? this.sql.exec("DELETE FROM inbox WHERE id = ? AND state = 'refused' AND n = ? RETURNING n", id, admission) : this.sql.exec("DELETE FROM inbox WHERE id = ? AND state = 'refused' RETURNING n", id);
+          if (gone.toArray().length === 0) continue;
           insert("delivered");
           alarms.set(this.db, SWEEP_PURPOSE, now + INBOX_KEEP_MS);
           this.bump(this.meta, now);
+          return { ok: true, duplicate: false };
+        }
+        // The platform's dismiss of an entry by its id (Org's, of a refused hand-up: design 028 4.2) that finds none
+        // refused, or not of that admission: the entry went already, by an earlier dismiss or by a later turn taken
+        // on (`delivered`). Done, and nothing for the host, which knows no such entry.
+        if (p.kind === "platform" && typeof (body as { entryId?: unknown } | null)?.entryId === "string") {
+          insert("delivered");
+          alarms.set(this.db, SWEEP_PURPOSE, now + INBOX_KEEP_MS);
           return { ok: true, duplicate: false };
         }
       }
@@ -691,7 +709,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
   private outcome(id: string): EntryOutcome {
     const row = this.sql.exec<InboxRow>("SELECT * FROM inbox WHERE id = ?", id).toArray()[0];
     if (!row || row.state === "delivered") return { state: "delivered", result: row?.result ? (JSON.parse(row.result) as unknown) : null };
-    if (row.state === "refused") return { state: "refused", error: JSON.parse(row.error ?? "{}") as EntryError };
+    if (row.state === "refused") return { state: "refused", error: JSON.parse(row.error ?? "{}") as EntryError, n: row.n };
     return { state: "waiting" };
   }
 
@@ -781,14 +799,15 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const org = this.meta.organizationId;
     if (!sessionId || !org) throw new Error("summary: the log does not know its organization");
     // What waits is read in two steps, so a long backlog is never loaded whole: the sizes of its first rows, then the
-    // rows that go, SUMMARY_OCCURRENCES and SUMMARY_WORDS_CHARS at most.
+    // rows that go, SUMMARY_OCCURRENCES and SUMMARY_WORDS_BYTES at most. Sizes are of the bytes: SQLite's length of a
+    // text stops at a NUL, so a row that opens with one would count as nothing.
     const sizes = this.sql
-      .exec<{ epoch: number; seq: number; chars: number }>(
-        `SELECT epoch, seq, COALESCE(length(text), 0) + COALESCE(length(ask), 0) + COALESCE(length(error), 0) AS chars FROM occ_pending ORDER BY epoch, seq LIMIT ?`,
+      .exec<{ epoch: number; seq: number; bytes: number }>(
+        `SELECT epoch, seq, COALESCE(length(CAST(text AS BLOB)), 0) + COALESCE(length(CAST(ask AS BLOB)), 0) + COALESCE(length(CAST(error AS BLOB)), 0) AS bytes FROM occ_pending ORDER BY epoch, seq LIMIT ?`,
         SUMMARY_OCCURRENCES + 1,
       )
       .toArray();
-    const going = withinWords(sizes.slice(0, SUMMARY_OCCURRENCES), SUMMARY_WORDS_CHARS);
+    const going = withinWords(sizes.slice(0, SUMMARY_OCCURRENCES), SUMMARY_WORDS_BYTES);
     const last = going.at(-1);
     const occurrences = last
       ? this.sql
