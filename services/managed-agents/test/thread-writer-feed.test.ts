@@ -841,8 +841,11 @@ describe("the feed: Slack ends holding what the log holds", () => {
 
   it("a batch is said again with a message made since the keep, and the log makes that message again: it may get shorter, and that is said", async () => {
     const world = new World();
-    await world.append([asked]);
+    // The reply begins on the event; the log holds that event when the block has live text, and nothing is kept in it.
+    const ask = world.early([asked]);
     await world.stream("b1", words(1, 5));
+    world.hold(ask);
+    await tick(5);
     const shown: string[] = [];
     const send = world.slack.send;
     world.slack.send = (call) => {

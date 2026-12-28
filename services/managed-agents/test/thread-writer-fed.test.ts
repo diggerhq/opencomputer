@@ -347,11 +347,14 @@ describe("the feed in the thread writer", () => {
       const world = new World();
       world.open();
       world.take();
-      await world.append([asked]);
+      // The stream begins on the event, and the log holds that event only when the block has live text.
+      world.fed.events({ session: "ses_a", epoch: 1, events: [{ ...asked, seq: 1, id: "ev_1" }] });
       await world.stream("b1", words(1, 5));
+      world.lose([asked]);
+      world.fed.committed({ session: "ses_a", epoch: 1, seq: 1 });
       await tick(2_000);
       expect(world.sent.map((c) => c.method)).toContain("chat.startStream");
-      // Kept before the block's text: a fold is not kept while a block has live text.
+      // Not kept with the message: a fold is not kept while a block has live text.
       expect(JSON.stringify(read(world.sql)?.fold)).not.toContain("1.1");
       world.wake();
       const [before, reads] = [world.sent.length, world.reads];
