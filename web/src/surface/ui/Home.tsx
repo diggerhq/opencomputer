@@ -20,7 +20,7 @@ import { TitleMk } from './Mark'
 import { COMPOSER, IN, MEASURE } from './pane-classes'
 import { SettingsPickers } from './SettingsPickers'
 import { StartAs } from './StartAs'
-import { BOT_PLACEHOLDER } from './start-thread'
+import { BOT_PLACEHOLDER, tellPlaceholder } from './start-thread'
 
 // Home (design 026 4.2): what waits for the person as small rows, and at the foot the box, placed
 // and drawn as a thread's is. A row opens the conversation where it came from; its chevron opens
@@ -146,7 +146,7 @@ function Box() {
     <Composer
       draftKey="new"
       placeholder={
-        target ? `Tell ${target.title || 'it'}…` : bot ? BOT_PLACEHOLDER : 'A question, a fix, or something bigger'
+        target ? tellPlaceholder(target.title) : bot ? BOT_PLACEHOLDER : 'A question, a fix, or something bigger'
       }
       className={COMPOSER}
       // The start box is its composer: New lands in it.
