@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { withLinked } from '../links.js';
-import { labelled } from './names.js';
+import { labelled, messageParts } from './names.js';
 import { mayAnswer, type PromptHost, prompts, questionPrompt } from './prompts.js';
 
 describe('mayAnswer', () => {
@@ -37,9 +37,15 @@ describe('a typed answer to a question', () => {
     expect(details.at(-1)).toBe(shown);
   });
 
+  it('keeps the original model whitespace across an order and a linked block', () => {
+    const linked = '\n\n[linked]';
+    expect(messageParts('!! +smart', linked)).toMatchObject({ words: '', body: '[linked]' });
+    expect(messageParts('!! go  ', linked)).toMatchObject({ words: 'go', body: 'go  ' + linked });
+  });
+
   it('keeps the thread it links out of its words: only the model reads that', async () => {
     const { own, linked } = withLinked('as @U2BBBBBB says', [{ url: 'u', ok: false, reason: 'ask @U3CCCCCC' }]);
-    const said = await labelled({ nameOf: async (id) => `name-${id}`, where: async () => '#eng' }, own, 'U1AAAAAA', true, linked);
+    const said = await labelled({ nameOf: async (id) => `name-${id}`, where: async () => '#eng' }, own, 'U1AAAAAA', true, own + linked);
     expect(said.words).toBe('as @name-U2BBBBBB (<@U2BBBBBB>) says');
     expect(said.input).toBe(`[Slack: from name-U1AAAAAA (<@U1AAAAAA>) in #eng, mentions you]\n${said.words}\n\n[Linked Slack message u is not shared with you: ask @name-U3CCCCCC (<@U3CCCCCC>).]`);
   });
