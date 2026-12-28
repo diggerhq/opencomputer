@@ -105,7 +105,7 @@ import {
   type Principal,
 } from "./principal";
 import { appDeviceLive, appTokenPrincipal, handleAppAuth, verifyAppToken } from "./app_auth";
-import { SESSION_KEY_TTL_SEC, type SessionKey, isSignedSessionKey, mintSessionKey, sessionKeyIdExpiry, verifySessionKey } from "./session_key";
+import { type SessionKey, isSignedSessionKey, mintSessionKey, sessionKeyIdExpiry, verifySessionKey } from "./session_key";
 import { createdKeyForSync, revokeComputerKey, revokeLiveCredential, syncComputerKey } from "./computer_keys";
 import { mintSessionJWT, SESSION_TTL_SEC, verifySessionJWT } from "./jwt";
 import { fetchAsset, withWhoCookie, withWhoOfSession } from "./page_assets";
@@ -243,7 +243,7 @@ function callerOfSessionKey(key: SessionKey): Caller {
       kind: "user",
       scopes: [...key.scopes],
       expiresAt: epochToISO(key.expiresAt),
-      createdAt: new Date((key.expiresAt - SESSION_KEY_TTL_SEC) * 1000).toISOString(),
+      createdAt: new Date(key.createdAt * 1000).toISOString(),
     },
     userName: null,
     userEmail: null,
@@ -2392,8 +2392,8 @@ const edge = {
         : false;
       if (!ok) return json({ error: "signature mismatch" }, 401);
       if (Math.abs(Math.floor(Date.now() / 1000) - Number(ts)) > 300) return json({ error: "timestamp out of window" }, 401);
-      const parsed = JSON.parse(body) as { org_id?: string; session_key?: unknown };
-      if (!parsed.org_id) return json({ error: "org_id required" }, 400);
+      const parsed = JSON.parse(body) as { org_id?: unknown; session_key?: unknown };
+      if (typeof parsed.org_id !== "string" || !parsed.org_id) return json({ error: "org_id required" }, 400);
       const sessionKey = parsed.session_key;
       if (!isSessionId(sessionKey)) {
         return json({ error: "session_key must be a cs_ session id" }, 400);

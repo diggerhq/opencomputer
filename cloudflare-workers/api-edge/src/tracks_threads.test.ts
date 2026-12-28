@@ -2,11 +2,14 @@
 // the assertion, the allowlist, principal_mismatch, the /live upgrade, Live's
 // credential check and the Mac app's sign-in, against the real D1 schema.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { base64url } from "jose";
 
 import worker, { type Env, LiveCredentials } from "./index";
 import { hashAPIKey } from "./api_keys";
 import { memberId } from "./principal";
 import { mintSessionKey } from "./session_key";
+import { mintSessionJWT, signJWT, verifySessionJWT } from "./jwt";
+import { verifyAppToken } from "./app_auth";
 import { d1Of, schemaDB, type DatabaseSync } from "./test_sqlite_d1";
 
 const ORIGIN = "https://app.opencomputer.dev";
@@ -86,6 +89,7 @@ function assertedPrincipal(fetchMock: ReturnType<typeof vi.fn>, call = 0): Recor
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -184,22 +188,37 @@ describe("a session's signed key", () => {
     expect(await new LiveCredentials(ctx(), env).principal(key)).toMatchObject({ subject: SESSION, kind: "agent" });
   });
 
-  it("is refused when changed, signed by another secret or past its hour", async () => {
+  it("is refused when changed, signed by another secret, of another kind or past its hour", async () => {
     const { env } = seeded();
     const { key } = await mintSessionKey(SECRET, ORG, SESSION);
-    const [, , claims, signature] = key.split("_");
-    const hex = (s: string) => [...new TextEncoder().encode(s)].map((b) => b.toString(16).padStart(2, "0")).join("");
-    const text = new TextDecoder().decode(Uint8Array.from(claims.match(/../g)!, (b) => parseInt(b, 16)));
+    const [header, payload, signature] = key.slice("osb_s1_".length).split(".");
+    const b64 = (value: unknown) => base64url.encode(JSON.stringify(value));
+    const claims = JSON.parse(new TextDecoder().decode(base64url.decode(payload)));
+    const ours = (changed: Record<string, unknown>) => signJWT(SECRET, { ...claims, ...changed }).then((jwt) => `osb_s1_${jwt}`);
     const forged = [
-      `osb_s1_${hex(text.replace(ORG, "org_other"))}_${signature}`,
-      `osb_s1_${claims}_${"0".repeat(64)}`,
-      `osb_s1_${claims}`,
+      `osb_s1_${header}.${b64({ ...claims, org_id: "org_other" })}.${signature}`,
+      `osb_s1_${header}.${payload}.${"A".repeat(signature.length)}`,
+      `osb_s1_${header}.${payload}.`,
+      `osb_s1_${header}.${payload}`,
+      `osb_s1_${b64({ alg: "none", typ: "JWT" })}.${payload}.`,
       "osb_s1_",
       (await mintSessionKey("another-secret", ORG, SESSION)).key,
+      // Signed with the right secret, but not a session's key: a cookie, an app token, and claims we never sign.
+      `osb_s1_${await mintSessionJWT(SECRET, ORG, "user_1", "pro")}`,
+      await ours({ iss: "opensandbox-app" }),
+      await ours({ exp: undefined }),
+      await ours({ sub: "usr_1" }),
+      await ours({ sub: undefined }),
+      await ours({ org_id: "" }),
+      await ours({ org_id: 7 }),
     ];
-    for (const bad of forged) expect((await call(bad, env)).status).toBe(401);
+    for (const bad of forged) expect((await call(bad, env)).status, bad).toBe(401);
+    // Nor is a session's key a cookie or an app token when its prefix is taken off.
+    expect(await verifySessionJWT(SECRET, key.slice("osb_s1_".length))).toBeNull();
+    expect(await verifyAppToken(SECRET, key.slice("osb_s1_".length))).toBeNull();
+    expect((await call(key.slice("osb_s1_".length), env)).status).toBe(401);
     expect((await call(key, env)).status).toBe(200);
-    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_601_000);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3_601_000 });
     expect((await call(key, env)).status).toBe(401);
     expect(await new LiveCredentials(ctx(), env).principal(key)).toBeNull();
   });

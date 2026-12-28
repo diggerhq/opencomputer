@@ -139,7 +139,7 @@ describe("/internal/computer-keys", () => {
     const res = await post(MANAGED, "org-x", authEnv, { session_key: SESSION });
     expect(res.status).toBe(200);
     const out = (await res.json()) as { key: string; expiresAt: string };
-    expect(out.key).toMatch(/^osb_s1_[0-9a-f]+_[0-9a-f]{64}$/);
+    expect(out.key).toMatch(/^osb_s1_[\w-]+\.[\w-]+\.[\w-]+$/);
     const ttl = Date.parse(out.expiresAt) - Date.now();
     expect(ttl).toBeGreaterThan(3500_000);
     expect(ttl).toBeLessThanOrEqual(3600_000);
