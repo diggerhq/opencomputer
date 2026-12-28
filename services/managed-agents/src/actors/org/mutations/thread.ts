@@ -147,10 +147,13 @@ const threadDone: MutationFn = (tx, p, args) => {
 const threadReopen: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
-  if (!ownerOnly(p, t.s)) return refuse("not_found");
+  // Asked of a conversation, it is asked of its bot: it is open with its bot and no other way (design 028 3.4), and so are the bot's others.
+  const s = selfOf(tx.sql, t.s) ?? t.s;
+  if (!ownerOnly(p, s)) return refuse("not_found");
   const ch = new Changes(tx, byFor(p, args));
-  reopenChain(ch, t.s);
-  const op = ch.op({ name: "thread.reopen", args: { sid: t.s.id }, sessionId: t.s.id, audience: t.s.audience });
+  reopenChain(ch, s);
+  if (s.id !== t.s.id) ch.endedAs(readSession(tx.sql, s.id)!);
+  const op = ch.op({ name: "thread.reopen", args: { sid: s.id }, sessionId: s.id, audience: s.audience });
   return applied({ op });
 };
 
@@ -169,8 +172,7 @@ const threadKeep: MutationFn = (tx, p, args) => {
  * `thread.bot { sid, bot }` (design 028 7): a top-level thread that does not end, or an ordinary one again;
  * nothing else of it changes. Its owner, its own agent, or the agent that started it, which does not otherwise
  * see a top-level thread. What a person set, either way, no agent changes.
- */
-/**
+ *
  * The one way a thread becomes a bot or stops being one. `creating`: it is made one as it is created (sessions.ts), which
  * is not an act to undo: no op is recorded, as none was for the create.
  */
@@ -294,7 +296,7 @@ const threadWriters: MutationFn = (tx, p, args) => {
   // Asked of a conversation, it is asked of its bot, and a bot's are each of its conversations' (design 028 5.1): one op, so Undo restores them all.
   const s = selfOf(tx.sql, t.s) ?? t.s;
   const writers = JSON.stringify(w === "members" ? "members" : [...new Set(w as string[])]);
-  for (const each of [s, ...conversationsOf(tx.sql, s)]) ch.set("session", each.id, { writers });
+  ch.set("session", s.id, { writers });
   const op = ch.op({ name: "thread.writers", args: { sid: s.id, writers: w }, sessionId: s.id, audience: s.audience });
   return applied({ op });
 };

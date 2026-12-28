@@ -216,7 +216,8 @@ export interface SessionsApiDeps {
   scheduleRecover: (at: number) => Promise<void>;
   setting: (key: string) => string | undefined;
   put: (key: string, value: string) => void;
-  remove: (key: string) => void;
+  /** The machine is torn down, or on its way (a park, a failed start, a deletion): the runners that were on it are gone. */
+  machineGone: () => boolean;
   now?: () => number;
   /** A session's SessionLog (actors/addresses.ts `logOf`). Absent: the `SESSION_LOG` binding. */
   log?: (sessionId: string) => SessionLogRpc;
@@ -1076,13 +1077,20 @@ export class ComputerSessionsApi {
     return { sessionId, organizationId: this.deps.organizationId() };
   }
 
-  /** The host's socket closed: what waits on it fails now; a writer silent past RECOVER_AFTER_MS is recovered. */
+  /**
+   * The host's socket closed: what waits on it fails now. Its runners outlive it (a restart, a release, a lost
+   * link), so no turn is judged while it is away, however long: its next `hello` says which it still holds.
+   */
   onHostClosed(): void {
     for (const id of [...this.pending.keys()]) {
       this.settle(id, { error: { code: "computer_unavailable", message: "The computer disconnected. Retry.", status: 503, retryable: true, retryAfterMs: RETRY_COMPUTER_MS } });
     }
-    if (!this.deps.setting("hostGoneAt")) this.deps.put("hostGoneAt", String(this.now()));
-    if (this.activeCount() > 0) this.deps.waitUntil(this.deps.scheduleRecover(this.now() + RECOVER_AFTER_MS));
+    this.lostWithMachine();
+  }
+
+  /** Turns whose machine went are recovered now: no `hello` can bring their runners back. */
+  lostWithMachine(): void {
+    if (this.deps.machineGone() && this.activeCount() > 0) this.deps.waitUntil(this.deps.scheduleRecover(this.now()));
   }
 
   /**
@@ -1090,7 +1098,6 @@ export class ComputerSessionsApi {
    * the relay's access lists, and a look at writers lost while the host was away.
    */
   onHello(journals: CalvinJournalReport[] = []): void {
-    this.deps.remove("hostGoneAt");
     this.deps.telemetry?.hostBack();
     if (!this.v4Host()) return;
     for (const j of Array.isArray(journals) ? journals : []) {
@@ -1153,21 +1160,19 @@ export class ComputerSessionsApi {
   }
 
   /**
-   * The recovery tick (alarm purpose `recover`). With no host for RECOVER_AFTER_MS, every active
-   * session's writer is lost; with a host, a session whose turn is open while its runner reported
-   * stopped (or nothing) and the log has heard nothing for RECOVER_AFTER_MS. Each is recovered under
-   * the log's epoch + 1, and a connected host is told the new epoch at once.
+   * The recovery tick (alarm purpose `recover`). With no host, every active session's writer is lost once
+   * the machine is gone, and none before (`onHostClosed`); with a host, a session whose turn is open while
+   * its runner reported stopped (or nothing) and the log has heard nothing for RECOVER_AFTER_MS. Each is
+   * recovered under the log's epoch + 1, and a connected host is told the new epoch at once.
    */
   async recoverTick(): Promise<void> {
     const now = this.now();
     const host = this.v4Host();
-    const goneAt = Number(this.deps.setting("hostGoneAt") ?? 0);
     let rows: ApiRow[];
     let deferred = 0;
     const reason = this.deps.host() ? "runner_stopped" : "host_gone";
     if (!this.deps.host()) {
-      if (!goneAt) return;
-      if (now - goneAt < RECOVER_AFTER_MS) return void (await this.deps.scheduleRecover(goneAt + RECOVER_AFTER_MS));
+      if (!this.deps.machineGone()) return;
       rows = [
         ...this.deps.sql.exec<Record<string, SqlStorageValue>>(
           `${ROW_SELECT} WHERE active_turn_id IS NOT NULL`,

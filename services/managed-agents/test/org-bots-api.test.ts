@@ -289,10 +289,39 @@ describe("a conversation", () => {
     const other = w.person("usr_b");
     const { id } = await w.made({ access: { mode: "org" } });
     const { sessionId } = (await w.call("PUT", `/bots/${id}/conversations/k`)).body;
-    await w.store((sql) => sql.exec("UPDATE session SET audience = ?, writers = ? WHERE id = ?", `member:${ME}`, JSON.stringify([`user:${ME}`]), sessionId));
+    // A conversation out of step with its bot, before the hourly pass puts it right: a new organization's first is now.
+    await w.store((sql) => {
+      sql.exec("UPDATE _alarm SET at = ? WHERE purpose = 'age'", Date.now() + 3_600_000);
+      sql.exec("UPDATE session SET audience = ?, writers = ? WHERE id = ?", `member:${ME}`, JSON.stringify([`user:${ME}`]), sessionId);
+    });
     expect((await w.call("PUT", `/bots/${id}/conversations/k`, undefined, { as: other })).status).toBe(404);
     expect((await w.call("POST", `/bots/${id}/conversations/k/messages`, { text: "x" }, { as: other })).status).toBe(404);
     expect((await w.call("PUT", `/bots/${id}/conversations/k`)).status).toBe(200);
+  });
+
+  it("is handed up to the bot again after the runner's queue was full, by the real log", async () => {
+    const w = world();
+    const { id } = await w.made();
+    const { sessionId } = (await w.call("PUT", `/bots/${id}/conversations/k`)).body;
+    await w.store((sql) => event(sql, id, sessionId, "1", "message.sent", { text: "words" }));
+    const log = (env as unknown as { SESSION_LOG: DurableObjectNamespace<SessionLog> }).SESSION_LOG.getByName(id);
+    const handUp = () => runInDurableObject(bindings.ORGS.getByName(w.org), (org) => (org as unknown as { handUp(bot: string, now: boolean): Promise<void> }).handUp(id, true));
+    const waiting = async () => ((await log.inbox()) as unknown as { entries: { id: string }[] }).entries.map((e) => e.id);
+    const told = () => w.store((sql) => sql.exec<{ told: number | null }>("SELECT told FROM session WHERE id = ?", id)[0]!.told ?? 0);
+    const before = await told();
+    await handUp();
+    const [entry] = await waiting();
+    // Twice: each refusal is put away, and the same id is taken anew.
+    for (let i = 0; i < 2; i++) {
+      await log.delivered(entry!, { ok: false, code: "queue_full", message: "full" });
+      await handUp();
+      expect([await waiting(), await told()]).toEqual([[], before]);
+      await handUp();
+      expect(await waiting()).toEqual([entry]);
+    }
+    await log.delivered(entry!, { ok: true });
+    await handUp();
+    expect(await told()).toBeGreaterThan(before);
   });
 
   it("says of a message sent again that it was refused, also once that was dismissed", async () => {

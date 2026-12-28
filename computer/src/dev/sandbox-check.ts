@@ -218,7 +218,7 @@ async function known(session: SessionSpec): Promise<string> {
 function thread(owner: Person, n: number, sessionId?: string) {
   const key = `C_SANDBOX:${(NOW + n).toFixed(3)}`;
   const spec: SessionSpec = { key, kind: 'thread', channel: 'C_SANDBOX', threadTs: key.split(':')[1], owner, title: `sandbox check ${n}`, mode: 'bypassPermissions', ...(sessionId && { sessionId }) };
-  const record = () => records().find(owner.dir, key);
+  const record = () => records().find(owner.dir, { key });
   const id = () => record()?.id ?? '';
   const t = {
     key, owner, spec, record, id,

@@ -66,7 +66,7 @@ export interface BotEventData {
   "turn.cancelled": { text: string | null; truncated: boolean; unasked: boolean };
   "need.opened": { need: BotNeed };
   "need.closed": { need: BotNeed };
-  /** `truncated`: the ask was too long to carry, so what it asks was left out. Read it in the session. */
+  /** `truncated`: the ask was too long to carry, so what it asks, and its answer, were left out. Read them in the session. */
   "ask.opened": { ask: Ask; truncated: boolean };
   "ask.closed": { ask: Ask; truncated: boolean };
 }

@@ -126,7 +126,7 @@ describe('pruning a sandboxed thread (work 103, Prune)', () => {
 
   it('a start that arrives while a thread is removed waits until all of it went, the record too', async () => {
     let started: Promise<unknown> | undefined;
-    const t = rig({ at: (what) => what === 'remove' && (started = t.locks.run('pat', 'C1:1.1', async () => void t.log.push(`start finds ${t.records.find('pat', 'C1:1.1')?.id ?? 'no record'}`))) });
+    const t = rig({ at: (what) => what === 'remove' && (started = t.locks.run('pat', 'C1:1.1', async () => void t.log.push(`start finds ${t.records.find('pat', { key: 'C1:1.1' })?.id ?? 'no record'}`))) });
     await t.p.pruneIdle('pat');
     await started;
     expect(t.log.slice(-3)).toEqual([`run deleted ${ID}`, `record deleted ${ID}`, 'start finds no record']);

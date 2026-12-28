@@ -239,6 +239,24 @@ describe("route.answer", () => {
 });
 
 describe("route.correct", () => {
+  it("names the person's conversation, not the bot, when a route to a bot is confirmed", async () => {
+    await withOrg((sql) => {
+      // More people read the bot than the thread the words came from: the person confirms first.
+      seedThread(sql, T, "usr_a", {}, "member:usr_a");
+      seedThread(sql, U, "usr_a", {}, "org");
+      sql.exec("UPDATE session SET bot = 1 WHERE id = ?", U);
+      const id = say(sql);
+      expect(value(answer(sql, id, { to: U }))).toMatchObject({ state: "confirm" });
+      const mine = conversationId(U, personKey("usr_a"));
+      const confirmed = value(send(sql, A, "route.confirm", { opId: id })) as { sid: string; turnId: string };
+      expect(confirmed.sid).toBe(mine);
+      expect(turnsOwed(sql).filter((t) => t.kind === "turn" && t.sessionId !== actorId(sql)).map((t) => t.sessionId)).toEqual([mine]);
+      // "Not that", naming the bot it went to: it is there already, and nothing is sent again.
+      expect(value(send(sql, A, "route.correct", { opId: id, to: U }))).toMatchObject({ sid: mine, turnId: confirmed.turnId });
+      expect(turnsOwed(sql).filter((t) => t.kind === "turn" && t.sessionId !== actorId(sql))).toHaveLength(1);
+    });
+  });
+
   it("refuses a bot whose conversation with the person another thread has the id of, and starts no thread beneath it", async () => {
     await withOrg((sql) => {
       for (const s of [T, U]) seedThread(sql, s);
@@ -249,6 +267,20 @@ describe("route.correct", () => {
       const before = sql.exec("SELECT id FROM session").length;
       expect(refusal(answer(sql, id, { to: U }))).toMatchObject({ code: "refused", reason: "conversation_taken" });
       expect(refusal(send(sql, A, "route.correct", { opId: id, to: U }))).toMatchObject({ code: "refused", reason: "conversation_taken" });
+      expect(sql.exec("SELECT id FROM session")).toHaveLength(before);
+      expect(turnsOwed(sql).filter((t) => t.sessionId !== actorId(sql))).toEqual([]);
+    });
+    // The id taken while the person is asked to confirm; and back to the thread it was written in, which is such a bot.
+    await withOrg((sql) => {
+      seedThread(sql, T, "usr_a", {}, "member:usr_a");
+      seedThread(sql, U, "usr_a", {}, "org");
+      sql.exec("UPDATE session SET bot = 1 WHERE id IN (?, ?)", T, U);
+      const id = say(sql);
+      expect(value(answer(sql, id, { to: U }))).toMatchObject({ state: "confirm" });
+      for (const bot of [T, U]) seedThread(sql, conversationId(bot, personKey("usr_a")));
+      const before = sql.exec("SELECT id FROM session").length;
+      expect(refusal(send(sql, A, "route.confirm", { opId: id }))).toMatchObject({ code: "refused", reason: "conversation_taken" });
+      expect(refusal(send(sql, A, "route.correct", { opId: id, to: T }))).toMatchObject({ code: "refused", reason: "conversation_taken" });
       expect(sql.exec("SELECT id FROM session")).toHaveLength(before);
       expect(turnsOwed(sql).filter((t) => t.sessionId !== actorId(sql))).toEqual([]);
     });

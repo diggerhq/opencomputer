@@ -79,7 +79,7 @@ An event has `id`, `type`, `createdAt`, `conversation`, `sessionId`, `turnId`, `
 | `turn.failed` | A turn failed | `error` (`code`, `message`); `text`, what was said before, or `null`; `truncated`; `unasked` |
 | `turn.cancelled` | Someone stopped a turn | `text` or `null`, `truncated`, `unasked` |
 | `need.opened`, `need.closed` | The bot asked a person for something; that was answered, withdrawn or void | `need`, as it was then |
-| `ask.opened`, `ask.closed` | A session opened or closed an [ask](/api/asks): a permission or a question | `ask`; `truncated`, `true` when it was too long to carry and what it asks was left out: read it in the session. Answer it with `asks.answer` on the event's `sessionId` |
+| `ask.opened`, `ask.closed` | A session opened or closed an [ask](/api/asks): a permission or a question | `ask`; `truncated`, `true` when it was too long to carry and what it asks, and its answer, were left out: read them in the session. Answer it with `asks.answer` on the event's `sessionId` |
 
 Every turn a person was in ends as exactly one of `message.sent`, `turn.silent`, `turn.failed` and `turn.cancelled`. Show "typing" until one of them comes.
 
