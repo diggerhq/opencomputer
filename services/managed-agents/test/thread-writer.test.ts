@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 
 import { threadWriterOf, type ActorEnv } from "../src/actors/addresses.js";
-import { THREAD_GROUP, intentKey, type Intent, type ThreadOpen } from "../src/actors/thread-writer/contract.js";
+import { THREAD_GROUP, intentKey, messageName, type Intent, type ThreadOpen } from "../src/actors/thread-writer/contract.js";
 import { STEPS, advance, bind, holds, read } from "../src/actors/thread-writer/store.js";
 import { migrate } from "../src/durable/migrations.js";
 import { owed } from "../src/durable/outbox.js";
@@ -97,7 +97,7 @@ describe("the thread writer's row (design 029, S4)", () => {
     const sql = store();
     bind(sql, open());
     const intent: Intent = { op: "post", blocks: [], placeholder: false };
-    const key = intentKey(0, "m1", 1);
+    const key = intentKey(messageName("tn_1", 1), 1);
     expect(() =>
       sql.transaction(() => {
         advance(sql, 5, { text: "hello" });
