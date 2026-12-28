@@ -162,4 +162,25 @@ describe('apiBridge', () => {
     expect(b.openBlocks(S)).toMatchObject({ epoch: 2, afterSeq: 1, blocks: [{ data: { text: 'so far' }, whole: true }] });
     b.stop();
   });
+  it('sends a session\'s journal batch before a delta that names an event still in it', async () => {
+    const w = fakeWriter();
+    const g = gateway();
+    const b = apiBridge({ send: g.send, writer: async () => w.port, disk: () => [], flushMs: 10_000 });
+    b.open(S, 1, 0);
+    b.watch(S, Date.now() + 10_000);
+    await b.follow(S);
+    w.append('turn.started'); // not urgent: it waits for the batch's timer
+    expect(g.journal()).toEqual([]);
+    for (const s of w.subs) s.onDelta?.({ sessionId: S, type: 'message.delta', turnId: 'tn_1', data: { blockId: 'b1', text: 'hello' } });
+    await tick(150);
+    expect(g.sent.map((m) => (m.t === 'journal' ? ['journal', m.events.map((e) => e.seq)] : m.t === 'delta' ? ['delta', m.deltas.map((d) => d.afterSeq)] : [m.t]))).toEqual([
+      ['journal', [1]],
+      ['delta', [1]],
+    ]);
+    // A delta that names nothing unsent sends no journal frame.
+    for (const s of w.subs) s.onDelta?.({ sessionId: S, type: 'message.delta', turnId: 'tn_1', data: { blockId: 'b1', text: ' again' } });
+    await tick(150);
+    expect(g.sent.filter((m) => m.t === 'journal')).toHaveLength(1);
+    b.stop();
+  });
 });
