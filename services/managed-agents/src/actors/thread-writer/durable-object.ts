@@ -2,8 +2,10 @@
 // It keeps which session a thread shows and sends the platform's own posts; the feed comes onto this class, and
 // drives a `Show` (show.ts) whose calls go through the same `dispatch`.
 
+import { cardToBlockKit, cardToFallbackText } from "@chat-adapter/slack/blocks";
 import { DurableObject } from "cloudflare:workers";
 
+import { cardRenderer } from "../../../../../computer/contracts/slack/card-renderer.js";
 import { attachmentKey, attachmentsOf, type AttachmentsEnv } from "../../attachments/store.js";
 import { platformPrincipal } from "../../auth/principal.js";
 import { alarms } from "../../durable/alarms.js";
@@ -17,12 +19,24 @@ import { emitter } from "../../telemetry/log-emitter.js";
 import { cityHere } from "../../deployment-region.js";
 import { computerOf, logOf, slackOf, type ActorEnv } from "../addresses.js";
 import { REREAD_MS, REREAD_PURPOSE, type ThreadFed, type ThreadOpen, type ThreadPost, type ThreadState, type ThreadWriterRpc } from "./contract.js";
+import { loadCatalog } from "./card-catalog.cjs";
 import { Fed } from "./fed.js";
 import type { At, FedDelta, FedEvent, FeedOptions } from "./feed.js";
 import { LOST, lostDue, oweLost, reportLost, sendLost, type LostRecord } from "./lost.js";
 import { owePost, sendPost, took } from "./posts.js";
 import { SlackPlace } from "./slack-thread.js";
 import { STEPS, bind, erase, holds, read, retired } from "./store.js";
+
+function renderer() {
+  const { standardComponentDefinitions, toCard, CardSpecError }: typeof import("@json-render/chat") = loadCatalog();
+  return cardRenderer(standardComponentDefinitions, toCard, cardToBlockKit, cardToFallbackText, CardSpecError);
+}
+
+let cards: ReturnType<typeof renderer> | undefined;
+function renderCard(spec: unknown) {
+  cards ??= renderer();
+  return cards.toSlack(spec as Parameters<typeof cards.toSlack>[0]);
+}
 
 /** Events asked of the log in one read. */
 const PAGE = 200;
@@ -47,6 +61,7 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     this.fed = new Fed({
       sql: this.sql,
       emit: this.emit,
+      card: renderCard,
       log: (session, after) => this.log(session, after),
       place: (state) => this.to(state.org, state.thread),
       stored: async (state, attachment) => (await attachmentsOf(this.env)?.read(attachmentKey(state.org, state.session, attachment))) ?? null,
@@ -176,8 +191,15 @@ export class ThreadWriterDurableObject extends DurableObject<ActorEnv & Telemetr
     return cityHere(this.env);
   }
 
+  /**
+   * The session is deleted. A stream the writer has open is stopped first, as it stands (design 029, "A writer whose
+   * session is deleted"): the stop goes through the dispatch as any call, and the row and the dispatch's rows are
+   * what it needs, so the writer forgets after it is answered. The caller owes this call and says it again if this
+   * object goes meanwhile; the one that wakes stops what its kept fold has open.
+   */
   async erase(): Promise<void> {
     this.stored();
+    if (!retired(this.sql)) await this.fed.leave();
     if (!retired(this.sql)) erase(this.sql);
     this.fed.end();
   }

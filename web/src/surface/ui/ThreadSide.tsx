@@ -18,7 +18,7 @@ import { TitleMk } from './Mark'
 import { MergeButton } from './MergeButton'
 import { DRAG } from './pane-classes'
 import { pullRef, resultDetail, resultTitle } from './result-text'
-import { CheckIn, NoSchedule, ScheduleLine, SchedulePanel } from './Schedules'
+import { AddSchedule, CheckIn, NoSchedule, ScheduleLine, SchedulePanel } from './Schedules'
 import { ResultIcon } from './ResultIcon'
 import { sideDrag } from './side-drag'
 import { Tip } from './Tip'
@@ -292,8 +292,8 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
         </Pressable>
       )}
       {!side.schedules.length && !thread.done && !thread.standIn && !thread.session.runOf && (
-        <Section title="Schedules">
-          <NoSchedule sid={thread.id} className={ROW} />
+        <Section title="Schedules" add={<AddSchedule sid={thread.id} />}>
+          <NoSchedule sid={thread.id} />
           <CheckIn at={thread.session.checkAt} />
         </Section>
       )}
@@ -334,12 +334,13 @@ function Highlights({ sid }: { sid: string }) {
   )
 }
 
-function Section(props: { title: string; count?: number; children: ReactNode }) {
+function Section(props: { title: string; count?: number; add?: ReactNode; children: ReactNode }) {
   return (
     <section className="flex flex-col">
-      <h3 className={HEAD}>
+      <h3 className={cn(HEAD, props.add && 'relative')}>
         {props.title}
         {props.count ? <span className="text-muted-foreground/60 ml-1.5 tabular-nums">{props.count}</span> : null}
+        {props.add}
       </h3>
       {props.children}
     </section>

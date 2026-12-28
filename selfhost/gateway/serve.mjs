@@ -20,7 +20,10 @@
 // SP_SETUP_OPEN (1: /setup stays open once complete), SP_SETUP_REMOTE (1: /setup answers more than loopback), GATEWAY_PORT (the host-side port the host
 // agent dials, for /setup's install command; default PORT), ATTACHMENTS_S3_ENDPOINT, ATTACHMENTS_S3_BUCKET,
 // ATTACHMENTS_S3_ACCESS_KEY_ID, ATTACHMENTS_S3_SECRET_ACCESS_KEY, ATTACHMENTS_S3_REGION (optional: an
-// S3-compatible store for attachments; unset, they are kept in GATEWAY_DATA/r2 and served by the gateway).
+// S3-compatible store for attachments; unset, they are kept in GATEWAY_DATA/r2 and served by the gateway),
+// SP_SLACK_API_URL (optional: where Slack's Web API is, as the runner takes it; a stand-in for a test),
+// TINYBIRD_API_URL with TINYBIRD_APPEND_TOKEN (optional: the Worker's telemetry, as the hosted deploy sets them);
+// seams.mjs has these three, and adds nothing when they are unset.
 //
 // Keys the gateway needs and nobody types (the host token key, the store key, the key that signs
 // attachment URLs, the secrets api-edge and managed-agents share) are generated on
@@ -32,6 +35,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { seams } from "./seams.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const managedAgents = resolve(process.env.MANAGED_AGENTS_DIR ?? join(here, "../../services/managed-agents"));
@@ -139,6 +143,9 @@ export default {
 };`;
 
 const name = "selfhost-gateway";
+const seam = seams(process.env);
+// Said at every start, since the calls carry the workspace's Slack tokens: a typo here sends them to a stranger.
+if (seam.slack) console.warn(`WARNING: SP_SLACK_API_URL is set: the gateway's Slack Web API calls, with the workspace's tokens, go to ${seam.slack} and not to Slack. For a test only; unset it for a deployment.`);
 const sqlite = (className) => ({ className, useSQLite: true });
 const mf = new Miniflare({
   host,
@@ -228,7 +235,9 @@ const mf = new Miniflare({
       ...(publicUrl ? { OPENCOMPUTER_APP_URL: publicUrl } : {}),
       ...(publicUrl ? { COMPUTER_PUBLIC_ORIGIN: publicUrl } : {}),
       ...(process.env.COMPUTER_ANTHROPIC_API_KEY ? { COMPUTER_ANTHROPIC_API_KEY: process.env.COMPUTER_ANTHROPIC_API_KEY } : {}),
+      ...seam.bindings,
     },
+    ...(seam.outboundService ? { outboundService: seam.outboundService } : {}),
     durableObjects: {
       COMPUTERS: sqlite("ComputerDurableObject"),
       SESSION_LOG: sqlite("SessionLogDurableObject"),
@@ -242,7 +251,7 @@ const mf = new Miniflare({
     r2Buckets: { SESSION_LOG_BLOBS: "session-log", ATTACHMENTS: "attachments" },
     kvNamespaces: { WIRE_KEYS: "wire-keys" },
     serviceBindings: { EDGE: { name, entrypoint: "LiveCredentials" } },
-  }],
+  }, ...seam.workers],
 });
 
 const url = await mf.ready;

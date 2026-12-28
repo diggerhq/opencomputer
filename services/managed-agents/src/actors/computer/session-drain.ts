@@ -47,6 +47,7 @@ import type { CalvinHarness, CalvinMode, CalvinRoleSpec, CalvinSessionReport, Ca
 import type { AppendResult, EpochTail, SessionLogRpc } from "../session-log/contract.js";
 import { isId, isMemberId, isSessionId, mintId } from "../../ids/session-ids.js";
 import { slackSessionIdNow } from "../../ids/slack-ids.js";
+import { isSlackThread, surfaceOfSession, surfaceOfSpec } from "./telemetry/api.js";
 import { TicketTooLongError, mintTicket, validateTicketRequest } from "./held-for-org/keys/tickets.js";
 
 /** A `start` frame's answer from the host: 15 s, then it is let go. */
@@ -286,9 +287,9 @@ const ALL_SAYABLE = "sessionsSayable";
  * Who started it does not say which: a child of a Slack thread has that origin and owner, and no thread of its own.
  */
 function addressOf(row: Pick<ApiRow, "key" | "sessionId" | "originType" | "teamId" | "channelId" | "threadTs">): SessionAddress {
-  const { key, sessionId, teamId, channelId: channel, threadTs } = row;
-  if (row.originType !== "slack" || !channel || !threadTs) return { key, sessionId, kind: "api" };
-  return { key, sessionId, kind: "thread", channel, threadTs, ...(teamId ? { teamId } : {}) };
+  const { key, sessionId, teamId } = row;
+  if (!isSlackThread(row)) return { key, sessionId, kind: "api" };
+  return { key, sessionId, kind: "thread", channel: row.channelId, threadTs: row.threadTs, ...(teamId ? { teamId } : {}) };
 }
 
 const drainKey = (sessionId: string) => `drain:${sessionId}`;
@@ -649,6 +650,14 @@ export class ComputerSessionsApi {
   private readonly watches = new Map<string, number>();
   /** The thread feed's lease on a session's live text (thread-feed.ts), beside the browsers': in memory, as theirs. */
   private readonly feeding = new Map<string, number>();
+  /**
+   * Sessions whose live text Live said no socket reads: once the browser lease ends, skipped until a new `watch` (at each
+   * subscribe and renewal). In memory and with no timer: an object that woke knows of none, publishes, and is told
+   * again. Not read from `watches`, which an eviction empties while the browser still reads.
+   */
+  private readonly unread = new Set<string>();
+  /** Counts `watch` calls: a "nobody reads" that left Live before a watch may arrive after it, and is not believed. */
+  private watched = 0;
 
   /**
    * Writes only the runner's row (spec 35.4) and answers; the session's drain is owed with its start: the
@@ -842,8 +851,8 @@ export class ComputerSessionsApi {
     if (current && current.token !== token) return;
     this.owe(sessionId, { start, at: Date.now() + (refused ? PLAN_AWAITED_MS : HOST_AWAITED_MS) });
     if (entries.length === 0 || refused) return;
-    const key = this.row(sessionId)?.key;
-    for (const entry of entries) this.emit("dispatch.parked", { ...dispatchOf(entry), session_key: key, method: DRAIN_METHODS[entry.kind] });
+    const row = this.row(sessionId);
+    for (const entry of entries) this.emit("dispatch.parked", { ...dispatchOf(entry), session_key: sessionId, ...(row ? { surface: surfaceOfSession(row) } : {}), method: DRAIN_METHODS[entry.kind] });
     this.wakeHost();
   }
 
@@ -861,7 +870,7 @@ export class ComputerSessionsApi {
     if (!reason) return;
     console.error(JSON.stringify({ level: "error", event: "computer.delivery_blocked", sessionId: spec.sessionId, reason }));
     if (entry) {
-      this.emit("dispatch.blocked", { ...dispatchOf(entry), session_key: spec.key, method: DRAIN_METHODS[entry.kind], reason }, "warn");
+      this.emit("dispatch.blocked", { ...dispatchOf(entry), session_key: spec.sessionId, surface: surfaceOfSpec(spec), method: DRAIN_METHODS[entry.kind], reason }, "warn");
       if (spec.sessionId) this.deps.tellHeld?.(spec.sessionId);
     }
     throw new Error(`the session cannot be delivered: ${reason}`);
@@ -895,14 +904,16 @@ export class ComputerSessionsApi {
     const { attachments, ...body } = entry.body && typeof entry.body === "object" ? (entry.body as Record<string, unknown>) : {};
     const method = DRAIN_METHODS[entry.kind];
     const surfaces = row.surfaces ? (JSON.parse(row.surfaces) as CalvinApiSurface[]) : undefined;
-    const dims = { ...dispatchOf(entry), session_key: row.key, method };
+    const dims = { ...dispatchOf(entry), session_key: row.sessionId, surface: surfaceOfSession(row), method };
     // The session's threads hear of the turn before the host does: their fold is there for its first text. Not waited for.
     const turnId = entry.kind === "turn" && isId("tn", entry.id) ? entry.id : undefined;
     this.threads.open(row.sessionId, session, surfaces, inbox, row.threadWriter ?? null, turnId);
     let sentAt: number | undefined;
     const sent = () => {
       sentAt = Date.now();
-      this.emit("dispatch.sent", { ...dims, wait_ms: Math.max(0, sentAt - entry.at) });
+      // `session_kind`: where the session is rendered, thread (Slack) or api, the field that sets the host's delivery mode (host-bridge.ts).
+      // `via`: where this message came from; a Slack reply can reach a session started elsewhere that was bound to its thread.
+      this.emit("dispatch.sent", { ...dims, wait_ms: Math.max(0, sentAt - entry.at), session_kind: session.kind, via: apiVia(entry.actor.via) });
     };
     const outcome = await this.ask({
       t: "api",
@@ -988,7 +999,11 @@ export class ComputerSessionsApi {
   /** Spec 40.5: relayed while the lease is later than now; never wakes a machine, never counted by parking. */
   watch(sessionId: string, until: number): void {
     if (!this.hasRow(sessionId)) return;
-    if (until <= this.now()) return void this.watches.delete(sessionId);
+    this.watched++;
+    this.unread.delete(sessionId);
+    // Two readers and their renewals can arrive out of order. A late lease must
+    // neither shorten the host's watch nor remove the one replayed on redial.
+    if (until <= this.now() || until <= (this.watches.get(sessionId) ?? 0)) return;
     this.watches.set(sessionId, until);
     this.watching(sessionId);
   }
@@ -1063,14 +1078,29 @@ export class ComputerSessionsApi {
       case "delta": {
         // Never acknowledged, never stored; dropped for a session with no runner row here (spec 36.3).
         if (Array.isArray(frame.deltas) && this.hasRow(frame.sessionId)) {
-          const live = this.deps.live();
+          const { sessionId } = frame;
+          this.threads.deltas(sessionId, frame.epoch, frame.deltas);
+          // The thread feed's watch has the host send a Slack turn's text whether or not a browser reads it.
+          // A browser can resubscribe before its new watch reaches us. While its old lease
+          // still has the host sending, give that browser the same first frame as before.
+          if (this.unread.has(sessionId) && (this.watches.get(sessionId) ?? 0) <= this.now()) {
+            this.deps.telemetry?.liveFrame(sessionId, frame.deltas, true);
+            return true;
+          }
           // Each stamped delta notes when it got here (design 022, 8.2).
           const c = Date.now();
           const deltas = frame.deltas.map((d) => (d && typeof d.at === "number" ? { ...d, hops: { ...d.hops, c } } : d));
-          this.threads.deltas(frame.sessionId, frame.epoch, frame.deltas);
           // `afterSeq` is the thread writer's: Live's subscribers do not have it yet (design 029, 4.3.1).
           const push = { epoch: frame.epoch, deltas: deltas.map((d) => (d && typeof d === "object" && "afterSeq" in d ? (({ afterSeq: _, ...delta }) => delta)(d) : d)) } as unknown as DeltaPush;
-          this.deps.waitUntil(live.publish(`deltas:${frame.sessionId}`, push).then(() => undefined, () => undefined));
+          const asked = this.watched;
+          const published = this.deps.live().publish(`deltas:${sessionId}`, push);
+          const counts = this.deps.telemetry?.liveFrame(sessionId, frame.deltas, false);
+          this.deps.waitUntil(
+            published.then((said) => {
+              if (said?.watched === false && asked === this.watched) this.unread.add(sessionId);
+              if (said?.watched && counts) for (const count of counts) count.watched = true;
+            }, () => undefined),
+          );
         }
         return true;
       }

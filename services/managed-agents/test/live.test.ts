@@ -231,6 +231,51 @@ describe("Live: the feed", () => {
 });
 
 describe("Live: a session", () => {
+  it("retries a failed initial watch once and reconnects only the failed reader", async () => {
+    const org = "org_watch_retry";
+    const live = liveOf(org);
+    const computer = bindings.COMPUTERS.getByName(org);
+    const first = await connect(org);
+    const second = await connect(org);
+    const stream = "deltas:cs_retry";
+    await computer.failWatches(1);
+    first.send({ t: "sub", stream });
+    await first.next("subd");
+    await expect.poll(() => computer.calls()).toHaveLength(2);
+    await computer.failWatches(2);
+    second.send({ t: "sub", stream });
+    await second.next("subd");
+    expect(await second.end()).toMatchObject({ code: 4008 });
+    expect(await computer.calls()).toHaveLength(4);
+    const push = { epoch: 1, deltas: [{ type: "text", turnId: "tn_1", data: { blockId: "b1", text: "x" }, offset: 0 }] };
+    expect(await live.publish(stream, push)).toMatchObject({ watched: true });
+    expect(await first.next("delta")).toMatchObject({ data: { text: "x" } });
+    first.send({ t: "unsub", stream });
+    await first.sync();
+    expect(await live.publish(stream, push)).toMatchObject({ watched: false });
+  });
+
+  it("answers a deltas publish with whether a socket reads the stream", async () => {
+    const org = "org_watched";
+    const live = liveOf(org);
+    await bindings.SESSION_LOG.getByName("cs_w").set({ head: "e1.1.1" });
+    const push = { epoch: 1, deltas: [{ type: "text", turnId: "tn_1", data: { blockId: "b1", text: "x" }, offset: 0 }] };
+    expect(await live.publish("deltas:cs_w", push)).toEqual({ head: "", watched: false });
+    const client = await connect(org);
+    // The events stream alone is not a reader of live text.
+    client.send({ t: "sub", stream: "events:cs_w" });
+    await client.next("subd");
+    expect(await live.publish("deltas:cs_w", push)).toEqual({ head: "", watched: false });
+    client.send({ t: "sub", stream: "deltas:cs_w" });
+    await client.next("subd");
+    // Indexed before the Computer hears the watch: a publish that follows the watch finds the reader.
+    await expect.poll(() => bindings.COMPUTERS.getByName(org).calls()).toHaveLength(1);
+    expect(await live.publish("deltas:cs_w", push)).toEqual({ head: "", watched: true });
+    expect(await live.publish("deltas:cs_other", push)).toEqual({ head: "", watched: false });
+    client.send({ t: "unsub", stream: "deltas:cs_w" });
+    await expect.poll(() => live.publish("deltas:cs_w", push)).toEqual({ head: "", watched: false });
+  });
+
   it("takes the lease, pushes events and deltas, and resumes by cursor after a reconnect", async () => {
     const org = "org_session";
     const live = liveOf(org);

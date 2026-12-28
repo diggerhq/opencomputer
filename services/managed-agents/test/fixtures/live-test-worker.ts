@@ -48,8 +48,18 @@ export class FakeSessionLog extends DurableObject {
 export class FakeComputer extends DurableObject {
   private seen: { call: "watch" | "block"; sessionId: string; blockId?: string }[] = [];
 
+  private failures = 0;
+
+  async failWatches(count: number): Promise<void> {
+    this.failures = count;
+  }
+
   async watch(sessionId: string): Promise<void> {
     this.seen.push({ call: "watch", sessionId });
+    if (this.failures > 0) {
+      this.failures--;
+      throw new Error("Computer unavailable");
+    }
   }
 
   async block(sessionId: string, blockId: string): Promise<void> {

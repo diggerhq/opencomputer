@@ -1,0 +1,14 @@
+DESCRIPTION >
+    Fills `turn_starts` with the host's start events that name a session. The list is `start_events`' in `turns`; an event added there must be added here.
+
+NODE start_event
+SQL >
+    SELECT session_key, event_id, event_name, occurred_at, host_id, outcome, duration_ms
+    FROM calvin_events
+    WHERE
+        service_name = 'host'
+        AND session_key != ''
+        AND event_name IN ('runner.launched', 'runner.claimed', 'runner.ready', 'fork.done')
+
+TYPE materialized
+DATASOURCE turn_starts

@@ -6,6 +6,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 import {
+  CLOSE_BEHIND,
   CLOSE_FORBIDDEN,
   CLOSE_PROTOCOL,
   CLOSE_UNAUTHENTICATED,
@@ -122,6 +123,8 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
   private readonly subscribers = new Map<string, Set<WebSocket>>();
   private readonly backlogs = new WeakMap<WebSocket, Backlog>();
   private readonly heads = new Map<string, string>();
+  /** A failed initial watch may detach only its own subscription, never a later one. */
+  private readonly starting = new WeakMap<WebSocket, Map<string, symbol>>();
   private readonly machines = new Map<string, string>();
 
   constructor(ctx: DurableObjectState, env: LiveEnv) {
@@ -180,7 +183,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
 
   // ---------------------------------------------------------------- publishers
 
-  async publish(stream: string, frame: Push): Promise<{ head: string }> {
+  async publish(stream: string, frame: Push): Promise<{ head: string; watched?: boolean }> {
     if ("head" in frame) {
       this.heads.set(stream, frame.head);
       this.fanOut(stream, () => ({ t: "behind", stream, head: frame.head }));
@@ -202,7 +205,8 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
           ...(typeof delta.at === "number" ? { at: delta.at, hops: { ...delta.hops, l: Date.now() } } : {}),
         }));
       }
-      return { head: "" };
+      // A socket is indexed before its watch is sent to the Computer (`subscribe`), so `false` is never said after that watch left.
+      return { head: "", watched: !!this.subscribers.get(stream)?.size };
     }
     const push = frame as EventPush;
     this.heads.set(stream, push.to);
@@ -337,9 +341,31 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     if (!fits(now) || !this.save(socket, { ...now, w: { ...now.w, [sessionId]: ((now.w[sessionId] ?? 0) | bit) as 1 | 2 | 3 } })) return tooMany();
     if (lease.machine) this.machines.set(sessionId, lease.machine);
     if (this.heads.get(`events:${sessionId}`) === before) this.heads.set(`events:${sessionId}`, lease.head);
-    if (bit === DELTAS) this.ctx.waitUntil(this.computer(a.p.org, sessionId).watch(sessionId, until).catch(() => undefined));
+    if (bit === DELTAS) this.ctx.waitUntil(this.startWatch(socket, a.p.org, sessionId, until));
     this.send(socket, { t: "subd", stream, head: this.heads.get(`events:${sessionId}`) ?? lease.head });
     await this.arm();
+  }
+
+  /** A missed watch can leave the Computer suppressing text until renewal. Try a fresh stub
+   * once, off the subscribe path, then let the client reconnect and resubscribe. The SDK ignores a deltas-only detach. */
+  private async startWatch(socket: WebSocket, org: string, sessionId: string, until: number): Promise<void> {
+    const pending = this.starting.get(socket) ?? new Map<string, symbol>();
+    this.starting.set(socket, pending);
+    const token = Symbol();
+    pending.set(sessionId, token);
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await this.computer(org, sessionId).watch(sessionId, until);
+          return;
+        } catch {
+          if (pending.get(sessionId) !== token || !this.attachment(socket)) return;
+        }
+      }
+      this.close(socket, CLOSE_BEHIND, "Live text unavailable. Reconnect to resume.");
+    } finally {
+      if (pending.get(sessionId) === token) pending.delete(sessionId);
+    }
   }
 
   private unsubscribe(socket: WebSocket, stream: string): void {
@@ -360,6 +386,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     const a = this.attachment(socket);
     if (!a || !a.w[sessionId]) return;
     const w = { ...a.w };
+    if (bit === DELTAS) this.starting.get(socket)?.delete(sessionId);
     const left = w[sessionId]! & ~bit;
     if (left) w[sessionId] = left as 1 | 2;
     else delete w[sessionId];

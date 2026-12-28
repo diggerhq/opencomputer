@@ -42,18 +42,38 @@ export function ScheduleLine({ s, className }: { s: ScheduleRow; className: stri
   )
 }
 
-// Where a thread's schedules will be, while it has none: how a person finds out it can have one.
-export function NoSchedule({ sid, className }: { sid: string; className: string }) {
+// Where a thread's schedules will be, while it has none: said to be empty, as the list's Bots are, with the "+" on
+// its label to add one. The line opens the same.
+export function NoSchedule({ sid }: { sid: string }) {
   const surface = useSurface()
   const phone = useIsPhone()
   return (
-    <Pressable className={cn(className, 'items-start')} data-schedule="none" onClick={() => writeWith(surface, sid, NEW_SCHEDULE, phone ? atOnce : undefined)}>
-      <span className="text-muted-foreground flex h-lh flex-none items-center">{I.clock}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate">Have this done later, or regularly</span>
-        <span className="text-muted-foreground block text-xs">“Every Monday at 9”, “tomorrow at 10”</span>
-      </span>
+    <Pressable
+      className="text-muted-foreground hover:text-foreground rounded-md px-2 py-1 text-left text-xs transition-colors phone:min-h-11"
+      data-schedule="none"
+      onClick={() => writeWith(surface, sid, NEW_SCHEDULE, phone ? atOnce : undefined)}
+    >
+      None yet. Try “every Monday at 9”.
     </Pressable>
+  )
+}
+
+export function AddSchedule({ sid }: { sid: string }) {
+  const surface = useSurface()
+  const phone = useIsPhone()
+  return (
+    <Tip label="Add a schedule">
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        tone="faint"
+        className="absolute right-1 bottom-0.5"
+        aria-label="Add a schedule"
+        onClick={() => writeWith(surface, sid, NEW_SCHEDULE, phone ? atOnce : undefined)}
+      >
+        {I.plus}
+      </Button>
+    </Tip>
   )
 }
 

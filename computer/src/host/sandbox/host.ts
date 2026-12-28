@@ -142,6 +142,8 @@ export function sandboxHost(d: SandboxHostDeps) {
   const snapshots = sandboxSnapshots({ records, mounts: mnt, helper: scripts.helperScripts, scripts: scripts.sessionScripts, dir: path.join(d.data, 'state', 'snapshots'),
     home: volumeName, history: d.historyUrls && ((person, thread, object = HISTORY_OBJECT) => d.historyUrls!(`${person}/${thread}/${object}`)),
     toolchain: (person, key) => toolchains.last(person, key) });
+  // Threads last snapshotted before turns.json held their repositories: theirs there now, in the background.
+  void snapshots.backfill();
   // A clones directory is `<people>/<person>/ws`: the helper is that person's.
   useScripts((clonesDir) => scripts.helperScripts(path.basename(path.dirname(clonesDir))));
   const dial = (socket: string) => dialSocket(socket, { uid: user.uid });

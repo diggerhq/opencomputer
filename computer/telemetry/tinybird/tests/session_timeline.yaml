@@ -10,3 +10,19 @@
   expected_result: |
     {"kind":"event","at":"2030-01-01 10:25:30.000","trace_id":"01930003-0000-7000-8000-000000000005","turn_id":"","name":"turn.abandoned","service":"host","outcome":"","duration_ms":30000}
     {"kind":"turn","at":"2030-01-01 10:30:00.000","trace_id":"01930003-0000-7000-8000-000000000006","turn_id":"01930002-0000-7000-8000-000000000006","name":"turn:warm","service":"runner","outcome":"completed","duration_ms":9000}
+
+- name: slack_thread_by_its_slack_key
+  description: a Slack thread after 029 0b, asked by the runner's key, comes with the gateway's rows under the session id
+  parameters: session_key=T1:C3:1893664800.000400
+  expected_result: |
+    {"kind":"event","at":"2030-01-03 10:00:00.450","trace_id":"","turn_id":"","name":"dispatch.sent","service":"gateway","outcome":"","duration_ms":40}
+    {"kind":"event","at":"2030-01-03 10:00:00.500","trace_id":"","turn_id":"","name":"ack.done","service":"gateway","outcome":"","duration_ms":500}
+    {"kind":"event","at":"2030-01-03 10:00:00.900","trace_id":"01930003-0000-7000-8000-000000000007","turn_id":"","name":"prompt.pushed","service":"runner","outcome":"","duration_ms":900}
+
+- name: slack_thread_by_its_session_id
+  description: the same thread asked by the session id comes with the runner's rows under the Slack key
+  parameters: session_key=cs_0000000000000004
+  expected_result: |
+    {"kind":"event","at":"2030-01-03 10:00:00.450","trace_id":"","turn_id":"","name":"dispatch.sent","service":"gateway","outcome":"","duration_ms":40}
+    {"kind":"event","at":"2030-01-03 10:00:00.500","trace_id":"","turn_id":"","name":"ack.done","service":"gateway","outcome":"","duration_ms":500}
+    {"kind":"event","at":"2030-01-03 10:00:00.900","trace_id":"01930003-0000-7000-8000-000000000007","turn_id":"","name":"prompt.pushed","service":"runner","outcome":"","duration_ms":900}

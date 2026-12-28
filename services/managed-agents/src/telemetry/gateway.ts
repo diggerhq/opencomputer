@@ -179,12 +179,3 @@ export function traceFields(trace: CalvinTraceContext | undefined): Dimensions {
     ...(trace.gatewaySessionId ? { gateway_session_id: trace.gatewaySessionId } : {}),
   };
 }
-
-/** An emitter for one invocation's work on one trace: its fields on every event. */
-export function traceTelemetry(env: TelemetryEnv, trace: CalvinTraceContext | undefined, base: Dimensions = {}): GatewayTelemetry {
-  return gatewayTelemetry(env, {
-    ...(trace?.gatewayRegion ? { region: trace.gatewayRegion } : {}),
-    ...(trace?.synthetic ? { synthetic: true } : {}),
-    base: { ...traceFields(trace), ...base },
-  });
-}

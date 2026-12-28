@@ -26,7 +26,7 @@ export async function claimThreadWriter(env: ActorEnv, slack: ThreadWriterBinder
   const { id, city, made } = await madeIn(wanted, () => newThreadWriter(env));
   const kept = await slack.threadWriter(key, session, id);
   emit("thread.writer_claimed", {
-    session_id: session,
+    gateway_session_id: session,
     kept: kept === id ? "claimed" : kept ? "had_one" : "none",
     ...(wanted ? { wanted } : {}),
     ...(city ? { city, same_city: city === wanted } : {}),

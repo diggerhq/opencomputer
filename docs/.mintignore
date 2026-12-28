@@ -1,0 +1,11 @@
+# The Fumadocs site's own code; Mintlify must not load its CSS or files.
+app/
+components/
+lib/
+scripts/
+public/
+node_modules/
+.next/
+.source/
+out/
+README.md

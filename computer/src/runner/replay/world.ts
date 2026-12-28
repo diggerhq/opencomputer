@@ -4,7 +4,8 @@
 // the session goes through here, so the timeline holds it at its source.
 // Imported by *.test.ts only, after their mocks.
 
-import { writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { vi } from 'vitest';
 import { openLog, tempSession } from '../../api/testing.js';
@@ -49,7 +50,11 @@ export async function world(o: WorldOptions = {}) {
   const tl = new R.Timeline(T0);
   const t = T.fakeSession([], { kind: o.kind, fresh: o.fresh, slack: R.recordingSlack(tl, o.script) });
   const sess = t.sess;
-  writeFileSync(path.join(T.CWD, 'chart.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
+  // Test files run side by side and share this folder: the file appears whole, never half written.
+  const chart = path.join(T.CWD, 'chart.png');
+  const part = `${chart}.${randomUUID()}`;
+  writeFileSync(part, Buffer.from('89504e470d0a1a0a', 'hex'));
+  renameSync(part, chart);
   const tmp = tempSession();
   const log = await openLog(tmp.file, tmp.sessionId);
   // As main.ts hands a person's message to the session.

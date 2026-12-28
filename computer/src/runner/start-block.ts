@@ -127,11 +127,12 @@ const NAME_IT = 'You have no name yet, and the person finds you by it. Give your
 const MOVED = 'Changed since you were last shown it:';
 const LOADED = 'What could not be loaded before:';
 
-/** One asking of Org, as raw times (epoch ms): when it was asked and when that ended, read or given up (`missed`). Telemetry's `start.read`. */
+/** One asking of Org, as raw times (epoch ms): when it was asked and when that ended, read or given up (`missed`); `role`: what the thread is by that answer, or as last known when missed and known. Telemetry's `start.read`. */
 export interface StartRead {
   asked_at: number;
   answered_at: number;
   result: 'read' | 'missed';
+  role?: Role;
 }
 
 export class StartBlock {
@@ -325,7 +326,7 @@ export class StartBlock {
         this.got = await this.fetch(Math.min(this.ms.try, left()));
         this.knows(this.got);
         this.missed = this.failing = false;
-        return { asked_at: from, answered_at: Date.now(), result: 'read' };
+        return { asked_at: from, answered_at: Date.now(), result: 'read', role: this.role };
       } catch (e) {
         why = e;
         if (lasting(e)) break;
@@ -337,7 +338,7 @@ export class StartBlock {
     if (why instanceof OtherShape && why.role && !this.told) (this.role = why.role), this.page.stands(undefined, why.role);
     this.missed = this.role ? this.role !== 'thread' : !refused(why);
     log.warn(`start block not read in ${Date.now() - from} ms`, (why as Error)?.message ?? why);
-    return { asked_at: from, answered_at: Date.now(), result: 'missed' };
+    return { asked_at: from, answered_at: Date.now(), result: 'missed', ...(this.role ? { role: this.role } : {}) };
   }
 
   private knows(s: Start): void {
