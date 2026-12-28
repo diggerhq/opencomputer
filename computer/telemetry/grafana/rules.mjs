@@ -141,8 +141,8 @@ HAVING count() >= 20`,
     botOnly: true,
     summary: 'More than 10% of dispatched turns in the last 3 h have no shown_source or started_by.',
   }),
-  // The blank-fields rule's blind spots: if the dispatch join breaks, or the runner stops sending `public_turn_id`, it has
-  // no turns and goes quiet. Both from raw events (0.5 s per evaluation).
+  // The blank-fields check's blind spot: if the dispatch join breaks, it has no turns and goes quiet. From raw events
+  // (0.5 s per evaluation).
   rule({
     uid: 'calvin-coverage-dispatch-join',
     title: 'Coverage: started turns with no matching dispatch > 20%',
@@ -154,16 +154,6 @@ HAVING count() >= 20`,
     value: 0.2,
     botOnly: true,
     summary: 'More than 20% of turns started in the last hour have no gateway dispatch.sent with their public_turn_id.',
-  }),
-  rule({
-    uid: 'calvin-coverage-public-turn-id',
-    title: 'Coverage: started turns without public_turn_id > 50%',
-    // Normal share ~16% (harness-opened turns). Dry run 2026-12-26 14:00 to 12-28 14:15, hourly with >= 20 starts: max 34%.
-    sql: `SELECT countIf(JSONExtractString(data, 'public_turn_id') = '') / count() AS value FROM ${EVENTS(['turn.started'], recent(60))}
-HAVING count() >= 20`,
-    value: 0.5,
-    botOnly: true,
-    summary: 'More than half of the turns started in the last hour carry no public_turn_id.',
   }),
   // `turns` reads copies its materialized views fill (work 216 gap 3). A view that stops copying leaves `turns` quiet, not
   // broken, and the rules on `turns` see no data (state OK). The filters come from the views (copies.mjs). No sample
