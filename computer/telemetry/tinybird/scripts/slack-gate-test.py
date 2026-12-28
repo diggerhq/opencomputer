@@ -118,17 +118,18 @@ check("a pipe parameter reaches the pipe: the turn is the writer's to miss", "| 
 # The gate passes only with every felt moment seen on both sides, in some cohort.
 code, text = run(f"all={full}")
 check("every moment seen, enough turns, no rise, nothing unalike: the one way to pass", code == 0 and "**all: pass: 20 turns compared, 0 `ready_lag` rows rise, 0 parity rows differ.**" in text
-      and "| File asked for → shown, `file_shown` | `file` | 20 | 20 |  |" in text and "**Every felt moment has samples on both sides.**" in text, text)
+      and "| File asked for → shown, `file_shown` | `file` | 20 | 20 |  |" in text
+      and "| Sent → the model has it, `send_to_input` | no writer call | 20 |  | not compared: no writer call ends it, so it does not depend on the writer |" in text and "**Every felt moment has samples, and each one a writer call ends has them on both sides.**" in text, text)
 ahead = file(turns(20, (-20, -5)))
 code, text = run(f"plain={ahead}")
 check("a passing cohort does not pass the gate over a moment nobody saw", code == 1 and "**plain: pass: 20 turns" in text
       and "| File asked for → shown, `file_shown` | `file` | 0 | 0 | **evidence gap**: no sample under the runner's writer, no paired call of the thread writer |" in text
       and "**2 of 9 felt moments have an evidence gap: the gate is not passed.**" in text, text)
 code, text = run(f"plain={ahead}", f"all={full}@2026-10-14 12:00:00/2026-10-14 12:01:00")
-check("a moment is seen where any cohort saw it; that cohort still holds on one turn", code == 1 and "**Every felt moment has samples on both sides.**" in text and "**all: hold: 1 turns with calls on both sides, fewer than 20." in text, text)
+check("a moment is seen where any cohort saw it; that cohort still holds on one turn", code == 1 and "**Every felt moment has samples, and each one a writer call ends has them on both sides.**" in text and "**all: hold: 1 turns with calls on both sides, fewer than 20." in text, text)
 unsent = file([e for e in turns(20, (-20, -5), more=True) if e["event_name"] != "ack.done"])
 code, text = run(f"unsent={unsent}")
-check("no time from Slack for any message: the three sent rows are evidence gaps", code == 1 and "**unsent: pass:" in text and text.count("**evidence gap**: no sample under the runner's writer |") >= 3, text)
+check("no time from Slack for any message: the three sent rows are evidence gaps", code == 1 and "**unsent: pass:" in text and text.count("**evidence gap**: no sample under the runner's writer |") == 3 and "`send_to_input` | no writer call | 0 |  | **evidence gap**" in text, text)
 stray = file(turns(20, (-20, -5)) + [ev("shadow.call", 30000, "gateway", dict(method="chat.postMessage", requested_at=BASE + 30000, generation=0, public_turn_id="tn_nobody"))])
 code, text = run(f"stray={stray}")
 check("a writer call for a turn nobody started is a hold", code == 1 and "**stray: hold: writer calls for a turn whose start is unknown (the `unknown` rows). 20 turns compared" in text, text)

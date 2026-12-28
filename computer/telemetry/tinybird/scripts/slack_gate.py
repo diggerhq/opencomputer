@@ -28,7 +28,8 @@ A cohort passes, fails or holds, and only all passing with no evidence gap exits
 where there is too little to judge by: fewer than 20 turns with calls on both sides, a writer call for a turn whose
 start is unknown, or a runner call the writer's lag is not known for. After the cohorts comes the evidence over all of
 them: a felt moment that the runner's writer has no sample of anywhere, or whose ending call the thread writer has no
-paired sample of anywhere, is an evidence gap, and the gate is not passed with one.
+paired sample of anywhere, is an evidence gap, and the gate is not passed with one. The two moments that end before
+either writer has a part (the acknowledgement, the model having the message) are labelled as not compared.
 """
 import argparse
 import datetime
@@ -259,7 +260,8 @@ def evidence(seen: list[dict]) -> tuple[list[str], int]:
         new = sum(s[moment][1] for s in seen) if moment in WRITER else None
         gap = [side for side, n in (("no sample under the runner's writer", old), ("no paired call of the thread writer", new)) if n == 0]
         gaps += bool(gap)
-        rows.append([f"{label}, `{moment}`", ", ".join(f"`{k}`" for k in WRITER.get(moment, ())), str(old), "" if new is None else str(new), "**evidence gap**: " + ", ".join(gap) if gap else ""])
+        said = "**evidence gap**: " + ", ".join(gap) if gap else "" if moment in WRITER else "not compared: no writer call ends it, so it does not depend on the writer"
+        rows.append([f"{label}, `{moment}`", ", ".join(f"`{k}`" for k in WRITER.get(moment, ())) or "no writer call", str(old), "" if new is None else str(new), said])
     return table(["Moment", "Ended by", "Samples", "Paired writer calls", "Evidence"], rows, 2), gaps
 
 
@@ -293,7 +295,7 @@ def main(argv: list[str]) -> int:
         seen.append(saw)
     rows, gaps = evidence(seen)
     print("\n".join(["### Evidence, over " + ", ".join(name for name, *_ in cohorts), "", *rows, "",
-                     f"**{gaps} of {len(FELT)} felt moments have an evidence gap: the gate is not passed.**" if gaps else f"**Every felt moment has samples on both sides.**", ""]))
+                     f"**{gaps} of {len(FELT)} felt moments have an evidence gap: the gate is not passed.**" if gaps else "**Every felt moment has samples, and each one a writer call ends has them on both sides.**", ""]))
     ok = ok and gaps == 0
     return 0 if ok else 1
 
