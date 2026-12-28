@@ -383,9 +383,10 @@ describe("the feed in the thread writer", () => {
       await tick(REREAD_MS);
       const [before, said0] = [world.sent.length, world.emitted.length];
       const again = world.fed.reread();
-      void world.erase();
+      const erased = world.erase();
       await tick(5_000);
       expect(await again).toBe(0);
+      await erased;
       expect(world.sent.slice(before)).toEqual([{ method: "chat.stopStream", args: { channel: "C1", ts: "1.1" } }]);
       expect(world.emitted.length).toBe(said0);
       expect(world.sql.exec("SELECT * FROM thread")).toEqual([]);
