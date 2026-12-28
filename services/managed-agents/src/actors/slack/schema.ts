@@ -43,7 +43,7 @@ export const STEPS: ((sql: Sql) => void)[] = [
   },
   // One row a message (marks.ts), in place of `acks`' one a thread. `acks` stays, unused, so that the version before this one still runs.
   (sql) => {
-    sql.exec("CREATE TABLE IF NOT EXISTS marks (thread_key TEXT NOT NULL, ts TEXT NOT NULL, eyes INTEGER NOT NULL DEFAULT 0, waits TEXT, PRIMARY KEY (thread_key, ts))");
-    sql.exec("INSERT OR IGNORE INTO marks (thread_key, ts) SELECT thread_key, ts FROM acks");
+    sql.exec("CREATE TABLE IF NOT EXISTS marks (thread_key TEXT NOT NULL, ts TEXT NOT NULL, eyes INTEGER NOT NULL DEFAULT 0, waits TEXT, message_seq INTEGER, PRIMARY KEY (thread_key, ts))");
+    sql.exec("INSERT OR IGNORE INTO marks (thread_key, ts, eyes) SELECT thread_key, ts, 1 FROM acks");
   },
 ];

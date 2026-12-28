@@ -312,10 +312,11 @@ export const HANDUP_CAUSE = "platform:handup";
  */
 export type MessageProgress =
   /** A turn began. It takes in the messages steered into the turn before it that were not read there. */
-  | { is: "began"; turnId: string }
+  | { is: "began"; turnId: string; seq: number }
   /** Message `id` waits: for its own turn, or for the running one to read it. */
-  | { is: "queued" | "steered"; id: string }
-  /** The running turn read every message steered into it so far. */
-  | { is: "read" }
+  | { is: "queued"; id: string }
+  | { is: "steered"; id: string; messageSeq: number }
+  /** The running turn read the steer recorded at this sequence. */
+  | { is: "read"; messageSeq: number }
   /** Message `id` was taken back, or its answer started no turn. */
   | { is: "over"; id: string };

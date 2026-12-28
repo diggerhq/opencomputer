@@ -1033,7 +1033,8 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     } else if (e.code !== "insufficient_credits" && /^[UW][A-Z0-9]+$/.test(person)) {
       owePost(this.sql, e.threadKey, "chat.postEphemeral", { channel: where.channelId, user: person, thread_ts: where.threadTs, text: e.code === "model_refused" ? REFUSED_TEXT : `${REFUSED_TEXT} (${e.code})` });
     }
-    this.oweAckOff(e.threadKey, this.ackedIn(e.threadKey));
+    // Org names a thread, not the refused message. SessionLog sends its exact id via progress.
+    this.oweAckOff(e.threadKey, undefined);
   }
 
   /** The thread's latest message whose turn has not begun. */

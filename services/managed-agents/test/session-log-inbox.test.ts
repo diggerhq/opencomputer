@@ -488,6 +488,21 @@ describe("message progress, told to the Slack actor", () => {
   const slack = (over = {}) => member("slack:T1:U1", { via: "slack", ...over });
   const said = (log: Awaited<ReturnType<typeof openLog>>) => log.fakes.progress.map((p) => p.said);
 
+  it("returns a turn start while its Slack progress call is still outstanding", async () => {
+    const log = await openLog();
+    await log.stub.accept(slack(), turn("tn_a"));
+    let finish: (() => void) | undefined;
+    await log.inside((instance) => {
+      instance.peers.slack = () => ({ progress: () => new Promise<void>((resolve) => { finish = resolve; }) });
+    });
+    await log.stub.append(log.identity, 1, [log.ev(1, "turn.started", "tn_a", {})]);
+    await log.inside(() => {
+      expect(finish).toBeDefined();
+      finish!();
+    });
+    await log.flush();
+  });
+
   it("says once an append, in order, what became of the messages", async () => {
     const log = await openLog();
     await log.stub.accept(slack(), turn("tn_a"));
@@ -504,8 +519,8 @@ describe("message progress, told to the Slack actor", () => {
     await log.stub.append(log.identity, 1, [log.ev(7, "message.completed", "tn_a", { text: "Done." })]);
     await log.flush();
     expect(said(log)).toEqual([
-      [{ is: "began", turnId: "tn_a" }, { is: "steered", id: "tn_b" }, { is: "queued", id: "tn_c" }],
-      [{ is: "read" }, { is: "over", id: "tn_c" }],
+      [{ is: "began", turnId: "tn_a", seq: 2 }, { is: "steered", id: "tn_b", messageSeq: 3 }, { is: "queued", id: "tn_c" }],
+      [{ is: "read", messageSeq: 3 }, { is: "over", id: "tn_c" }],
     ]);
     expect(log.fakes.progress[0]!.sessionId).toBe(log.sessionId);
   });
@@ -517,6 +532,15 @@ describe("message progress, told to the Slack actor", () => {
     await log.stub.delivered("tn_a", { ok: true, result: { delivery: "none" } });
     await log.flush();
     expect(said(log)).toEqual([[{ is: "over", id: "tn_a" }]]);
+  });
+
+  it("retires a queued turn cancelled before start and a refused entry exactly once", async () => {
+    const log = await openLog();
+    await log.stub.accept(slack(), turn("tn_a"));
+    await log.stub.append(log.identity, 1, [log.ev(1, "turn.cancelled", "tn_q", { reason: "withdrawn", forced: false, input: "later", text: null })]);
+    for (let i = 0; i < 2; i++) await log.stub.delivered("tn_a", { ok: false, code: "computer_unavailable", message: "Unavailable" });
+    await log.flush();
+    expect(said(log).flat()).toEqual([{ is: "over", id: "tn_q" }, { is: "over", id: "tn_a" }]);
   });
 
   it("says nothing of a session nobody wrote to from Slack", async () => {

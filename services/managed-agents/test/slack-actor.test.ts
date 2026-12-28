@@ -1,4 +1,4 @@
-import { createExecutionContext, env, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
+import { createExecutionContext, env, evictDurableObject, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
@@ -350,14 +350,14 @@ describe("the Slack actor: the working status", () => {
 
   it("takes 👀 off when the message's turn begins, once however often it is told, and calls nothing where the status was shown", async () => {
     const fallback = await took("org_eyes_begin", ["1160.1"], false);
-    const began = [{ is: "began" as const, turnId: await fallback.id("1160.1") }];
+    const began = [{ is: "began" as const, seq: 1, turnId: await fallback.id("1160.1") }];
     await slackOf("org_eyes_begin").progress(fallback.sid, began);
     await slackOf("org_eyes_begin").progress(fallback.sid, began);
     expect(await fallback.eyes()).toEqual([["add", "1160.1"], ["remove", "1160.1"]]);
     expect(await fallback.left()).toEqual([]);
 
     const shown = await took("org_eyes_status", ["1161.1"]);
-    await slackOf("org_eyes_status").progress(shown.sid, [{ is: "began", turnId: await shown.id("1161.1") }]);
+    await slackOf("org_eyes_status").progress(shown.sid, [{ is: "began", seq: 1, turnId: await shown.id("1161.1") }]);
     expect(await shown.eyes()).toEqual([]);
     expect(await shown.left()).toEqual([]);
   });
@@ -365,15 +365,17 @@ describe("the Slack actor: the working status", () => {
   it("puts 👀 on a steer until the turn reads it, or the next turn begins with it", async () => {
     const org = "org_eyes_steer";
     const t = await took(org, ["1170.1", "1170.2", "1170.3"]);
-    await slackOf(org).progress(t.sid, [{ is: "began", turnId: await t.id("1170.1") }]);
-    const steered = [{ is: "steered" as const, id: await t.id("1170.2") }];
+    await slackOf(org).progress(t.sid, [{ is: "began", seq: 1, turnId: await t.id("1170.1") }]);
+    const steered = [{ is: "steered" as const, messageSeq: 2, id: await t.id("1170.2") }];
     await slackOf(org).progress(t.sid, steered);
     await slackOf(org).progress(t.sid, steered);
     expect(await t.eyes()).toEqual([["add", "1170.2"]]);
-    await slackOf(org).progress(t.sid, [{ is: "read" }, { is: "steered", id: await t.id("1170.3") }]);
+    await slackOf(org).progress(t.sid, [{ is: "read", messageSeq: 2 }, { is: "steered", messageSeq: 4, id: await t.id("1170.3") }]);
     expect(await t.eyes()).toEqual([["remove", "1170.2"], ["add", "1170.3"]]);
+    await slackOf(org).progress(t.sid, [{ is: "began", seq: 1, turnId: await t.id("1170.1") }, { is: "read", messageSeq: 2 }]);
+    expect(await t.eyes()).toEqual([]);
     // Not read before the turn ended: the next one, from anywhere, takes it in.
-    await slackOf(org).progress(t.sid, [{ is: "began", turnId: "tn_elsewhere" }]);
+    await slackOf(org).progress(t.sid, [{ is: "began", seq: 6, turnId: "tn_elsewhere" }]);
     expect(await t.eyes()).toEqual([["remove", "1170.3"]]);
     expect(await t.left()).toEqual([]);
   });
@@ -382,13 +384,43 @@ describe("the Slack actor: the working status", () => {
     const org = "org_eyes_queue";
     const t = await took(org, ["1180.1", "1180.2", "1180.3", "1180.4"]);
     const [, b, c, d] = await Promise.all(["1180.1", "1180.2", "1180.3", "1180.4"].map(t.id));
-    await slackOf(org).progress(t.sid, [{ is: "began", turnId: await t.id("1180.1") }, { is: "queued", id: b! }, { is: "queued", id: c! }, { is: "queued", id: d! }]);
+    await slackOf(org).progress(t.sid, [{ is: "began", seq: 1, turnId: await t.id("1180.1") }, { is: "queued", id: b! }, { is: "queued", id: c! }, { is: "queued", id: d! }]);
     expect(await t.eyes()).toEqual([["add", "1180.2"], ["add", "1180.3"], ["add", "1180.4"]]);
     // `!!` puts a later one first: the others still wait.
-    await slackOf(org).progress(t.sid, [{ is: "read" }, { is: "began", turnId: d! }]);
+    await slackOf(org).progress(t.sid, [{ is: "read", messageSeq: 2 }, { is: "began", seq: 1, turnId: d! }]);
     expect(await t.eyes()).toEqual([["remove", "1180.4"]]);
-    await slackOf(org).progress(t.sid, [{ is: "over", id: b! }, { is: "began", turnId: c! }]);
+    await slackOf(org).progress(t.sid, [{ is: "over", id: b! }, { is: "began", seq: 1, turnId: c! }]);
     expect(await t.eyes()).toEqual([["remove", "1180.2"], ["remove", "1180.3"]]);
+  });
+
+  it("a refused message loses only its own reaction, whichever notice arrives first", async () => {
+    const org = "org_eyes_refused";
+    const t = await took(org, ["1181.1", "1181.2"], false);
+    await slackOf(org).notify({ kind: "refused", threadKey: "T1:C1:1181.1", person: "slack:T1:U1", code: "computer_unavailable" });
+    await slackOf(org).progress(t.sid, [{ is: "over", id: await t.id("1181.1") }]);
+    expect(await t.eyes()).toEqual([["add", "1181.1"], ["add", "1181.2"], ["remove", "1181.1"]]);
+    expect(await t.left()).toEqual(["1181.2"]);
+  });
+
+  it("remembers 👀 across eviction and keeps its removal behind a rate-limited post", async () => {
+    const org = "org_eyes_restart";
+    const t = await took(org, ["1182.1"], false);
+    expect(await t.eyes()).toEqual([["add", "1182.1"]]);
+    await evictDurableObject(slackOf(org));
+    const calls = await recordSlack(org, (method) => method === "chat.postMessage" ? { ok: false, error: "http_429" } : undefined);
+    await slackOf(org).notify({ kind: "machine", state: "waking", threadKeys: ["T1:C1:1182.1"] });
+    const began = { is: "began" as const, turnId: await t.id("1182.1"), seq: 2 };
+    await slackOf(org).progress(t.sid, [began, began]);
+    expect((await calls()).map(([method]) => method)).toEqual(["chat.postMessage"]);
+    expect(await t.left()).toEqual([]);
+    await evictDurableObject(slackOf(org));
+    const retried = await recordSlack(org);
+    await inSlack(org, (exec) => {
+      exec("UPDATE _owed SET at = 0 WHERE call = 'post'");
+      exec("UPDATE _alarm SET at = 0 WHERE purpose = 'owed'");
+    });
+    await runDurableObjectAlarm(slackOf(org));
+    expect((await retried()).map(([method]) => method)).toEqual(["chat.postMessage", "reactions.remove"]);
   });
 
   it("takes 👀 off after it lands, when the turn begins while Slack still adds it", async () => {
@@ -408,7 +440,7 @@ describe("the Slack actor: the working status", () => {
     await slackOf(org).accept(message({ text: "hi", ts: "1190.1" }));
     await until(async () => (await callsOf(logOf(sid))).length > 0);
     expect(order).toEqual([]);
-    await slackOf(org).progress(sid, [{ is: "began", turnId: await turnIdFor(key, "1190.1") }]);
+    await slackOf(org).progress(sid, [{ is: "began", seq: 1, turnId: await turnIdFor(key, "1190.1") }]);
     await until(async () => order.length === 2);
     expect(order).toEqual(["reactions.add", "reactions.remove"]);
   });

@@ -9,10 +9,11 @@ interface Mark {
   n: number;
   ts: string;
   eyes: number;
+  message_seq: number | null;
   waits: "queued" | "steered" | null;
 }
 
-const ofThread = (sql: Sql, key: string): Mark[] => sql.exec<Mark & Record<string, SqlStorageValue>>("SELECT rowid AS n, ts, eyes, waits FROM marks WHERE thread_key = ? ORDER BY rowid", key);
+const ofThread = (sql: Sql, key: string): Mark[] => sql.exec<Mark & Record<string, SqlStorageValue>>("SELECT rowid AS n, ts, eyes, waits, message_seq FROM marks WHERE thread_key = ? ORDER BY rowid", key);
 
 export const marks = {
   /** A message that will run as a turn, in the caller's transaction. */
@@ -32,12 +33,19 @@ export const marks = {
     if (said.is === "queued" || said.is === "steered") {
       const mark = named(said.id);
       if (!mark) return { on: [], off: [] };
-      tx.exec("UPDATE marks SET eyes = 1, waits = ? WHERE rowid = ?", said.is, mark.n);
+      tx.exec("UPDATE marks SET eyes = 1, waits = ?, message_seq = ? WHERE rowid = ?", said.is, said.is === "steered" ? said.messageSeq : null, mark.n);
       return { on: mark.eyes ? [] : [mark.ts], off: [] };
     }
     const own = said.is === "began" ? named(said.turnId) : said.is === "over" ? named(said.id) : undefined;
     // Messages are taken in order: one before a message whose turn begins, which does not wait in the queue, was replaced by it.
-    const over = all.filter((m) => m === own || (said.is !== "over" && m.waits === "steered") || (said.is === "began" && own !== undefined && m.n < own.n && m.waits === null));
+    const over = all.filter((m) => {
+      if (m === own) return true;
+      if (said.is === "read") return m.message_seq === said.messageSeq;
+      if (said.is !== "began") return false;
+      // Replaying an earlier start cannot consume a later steer.
+      if (m.message_seq !== null) return m.message_seq < said.seq;
+      return own !== undefined && m.n < own.n && m.waits === null;
+    });
     for (const m of over) tx.exec("DELETE FROM marks WHERE rowid = ?", m.n);
     return { on: [], off: over.filter((m) => m.eyes).map((m) => m.ts) };
   },
