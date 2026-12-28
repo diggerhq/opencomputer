@@ -337,7 +337,7 @@ export async function questionPrompt(
       if (host.openPrompt === pid) host.openPrompt = undefined;
       const status = as ?? (res.behavior === 'allow' ? 'answered' : 'interrupted');
       const closing = status === 'answered' ? { answers: qs.map(answered) } : status === 'declined' ? { message: said, messageSeq: reply?.messageSeq ?? 0 } : null;
-      tracked?.close(status, closing, reply?.by ?? lastUser);
+      tracked?.close(status, closing, status === 'interrupted' ? undefined : reply?.by ?? lastUser);
       resolve(res);
       const summary = Object.values(answers).join(' · ');
       host.patchTask(toolUseID, {
@@ -374,7 +374,7 @@ export async function questionPrompt(
       onText: async (text, user, reply) => {
         lastUser = user;
         const open = qs.filter((q) => !answers[q.question]);
-        if (open.length <= 1 && !reply?.by) await answer(qs.indexOf(open[0]), text, reply);
+        if (open.length <= 1 && (!reply?.by || reply.answers)) await answer(qs.indexOf(open[0]), text, reply);
         else {
           const chosen = Object.entries(answers).map(([q, a]) => `"${q}" → ${a}`);
           await finish(

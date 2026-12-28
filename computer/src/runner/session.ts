@@ -178,9 +178,7 @@ export class Session {
   // ---------------------------------------------------------------- input
 
   /**
-   * A person's message. The intro, the names lookup and the attachments run
-   * side by side; the message goes to the model once names and attachments
-   * are in, and output waits for the intro only to be posted below it.
+   * Start the intro, names and attachments together. Only output waits for the intro.
    */
   async send(raw: string, userId: string | undefined, files: Attachment[] | Promise<Attachment[]> = [], mentioned?: Mentioned, from?: SentFrom, role?: 'owner' | 'driver' | 'participant') {
     this.shadow.cancel();
@@ -237,7 +235,8 @@ export class Session {
   }
 
   async interrupt(by?: By) {
-    this.shadow.cancel(), this.hooks.api?.stopping(by);
+    this.shadow.cancel();
+    if (by !== undefined) this.hooks.api?.stopping(by);
     for (const p of [...prompts.values()]) if (p.session === this) await p.cancel();
     if (this.busy) await (this.hooks.turns?.interrupting('cancelled'), this.stopTurn());
   }

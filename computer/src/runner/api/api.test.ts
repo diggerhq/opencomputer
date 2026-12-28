@@ -190,6 +190,50 @@ describe('SessionApi', () => {
     expect(w.of('turn.cancelled')).toHaveLength(2);
   });
 
+  it.each(['!stop', '!esc', 'retire'])('distinguishes %s from a harness failure during retirement', async (action) => {
+    const w = await world();
+    await w.call('turns.send', { input: 'job' });
+    await w.t.feed(w.T.first());
+    w.t.h.onInterrupt = () => w.t.h.push({ t: 'error', kind: 'network', message: 'connection lost' }, { t: 'turn_ended', reason: 'error', detail: 'error_during_execution' });
+    const stop = action === 'retire' ? w.t.sess.interrupt() : w.t.sess.command(action, 'U1');
+    await w.t.settle();
+    await stop;
+    if (action === 'retire') {
+      expect(w.of('turn.status_changed')).toHaveLength(0);
+      expect(w.of('turn.failed')[0]?.data).toMatchObject({ error: { code: 'model_stream_failed' } });
+      expect(w.of('turn.cancelled')).toHaveLength(0);
+    } else {
+      expect(w.of('turn.status_changed')).toMatchObject([{ actor: { id: 'usr_ann' }, data: { to: 'cancelling' } }]);
+      expect(w.of('turn.cancelled')).toHaveLength(1);
+      expect(w.of('turn.failed')).toHaveLength(0);
+    }
+  });
+
+  it.each(['answer', 'cancel'])('a partial answer has its own actor, separate from the later %s', async (end) => {
+    const w = await world();
+    await w.call('turns.send', { input: 'go' });
+    await w.t.feed(w.T.first(), ...w.T.tool('tu_q', 'AskUserQuestion', {}));
+    w.t.gate('AskUserQuestion', { questions: [{ question: 'Which?', options: [{ label: 'A' }] }, { question: 'Where?', options: [{ label: 'Paris' }] }] }, 'tu_q', 'question');
+    await w.t.settle();
+    await w.t.press('0.0', 'U2');
+    const id = (w.of('ask.opened')[0].data as { ask: { id: string } }).ask.id;
+    expect(w.of('ask.updated')).toMatchObject([{ actor: { id: 'U2' }, data: { ask: { given: { answers: [{ questionId: 'q0', choices: ['A'] }] } } } }]);
+    if (end === 'cancel') {
+      w.t.h.onInterrupt = () => w.t.h.push({ t: 'turn_ended', reason: 'interrupted' });
+      const stop = w.t.sess.command('!stop', 'U1');
+      await w.t.settle();
+      await stop;
+      expect(w.of('ask.closed')).toMatchObject([{ data: { ask: { status: 'interrupted', closedBy: null } } }]);
+      return;
+    }
+    const from = { actor: { id: 'usr_bob', name: 'Bob', via: 'slack', client: null }, turnId: 'tn_0000000000zy' };
+    const reply = w.t.sess.send('Lisbon', 'U2', [], true, from);
+    await w.t.settle();
+    await reply;
+    expect(w.of('message.received').at(-1)?.data).toMatchObject({ answeredAskId: id, declinedAskIds: [], messageId: from.turnId });
+    expect(w.of('ask.closed')).toMatchObject([{ data: { ask: { status: 'answered', closedBy: { id: 'usr_bob' } } } }]);
+  });
+
   it('an API answer resolves the Slack prompt: the gate gets the decision and the prompt message goes', async () => {
     const w = await world();
     await w.call('turns.send', { input: 'clean up' });
