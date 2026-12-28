@@ -6,7 +6,7 @@ import { Fed } from "../src/actors/thread-writer/fed.js";
 import type { At, FedEvent, Kept } from "../src/actors/thread-writer/feed.js";
 import type { Sends } from "../src/actors/thread-writer/show.js";
 import { STEPS, bind, erase, read } from "../src/actors/thread-writer/store.js";
-import type { Call, Outcome } from "../src/durable/dispatch.js";
+import type { Call, Dispatch, Outcome } from "../src/durable/dispatch.js";
 import { migrate } from "../src/durable/migrations.js";
 import type { Sql } from "../src/durable/sql.js";
 import { sqlite } from "./fixtures/sqlite.js";
@@ -37,6 +37,8 @@ class World {
   emitted: { event: string; fields: Record<string, unknown> }[] = [];
   placed = 0;
   levels = 0;
+  /** What the dispatch made since it was last level, which it keeps as the row is kept: an object that wakes has it. */
+  created: { call: Call; id: string }[] = [];
   /** How often the log was read. */
   reads = 0;
   /** How many of the next reads of the log fail. */
@@ -58,9 +60,17 @@ class World {
       this.sent.push(call);
       return new Promise((resolve) => setTimeout(() => resolve({ type: "done", ...(id ? { id } : {}) }), 40));
     };
-    const dispatch: Sends & { level(): void } = {
-      level: () => void (this.levels += 1),
-      create: (_key, call) => answer(call, `1.${++this.ids}`),
+    const dispatch: Sends & Pick<Dispatch, "level" | "unlevel"> = {
+      level: () => {
+        this.levels += 1;
+        this.created = [];
+      },
+      unlevel: () => this.created,
+      create: (_key, call) => {
+        const id = `1.${++this.ids}`;
+        this.created.push({ call, id });
+        return answer(call, id);
+      },
       repeat: (call) => answer(call),
       once: (call) => answer(call),
       aside: (call) => answer(call),
@@ -329,6 +339,25 @@ describe("the feed in the thread writer", () => {
       await erased;
       expect(out).toBeGreaterThan(before);
       expect(world.sent.slice(out).map((c) => c.method)).toEqual(["chat.stopStream"]);
+      expect(read(world.sql)).toBeNull();
+    });
+
+    it("deleted after the object was evicted while a stream ran that it had not kept: the one that wakes stops it, from what the dispatch made", async () => {
+      const world = new World();
+      world.open();
+      world.take();
+      await world.append([asked]);
+      await world.stream("b1", words(1, 5));
+      await tick(2_000);
+      expect(world.sent.map((c) => c.method)).toContain("chat.startStream");
+      // Kept before the block's text: a fold is not kept while a block has live text.
+      expect(JSON.stringify(read(world.sql)?.fold)).not.toContain("1.1");
+      world.wake();
+      const [before, reads] = [world.sent.length, world.reads];
+      await world.erase();
+      expect(stops(world, before), "with nothing added").toEqual([{ channel: "C1", ts: "1.1" }]);
+      expect(world.sent.length).toBe(before + 1);
+      expect(world.reads).toBe(reads);
       expect(read(world.sql)).toBeNull();
     });
 
