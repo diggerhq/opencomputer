@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ActorEnv } from "../src/actors/addresses.js";
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
-import { claimThreadWriter } from "../src/actors/thread-writer/claim.js";
+import { claimThreadWriter } from "../src/actors/thread-writer/contract.js";
 import type { ThreadWriterDurableObject } from "../src/actors/thread-writer/durable-object.js";
 import { seal } from "../src/crypto/seal.js";
 import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../src/http/slack/webhooks.js";

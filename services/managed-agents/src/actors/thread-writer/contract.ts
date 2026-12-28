@@ -8,6 +8,9 @@
 
 import type { Intent, Writer } from "../../../../../computer/contracts/slack/message-writer.js";
 
+/** How the session's Computer gets the writer's id. */
+export { claimThreadWriter } from "./claim.js";
+
 /** What one Slack call should be, and the open message it comes from: the message writer's, which the runner drives too. */
 export type { Intent, Writer };
 
