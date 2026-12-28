@@ -103,8 +103,13 @@ For `slack_shadow`, both writers must mark text offsets as `offset_unit=shown`. 
 text still held by the filter. Turns with unmarked text count under `unmarked_text` and hold the gate.
 A call can cross a block boundary without recording the earlier block's end, so only a shared final block
 with identifiable ends gets a length comparison. Different final blocks fail parity. An ambiguous end
-holds the gate. Earlier blocks count as `not compared`. Each same-block writer call must also agree
-with its own character count.
+holds the gate. Non-final blocks count as `not compared` for end parity.
+
+Offsets name positions given to each side. The runner records text released to Segment and the writer
+records text given to the fold. The call itself can carry fewer characters and a later call can release
+the held suffix. For example, the fold can receive three units and send two. Only a sum of same-block
+writer `text_chars` exceeding that block’s last offset fails the count check. A write explicitly spanning
+blocks has no per-block count and contributes nothing to this lower bound.
 
 The `text` lag averages the writer's added wait over the UTF-16 positions observed on both sides of a turn.
 Each pair of adjacent cuts contributes its width times the difference in request times of the writes
@@ -112,6 +117,11 @@ covering those positions. The nearest covering offset wins even if a later write
 For example, sending 175 instead of 179 units on the first write and catching up 600 ms later adds 4 ms
 on average over 600 units. Each turn then contributes one sample to p50 and p95. The gate also judges
 `first_text` and `last_text` independently. The worst single-character delay per turn has its own A/A bar.
+
+A single-write stall is distinguishable from cut jitter only above one tick. Moving four units across
+a 600 ms tick and delaying one of 30 writes by 600 ms can both give a 600 ms worst delay. A delay on
+every write also raises the mean, first and last times. The gate judges p50 and p95 across turns.
+A stall affecting fewer than 5% of turns can appear only in the printed maximum.
 
 `scripts/slack_gate.py` prints design 029 4.8's gate table per cohort from `slack_chain` and `slack_shadow`, run as
 they are in `endpoints/`: over an events file (a replay's telemetry, in a local ClickHouse) or over production (read

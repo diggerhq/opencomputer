@@ -44,8 +44,8 @@ def runner(turn, ms, method, item=None, offset=0, status="ok", key=KEY):
     return ev("surface.call", ms + 80, turn=f"r_{turn}" if turn else "", key=key, data={"method": method, "status": status, "requested_at": BASE + ms, **text})
 
 
-def shadow(turn, ms, method, item=None, offset=0):
-    text = {"offset_unit": "shown", "last_item": item, "last_offset": offset, "first_item": item, "first_offset": 0, "text_chars": offset} if item else {}
+def shadow(turn, ms, method, item=None, offset=0, first=0, chars=None):
+    text = {"offset_unit": "shown", "last_item": item, "last_offset": offset, "first_item": item, "first_offset": first, "text_chars": offset - first if chars is None else chars} if item else {}
     return ev("shadow.call", ms, service="gateway", data={"method": method, "requested_at": BASE + ms, "generation": 0, **({"public_turn_id": turn} if turn else {}), **text})
 
 
@@ -55,13 +55,13 @@ events = [
     started("tn_same", 1000, seq=1),
     runner("tn_same", 1100, "agents.sessions.setStatus"), shadow("tn_same", 1140, "agents.sessions.setStatus"),
     runner("tn_same", 1200, "chat.startStream", "b1", 10), shadow("tn_same", 1190, "chat.startStream", "b1", 12),
-    runner("tn_same", 1500, "chat.appendStream", "b1", 30), shadow("tn_same", 1490, "chat.appendStream", "b1", 30),
+    runner("tn_same", 1500, "chat.appendStream", "b1", 30), shadow("tn_same", 1490, "chat.appendStream", "b1", 30, first=12),
     runner("tn_same", 1900, "chat.stopStream"), shadow("tn_same", 1940, "chat.stopStream"),
     runner("tn_same", 1300, "chat.appendStream", status="error"),  # refused: the retry above is the call
     # tn_diff, warm.
     started("tn_diff", 10000),
     runner("tn_diff", 10100, "chat.startStream", "b2", 10), shadow("tn_diff", 10100, "chat.startStream", "b2", 10),
-    runner("tn_diff", 10300, "chat.appendStream", "b2", 20), shadow("tn_diff", 10400, "chat.appendStream", "b2", 35),
+    runner("tn_diff", 10300, "chat.appendStream", "b2", 20), shadow("tn_diff", 10400, "chat.appendStream", "b2", 35, first=10),
     runner("tn_diff", 10500, "chat.appendStream", "b2", 40),
     runner("tn_diff", 10700, "chat.stopStream"), shadow("tn_diff", 10350, "chat.stopStream"),
     shadow("tn_diff", 10800, "chat.update"),
@@ -225,7 +225,7 @@ def timing(cut, other, delay, tail):
                      runner("timing", 1100, "chat.appendStream", "b1", cut),
                      shadow("timing", 1100 + delay, "chat.appendStream", "b1", other),
                      runner("timing", 1700, "chat.stopStream", "b1", 600),
-                     shadow("timing", 1700 + tail, "chat.stopStream", "b1", 600)])
+                     shadow("timing", 1700 + tail, "chat.stopStream", "b1", 600, first=other)])
     return {r["split"] if r["measure"] == "ready_lag" else "worst": round(r["max"], 6)
             for r in rows if r["measure"] in ("ready_lag", "worst_character")}
 
@@ -238,16 +238,21 @@ same("one late final character has its own moment", timing(599, 599, 0, 200),
      dict(first_text=0, text=0.333333, last_text=200, worst_character=200))
 lost = [started("lost", 1000), runner("lost", 1100, "chat.appendStream", "b1", 100),
         runner("lost", 1200, "chat.stopStream", "b2", 50), shadow("lost", 1100, "chat.appendStream", "b1", 60),
-        shadow("lost", 1200, "chat.stopStream", "b1", 100)]
+        shadow("lost", 1200, "chat.stopStream", "b1", 100, first=60)]
 same("equal earlier block does not hide a lost final block", parity(lost), cut | {"": (1, 0, 0, 1)})
-bad = spanning()
-bad[-1]["data"] = json.dumps(json.loads(bad[-1]["data"]) | {"text_chars": 7})
-same("a writer length that contradicts its offsets differs", parity(bad), cut | {"": (1, 0, 0, 1)})
+held = [started("held", 1000), runner("held", 1100, "chat.appendStream", "b1", 3),
+        shadow("held", 1100, "chat.appendStream", "b1", 3, first=0, chars=2)]
+same("the fold holds one of three units", parity(held), {"": (1, 0, 0, 0)})
+held.append(runner("held", 1200, "chat.stopStream", "b1", 5))
+same("the next call carries the suffix", parity(held + [shadow("held", 1200, "chat.stopStream", "b1", 5, first=3, chars=3)]),
+     {"": (1, 0, 0, 0)})
+same("six units across two calls exceed the five given to the fold",
+     parity(held + [shadow("held", 1200, "chat.stopStream", "b1", 5, first=3, chars=4)]), {"": (1, 0, 0, 1)})
 stall = [started("stall", 1000)]
 for i in range(30):
     t = 1100 + 600 * i
     stall.extend([runner("stall", t, "chat.appendStream", "block", i + 1),
-                  shadow("stall", t + (5000 if i == 10 else 0), "chat.appendStream", "block", i + 1)])
+                  shadow("stall", t + (5000 if i == 10 else 0), "chat.appendStream", "block", i + 1, first=i)])
 same("one of 30 writes stalls for five seconds even when later writes arrive sooner",
      [r["p95"] for r in measures(stall) if r["split"] == "worst_character"], [5000])
 print(f"{failed} FAILED" if failed else "all passed")

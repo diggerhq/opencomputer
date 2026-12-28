@@ -108,7 +108,7 @@ SQL >
         JSONExtractInt(e.data, 'last_offset') AS offset,
         JSONExtractString(e.data, 'first_item') AS first_item,
         JSONExtractString(e.data, 'offset_unit') = 'shown' AS shown,
-        false AS bad_length
+        toInt64(0) AS carried
     FROM ss_events AS e
     INNER JOIN ss_turns AS t ON t.session_key = e.session_key AND t.turn_id = e.turn_id
     WHERE e.event_name = 'surface.call' AND JSONExtractString(e.data, 'status') = 'ok'
@@ -123,8 +123,7 @@ SQL >
         JSONExtractInt(data, 'last_offset'),
         JSONExtractString(data, 'first_item'),
         JSONExtractString(data, 'offset_unit') = 'shown',
-        JSONExtractString(data, 'first_item') = JSONExtractString(data, 'last_item')
-            AND JSONExtractInt(data, 'text_chars') != JSONExtractInt(data, 'last_offset') - JSONExtractInt(data, 'first_offset')
+        if(JSONExtractString(data, 'first_item') = JSONExtractString(data, 'last_item'), JSONExtractInt(data, 'text_chars'), 0)
     FROM ss_shadow
 
 NODE ss_scope
@@ -144,7 +143,7 @@ SQL >
             multiIf(t.id = '', 'unknown', t.id IN (SELECT dispatch_id FROM ss_events WHERE event_name = 'dispatch.parked' AND JSONExtractString(data, 'method') = 'turns.send' AND dispatch_id != ''), 'cold', t.first, 'new', 'warm') AS start
         FROM (
             SELECT session_key, turn, countIf(side = 'runner') AS r, countIf(side = 'shadow') AS s, minIf(requested, side = 'shadow') AS first_shadow,
-                groupArray((side, method, requested, item, offset, first_item, shown, bad_length)) AS calls
+                groupArray((side, method, requested, item, offset, first_item, shown, carried)) AS calls
             FROM ss_raw
             GROUP BY session_key, turn
         ) AS c
@@ -211,14 +210,15 @@ SQL >
 
 NODE ss_blocks
 DESCRIPTION >
-    A spanning call names the earlier block but does not give its end. Compare the two final identities and lengths once, on the runner's final block. An ambiguous end holds the turn. Check the writer's own count even on intermediate blocks.
+    A spanning call names the earlier block but does not give its end. Compare the two final identities and lengths once, on the runner's final block. An ambiguous end holds the turn. The fold can hold back a suffix. Only a total above the block's last offset is impossible. Exclude writes explicitly spanning blocks from that total.
 SQL >
     SELECT start, block,
         marked AND length(r_items) = 1 AND length(s_items) = 1 AS known_end,
         known_end AND block = r_items[1] AS comparable,
         marked AND NOT known_end AND block = blocks[1] AS ambiguous,
         (comparable AND (r_items != s_items OR r_end != s_end)) OR
-            (marked AND arrayExists(c -> c.4 = block AND c.8, writes)) AS unequal
+            (marked AND arraySum(c -> if(c.4 = block, c.8, 0), writes) >
+                arrayMax(c -> if(c.1 = 'shadow' AND c.4 = block, c.5, 0), writes)) AS unequal
     FROM (
         SELECT start, writes,
             arrayAll(c -> c.7, writes) AS marked,
