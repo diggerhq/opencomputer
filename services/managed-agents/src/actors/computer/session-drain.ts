@@ -56,6 +56,11 @@ export const HOST_CALL_TIMEOUT_MS = 15_000;
 export const HOST_CALL_HELD_TIMEOUT_MS = 40_000;
 /** A drain waiting for the host is made due by its `hello`; this is the backstop. */
 export const HOST_AWAITED_MS = 10 * 60_000;
+/**
+ * A drain waiting while the organization's machine will not wake (`planRefusal`: a trial with no plan connected):
+ * the `hello` of the computer it gets once a plan is connected makes it due; this is the backstop.
+ */
+export const PLAN_AWAITED_MS = 24 * 60 * 60_000;
 /** Waits before each retry of a failed `epochTail` read (review r3 P1-1). */
 export const EPOCH_TAIL_RETRY_MS = [250, 1_000, 4_000];
 /** A writer silent this long with a turn open, its runner gone, is lost. */
@@ -693,7 +698,11 @@ export class ComputerSessionsApi {
     if (!this.row(sessionId)) return;
     const log = this.log(sessionId);
     let inbox = await this.admit(sessionId, await log.inbox());
-    if (!this.v4Host()) return this.awaitHost(sessionId, start, inbox.entries, token);
+    if (!this.v4Host()) {
+      // Billing is asked before the host is looked at again: a host that says hello meanwhile is drained now.
+      const refused = inbox.entries.length > 0 && (await this.planRefused());
+      if (!this.v4Host()) return this.awaitHost(sessionId, start, inbox.entries, token, refused);
+    }
     if (inbox.entries.length === 0) return start ? this.sendStart(sessionId, inbox, token) : undefined;
     const moving = this.epochSends.get(sessionId);
     if (moving) {
@@ -752,17 +761,26 @@ export class ComputerSessionsApi {
 
   /**
    * No host: the drain stays owed until `hello` makes it due (`helloOwed`), HOST_AWAITED_MS at the latest.
-   * Entries that wait wake the machine, each reported `dispatch.parked` (the no-host alert); a start alone does not.
+   * Entries that wait wake the machine, each reported `dispatch.parked` (the no-host alert); a start alone does not,
+   * nor entries of an organization whose machine will not wake (`planRefusal`), which wait PLAN_AWAITED_MS.
    */
-  private awaitHost(sessionId: string, start: boolean, entries: InboxEntry[], token?: string): void {
+  private awaitHost(sessionId: string, start: boolean, entries: InboxEntry[], token?: string, refused = false): void {
     // A drain owed while this one ran replaces it and runs next, reading the inbox again: it waits and reports, not this one.
     const current = owed.body(this.deps.store, drainKey(sessionId)) as OwedDrain | undefined;
     if (current && current.token !== token) return;
-    this.owe(sessionId, { start, at: Date.now() + HOST_AWAITED_MS });
-    if (entries.length === 0) return;
+    this.owe(sessionId, { start, at: Date.now() + (refused ? PLAN_AWAITED_MS : HOST_AWAITED_MS) });
+    if (entries.length === 0 || refused) return;
     const key = this.row(sessionId)?.key;
     for (const entry of entries) this.emit("dispatch.parked", { ...dispatchOf(entry), session_key: key, method: DRAIN_METHODS[entry.kind] });
     this.wakeHost();
+  }
+
+  /**
+   * The machine will not wake for this organization (2026-12-01, a trial with no plan connected): its waiting entries
+   * wait for the computer a connected plan brings, unreported and waking nothing. Billing that cannot answer is no refusal.
+   */
+  private async planRefused(): Promise<boolean> {
+    return (await this.deps.planRefusal?.().catch(() => undefined)) !== undefined;
   }
 
   /** Throws for a session the host cannot be told of: what waits stays in the inbox and its drain is tried again, and the machine is not woken for it. */
