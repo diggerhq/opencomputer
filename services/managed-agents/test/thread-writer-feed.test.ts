@@ -644,6 +644,33 @@ describe("the feed: Slack ends holding what the log holds", () => {
     expect(world.turned).toEqual([{ why: "reset", open: ["t1.1"] }]);
   });
 
+  for (const evicted of [false, true]) {
+    it(`an object that wakes into a quiet thread and gives its fold up${evicted ? ", and is evicted before the close leaves it" : ""}: the fold is owed until its close is answered, not after`, async () => {
+      const world = new World();
+      await world.append([asked]);
+      await world.stream("b1", words(1, 5));
+      await world.append([said("b1", 1, 5), ...tool(1)]);
+      await tick(2_000);
+      // Another writer replaced the log's end, and nothing follows it.
+      world.turn(world.log.at(-1)!.seq);
+      if (evicted) world.slack.lose = (c) => c.to === "message" && c.intent.op === "stop";
+      world.wake();
+      if (evicted) {
+        for (let i = 0; i < 2_000 && !owedOf(world).length; i++) await tick(1);
+        expect(owedOf(world)).toHaveLength(1);
+        world.slack.lose = undefined;
+        world.wake();
+      }
+      await world.settle();
+      expect(world.slack.messages[0]!.open).toBe(false);
+      expect(owedOf(world), "no event comes to store the fold again, and still the close's answer takes it out").toEqual([]);
+      const calls = world.slack.calls.length;
+      world.wake();
+      await world.settle();
+      expect(world.slack.calls.slice(calls), "the next object has nothing to close").toEqual([]);
+    });
+  }
+
   it("an object that wakes after a finished turn sends nothing", async () => {
     for (const streaming of [true, false]) {
       const world = new World({ session, streaming });
