@@ -158,7 +158,7 @@ describe('Slack calls across a close', () => {
 });
 
 it('restores the writer between inputs, including while a refused append is outstanding', async () => {
-  const { writer, step, isFull } = await import('./message-writer.js');
+  const { writer, step, isFull } = await import('../../contracts/slack/message-writer.js');
   let state = writer({ streaming: true, flushMs: 600, gated: false });
   const send = (input: Parameters<typeof step>[1]) => {
     const out = step(state, input);
@@ -182,7 +182,7 @@ it('restores the writer between inputs, including while a refused append is outs
 });
 
 it('keeps the 1200 ms edit interval and cancels the wake on close', async () => {
-  const { writer, step } = await import('./message-writer.js');
+  const { writer, step } = await import('../../contracts/slack/message-writer.js');
   const state = writer({ streaming: false, flushMs: 600, gated: false });
   step(state, { type: 'text', delta: 'one', at: 0 });
   expect(step(state, { type: 'wake', at: 1 }).intent?.op).toBe('post');

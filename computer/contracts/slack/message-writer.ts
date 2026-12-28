@@ -1,8 +1,10 @@
 // The writer of one growing message, as a function: what to send Slack next,
 // decided from what the message holds, what was asked of it and how the last
 // call ended. It makes no call, reads no clock and keeps no timer; whoever
-// drives it does (segment.ts in the runner), so the same decisions can be made
-// anywhere the same inputs arrive (design 029, S2).
+// drives it does (src/runner/segment.ts today, the platform's thread writer
+// next), so the same decisions are made wherever the same inputs arrive
+// (design 029, S2 and S4). It lives in contracts/ because both import it: no
+// package import, so it builds where the runner's dependencies are absent.
 //
 //   step(writer, input) → { intent?, wake?, settled?, streaming? }
 //
@@ -24,10 +26,16 @@
 //
 // What the calls mean (streaming, a card's details appended and not replaced,
 // the stream Slack ends after ten minutes, the edit-mode fallback) is said in
-// segment.ts.
+// src/runner/segment.ts.
 
-import type { AnyChunk, KnownBlock } from '@slack/types';
 import { atBreak, renderMarkdown, taskChunk, taskKey } from './message-render.js';
+
+/** A chunk of a streamed message as Slack takes it: the two kinds this writer makes (a subset of @slack/types' Chunk). */
+export type Chunk =
+  | { type: 'markdown_text'; text: string }
+  | { type: 'task_update'; id: string; title: string; status: TaskStatus; details?: string; output?: string };
+/** A Block Kit block. The writer passes a caller's blocks through untouched and makes one kind itself. */
+export type Block = { type: string };
 
 export type TaskStatus = 'pending' | 'in_progress' | 'complete' | 'error';
 export interface Task {
@@ -56,12 +64,12 @@ type Pending = { type: 'markdown_text'; text: string } | { type: 'task'; id: str
 /** A call to make, without where it goes: the driver knows the channel, the thread and the recipient. */
 export type Intent =
   /** `placeholder`: it shows only the opening card. */
-  | { op: 'start'; chunks: AnyChunk[]; placeholder: boolean }
-  | { op: 'append'; ts: string; chunks: AnyChunk[] }
+  | { op: 'start'; chunks: Chunk[]; placeholder: boolean }
+  | { op: 'append'; ts: string; chunks: Chunk[] }
   /** The driver adds the session's status, decided when the call is made. */
-  | { op: 'stop'; ts: string; chunks: AnyChunk[]; blocks?: KnownBlock[] }
-  | { op: 'post'; blocks: KnownBlock[]; placeholder: boolean }
-  | { op: 'update'; ts: string; blocks: KnownBlock[] }
+  | { op: 'stop'; ts: string; chunks: Chunk[]; blocks?: Block[] }
+  | { op: 'post'; blocks: Block[]; placeholder: boolean }
+  | { op: 'update'; ts: string; blocks: Block[] }
   | { op: 'delete'; ts: string };
 
 /** `at`: the clock when it happened, in ms on any steady scale (the runner's is `performance.now()`). */
@@ -73,7 +81,7 @@ export type Input = { at: number } & (
   | { type: 'wake' }
   /** What the message waited behind is settled; `show` false: it is never posted. */
   | { type: 'release'; show: boolean }
-  | { type: 'close'; blocks?: KnownBlock[] }
+  | { type: 'close'; blocks?: Block[] }
   /** Remove the message, if one was posted. After the close has settled. */
   | { type: 'discard' }
   /** The intent out succeeded; `ts`: the message it made. */
@@ -118,7 +126,7 @@ export interface Writer {
   /** A timed flush is waiting (on the gate, on the call out) or out. */
   flushing: boolean;
   closed: boolean;
-  blocks?: KnownBlock[];
+  blocks?: Block[];
   settled?: boolean;
   /** The intent out, and what it carried, to put back if it fails. */
   call?: { op: Intent['op']; ctx: Ctx; queued?: Pending[]; real?: string[]; sent?: Shown };
@@ -270,7 +278,7 @@ function close(s: Writer, out: Out) {
   emit(s, out, stop(s, chunks), { ctx: 'final', queued, real, sent });
 }
 
-const stop = (s: Writer, chunks: AnyChunk[]): Intent => ({ op: 'stop', ts: s.ts!, chunks, ...(s.blocks ? { blocks: s.blocks } : {}) });
+const stop = (s: Writer, chunks: Chunk[]): Intent => ({ op: 'stop', ts: s.ts!, chunks, ...(s.blocks ? { blocks: s.blocks } : {}) });
 
 function settle(s: Writer, stopped: boolean, out: Out) {
   s.settled = out.settled = stopped;
@@ -346,7 +354,7 @@ function take(s: Writer) {
   const queued = s.pending;
   s.pending = [];
   const real = queued.flatMap((c) => (c.type === 'task' && s.real[taskKey(c.id)] ? (delete s.real[taskKey(c.id)], [c.id]) : []));
-  return { queued, real, chunks: queued.flatMap((c): AnyChunk[] => (c.type === 'task' ? chunkOf(s, c.id) : [c])) };
+  return { queued, real, chunks: queued.flatMap((c): Chunk[] => (c.type === 'task' ? chunkOf(s, c.id) : [c])) };
 }
 
 /** Write what is pending. False when there was nothing to send. */
@@ -359,7 +367,7 @@ function flush(s: Writer, ctx: Ctx, out: Out): boolean {
   return true;
 }
 
-const chunkOf = (s: Writer, id: string): AnyChunk[] => {
+const chunkOf = (s: Writer, id: string): Chunk[] => {
   const t = find(s, id)?.task;
   return t ? taskChunk(t, s.sent) : [];
 };
@@ -373,10 +381,10 @@ const taskSize = (t: Task) => t.title.length + (t.details?.length ?? 0) + (t.out
 // ---- edit-mode fallback ----
 
 /** The whole message as one markdown block, posted or updated. False when there is nothing to show. */
-function render(s: Writer, ctx: Ctx, extra: KnownBlock[] | undefined, out: Out): boolean {
+function render(s: Writer, ctx: Ctx, extra: Block[] | undefined, out: Out): boolean {
   const md = renderMarkdown(s.items).slice(-11500);
   if (!md && !extra?.length) return false;
-  const blocks = [...(md ? [{ type: 'markdown', text: md } as KnownBlock] : []), ...(extra ?? [])];
+  const blocks = [...(md ? [{ type: 'markdown', text: md } as Block] : []), ...(extra ?? [])];
   if (s.ts) emit(s, out, { op: 'update', ts: s.ts, blocks }, { ctx });
   else emit(s, out, { op: 'post', blocks, placeholder: !extra?.length && s.items.every((i) => i.kind === 'task' && isOpening(s, i.task.id)) }, { ctx });
   return true;

@@ -27,12 +27,12 @@
 import type { WebClient } from '@slack/web-api';
 import type { KnownBlock } from '@slack/types';
 import { log } from '../log.js';
-import { clip } from './message-render.js';
-import { appendText, cards, endsWithText, type Input, type Intent, isEmpty, isFull, isOpened, type Item, openTasks, step, type Task, type Writer, writer } from './message-writer.js';
+import { clip } from '../../contracts/slack/message-render.js';
+import { appendText, cards, endsWithText, type Input, type Intent, isEmpty, isFull, isOpened, type Item, openTasks, step, type Task, type Writer, writer } from '../../contracts/slack/message-writer.js';
 import { placeholderWrites, queuedSince, textQueuedSince, textSources } from './surface-meter.js';
 import { joined, type TextSource } from './text-source.js';
 
-export type { Item, Task, TaskStatus } from './message-writer.js';
+export type { Item, Task, TaskStatus } from '../../contracts/slack/message-writer.js';
 
 export interface Target {
   channel: string;
