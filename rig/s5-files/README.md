@@ -45,6 +45,19 @@ RIG_KEY=… node time.mjs https://devin-s5-files.<subdomain>.workers.dev 60 ahea
 Its p50 and p95 are what the message waits for the file, 0 when the file is there first; `first byte` is still from the GET. 100 and 150 ms
 are estimates of accept to the runner having the notice. It passes when both are no more than `direct`.
 
+The fourth and last set times the shape with no object in the way: the message carries, per file, the address and the token sealed to the
+edge (`seal.js`); a stateless route checks the machine's key, opens the seal and passes Slack's answer on. It needs a new deployment
+(`npx wrangler@4 deploy`; the secret stays). About 5 minutes and 1.7 GB:
+
+```sh
+RIG_KEY=… node time.mjs https://devin-s5-files.<subdomain>.workers.dev 60 sealed | tee s5-sealed.tsv
+```
+
+`time.mjs` is changed, so copy it again. It passes when `sealed` is no slower than `direct` at every size, p50 and p95; `direct, again` shows
+how far two equal ways differ by chance. **Only if it passes**, once more with 15 s of quiet before each sealed GET, as file messages are
+rare and the edge may then have no connection to Slack open (about 50 minutes): the same line with `60 sealed 15`, to `s5-sealed-idle.tsv`.
+What a machine can do with a seal it holds is in `seal.test.mjs` (`node --test seal.test.mjs`).
+
 Send back the whole output. Its first two lines say where the edge and the actors ran: if an actor is not in the region it is
 named for (`enam`, `weur`), say so. `failed` at the end should be 0.
 

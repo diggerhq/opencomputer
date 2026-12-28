@@ -1,5 +1,6 @@
 // Throwaway: what a file message's GET costs when the platform passes the bytes on (029 S5). See README.md.
 import { DurableObject } from "cloudflare:workers";
+import { pass, seal } from "./seal.js";
 
 // Stands for Slack's file host: public, outside Cloudflare, in us-east-1. Fixed, so this is no open proxy.
 const SOURCE = "https://noaa-ghcn-pds.s3.amazonaws.com/ghcnd-stations.txt";
@@ -110,10 +111,42 @@ export class Carrier extends Holder {
   }
 }
 
+// The machine's key as the edge signs and checks it (`session_key.ts`, #1772): an HMAC, nothing stored.
+const enc = new TextEncoder();
+const hex = (u8) => [...u8].map((b) => b.toString(16).padStart(2, "0")).join("");
+const mac = (secret, use) => crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [use]);
+async function mint(secret, session) {
+  return `${session}.${hex(new Uint8Array(await crypto.subtle.sign("HMAC", await mac(secret, "sign"), enc.encode(session))))}`;
+}
+async function sessionOf(secret, key) {
+  const [, session, sig] = /^([\w-]+)\.([0-9a-f]{64})$/.exec(key ?? "") ?? [];
+  if (!session) return null;
+  return (await crypto.subtle.verify("HMAC", await mac(secret, "verify"), Uint8Array.from(sig.match(/../g), (b) => parseInt(b, 16)), enc.encode(session))) ? session : null;
+}
+/** Stands for Slack's hosts: the one fixed file, so this is no open proxy. */
+const fixed = (u) => u === SOURCE;
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    // Shape `sealed`: the caller's key is checked, the seal opened and the file passed on, all in this one stateless call.
+    if (url.pathname === "/sealed" && env.RIG_KEY) {
+      const session = await sessionOf(env.RIG_KEY, request.headers.get("authorization")?.slice(7));
+      if (!session) return new Response("no", { status: 401 });
+      // S3 refuses a bearer it does not know, so the token opened from the seal is used only to say it was there.
+      const headers = (f) => ({ range: `bytes=0-${f.maxBytes - 1}`, ...(f.token ? {} : { "x-none": "1" }) });
+      return pass({ secret: env.RIG_KEY, session, text: request.headers.get("x-file-seal"), allowed: fixed, headers });
+    }
     if (!env.RIG_KEY || request.headers.get("authorization") !== `Bearer ${env.RIG_KEY}`) return new Response("no", { status: 401 });
+    // What the Slack actor would put in the message. `n` seals are made one after the other, to time one.
+    if (url.pathname === "/seal" && request.method === "POST") {
+      const session = `cs_${crypto.randomUUID()}`;
+      const file = { url: SOURCE, token: `xoxb-${"0".repeat(52)}`, exp: Date.now() + 300_000, maxBytes: Number(url.searchParams.get("bytes")) };
+      if (!Number.isInteger(file.maxBytes) || file.maxBytes < 1 || file.maxBytes > MAX) return new Response("bytes", { status: 400 });
+      let text;
+      for (let i = Math.min(Number(url.searchParams.get("n") ?? 1), 2000); i > 0; i--) text = await seal(env.RIG_KEY, session, file, fixed);
+      return Response.json({ seal: text, key: await mint(env.RIG_KEY, session), edge: request.cf?.colo });
+    }
     const region = url.searchParams.get("region");
     const bytes = Number(url.searchParams.get("bytes"));
     if (!REGIONS.includes(region)) return new Response("region", { status: 400 });
