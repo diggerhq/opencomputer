@@ -49,7 +49,7 @@ import { mounts } from './mounts.js';
 import { asRunner } from './podman.js';
 import { terminalHangUpArgs, volumeName } from './podman-args.js';
 import { previewPorts } from './preview-ports.js';
-import { type SandboxRecord, sandboxRecords } from './records.js';
+import { type SandboxRecord, sandboxRecords, sessionOf } from './records.js';
 import { type SandboxPlace, sandboxScripts } from './scripts.js';
 import { type SpareDeps, sandboxSpares } from './spares.js';
 import { sandboxPrune } from './prune.js';
@@ -117,9 +117,10 @@ export function sandboxHost(d: SandboxHostDeps) {
   const as = asRunner(user.sudo);
   // A container's token (and offload) socket asks for its record's thread; one with no record (a spare) is refused.
   const serveTokens: SandboxHostDeps['serveTokens'] = (run, id, session) => d.serveTokens(run, id, () => {
-    const key = session() || records.get(id)?.key;
-    if (!key) throw new Error('this runner serves no thread'); // a spare: nothing to ask a token for
-    return key;
+    const r = records.get(id);
+    const own = session() || (r && sessionOf(r));
+    if (!own) throw new Error('this runner serves no thread'); // a spare: nothing to ask a token for
+    return own;
   });
   const all = containers({
     as, runRoot, dataDir: d.data, root: d.root, image, abi, modelSocket: d.modelSocket, nixStore: toolchains.available(),
@@ -174,7 +175,7 @@ export function sandboxHost(d: SandboxHostDeps) {
     },
     /** Where a session's terminal and files are (api-host `sandbox`): from its record, never from what a runner said. */
     async place(spec: SessionSpec): Promise<SandboxPlace | undefined> {
-      const r = records.find(spec.owner.dir, spec);
+      const r = records.find(spec);
       return r && { id: r.id, person: r.person, workspace: mnt.workspace(r), running: await all.unitActive(r.id) };
     },
     /** Where the `/files` scripts of a place run (api-wire.ts). */

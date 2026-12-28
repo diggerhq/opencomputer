@@ -40,7 +40,7 @@ async function world() {
   Object.assign(t.sess.hooks, { secrets, guard });
   const tmp = tempSession();
   const log = await openLog(tmp.file, tmp.sessionId, { redact: (s) => guard.redact(secrets.redact(s)) });
-  const api = new SessionApi(log, t.sess, { owner: { slackUserId: 'U1', userId: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' }, suspend: () => {} });
+  const api = new SessionApi(log, t.sess, { owner: { id: 'usr_ann', name: 'Ann', dir: 'u1', gitName: 'Ann', gitEmail: 'ann@x' }, ownerSlackId: 'U1', suspend: () => {} });
   cleanups.push(async () => (t.sess.end(), await log.release(), tmp.cleanup(), rmSync(dir, { recursive: true, force: true })));
   const watch = () => {
     const got: JournalDelta[] = [];

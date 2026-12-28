@@ -23,15 +23,15 @@ describe('offload relay', () => {
   it('attaches the host\'s fence, drops the session\'s, offers only session ops, and cancels the fence on close', async () => {
     const { run, relay, asked } = setup(true);
     await relay.refresh();
-    const h = relay.serveRunner(run, 'a', () => 'C1:1.1')!;
+    const h = relay.serveRunner(run, 'a', () => 'cs_1')!;
     expect(h.socket).toBe(path.join(run, 'tokens', 'a.offload.sock'));
-    expect(relay.serveRunner(run, 'a', () => 'C1:1.1')).toBe(h);
+    expect(relay.serveRunner(run, 'a', () => 'cs_1')).toBe(h);
     await listening(h.socket);
-    const r = (await askLine(h.socket, { op: 'status', id: 'j1', fence: { org: 'evil', sessionKey: 'C9:9.9', runnerId: 'x', epoch: 1e15 } })) as unknown as { echoed: Record<string, unknown> };
-    expect(r.echoed).toEqual({ op: 'status', id: 'j1', fence: { org: 'org-1', sessionKey: 'C1:1.1', runnerId: 'a', epoch: 5 } });
+    const r = (await askLine(h.socket, { op: 'status', id: 'j1', fence: { org: 'evil', sessionId: 'cs_9', runnerId: 'x', epoch: 1e15 } })) as unknown as { echoed: Record<string, unknown> };
+    expect(r.echoed).toEqual({ op: 'status', id: 'j1', fence: { org: 'org-1', sessionId: 'cs_1', runnerId: 'a', epoch: 5 } });
     for (const op of ['cancelFence', 'drain', 'nope']) expect(await askLine(h.socket, { op })).toMatchObject({ ok: false, code: 'refused' });
     h.close();
     expect(existsSync(h.socket)).toBe(false);
-    expect(asked.at(-1)).toEqual({ op: 'cancelFence', fence: { org: 'org-1', sessionKey: 'C1:1.1', runnerId: 'a', epoch: 5 } });
+    expect(asked.at(-1)).toEqual({ op: 'cancelFence', fence: { org: 'org-1', sessionId: 'cs_1', runnerId: 'a', epoch: 5 } });
   });
 });

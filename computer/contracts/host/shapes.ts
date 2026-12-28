@@ -138,6 +138,6 @@ export interface SessionReport9 {
 
 /** Held in memory only. */
 export interface HostCredentials9 {
-  /** Null: no Slack is connected, or a pool computer. It replaces the token held before: a disconnected host forgets it. */
+  /** Null: no Slack is connected, a pool computer, or the gateway could not read it just now. A runner that holds a token keeps it. */
   slack: { botToken: string; botUserId: string; teamId?: string } | null;
 }

@@ -60,7 +60,9 @@ export function readLedger(dir: string): { rows: Map<string, JobRow>; skipped: n
     try {
       const r = JSON.parse(line) as JobRow;
       if (typeof r?.id !== 'string' || typeof r.state !== 'string' || typeof r.fence !== 'object') throw new Error('not a row');
-      rows.set(r.id, r);
+      // A row from before protocol 9 says `sessionKey`. Goes 7 days after the wire release, as those rows do.
+      const { sessionKey, ...fence } = r.fence as Fence & { sessionKey?: string };
+      rows.set(r.id, { ...r, fence: { ...fence, sessionId: fence.sessionId ?? sessionKey! } });
     } catch {
       skipped++;
     }
@@ -82,7 +84,9 @@ export function openLedger(dir: string, now = Date.now()): Ledger {
     get: (id) => rows.get(id),
     all: () => [...rows.values()],
     put(r, sync = false) {
-      rows.set(r.id, r);
+      // A row from before protocol 9 says `sessionKey`. Goes 7 days after the wire release, as those rows do.
+      const { sessionKey, ...fence } = r.fence as Fence & { sessionKey?: string };
+      rows.set(r.id, { ...r, fence: { ...fence, sessionId: fence.sessionId ?? sessionKey! } });
       writeSync(fd, JSON.stringify(r) + '\n');
       if (sync) fsyncSync(fd);
     },
