@@ -242,7 +242,7 @@ function emit(s: Writer, out: Out, intent: Intent, carried: Omit<NonNullable<Wri
 function schedule(s: Writer, at: number) {
   if (s.due !== undefined || s.closed || s.flushing) return;
   const elapsed = s.lastFlush === undefined ? 0 : at - s.lastFlush;
-  const delay = !s.started ? 0 : Math.max(0, (s.mode === 'native' ? s.flushMs : EDIT_FLUSH_MS) - elapsed);
+  const delay = !s.started || s.lastFlush === undefined ? 0 : Math.max(0, (s.mode === 'native' ? s.flushMs : EDIT_FLUSH_MS) - elapsed);
   s.started = true;
   s.due = at + delay;
   return delay;
@@ -253,7 +253,8 @@ function advance(s: Writer, at: number, out: Out) {
   if (s.call || s.gate === 'held') return;
   if (s.gate === 'dropped') return void (s.closed && s.settled === undefined && settle(s, false, out));
   if (s.flushing) {
-    s.lastFlush = at;
+    // An edit that renders identically spends no Slack call or rate budget.
+    if (s.mode === 'native') s.lastFlush = at;
     if (!flush(s, 'timed', out)) flushed(s, 'timed', true, at, out);
     return;
   }
@@ -308,7 +309,9 @@ function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' }>, out: 
         s.ended = false;
         return flushed(s, c.ctx, true, i.at, out);
       }
-      // Refused: this message is edited from here; what was taken shows in the render.
+      // Carry the original changes into the fallback so a refused post
+      // still has something to retry, even if no more text arrives.
+      back();
       s.mode = 'edit';
       if (i.code && STREAMING_UNAVAILABLE.has(i.code)) out.streaming = false;
       if (!render(s, c.ctx, undefined, out)) flushed(s, c.ctx, true, i.at, out);
@@ -330,7 +333,10 @@ function landed(s: Writer, i: Extract<Input, { type: 'done' | 'failed' }>, out: 
       if (c.op === 'post' && i.type === 'done') s.ts = i.ts;
       s.lastFlush = i.at;
       if (ok) s.shown = c.md;
-      else back(); // the next timed write tries again
+      else {
+        s.started = true; // even a refused opening card waits for the retry interval
+        back();
+      }
       return c.ctx === 'final' ? settle(s, false, out) : flushed(s, c.ctx, ok, i.at, out);
     case 'stop':
       if (ok) return settle(s, true, out);
