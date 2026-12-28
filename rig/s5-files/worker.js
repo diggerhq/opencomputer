@@ -130,7 +130,7 @@ export default {
       return new Response(null, { status: 204 });
     }
     if (url.pathname === "/file") {
-      // A reference signed for this file and session is checked where it lands, so no other actor is asked.
+      // The session's key says which session asks, and the object knows its file's session, so no other actor is asked.
       if (via) return carrier(env, via, url.searchParams.get("id")).fetch(request);
       await actor("org").allowed();
       return actor("slack").fetch(request);
