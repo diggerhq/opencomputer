@@ -72,6 +72,7 @@ SQL >
             FROM steers
             WHERE
                 latency_ms IS NOT NULL
+                AND by = 'person'
                 AND occurred_at >= {{ DateTime(since, required=True) }}
                 AND occurred_at < {{ DateTime(until, required=True) }}
                 {% if defined(org_id) %} AND org_id = {{ String(org_id) }} {% end %}
