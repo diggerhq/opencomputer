@@ -33,6 +33,8 @@ export interface DeliveryFields {
   team?: string;
   /** What was delivered: the parsed event's kind, or the interaction's type. */
   kind?: string;
+  /** A direct message to the app. */
+  dm?: boolean;
   /** Slack's event id (events route). */
   eventId?: string;
   /** Why the result: a short code, never content. */
@@ -112,6 +114,7 @@ export function slackDelivery(
               ? skipped ? { skipped } : {}
               : {
                   ...(known.kind ? { kind: known.kind } : {}),
+                  ...(known.dm ? { dm: true } : {}),
                   ...(known.eventId ? { surface_event_id: known.eventId } : {}),
                   ...(known.tries ? { tries: known.tries } : {}),
                   ...(retries > 0 ? { redelivery: retries, redelivery_reason: request.headers.get("x-slack-retry-reason") || "unknown" } : {}),
