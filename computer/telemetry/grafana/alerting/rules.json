@@ -1380,7 +1380,7 @@
             }
           ],
           "noDataState": "OK",
-          "execErrState": "Error",
+          "execErrState": "KeepLast",
           "for": "0s",
           "annotations": {
             "summary": "A message is waiting for a host that is not connected (dispatch.parked without a later dispatch.sent within 60 s).",
@@ -1631,7 +1631,7 @@
             }
           ],
           "noDataState": "Alerting",
-          "execErrState": "Error",
+          "execErrState": "KeepLast",
           "for": "0s",
           "annotations": {
             "summary": "No gateway events for 5 minutes while hosts report the gateway connection down or stale.",
@@ -1694,7 +1694,7 @@
             }
           ],
           "noDataState": "Alerting",
-          "execErrState": "Error",
+          "execErrState": "KeepLast",
           "for": "0s",
           "annotations": {
             "summary": "No telemetry rows at all for 10 minutes: the collector, Tinybird ingestion or every emitter is down.",

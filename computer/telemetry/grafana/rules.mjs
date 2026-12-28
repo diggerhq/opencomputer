@@ -19,7 +19,7 @@ const DASH = '/d/calvin-speed';
 const TRACES = '/d/calvin-traces';
 
 const H = (h) => h * 3600;
-export function rule({ uid, title, sql, op = 'gt', value, window = H(1), forDur = '0s', noData = 'OK', email = false, botOnly = false, summary, panel = DASH }) {
+export function rule({ uid, title, sql, op = 'gt', value, window = H(1), forDur = '0s', noData = 'OK', onError = 'Error', email = false, botOnly = false, summary, panel = DASH }) {
   return {
     uid,
     title,
@@ -39,7 +39,7 @@ export function rule({ uid, title, sql, op = 'gt', value, window = H(1), forDur 
       },
     ],
     noDataState: noData,
-    execErrState: 'Error',
+    execErrState: onError,
     for: forDur,
     annotations: {
       summary,
@@ -97,6 +97,9 @@ WHERE parked > toDateTime64(0, 3) AND sent < parked AND parked < now() - INTERVA
     value: 0,
     window: 900,
     // Also by email: the SRE bot's own turns wait in the same queue when its host is gone.
+    // One failed read (e.g. a Tinybird 429) must not email a person: keep the last state. A rule that stays unreadable
+    // is caught by calvin-delivery-rules-failing (failures every minute keep its 5-minute rate above 0 for 30 min).
+    onError: 'KeepLast',
     email: true,
     summary: 'A message is waiting for a host that is not connected (dispatch.parked without a later dispatch.sent within 60 s).',
   }),
@@ -243,6 +246,9 @@ FROM calvin_events WHERE ${recent(5)}`,
     value: 0,
     window: 300,
     noData: 'Alerting',
+    // One failed read (e.g. a Tinybird 429) must not email a person: keep the last state. A rule that stays unreadable
+    // is caught by calvin-delivery-rules-failing (failures every minute keep its 5-minute rate above 0 for 30 min).
+    onError: 'KeepLast',
     email: true,
     summary: 'No gateway events for 5 minutes while hosts report the gateway connection down or stale.',
     panel: '/d/calvin-hosts',
@@ -255,6 +261,9 @@ FROM calvin_events WHERE ${recent(5)}`,
     value: 1,
     window: 600,
     noData: 'Alerting',
+    // One failed read (e.g. a Tinybird 429) must not email a person: keep the last state. A rule that stays unreadable
+    // is caught by calvin-delivery-rules-failing (failures every minute keep its 5-minute rate above 0 for 30 min).
+    onError: 'KeepLast',
     email: true,
     summary: 'No telemetry rows at all for 10 minutes: the collector, Tinybird ingestion or every emitter is down.',
     panel: '/d/calvin-reliability',
