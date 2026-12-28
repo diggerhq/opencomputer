@@ -362,6 +362,34 @@ describe.skipIf(!GO)('host model access against the real model proxy', () => {
     expect(t.out.filter((m) => m.t === 'model-bound')).toEqual([]);
   });
 
+  // Outside a container a runner found after a restart says itself what it is. The next two say it in the two ways the first does not.
+  it("a found runner that says its own key and another session's id gets nothing of that session at its delivery", async () => {
+    await seed([boundBy('key')[0]]); // `ra` serves A
+    const ra = fakeRunner('ra');
+    const said = { key: A.key, sessionId: B.sessionId };
+    // As main.ts finds a session's runner: by its id, else by its key.
+    const t = setup({ runner: (s) => (s.sessionId === said.sessionId || s.key === said.key ? ra : undefined) });
+    t.a.registered(said, 'ra', 'claude', true);
+    await t.up();
+    t.a.onGateway(welcome({ claude: route('claude-a') }));
+    expect((await t.a.delivered(B, creds, ownRoute))?.model).toEqual({ refused: expect.stringContaining('caller_in_use') });
+    expect(await held('ra')).toEqual(asListed('key')[0]);
+    expect(t.out.filter((m) => m.t === 'model-bound' && m.sessionKey === B.key)).toEqual([]);
+  });
+
+  it('a found runner that says it is a spare is not taken from its session when a session claims it; one the proxy has as a spare is', async () => {
+    await seed([boundBy('key')[1], { caller: 'sp9', sessionKey: 'spare/sp9', route: route('claude-a') }]); // `rb` serves B on its own route
+    const t = setup();
+    await t.up();
+    t.a.onGateway(welcome({ claude: route('claude-a') }));
+    await expect(t.a.claim('rb', A, 'claude')).rejects.toThrow(/did not bind/); // the start goes cold, as on main
+    expect(t.out.filter((m) => m.t === 'model-bound')).toEqual([]);
+    expect(await held('rb')).toEqual(asListed('key')[1]);
+    await t.up();
+    await t.a.claim('sp9', A, 'claude');
+    expect(await held('sp9')).toMatchObject({ sessionKey: A.key, profile: 'claude-a' });
+  });
+
   it('a caller this host bound itself is taken back on the next hello, whatever name the proxy lists (a release lost with its connection)', async () => {
     const t = setup();
     await t.up();

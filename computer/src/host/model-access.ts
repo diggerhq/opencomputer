@@ -15,9 +15,12 @@
 // - A caller the proxy holds under another name is released, then bound, on
 //   the same connection: the proxy takes frames in order, holds a request that
 //   falls between the two, and lets a stream in flight end on its credential.
-//   For a runner found after a restart only a name of its own session is
-//   released: outside a container a runner says itself which session it
-//   serves, and one that says another's stays refused (`caller_in_use`).
+//   For a runner this host did not launch (found after a restart) only a name
+//   of its own session, or its own spare name, is released: outside a
+//   container such a runner says itself whether it is a spare and which
+//   session it serves, and one that says another's stays refused
+//   (`caller_in_use`). The gateway's key for a session replaces the one a found
+//   runner said, so a runner cannot keep its name and take another's id.
 // - A session's route is the last one its own `deliver`, `start` or `model`
 //   carried, else `models[harness]` from the last `welcome` or `credentials`,
 //   else none, which is bound as a refusal. Nothing is persisted: a runner
@@ -133,7 +136,7 @@ interface Held {
   /** Undefined: a spare. */
   session?: ModelSession;
   harness: HarnessName;
-  /** The runner was found after a restart: which session it serves may be only its own word. */
+  /** This host did not launch the runner (found after a restart): what it is, a spare or a session's, may be only its own word. */
   found?: boolean;
   /** The proxy refused this caller's route: bound as a refusal with this text until the route changes or the proxy says hello. */
   refused?: string;
@@ -158,17 +161,24 @@ export function hostModelAccess(o: HostModelAccessDeps) {
   const held = new Map<string, Held>();
   /** By caller: the name the proxy holds it under, from its last hello and the frames sent since. */
   const named = new Map<string, string>();
+  /** The runners and spares this host launched itself, by id: any other was found, and says itself what it is. */
+  const launched = new Set<string>();
   let advertised = 'null';
   let downLogged = false;
 
   const callerOf = (id: string) => (o.single ? 'single' : id);
-  /** The session's entry, made when it is new. One found by its key takes the id `s` says: a thread's row can get a new one, and keeps its route. */
-  function entry(s: SessionNames): ModelSession {
+  /**
+   * The session's entry, made when it is new. One found by its key takes the id `s` says: a thread's row can get a new one, and keeps its route.
+   * One found by its id takes the key `s` says, unless `s` is a found runner's own word (`said`): its key may be one a found runner said.
+   */
+  function entry(s: SessionNames, said = false): ModelSession {
     const x = sessions.find(s) ?? { key: s.key };
     const id = idOf(s);
-    if (sessions.has(x) && (!id || id === idOf(x))) return x;
+    const rekey = !said && x.key !== s.key;
+    if (sessions.has(x) && (!id || id === idOf(x)) && !rekey) return x;
     sessions.remove(x);
     x.sessionId = id;
+    if (rekey) x.key = s.key;
     sessions.add(x);
     return x;
   }
@@ -197,7 +207,8 @@ export function hostModelAccess(o: HostModelAccessDeps) {
     const was = named.get(caller);
     const name = nameOf(h);
     if (was !== undefined && was !== name) {
-      if (h.found && !o.single && !isNameOf(was, h.session!)) return; // the proxy refuses the bind
+      const own = was === SPARE + h.id || (!!h.session && isNameOf(was, h.session));
+      if (h.found && !o.single && !own) return; // the proxy refuses the bind
       release(caller);
     }
     named.set(caller, name);
@@ -209,11 +220,12 @@ export function hostModelAccess(o: HostModelAccessDeps) {
     if (!h) return Promise.resolve(false);
     const { switching: _, ...b } = h.refused ? ({ mode: 'refuse', reason: h.refused } as Resolved) : resolve(h.session, h.harness);
     rename(caller, h);
+    const key = h.session?.key; // the gateway's name for what this bind is sent under: the entry's key can change before its answer
     const p = proxy.bind({ caller, sessionKey: nameOf(h), ...b } as ProxyBind).then((a): boolean | Promise<boolean> => {
       if (held.get(caller) !== h) return false;
       if (a.bound) {
         if (h.session) {
-          o.toGateway({ t: 'model-bound', sessionKey: h.session.key, ...('profile' in b ? { mode: 'profile', profile: b.profile, key: b.key } : { mode: 'refuse' }) });
+          o.toGateway({ t: 'model-bound', sessionKey: key!, ...('profile' in b ? { mode: 'profile', profile: b.profile, key: b.key } : { mode: 'refuse' }) });
           tell(h.session);
         }
         return 'profile' in b;
@@ -389,14 +401,16 @@ export function hostModelAccess(o: HostModelAccessDeps) {
     profiles,
     /** Runner `id`, on `harness`, now serves session `s`: bind it, unless it was found after a restart (its route comes later). */
     registered(s: SessionNames, id: string, harness: HarnessName = 'claude', found = false) {
-      const x = entry(s);
+      const x = entry(s, found);
       if (found) return void ((x.found = id), settleFound([x]));
+      launched.add(id);
       const h = held.get(callerOf(id));
       if (h?.id !== id || h.session !== x || h.harness !== harness) void hold({ id, session: x, harness });
     },
     /** Runner or spare `id` is gone: release its caller, unless another has it by now (`single`). Not called while the host stops. */
     closed(id: string) {
       for (const x of sessions.values()) if (x.found === id) x.found = undefined;
+      launched.delete(id);
       const caller = callerOf(id);
       const h = held.get(caller);
       if (h && h.id !== id) return;
@@ -435,14 +449,19 @@ export function hostModelAccess(o: HostModelAccessDeps) {
     canSpare: () => !o.single && proxy.up && harnessOf(models?.claude, 'claude') !== undefined,
     /** Bind spare `id` to `models.claude` before it launches; rejects if it was not bound. */
     async spare(id: string) {
+      launched.add(id);
       if (await hold({ id, harness: 'claude' })) return;
+      launched.delete(id);
       held.delete(id);
       release(id);
       throw new Error(`spare ${id}: the model proxy did not bind it`);
     },
-    /** Spare `id` becomes session `s`'s: release it, bind it to the session; rejects if it was not bound (start cold). */
+    /**
+     * Spare `id` becomes session `s`'s: release it, bind it to the session; rejects if it was not bound (start cold). One found after a
+     * restart is a spare by its own word: it is released only from its spare name, so a session's runner that says it is a spare is refused.
+     */
     async claim(id: string, s: SessionNames, harness: HarnessName) {
-      if (!(await hold({ id, session: entry(s), harness }))) throw new Error(`spare ${id}: the model proxy did not bind it for ${s.key}`);
+      if (!(await hold({ id, session: entry(s), harness, ...(!launched.has(id) && { found: true }) }))) throw new Error(`spare ${id}: the model proxy did not bind it for ${s.key}`);
     },
     /** Gateway frames: `model` and `model-request` are this module's (true); `welcome` and `credentials` are read for `models` and passed on. */
     onGateway(m: GatewayToHost): boolean {

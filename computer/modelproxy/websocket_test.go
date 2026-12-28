@@ -212,6 +212,50 @@ func TestWSRebindClosesBetweenResponses(t *testing.T) {
 	}
 }
 
+// A rename (a release, then a bind under another sessionKey: computer/src/host/model-access.ts
+// `rename`) is to a tunnel what a rebind is: the response in flight ends on
+// the handshake's token, nothing starts on the tunnel between the two frames
+// or after them, and the proxy closes it; the next tunnel opens on the new
+// name's token.
+func TestWSRenameClosesBetweenResponses(t *testing.T) {
+	reqs, conns := make(chan *http.Request, 2), make(chan *wsPeer, 2)
+	h := newHarness(t, recordingUpstream(new(atomic.Int64), nil), harnessOpts{alt: wsUpstream(t, 101, nil, "", reqs, conns)})
+	k := h.dialControl()
+	h.bindAltReady(k, altCaller, "C1:1.1", "tokA", "fpA", altAccount)
+	k.send(map[string]any{"t": "synced"})
+	c := h.openWS(altCaller)
+	up := <-conns
+	if r := <-reqs; r.Header.Get("Authorization") != "Bearer tokA" {
+		t.Fatalf("handshake upstream: %v", r.Header)
+	}
+	c.send(`{"type":"response.create","input":[]}`)
+	up.recv()
+	up.send(`{"type":"response.created"}`)
+	c.recv()
+
+	k.send(map[string]any{"t": "release", "caller": altCaller})
+	k.waitFor(func(m map[string]any) bool { return isEvent("model.binding")(m) && evData(m)["action"] == "release" })
+	// Released and not yet bound: the response in flight still passes.
+	up.send(`{"type":"response.output_text.delta","delta":"x"}`)
+	c.recv()
+	h.bindAltReady(k, altCaller, "cs_1", "tokB", "fpB", altAccount)
+	up.send(`{"type":"response.completed","response":{}}`)
+	c.recv()
+	c.closed()
+	if e := k.waitFor(isRoute("responses")); e["session_key"] != "C1:1.1" || evData(e)["key"] != "fpA" {
+		t.Fatalf("the response in flight is reported as %v", e)
+	}
+	if e := k.waitFor(isRoute("responses_ws")); evData(e)["closed"] != "rebind" {
+		t.Fatalf("connection event %v", e)
+	}
+
+	h.openWS(altCaller)
+	<-conns
+	if r := <-reqs; r.Header.Get("Authorization") != "Bearer tokB" {
+		t.Fatalf("the next tunnel's handshake upstream: %v", r.Header)
+	}
+}
+
 // An `error` event is an HTTP error's WebSocket form: its status and
 // headers are reported to the binder, and it ends the response in flight.
 func TestWSErrorEvent(t *testing.T) {
