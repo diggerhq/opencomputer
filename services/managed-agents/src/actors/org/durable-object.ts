@@ -439,7 +439,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
    * Reads the raw storage, not `this.sql`: that would migrate, and an export writes nothing. An Org
    * nobody has used answers with no tables. Of the kit's own `_` tables only `_migrations` goes: the
    * rehearsal's `migrate` reads its count, and makes the others itself; owed calls, dead calls and
-   * idempotency results stay here. Rows are counted as they are read, and past `limit` characters of
+   * idempotency results stay here, and so do people's drafts. Rows are counted as they are read, and past `limit` characters of
    * JSON the export stops with `too_large` rather than hold a store this object cannot answer with.
    */
   async exportStore(limit = EXPORT_MAX_CHARS): Promise<OrgExport | OrgExportTooLarge> {
@@ -452,6 +452,11 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     let chars = made.reduce((n, m) => n + m.sql.length, 0);
     for (const { type, name } of made) {
       if (type !== "table") continue;
+      // What people typed and have not sent is theirs alone (work 215): the table goes, its rows do not.
+      if (name === "draft") {
+        tables[name] = [];
+        continue;
+      }
       const rows: Record<string, unknown>[] = [];
       for (const row of raw.exec<Record<string, SqlStorageValue>>(`SELECT * FROM "${name.replaceAll('"', '""')}"`)) {
         chars += JSON.stringify(row).length;

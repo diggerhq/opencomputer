@@ -219,6 +219,8 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
   // The actor's, never the person's.
   'route.answer': nothing,
   'work.edit': nothing,
+  // Never queued: draft-sync.ts saves it directly, and the box is the device's own copy.
+  'draft.set': nothing,
 }
 
 const newSession = (p: Extract<Pending, { kind: 'session' }>, me: string): SessionRow => {

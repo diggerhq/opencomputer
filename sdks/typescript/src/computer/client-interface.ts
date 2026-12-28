@@ -217,6 +217,13 @@ export interface Client {
    * `turn_not_cancellable` once the agent has read it).
    */
   withdraw(sessionId: string, turnId: string): Promise<void>;
+  /**
+   * Saves what the caller typed in a box and has not sent (`draft.set`, work 215; `box`: `new` or a thread's id), typed
+   * on the draft's revision `base`. Sent at once and never queued: a draft is replaced by the next one, so only the last
+   * matters, and it must not hold up the writes in the queue. Resolves with the draft as the server keeps it, which may
+   * hold another device's text too; throws `Refused` on an error reply, and the network's error when it is down.
+   */
+  saveDraft(box: string, text: string, base: number, unsent?: string | null): Promise<{ rev: number; text: string }>;
   /** The caller's connections for `service` they may grant this session (`GET /sessions/{id}/connections/{service}`). */
   connectionOptions(sessionId: string, service: string): Promise<ConnectionOptions>;
   /**

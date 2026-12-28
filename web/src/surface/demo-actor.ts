@@ -110,6 +110,9 @@ export function demoActor(o: {
         queueMicrotask(() => push([{ kind: 'pref', id: pref[1], version: v, member: ME, key: pref[1], value: body.value }]))
         return { version: v }
       }
+      // A draft (work 215): the demo's boxes are this page's own; it is taken as saved.
+      const draft = /^\/work\/drafts\/(.+)$/.exec(path)
+      if (draft && method === 'PUT') return { value: { rev: next(), text: body.text } }
       // Writes go in order: one never answered would hold up those after it.
       const read = /^\/work\/reads\/(.+)$/.exec(path)
       if (read && method === 'PUT') {

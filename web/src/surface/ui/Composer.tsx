@@ -61,6 +61,9 @@ export function Composer({
   const phone = useIsPhone()
   const text = useS((s) => s.drafts[draftKey] ?? '')
   const ids = useS((s) => s.draftAttachments[draftKey] ?? NONE)
+  // A message sent from another device that has not arrived (work 215): it waits here, never sent by itself.
+  const elsewhere = useS((s) => !!s.draftsSeen[draftKey]?.elsewhere && s.draftsSeen[draftKey]?.text === text)
+  const unsent = elsewhere && <div className="text-muted-foreground px-2 pt-1 text-xs">Sent from another device and not arrived. Send it here, or clear it.</div>
   // Of the draft's files, how many the client still holds, and whether one failed.
   const held = useS((s) => s.attachments.filter((a) => ids.includes(a.id)).length)
   const failed = useS((s) => s.attachments.some((a) => a.state === 'failed' && ids.includes(a.id)))
@@ -116,6 +119,7 @@ export function Composer({
     return (
       <div className={cn(FRAME, 'relative min-h-0 flex-initial rounded-2xl p-1.5', className)} data-composer data-written={!!text || undefined}>
         {above}
+        {unsent}
         <DraftChips draftKey={draftKey} ids={ids} />
         {/* Between the buttons is the box too: a tap there writes. The text itself is what a keyboard goes to. */}
         {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
@@ -158,6 +162,7 @@ export function Composer({
       }}
     >
       {above}
+      {unsent}
       {input}
       <DraftChips draftKey={draftKey} ids={ids} />
       <div className="flex items-center gap-1">

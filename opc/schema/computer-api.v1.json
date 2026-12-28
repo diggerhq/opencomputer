@@ -813,6 +813,12 @@
       "scope": "work:write"
     },
     {
+      "name": "draft.set",
+      "method": "PUT",
+      "path": "/work/drafts/{box}",
+      "scope": "work:write"
+    },
+    {
       "name": "doc.save",
       "method": "PUT",
       "path": "/work/tracks/{tid}/doc",
@@ -1044,6 +1050,7 @@
     "track.delete": "DELETE /work/tracks/{tid}",
     "read.set": "PUT /work/reads/{sid}",
     "pref.set": "PUT /work/prefs/{key}",
+    "draft.set": "PUT /work/drafts/{box}",
     "doc.save": "PUT /work/tracks/{tid}/doc",
     "result.add": "PUT /work/results/{resultId}",
     "review.save": "PUT /work/results/{resultId}/review",
@@ -5345,6 +5352,80 @@
             "result"
           ]
         },
+        "draft.set": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "box": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "base": {
+                  "type": "number"
+                },
+                "unsent": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "box",
+                "text",
+                "base"
+              ],
+              "description": "What the caller has typed and not sent in one box (work 215): `box` is `new` (the new-thread box) or a thread's id. Private to the caller, like `read.set` and `pref.set`. `base` is the `rev` of the draft the text was typed on, 0 for none. When the box moved on the server since `base` (another device), the server keeps both texts rather than choose, and keeps what is there when the text sent is empty. `unsent`: the text was sent as this turn, not yet accepted. The reply's value is the draft as stored (`MutationValues`)."
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "object",
+                  "properties": {
+                    "rev": {
+                      "type": "number"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "rev",
+                    "text"
+                  ]
+                },
+                "protocol": {
+                  "type": "number",
+                  "const": 1
+                },
+                "version": {
+                  "type": "number"
+                },
+                "opId": {
+                  "type": "string"
+                },
+                "replayed": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "protocol",
+                "version"
+              ],
+              "description": "A mutation applied, as Org answers it (`MutateReply`). `version`: the feed version that holds the effect. `replayed`: an earlier request's reply."
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ]
+        },
         "doc.save": {
           "type": "object",
           "properties": {
@@ -6850,6 +6931,7 @@
         "track.delete",
         "read.set",
         "pref.set",
+        "draft.set",
         "doc.save",
         "result.add",
         "review.save",
