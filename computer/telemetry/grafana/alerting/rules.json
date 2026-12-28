@@ -442,68 +442,6 @@
           }
         },
         {
-          "uid": "calvin-k5-all",
-          "title": "K5 Longest silence p95 > 8000 ms",
-          "condition": "C",
-          "data": [
-            {
-              "refId": "A",
-              "relativeTimeRange": {
-                "from": 10800,
-                "to": 0
-              },
-              "datasourceUid": "calvin-tinybird",
-              "model": {
-                "refId": "A",
-                "editorType": "sql",
-                "format": 1,
-                "queryType": "table",
-                "rawSql": "SELECT if(countIf(max_silence_ms IS NOT NULL AND outcome != 'silent' AND first_visible_ms IS NOT NULL) >= 20, quantileIf(0.95)(max_silence_ms, outcome != 'silent' AND first_visible_ms IS NOT NULL), 0) AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id)"
-              }
-            },
-            {
-              "refId": "B",
-              "datasourceUid": "__expr__",
-              "model": {
-                "refId": "B",
-                "type": "reduce",
-                "expression": "A",
-                "reducer": "last"
-              }
-            },
-            {
-              "refId": "C",
-              "datasourceUid": "__expr__",
-              "model": {
-                "refId": "C",
-                "type": "threshold",
-                "expression": "B",
-                "conditions": [
-                  {
-                    "evaluator": {
-                      "type": "gt",
-                      "params": [
-                        8000
-                      ]
-                    }
-                  }
-                ]
-              }
-            }
-          ],
-          "noDataState": "OK",
-          "execErrState": "Error",
-          "for": "1h",
-          "annotations": {
-            "summary": "Longest silence p95 over 3 h is above 8000 ms (budget 8000 ms, n >= 20).",
-            "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
-            "__dashboardUid__": "calvin-speed"
-          },
-          "labels": {
-            "team": "calvin"
-          }
-        },
-        {
           "uid": "calvin-k6-all",
           "title": "K6 Steer latency p95 > 500 ms",
           "condition": "C",
@@ -582,7 +520,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(t.n + a.n >= 20, (t.failed + a.n) / (t.n + a.n), 0) AS value FROM\n  (SELECT count() AS n, countIf(outcome = 'failed') AS failed FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 1 HOUR AND NOT synthetic LIMIT 1 BY turn_id)) AS t,\n  (SELECT count() AS n FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('turn.abandoned') AND NOT synthetic LIMIT 1 BY event_id)) AS a"
+                "rawSql": "SELECT if(t.n + a.n >= 20, (t.failed + a.n) / (t.n + a.n), 0) AS value FROM\n  (SELECT count() AS n, countIf(outcome = 'failed') AS failed FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('turn.ended') AND NOT synthetic LIMIT 1 BY event_id)) AS t,\n  (SELECT count() AS n FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('turn.abandoned') AND NOT synthetic LIMIT 1 BY event_id)) AS a"
               }
             },
             {
@@ -644,7 +582,7 @@
                 "editorType": "sql",
                 "format": 1,
                 "queryType": "table",
-                "rawSql": "SELECT if(sum(surface_calls) >= 100 AND uniqExactIf(session_key, surface_errors > 0) >= 2, sum(surface_errors) / sum(surface_calls), 0) AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 1 HOUR AND NOT synthetic LIMIT 1 BY turn_id)"
+                "rawSql": "SELECT if(count() >= 100 AND uniqExactIf(session_key, error) >= 2, countIf(error) / count(), 0) AS value FROM\n  (SELECT session_key, JSONExtractString(data, 'status') = 'error' AS error FROM (SELECT * FROM calvin_events WHERE occurred_at > now() - INTERVAL 60 MINUTE AND event_name IN ('surface.call') AND NOT synthetic LIMIT 1 BY event_id))"
               }
             },
             {
@@ -870,6 +808,76 @@
             "summary": "Messages reached a host (dispatch.sent) but no runner telemetry arrived for them.",
             "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
             "__dashboardUid__": "calvin-reliability"
+          },
+          "labels": {
+            "team": "calvin"
+          }
+        }
+      ]
+    },
+    {
+      "orgId": 1,
+      "name": "calvin-slow",
+      "folder": "Calvin",
+      "interval": "1h",
+      "rules": [
+        {
+          "uid": "calvin-k5-all",
+          "title": "K5 Longest silence p95 > 8000 ms",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 10800,
+                "to": 0
+              },
+              "datasourceUid": "calvin-tinybird",
+              "model": {
+                "refId": "A",
+                "editorType": "sql",
+                "format": 1,
+                "queryType": "table",
+                "rawSql": "SELECT if(countIf(max_silence_ms IS NOT NULL AND outcome != 'silent' AND first_visible_ms IS NOT NULL) >= 20, quantileIf(0.95)(max_silence_ms, outcome != 'silent' AND first_visible_ms IS NOT NULL), 0) AS value FROM (SELECT * FROM turns WHERE sent_at > now() - INTERVAL 3 HOUR AND NOT synthetic LIMIT 1 BY turn_id)"
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last"
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        8000
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "1h",
+          "annotations": {
+            "summary": "Longest silence p95 over 3 h is above 8000 ms (budget 8000 ms, n >= 20).",
+            "description": "Value {{ $values.B.Value }}. Slowest traces: /d/calvin-traces; runbook: work 054, \"Operator runbook\"",
+            "__dashboardUid__": "calvin-speed"
           },
           "labels": {
             "team": "calvin"
