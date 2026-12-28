@@ -210,8 +210,6 @@ export class Feed {
   /** Where the live text given to the fold ends: the block, and the characters of it so far. For what a call's text covers. */
   at: { item: string; offset: number } | undefined;
 
-  /** The turn of the last event or live text folded. */
-  turn: string | undefined;
 
   /** The epoch and seq the stored state stands at. */
   get cursor(): At {
@@ -266,6 +264,11 @@ export class Feed {
     return this.stands;
   }
 
+  /** The turn the fold is in or was last in, as the log names it (the public `tn_` id); undefined before the first. */
+  get turn(): string | undefined {
+    return this.show.saved().fold.turn.id || undefined;
+  }
+
   /** The last seq folded, and whether a turn runs. */
   get stands(): { seq: number; busy: boolean } {
     return { seq: this.applied, busy: this.show.saved().fold.busy };
@@ -318,7 +321,6 @@ export class Feed {
   private fold(e: FedEvent): void {
     this.applied = e.seq;
     const d = e.data as { blockId?: string } | null;
-    if (e.turnId) this.turn = e.turnId;
     if ((e.type === "message.completed" || e.type === "reasoning.completed") && d?.blockId) {
       // Its event has the block whole: text a lost delta left out is shown from it, so live text ends at its end.
       const whole = (d as { text?: unknown }).text;
@@ -363,7 +365,6 @@ export class Feed {
       if (!rest) return;
       this.blocks[id] = have + rest.length;
       this.at = { item: id, offset: have + rest.length };
-      if (d.turnId) this.turn = d.turnId;
       d = { ...d, data: { ...data, text: rest } };
     }
     for (const input of read(this.r, d, {})) this.show.give(input);

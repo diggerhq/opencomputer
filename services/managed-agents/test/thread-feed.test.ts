@@ -149,18 +149,32 @@ describe("the Computer's thread feed", () => {
     expect(w.said).toEqual([{ writer: W, what: "open", input: w.owed[0]!.open }]);
   });
 
-  it("a session whose row has no writer asks the Slack object, keeps the id and opens; until then nothing is fed", async () => {
+  it("a session whose row has no writer claims it beside the turn, keeps the id and opens; what the log took meanwhile is said after the open", async () => {
     const w = world({ bound: W });
     w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+    // The turn runs while the claim is out: nothing waits for it, and nothing is fed yet.
     w.feed.events("cs_1", 2, [event]);
+    w.feed.committed("cs_1", 2, 5);
+    expect(w.said).toEqual([]);
     await w.settle();
     expect(w.asked).toEqual([[thread, "cs_1"]]);
     expect(w.kept).toEqual([["cs_1", W]]);
-    expect(w.said.map((s) => [s.writer, s.what, (s.input as { seq?: number }).seq])).toEqual([[W, "open", 4]]);
-    w.feed.committed("cs_1", 2, 5);
+    // `open` names the log's end at dispatch, and the last `committed` follows it: the writer reads 5 from the log now.
+    expect(w.said.map((s) => [s.writer, s.what, (s.input as { seq?: number }).seq])).toEqual([
+      [W, "open", 4],
+      [W, "committed", 5],
+    ]);
+    w.feed.committed("cs_1", 2, 6);
     await w.settle();
-    expect(w.said.map((s) => s.what)).toEqual(["open", "committed"]);
+    expect(w.said.map((s) => s.what)).toEqual(["open", "committed", "committed"]);
     expect(w.reads(), "the row is not read: the answer is remembered").toBe(0);
+  });
+
+  it("a claim that answers before the turn made anything is followed by no `committed` of its own", async () => {
+    const w = world({ bound: W });
+    w.feed.open("cs_1", spec, [slack], { epoch: 2, lastSeq: 4 }, null);
+    await w.settle();
+    expect(w.said.map((s) => s.what)).toEqual(["open"]);
   });
 
   it("a thread another session holds, or a Slack object that does not answer, leaves the runner holding it: nothing is fed", async () => {

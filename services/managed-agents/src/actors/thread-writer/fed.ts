@@ -10,6 +10,7 @@ import type { Block } from "../../../../../computer/contracts/slack/message-writ
 import type { Call as FoldCall, Lost } from "../../../../../computer/contracts/slack/thread-fold.js";
 import type { Call, Outcome } from "../../durable/dispatch.js";
 import type { Sql } from "../../durable/sql.js";
+import { sessionKey } from "../../host-protocol/session-key.js";
 import type { Emitter } from "../../telemetry/log-emitter.js";
 import { NOT_BEGUN_MS, REREAD_MOST_MS, REREAD_MS, type ThreadFed, type ThreadHolder, type ThreadState } from "./contract.js";
 import { begun, Feed, type At, type FedDelta, type FedEvent, type FeedOptions, type Kept, type Shortened } from "./feed.js";
@@ -38,12 +39,6 @@ function chars(call: Call): number {
   if (Array.isArray(chunks)) return chunks.reduce((n, c) => n + (c.type === "markdown_text" ? (c.text?.length ?? 0) : 0), 0);
   const text = (call.args as { markdown_text?: unknown }).markdown_text;
   return typeof text === "string" ? text.length : 0;
-}
-
-/** What a Feed has folded when a call is made: where its live text ends, and the turn. */
-interface Heard {
-  at: { item: string; offset: number } | undefined;
-  turn: string | undefined;
 }
 
 export class Fed {
@@ -120,7 +115,7 @@ export class Fed {
     const place = row.holder === "platform" ? this.o.place(row) : undefined;
     let made: Feed | undefined;
     made = new Feed(kept, {
-      send: this.sender(row, place, () => ({ at: made?.at, turn: made?.turn })),
+      send: this.sender(row, place, () => made),
       log: (after) => this.o.log(session, after),
       keep: (k, level) => {
         advance(this.o.sql, row, { epoch: k.epoch, cursor: k.cursor }, k);
@@ -158,10 +153,10 @@ export class Fed {
    * Where a Feed's calls go: the thread's dispatch when the platform held the thread as the Feed was made, `shadow`
    * when it did not. A call made after the thread changed hands is not sent.
    */
-  private sender(state: ThreadState, place: ReturnType<FedOptions["place"]> | undefined, heard: () => Heard): (call: FoldCall) => Promise<Outcome> {
+  private sender(state: ThreadState, place: ReturnType<FedOptions["place"]> | undefined, feed: () => Feed | undefined): (call: FoldCall) => Promise<Outcome> {
     const held = place !== undefined;
     const send = sender({
-      dispatch: place?.dispatch ?? this.shadow(state.generation, heard),
+      dispatch: place?.dispatch ?? this.shadow(state, feed),
       // Shadow's `apart` does not run the work, so nothing is uploaded.
       slack: place?.slack ?? { upload: () => async () => ({ did: "done" }) },
       thread: state.thread,
@@ -182,24 +177,23 @@ export class Fed {
   }
 
   /** A dispatch that sends nothing and says what it was asked for. Ids are its own: nothing of Slack's is named by them. */
-  private shadow(generation: number, heard: () => Heard): Sends {
+  private shadow(state: ThreadState, feed: () => Feed | undefined): Sends {
+    // What the runner's own call is found by (pipe `slack_shadow`): the thread as the runner keys it, and the turn.
+    const session_key = sessionKey(state.thread.team, state.thread.channel, state.thread.ts);
     const say = (call: Call): void => {
       const n = chars(call);
-      const { at, turn } = heard();
-      const last = n > 0 ? at : undefined;
+      const last = n > 0 ? feed()?.at : undefined;
+      const turn = feed()?.turn;
       // As the runner marks its own calls (`text-source.ts`): from where the text heard before this call ended to
       // where it ends now. Positions heard, an upper bound of what the call shows, not a count of its characters.
       const first = last ? (this.covered && this.covered.item === last.item && this.covered.offset <= last.offset ? this.covered : { item: last.item, offset: 0 }) : undefined;
       if (last) this.covered = last;
-      // The session and the turn, as the runner's `surface.call` names them: a call that carries no text, and a
-      // turn's first request, are compared by them.
-      const key = about(this.o.sql)?.facts.key;
       this.o.emit("shadow.call", {
-        ...(key ? { session_key: key } : {}),
-        ...(turn ? { turn_id: turn } : {}),
+        session_key,
+        ...(turn ? { public_turn_id: turn } : {}),
         method: call.method,
         requested_at: (this.o.now ?? Date.now)(),
-        generation,
+        generation: state.generation,
         ...(n > 0 ? { text_chars: n } : {}),
         ...(first && last ? { first_item: first.item, first_offset: first.offset, last_item: last.item, last_offset: last.offset } : {}),
       });

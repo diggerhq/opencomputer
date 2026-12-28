@@ -642,9 +642,9 @@ describe("the Computer actor of tracks and threads", () => {
     const thread = { team: `T${org}`, channel: "C1", ts: "1.2" };
     const start = slackSpec(org, SESSION(1)) as any;
     start.session.surfaces = [{ id: "sf_1", kind: "slack", link: { slack: thread, client: null }, since: new Date().toISOString() }];
-    // The writer's id came with the session (design 029, S6): it is all the feed reaches the writer by.
-    start.threadWriter = "ab".repeat(32);
     await stub.start(start);
+    // The writer's id is in the session's row from its claim (design 029, S6): it is all the feed reaches the writer by.
+    await inside(stub, (_instance, state) => void state.storage.sql.exec("UPDATE sessions SET thread_writer = ? WHERE session_id = ?", "ab".repeat(32), SESSION(1)));
     const said: [string, any][] = [];
     const answers: ((result: unknown) => void)[] = [];
     let hang = false;
@@ -722,7 +722,7 @@ describe("the Computer actor of tracks and threads", () => {
     expect(asked).toBe(0);
   });
 
-  it("a session from before threads had a writer asks the Slack object for it at dispatch and keeps it; an `open` the writer did not get is said again", async () => {
+  it("a session whose row has no writer claims it at dispatch and keeps it; an `open` the writer did not get is said again", async () => {
     const org = "tt-thread-feed-older";
     const { stub, fakes } = await computer(org);
     const { frames } = await host(org);
