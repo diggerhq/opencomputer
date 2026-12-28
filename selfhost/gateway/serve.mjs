@@ -144,6 +144,8 @@ export default {
 
 const name = "selfhost-gateway";
 const seam = seams(process.env);
+// Said at every start, since the calls carry the workspace's Slack tokens: a typo here sends them to a stranger.
+if (seam.slack) console.warn(`WARNING: SP_SLACK_API_URL is set: the gateway's Slack Web API calls, with the workspace's tokens, go to ${seam.slack} and not to Slack. For a test only; unset it for a deployment.`);
 const sqlite = (className) => ({ className, useSQLite: true });
 const mf = new Miniflare({
   host,

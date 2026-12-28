@@ -10,7 +10,7 @@ export default {
   fetch(request, env) {
     const url = new URL(request.url);
     if (url.hostname !== "slack.com" || !url.pathname.startsWith("/api/")) return fetch(request);
-    const base = env.SLACK_API_URL.endsWith("/") ? env.SLACK_API_URL : `${env.SLACK_API_URL}/`;
-    return fetch(new Request(new URL(url.pathname.slice("/api/".length) + url.search, base), request));
+    // seams.mjs checked the address and ended it with "/".
+    return fetch(new Request(new URL(url.pathname.slice("/api/".length) + url.search, env.SLACK_API_URL), request));
   },
 };

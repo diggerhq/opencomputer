@@ -22,8 +22,13 @@ test("a Slack address gives the gateway Worker an outbound service that holds it
   const s = seams({ SP_SLACK_API_URL: "http://127.0.0.1:9/api/" });
   assert.deepEqual(s.bindings, {});
   assert.equal(s.outboundService, "slack-egress");
+  assert.equal(s.slack, "http://127.0.0.1:9/api/");
   assert.deepEqual(s.workers.map((w) => [w.name, w.bindings]), [["slack-egress", { SLACK_API_URL: "http://127.0.0.1:9/api/" }]]);
-  assert.throws(() => seams({ SP_SLACK_API_URL: "127.0.0.1:9" }), /http\(s\) address/);
+  // Without its "/", the same base: a method keeps its name under it.
+  assert.equal(seams({ SP_SLACK_API_URL: " http://stand.in/slack/api " }).workers[0].bindings.SLACK_API_URL, "http://stand.in/slack/api/");
+  // What would fail every call, or carry something on each, stops the launcher at start.
+  for (const bad of ["127.0.0.1:9", "http://", "https:// slack", "ftp://stand.in/api/", "http://stand.in/api/?x=1", "http://stand.in/api/#x", "http://u:p@stand.in/api/"])
+    assert.throws(() => seams({ SP_SLACK_API_URL: bad }), /http\(s\) address/, bad);
 });
 
 test("the outbound sends Slack's Web API to the address, method, query, headers and body kept, and nothing else", async (t) => {
@@ -32,7 +37,8 @@ test("the outbound sends Slack's Web API to the address, method, query, headers 
     seen.push({ url: request.url, method: request.method, auth: request.headers.get("authorization"), body: request.body ? await request.text() : null });
     return new Response("{}");
   });
-  const call = (url, init, to = "http://127.0.0.1:9/api/") => egress.fetch(new Request(url, init), { SLACK_API_URL: to });
+  const call = (url, init, to = "http://127.0.0.1:9/api/") =>
+    egress.fetch(new Request(url, init), seams({ SP_SLACK_API_URL: to }).workers[0].bindings);
   await call("https://slack.com/api/chat.postMessage", { method: "POST", headers: { authorization: "Bearer x" }, body: '{"a":1}' });
   await call("https://slack.com/api/users.info?user=U1", {}, "http://stand.in/slack/api");
   await call("https://files.slack.com/files-pri/T1-F1/a.png");
