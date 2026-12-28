@@ -28,17 +28,18 @@ import { DurableObject } from "cloudflare:workers";
 
 import { alarms } from "../../durable/alarms.js";
 import { apiVia, byOf, byOfActor, isPerson, knows, mayRead, mayWrite, type Access, type Principal } from "../../auth/principal.js";
-import { computerOf, liveOf, orgOf, type ActorEnv } from "../addresses.js";
+import { computerOf, liveOf, orgOf, slackOf, type ActorEnv } from "../addresses.js";
 import { emitter } from "../../telemetry/log-emitter.js";
 import { cursor } from "../../durable/cursor.js";
 import { hashOf } from "../../encoding/canonical-json.js";
 import { migrate } from "../../durable/migrations.js";
 import { owed, OWED_PURPOSE } from "../../durable/outbox.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
-import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, INBOX_MAX_WAITING, HANDUP_CAUSE, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type Summary } from "./contract.js";
+import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, INBOX_MAX_WAITING, HANDUP_CAUSE, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type MessageProgress, type Summary } from "./contract.js";
 import { type ComputerRpc } from "../computer/contract.js";
 import { type LiveRpc } from "../live/contract.js";
 import { type OrgRpc, type SummaryPub } from "../org/contract.js";
+import { type SlackRpc } from "../slack/contract.js";
 import type { FoldSummary } from "./summary.js";
 import { decodeCursor, encodeCursor } from "../../api-objects/list-cursor.js";
 import { crockfordId } from "../../ids/crockford.js";
@@ -51,6 +52,7 @@ import { summarize } from "./summary.js";
 import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
 import { MIGRATIONS, SCHEMA } from "./schema.js";
 import { bool, obj } from "./event-data.js";
+import { progressOf } from "./message-progress.js";
 import { causeOf, causeOfTurn, sayRun, sayRuns } from "./turn-cause.js";
 import { occurrenceWords, withinWords, wordsRow, type OccurrenceWords } from "./occurrence-words.js";
 import { publicTurn } from "./turns.js";
@@ -87,6 +89,7 @@ export interface SessionLogPeers {
   org(org: string): Pick<OrgRpc, "access" | "acceptSummary" | "addSurface">;
   computer(machine: string): Pick<ComputerRpc, "drain">;
   live(org: string): Pick<LiveRpc, "publish">;
+  slack(org: string): Pick<SlackRpc, "progress">;
 }
 
 /** Where big event data lives outside the object (spec 17.9): the only R2 access of the log. */
@@ -381,6 +384,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     org: (org) => orgOf(this.env, org),
     computer: (machine) => computerOf(this.env, machine),
     live: (org) => liveOf(this.env, org),
+    slack: (org) => slackOf(this.env, org),
   };
   /** Null where no bucket is bound: event data stays inline. */
   blobs: Blobs | null = this.env.SESSION_LOG_BLOBS ? r2Blobs(this.env.SESSION_LOG_BLOBS) : null;
@@ -440,7 +444,21 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     if (call === "summary") return this.sendSummary();
     if (call === "live") return this.sendLive();
     if (call === "surface") return this.sendSurface((_body as { surface: SurfaceSpec }).surface);
+    if (call === "progress") return this.sendProgress((_body as { said: MessageProgress[] }).said);
   };
+
+  /** What became of messages, owed to the Slack actor in the caller's transaction; nothing when none of the inbox came from Slack. */
+  private oweProgress(said: MessageProgress[]): void {
+    if (!said.length || !this.sql.exec("SELECT 1 FROM inbox WHERE kind = 'turn' AND json_extract(actor, '$.via') = 'slack' LIMIT 1").toArray().length) return;
+    owed.add(this.db, { group: "progress", call: "progress", body: { said } });
+  }
+
+  private async sendProgress(said: MessageProgress[]): Promise<void> {
+    const sessionId = this.sessionId();
+    const org = this.meta.organizationId;
+    if (!sessionId || !org) throw new Error("progress: the log does not know its organization");
+    await this.peers.slack(org).progress(sessionId, said);
+  }
 
   /** A surface a message was first written from, to Org's set (design 022 3.1). */
   private async sendSurface(surface: SurfaceSpec): Promise<void> {
@@ -738,6 +756,8 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           row.n,
           row.n,
         );
+      // A refusal, an answer to a prompt or a command starts no turn. Only this entry loses its reaction.
+      if (!ok || (outcome.result as { delivery?: unknown } | null | undefined)?.delivery === "none") this.oweProgress([{ is: "over", id }]);
       alarms.set(this.db, SWEEP_PURPOSE, now + INBOX_KEEP_MS);
       this.bump(this.meta, now);
     });
@@ -1080,6 +1100,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         owes = true;
       }
       if (subagentsTouched) this.pruneProgress();
+      this.oweProgress(rows.flatMap((r) => progressOf(r.event) ?? []));
     });
     if (owes) this.push = push;
     this.kick();
