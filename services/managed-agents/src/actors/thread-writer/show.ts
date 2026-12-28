@@ -5,6 +5,7 @@
 // that are out. A Show made from it takes up where that one stood, and is then given the log from the kept cursor.
 
 import { fold as begin, step, type Call, type Fold, type FoldInput } from "../../../../../computer/contracts/slack/thread-fold.js";
+import { barCall } from "../../../../../computer/contracts/slack/context-bar.js";
 import { fileCalls } from "../../../../../computer/contracts/slack/file-calls.js";
 import { messageCall, statusCall, type SlackCall } from "../../../../../computer/contracts/slack/slack-call.js";
 import type { Dispatch, Outcome } from "../../durable/dispatch.js";
@@ -106,8 +107,9 @@ export interface SenderOptions {
 /** Send the fold's calls to the thread. */
 export function sender({ dispatch, slack, thread, session, generation, stored }: SenderOptions): (call: Call) => Promise<Outcome> {
   const place = { channel: thread.channel, threadTs: thread.ts };
-  /** Counts what was said of the session's status: only the latest is worth repeating. */
+  /** Count what was said of the session's status and shown in its bar: only the latest is worth repeating. */
   let said = 0;
+  let bars = 0;
   return (call) => {
     const { id, title, starter } = session();
     /** The fold names things within its session; the thread may show another later. */
@@ -117,6 +119,10 @@ export function sender({ dispatch, slack, thread, session, generation, stored }:
       if (call.op === "upload") return dispatch.apart(slack.upload(file, () => stored(file.attachment.id)), generation);
       // By the attachment and not Slack's id: a session taken up again may have uploaded it anew.
       return dispatch.create(keyed(`file.${file.attachment.id}`), fileCalls(file, place, call.slack)[1], generation);
+    }
+    if (call.to === "channel") {
+      const mine = ++bars;
+      return dispatch.aside(barCall(thread.channel, call.bar), generation, () => bars === mine);
     }
     const person = call.person ?? starter;
     if (call.status) said += 1;

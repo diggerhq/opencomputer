@@ -15,6 +15,7 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { barCall } from '../../../contracts/slack/context-bar.js';
 import { fileCalls } from '../../../contracts/slack/file-calls.js';
 import { began, read, reader } from '../../../contracts/slack/journal-records.js';
 import { messageCall, statusCall } from '../../../contracts/slack/slack-call.js';
@@ -25,7 +26,7 @@ import type { Entry, Fixture } from './record.js';
 
 const DIR = path.join(import.meta.dirname, 'fixtures');
 const READS = new Set(['conversations.info', 'users.info', 'auth.test']);
-const FOLDED = new Set((process.env.FOLDED ?? 'append-refused,approval,background-agent,card,file,interrupted,multi-block,normal,paywall,question,requests,rotation,silent,steer-taken,stream-refused-once,stream-unavailable,subagent-tools,tool-across-request,tool-only,unaddressed-spoken').split(','));
+const FOLDED = new Set((process.env.FOLDED ?? 'append-refused,approval,background-agent,card,channel,compaction,file,interrupted,multi-block,normal,paywall,question,requests,rotation,silent,steer-taken,stream-refused-once,stream-unavailable,subagent-tools,tool-across-request,tool-only,unaddressed-spoken').split(','));
 /** The session the fixtures were recorded in (api/testing.ts). */
 const CWD = '/tmp/calvin-golden/work';
 /** Where the fixtures' session is in Slack: a thread, or a code channel. */
@@ -59,7 +60,8 @@ function run(fx: Fixture): Call[] {
     list.push({ ms: (r?.at ?? e.at) - e.at, ...(r && !r.ok ? { error: r.error } : {}) });
   }
   const nth = new Map<string, number>();
-  const f = fold({ session: { cwd: CWD, key: 'C1-1.0', mode: 'default' } });
+  // The folder's branch is the machine's to know: the journal does not carry it.
+  const f = fold({ session: { cwd: CWD, key: 'C1-1.0', mode: 'default', ...(fx.kind === 'channel' ? { channel: true, branch: 'main' } : {}) } });
   const r = reader();
   const made: Call[] = [];
   let seq = 0;
@@ -74,7 +76,7 @@ function run(fx: Fixture): Call[] {
     const out = step(f, { ...input, at } as FoldInput);
     for (const c of out.calls) {
       const person = c.person ?? 'U1';
-      const { method, args } = c.to === 'file' ? fileCalls(c.file, place(fx), c.op === 'share' ? c.slack : '')[c.op === 'upload' ? 0 : 1] : c.to === 'session' ? statusCall({ ...place(fx), title: 'golden', userId: person }, c.status) : messageCall({ ...place(fx), recipientUserId: person, recipientTeamId: 'T1' }, c.intent, c.status);
+      const { method, args } = c.to === 'channel' ? barCall(place(fx).channel, c.bar) : c.to === 'file' ? fileCalls(c.file, place(fx), c.op === 'share' ? c.slack : '')[c.op === 'upload' ? 0 : 1] : c.to === 'session' ? statusCall({ ...place(fx), title: 'golden', userId: person }, c.status) : messageCall({ ...place(fx), recipientUserId: person, recipientTeamId: 'T1' }, c.intent, c.status);
       made.push({ at, method, args });
       const k = (nth.get(method) ?? 0) + 1;
       nth.set(method, k);

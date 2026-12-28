@@ -142,6 +142,11 @@ export function fmtTokens(n: number) {
 }
 
 /** A turn's footer and `!status`: model, mode, duration, context, the thread's running cost, a stale-build note. */
+const kTokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+/** A compaction's card while it runs, and once it is over (`after`: the context of the request that followed). */
+export const COMPACTING = 'Compacting the conversation…';
+export const compactedTitle = (before: number, after: number | undefined, ms: number) => `Compacted ${after ? `${kTokens(before)} → ${kTokens(after)}` : kTokens(before)} tokens in ${fmtDuration(ms)}`;
+
 export function fmtStatus(s: { model?: string; effort?: string; speed?: string; mode: string; durMs?: number; ctxTokens: number; costUsd?: number }, note?: string) {
   return [
     (s.model ?? 'default').replace(/^claude-/, ''),

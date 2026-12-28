@@ -8,7 +8,7 @@
 // itself, and tells this reader of an open reasoning block with `began`.
 //
 // Read so far: a person's message, text, reasoning, tool calls, asks,
-// subagents, files, cards, usage, a turn's end. Not yet: compaction, a
+// subagents, files, cards, compaction, usage, a turn's end. Not yet: a
 // harness that died.
 
 import { SILENT } from './silent.js';
@@ -123,6 +123,10 @@ export function read(r: Reader, x: Reported, o: { card?: (spec: unknown) => { te
       const state = a.status === 'completed' ? 'done' : a.status === 'stopped' ? 'stopped' : 'failed';
       return records({ t: 'task', id: a.id, state, background: a.background, ...(a.result ? { result: a.result } : {}), ...(a.error ? { error: a.error.message } : {}), ...(a.durationMs === null ? {} : { durationMs: a.durationMs, tools: a.toolCalls, tokens: a.tokens }) });
     }
+    case 'session.compaction_started':
+      return records({ t: 'compaction', phase: 'start' });
+    case 'session.compacted':
+      return records({ t: 'compaction', phase: 'end', ...(d.beforeTokens === null ? {} : { before: d.beforeTokens }) });
     case 'attachment.shared': {
       // A person's file has a place it came from; the agent's own is shown.
       const a = d.attachment;
