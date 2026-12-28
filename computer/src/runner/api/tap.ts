@@ -187,7 +187,13 @@ export class Tap implements SessionTap {
   ) {
     this.status = log.fold.status;
     this.anchors = new Anchors(() => this.cur?.id);
-    this.settings = new SettingsLog(log.fold.session().settings, () => h.settings(), (changes, actor) => this.append('session.updated', { changes }, null, actor));
+    this.settings = new SettingsLog(log.fold.session().settings, () => h.settings(), (changes, actor) => {
+      // Journal redaction covers data only. Keep identity intact and filter the actor's display strings.
+      const by = actor && { ...actor, name: h.shown(actor.name), client: actor.client && h.shown(actor.client) };
+      // A subscriber can throw after the journal has committed the change.
+      const before = log.lastSeq;
+      return this.append('session.updated', { changes }, null, by) || log.lastSeq - before;
+    });
     this.asks = new Asks({
       sessionId: log.sessionId,
       turnId: () => this.turnId(),

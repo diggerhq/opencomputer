@@ -254,11 +254,11 @@ export class Session {
   persist(by?: By) { this.hooks.api?.syncSettings(by); this.save(); } // the one way `info` is kept, so no setting changes unlogged
 
   async setMode(mode: PermissionMode, by?: By) {
+    if (this.run) await Effect.runPromise(this.run.harness.setMode(mode));
     if (mode !== 'plan') this.info.modeBeforePlan = undefined;
     else if (this.info.mode !== 'plan') this.info.modeBeforePlan = this.info.mode;
     this.info.mode = mode;
     this.persist(by);
-    if (this.run) await Effect.runPromise(this.run.harness.setMode(mode));
     if (this.info.kind === 'channel') void this.updateContextBar();
   }
 
