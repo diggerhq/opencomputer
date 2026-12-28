@@ -24,12 +24,15 @@ import type { ApiAttachment } from '../../protocol.js';
 import { mintId } from '../../session-ids.js';
 import { toolTitle } from '../format.js';
 import type { HarnessEvent } from '../harness/types.js';
+import { addresses, type Mentioned } from '../names.js';
 import { Unmarking, unmarked } from '../silence.js';
 import { Anchors } from '../anchor.js';
 import { earlier } from '../earlier.js';
 import { Asks } from './asks.js';
 import { type PersonFile, TakenFiles, type Waiting } from './person-files.js';
-import { Files, type FileLog } from './files.js';
+import { CallRecords } from './call-records.js';
+import { type CardLog, cardLog } from './cards.js';
+import { type FileLog, fileLog } from './files.js';
 import { PreparingCalls } from './preparing.js';
 import { Subagents } from './subagents.js';
 
@@ -73,15 +76,18 @@ export interface TapHost {
 /** SessionHooks.api: what Session calls. */
 export interface SessionTap {
   event(e: HarnessEvent): void;
-  sent(text: string, slackUser: string | undefined, steer: boolean, from?: SentFrom): void;
+  /** `mentioned`: how the Slack message names the agent. Absent outside Slack. */
+  sent(text: string, slackUser: string | undefined, steer: boolean, from?: SentFrom, mentioned?: Mentioned): void;
   /** A message sent while prompts are open (prompts.ts replyToPrompts), declining the asks named: its `message.received` seq. */
-  replied(text: string, slackUser: string | undefined, declined: string[], from?: SentFrom): number;
+  replied(text: string, slackUser: string | undefined, declined: string[], from?: SentFrom, mentioned?: Mentioned): number;
   began(): void;
   /** `silent`: as silence.ts judged it. */
   ended(failure?: string, silent?: boolean): void;
   readonly asks: Asks;
   /** send_file's record (files.ts). */
   readonly files: FileLog;
+  /** post_card's record (cards.ts). */
+  readonly cards: CardLog;
   /** The log's id of the harness's open text block `id`, for telemetry to name it. */
   textItem?(id: string): string;
   /** The last messages of the conversation, for one that goes on from them (../earlier.ts). */
@@ -128,9 +134,13 @@ export const messageOrigin = (from?: Pick<SentFrom, 'attachments' | 'surfaceId' 
   surfaceId: from?.surfaceId ?? null,
 });
 
+/** `message.received.addressed`, written only of a message that does not speak to the agent. */
+const aside = (mentioned?: Mentioned) => (addresses(mentioned) ? {} : { addressed: false, ...(mentioned === 'inline' ? { inlineMention: true } : {}) });
+
 export class Tap implements SessionTap {
   readonly asks: Asks;
-  readonly files: Files;
+  readonly files: FileLog;
+  readonly cards: CardLog;
   readonly subagents: Subagents;
   /** The calls in flight with the seq of their `tool.started`, for the anchor of what a tool raises (anchor.ts). */
   readonly anchors: Anchors;
@@ -203,13 +213,15 @@ export class Tap implements SessionTap {
       },
       now: () => this.now(),
     });
-    this.files = new Files(log.sessionId, {
+    const shown = new CallRecords({
       append: (type, data, turnId) => this.appended(type, data, turnId),
       callOf: (id) => this.calls.get(id),
       turnId: () => this.cur?.id ?? null,
       tailAfter: (n) => this.log.journal.tailTurnsAfter(n),
       read: (a, l) => this.log.journal.read(a, l),
     });
+    this.files = fileLog(log.sessionId, shown);
+    this.cards = cardLog(shown);
     this.preparing = new PreparingCalls(
       (data) => this.log.delta({ type: 'tool.preparing', turnId: this.cur?.id ?? null, data }),
       () => this.now(),
@@ -271,13 +283,13 @@ export class Tap implements SessionTap {
 
   // ---------------------------------------------------------------- Session's calls
 
-  sent(text: string, slackUser: string | undefined, steer: boolean, from?: SentFrom) {
+  sent(text: string, slackUser: string | undefined, steer: boolean, from?: SentFrom, mentioned?: Mentioned) {
     const actor = from?.actor ?? this.h.actorOf(slackUser);
     this.asks.closeReadySecrets(actor);
     if (steer && this.cur) {
       if (from?.recorded) return;
       const named = from?.turnId ? { messageId: from.turnId } : {};
-      const seq = this.received({ input: text, ifBusy: 'steer', delivery: 'steered', interruptedTurnIds: [], declinedAskIds: [], ...named, ...messageOrigin(from) }, this.cur.id, actor, from);
+      const seq = this.received({ input: text, ifBusy: 'steer', delivery: 'steered', interruptedTurnIds: [], declinedAskIds: [], ...named, ...messageOrigin(from), ...aside(mentioned) }, this.cur.id, actor, from);
       this.steers.push({ actor, seq, messageId: from?.turnId });
       return;
     }
@@ -287,7 +299,7 @@ export class Tap implements SessionTap {
     if (this.cur) this.cancelling ??= 'interrupted';
     if (!from?.recorded) {
       const ifBusy = from?.ifBusy ?? (interrupted.length ? 'interrupt' : 'steer');
-      this.received({ input: text, ifBusy, delivery: 'started', interruptedTurnIds: interrupted, declinedAskIds: [], ...messageOrigin(from) }, id, actor, from);
+      this.received({ input: text, ifBusy, delivery: 'started', interruptedTurnIds: interrupted, declinedAskIds: [], ...messageOrigin(from), ...aside(mentioned) }, id, actor, from);
     }
     if (this.next && this.next !== id) this.personFiles.moved(this.next, id); // the one it replaces never begins
     this.next = id;
@@ -306,10 +318,10 @@ export class Tap implements SessionTap {
     return this.append('message.withdrawn', { messageSeq: s.seq, messageId }, this.cur.id, actor);
   }
 
-  replied(text: string, slackUser: string | undefined, declined: string[], from?: SentFrom): number {
+  replied(text: string, slackUser: string | undefined, declined: string[], from?: SentFrom, mentioned?: Mentioned): number {
     const actor = from?.actor ?? this.h.actorOf(slackUser);
     const named = from?.turnId ? { messageId: from.turnId } : {};
-    const data = { input: text, ifBusy: from?.ifBusy ?? 'steer', delivery: 'steered' as const, interruptedTurnIds: [], declinedAskIds: declined, ...named, ...messageOrigin(from) };
+    const data = { input: text, ifBusy: from?.ifBusy ?? 'steer', delivery: 'steered' as const, interruptedTurnIds: [], declinedAskIds: declined, ...named, ...messageOrigin(from), ...aside(mentioned) };
     const seq = this.received(data, this.turnId(), actor, from);
     this.steers.push({ actor, seq });
     return seq;

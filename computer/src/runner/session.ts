@@ -23,7 +23,7 @@ import { bashDetails, editStats, HIDDEN_TOOLS, fmtBytes, fmtStatus, summarizeOut
 import { gitDiff } from '../workspace.js';
 import { sessionNames } from './spec-view.js';
 import type { Attachment } from './attachments.js';
-import { labelled, type Mentioned } from './names.js';
+import { addresses, labelled, type Mentioned } from './names.js';
 import { log } from '../log.js';
 import type { PermissionMode } from '../protocol.js';
 import { attends, fromOther, senderOf } from './not-the-persons.js';
@@ -121,7 +121,7 @@ export class Session {
   private streamedText = false;
   readonly notes = new LateNotes(() => this.busy, (t) => ((this.pending = true), Effect.runSync(this.ensureHarness().send({ text: t, attachments: [] }, 'steer')))); // no person's message: unrecorded
   readonly sendFile: FileSender; // send_file and `calvin-send-file` (the runner serves it): one limit for both
-  readonly postCard = cardSender((text, blocks) => this.below(async (b) => void (await b, await this.thread.post(text, blocks))), (b) => this.hooks.secrets?.foundIn(b), (at) => this.hooks.turns?.cardPosted(at));
+  readonly postCard = cardSender({ slack: () => (this.thread.slack ? (text, blocks) => this.below(async (b) => void (await b, await this.thread.post(text, blocks))) : undefined), log: () => this.hooks.api?.cards, display: (s) => this.display.whole(s), leaks: (b) => this.hooks.secrets?.foundIn(b), posted: (at) => this.hooks.turns?.cardPosted(at) });
 
   constructor(
     public info: SessionInfo,
@@ -201,10 +201,10 @@ export class Session {
     // What the model reads; the log keeps the text as sent.
     const person = !senderOf(from?.actor);
     const input = () => (from?.sender ? fromOther(from.sender, text, this.hooks.start?.speaker(from.actor)) : text); // read once `start` is
-    if (await replyToPrompts(this, input(), userId ?? '', from, (declined) => this.hooks.api?.replied(text, userId, declined, from) ?? 0)) return void (person && this.silence.joined());
+    if (await replyToPrompts(this, input(), userId ?? '', from, (declined) => this.hooks.api?.replied(text, userId, declined, from, mentioned) ?? 0)) return void (person && this.silence.joined());
     // `!! text` is Esc + type: stop what's running, then redirect. The API records the message before the harness stops.
     const stopping = urgent && this.busy;
-    if (stopping) this.hooks.api?.sent(text, userId, false, from);
+    if (stopping) this.hooks.api?.sent(text, userId, false, from, mentioned);
     if (stopping) await (this.hooks.turns?.interrupting('interrupted'), this.stopTurn());
     await start;
     if (!stopping && this.busy) this.rotate();
@@ -212,13 +212,13 @@ export class Session {
     const body = this.notes.with(this.hooks.start?.before(input(), mentioned === false, () => this.hooks.api?.earlier() ?? '') ?? input());
     this.used = true;
     if (this.busy) this.pending = true;
-    if (!stopping) this.hooks.api?.sent(text, userId, this.busy && !urgent, from);
+    if (!stopping) this.hooks.api?.sent(text, userId, this.busy && !urgent, from, mentioned);
     // Mid-turn messages land at the next tool boundary, like Claude Code's queue.
     Effect.runSync(h.send({ text: body, attachments: atts }, this.busy && !urgent ? 'steer' : 'queue', from?.turnId));
     this.hooks.turns?.pushed(this.busy && !urgent, person ? 'person' : 'agent', from?.turnId);
     this.silence.sent(attends(from?.actor, { first: this.fresh && !this.turnStart, actor: this.hooks.work?.role()?.name === 'actor' }), this.busy && !urgent, mentioned === false);
     if (this.busy) return void (person && !urgent && this.heldSteer.arm());
-    this.addressed = mentioned === undefined || mentioned === true;
+    this.addressed = addresses(mentioned);
     this.beginTurn();
     // An addressed turn's message opens now, before the model answers (work 068); a steer's output follows its turn's.
     if (this.addressed) this.timeline.open();
