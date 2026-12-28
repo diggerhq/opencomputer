@@ -185,6 +185,25 @@ describe('thread snapshots (work 183)', () => {
     expect(odd.calls).toEqual([]);
   });
 
+  it('copies a snapshot from before turns.json held them to the bucket, once, and never over a newer one', async () => {
+    const [snap, head, base] = ['a'.repeat(40), 'd'.repeat(40), 'b'.repeat(40)];
+    const urls = async (_p: string, _t: string, o?: string) => ({ putUrl: `https://t3/${o ?? 'claude.tar.gz'}`, getUrl: `https://t3/${o ?? 'claude.tar.gz'}` });
+    const answer = async (_n: number, script: string) =>
+      script === 'ws-snapshot.sh' ? `1\tok\t${snap}\t${head}\tsp/k\t0\t${base}\n2\tok\tnone\t-\t-\t0\t-\n` : 'history\tok\t1\nturn\tok\t1\tbQ==\n';
+    const bucket = fakeBucket();
+    const { s } = setup(answer, urls, undefined, bucket);
+    await s.turnEnded('r1');
+    // as the release before left it: the count and manifest, no repositories
+    bucket.turns = JSON.stringify({ turn: 1, manifest: 'bQ==' });
+    expect(await s.backfill()).toBe(1);
+    expect(JSON.parse(bucket.turns)).toMatchObject({ turn: 1, manifest: 'bQ==', repos: { alpha: { snapshot: snap, base, branch: 'sp/k' } } });
+    expect(await s.backfill()).toBe(0);
+    // another computer ran turn 2 since: its bucket is left as it is
+    bucket.turns = JSON.stringify({ turn: 2 });
+    expect(await s.backfill()).toBe(0);
+    expect(JSON.parse(bucket.turns)).toEqual({ turn: 2 });
+  });
+
   it('does not verify a thread whose history was not saved', async () => {
     const urls = async () => ({ putUrl: 'https://t3/put', getUrl: 'https://t3/get' });
     const { s } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\tbbb\n2\tok\tabd\tdef\tsp/k\t0\tbbb\n' : script === 'ws-history.sh' ? 'history\tfailed\tupload: HTTP 500\n' : 'alpha\tok\nbeta\tok\n'), urls);

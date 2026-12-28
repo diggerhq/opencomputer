@@ -32,7 +32,7 @@
 // - A failed snapshot is logged and recorded as failed, never thrown: a turn
 //   does not wait for it, and the next turn's tries again.
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { log } from '../../log.js';
 import { storageNames } from '../../workspaces/clones.js';
@@ -455,7 +455,57 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
     })();
   }
 
+  /**
+   * Once at start: each thread's last snapshot here into the bucket's `turns.json` where it has none, as a turn before
+   * this release did not write it there: a thread whose data disk is deleted restores its worktrees all the same. A
+   * thread whose bucket is further on than this host, or that is snapshotting, is left to its turns. Never rejects.
+   */
+  async function backfill(): Promise<number> {
+    if (!d.history) return 0;
+    let n = 0;
+    let people: string[] = [];
+    try {
+      people = readdirSync(d.dir);
+    } catch {
+      return 0;
+    }
+    for (const person of people) {
+      let files: string[] = [];
+      try {
+        files = readdirSync(path.join(d.dir, person)).filter((f) => f.endsWith('.json'));
+      } catch {
+        continue;
+      }
+      for (const f of files) {
+        const thread = f.slice(0, -'.json'.length);
+        try {
+          const s = JSON.parse(readFileSync(path.join(d.dir, person, f), 'utf8')) as SnapshotState;
+          const repos = bucketRepos(s.repos);
+          if (!repos || s.person !== person) continue;
+          const there = await readTurns(person, thread);
+          if (there.repos || there.turn > (s.turn ?? 0) || busy(s)) continue;
+          await writeTurns(person, thread, { ...there, ...(there.manifest === undefined && s.manifest !== undefined && { manifest: s.manifest }), repos });
+          n++;
+        } catch (e) {
+          log.warn(`snapshot of thread ${thread} (${person}) not copied to the bucket: ${(e as Error)?.message ?? e}`);
+        }
+      }
+    }
+    if (n) log.info(`snapshots: ${n} threads' last snapshot copied to the bucket`);
+    return n;
+  }
+
+  /** A snapshot of the thread is running on this host. */
+  function busy(s: Thread): boolean {
+    for (const id of running.keys()) {
+      const r = d.records.get(id);
+      if (r && r.person === s.person && r.key === s.key) return true;
+    }
+    return false;
+  }
+
   return {
+    backfill,
     verify,
     /** The last snapshot of this person's thread, or undefined when none ran. */
     last: (person: string, key: string) => read({ person, key }),
