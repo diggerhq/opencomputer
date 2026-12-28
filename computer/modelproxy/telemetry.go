@@ -188,6 +188,12 @@ func (p *Proxy) requestEvent(st *reqState, r *http.Request, now time.Time, abort
 	case st.resp.completed.Load():
 		// A client may hang up once it has read response.completed: the request is done, not cancelled.
 		e.Outcome = "completed"
+	case st.resp.streamError() != "":
+		// The upstream answered 200, then sent an error in the stream; a client that hangs up on it did not cancel.
+		e.Outcome, e.ErrorType = "failed", "provider_error"
+		if st.resp.streamError() == streamRateLimited {
+			e.ErrorType = "provider_rate_limited"
+		}
 	case st.cancelled.Load() || st.clientErr.Load() || r.Context().Err() != nil:
 		e.Outcome = "cancelled"
 	case st.transportErr != "":
@@ -224,6 +230,9 @@ func (p *Proxy) requestEvent(st *reqState, r *http.Request, now time.Time, abort
 	}
 	if wh, fo := st.wroteHeaders.Load(), st.resp.firstOutput.Load(); wh != 0 && fo >= wh {
 		data["first_output_ms"] = ms(time.Duration(fo - wh))
+	}
+	if c := st.resp.streamError(); c != "" {
+		data["stream_error"] = c
 	}
 	if t := st.resp.serviceTier(); t != "" {
 		data["service_tier"] = t

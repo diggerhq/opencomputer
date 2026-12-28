@@ -137,14 +137,14 @@ Rules that hold:
 
 | `name` | When | `data` |
 |---|---|---|
-| `model.request` | A request that reached the upstream, once it ends. | `route`, `stream`, `swapped`, `status`, `key`, `conn_wait_ms`, `conn_reused`, `overhead_us`, `ttfb_ms`; on a `responses` route `first_output_ms`, `service_tier`; over a WebSocket `transport`, `responses`, `closed`, `prewarm` |
+| `model.request` | A request that reached the upstream, once it ends. | `route`, `stream`, `swapped`, `status`, `key`, `conn_wait_ms`, `conn_reused`, `overhead_us`, `ttfb_ms`; on a `responses` route `first_output_ms`, `service_tier`; on an event stream that carried an `error` event or `response.failed`, `stream_error` (`rate_limited`, `overloaded` or `other`); over a WebSocket `transport`, `responses`, `closed`, `prewarm` |
 | `model.held` | A request that waited for its caller's bind. | `held_ms`, `released` (`bound`, `timeout`) |
 | `model.denied` | A refusal, at most one per caller and reason every 10 s. | `reason` (the table above), `route`, `suppressed` |
 | `model.binding` | A bind, a change of credential, a release, a refused bind. | `action` (`bind`, `swap`, `release`, `refused`), `caller`, `mode`, `key`; `code` when refused |
 | `model.pool` | Every minute, per profile with traffic. | `open_conns`, `idle_conns`, `active_streams`, `idle_pool_miss`, `dials`; on the first profile also `bindings`, `dropped_messages` |
 | `model.proxy_started` | At start. | `version`, `bindings` |
 
-`outcome` is `completed`, `failed`, `cancelled` or `timed_out`; `error_type` is `provider_error`, `provider_rate_limited`, `timeout`, `socket`, `websocket` or `concurrency`.
+`outcome` is `completed`, `failed`, `cancelled` or `timed_out`; `error_type` is `provider_error`, `provider_rate_limited`, `timeout`, `socket`, `websocket` or `concurrency`. A 200 whose event stream then carries an error is `failed` (`provider_rate_limited` for a rate limit, else `provider_error`), also when the client hangs up after it.
 
 ## Who is calling
 
