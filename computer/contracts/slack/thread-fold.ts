@@ -14,10 +14,11 @@
 // Each part is proven against the recorded fixtures before the next is added
 // (src/runner/replay/fold.test.ts says which are equal today).
 //
-// Folded so far: reply text, step cards, thinking cards, the close and its
-// footer, a message that rotates, the session's status. Not yet: the history
-// fold, asks, background agents, files, cards, notes, a compaction's card, a
-// turn no person is in (it is shown as it comes here, never withheld).
+// Folded so far: reply text, step cards, thinking cards, a long turn's
+// history, the close and its footer, a message that rotates, the session's
+// status. Not yet: asks, background agents, files, cards, notes, a
+// compaction's card, a turn no person is in (it is shown as it comes here,
+// never withheld).
 //
 // Invariants:
 // - every id it mints is numbered in the order of its inputs, and a message is
@@ -28,8 +29,9 @@
 //   close waits for the close before it, so the thread reads in turn order;
 // - a call's outcome is an input like any other: nothing here waits.
 
+import { historyBlocks, summarize } from './history.js';
 import { taskKey } from './message-render.js';
-import { type Block, endsWithText, type Input as WriterInput, type Intent, isEmpty, isFull, openTasks, step as write, type Task, type Writer, writer } from './message-writer.js';
+import { type Block, cards, endsWithText, type Input as WriterInput, type Intent, isEmpty, isFull, openTasks, step as write, type Task, type Writer, writer } from './message-writer.js';
 import { type Held, held, show, SILENT, unmarked } from './silent.js';
 import { fmtDuration, isThinking, OPENING, rollup, tail } from './step-cards.js';
 import { bashDetails, editStats, fmtStatus, HIDDEN_TOOLS, NOT_WORK, POST_CARD_TOOL, SEND_FILE_TOOL, summarizeOutput, todoDetails, toolTitle } from './tool-titles.js';
@@ -138,6 +140,18 @@ interface Job {
   phase: 'queued' | 'closing' | 'deleting' | 'active' | 'processing';
 }
 
+/**
+ * Earlier messages of a long turn, folded into one grey block (the runner's
+ * History). The first folded message is edited into the history; later ones
+ * are deleted and their lines added. One message at a time: its close, then
+ * its delete, then the history's update.
+ */
+interface Past {
+  ts?: string;
+  lines: string[];
+  queue: { msg: string; ts?: string; phase: 'closing' | 'closed' | 'deleting' | 'updating' }[];
+}
+
 interface Timer {
   due: number;
   kind: 'write' | 'think' | 'tick';
@@ -154,8 +168,10 @@ export interface Fold {
   /** Calls and ids minted so far. */
   n: number;
   minted: number;
+  /** A live message that does not end with text and holds this many step cards is folded before more text is written. */
+  foldAt: number;
   /** Who hears of a call's outcome. */
-  out: Record<string, { message?: string; job?: number }>;
+  out: Record<string, { message?: string; job?: number; past?: number }>;
   timers: Timer[];
   msgs: Record<string, Msg>;
   /** The live message. */
@@ -180,13 +196,17 @@ export interface Fold {
   thinking: Record<string, Thinking>;
   closer: Job[];
   jobs: number;
+  /** Histories with calls still to make, and the turn's current one. */
+  pasts: Record<string, Past>;
+  past?: number;
 }
 
-export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: number }): Fold {
+export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: number; foldAt?: number }): Fold {
   return {
     session: o.session,
     streaming: o.streaming ?? true,
     flushMs: o.flushMs ?? 600,
+    foldAt: o.foldAt ?? 4,
     n: 0,
     minted: 0,
     out: {},
@@ -207,6 +227,7 @@ export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: 
     thinking: {},
     closer: [],
     jobs: 0,
+    pasts: {},
   };
 }
 
@@ -246,7 +267,7 @@ export function step(f: Fold, i: FoldInput): FoldOut {
 
 type Body = { to: 'message'; message: string; intent: Intent; status?: Status } | { to: 'session'; status: Status };
 
-function call(c: Ctx, body: Body, heardBy?: { message?: string; job?: number }) {
+function call(c: Ctx, body: Body, heardBy?: Fold['out'][string]) {
   const f = c.f;
   const n = ++f.n;
   const person = body.to === 'message' ? f.msgs[body.message]?.person : f.person;
@@ -335,6 +356,7 @@ function sweep(f: Fold) {
   for (const m of Object.values(f.msgs)) {
     if (m.w.settled === undefined || m.w.call || m.name === f.seg) continue;
     if (f.closer.some((j) => j.msg === m.name)) continue;
+    if (Object.values(f.pasts).some((p) => p.queue.some((q) => q.msg === m.name && q.phase === 'closing'))) continue;
     drop(f, m.name);
   }
 }
@@ -345,6 +367,7 @@ function rotate(c: Ctx) {
   if (opening(f)) closeRun(c); // an unclaimed `Started` card is done, not "continues below"
   const m = live(f);
   f.seg = undefined;
+  leavePast(f); // what follows sits below a user message or prompt
   if (!m) return;
   if (isEmpty(m.w)) return drop(f, m.name);
   // Running steps continue in the next message; don't leave spinners behind.
@@ -462,6 +485,7 @@ function emit(c: Ctx, text: string, end = false) {
   if (!t) return;
   if (t.trim()) f.turn.spoke = true;
   closeRun(c);
+  maybeFold(c);
   feed(c, into(c), { type: 'text', delta: t });
 }
 
@@ -500,6 +524,7 @@ function endTurn(c: Ctx, failure?: string) {
   f.tools = {};
   const m = live(f);
   f.seg = undefined;
+  leavePast(f);
   f.busy = false;
   if (silent) return queue(c, { kind: 'discard', ...(m ? { msg: m.name } : {}) });
   const footer = (reason ? `⏹ ${reason} · ` : '') + fmtStatus({ ...f.session, durMs: c.at - t.start, ctxTokens: f.ctxTokens });
@@ -534,6 +559,7 @@ function begin(c: Ctx, j: Job) {
 
 /** A message's close is through. `stopped`: a stream was stopped, and carried the session's status. */
 function closed(c: Ctx, m: Msg, stopped: boolean) {
+  if (folded(c, m)) return;
   const j = c.f.closer[0];
   if (!j || j.msg !== m.name || j.phase !== 'closing') return; // a rotated message: nothing follows
   if (j.kind === 'finish') return status(c, j, stopped);
@@ -571,6 +597,7 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' }>) {
   if (!who) return;
   delete f.out[`c${i.call}`];
   const head = f.closer[0];
+  if (who.past !== undefined) return pastLanded(c, who.past, i.type === 'done');
   if (who.job !== undefined) {
     if (!head || head.id !== who.job) return;
     return head.phase === 'active' ? working(c, head) : finished(c, head);
@@ -579,6 +606,79 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' }>) {
   if (!m) return;
   feed(c, m, i.type === 'done' ? { type: 'done', ...(i.ts === undefined ? {} : { ts: i.ts }) } : { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }), ...(i.message === undefined ? {} : { message: i.message }) });
   if (head && head.msg === m.name && head.phase === 'deleting' && !m.w.call) status(c, head, false);
+}
+
+// ---- the turn's history (the runner's History and maybeFold) ----
+
+/**
+ * New narration is starting after the live message already holds `foldAt`
+ * cards: fold that message into the turn's compact history and continue in a
+ * fresh one, so a long turn never shows more than a few steps at once.
+ */
+function maybeFold(c: Ctx) {
+  const f = c.f;
+  const m = live(f);
+  if (!m || endsWithText(m.w) || openTasks(m.w).length || cards(m.w) < f.foldAt) return;
+  f.seg = undefined;
+  f.run = undefined; // the run's card belongs to a message that is going away
+  if (f.past === undefined) f.pasts[(f.past = ++f.jobs)] = { lines: [], queue: [] };
+  const p = f.pasts[f.past];
+  p.lines.push(...summarize(m.w.items));
+  p.queue.push({ msg: m.name, phase: 'closing' });
+  feed(c, m, { type: 'close' });
+}
+
+/** The turn's history takes no more messages; it stays until its calls are through. */
+function leavePast(f: Fold) {
+  const id = f.past;
+  f.past = undefined;
+  if (id !== undefined && !f.pasts[id]?.queue.length) delete f.pasts[id];
+}
+
+/** A folded message's close is through. */
+function folded(c: Ctx, m: Msg) {
+  for (const [id, p] of Object.entries(c.f.pasts)) {
+    const q = p.queue.find((x) => x.msg === m.name && x.phase === 'closing');
+    if (!q) continue;
+    q.phase = 'closed';
+    if (m.w.ts) q.ts = m.w.ts;
+    pastNext(c, Number(id));
+    return true;
+  }
+  return false;
+}
+
+/** The history's next call: the delete of a later message, then the update with the lines as they are now. */
+function pastNext(c: Ctx, id: number) {
+  const f = c.f;
+  const p = f.pasts[id];
+  for (let q = p?.queue[0]; p && q; q = p.queue[0]) {
+    if (q.phase !== 'closed') return; // its close, or a call of its own, is out
+    if (!q.ts) {
+      p.queue.shift(); // never posted: nothing to fold into
+      continue;
+    }
+    if (!p.ts) {
+      p.ts = q.ts;
+      q.phase = 'updating';
+      return call(c, { to: 'message', message: q.msg, intent: { op: 'update', ts: p.ts, blocks: historyBlocks(p.lines) } }, { past: id });
+    }
+    q.phase = 'deleting';
+    return call(c, { to: 'message', message: q.msg, intent: { op: 'delete', ts: q.ts } }, { past: id });
+  }
+  if (p && f.past !== id) delete f.pasts[id];
+}
+
+function pastLanded(c: Ctx, id: number, ok: boolean) {
+  const p = c.f.pasts[id];
+  const q = p?.queue[0];
+  if (!p || !q) return;
+  if (q.phase === 'deleting' && ok) {
+    q.phase = 'updating';
+    return call(c, { to: 'message', message: q.msg, intent: { op: 'update', ts: p.ts!, blocks: historyBlocks(p.lines) } }, { past: id });
+  }
+  p.queue.shift(); // through, or failed: the next message's fold goes on
+  pastNext(c, id);
 }
 
 // ---- steps and their runs (the runner's timeline.ts) ----
