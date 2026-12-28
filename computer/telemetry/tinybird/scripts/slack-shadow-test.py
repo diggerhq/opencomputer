@@ -161,5 +161,20 @@ apart = [e | {"surface": "slack", "session_key": "cs_1"} for e in (started("tn_a
 same("runner rows by session, writer rows by thread: one turn, both sides", turns(apart), {"warm": (1, 0, 0)})
 same("and its call is compared", sorted((r["measure"], r["split"], r["n"], r["p50"]) for r in measures(apart) if r["measure"] == "ready_lag"),
      [("ready_lag", "text", 1, 30)])
+# Conflicting session evidence must survive as two one-sided turns. A replay or
+# redelivery can reuse the message's public id without a new hash collision.
+identified = apart[-1] | {"gateway_session_id": "cs_1"}
+other = identified | {"gateway_session_id": "cs_2"}
+split = {"warm": (1, 1, 0), "unknown": (1, 0, 1)}
+same("writer names another session", turns(apart[:2] + [other], **begin), split)
+same("session-keyed writer also rejects another session", turns(apart[:2] + [apart[-1] | {"session_key": "cs_2"}], **begin), split)
+same("session-keyed writer matches its runner", turns(apart[:2] + [identified | {"session_key": "cs_1"}]), {"warm": (1, 0, 0)})
+second = [e | {"session_key": "cs_2", "event_id": "other_" + e["event_id"]} for e in apart[:2]]
+same("one writer for two sessions cannot cover both", turns(apart[:2] + second + [identified], **begin), {"warm": (2, 1, 0)})
+same("no session on a writer leaves ambiguous calls unmatched", turns(apart + second, **begin), {"warm": (2, 2, 0), "unknown": (1, 0, 1)})
+legacy = [e | {"session_key": KEY} for e in apart[:2]]
+same("legacy thread key with an identified writer", turns(legacy + [identified]), {"warm": (1, 0, 0)})
+same("different legacy thread cannot pair", turns(legacy + [identified | {"session_key": "T1:C2:3.4"}], **begin), split)
+same("telemetry redelivery contributes only once", turns(apart + apart), {"warm": (1, 0, 0)})
 print(f"{failed} FAILED" if failed else "all passed")
 sys.exit(1 if failed else 0)
