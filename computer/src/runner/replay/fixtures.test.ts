@@ -204,6 +204,19 @@ const scenarios: Record<string, Scenario> = {
       await pass(3000);
     },
   },
+  // An edited message that waits is written once, and again only when it changed; a refused edit is made again at the next flush.
+  'edit-idle': {
+    script: (m, _a, nth) => (m === 'chat.startStream' ? { error: 'missing_scope' } : m === 'chat.update' && nth === 1 ? { error: 'ratelimited' } : undefined),
+    async run({ T, stream, pass, send }) {
+      send('why is the build red?'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', ...words(12)));
+      await pass(10000);
+      await stream(80, ...T.text('1', ...words(6, 'more')));
+      await pass(10000);
+      await stream(80, ...T.text('2', ...words(6, 'last')), T.done());
+      await pass(3000);
+    },
+  },
   'stream-refused-once': {
     script: (m, _a, nth) => (m === 'chat.startStream' && nth === 1 ? { error: 'internal_error' } : undefined),
     async run({ T, stream, pass, send }) {
