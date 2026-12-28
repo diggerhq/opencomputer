@@ -1544,8 +1544,8 @@ describe("a session's thread writer (design 029, S6)", () => {
   });
 
   const erased = { rows: ["retired"], alarm: null };
-  const until = async (done: () => Promise<boolean>) => {
-    for (let i = 0; i < 200; i++) {
+  const until = async (done: () => Promise<boolean>, tries = 200) => {
+    for (let i = 0; i < tries; i++) {
       if (await done()) return;
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
@@ -1555,11 +1555,13 @@ describe("a session's thread writer (design 029, S6)", () => {
   /**
    * Everything owed is due and has been sent. Every `add` arms the object's alarm for at once, so its own alarm may be
    * under way when this one is asked for, which then finds none to run and returns before the calls are answered.
+   * Waited for under a second: a try that fails here is not made again sooner (two seconds at the least), so a later
+   * try cannot pass for this one.
    */
   const alarmed = async (org: string, call: string) => {
     await inSlack(org, (exec) => (exec("UPDATE _owed SET at = 0"), exec("UPDATE _alarm SET at = 0")));
     await runDurableObjectAlarm(slackOf(org));
-    await until(async () => (await owedOf(org, call)).length === 0);
+    await until(async () => (await owedOf(org, call)).length === 0, 80);
   };
   const notice = (org: string, key: string) => slackOf(org).notify({ kind: "refused", threadKey: key, person: "slack:T1:U1", code: "computer_unavailable" });
 
