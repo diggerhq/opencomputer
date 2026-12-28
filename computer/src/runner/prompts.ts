@@ -132,6 +132,7 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
         : name === POST_THREAD_TOOL
           ? 'Claude wants to post in another thread'
         : (ask.title ?? `Claude wants to use ${name}`);
+  const description = ask.description ?? ask.reason;
   const preview = previewFor(name, host.display.input(input), host.info.cwd); // filtered before it is cut
   const buttons: { text: string; value: string; style?: 'primary' | 'danger' }[] = isPlan
     ? [
@@ -149,12 +150,12 @@ export async function permissionPrompt(host: PromptHost, name: string, input: Re
         { text: 'Deny', value: 'deny', style: 'danger' },
       ];
   const head: KnownBlock[] = [
-    { type: 'section', text: { type: 'mrkdwn', text: `*${title}*${(ask.description ?? ask.reason) ? `\n${ask.description ?? ask.reason}` : ''}` } },
+    { type: 'section', text: { type: 'mrkdwn', text: `*${title}*${description ? `\n${description}` : ''}` } },
     ...(preview ? [{ type: 'markdown', text: preview } as KnownBlock] : []),
   ];
   const api = relay();
   const tracked = host.asks?.open(
-    { kind: 'approval', approval: { toolName: name, callId: ask.id, input: input as never, title, alwaysAllows: isPlan ? (bypass ? null : 'acceptEdits') : ask.canRemember ? name : null } },
+    { kind: 'approval', approval: { toolName: name, callId: ask.id, input: input as never, title, ...(description ? { description } : {}), alwaysAllows: isPlan ? (bypass ? null : 'acceptEdits') : ask.canRemember ? name : null } },
     api.resolve,
   );
   const pid = tracked?.id ?? local; // the ask's id, so a button names its ask (work 118, section 40.11)
@@ -301,6 +302,7 @@ export async function questionPrompt(
     {
       kind: 'question',
       question: {
+        callId: toolUseID,
         questions: qs.map((q, i) => ({
           id: `q${i}`,
           header: String(q.header ?? 'Question'),
@@ -322,18 +324,19 @@ export async function questionPrompt(
   return new Promise<GateDecision>((resolve) => {
     let done = false;
     const redraw = (final: boolean) => host.thread.update(ts, 'Question', render(final), 'update question');
+    /** Question `i` as the ask records its answer. */
+    const answered = (q: { question: string; options?: { label?: unknown }[] }, i: number) => {
+      const a = answers[q.question];
+      const opt = q.options?.some((o) => o.label === a);
+      return { questionId: `q${i}`, choices: a && opt ? [a] : [], text: a && !opt ? a : null };
+    };
     const finish = async (res: GateDecision, note = 'cancelled', as?: AskStatus, reply?: Reply, said = '') => {
       if (done) return;
       done = true;
       prompts.delete(pid);
       if (host.openPrompt === pid) host.openPrompt = undefined;
       const status = as ?? (res.behavior === 'allow' ? 'answered' : 'interrupted');
-      const given = qs.map((q, i) => {
-        const a = answers[q.question];
-        const opt = q.options?.some((o: { label?: unknown }) => o.label === a);
-        return { questionId: `q${i}`, choices: a && opt ? [a] : [], text: a && !opt ? a : null };
-      });
-      const closing = status === 'answered' ? { answers: given } : status === 'declined' ? { message: said, messageSeq: reply?.messageSeq ?? 0 } : null;
+      const closing = status === 'answered' ? { answers: qs.map(answered) } : status === 'declined' ? { message: said, messageSeq: reply?.messageSeq ?? 0 } : null;
       tracked?.close(status, closing, reply?.by ?? lastUser);
       resolve(res);
       const summary = Object.values(answers).join(' · ');
@@ -348,7 +351,10 @@ export async function questionPrompt(
       if (!q || answers[q.question]) return;
       answers[q.question] = value;
       if (qs.every((x) => answers[x.question])) await finish({ behavior: 'allow', updatedInput: { ...input, answers } }, undefined, undefined, reply);
-      else await redraw(false);
+      else {
+        tracked?.update({ answers: qs.map(answered).filter((g) => g.choices.length || g.text) }, lastUser);
+        await redraw(false);
+      }
     };
     prompts.set(pid, {
       session: host,

@@ -50,7 +50,8 @@ import type { Attachment } from '../attachments.js';
 import type { AskAnswer } from './asks.js';
 import { mayAnswer, prompts } from '../prompts.js';
 import { senderOf } from '../not-the-persons.js';
-import { type IfBusy, messageOrigin, type SentFrom, Tap } from './tap.js';
+import { messageOrigin } from './received.js';
+import { type IfBusy, type SentFrom, Tap } from './tap.js';
 import type { ApiWrite } from './write-events.js';
 import { WRITES } from '../../api/schema-methods.js';
 
@@ -390,8 +391,7 @@ export class SessionApi implements Writer {
 
   /** The running turn is stopping: `cancelling` now, cancelled `forced` if the harness has not stopped in FORCE_CANCEL_MS. */
   private cancelling(turnId: string, reason: 'interrupted' | 'withdrawn', actor: Actor) {
-    this.tap.cancelling ??= reason; // a Slack `!!` may have set it: the turn still goes `cancelling` and is forced
-    if (this.log.fold.turn(turnId)?.status !== 'cancelling') this.log.append('turn.status_changed', { from: 'running', to: 'cancelling' }, { turnId, actor });
+    this.tap.stopping(actor, reason);
     if (this.forcing === turnId) return; // armed by an earlier interrupt: its 10 s stand
     this.forcing = turnId;
     clearTimeout(this.forceTimer);

@@ -131,6 +131,30 @@ const scenarios: Record<string, Scenario> = {
       await pass(3000);
     },
   },
+  'question-partial': {
+    async run({ T, stream, pass, send, gate, press }) {
+      send('set up the database'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', 'Two things first.'), ...T.tool('tu_q', 'AskUserQuestion', {}), ...T.tool('tu_1', 'Bash', { command: 'ls' }), T.result('tu_1', 'ok'));
+      const options = (...labels: string[]) => labels.map((label) => ({ label }));
+      gate('AskUserQuestion', { questions: [{ question: 'Which database?', header: 'Database', options: options('Postgres', 'SQLite') }, { question: 'Which region?', header: 'Region', options: options('Europe', 'US') }] }, 'tu_q', 'question');
+      await pass(2000);
+      press('0.1', 'U2'), await pass(2000);
+      send('the one nearest to Lisbon'), await pass(1000);
+      await stream(80, T.result('tu_q', 'SQLite, nearest to Lisbon'), start, T.first(), ...T.text('0', 'SQLite, in Europe.'), T.done());
+      await pass(3000);
+    },
+  },
+  'approval-stopped': {
+    async run({ T, stream, pass, send, gate, command }) {
+      send('clean the build directory'), await pass(1000);
+      await stream(80, start, T.first(), ...T.text('0', 'I will remove it.'), ...T.tool('tu_1', 'Bash', { command: 'rm -rf build' }));
+      gate('Bash', { command: 'rm -rf build' }, 'tu_1', 'command', 'Removes every built file');
+      await pass(2000);
+      command('!stop'), await pass(500);
+      await stream(80, { t: 'turn_ended', reason: 'interrupted' });
+      await pass(3000);
+    },
+  },
   file: {
     async run({ T, stream, pass, send, file }) {
       send('show me the chart'), await pass(1000);

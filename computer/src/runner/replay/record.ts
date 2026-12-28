@@ -17,7 +17,7 @@ import type { GateKind, HarnessEvent } from '../harness/types.js';
 export type Act =
   | { act: 'platform'; text: string }
   | { act: 'send'; text: string; user: string; mentioned: boolean | 'inline' }
-  | { act: 'gate'; name: string; input: Record<string, unknown>; id: string; kind: GateKind }
+  | { act: 'gate'; name: string; input: Record<string, unknown>; id: string; kind: GateKind; description?: string }
   | { act: 'press'; value: string; user: string }
   | { act: 'file'; args: { path: string; comment?: string; title?: string }; callId: string }
   | { act: 'card'; spec: unknown; callId: string }

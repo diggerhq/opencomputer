@@ -36,7 +36,7 @@ export interface CommandHost {
   threadId: string;
   model: string;
   say(text: string): Promise<void>;
-  interrupt(): Promise<void>;
+  interrupt(by?: By): Promise<void>;
   stopAgents(): Promise<number>;
   setMode(mode: PermissionMode, by?: By): Promise<void>;
   updateContextBar(): Promise<void>;
@@ -53,7 +53,7 @@ export async function runCommand(s: CommandHost, cmd: string | undefined, arg: s
     case 'stop':
     case 'esc':
       if (/^agents?$/i.test(arg)) return stopAgents(s);
-      return s.interrupt();
+      return s.interrupt(user);
     case 'mode': {
       const mode = MODE_ALIASES[arg.toLowerCase()];
       if (!mode) return s.say(`modes: ${Object.keys(MODE_ALIASES).join(', ')}`);

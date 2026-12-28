@@ -89,9 +89,9 @@ export async function world(o: WorldOptions = {}) {
       tl.source({ act: 'send', text, user, mentioned });
       pending.push(sess.send(text, user, [], mentioned));
     },
-    gate(name: string, input: Record<string, unknown>, id: string, kind: GateKind) {
-      tl.source({ act: 'gate', name, input, id, kind });
-      t.gate(name, input, id, kind);
+    gate(name: string, input: Record<string, unknown>, id: string, kind: GateKind, description?: string) {
+      tl.source({ act: 'gate', name, input, id, kind, ...(description ? { description } : {}) });
+      t.gate(name, input, id, kind, true, description);
     },
     /** A button on the newest open prompt. Not `t.press`: that awaits the handler before time moves, and this client answers in time. */
     press(value: string, user = 'U1') {

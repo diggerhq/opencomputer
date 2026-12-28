@@ -201,7 +201,7 @@ export class Session {
     // What the model reads; the log keeps the text as sent.
     const person = !senderOf(from?.actor);
     const input = () => (from?.sender ? fromOther(from.sender, text, this.hooks.start?.speaker(from.actor)) : text); // read once `start` is
-    if (await replyToPrompts(this, input(), userId ?? '', from, (declined) => this.hooks.api?.replied(text, userId, declined, from, mentioned) ?? 0)) return void (person && this.silence.joined());
+    if (await replyToPrompts(this, input(), userId ?? '', from, (closes) => this.hooks.api?.replied(text, userId, closes, from, mentioned) ?? 0)) return void (person && this.silence.joined());
     // `!! text` is Esc + type: stop what's running, then redirect. The API records the message before the harness stops.
     const stopping = urgent && this.busy;
     if (stopping) this.hooks.api?.sent(text, userId, false, from, mentioned);
@@ -236,8 +236,8 @@ export class Session {
     return this.info.model ?? TIERS[this.kind.id].default;
   }
 
-  async interrupt() {
-    this.shadow.cancel();
+  async interrupt(by?: By) {
+    this.shadow.cancel(), this.hooks.api?.stopping(by);
     for (const p of [...prompts.values()]) if (p.session === this) await p.cancel();
     if (this.busy) await (this.hooks.turns?.interrupting('cancelled'), this.stopTurn());
   }

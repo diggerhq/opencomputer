@@ -56,6 +56,8 @@ export const EVENT_DATA = {
     interruptedTurnIds: Schema.Array(TurnId),
     /** The open asks a steer declined (each closes `declined`, its answer naming this event's seq); empty otherwise. */
     declinedAskIds: Schema.Array(AskId),
+    /** The question ask this message answered, typed as a reply in place of a press (it closes `answered` next). */
+    answeredAskId: Schema.optionalKey(AskId),
     /** A steer's own id, when its sender named one (`turns.send`'s `turnId`; the cloud's inbox entry): a redelivery of it is a duplicate. */
     messageId: Schema.optionalKey(TurnId),
     /** The message's attachments (work 126); empty when none. */
@@ -116,6 +118,8 @@ export const EVENT_DATA = {
   /** The agent posted a card (design 022 5.2). */
   'card.posted': Schema.Struct({ card: Card }),
   'ask.opened': Schema.Struct({ ask: Ask }),
+  /** A question ask with several questions got an answer to one and stays open: `ask.given` has every answer so far. */
+  'ask.updated': Schema.Struct({ ask: Ask }),
   'ask.closed': Schema.Struct({ ask: Ask }),
   'usage.recorded': Schema.Struct({
     model: NullString, inputTokens: Count, outputTokens: Count, reasoningTokens: Count, cachedTokens: Count, cacheWriteTokens: Count,
