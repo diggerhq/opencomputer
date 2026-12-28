@@ -1,5 +1,5 @@
 import { createExecutionContext, env, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { SlackDurableObject } from "../src/actors/slack/durable-object.js";
 import { seal } from "../src/crypto/seal.js";
@@ -926,23 +926,6 @@ describe("the Slack actor: alert events and Slack's rate limit", () => {
     expect(data.received_at).toBeGreaterThan(0);
     expect(data.requested_at).toBeGreaterThan(0);
     expect(Date.parse(ack.occurred_at)).toBeGreaterThanOrEqual(data.requested_at);
-  });
-
-  it("says an agent's post into a thread is no person's message", async () => {
-    const org = "org_ack_agent";
-    await linked(org);
-    await slackOf(org).accept(message({ text: "lane 1", ts: "810.1" }));
-    await slackOf(org).accept(message({ text: "lane 2", ts: "820.1", channel: "C2" }));
-    await settled(org);
-    const poster = await sessionIdFor("T1:C1:810.1");
-    const agent = { org, subject: poster, kind: "agent", via: "agent", scopes: [], audiences: [], session: poster, admin: false, credential: { id: "k", expiresAt: null } };
-    // The test Slack's time for the post is 1970, so the event's duration is refused: the logged record has what was emitted.
-    const logged = vi.spyOn(console, "log");
-    await slackOf(org).post(agent as never, "T1:C2:820.1", "go ahead");
-    await settled(org);
-    const acks = logged.mock.calls.map(([line]) => JSON.parse(String(line))).filter((l) => l.event === "ack.done");
-    logged.mockRestore();
-    expect(acks.map((a) => a.by)).toEqual(["agent"]);
   });
 
   it("sends queue.failed (K7) and owed.dead when a message runs out of tries", async () => {

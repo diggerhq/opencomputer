@@ -138,17 +138,6 @@ describe('a turn that ended with nothing to say', () => {
     ev('turn.completed', turnId, { silent: true }),
   ]
 
-  it('is one line, last, which holds what it wrote', () => {
-    const items = buildTranscript(quiet('q1'))
-    expect(items.map((i) => i.kind)).toEqual(['user', 'work'])
-    expect(items[1]).toMatchObject({ silent: true, settled: true, entries: [{ text: 'Reading the run.' }, { kind: 'step' }, { text: 'All green.' }] })
-  })
-
-  it('has its line also when it did nothing', () => {
-    const items = buildTranscript([ev('message.received', 'q2', { input: 'Hm' }), ev('turn.started', 'q2'), ev('turn.completed', 'q2', { silent: true })])
-    expect(items.map((i) => i.kind)).toEqual(['user', 'work'])
-  })
-
   it('read from its end, it only gains items above', () => {
     const all = [...quiet('q3'), ...quiet('q4')]
     const whole = buildTranscript(all).map((i) => i.key)

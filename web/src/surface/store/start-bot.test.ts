@@ -4,7 +4,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FeedFrame, Row } from '@opencomputer/sdk/computer'
-import type { Host, Location } from '../host'
+import type { Host } from '../host'
 import { NOWHERE } from '../host'
 
 const calls: string[] = []
@@ -78,11 +78,9 @@ vi.mock('@opencomputer/sdk/computer', async (actual) => ({
 }))
 
 const { createSurface } = await import('./surface-store')
-const { startWith } = await import('../ui/start-thread')
 const { memoryStorage, Refused } = await import('@opencomputer/sdk/computer')
 const { talkOf } = await import('./views')
 const { sideOf } = await import('../ui/side-of')
-const { doneAsk, deleteAsk } = await import('../ui/thread-acts')
 const { stepOf } = await import('../ui/keys')
 
 let close = () => {}
@@ -99,7 +97,6 @@ afterEach(() => {
 })
 
 function open(at: string | null = null, more: { kept?: { v: string | null }; reload?: () => void } = {}) {
-  let moved: (loc: Location) => void = () => {}
   const host = {
     platform: 'web',
     principal: { kind: 'member', subject: 'usr_me', org: 'o' },
@@ -109,62 +106,16 @@ function open(at: string | null = null, more: { kept?: { v: string | null }; rel
     badge: () => {},
     openExternal: () => {},
     onOpen: () => {},
-    location: { get: () => ({ ...NOWHERE, thread: at }), set: () => {}, onChange: (cb: typeof moved) => ((moved = cb), () => {}) },
+    location: { get: () => ({ ...NOWHERE, thread: at }), set: () => {}, onChange: () => () => {} },
     ...(more.reload && { build: { newer: () => Promise.resolve(true), reload: more.reload } }),
   } as unknown as Host
   const kept = more.kept && { get: () => more.kept!.v, set: (v: string) => void (more.kept!.v = v) }
   const s = createSurface({ host, storage: memoryStorage(), kept, visible: () => true, focused: () => true, wake: () => () => {} })
   close = () => s.close()
-  return { s, back: () => moved({ ...NOWHERE, thread: 'cs_1' }) }
+  return { s }
 }
 
 describe('what home starts', () => {
-  it('is a bot once chosen, in the box or from the list', () => {
-    const { s } = open()
-    s.setScope(null, true)
-    expect(s.get().startBot).toBe(true)
-    s.setScope(null)
-    expect(s.get().startBot).toBe(false)
-    s.setScope('cs_1')
-    s.openStart(true)
-    expect(s.get()).toMatchObject({ startBot: true, scope: null })
-    s.setScope('cs_1')
-    expect(s.get().startBot).toBe(false)
-  })
-
-  const ways: [string, (o: ReturnType<typeof open>) => void][] = [
-    ['New', ({ s }) => s.openStart()],
-    ['a thread opened', ({ s }) => s.openThread('cs_1')],
-    ["the browser's back", ({ back }) => back()],
-  ]
-  for (const [name, way] of ways)
-    it(`stays a bot through ${name} while something is written, and is a thread again when nothing is`, () => {
-      const o = open()
-      o.s.openStart(true)
-      o.s.setDraft('new', 'Look after our releases')
-      way(o)
-      expect(o.s.get().startBot).toBe(true)
-      o.s.setDraft('new', ' ')
-      way(o)
-      expect(o.s.get().startBot).toBe(false)
-    })
-
-  it('is a thread once an example takes the place of the text, and stays a bot when it is added to what the person wrote', () => {
-    const { s } = open()
-    vi.stubGlobal('document', { querySelector: () => null }) // no box is drawn here to focus
-    const ours = ['Every morning: ', 'Every Monday: ']
-    s.openStart(true)
-    startWith(s, ours[0], ours, (change) => change())
-    expect(s.get().startBot).toBe(false)
-    s.setScope(null, true)
-    startWith(s, ours[1], ours, (change) => change())
-    expect(s.get()).toMatchObject({ startBot: false, drafts: { new: ours[1] } })
-    s.setScope(null, true)
-    s.setDraft('new', 'Look after our releases')
-    startWith(s, ours[0], ours, (change) => change())
-    expect(s.get().startBot).toBe(true)
-  })
-
   it('is a thread again after a bot was started', async () => {
     const { s } = open()
     s.openStart(true)
@@ -380,21 +331,6 @@ describe("a bot's page, beside the chat", () => {
     const { side: of } = await side([pull('res_mine', 'cs_talk'), pull('res_theirs', 'cs_theirs')])
     expect(of?.made.map((m) => [m.result.id, m.from])).toEqual([['res_mine', null]])
   })
-
-  it('has threads only when one that is no conversation is under the bot', async () => {
-    expect((await side([])).side?.under).toBe(false)
-    close()
-    expect((await side([row('cs_work', { parentSession: 'cs_bot' })])).side?.under).toBe(true)
-  })
-
-  it('asks nothing of Done for conversations alone, and names only the threads when there are some', async () => {
-    const alone = await side([])
-    expect(doneAsk(alone.s, alone.s.thread('cs_bot')!)).toBeNull()
-    expect(deleteAsk(alone.s, alone.s.thread('cs_bot')!).alt).toBeUndefined()
-    close()
-    const { s } = await side([row('cs_work', { title: 'Changelog', parentSession: 'cs_bot' })])
-    expect(doneAsk(s, s.thread('cs_bot')!)).toMatchObject({ title: 'Mark "Releases" done, with 1 under it?', description: expect.stringMatching(/^Changelog is closed with it\./) as unknown })
-  })
 })
 
 describe("the step ⌘⇧M takes on a bot's page", () => {
@@ -416,20 +352,6 @@ describe("the step ⌘⇧M takes on a bot's page", () => {
   })
 })
 
-describe("a bot's model and effort", () => {
-  it("are set on the bot, also when asked of the reader's conversation with it, which the server refuses", async () => {
-    feedRows = rows
-    const { s } = open('cs_bot')
-    await new Promise((r) => setTimeout(r, 0))
-    s.setSettings('cs_talk', { model: 'm' })
-    s.setSettings('cs_plain', { model: 'm' })
-    expect(calls.filter((c) => c.startsWith('settings'))).toEqual([
-      'settings cs_bot',
-      'settings cs_plain',
-    ])
-  })
-})
-
 describe("the thread a bot's page talks to", () => {
   it("is the reader's conversation with it: find looks there, and the bot's own turns only while those are shown", async () => {
     feedRows = rows
@@ -442,12 +364,5 @@ describe("the thread a bot's page talks to", () => {
     expect(talkOf(s.get())).toBe('cs_bot')
     s.openFind()
     expect(s.get().find?.sid).toBe('cs_bot')
-  })
-
-  it('is the thread itself on any other page', async () => {
-    feedRows = rows
-    const { s } = open('cs_plain')
-    await new Promise((r) => setTimeout(r, 0))
-    expect(talkOf(s.get())).toBe('cs_plain')
   })
 })

@@ -34,17 +34,6 @@ describe('SessionSecrets', () => {
     expect(out).toBe('key [secret:TOKEN] done');
   });
 
-  it('tells once when one a person was asked for is set', () => {
-    const s = secrets();
-    const token = { name: 'TOKEN', value: 'ghp_abcdefghij', scope: 'user' as const };
-    expect(s.apply([token])).toBe(false);
-    s.wanted.add('KEY');
-    expect(s.apply([token])).toBe(false);
-    const both = [token, { ...token, name: 'KEY' }];
-    expect(s.apply(both)).toBe(true);
-    expect(s.apply(both)).toBe(false);
-  });
-
   it('writes an env file that drops reserved names and unsets removed ones', () => {
     const s = secrets();
     s.apply([

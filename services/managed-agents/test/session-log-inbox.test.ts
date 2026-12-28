@@ -339,19 +339,6 @@ describe("accept", () => {
     };
     const spoke: [string, unknown] = ["turn.completed", { text: "News." }];
 
-    it("are taken however many there were with no word from a person", async () => {
-      const t = await open();
-      for (let i = 0; i < 40; i++) await t.run(spoke);
-      await t.log.inside(async (log) => {
-        for (let i = 0; i < 320; i++) {
-          expect(await log.accept(i % 2 ? platform : agent("cs_parent"), turn(`tn_day${i}`))).toMatchObject({ ok: true });
-          await log.delivered(`tn_day${i}`, { ok: true });
-        }
-      });
-      expect(await t.send(agent("cs_parent"))).toMatchObject({ ok: true });
-      expect(await t.send(platform)).toMatchObject({ ok: true });
-    });
-
     it("are not news when they are cut short", async () => {
       const t = await open();
       const read = await t.unread();

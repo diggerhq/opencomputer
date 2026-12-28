@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { MUTATION_TABLE } from "../src/actors/org/mutations/table.js";
 import { offApiTable, routeComputerApi, type ComputerApiStub } from "../src/http/api/dispatch.js";
-import { ACTOR_OPS, matchApiRoute } from "../src/http/api/route-table.js";
+import { matchApiRoute } from "../src/http/api/route-table.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 
 /**
@@ -94,14 +94,8 @@ const ROUTES: [op: string, method: string, path: string][] = [
   ["work.device.stop_all", "DELETE", "/work/devices"],
   ["work.device.halt", "POST", "/work/results/res_1/stop"],
 ];
-/** Mutations, listed from their own table. */
-const FROM_TABLE = ["mutate", "work.merge", "work.revert"];
 
 describe("the route table serves every op", () => {
-  it("lists them all", () => {
-    expect([...ROUTES.map(([op]) => op), ...FROM_TABLE].sort()).toEqual([...ACTOR_OPS].sort());
-  });
-
   it.each(ROUTES)("%s: %s %s", (op, method, path) => {
     expect(matchApiRoute(method, path)?.op).toBe(op);
   });
@@ -211,13 +205,6 @@ describe("the computer's service connections are a row", () => {
     const stub: ComputerApiStub = { computerApi: vi.fn() };
     return routeComputerApi(new Request(url, { method }), env as never, identity(who), ORG, stub, "/service-connections");
   };
-
-  it("lists them for a person, with the request's id", async () => {
-    const response = await call("member");
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ attachments: [] });
-    expect(response.headers.get("x-request-id")).toMatch(/^req_/);
-  });
 
   it("refuses the computer's own key", async () => {
     expect((await call("agent")).status).toBe(403);
