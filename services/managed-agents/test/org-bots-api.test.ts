@@ -85,8 +85,7 @@ describe("a bot", () => {
   it("is made whole whichever way it is made: who made it one, its check-ins and its owner's conversation", async () => {
     const w = world();
     const plain = (await w.call("POST", "/sessions", {})).body.session.id;
-    // `bot` on a session goes when the app makes its bots by `POST /bots`.
-    const ids = [(await w.made()).id, (await w.call("POST", "/bots", { from: plain })).body.id, (await w.call("POST", "/sessions", { bot: true })).body.session.id];
+    const ids = [(await w.made()).id, (await w.call("POST", "/bots", { from: plain })).body.id];
     for (const id of ids) {
       const row = await w.store((sql) => sql.exec("SELECT bot, bot_by, checked_at, parent_session FROM session WHERE id = ?", id)[0]);
       expect(row).toEqual({ bot: 1, bot_by: `user:${ME}`, checked_at: expect.any(Number), parent_session: null });
@@ -94,8 +93,7 @@ describe("a bot", () => {
     }
     // Only one that was a thread before can be that again: a bot made new has no op to undo.
     expect(await w.store((sql) => sql.exec("SELECT session_id FROM op WHERE name = 'thread.bot'"))).toEqual([{ session_id: plain }]);
-    expect(error(await w.call("POST", "/sessions", { bot: true, input: "hi" }))).toEqual([409, "refused", "bot_input"]);
-    expect(error(await w.call("POST", "/sessions", { bot: true, parent: plain }))).toEqual([409, "refused", "not_top"]);
+    expect(error(await w.call("POST", "/sessions", { bot: true }))).toEqual([400, "invalid_request", "bot"]);
   });
 
   it("is read by an agent that sees it, and written to by people only", async () => {

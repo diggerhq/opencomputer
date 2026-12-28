@@ -103,7 +103,7 @@ function NewBox({ focus }: { focus: boolean }) {
       // eslint-disable-next-line jsx-a11y/no-autofocus
       autoFocus={focus}
       // Started from New, the thread takes its place: back is where the person was before.
-      onSend={(text) => void surface.start(text, { open: true, draftKey: 'new', bot, settings, replace: focus })}
+      onSend={(text) => void (bot ? surface.startBot(text, { settings, replace: focus }) : surface.start(text, { open: true, draftKey: 'new', settings, replace: focus }))}
       tools={
         <div data-start-as className="flex min-w-0 items-center gap-1">
           <StartAs />

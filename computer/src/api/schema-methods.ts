@@ -329,8 +329,6 @@ export const CreateSessionBody = Schema.Struct({
   metadata: Schema.optionalKey(Metadata),
   /** The thread it is started under; null: none. */
   parent: Schema.optionalKey(Schema.NullOr(SessionId)),
-  /** Start it as a bot: a top-level session that does not end. Not with `parent`. */
-  bot: Schema.optionalKey(Schema.Boolean),
   /** Who may use it; omitted: the organization's `apiAccessDefault`. `people` as member ids, WorkOS user ids or emails. */
   access: Schema.optionalKey(AccessBody),
 }).annotate({ identifier: 'CreateSessionBody' });

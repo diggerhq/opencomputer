@@ -25,6 +25,7 @@ const CODES: Record<string, string> = {
   unsupported_effort: 'that effort is not available for this model',
   unsupported_mode: 'that mode is not available',
   not_top: 'a bot stays at the top level',
+  bot_ended: 'the bot has ended',
   conflict: 'it changed meanwhile',
   not_found: 'it no longer exists',
   internal: 'something went wrong on our side',
