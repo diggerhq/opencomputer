@@ -22,7 +22,7 @@ import type { Entry, Fixture } from './record.js';
 
 const DIR = path.join(import.meta.dirname, 'fixtures');
 const READS = new Set(['conversations.info', 'users.info', 'auth.test']);
-const FOLDED = new Set((process.env.FOLDED ?? 'append-refused,approval,interrupted,multi-block,normal,paywall,question,requests,rotation,silent,steer-taken,stream-refused-once,stream-unavailable,tool-across-request,tool-only,unaddressed-spoken').split(','));
+const FOLDED = new Set((process.env.FOLDED ?? 'append-refused,approval,background-agent,interrupted,multi-block,normal,paywall,question,requests,rotation,silent,steer-taken,stream-refused-once,stream-unavailable,subagent-tools,tool-across-request,tool-only,unaddressed-spoken').split(','));
 /** The session the fixtures were recorded in (api/testing.ts). */
 const CWD = '/tmp/calvin-golden/work';
 /** Where the fixtures' session is in Slack: a thread, or a code channel. */
@@ -104,6 +104,9 @@ function run(fx: Fixture): Call[] {
   const told = fx.entries.flatMap((e) => ('in' in e && e.in === 'source' && 't' in e.what && e.what.t === 'turn_ended' ? [{ at: e.at, detail: e.what.detail }] : []));
   let end = 0;
   let pressed: string | undefined;
+  // A subagent as its buttons name it: the harness's task id, where the journal has its own id.
+  const tasks = fx.entries.flatMap((e) => ('in' in e && e.in === 'source' && 't' in e.what && e.what.t === 'task' && e.what.state === 'started' ? [e.what.id] : []));
+  const agents = new Map<string, string>();
   for (const e of fx.entries) {
     end = Math.max(end, e.at);
     if (!('in' in e)) continue;
@@ -124,12 +127,16 @@ function run(fx: Fixture): Call[] {
       }
       // Who answered, as Slack names them: the journal has the account's name.
       if (input.type === 'record' && input.record.t === 'ask_closed' && pressed) input.record.by = `name-${pressed}`;
+      if (input.type === 'record' && input.record.t === 'task') {
+        if (input.record.state === 'started') agents.set(input.record.id, tasks[agents.size] ?? input.record.id);
+        input.record.id = agents.get(input.record.id) ?? input.record.id;
+      }
       give(e.at, input, input.type === 'message');
     }
   }
   pass(end + 1000);
   expect(JSON.parse(JSON.stringify(f)), 'the fold is plain data').toEqual(f);
-  return numbered(JSON.parse(JSON.stringify(made).replace(/\b(run|think)-(\d+)\b/g, '$1#$2')));
+  return numbered(JSON.parse(JSON.stringify(made).replace(/\b(run|think)-(\d+)\b/g, '$1#$2').replace(/"a:p(\d+):/g, '"a:id#$1:')));
 }
 
 const line = (c?: Call) => (c ? `${c.at} ${c.method} ${JSON.stringify(c.args)}` : '(none)');

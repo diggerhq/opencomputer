@@ -16,7 +16,7 @@
 //
 // Folded so far: reply text, step cards, thinking cards, a long turn's
 // history, the close and its footer, a message that rotates, the session's
-// status, asks. Not yet: background agents, files, cards, notes, a
+// status, asks, the agents panel. Not yet: files, cards, notes, a
 // compaction's card, a turn no person is in (it is shown as it comes here,
 // never withheld).
 //
@@ -29,6 +29,7 @@
 //   close waits for the close before it, so the thread reads in turn order;
 // - a call's outcome is an input like any other: nothing here waits.
 
+import { type Agent, type AgentRecord, headline, heardOf, panelBlocks, started } from './agents-panel.js';
 import { approvalPrompt, decidedPlan, MODE_LABEL, PLAN_TITLE, previewFor, type Question, questionPrompt } from './ask-prompts.js';
 import { historyBlocks, summarize } from './history.js';
 import { taskKey } from './message-render.js';
@@ -43,6 +44,9 @@ export const THINKING_CARD_MS = 1500;
 export const FIRST_THINKING_CARD_MS = 300;
 /** A running step's timer is brought up this often. */
 const TICK_MS = 3000;
+/** The agents panel is written this long after progress, and this often while an agent runs. */
+const PANEL_MS = 2500;
+const PANEL_TICK_MS = 5000;
 const FILE_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Bash']);
 /** Calls the words before are still the reply after. */
 const NO_STEP = new Set<string>([...NOT_WORK, SEND_FILE_TOOL, POST_CARD_TOOL]);
@@ -66,6 +70,8 @@ export type Heard =
   | { t: 'tool'; id: string; name: string; input: unknown; parent?: string }
   | { t: 'tool_result'; id: string; ok: boolean; output: string }
   | { t: 'turn_ended'; reason: 'done' | 'interrupted' | 'error'; detail?: string; costTotalUsd?: number }
+  /** A subagent started, moved on or ended. They outlive the turn that started them. */
+  | ({ t: 'task' } & AgentRecord)
   /** An ask was opened (the journal's `ask.opened`; the runner makes it itself): an approval of call `call`, or questions. `remembers`: what `Allow for this session` would allow. */
   | { t: 'ask'; id: string; approval?: { tool: string; call: string; input: unknown; title: string; remembers?: string | null }; questions?: Question[] }
   /** It was closed. `by`: who answered, as the thread names them; `typed`: by a message sent to the thread, which now sits below. */
@@ -171,9 +177,23 @@ interface Asked {
   end?: Extract<Heard, { t: 'ask_closed' }>;
 }
 
+/**
+ * Subagents, in one message below what the turn had shown when the first of
+ * them started (the runner's AgentsPanel). One call at a time; it leaves the
+ * state when no agent runs and its last call is through.
+ */
+interface Panel {
+  id: string;
+  agents: Agent[];
+  ts?: string;
+  /** A call is out; `again`: and what it shows has changed since. */
+  out: boolean;
+  again: boolean;
+}
+
 interface Timer {
   due: number;
-  kind: 'write' | 'think' | 'tick';
+  kind: 'write' | 'think' | 'tick' | 'panel' | 'panel-tick';
   ref: string;
 }
 
@@ -190,7 +210,7 @@ export interface Fold {
   /** A live message that does not end with text and holds this many step cards is folded before more text is written. */
   foldAt: number;
   /** Who hears of a call's outcome. */
-  out: Record<string, { message?: string; job?: number; past?: number; ask?: string }>;
+  out: Record<string, { message?: string; job?: number; past?: number; ask?: string; panel?: string }>;
   timers: Timer[];
   msgs: Record<string, Msg>;
   /** The live message. */
@@ -219,6 +239,8 @@ export interface Fold {
   pasts: Record<string, Past>;
   past?: number;
   asks: Record<string, Asked>;
+  /** The last takes new agents while any of its agents run. */
+  panels: Panel[];
 }
 
 export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: number; foldAt?: number }): Fold {
@@ -249,6 +271,7 @@ export function fold(o: { session: SessionFacts; streaming?: boolean; flushMs?: 
     jobs: 0,
     pasts: {},
     asks: {},
+    panels: [],
   };
 }
 
@@ -316,6 +339,8 @@ function wake(c: Ctx) {
       const m = f.msgs[t.ref];
       if (m) feed(c, m, { type: 'wake' });
     } else if (t.kind === 'think') showThinking(c, t.ref);
+    else if (t.kind === 'panel') panelSend(c, t.ref);
+    else if (t.kind === 'panel-tick') panelTick(c, t.ref, t.due);
     else {
       arm(f, t.due + TICK_MS, 'tick', '');
       tick(c);
@@ -380,6 +405,7 @@ function sweep(f: Fold) {
     if (Object.values(f.pasts).some((p) => p.queue.some((q) => q.msg === m.name && q.phase === 'closing'))) continue;
     drop(f, m.name);
   }
+  f.panels = f.panels.filter((p) => p.out || p.again || running(p) || f.timers.some((t) => t.kind === 'panel' && t.ref === p.id));
 }
 
 /** Finalize the live message; the next output starts a new one below. */
@@ -477,6 +503,8 @@ function heard(c: Ctx, e: Heard) {
       return onTool(c, e);
     case 'tool_result':
       return onToolResult(c, e);
+    case 'task':
+      return onAgent(c, e);
     case 'ask':
       return ask(c, e);
     case 'ask_closed':
@@ -623,6 +651,7 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' }>) {
   delete f.out[`c${i.call}`];
   const head = f.closer[0];
   if (who.past !== undefined) return pastLanded(c, who.past, i.type === 'done');
+  if (who.panel !== undefined) return panelLanded(c, who.panel, i.type === 'done' ? i.ts : undefined);
   if (who.ask !== undefined) return askLanded(c, who.ask, i.type === 'done' ? i.ts : undefined);
   if (who.job !== undefined) {
     if (!head || head.id !== who.job) return;
@@ -632,6 +661,64 @@ function landed(c: Ctx, i: Extract<FoldInput, { type: 'done' | 'failed' }>) {
   if (!m) return;
   feed(c, m, i.type === 'done' ? { type: 'done', ...(i.ts === undefined ? {} : { ts: i.ts }) } : { type: 'failed', ...(i.code === undefined ? {} : { code: i.code }), ...(i.message === undefined ? {} : { message: i.message }) });
   if (head && head.msg === m.name && head.phase === 'deleting' && !m.w.call) status(c, head, false);
+}
+
+// ---- the agents panel (the runner's agents.ts and Session.onTask) ----
+
+const running = (p: Panel) => p.agents.some((a) => a.status === 'running');
+
+function onAgent(c: Ctx, e: AgentRecord) {
+  const f = c.f;
+  const owner = f.panels.find((p) => p.agents.some((a) => a.id === e.id));
+  if (owner) return panelWrite(c, owner, heardOf(owner.agents.find((a) => a.id === e.id)!, e, c.at).now);
+  if (e.state !== 'started') return;
+  let p = f.panels.at(-1);
+  if (!p || !running(p)) {
+    if (f.busy) rotate(c); // the panel is posted below what streamed so far; narration continues under it
+    p = { id: `p${++f.jobs}`, agents: [], out: false, again: false };
+    f.panels.push(p);
+    arm(f, c.at + PANEL_TICK_MS, 'panel-tick', p.id);
+  }
+  p.agents.push(started(e, c.at));
+  panelWrite(c, p, true);
+}
+
+/** `now`: a start or an end is shown at once; progress waits, so a busy agent costs one call in a while. */
+function panelWrite(c: Ctx, p: Panel, now: boolean) {
+  const f = c.f;
+  if (now) {
+    disarm(f, 'panel', p.id);
+    return panelSend(c, p.id);
+  }
+  if (!f.timers.some((t) => t.kind === 'panel' && t.ref === p.id)) arm(f, c.at + PANEL_MS, 'panel', p.id);
+}
+
+function panelSend(c: Ctx, id: string) {
+  const p = c.f.panels.find((x) => x.id === id);
+  if (!p) return;
+  if (p.out) return void (p.again = true);
+  p.out = true;
+  const text = headline(p.agents);
+  const blocks = panelBlocks(p.id, p.agents, c.at);
+  call(c, { to: 'message', message: `agents.${p.id}`, intent: p.ts ? { op: 'update', ts: p.ts, text, blocks } : { op: 'post', text, blocks, placeholder: false } }, { panel: p.id });
+}
+
+/** Elapsed times move while an agent runs. */
+function panelTick(c: Ctx, id: string, due: number) {
+  const p = c.f.panels.find((x) => x.id === id);
+  if (!p || !running(p)) return;
+  arm(c.f, due + PANEL_TICK_MS, 'panel-tick', id);
+  panelWrite(c, p, false);
+}
+
+function panelLanded(c: Ctx, id: string, ts?: string) {
+  const p = c.f.panels.find((x) => x.id === id);
+  if (!p) return;
+  p.out = false;
+  if (ts) p.ts ??= ts;
+  if (!p.again) return;
+  p.again = false;
+  panelSend(c, id);
 }
 
 // ---- asks (the runner's prompts.ts) ----

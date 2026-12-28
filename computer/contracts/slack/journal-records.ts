@@ -7,8 +7,9 @@
 // besides (design 029, S3); a caller that has them gives them to the fold
 // itself, and tells this reader of an open reasoning block with `began`.
 //
-// Read so far: a person's message, text, reasoning, tool calls, asks, usage,
-// a turn's end. Not yet: subagents, files, compaction, a harness that died.
+// Read so far: a person's message, text, reasoning, tool calls, asks,
+// subagents, usage, a turn's end. Not yet: files, compaction, a harness that
+// died.
 
 import { SILENT } from './silent.js';
 import type { FoldInput, Heard } from './thread-fold.js';
@@ -105,6 +106,17 @@ export function read(r: Reader, x: Reported): In[] {
       const answers = a.question ? { answers: ((w.answers ?? []) as any[]).flatMap((x) => (x.choices?.length ? x.choices : x.text ? [x.text] : [])) } : {};
       // A message typed in the thread declined it: it has a place in the journal (`messageSeq`); an API's refusal with words has none.
       return records({ t: 'ask_closed', id: a.id, status: a.status, ...(w.decision ? { decision: w.decision } : {}), ...(w.mode ? { mode: w.mode } : {}), ...answers, ...(by ? { by } : {}), ...(a.status === 'declined' && w.messageSeq ? { typed: true } : {}) });
+    }
+    case 'subagent.started': {
+      const a = d.subagent;
+      return records({ t: 'task', id: a.id, state: 'started', title: a.name, ...(a.agentType ? { agentType: a.agentType } : {}), background: a.background });
+    }
+    case 'subagent.progress':
+      return records({ t: 'task', id: d.subagentId, state: 'progress', ...(d.activity ? { doing: d.activity } : {}), tools: d.toolCalls, tokens: d.tokens });
+    case 'subagent.ended': {
+      const a = d.subagent;
+      const state = a.status === 'completed' ? 'done' : a.status === 'stopped' ? 'stopped' : 'failed';
+      return records({ t: 'task', id: a.id, state, background: a.background, ...(a.result ? { result: a.result } : {}), ...(a.error ? { error: a.error.message } : {}), ...(a.durationMs === null ? {} : { durationMs: a.durationMs, tools: a.toolCalls, tokens: a.tokens }) });
     }
     case 'usage.recorded':
       r.costUsd = d.costUsd === null ? undefined : Number(d.costUsd);
