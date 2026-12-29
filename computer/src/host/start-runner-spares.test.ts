@@ -135,13 +135,19 @@ describe('a new thread on a podman host with a spare', () => {
     expect(t.pool.size).toBe(1);
   });
 
-  // A spare was started with the organization's repository list and its Slack token.
-  it("a published bot's thread starts cold: the pool is not asked", async () => {
-    const t = await rig();
+  it.each(['claude', 'codex'] as const)("a published bot's %s thread takes one like a person's, and is never sent the Slack token", async (harness) => {
+    const dir = 'bot-cs_abcdefgh12345678';
+    const bound = { ...record, person: dir };
+    const session = { ...spec, harness, owner: { ...owner, dir } };
+    const t = await rig({ creds, bind: async () => ({ record: bound, run: `/run/sp/sandbox/${ID}`, session, readyMs: 2, mountMs: 3, addMs: 4 }) });
     t.log.length = 0;
-    await t.starts.startRunner({ ...spec, owner: { ...owner, dir: 'bot-cs_abcdefgh12345678' } }, {}, creds);
-    expect(t.log).toEqual(['cold start', `tokens /run/sp/sandbox/${ID} ${ID}`, `registered ${S}`, 'fill']);
-    expect(t.pool.size).toBe(1);
+    await t.starts.startRunner(session, {}, creds);
+    expect(t.log).toContain(`claimed ${ID}`);
+    expect(t.log).not.toContain('cold start');
+    expect(t.pool.size).toBe(0);
+    const sent = t.spare.got.flatMap((m) => (m.t === 'credentials' ? [m.credentials.slack] : []));
+    expect(sent.length).toBeGreaterThan(1);
+    expect(sent.every((x) => x === null)).toBe(true);
   });
 
   // A frame handled for the session '' would be asked of the gateway, the token broker and the previews under no thread's name.

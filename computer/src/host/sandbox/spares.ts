@@ -8,7 +8,7 @@
 // - A spare holds nothing of anyone until it is bound: no record, no mount
 //   besides those of Create (its own empty home and run directory, the model
 //   proxy's API socket, the releases read-only), a boot spec with no
-//   session and no API, no journal, and a token socket that answers nobody
+//   session and no API, no journal, no definition, and a token socket that answers nobody
 //   (host.ts: a container with no record has no session to ask for).
 // - A spare is bound at the model proxy under its id before its container is
 //   created (work 097, model-access.ts `spare`), as a spare outside a
@@ -25,6 +25,9 @@
 //   looked for until the spare is claimed or discarded: nothing removes the
 //   thread's things under a bind, and the cold start after a failed claim
 //   takes the turn after it.
+// - The definition of the thread's folder is written right after the record,
+//   before any mount: so a person's thread and a published bot's take the
+//   same spares, and a bot's never held the organization's repository list.
 // - The record is written before anything of the person is mounted, so a
 //   container that holds a person's files always has a record saying whose.
 // - The journal directory is among the mounts, so the API is minted before
@@ -88,7 +91,7 @@ export interface SpareDeps {
   records: Records;
   /** The threads' turns, shared with the starts and prune. */
   locks: ThreadLocks;
-  containers: Pick<Containers, 'create' | 'up' | 'pid' | 'stop' | 'remove' | 'diagnose'>;
+  containers: Pick<Containers, 'create' | 'up' | 'pid' | 'rewriteDefinition' | 'stop' | 'remove' | 'diagnose'>;
   /** Delete a run directory (sweep.ts); never rejects. */
   deleteRun(id: string): Promise<unknown>;
   /** True when the thread was snapshotted before (work 183): one whose sandbox was pruned comes back cold, so its saved transcripts reach the home before its harness starts. */
@@ -275,6 +278,7 @@ export function sandboxSpares(d: SpareDeps) {
     const record: SandboxRecord = { id, person: spec.owner.dir, ...diskKey(spec), sessionId: spec.sessionId, createdAt: now, usedAt: now, unclaimed: true };
     const t00 = Date.now();
     d.records.write(record);
+    c.rewriteDefinition(id);
     const run = d.runRoot(id);
     const names = d.workspace.repos(record);
     await d.workspace.dirs(record, names);
