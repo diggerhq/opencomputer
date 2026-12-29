@@ -7,7 +7,9 @@
 // Invariants: the JWT is the edge's kind (jwt.ts: HS256, SESSION_JWT_SECRET,
 // whose holder can sign in as anyone already) under its own issuer, so no
 // cookie or app token is a session's key and no session's key is either of
-// them; it names one organization and one `cs_…` session; nothing is stored,
+// them; it names one organization and one `cs_…` session, and says whether that
+// is a person's thread (`person`), which is the word of the Computer that asked
+// for it and never of the machine it is for; nothing is stored,
 // so one key cannot be revoked: it ends by its hour, and all of them by a new
 // secret.
 
@@ -23,6 +25,8 @@ interface Claims {
   /** The `cs_…` session. */
   sub: string;
   org_id: string;
+  /** The session is a person's thread, for good. Absent: not said, so whoever serves the key asks. */
+  person?: true;
   iat: number;
   exp: number;
 }
@@ -30,6 +34,8 @@ interface Claims {
 export interface SessionKey {
   orgID: string;
   sessionKey: string;
+  /** The key says its session is a person's thread. */
+  person: boolean;
   /** Epoch seconds. */
   createdAt: number;
   expiresAt: number;
@@ -45,11 +51,12 @@ export async function mintSessionKey(
   secret: string,
   orgID: string,
   sessionKey: string,
+  person = false,
 ): Promise<{ key: string; expiresAt: string }> {
   if (!secret) throw new Error("session keys need SESSION_JWT_SECRET");
   const iat = Math.floor(Date.now() / 1000);
   const exp = iat + SESSION_KEY_TTL_SEC;
-  const claims: Claims = { sub: sessionKey, org_id: orgID, iat, exp };
+  const claims: Claims = { sub: sessionKey, org_id: orgID, ...(person ? { person: true } : {}), iat, exp };
   return { key: PREFIX + (await signJWT(secret, { iss: ISSUER, ...claims })), expiresAt: new Date(exp * 1000).toISOString() };
 }
 
@@ -66,6 +73,7 @@ export async function verifySessionKey(secret: string, key: string): Promise<Ses
   return {
     orgID,
     sessionKey: sub,
+    person: claims.person === true,
     createdAt: iat!,
     expiresAt: exp!,
     id: `sk:${orgID}:${sub}:${exp}`,

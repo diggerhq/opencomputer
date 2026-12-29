@@ -109,8 +109,9 @@ import { type SealPurpose, seal, unseal } from "../../crypto/seal.js";
 import { type DiskReport, diskDecision } from "./machine/disk-growth.js";
 import { filePasses } from "../../slack-api/file-pass.js";
 import { LOOKUP_FAILED_TEXT, driversCommandText } from "../../slack-api/threads.js";
-import { type ComputerInstallation, type ComputerRepository, selectBotTokenTarget, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
+import { type ComputerInstallation, type ComputerRepository, botWorkspaceRepos, selectBotTokenTarget, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
 import { BotRepositories } from "./held-for-org/bot-repositories.js";
+import { PublishedBots } from "./held-for-org/published-bots.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
 import { CLAUDE_OAUTH_PROFILE, MANAGED_MODEL_PROVIDER, NO_MODEL_CREDENTIAL, OPENAI_KEY_PROFILE, type ModelCredentials, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
@@ -409,6 +410,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private readonly lifecycle: ComputerLifecycle;
   private readonly secrets: SecretsStore;
   private readonly botRepos: BotRepositories;
+  private readonly publishedBots: PublishedBots;
   /**
    * Work 097, 6b: subscription routing behind one seam (model-access.ts).
    * `models`: members' subscriptions and each session's model route (work
@@ -551,6 +553,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       },
     });
     this.botRepos = new BotRepositories(sql);
+    this.publishedBots = new PublishedBots(sql);
     this.secrets = new SecretsStore({
       sql,
       encryptionKey: () => env.BLUE_CHANNEL_ENCRYPTION_KEY,
@@ -722,6 +725,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         if (!socket) return undefined;
         return subjectBlocked(spec, bot, hostFeatures(socket)) ?? (socketProtocol(socket) >= SESSION_PROTOCOL ? deliveryRefusal(spec, this.api.rowByKey(spec.key)) : undefined);
       },
+      publishedBot: (id) => this.publishedBots.having(id, botWorkspaceRepos(this.botRepos.of(id), this.cachedRepositories())),
+      botName: (id) => this.publishedBots.nameOf(id),
       tellHeld: (sessionId) => this.oweHeld(sessionId),
       routeSession: async (session, member, slackUser) => {
         const socket = this.socket();
@@ -797,7 +802,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     );
   }
 
-  /** The dashboard user id behind a member id: a WorkOS member's own, else the one a dashboard call recorded. */
+  /** The same from the session API (http/api/dispatch.ts): who only ever used an API key is in no dashboard call. */
+  async notePerson(accountId: string, userId: string): Promise<void> {
+    this.bind(accountId);
+    await this.noteDashboardUser(userId);
+  }
+
+  /** The dashboard user id behind a member id: a WorkOS member's own, else the one a call of theirs recorded. */
   private readonly userOf = (member: string): string | null =>
     workOsUserOf(member) ??
     [...this.ctx.storage.sql.exec<{ userId: string }>("SELECT user_id AS userId FROM dashboard_members WHERE member = ?", member)][0]?.userId ??
@@ -956,6 +967,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   async start(spec: StartSpec): Promise<void> {
     this.bind(spec.session.machine);
+    if (spec.bot) this.publishedBots.named(spec.bot.id, spec.bot.name);
     await this.api.start(spec);
     this.ctx.waitUntil(this.publishMachine());
   }
@@ -3886,7 +3898,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (subject.kind === "bot" && kind !== "github" && kind !== "opencomputer") throw new Error("A published bot has no access to this repository.");
     switch (kind) {
       case "opencomputer":
-        return mintOpenComputerKey(this.env, this.accountId(), sessionId);
+        return mintOpenComputerKey(this.env, this.accountId(), sessionId, subject.kind === "owner");
       case "automation-repo":
       case "memory-repo":
         return this.repositoryPushCredential(kind);
@@ -3925,15 +3937,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     throw new Error(refused);
   }
 
-  /** A minted token as the host takes it; what it reaches is recorded, and kept as its repositories' latest names. */
+  /** A minted token as the host takes it; what it reaches is recorded. */
   private minted({ token, expiresAt, repositories }: Extract<GitHubTokenMint, { outcome: "minted" }>, sessionId: string | undefined): { token: string; expiresAt: string } {
-    if (repositories) this.botRepos.seen(repositories);
     if (sessionId && repositories) this.ctx.waitUntil(this.recordRepositoryUse(sessionId, "mint", () => repositories));
     return { token, expiresAt };
   }
 
   async botRepositories(bot: string): Promise<BotRepository[]> {
-    return this.botRepos.of(bot);
+    const now = new Map(this.cachedRepositories().map((repository) => [repository.id, repository.fullName]));
+    return this.botRepos.of(bot).map(({ id, fullName }) => ({ id, fullName: now.get(id) ?? fullName })).sort((a, b) => a.fullName.localeCompare(b.fullName));
   }
 
   async putBotRepository(bot: string, id: number): Promise<BotRepository | null> {

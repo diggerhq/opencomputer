@@ -1,6 +1,6 @@
 // Design 032: a session's calls to connectors' tools, through `/v1/mcp` and the organization's store.
 import { env, runInDurableObject } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AccountDurableObject } from "../src/edge/account-do.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
@@ -36,7 +36,7 @@ const age = () =>
 
 async function connected(input: { owner?: string; approve?: string[]; label?: string; connectorId?: string; key?: HeaderCredential } = {}) {
   const connection = await inStore((store) => {
-    const connectorId = input.connectorId ?? store.createConnector({ name: "Test Tracker", url: `https://${host}/mcp`, auth: input.key ? "header" : "none", addedBy: "alice" }).id;
+    const connectorId = input.connectorId ?? store.createConnector({ name: "Test Tracker", url: `https://${host}/mcp`, auth: input.key ? "header" : "none", addedBy: "alice" }).connector.id;
     return store.createConnection({ connectorId, ownerUserId: input.owner ?? "alice", label: input.label ?? "Test Tracker" }) as ConnectorConnection;
   });
   if (input.key) await inStore((store) => store.setHeaderCredential(connection.id, input.key!));
@@ -167,6 +167,20 @@ describe("who reaches a tool", () => {
     expect(await toolsOf(BOB)).toHaveLength(1);
   });
 
+  it("has the model told which services it reaches, in words nobody can stretch", async () => {
+    const told = async (audience: ComputerGrantAudience) => (await send(audience, "tools/list")).body.result._meta?.["dev.opencomputer/instructions"];
+    expect(await told(ALICE)).toBeUndefined();
+    const { id, connectorId } = await connected({ label: "Mine" });
+    await grant(id, "user", "alice");
+    expect(await told(ALICE)).toBe("Services connected when this conversation started: Test Tracker (Mine). Search for a service's name to find its tools.");
+    expect(await told(BOB)).toBeUndefined();
+    for (let n = 0; n < 30; n++) await grant((await connected({ connectorId, label: `${n}\n\u202e${"long ".repeat(40)}` })).id, "user", "alice");
+    const text = await told(ALICE);
+    expect(text.length).toBeLessThanOrEqual(2_000);
+    expect(text).not.toMatch(/[\n\u202e]/);
+    expect(text).toMatch(/, and \d+ more\. Search for a service's name to find its tools\.$/);
+  });
+
   it("ends every grant when the connection is disconnected", async () => {
     const { id } = await connected();
     await grant(id, "everyone");
@@ -233,7 +247,9 @@ describe("a definition that changed", () => {
     const [tool] = await toolsOf(ALICE);
     await set({ down: true });
     await age();
-    expect((await call(ALICE, tool!.name)).body.error.data.code).toBe("tool_not_checked");
+    const { error } = (await call(ALICE, tool!.name)).body;
+    expect(error.data.code).toBe("tool_not_checked");
+    expect(error.message).toMatch(/^Test Tracker could not be asked /);
     expect(await callsMade()).toHaveLength(0);
   });
 
@@ -282,7 +298,7 @@ describe("the remote server", () => {
 
   it("gets no credential under a header the platform sets", async () => {
     const { id } = await inStore((store) => {
-      const connector = store.createConnector({ name: "Keyed", url: `https://${host}/mcp`, auth: "header", addedBy: "alice" });
+      const { connector } = store.createConnector({ name: "Keyed", url: `https://${host}/mcp`, auth: "header", addedBy: "alice" });
       return store.createConnection({ connectorId: connector.id, ownerUserId: "alice", label: "Keyed" })!;
     });
     for (const name of ["Content-Type", "host", "Cookie", "mcp-session-id", "transfer-encoding", "a b", ""]) {
@@ -302,7 +318,7 @@ describe("the remote server", () => {
 
   it("is not reached on a private network", async () => {
     const id = await inStore((store) => {
-      const connector = store.createConnector({ name: "Inside", url: "https://private.example/mcp", auth: "none", addedBy: "alice" });
+      const { connector } = store.createConnector({ name: "Inside", url: "https://private.example/mcp", auth: "none", addedBy: "alice" });
       return store.createConnection({ connectorId: connector.id, ownerUserId: "alice", label: "Inside" })!.id;
     });
     await expect(listAgain(connectors(), id)).rejects.toThrow("not on the public internet");
@@ -341,6 +357,25 @@ describe("the remote server", () => {
       const { result } = (await call(ALICE, alias, {}, accept)).body;
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toContain(says);
+    }
+  });
+
+  it("is given less time than a harness gives us, so that the model reads what became of its call", async () => {
+    const alias = await granted();
+    await set({ answer: "silent" });
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    const limits: number[] = [];
+    // The call's own limit is the first one asked for; it is shortened, and the others are left.
+    const spy = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout(limits.push(ms) === 1 ? 200 : ms));
+    try {
+      const { result } = (await call(ALICE, alias, {}, { accept: "text/event-stream" })).body;
+      expect(limits[0]).toBeLessThanOrEqual(5 * 60_000 - 45_000);
+      expect(result).toEqual({
+        isError: true,
+        content: [{ type: "text", text: "Test Tracker: The server did not answer in time. Whether the call was carried out is not known: check before trying it again." }],
+      });
+    } finally {
+      spy.mockRestore();
     }
   });
 
