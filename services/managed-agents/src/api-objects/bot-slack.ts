@@ -10,7 +10,7 @@ export interface BotSlackFailure {
   code:
     | "app_limit_reached" | "token_expired" | "token_not_accepted" | "rate_limited" | "name_not_accepted" | "address_not_accepted" | "app_not_accepted"
     | "not_allowed" | "not_completed" | "permissions_missing" | "whole_enterprise" | "other_workspace"
-    | "removed_from_slack";
+    | "removed_from_slack" | "workspace_changed";
   message: string;
 }
 
