@@ -12,9 +12,11 @@ export const ASK =
 export const LIST = 'divide-border/50 divide-y'
 
 // Where a row came from: its thing, then the thread in it when that is another. What a bot asks in a conversation
-// is under the bot's name alone (design 028 8.1).
+// is under the bot's name alone (design 028 8.1). Of another's published bot the person has the question and no row of
+// the thread (design 031 2): nothing is said rather than a name it does not have.
 export function usePath(threadId: string, topId: string): string {
   return useS((s) => {
+    if (!s.rows.session.has(threadId)) return ''
     const title = (id: string) => nameOf(s.rows.session.get(id))
     return threadId === topId || derive.isConversation(ixOf(s.rows), threadId) ? title(topId) : `${title(topId)} › ${title(threadId)}`
   })

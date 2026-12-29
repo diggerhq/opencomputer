@@ -40,7 +40,7 @@ import type { ComputerEdgeEnv } from "./config.js";
 import type { ComputerKeys } from "./held-for-org/keys/keys.js";
 import type { CalvinApiError, CalvinJournalReport } from "../../host-protocol/api-shapes.js";
 import type { CalvinApiAttachment, CalvinApiSurface, CalvinGatewayToHost, CalvinHostToGatewayV4 } from "../../host-protocol/frames.js";
-import { type CalvinPerson, personForMember } from "../../host-protocol/person.js";
+import { type CalvinPerson, personForBot, personForMember } from "../../host-protocol/person.js";
 import type { SessionSecret } from "../../host-protocol/secrets.js";
 import type { CalvinSlackFile } from "../../host-protocol/slack-file.js";
 import { parseSessionKey, sessionKey } from "../../host-protocol/session-key.js";
@@ -141,6 +141,8 @@ export interface ApiRow {
   runnerFeatures: string | null;
   /** The id of the writer of the session's own Slack thread, from `start` or the Slack object's answer; null: the runner holds the thread. */
   threadWriter: string | null;
+  /** The published bot the session runs as (its id), from `start`; null: a person's thread. */
+  bot: string | null;
 }
 
 /**
@@ -164,7 +166,7 @@ const ROW_SELECT = `SELECT runner_key AS key, session_id AS sessionId, team_id A
   owner_email AS ownerEmail, title, mode, model, effort, speed, status, origin_type AS originType,
   origin_client AS originClient, metadata, created_at AS createdAt, updated_at AS updatedAt,
   active_turn_id AS activeTurnId, role, sdk_session_id AS sdkSessionId, surfaces,
-  storage_dir AS storageDir, codex_name AS codexName, owner_dir AS ownerDir, runner_features AS runnerFeatures, thread_writer AS threadWriter FROM sessions`;
+  storage_dir AS storageDir, codex_name AS codexName, owner_dir AS ownerDir, runner_features AS runnerFeatures, thread_writer AS threadWriter, bot FROM sessions`;
 
 /**
  * Columns work 084 adds to `sessions` (lifecycle.ts's pattern: added when missing). Objects from before
@@ -197,6 +199,8 @@ const COLUMNS: Array<[string, string]> = [
   ["runner_features", "TEXT"],
   // The writer of the session's own Slack thread, by id (design 029, S6): the platform's alone, never sent to a host.
   ["thread_writer", "TEXT"],
+  // The published bot it runs as (design 031 3.2), from `start`. Whether the bot takes messages now is Org's to say.
+  ["bot", "TEXT"],
 ];
 
 /** What a report says its runner takes, as `runner_features` keeps it: nothing said is nothing taken, and no runner is null. */
@@ -234,6 +238,10 @@ export interface SessionsApiDeps {
    * undefined: it can. `bot`: what its frame will name.
    */
   blocked?: (spec: CalvinSessionSpec, bot?: PublishedBot) => string | undefined;
+  /** A published bot as a frame names it. Without this a bot's session is `blocked`. */
+  publishedBot?: (bot: string) => PublishedBot;
+  /** The name a published bot has. */
+  botName?: (bot: string) => string | null;
   /** A message waits in a session that is `blocked`: its people are told, once. */
   tellHeld?: (sessionId: string) => void;
   /** The calls owed here that are not drains (the Computer's own, on the same outbox). */
@@ -241,7 +249,7 @@ export interface SessionsApiDeps {
   slackPerson: (slackUserId: string) => CalvinPerson;
   linkOfSlack: (slackUserId: string) => string | undefined;
   /** The vault's secrets for a session (secrets-store.ts `forSession`), sent with its `start`. Absent: none. */
-  secretsFor?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId">) => Promise<SessionSecret[]>;
+  secretsFor?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId" | "bot">) => Promise<SessionSecret[]>;
   /** Passes to the files a Slack message carries, by file id (slack-api/file-pass.ts). Absent: none are made. */
   filePasses?: (sessionId: string, files: CalvinSlackFile[]) => Promise<Record<string, string>>;
   slackTeamId: () => string | undefined;
@@ -263,7 +271,7 @@ export interface SessionsApiDeps {
   /** The claim of the writer of a thread a session holds (design 029, S6): its id, the same for everyone who asks; null when the session does not hold the thread. Absent: no session is fed. */
   threadWriterFor?: (key: string, sessionId: string, emit: Emitter) => Promise<string | null>;
   /** `start`: the session's harness, the spec's or its owner's (model access's `harnessFor`). */
-  chooseHarness?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId">, harness?: CalvinHarness) => void;
+  chooseHarness?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId" | "bot">, harness?: CalvinHarness) => void;
   /** The Slack user a member linked, for a Slack thread started by one. */
   slackOfMember?: (member: string) => string | undefined | Promise<string | undefined>;
   /** Runs `fn` in one storage transaction. Absent: as is. */
@@ -406,7 +414,7 @@ export class ComputerSessionsApi {
     const counts = { unpinned: 0, filled: 0, reported: 0, moved: 0 };
     this.fillAtWake("computer.session_owner_dir_pinned", counts, () => {
       const rows = sql.exec<Record<string, SqlStorageValue>>(`SELECT runner_key AS key, origin_type AS originType, owner_id AS ownerId, owner_user_id AS ownerUserId,
-        owner_name AS ownerName, owner_email AS ownerEmail, storage_dir AS storageDir, fork_path AS forkPath FROM sessions WHERE owner_dir IS NULL`);
+        owner_name AS ownerName, owner_email AS ownerEmail, storage_dir AS storageDir, fork_path AS forkPath, bot FROM sessions WHERE owner_dir IS NULL`);
       for (const row of [...rows] as unknown as Array<ApiRow & { forkPath: string | null }>) {
         counts.unpinned++;
         const today = this.owner(row).dir;
@@ -520,7 +528,8 @@ export class ComputerSessionsApi {
   }
 
   /** Who a session is for, by its origin and owner as they are now. Their `dir` is where a new session of theirs goes. */
-  private owner(row: Pick<ApiRow, "originType" | "ownerId" | "ownerUserId" | "ownerName" | "ownerEmail">): CalvinPerson {
+  private owner(row: Pick<ApiRow, "originType" | "ownerId" | "ownerUserId" | "ownerName" | "ownerEmail"> & { bot?: string | null }): CalvinPerson {
+    if (row.bot) return personForBot(row.bot, this.deps.botName?.(row.bot));
     if (row.originType === "slack" && (row.ownerId || !row.ownerUserId)) {
       const person = this.deps.slackPerson(row.ownerId ?? "");
       return row.ownerUserId ? { ...person, userId: row.ownerUserId } : person;
@@ -543,7 +552,8 @@ export class ComputerSessionsApi {
       ...(row.sdkSessionId ? { sdkSessionId: row.sdkSessionId } : {}),
     };
     const person = this.owner(row);
-    const owner = { ...person, dir: row.ownerDir ?? person.dir };
+    // A bot's folder is its id's and no other, also for a thread that ran as a person's until the bot answered in it.
+    const owner = { ...person, dir: row.bot ? person.dir : row.ownerDir ?? person.dir };
     const origin = common.kind === "thread" ? { type: "slack" } : { type: row.originType, ...(row.originClient ? { client: row.originClient } : {}) };
     return { ...common, origin, owner };
   }
@@ -681,23 +691,23 @@ export class ComputerSessionsApi {
     const now = this.now();
     const role = spec.role ? JSON.stringify(spec.role) : null;
     const metadata = Object.keys(s.metadata ?? {}).length ? JSON.stringify(s.metadata) : null;
-    const set = [s.title, spec.settings.mode, spec.settings.model, spec.settings.effort, spec.settings.speed, metadata, role, spec.scheduledBy ?? null];
+    const set = [s.title, spec.settings.mode, spec.settings.model, spec.settings.effort, spec.settings.speed, metadata, role, spec.scheduledBy ?? null, spec.bot?.id ?? null];
     if (this.row(s.id)) {
-      this.deps.sql.exec("UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ? WHERE session_id = ?", ...set, s.id);
+      this.deps.sql.exec("UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, bot = ? WHERE session_id = ?", ...set, s.id);
     } else if (this.rowByKey(key)) {
       // A Slack thread this Computer already ran: the same row, now named by its session.
       // A writer belongs to the previous session alone. The new one must claim its own.
       this.deps.sql.exec(
-        "UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, session_id = ?, thread_writer = NULL, owner_user_id = COALESCE(?, owner_user_id) WHERE runner_key = ?",
+        "UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, bot = ?, session_id = ?, thread_writer = NULL, owner_user_id = COALESCE(?, owner_user_id) WHERE runner_key = ?",
         ...set, s.id, member, key,
       );
     } else {
       const names = storageNames(key);
-      const { dir } = this.owner({ originType: s.origin.type, ownerId: slackUser, ownerUserId: member, ownerName: s.owner.name, ownerEmail: s.owner.email });
+      const { dir } = this.owner({ originType: s.origin.type, ownerId: slackUser, ownerUserId: member, ownerName: s.owner.name, ownerEmail: s.owner.email, bot: spec.bot?.id });
       this.deps.sql.exec(
-        `INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, mode, model, effort, speed, metadata, role, scheduled_by,
+        `INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, mode, model, effort, speed, metadata, role, scheduled_by, bot,
            created_at, updated_at, session_id, origin_type, origin_client, owner_user_id, owner_name, owner_email, storage_dir, codex_name, owner_dir)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         key, slack?.teamId ?? "", slack?.channelId ?? "", slack?.threadTs ?? "", slackUser,
         ...set, now, now, s.id, s.origin.type, s.origin.client, member, s.owner.name || null, s.owner.email, names?.dir ?? null, names?.codexName ?? null, dir,
       );
@@ -838,11 +848,12 @@ export class ComputerSessionsApi {
     const row = this.row(sessionId)!;
     const routed = await this.deps.routeSession?.(this.spec(row), row.ownerUserId ?? undefined);
     if (routed?.error) return;
-    this.requireSayable(routed?.session ?? this.spec(row));
+    const as = this.runsAs(row);
+    this.requireSayable(routed?.session ?? this.spec(row), as.bot);
     const secrets = this.deps.secretsFor && (await this.deps.secretsFor(row));
     const id = crypto.randomUUID();
     const sent = this.deps.send({
-      t: "start", id, session: routed?.session ?? this.spec(row), epoch: inbox.epoch, lastSeq: inbox.lastSeq,
+      t: "start", id, session: routed?.session ?? this.spec(row), ...as, epoch: inbox.epoch, lastSeq: inbox.lastSeq,
       ...(secrets ? { secrets } : {}), role: row.role ? (JSON.parse(row.role) as CalvinRoleSpec) : null,
     });
     if (!sent) return this.awaitHost(sessionId, true, [], token);
@@ -873,9 +884,14 @@ export class ComputerSessionsApi {
     return (await this.deps.planRefusal?.().catch(() => undefined)) !== undefined;
   }
 
+  /** What a frame with a spec says beside it (host-protocol/frames.ts `bot`): the bot, with the repositories it has now. Nothing: a person's. */
+  private runsAs(row: ApiRow): { bot?: PublishedBot } {
+    return row.bot && this.deps.publishedBot ? { bot: this.deps.publishedBot(row.bot) } : {};
+  }
+
   /** Throws for a session the host cannot be told of: what waits stays in the inbox and its drain is tried again, and the machine is not woken for it. */
-  private requireSayable(spec: CalvinSessionSpec, entry?: InboxEntry): void {
-    const reason = this.deps.blocked?.(spec);
+  private requireSayable(spec: CalvinSessionSpec, bot: PublishedBot | undefined, entry?: InboxEntry): void {
+    const reason = this.deps.blocked?.(spec, bot);
     if (!reason) return;
     console.error(JSON.stringify({ level: "error", event: "computer.delivery_blocked", sessionId: spec.sessionId, reason }));
     if (entry) {
@@ -892,7 +908,7 @@ export class ComputerSessionsApi {
   /** One entry to the host: the model route first (a turn's; admitted already, `admit`), then the `api` frame. */
   private async deliver(row: ApiRow, entry: InboxEntry, inbox: Inbox): Promise<DeliveredOutcome | "lost"> {
     let session = this.spec(row);
-    this.requireSayable(session, entry);
+    this.requireSayable(session, this.runsAs(row).bot, entry);
     // Asked for beside the route and the secrets, so a message with files waits for the longest of them, and one without for nothing.
     const passes = this.filePasses(row.sessionId, entry);
     let model: RoutedApiSession["model"];
@@ -940,6 +956,7 @@ export class ComputerSessionsApi {
       idempotencyKey: entry.id,
       ...(entry.trace ? { requestId: entry.trace } : {}),
       session,
+      ...this.runsAs(row),
       epoch: inbox.epoch,
       lastSeq: inbox.lastSeq,
       ...(secrets ? { secrets } : {}),
@@ -1039,11 +1056,12 @@ export class ComputerSessionsApi {
 
   /**
    * Org's access for a session, as the host's `access` frame (kept by the host in memory; read again from Org at `hello`):
-   * `members` null for the `org` audience, else the people it is shared with (the owner is implicit).
+   * `members` null for the `org` audience, else the people it is shared with (the owner is implicit). They have its
+   * files and its terminal, which beneath a published bot are its owner's alone: none are named there (design 031 2).
    */
   setAccess(sessionId: string, access: Access, admins: string[]): void {
     if (!this.v4Host()) return;
-    const people = access.writers === "members" ? [] : access.writers.filter((by) => by.startsWith("user:") && by !== `user:${access.owner}`).map((by) => by.slice(5));
+    const people = access.published || access.writers === "members" ? [] : access.writers.filter((by) => by.startsWith("user:") && by !== `user:${access.owner}`).map((by) => by.slice(5));
     const members = access.audience === "org" ? null : people;
     this.deps.send({ t: "access", access: { sessionId, owner: access.owner, members, ...(admins.length ? { admins } : {}) } });
   }

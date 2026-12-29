@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { personForBot } from "../src/host-protocol/person.js";
 import { verifySlackSignature } from "../src/channels/slack-events.js";
 import { type ComputerEdgeEnv, gatewayUrl, sizeFor } from "../src/actors/computer/config.js";
 import { FAILURE_CODES, failureMessage, failureNotice } from "../src/actors/computer/machine/failure.js";
 import { bytesToBase64Url, seal, unseal } from "../src/crypto/seal.js";
-import { DEFINITION_REPO_LIMIT, EAGER_REPO_COUNT, selectTokenTarget, workspaceDefinition } from "../src/actors/computer/held-for-org/github.js";
+import { DEFINITION_REPO_LIMIT, EAGER_REPO_COUNT, botWorkspaceRepos, selectBotTokenTarget, selectTokenTarget, workspaceDefinition } from "../src/actors/computer/held-for-org/github.js";
 import { constantTimeEqual, hostAuthorized, hostToken } from "../src/actors/computer/host-link/host-token.js";
 import { takeHarnessPrefix } from "../src/actors/computer/held-for-org/model-access/harnesses.js";
 import {
@@ -437,6 +438,59 @@ describe("GitHub for the computer", () => {
     expect(selectTokenTarget(["stranger/x"], installations, repositories)).toMatchObject({ ok: false, error: expect.stringMatching(/not in a GitHub account connected/) });
     expect(selectTokenTarget(undefined, installations, repositories)).toEqual({ ok: true, installationId: "gh_acme" });
     expect(selectTokenTarget(["a/b"], [], [])).toMatchObject({ ok: false, error: expect.stringMatching(/not connected/) });
+  });
+
+  it("gives a published bot those of its own repositories it asks for, by id, and never an installation", () => {
+    const listed = [
+      { id: 1, installationId: "gh_acme", fullName: "Acme/api", defaultBranch: "main", archived: false },
+      { id: 2, installationId: "gh_acme", fullName: "Acme/web", defaultBranch: "main", archived: false },
+      { id: 3, installationId: "gh_bob", fullName: "bob/web", defaultBranch: "main", archived: false },
+      // Another repository has since taken the name the bot's row 4 was seen by.
+      { id: 4, installationId: "gh_acme", fullName: "Acme/renamed", defaultBranch: "main", archived: false },
+      { id: 5, installationId: "gh_acme", fullName: "Acme/old-name", defaultBranch: "main", archived: false },
+      { id: 6, installationId: "gh_gone", fullName: "gone/x", defaultBranch: "main", archived: false },
+    ];
+    type Row = [number, string];
+    const pick = (repos: string[] | undefined, ...rows: Row[]) => selectBotTokenTarget(repos, rows.map(([id, fullName]) => ({ id, fullName })), installations, listed);
+    const [api, web, bobs, renamed, gone] = [[1, "Acme/api"], [2, "Acme/web"], [3, "bob/web"], [4, "Acme/old-name"], [6, "gone/x"]] as [Row, Row, Row, Row, Row];
+    const given = (...repositoryIds: number[]) => ({ ok: true, installationId: "gh_acme", repositoryIds });
+    const refusedFor = (error: RegExp) => ({ ok: false, error: expect.stringMatching(error) });
+
+    expect(pick(["acme/api"], api, web)).toEqual(given(1));
+    expect(pick(["acme/api", "Acme/web.git"], api)).toEqual(given(1));
+    expect(pick(["Acme/web"], api)).toEqual(refusedFor(/not given acme\/web/));
+    for (const none of [undefined, [], [" "]]) {
+      expect(pick(none, api, web)).toEqual(given(1, 2));
+      expect(pick(none)).toEqual(refusedFor(/no repository/));
+    }
+    expect(pick(["old-name"], renamed)).toEqual(given(4));
+    expect(pick(["acme/old-name"], renamed, api)).toEqual(given(4));
+    expect(pick(["web"], web, bobs)).toEqual(refusedFor(/ambiguous/));
+    expect(pick(["acme/api", "bob/web"], api, bobs)).toEqual(refusedFor(/different GitHub accounts/));
+    expect(pick(undefined, bobs, api)).toEqual(given(1));
+    expect(pick(undefined, gone)).toEqual(refusedFor(/no repository/));
+  });
+
+  // The host makes a clone again when its name or remote changes, and what only the old one had is lost.
+  it("lists a bot's repositories by names that stay, and never one that is now another repository's", () => {
+    const listed = (...of: [number, string][]) => of.map(([id, fullName]) => ({ id, fullName, installationId: "gh", defaultBranch: "main", archived: false }));
+    const row = (id: number, fullName: string) => ({ id, fullName });
+    const names = (...args: Parameters<typeof botWorkspaceRepos>) => botWorkspaceRepos(...args).map(({ name, remote }) => [name, remote.replace("https://github.com/", "")]);
+
+    expect(botWorkspaceRepos([row(1, "Acme/api")], listed([1, "Acme/api"]))).toEqual([{ name: "api", remote: "https://github.com/Acme/api", branch: "main" }]);
+    // Renamed, or no longer listed: as it was given.
+    expect(names([row(1, "Acme/api")], listed([1, "Acme/core"]))).toEqual([["api", "Acme/api"]]);
+    expect(names([row(1, "Acme/api")], [])).toEqual([["api", "Acme/api"]]);
+    // Its old name is another's now.
+    expect(names([row(1, "Acme/api")], listed([1, "Acme/core"], [2, "acme/API"]))).toEqual([["core", "Acme/core"]]);
+    // One given later, of the same name, leaves the first as it was.
+    expect(names([row(3, "bob/web"), row(2, "Acme/web")], [])).toEqual([["web", "bob/web"], ["Acme-web", "Acme/web"]]);
+    expect(new Set(names([row(1, "o/x"), row(2, "a/x"), row(3, "o/a-x"), row(4, "o/a-x")], []).map(([name]) => name)).size).toBe(4);
+  });
+
+  it("signs a published bot's commits by its own name, as far as git would take it", () => {
+    const names = (["Triage", "Ann's <bot>\n", " .: ", "", null] as const).map((name) => personForBot("cs_1", name).gitName);
+    expect(names).toEqual(["Triage", "Ann's  bot", "Computer", "Computer", "Computer"]);
   });
 
   it("builds the welcome definition in Calvin's shape", () => {

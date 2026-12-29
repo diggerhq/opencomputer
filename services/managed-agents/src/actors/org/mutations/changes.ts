@@ -8,7 +8,7 @@
 
 import { recheckSources } from "../actor.js";
 import { admissionChanged, madePrivate } from "../bot-state.js";
-import { becomeBot, conversationsOf, isSelf } from "../conversations.js";
+import { becomeBot, conversationsOf, isSelf, ofSpeaker } from "../conversations.js";
 import { trackLeft } from "../legacy-projection.js";
 import { descendantsOf, readSession, type SessionRec } from "../records.js";
 import { setRows } from "../sessions.js";
@@ -107,7 +107,7 @@ export class Changes {
         }
         const { audience, writers } = readSession(tx.sql, key)!;
         for (const c of conversationsOf(tx.sql, self)) {
-          if (c.audience === audience && c.writers === writers) continue;
+          if (ofSpeaker(c) || (c.audience === audience && c.writers === writers)) continue;
           this.conversations.add(c.id);
           this.set("session", c.id, { audience, writers });
         }
@@ -126,10 +126,11 @@ export class Changes {
     if (table === "session" && "writers" in values) {
       tx.sendAccess(key);
       recheckSources(tx, key);
-      // A bot's writers are each of its conversations' (design 028 5.1), one made since the op an Undo replays too.
+      // A bot's writers are each of its conversations' (design 028 5.1), one made since the op an Undo replays too; a
+      // published bot's conversations have their own (design 031 2, conversations.ts).
       const self = readSession(tx.sql, key)!;
       for (const c of conversationsOf(tx.sql, self)) {
-        if (c.writers === self.writers) continue;
+        if (ofSpeaker(c) || c.writers === self.writers) continue;
         this.conversations.add(c.id);
         this.set("session", c.id, { writers: self.writers });
       }

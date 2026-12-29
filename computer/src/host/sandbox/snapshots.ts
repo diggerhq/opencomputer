@@ -27,6 +27,10 @@
 //   a helper with the workspace and the thread's registries read-only, and a
 //   network (it pushes). Only the helpers' token socket gives the mirror's
 //   credential; a session's never does (tokens.ts).
+// - Nothing of a published bot's worktrees goes to the mirror, which holds every
+//   thread's unfinished work: its helpers get no credential for it. Its
+//   conversation is kept as a person's, by the thread's own presigned URLs. A
+//   thread of its with unpushed work therefore has no snapshot to be pruned on.
 // - One snapshot per thread at a time. A turn that ends while one runs gets
 //   one more after it, so the last snapshot is never older than the last turn.
 // - A failed snapshot is logged and recorded as failed, never thrown: a turn
@@ -34,6 +38,7 @@
 
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { isBotDir } from '../../../contracts/host/subject.js';
 import { log } from '../../log.js';
 import { storageNames } from '../../workspaces/clones.js';
 import { rows, type ScriptRunner } from '../../workspaces/script-runner.js';
@@ -61,7 +66,7 @@ export interface SnapshotState {
   turnAt: string;
   /** ISO 8601: when the run ended. */
   at: string;
-  /** By repository name; every repository of the record. */
+  /** By repository name; every repository of the record, none of a published bot's. */
   repos: Record<string, RepoSnapshot>;
   /** The conversation's transcripts in the organization's Tigris bucket (bin/ws-history.sh); absent where history is not set up. */
   history?: HistoryResult;
@@ -292,7 +297,7 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
 
   /** One run for the record as it is now. Never rejects. */
   async function run(r: SandboxRecord, turnAt: string): Promise<SnapshotState> {
-    const names = Object.keys(r.repos ?? {});
+    const names = isBotDir(r.person) ? [] : Object.keys(r.repos ?? {});
     const prev = read(r);
     const claim = await claimTurn(r, prev);
     const turn = claim && 'turn' in claim ? claim.turn : undefined;
