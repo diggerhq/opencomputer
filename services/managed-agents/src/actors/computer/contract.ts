@@ -1,7 +1,9 @@
 // Computer's contract (spec 36.3): the RPC methods the other actors call on a machine's Computer, and
 // their values. Implemented in durable-object.ts. Types only; nothing here runs.
 
-import type { GiveRefusal } from "../../edge/bot-grants.js";
+import type { BotConnection, GiveConnection, GiveRefusal } from "../../edge/bot-grants.js";
+import type { ComputerGrantScope, GitHubInstallation, GitHubTokenMint, OwnComputerConnection } from "../../protocol.js";
+import type { GrantableConnection } from "./held-for-org/connections.js";
 import type { SessionSettings, SessionSurface } from "../../api-objects/objects.js";
 import type { Access, Principal } from "../../auth/principal.js";
 import type { RoleSpec, SessionRow } from "../org/contract.js";
@@ -267,3 +269,30 @@ export interface ApiReply {
 
 /** What the dashboard shows of a machine's state; Org's `MachineState`. */
 export type PublicComputerState = "provisioning" | "ready" | "parked" | "waking" | "failed" | "deleting";
+
+/** What the edge's AccountDurableObject offers the computer. The self-hosted gateway's stand-in (selfhost/account.ts) implements it. */
+export interface AccountStub {
+  listGitHubInstallations(): Promise<GitHubInstallation[]>;
+  mintGitHubInstallationToken(input: {
+    installationId: string;
+    permissions?: Record<string, "read" | "write">;
+    permissionsUpTo?: Record<string, "read" | "write">;
+    repositories?: string[];
+    repositoryIds?: number[];
+  }): Promise<GitHubTokenMint>;
+  resolveManagedModelCredential(provider: string): Promise<{ id: string; key: string } | null>;
+  grantableComputerConnections(ownerUserId: string, service: string): Promise<GrantableConnection[]>;
+  grantOwnComputerServiceConnection(input: {
+    connectionId: string;
+    ownerUserId: string;
+    scope: "session" | "user";
+    subject: string;
+    grantedBy: string;
+  }): Promise<void>;
+  ownComputerConnections(ownerUserIds: string[]): Promise<OwnComputerConnection[]>;
+  revokeOwnComputerServiceConnection(input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }): Promise<number>;
+  moveSlackConnections(fromOwnerUserId: string, toOwnerUserId: string): Promise<number>;
+  botConnections(bot: string): Promise<BotConnection[]>;
+  giveConnectionToBot(give: GiveConnection): Promise<GiveRefusal | null>;
+  takeConnectionFromBot(bot: string, connectionId: string): Promise<void>;
+}

@@ -63,7 +63,7 @@
 
 import { threadHistoryUrls, type ThreadHistoryEnv } from "../../edge/thread-history.js";
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
-import type { AccessCarry, BotRepository, CiAnswer, CiAsk, CiReadiness, ComputerRpc, ConnectionToAsk, PutBotGrant, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
+import type { AccessCarry, AccountStub, BotRepository, CiAnswer, CiAsk, CiReadiness, ComputerRpc, ConnectionToAsk, PutBotGrant, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
 import { actorRefusal, closeOldHosts, ComputerCiLink, socketProtocol, staleProtocol, standing, welcomed, HOST_AGAIN } from "./ci-link.js";
 import { SlackToken } from "./slack-token.js";
 import { asSlackHasIt, botRefusal, type BridgeRows, decode, deliveryRefusal, encode, subjectBlocked } from "./host-bridge.js";
@@ -82,7 +82,7 @@ import { claimThreadWriter } from "../thread-writer/contract.js";
 import { liveOf, logOf, orgOf, slackOf, threadWriterOf } from "../addresses.js";
 import { DurableObject } from "cloudflare:workers";
 
-import type { ComputerGrantScope, GitHubInstallation, GitHubTokenMint, MintedRepository, OwnComputerConnection } from "../../protocol.js";
+import type { GitHubTokenMint, MintedRepository } from "../../protocol.js";
 import type { ComputerGrantAudience } from "../../edge/computer-grants.js";
 import { AGENT_GITHUB_PERMISSIONS, listGitHubInstallationRepositories } from "../../edge/github.js";
 import { type BillingWarning, type DeliveryAdmission, admitDelivery, outOfCreditsReason, refusal } from "./admission.js";
@@ -117,7 +117,6 @@ import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
 import { CLAUDE_OAUTH_PROFILE, MANAGED_MODEL_PROVIDER, NO_MODEL_CREDENTIAL, OPENAI_KEY_PROFILE, type ModelCredentials, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
 import { apiSubscriptionOwner, linkedSlackUser, routeApiSession, routeBotSession, type RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
-import type { BotConnection, GiveConnection, GiveRefusal } from "../../edge/bot-grants.js";
 import { AppConnections, type ConnectionsApiOp, grantOwnerIds, isConnectionsApiOp } from "./held-for-org/app-connections.js";
 import {
   ORG_KEY_PROVIDERS,
@@ -177,7 +176,6 @@ import {
   REVOKE_PREFIX,
   ComputerConnections,
   type ConnectionRequest,
-  type GrantableConnection,
   type GrantScope,
   type LinkView,
   type SlackConnect,
@@ -215,33 +213,6 @@ import { TelemetryBatch } from "../../telemetry/batch.js";
 import { ComputerTelemetry, entryTag, type HostAttachment } from "./telemetry/computer.js";
 import type { GatewayTelemetry } from "../../telemetry/gateway.js";
 import { type SlackInteraction, type SlackMessageJob, type SlackResult, slackThreadUrl } from "../../slack-api/web-api.js";
-
-/** What the edge's AccountDurableObject offers the computer. The self-hosted gateway's stand-in (selfhost/account.ts) implements it. */
-export interface AccountStub {
-  listGitHubInstallations(): Promise<GitHubInstallation[]>;
-  mintGitHubInstallationToken(input: {
-    installationId: string;
-    permissions?: Record<string, "read" | "write">;
-    permissionsUpTo?: Record<string, "read" | "write">;
-    repositories?: string[];
-    repositoryIds?: number[];
-  }): Promise<GitHubTokenMint>;
-  resolveManagedModelCredential(provider: string): Promise<{ id: string; key: string } | null>;
-  grantableComputerConnections(ownerUserId: string, service: string): Promise<GrantableConnection[]>;
-  grantOwnComputerServiceConnection(input: {
-    connectionId: string;
-    ownerUserId: string;
-    scope: "session" | "user";
-    subject: string;
-    grantedBy: string;
-  }): Promise<void>;
-  ownComputerConnections(ownerUserIds: string[]): Promise<OwnComputerConnection[]>;
-  revokeOwnComputerServiceConnection(input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }): Promise<number>;
-  moveSlackConnections(fromOwnerUserId: string, toOwnerUserId: string): Promise<number>;
-  botConnections(bot: string): Promise<BotConnection[]>;
-  giveConnectionToBot(give: GiveConnection): Promise<GiveRefusal | null>;
-  takeConnectionFromBot(bot: string, connectionId: string): Promise<void>;
-}
 
 export interface ComputerSession {
   key: string;
