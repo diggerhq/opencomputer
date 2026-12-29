@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { storageNames } from '../../workspaces/clones.js';
-import { type SandboxRecord, sandboxRecords } from './records.js';
+import { type SandboxRecord, sandboxRecords, sessionIn } from './records.js';
 
 let dir: string;
 beforeEach(() => void (dir = path.join(mkdtempSync(path.join(os.tmpdir(), 'records-')), 'sandboxes')));
@@ -27,6 +27,19 @@ describe('sandbox records', () => {
     const again = sandboxRecords(dir);
     expect(again.all().map((x) => x.id).sort()).toEqual([A, B]);
     expect(again.get(A)).toEqual(rec(A));
+  });
+
+  it("names a session of a folder to ask in the name of: one that runs, else the last used, never another folder's", () => {
+    const [one, two, other] = ['cs_0000000000000001', 'cs_0000000000000002', 'cs_0000000000000003'];
+    const all = [
+      rec(A, { person: 'bot-b', sessionId: one, usedAt: '2026-11-12T00:00:00.000Z' }),
+      rec(B, { person: 'bot-b', sessionId: two, usedAt: '2026-11-13T00:00:00.000Z' }),
+      rec('00000000000000cc', { person: 'U1', sessionId: other, usedAt: '2026-11-14T00:00:00.000Z' }),
+      rec('00000000000000dd', { person: 'bot-b', usedAt: '2026-11-15T00:00:00.000Z' }), // from before ids: of no session known
+    ];
+    expect(sessionIn(all, 'bot-b', () => false)).toBe(two);
+    expect(sessionIn(all, 'bot-b', (id) => id === A)).toBe(one);
+    expect(sessionIn(all, 'bot-c', () => true)).toBeUndefined();
   });
 
   it('finds a thread by its session id first, then a record from before it had one, then one its row gave another id', () => {
