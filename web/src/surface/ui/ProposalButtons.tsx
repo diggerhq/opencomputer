@@ -2,15 +2,27 @@ import type { ProposalRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { useSurface } from '../hooks'
 
-// Accept or dismiss a track agent's proposal.
+// Accept or dismiss a change to a Doc; one the Doc has moved past can only be dismissed.
 
-export function ProposalButtons({ p }: { p: ProposalRow }) {
+export function ProposalButtons({
+  p,
+  stale,
+}: {
+  p: ProposalRow
+  stale: boolean
+}) {
   const surface = useSurface()
   return (
     <>
-      <Button size="sm" variant="secondary" onClick={() => surface.accept(p.id)}>
-        Accept
-      </Button>
+      {!stale && (
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => surface.accept(p.id)}
+        >
+          Accept
+        </Button>
+      )}
       <Button
         size="sm"
         variant="outline"

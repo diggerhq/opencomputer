@@ -10,7 +10,9 @@ import { useAnswerNeed, useMerge } from '../held'
 import { agedSummary, summaryBehind, summaryWaits, type NextStep } from '../store/next-step'
 import { pullAt, pullNumber, refusalOf } from '../store/pulls'
 import { threadView, type ThreadView } from '../store/views'
+import { docChange, isEdit } from '../store/doc-change'
 import { ago } from './day-label'
+import { DocChangeView } from './DocChangeView'
 import { I } from './icons'
 import { resultState, threadState, type Tone } from './live-state'
 import { TRAY } from './pane-classes'
@@ -235,6 +237,9 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     )
   }
   const pull = step.kind === 'merge' ? step.pull : null
+  const edit = step.kind === 'proposal' && isEdit(step.proposal) ? step.proposal : null
+  const doc = useS((s) => (edit ? s.rows.doc.get(edit.target) : undefined))
+  const change = useMemo(() => (edit ? docChange(edit, doc) : null), [edit, doc])
   const refused = useS((s) => (pull ? refusalOf(pull, s.unmerged) : null))
   let ask: ReactNode = null
   let more: ReactNode = null
@@ -344,9 +349,11 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     ask = <Rich text={p.what ?? (p.type === 'move' ? 'This belongs with other work.' : 'A suggestion.')} />
     acts = (
       <>
-        <Button size="choice" variant="secondary" onClick={() => press(() => surface.accept(p.id))}>
-          {p.type === 'move' ? 'Move' : 'Accept'}
-        </Button>
+        {!change?.stale && (
+          <Button size="choice" variant="secondary" onClick={() => press(() => surface.accept(p.id))}>
+            {p.type === 'move' ? 'Move' : 'Accept'}
+          </Button>
+        )}
         <Button size="choice" variant="outline" onClick={() => press(() => surface.dismissProposal(p.id))}>
           {p.type === 'move' ? 'Leave it' : 'Dismiss'}
         </Button>
@@ -374,9 +381,14 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-3" data-next={step.kind} data-need={step.kind === 'need' ? step.need.id : undefined}>
       {(ask || more) && (
         // Said when it changes: a question can come while the person is in the box.
-        <div aria-live="polite" className={cn('min-w-0 break-words', step.kind === 'approval' && 'w-full', inset && 'pr-8')}>
+        <div aria-live="polite" className={cn('min-w-0 break-words', (step.kind === 'approval' || change) && 'w-full', inset && 'pr-8')}>
           {ask && <div className={cn(step.kind !== 'approval' && 'text-reading font-medium text-pretty')}>{ask}</div>}
           {more && <div className="text-muted-foreground text-meta mt-0.5">{more}</div>}
+        </div>
+      )}
+      {change && (
+        <div className="-mt-3 w-full">
+          <DocChangeView change={change} />
         </div>
       )}
       {acts && <div className="flex max-w-full flex-wrap items-center gap-2 empty:hidden">{acts}</div>}
@@ -453,7 +465,9 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
         ? headline(step.ask)
         : unsent
           ? `Not sent: ${unsent[unsent.length - 1].text}`
-          : null
+          : step?.kind === 'proposal' && isEdit(step.proposal)
+            ? step.proposal.what
+            : null
   const line = asks ?? first ?? (step?.kind === 'proposal' ? step.proposal.what : null)
   // The keyboard leaves room for what is written and what it answers.
   const frame = cn(TRAY, phone && 'flex min-h-0 flex-col rounded-t-[calc(var(--radius-2xl)-1px)]', step?.kind !== 'need' && 'in-data-[keyboard]:hidden')

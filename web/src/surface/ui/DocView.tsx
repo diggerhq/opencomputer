@@ -4,7 +4,9 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { AgentMarkdown } from '@/managed-agents/AgentMarkdown'
 import { useS, useSurface } from '../hooks'
+import { docChange, isEdit } from '../store/doc-change'
 import type { ThreadView } from '../store/views'
+import { DocChangeView } from './DocChangeView'
 import { I } from './icons'
 import { ACTS, BLOCK, MEASURE } from './pane-classes'
 import { ProposalButtons } from './ProposalButtons'
@@ -32,21 +34,20 @@ export function DocView({ thread }: { thread: ThreadView }) {
     rev: doc?.rev ?? 0,
     text: doc?.text ?? '',
   })
-  const edits = thread.proposals.filter((p) => p.type === 'edit')
+  const edits = thread.proposals.filter(isEdit)
 
-  const proposals = edits.map((p) => (
-    <div key={p.id} className={cn(BLOCK, 'my-1 mb-4')}>
-      <Rich text={p.what ?? 'A change to the Doc'} />
-      {typeof p.args?.text === 'string' && (
-        <pre className="bg-muted mt-2 overflow-auto rounded-md border px-3 py-2 font-mono text-xs whitespace-pre-wrap">
-          {p.args.text}
-        </pre>
-      )}
-      <div className={ACTS}>
-        <ProposalButtons p={p} />
+  const proposals = edits.map((p) => {
+    const change = docChange(p, doc)
+    return (
+      <div key={p.id} className={cn(BLOCK, 'my-1 mb-4')}>
+        <Rich text={p.what ?? 'A change to the Doc'} />
+        <DocChangeView change={change} />
+        <div className={ACTS}>
+          <ProposalButtons p={p} stale={change.stale} />
+        </div>
       </div>
-    </div>
-  ))
+    )
+  })
 
   if (!doc)
     return (

@@ -7,7 +7,7 @@ import { useHome, useList, useS, useSurface } from '../hooks'
 import { askLine, emptyList, failureLine, ixOf, nameOf, openTops, underView, type ThreadView } from '../store/views'
 import { choices } from '../ui/ask-choices'
 import { Clear, Examples } from '../ui/Home'
-import { accepts, meta, since, suggests, usePath } from '../ui/home-row'
+import { accepts, meta, readFirst, since, suggests, usePath } from '../ui/home-row'
 import { TitleMk } from '../ui/Mark'
 import { Receipts } from '../ui/Receipts'
 import { useKeptScroll } from './context'
@@ -199,7 +199,9 @@ function Suggested({ r }: { r: derive.SuggestedRow }) {
       meta={path}
       onOpen={() => surface.openThread(r.raisedIn, { at: p.atSeq ?? null, call: p.atCall ?? null })}
       acts={[
-        { label: accepts(p), lead: true, run: () => surface.accept(p.id) },
+        readFirst(p)
+          ? { label: 'See the change', lead: true, run: () => surface.openThread(p.target) }
+          : { label: accepts(p), lead: true, run: () => surface.accept(p.id) },
         { label: 'Keep as is', quiet: true, run: () => surface.dismissProposal(p.id) },
       ]}
     />

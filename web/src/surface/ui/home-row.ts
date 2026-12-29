@@ -30,7 +30,7 @@ export const since = (at: string | number | null | undefined) => {
 
 export const meta = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(' · ')
 
-const ACCEPT: Record<string, string> = { done: 'Mark done', wrap: 'Wrap up', move: 'Move', edit: 'Apply' }
+const ACCEPT: Record<string, string> = { done: 'Mark done', wrap: 'Wrap up', move: 'Move' }
 const SAYS: Record<string, string> = {
   done: 'This looks finished',
   wrap: 'Ready to wrap up',
@@ -38,4 +38,6 @@ const SAYS: Record<string, string> = {
   edit: 'A change to this',
 }
 export const suggests = (p: derive.SuggestedRow['proposal']) => p.what || SAYS[p.type] || 'A suggestion'
+/** A change to a Doc is read before it is accepted: Home opens the thread that shows it. */
+export const readFirst = (p: derive.SuggestedRow['proposal']) => p.type === 'edit'
 export const accepts = (p: derive.SuggestedRow['proposal']) => ACCEPT[p.type] ?? 'Accept'
