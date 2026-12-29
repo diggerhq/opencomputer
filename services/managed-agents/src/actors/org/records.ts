@@ -52,6 +52,8 @@ export interface SessionRec {
   bot_audience: string | null;
   /** On a published bot's row: the private bot it was published from. */
   published_from: string | null;
+  /** On a published bot's row: what it was asked to be, as JSON (publish.ts `PublishedWith`). */
+  published_with: string | null;
   /** On a published bot's row: when it first took a message; null while it is being published. */
   opened_at: number | null;
   /** Of a published bot: how often what it can use, or who may talk to it, has changed (bot-grants.ts). */

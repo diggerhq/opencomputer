@@ -15,7 +15,7 @@ import { platformPrincipal, type Access, type Principal } from "../../auth/princ
 import type { Subject } from "../../auth/subject.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
-import { type StartSpec } from "../computer/contract.js";
+import { type GrantsAfter, type StartSpec } from "../computer/contract.js";
 import type { BotAudience } from "../../api-objects/bot.js";
 import { type AskStart, type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type BotEventsQuery, type BotWrite, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type GrantWrite, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgCiSettings, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type Quoted, type RepositoriesQuery, type Repository, type RepositoryChoice, type ResultRow, type ReviewRow, type Row, type RunsQuery, type SchedulesQuery, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type Start, type SummaryPub, type ThreadLinks } from "./contract.js";
 import { type Reply } from "../../durable/rpc-reply.js";
@@ -27,6 +27,7 @@ import { subjectOf } from "./bot-state.js";
 import { recordUses, type UsedEntry } from "./bot-uses.js";
 import * as grants from "./bot-grants.js";
 import * as bots from "./bots.js";
+import * as publishing from "./publish.js";
 import * as feeds from "./feed.js";
 import * as repositories from "./repository.js";
 import { orgOut, type OrgOut } from "./out.js";
@@ -763,6 +764,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   async writeBot(p: Principal, asked: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
     this.seen(p);
+    if (asked.op === "publish") return this.publishBot(p, { ...asked, audience: await memberIds(asked.audience) }, edge);
     if (asked.op !== "update" || asked.patch.audience === undefined) return this.wroteBot(p, asked, edge);
     const w = { ...asked, patch: { ...asked.patch, audience: await memberIds(asked.patch.audience) } };
     return this.inTurn(w.bot, async () => {
@@ -772,7 +774,37 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     });
   }
 
-  private async wroteBot(p: Principal, w: BotWrite, edge: Parameters<OrgRpc["writeBot"]>[2], connected = false): ReturnType<OrgRpc["writeBot"]> {
+  /** The published bot is made closed, given its entries one by one, and opened (publish.ts). */
+  private async publishBot(p: Principal, w: publishing.Publish, edge: Parameters<OrgRpc["writeBot"]>[2]): ReturnType<OrgRpc["writeBot"]> {
+    const [hash, content] = [await hashOf(w), await hashOf(publishing.contentOf(w))];
+    return this.inTurn(w.bot, async () => {
+      const going = publishing.beforePublish(this.sql, p, w, edge.idem, hash, content);
+      if ("ok" in going) return going;
+      const id = going.closed?.id ?? mintId("cs");
+      const rows = going.closed ? [] : await surfaces.newSurfaces(id, p, undefined);
+      return this.inTurn(id, async () => {
+        const refused = this.settle((tx) => tx.attempt(() => publishing.makeClosed(tx, p, w, going, { id, machine: this.org, surfaces: rows, ...(edge.person ? { person: edge.person } : {}) }) ?? { ok: true as const }));
+        if (!refused.ok) return refused;
+        if (!going.closed) this.reportSessionCreated(p, id, edge.analyticsUserId, false);
+
+        const computer = this.out.computer(this.org);
+        const changed = (out: GrantsAfter) => {
+          this.settle((tx) => grants.changed(tx, readSession(tx.sql, id)!, out.changes));
+          return out.grants;
+        };
+        let list = going.closed ? await computer.botGrants(id) : [];
+        for (const { kind, id: entry } of publishing.leftOver(list, w.grants)) list = changed(await computer.removeBotGrant({ bot: id, kind, id: entry }));
+        for (const g of w.grants) {
+          const out = await computer.putBotGrant({ bot: id, owner: going.source.owner, ...g });
+          if ("refused" in out) return publishing.notGiven(out.refused, g);
+          list = changed(out);
+        }
+        return publishing.notAll(list, w.grants) ?? this.settle((tx) => publishing.openPublished(tx, p, w, id, edge.idem, hash));
+      });
+    });
+  }
+
+  private async wroteBot(p: Principal, w: bots.OneWrite, edge: Parameters<OrgRpc["writeBot"]>[2], connected = false): ReturnType<OrgRpc["writeBot"]> {
     const hash = await hashOf(w);
     const id = mintId("cs");
     const out = bots.write(this.sql, Date.now(), p, w, edge.idem, hash, {

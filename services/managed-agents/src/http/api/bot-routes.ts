@@ -2,7 +2,7 @@
 // message goes from here to its conversation's log before it is answered, so a refusal is heard.
 
 import { logOf, type ActorEnv } from "../../actors/addresses.js";
-import { areFeedTypes, isClientKey, isMember, personKey, type BotWrite, type CreateSession, type GrantWrite, type OrgRpc } from "../../actors/org/contract.js";
+import { areFeedTypes, isClientKey, isMember, personKey, type BotGrantAsked, type BotWrite, type CreateSession, type GrantWrite, type OrgRpc } from "../../actors/org/contract.js";
 import { checkSettings } from "../../api-objects/capabilities.js";
 import type { BotAudience, GrantKind } from "../../api-objects/bot.js";
 import type { Principal } from "../../auth/principal.js";
@@ -106,6 +106,32 @@ async function grantOf(request: Request, query: URLSearchParams, entry: Pick<Gra
 }
 const REV = "rev is the one of the list the change was made from.";
 
+const GRANTS_MAX = 50;
+const GRANT = `grants is a list of at most ${GRANTS_MAX}, each {kind, id, rights}: kind is connection or repository, and rights its own. A connector's takes tools too.`;
+
+/** An entry of `grants`, as the list of a published bot has it; null when it is none. */
+function askedGrant(raw: unknown): BotGrantAsked | null {
+  if (!raw || typeof raw !== "object") return null;
+  const { kind, id, rights, tools, ...rest } = raw as Record<string, unknown>;
+  if (Object.keys(rest).length > 0 || typeof kind !== "string" || !isGrantKind(kind) || rights !== RIGHTS[kind]) return null;
+  if (typeof id !== "string" || id === "" || id.length > 200 || (tools !== undefined && (kind !== "connection" || !areTools(tools)))) return null;
+  return { kind, id, ...(tools !== undefined ? { tools: tools as BotGrantAsked["tools"] } : {}) };
+}
+
+/** `POST …/publish`: all of what the published bot is to be, as its owner saw it. */
+async function publishOf(request: Request, bot: string): Promise<BotWrite | Invalid> {
+  const read = await fieldsOf(request, ["doc", "docRev", "audience", "grants", "name"]);
+  if ("error" in read) return read;
+  const { doc, docRev, audience, grants, name } = read.body;
+  if (typeof doc !== "string" || doc.length > DOC_MAX) return invalid("doc", "doc is a string of at most 200,000 characters: the text the published bot starts with.");
+  if (!Number.isInteger(docRev) || (docRev as number) < 0) return invalid("docRev", "docRev is the rev of the bot's Doc that doc was made from.");
+  if (audience === undefined) return invalid("audience", "audience says who can talk to it: \"org\", or {people} with their member ids.");
+  if (badName(read.body)) return invalid("name", NAME);
+  const asked = Array.isArray(grants) && grants.length <= GRANTS_MAX ? grants.map(askedGrant) : [null];
+  if (asked.includes(null)) return invalid("grants", GRANT);
+  return { op: "publish", bot, doc, docRev: docRev as number, audience: audience as BotAudience, grants: asked as BotGrantAsked[], ...(name !== undefined ? { name: (name as string).trim() } : {}) };
+}
+
 /** A key a client wrote: `me` is whoever calls. `made`: the platform's own keys, which a client reads and does not make. */
 function keyOf(p: Principal, key: string, read: boolean): { key: string } | Invalid {
   if (key === "me") return isMember(p) ? { key: personKey(p.subject) } : invalid("key", "me is a person: name the conversation by its key.");
@@ -141,6 +167,8 @@ async function writeOf(request: Request, p: Principal, op: string, bot: string, 
       const none = await fieldsOf(request, []);
       return "error" in none ? none : { op: "conversation", bot, ...key };
     }
+    case "bots.publish":
+      return publishOf(request, bot);
     case "bots.delete": {
       const none = await fieldsOf(request, []);
       return "error" in none ? none : { op: "delete", bot };
@@ -186,9 +214,12 @@ export async function botRoute(
   if (!r.ok) return refusalOf(out, r.code === "session_not_found" ? { ...r, code: "not_found", message: "No such bot." } : r.field === "title" ? { ...r, field: "name" } : r);
   if (r.replayed) out.facts.replayed = true;
   switch (r.op) {
-    case "bot":
+    case "bot": {
       out.facts.sessionId = r.bot.id;
-      return out.send(r.made ? 201 : 200, r.bot);
+      const made = out.send(r.made ? 201 : 200, r.bot);
+      if (asked.op === "publish") made.headers.set("location", `/v1/bots/${r.bot.id}`);
+      return made;
+    }
     case "deleted":
       return out.send(204, null);
     case "conversation":

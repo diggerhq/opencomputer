@@ -120,6 +120,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: "GET", path: "/bots/{bot}/grants", op: "bots.grants.list", scope: R, actors: true },
   { method: "PUT", path: "/bots/{bot}/grants/{kind}/{id}", op: "bots.grants.put", scope: W, actors: true },
   { method: "DELETE", path: "/bots/{bot}/grants/{kind}/{id}", op: "bots.grants.delete", scope: W, actors: true },
+  { method: "POST", path: "/bots/{bot}/publish", op: "bots.publish", scope: W, actors: true },
   { method: "POST", path: "/bots/{bot}/tell", op: "bots.tell", scope: W, actors: true },
   { method: "GET", path: "/bots/{bot}/slack", op: "bots.slack.get", scope: R, actors: true },
   { method: "POST", path: "/bots/{bot}/slack", op: "bots.slack.add", scope: W, actors: true },

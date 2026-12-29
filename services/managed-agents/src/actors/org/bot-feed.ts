@@ -200,6 +200,13 @@ export function grantsChanged(tx: Tx, bot: SessionRec, rev: number, changes: Bot
   );
 }
 
+/** A bot was published (publish.ts): one event, of the bot it is of, so its owner's alone. */
+export function botPublished(tx: Tx, bot: SessionRec, name: string | null): void {
+  const source = bot.published_from;
+  if (source === null) return;
+  write(tx, source, { key: `${bot.id}:published`, type: "bot.published", sessionId: source, by: `user:${bot.owner}`, data: { bot: bot.id, name }, at: tx.now });
+}
+
 /** A need as the bots API states it, as it stands in its row now. */
 export function needOf(sql: Sql, need: NeedRec): BotNeed {
   const s = readSession(sql, need.session_id);
