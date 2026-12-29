@@ -1,6 +1,6 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { alarms } from "../src/durable/alarms.js";
+import { alarms, RECOVER_MS } from "../src/durable/alarms.js";
 import { base64url } from "../src/encoding/base64url.js";
 import { canonicalJson, hashOf } from "../src/encoding/canonical-json.js";
 import { cursor } from "../src/durable/cursor.js";
@@ -55,11 +55,84 @@ describe("alarms", () => {
       alarms.set(sql, "b", t + 7_000);
       expect(await state.storage.getAlarm()).toBe(t + 5_000);
       expect(alarms.due(sql, t + 6_000)).toEqual(["a"]);
-      expect(await state.storage.getAlarm()).toBe(t + 7_000);
+      expect(await state.storage.getAlarm(), "earlier normal work comes before the claimed purpose's recovery deadline").toBe(t + 7_000);
       expect(alarms.due(sql, t + 6_000)).toEqual(["a"]);
       alarms.done(sql, "a", true, t + 6_000);
       expect(alarms.due(sql, t + 6_000)).toEqual([]);
       alarms.clear(sql, "b");
+      expect(await state.storage.getAlarm()).toBeNull();
+    });
+  });
+  it("a claimed purpose keeps the alarm: for earlier work first, then for its recovery deadline, which nothing else moves", async () => {
+    await withSql("alarms-recovery", async (sql, state) => {
+      const t = Date.now() + 3_600_000;
+      alarms.set(sql, "a", t);
+      alarms.set(sql, "near", t + 7_000);
+      expect(alarms.due(sql, t + 1_000)).toEqual(["a"]);
+      expect(await state.storage.getAlarm(), "earlier normal work").toBe(t + 7_000);
+      alarms.clear(sql, "near");
+      expect(await state.storage.getAlarm(), "no other traffic at all").toBe(t + 1_000 + RECOVER_MS);
+      // Unrelated purposes set every five seconds for two minutes: the deadline stays where the claim put it.
+      for (let k = 1; k <= 24; k += 1) {
+        alarms.set(sql, `other${k}`, t + 3_600_000 + k);
+        expect(await state.storage.getAlarm()).toBe(t + 1_000 + RECOVER_MS);
+      }
+      for (let k = 1; k <= 24; k += 1) alarms.clear(sql, `other${k}`);
+      alarms.done(sql, "a", true, t + 2_000);
+      expect(await state.storage.getAlarm(), "nothing claimed, nothing set: no timer").toBeNull();
+    });
+  });
+  it("a new instance runs what the last one left claimed, with no wait for the deadline", async () => {
+    await withSql("alarms-new-instance", async (sql, state) => {
+      // Times an hour out, so the object's own alarm does not fire under the test.
+      const t = Date.now() + 3_600_000;
+      // As an instance lost mid-handler leaves it: claimed, no time of its own. The old module left no alarm either.
+      sql.exec("INSERT INTO _alarm (purpose, at, firing) VALUES ('left', NULL, ?)", t);
+      alarms.set(sql, "later", t + 3_600_000);
+      await state.storage.deleteAlarm();
+      const next = sqlOf(state.storage);
+      alarms.recover(next, t + 5_000);
+      expect(await state.storage.getAlarm()).toBe(t + 5_000);
+      const ran: string[] = [];
+      await alarms.run(next, t + 5_000, { left: () => void ran.push("left"), later: () => void ran.push("later") });
+      expect(ran).toEqual(["left"]);
+      expect(await state.storage.getAlarm()).toBe(t + 3_600_000);
+      alarms.recover(next, t + 6_000);
+      expect(await state.storage.getAlarm(), "nothing claimed: nothing armed by a new instance").toBe(t + 3_600_000);
+    });
+  });
+  it("a purpose whose handler is still running is not started again: what it is set for meanwhile waits for it, and a long one is given its time again", async () => {
+    await withSql("alarms-live", async (sql, state) => {
+      const t = Date.now() + 3_600_000;
+      let release = () => {};
+      const starts: number[] = [];
+      const other: number[] = [];
+      const handlers = {
+        p: () => new Promise<void>((resolve) => ((release = resolve), starts.push(starts.length))),
+        q: () => void other.push(other.length),
+      };
+      alarms.set(sql, "p", t);
+      const first = alarms.run(sql, t, handlers);
+      expect(starts).toEqual([0]);
+      // Set again while it runs, and other work due: a second alarm runs the other work only.
+      alarms.set(sql, "p", t + 2_000);
+      alarms.set(sql, "q", t + 2_000);
+      expect(await state.storage.getAlarm(), "the running purpose's own time is not what the alarm waits for").toBe(t + 2_000);
+      await alarms.run(sql, t + 2_000, handlers);
+      expect([starts, other]).toEqual([[0], [0]]);
+      expect(await state.storage.getAlarm()).toBe(t + RECOVER_MS);
+      // Past the deadline and still running here: no second start, the deadline moves on from this wake.
+      await alarms.run(sql, t + RECOVER_MS, handlers);
+      expect(starts).toEqual([0]);
+      expect(await state.storage.getAlarm()).toBe(t + 2 * RECOVER_MS);
+      release();
+      await first;
+      expect(await state.storage.getAlarm(), "the time it was set for while it ran").toBe(t + 2_000);
+      const second = alarms.run(sql, t + 2_000, handlers);
+      expect(starts).toEqual([0, 1]);
+      release();
+      await second;
+      expect(sql.exec("SELECT purpose FROM _alarm")).toEqual([]);
       expect(await state.storage.getAlarm()).toBeNull();
     });
   });
@@ -75,7 +148,8 @@ describe("alarms", () => {
       expect(await state.storage.getAlarm()).toBe(t + 10_000);
       expect(alarms.due(sql, t + 10_000)).toEqual(["a"]);
       alarms.sooner(sql, "a", t + 20_000);
-      expect(await state.storage.getAlarm(), "its handler sets it again itself").toBeNull();
+      expect(sql.exec("SELECT at FROM _alarm WHERE purpose = 'a'"), "its handler sets it again itself").toEqual([{ at: null }]);
+      expect(await state.storage.getAlarm(), "claimed: the alarm waits for its recovery deadline").toBe(t + 10_000 + RECOVER_MS);
     });
   });
   it("runs each handler on its own; one that throws is due again", async () => {

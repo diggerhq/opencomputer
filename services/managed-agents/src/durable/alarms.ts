@@ -1,13 +1,55 @@
 // Many timers on an actor's one alarm (spec 36.7, D21): named due times folded into a single setAlarm.
+// A claimed purpose keeps the alarm armed until its handler returns, so an instance lost mid-handler
+// is not the end of it: the purpose runs again in the next instance.
 
 import type { Sql } from "./sql.js";
 
 /** A purpose that failed is due again after a second, then twice as long each time it fails again, up to this. */
 const RETRY_MAX_MS = 5 * 60_000;
 
-const rearm = (sql: Sql) => sql.arm(sql.exec<{ at: number | null }>("SELECT MIN(at) AS at FROM _alarm")[0]?.at ?? null);
+/**
+ * How long a claimed purpose may go without its handler returning before the alarm comes back for it.
+ * A handler that is still running in this instance is left alone and given this long again; one whose
+ * instance is gone (the claim is all that is left of it) runs again.
+ */
+export const RECOVER_MS = 30_000;
+
+/** The purposes whose handler is running in this instance, per object: lost with the instance, as the handlers are. */
+const running = new WeakMap<Sql, Set<string>>();
+const live = (sql: Sql): Set<string> => running.get(sql) ?? running.set(sql, new Set()).get(sql)!;
+
+interface Row {
+  purpose: string;
+  at: number | null;
+  firing: number | null;
+}
+const rows = (sql: Sql) => sql.exec<Row>("SELECT purpose, at, firing FROM _alarm");
+
+/**
+ * The one alarm, for the earliest of: a time a purpose is set for (not one whose handler is running
+ * here: it is armed when that returns), and the recovery deadline of every claimed purpose, a fixed
+ * `RECOVER_MS` after its claim. Nothing claimed, nothing set: no alarm.
+ */
+const rearm = (sql: Sql) => {
+  const busy = live(sql);
+  let next: number | null = null;
+  for (const row of rows(sql)) {
+    if (row.at !== null && !busy.has(row.purpose)) next = Math.min(next ?? row.at, row.at);
+    if (row.firing !== null) next = Math.min(next ?? row.firing + RECOVER_MS, row.firing + RECOVER_MS);
+  }
+  sql.arm(next);
+};
 
 export const alarms = {
+  /**
+   * A new instance of the object: a purpose still claimed was claimed by an instance that is gone,
+   * so its handler is not running anywhere. The alarm is armed for now. One read when nothing is claimed.
+   */
+  recover(sql: Sql, now: number): void {
+    if (sql.exec("SELECT 1 FROM _alarm WHERE firing IS NOT NULL LIMIT 1").length === 0) return;
+    sql.exec("UPDATE _alarm SET firing = MIN(firing, ?) WHERE firing IS NOT NULL", Math.floor(now) - RECOVER_MS);
+    rearm(sql);
+  },
   /** Fire `purpose` at `at`; when it is already set, the earlier of the two. */
   set(sql: Sql, purpose: string, at: number): void {
     sql.exec(
@@ -28,14 +70,29 @@ export const alarms = {
     rearm(sql);
   },
   /**
-   * The purposes due at `now`, and the actor's alarm re-armed for the next one. A purpose stays
-   * due (it is returned again) until `done` is called for it; `run` does both.
+   * The purposes to run at `now`, each claimed (`firing` is the time of the claim), and the alarm
+   * re-armed. A purpose stays claimed (it is returned again) until `done` is called for it; `run`
+   * does both. One whose handler is running in this instance is not returned: what it is set for
+   * meanwhile is kept for when it returns, and a claim past its deadline is renewed.
    */
   due(sql: Sql, now: number): string[] {
-    sql.exec("UPDATE _alarm SET firing = COALESCE(firing, at), at = NULL WHERE at <= ? OR (at IS NULL AND firing IS NOT NULL)", now);
-    const due = sql.exec<{ purpose: string }>("SELECT purpose FROM _alarm WHERE firing IS NOT NULL ORDER BY firing, purpose").map((row) => row.purpose);
+    const busy = live(sql);
+    const due: { purpose: string; since: number }[] = [];
+    for (const row of rows(sql)) {
+      if (busy.has(row.purpose)) {
+        if (row.firing !== null && row.firing + RECOVER_MS <= now) sql.exec("UPDATE _alarm SET firing = ? WHERE purpose = ?", Math.floor(now), row.purpose);
+      } else if (row.firing !== null) {
+        sql.exec("UPDATE _alarm SET firing = ?, at = CASE WHEN at <= ? THEN NULL ELSE at END WHERE purpose = ?", Math.floor(now), now, row.purpose);
+        due.push({ purpose: row.purpose, since: row.firing });
+        // The count of handlers that did not return: an instance lost mid-handler, or one stranded before there was a deadline.
+        console.log(JSON.stringify({ level: "warn", event: "alarm.reclaimed", purpose: row.purpose, claimed_ms_ago: Math.floor(now) - row.firing }));
+      } else if (row.at !== null && row.at <= now) {
+        sql.exec("UPDATE _alarm SET firing = ?, at = NULL WHERE purpose = ?", Math.floor(now), row.purpose);
+        due.push({ purpose: row.purpose, since: row.at });
+      }
+    }
     rearm(sql);
-    return due;
+    return due.sort((a, b) => a.since - b.since || (a.purpose < b.purpose ? -1 : 1)).map((row) => row.purpose);
   },
   /** A due purpose's handler returned. Failed: due again (`RETRY_MAX_MS`), unless it is set sooner. */
   done(sql: Sql, purpose: string, ok: boolean, now: number): void {
@@ -53,16 +110,25 @@ export const alarms = {
   /**
    * An actor's whole `alarm()`: every due purpose's handler, each on its own, so one that throws
    * delays only itself. A handler that wants to run again calls `set`. A purpose with no handler is dropped.
+   * A purpose whose handler is still running from an earlier call is not started again.
    */
   async run(sql: Sql, now: number, handlers: Record<string, () => void | Promise<void>>, failed?: (purpose: string, error: unknown) => void): Promise<void> {
+    const busy = live(sql);
+    const due = alarms.due(sql, now);
+    for (const purpose of due) busy.add(purpose);
     await Promise.all(
-      alarms.due(sql, now).map(async (purpose) => {
+      due.map(async (purpose) => {
         const handler = handlers[purpose];
-        if (!handler) return alarms.clear(sql, purpose);
+        if (!handler) {
+          busy.delete(purpose);
+          return alarms.clear(sql, purpose);
+        }
         try {
           await handler();
+          busy.delete(purpose);
           alarms.done(sql, purpose, true, Date.now());
         } catch (error) {
+          busy.delete(purpose);
           failed?.(purpose, error);
           alarms.done(sql, purpose, false, Date.now());
         }
