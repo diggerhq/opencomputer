@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { type Block, type Input, type Intent, type Out, step, type Task, type Writer, writer } from '../../contracts/slack/message-writer.js';
 
 // Whatever happens to a call, the thread ends holding each word once, in order, and each card's end.
@@ -154,4 +154,49 @@ it('posts only the tail when Slack ends a stream and refuses its replacement', (
   expect(step(s, { type: 'wake', at: 2 }).intent?.op).toBe('append');
   expect(step(s, { type: 'failed', at: 3, code: 'message_not_in_streaming_state' }).intent?.op).toBe('start');
   expect(step(s, { type: 'failed', at: 4, code: 'missing_scope' }).intent).toMatchObject({ op: 'post', blocks: [{ text: 'tail' }] });
+});
+
+describe("a message's first text", () => {
+  const task = (status: Task['status']): Task => ({ id: 't1', title: 'Run', status, ...(status === 'complete' ? { final: true } : {}) });
+  /** A card shown at 0 and settled at 1000, both written. */
+  const afterCard = () => {
+    const s = writer({ streaming: true, flushMs: 600, gated: false });
+    step(s, { type: 'task', task: task('in_progress'), at: 0 });
+    expect(step(s, { type: 'wake', at: 0 }).intent?.op).toBe('start');
+    step(s, { type: 'done', ts: '1', at: 5 });
+    expect(step(s, { type: 'task', task: task('complete'), at: 1000 }).wake).toBe(0);
+    expect(step(s, { type: 'wake', at: 1000 }).intent?.op).toBe('append');
+    step(s, { type: 'done', at: 1005 });
+    return s;
+  };
+
+  it('leaves on the event behind a card, and what follows keeps the cadence', () => {
+    const s = afterCard();
+    expect(step(s, { type: 'text', delta: 'one ', at: 1010 }).wake).toBe(0);
+    expect(step(s, { type: 'wake', at: 1010 }).intent).toEqual({ op: 'append', ts: '1', chunks: [{ type: 'markdown_text', text: 'one ' }] });
+    step(s, { type: 'done', at: 1015 });
+    expect(step(s, { type: 'text', delta: 'two ', at: 1020 }).wake).toBe(590);
+    expect(step(s, { type: 'text', delta: 'three', at: 1100 }).wake).toBeUndefined();
+    expect(step(s, { type: 'wake', at: 1610 }).intent).toMatchObject({ op: 'append', chunks: [{ text: 'two three' }] });
+  });
+
+  it('brings forward a wake that a card armed', () => {
+    const s = afterCard();
+    expect(step(s, { type: 'task', task: { ...task('complete'), output: 'ok' }, at: 1100 }).wake).toBe(500);
+    expect(step(s, { type: 'text', delta: 'one', at: 1200 }).wake).toBe(0);
+    expect(s.due).toBe(1200);
+    expect(step(s, { type: 'wake', at: 1200 }).intent).toMatchObject({ op: 'append', chunks: [{ type: 'task_update' }, { type: 'markdown_text', text: 'one' }] });
+  });
+
+  it('goes as soon as the call that is out has landed', () => {
+    const s = writer({ streaming: true, flushMs: 600, gated: false });
+    step(s, { type: 'task', task: task('in_progress'), at: 0 });
+    step(s, { type: 'wake', at: 0 });
+    step(s, { type: 'done', ts: '1', at: 5 });
+    step(s, { type: 'task', task: task('complete'), at: 1000 });
+    step(s, { type: 'wake', at: 1000 });
+    expect(step(s, { type: 'text', delta: 'one', at: 1002 }).wake).toBeUndefined(); // the card's append is still out
+    expect(step(s, { type: 'done', at: 1030 }).wake).toBe(0);
+    expect(step(s, { type: 'wake', at: 1030 }).intent).toMatchObject({ op: 'append', chunks: [{ text: 'one' }] });
+  });
 });

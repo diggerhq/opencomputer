@@ -188,6 +188,9 @@ export function writer(o: { streaming: boolean; flushMs: number; gated: boolean 
 export function appendText(s: Writer, delta: string, at: number) {
   if (!delta || s.closed) return;
   const last = s.items.at(-1);
+  // A message's first text goes out on the event, as the first thing after the opening card does: behind a
+  // card it would wait a whole flush interval. What follows keeps the cadence.
+  if (!s.items.some((i) => i.kind === 'text')) s.started = false;
   if (last?.kind === 'text') last.text += delta;
   else s.items.push({ kind: 'text', text: delta });
   const lp = s.pending.at(-1);
@@ -323,7 +326,9 @@ function emit(s: Writer, out: Out, intent: Intent, carried: Omit<NonNullable<Wri
 }
 
 function schedule(s: Writer, at: number) {
-  if (s.due !== undefined || s.closed || s.flushing) return;
+  if (s.closed || s.flushing) return;
+  // A wake that is armed stands, unless what came is to go at once: then it is due now.
+  if (s.due !== undefined && (s.started || s.due <= at)) return;
   const elapsed = s.lastFlush === undefined ? 0 : at - s.lastFlush;
   const delay = !s.started || s.lastFlush === undefined ? 0 : Math.max(0, (s.mode === 'native' ? s.flushMs : EDIT_FLUSH_MS) - elapsed);
   s.started = true;
