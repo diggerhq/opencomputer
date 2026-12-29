@@ -644,6 +644,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       account: () => this.account(),
       ownersOf: (member) => this.appConnections.ownersOf(member),
       rows: (bot) => this.botRepos.rows(bot),
+      reached: async () => this.refreshRepositories(await this.installations()),
       put: (bot, id) => this.putBotRepository(bot, id),
       remove: (bot, id) => this.botRepos.remove(bot, id),
       listed: () => this.cachedRepositories(),
@@ -2527,6 +2528,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   botGrants(bot: string): ReturnType<ComputerRpc["botGrants"]> {
     return this.grantsOfBots.of(bot);
+  }
+
+  givableToBot(q: Parameters<ComputerRpc["givableToBot"]>[0]): ReturnType<ComputerRpc["givableToBot"]> {
+    return this.grantsOfBots.givable(q);
   }
 
   putBotGrant(put: PutBotGrant): ReturnType<ComputerRpc["putBotGrant"]> {

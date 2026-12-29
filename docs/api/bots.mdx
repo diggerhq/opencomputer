@@ -183,7 +183,7 @@ When too much waits in the bot already, the answer is `429 inbox_full`. That che
 | `GET /bots/{bot}` | Reads one |
 | `POST /bots/{bot}/publish` | [Publishes](#publish) it, as a second bot |
 | `PATCH /bots/{bot}` | Changes any of the fields above but `doc` and `from`. In `metadata`, only the keys you send change, and `null` removes one. A change of settings reaches its conversations too |
-| `DELETE /bots/{bot}` | Ends it and its conversations. `204`, also when repeated. Everything can still be read |
+| `DELETE /bots/{bot}` | Ends a private bot and its conversations. `204`, also when repeated. Everything can still be read. A bot that is still `publishing` is removed, with what it was given. For a published one, see [End a published bot](#end-a-published-bot) |
 
 A bot is returned with its `id`, `name`, `summary`, `doc` (`rev` and `at`), `settings`, `state`, `audience`, `maker`, `publishedFrom`, `publishedAs`, `metadata`, `cursor`, `createdAt`, `lastActiveAt` and `endedAt`, which is `null` until it ends.
 
@@ -193,7 +193,7 @@ A bot you make is `private`: it and its conversations are its owner's alone. `ma
 
 `from` takes a top-level session that you own. `201` when it becomes a bot, `200` when it was one. It is `409 refused` with a `reason`: `not_top` when the session is under another, `is_conversation` when it is a conversation of a bot, `slack_thread` when it lives in a Slack thread. A session that was ended is opened again.
 
-A bot that has ended keeps its conversations, feed and Doc, and you can read them as before. Anything that writes to it is `409 refused` with `reason: "bot_ended"`. Its owner opens it again with `POST /bots` and `{"from": "<its id>"}`.
+A bot that has ended keeps its conversations, feed and Doc, and you can read them as before. Anything that writes to it is `409 refused` with `reason: "bot_ended"`. Its owner opens a private one again with `POST /bots` and `{"from": "<its id>"}`. A published one stays ended: the same request is `409 refused` with `reason: "bot_ended"`.
 
 When nothing has run in a bot for a day, OpenComputer starts a turn in it, and the bot decides what to do with it, if anything. If still nothing else runs, the next comes after 2 days, then 4, then every 7. These turns are billed like any other, and stop when the bot is ended or its owner leaves the organization.
 
@@ -217,7 +217,7 @@ When nothing has run in a bot for a day, OpenComputer starts a turn in it, and t
 | --- | --- |
 | `doc` | The text its Doc starts with |
 | `docRev` | The `rev` of the private bot's Doc you made `doc` from. If it has changed since, the answer is `409 conflict` with the present `rev` |
-| `audience` | Who can talk to it: `"org"`, everyone in the organization, or `{"people"}`, at most 50 member ids |
+| `audience` | Who can talk to it: `"org"`, everyone in the organization, or `{"people"}`, at most 50 ids of its members. With an empty list only you can, until you add someone |
 | `grants` | What it can use, at most 50: your own connections, and repositories the OpenComputer GitHub App reaches. For a connector, `tools` names those it may call, each `{"name", "digest"}`. Without it, all you have approved |
 | `name` | Optional. Without it, the private bot's |
 
@@ -225,12 +225,16 @@ The answer is `201` with the bot, and its address in `Location`, relative to the
 
 Send the same request again when you got no answer, also days later: it gives the bot that was made, with `200`. With the same `Idempotency-Key`, within a day, it is the first answer again, `201`.
 
-When an entry is refused, the error's `grant` says which, its `reason` why, and its `bot` the id of the bot that was made. That bot's `state` is `publishing`: only you see it, and it takes no messages. Send the request again, with the entry corrected, to finish it, or end the bot.
+Everything in the request is checked first, and a refused one makes nothing. When an entry is refused, the error's `grant` says which.
 
-A second publish with other content is `409 refused` with `reason: "already_published"` and the id of the first in `bot`. Change that one, or send another `name` for a second bot. A bot stays published until it ends.
+An entry can also stop being good while the bot is made, as when a connection is disconnected at that moment. Then the error has a `bot`, the id of one that was made and is not open. Its `state` is `publishing`: only you see it, and it takes no messages. Send the request again, with the entry corrected, to finish it, or remove it with `DELETE /bots/{bot}`.
+
+A second publish with other content is `409 refused` with `reason: "already_published"` and the id of the first in `bot`. Change that one, or send another `name` for a second bot. A bot you renamed is still the one its first request made: that request gives it again, and makes no second.
 
 | `reason` of a refused publish | Cause |
 | --- | --- |
+| none, with `404 not_found` and a `grant` | You have no such connection, or the OpenComputer GitHub App does not reach the repository |
+| `unknown_member`, with `400 invalid_request` | `audience` names someone who is no member of the organization |
 | `published` | The bot is itself a published one. Publish the private one it is of |
 | `bot_ended` | The bot has ended |
 | `already_published` | It was published before, with other content |
@@ -247,12 +251,16 @@ A message to a bot that is still `publishing` is `409 refused` with `reason: "bo
 | `GET /bots/{bot}/grants` | What it can use, with the list's `rev`. An entry whose connection is disconnected, or whose repository can no longer be reached, has `available: false` |
 | `PUT /bots/{bot}/grants/{kind}/{id}` | Gives it one more, or changes a connector's `tools`. Send the `rev` you read. `409 conflict` when it has moved |
 | `DELETE /bots/{bot}/grants/{kind}/{id}` | Takes one away. A `notice` says what is lost with it. A GitHub token the bot already has for a repository works until it expires, within an hour |
-| `PATCH /bots/{bot}` with `audience` | Changes who can talk to it |
+| `PATCH /bots/{bot}` with `audience` | Changes who can talk to it. Someone you add has to be a member of the organization |
 | `GET /bots/{bot}/card` | The bot as those it talks to see it: who made it, what it can use by name, and who reads what they say |
 
 These are its owner's alone, with their own API key or signed in, except for the card. No agent can use them. A connection for a bot that everyone can talk to needs an owner who is an admin of the organization: without that it is `403 forbidden` with `reason: "owner_cannot_give"`.
 
 The private bot's feed has `bot.published`, with the new bot's id in `bot`. The published bot's has `bot.grants.changed` for each change of what it can use. Only the owner is sent either.
+
+### End a published bot
+
+`PATCH /sessions/{bot}` with `{"archived": true}` ends it and its conversations, with the scope `sessions:write`. Only its owner can. It is final: a published bot is not opened again, and what it kept can still be read. `DELETE /bots/{bot}` is `409 refused` with `reason: "published"`.
 
 ## Under it are sessions
 
@@ -274,7 +282,7 @@ Lists take `limit`, 1 to 100, default 20, and `cursor`. Pass `nextCursor` back u
 | --- | --- |
 | Whoever can see the bot | Read it, its conversations, feed, needs and Doc. The feed and needs have only the sessions they can see |
 | Whoever may write to it | Send messages, open conversations, answer needs, tell it something |
-| Its owner | Change it, end it, publish it, write in its Doc, read what it has used |
+| Its owner | Change it, end it, publish it, write in its Doc, read what it has used. In another person's conversation with a published bot: read it and stop a turn, but not send a message or answer a need |
 
 | Error | Cause |
 | --- | --- |
@@ -285,7 +293,7 @@ Lists take `limit`, 1 to 100, default 20, and `cursor`. Pass `nextCursor` back u
 | `404 not_found` | No such bot, conversation or need, or one you cannot see |
 | `409 conflict` | The Doc has changed since `baseRev` or `docRev`, or what the bot can use since `rev` |
 | `409 idempotency_conflict` | The `Idempotency-Key` was used with another body |
-| `409 refused` | `reason` says why. `bot_ended`: open the bot again first. `conversation_taken`: another session has the id this conversation would have, so use another key. The others are with their routes above |
+| `409 refused` | `reason` says why. `bot_ended`: open a private bot again first. `conversation_taken`: another session has the id this conversation would have, so use another key. The others are with their routes above |
 | `409 reset` | The feed cursor is not of this feed. Go on from the error's `cursor` |
 | `429 inbox_full` | Too much is waiting. Retry later |
 | `503 unavailable` | Retry after `retryAfterMs`, with the same `Idempotency-Key` |

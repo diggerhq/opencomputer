@@ -11,7 +11,7 @@ import { open, publish } from "./published-bot.js";
 
 /**
  * An organization with a private and a published bot of Ana's, reached as a client reaches it: the real route, Org,
- * Computer and Account. GitHub's list of repositories is given.
+ * Computer and Account. GitHub's list of repositories and the edge's of members are given.
  */
 export const bindings = env as unknown as { ORGS: DurableObjectNamespace<OrgDurableObject>; COMPUTERS: DurableObjectNamespace; ACCOUNTS: DurableObjectNamespace<AccountDurableObject> };
 export const [ANA, BEN, CAT] = ["usr_a", "usr_b", "usr_c"] as [string, string, string];
@@ -36,6 +36,8 @@ export async function world(audience: BotAudience = PEOPLE) {
 
   const stub = bindings.ORGS.getByName(org);
   await stub.listBots(person(ANA), {});
+  // Who is a member, as the edge says; none of them has to have signed in.
+  await runInDurableObject(stub, (instance) => void (instance.out = { ...instance.out, members: async (people) => people.filter((m) => [ANA, BEN, CAT, "usr_d"].includes(m)) }));
   const store = <T>(fn: (sql: Sql) => T): Promise<T> => runInDurableObject(stub, (_i, state) => fn(sqlOf(state.storage)));
   await store((sql) => {
     publish(sql, BOT, org, null, audience);
