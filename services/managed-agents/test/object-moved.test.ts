@@ -110,8 +110,31 @@ describe("a stub that follows a move", () => {
     await expect(log.read!()).rejects.toThrow(movedRefusal(B, 2));
     expect(calls).toEqual(["A.read", "b.read", "A.read"]);
     const loop = world({ [A]: moved(B, 1), [B]: moved(C, 2), [C]: moved(D, 3), [D]: moved(B, 4) });
-    await expect(loop.log.read!()).rejects.toThrow(/object_moved/);
+    await expect(loop.log.read!()).rejects.toMatchObject({ name: "ObjectMoveInvariantError" });
     expect(loop.calls).toEqual(["A.read", "b.read", "c.read", "d.read", "A.read"]);
+  });
+
+  it.each(["read", "fetch"])("allows four forwards but reports a fifth as an invariant violation for %s", async (method) => {
+    const ids = [A, B, C, D, "e".repeat(64), "f".repeat(64)];
+    const chain: Record<string, Answer> = {};
+    const { calls, log } = world(chain);
+    for (const [i, id] of ids.slice(0, 5).entries()) {
+      const code = movedRefusal(ids[i + 1]!, i + 1);
+      chain[id] = () => method === "fetch"
+        ? new Response(null, { status: 409, headers: { [MOVED_HEADER]: code, [OWNER_HEADER]: `log:${A}` } })
+        : refused("log", A, code);
+    }
+    await expect(log[method]!()).rejects.toMatchObject({
+      name: "ObjectMoveInvariantError",
+      message: "Object move exceeded 4 forwards",
+    });
+    const path = ["A", "b", "c", "d", "e"].map((id) => `${id}.${method}`);
+    expect(calls).toEqual(path);
+    forgetHints();
+    calls.length = 0;
+    chain[ids[4]!] = serves;
+    expect(await log[method]!()).toBe(`${method}:`);
+    expect(calls).toEqual(path);
   });
 
   it("follows a host's dial by the header of its 409, and returns any other 409 as it is", async () => {

@@ -1,7 +1,7 @@
 // A Computer or a SessionLog that moved to another object, as its callers meet it (design 029, "The reshaped move").
 // The name stays the one address everyone can derive, and the authority. An object that gave its rows away refuses
 // every call, before doing anything, with `moved`, the id of the object that has them and that move's generation;
-// an object reached by id that was never given anything refuses with `unbound`. Nothing refuses yet: no object moves.
+// a cancelled target that retains its binding refuses with `unbound`. Nothing refuses yet: no object moves.
 
 export const MOVED = "object_moved:";
 export const UNBOUND = "object_unbound";
@@ -44,6 +44,10 @@ const HINTS = 10_000;
 /** A chain is shortened once a move commits, so a call meets one refusal, or two from a stale hint. More is a fault. */
 const HOPS = 4;
 
+class ObjectMoveInvariantError extends Error {
+  override name = "ObjectMoveInvariantError";
+}
+
 /** For tests: what the isolate holds for a name. */
 export const hintOf = (kind: string, name: string) => hints.get(`${kind}\n${name}`);
 export const forgetHints = () => hints.clear();
@@ -52,8 +56,8 @@ export const forgetHints = () => hints.clear();
  * A stub that follows a move. A call goes to the named object exactly as it always did, or to the object this
  * isolate last saw the name's rows at; one refused with `moved` is made again there. A refusal is given before
  * the object does anything, so the second call is the first to run. A hint that leads nowhere (an object that
- * owns nothing, a pointer that does not go forward) sends the call back to the name once; after that, or past
- * `HOPS`, the refusal is thrown: no owner is guessed. Every call returns a plain promise.
+ * owns nothing, a pointer that does not go forward) sends the call back to the name once; exceeding
+ * `HOPS` is an invariant violation, including for host upgrades. Every call returns a plain promise.
  */
 export function following<S>(kind: Kind, name: string, byName: () => S, byId: (id: string) => S): S {
   const key = `${kind}\n${name}`;
@@ -81,7 +85,7 @@ export function following<S>(kind: Kind, name: string, byName: () => S, byId: (i
         if (result instanceof Response) return result;
         throw new Error(refusal.kind === "unbound" ? UNBOUND : movedRefusal(refusal.to, refusal.generation));
       };
-      if (hops >= HOPS) return giveUp();
+      if (hops >= HOPS) throw new ObjectMoveInvariantError(`Object move exceeded ${HOPS} forwards`);
       if (at !== null) (visited ??= new Set()).add(at);
       if (refusal.kind === "moved" && refusal.generation > generation && !visited?.has(refusal.to)) {
         const known = hints.get(key);
