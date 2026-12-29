@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // A published bot's owner is never told that what lets it push only lets it read.
 
-import { act, type ReactNode } from 'react'
+import { act, useState, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -14,6 +14,7 @@ import type { ThreadView } from '../../store/views'
 import { NeedRowView } from '../Home'
 import { BotAsks } from './BotAsks'
 import { PublishedSections } from './PublishedSections'
+import { useGrants, type Told } from './use-grants'
 
 type Rights = 'read' | 'write'
 const WRITE = 'Let Releases push to acme/api, and merge pull requests there?'
@@ -28,6 +29,8 @@ afterEach(() => {
   act(() => root.unmount())
   document.body.replaceChildren()
 })
+
+const remove = vi.fn()
 
 const draw = async (
   what: ReactNode,
@@ -69,6 +72,7 @@ const draw = async (
     host: { platform: 'web', people: vi.fn() },
     bots: {
       grants: {
+        remove,
         list: vi.fn().mockResolvedValue({
           rev: 1,
           grants: given
@@ -135,4 +139,32 @@ const Row = () => {
 it('offers a yes to a write on Home only under the whole of what it gives', async () => {
   expect(await draw(<Row />, { asked: 'read' })).toContain('Yes')
   expect(await draw(<Row />, { asked: 'write' })).not.toContain('Yes')
+})
+
+it('after a repository is taken off says only what was not said before', async () => {
+  const grants = { rev: 2, grants: [] }
+  const lost = 'Commits the bot has not pushed to this repository will be lost.'
+  const token = 'It may work until it expires, within an hour.'
+  const Off = () => {
+    const { grants: has, remove: off } = useGrants('cs_bot')
+    const [told, setTold] = useState<Told | null>()
+    return (
+      <button onClick={() => void off(has![0]).then(setTold)}>
+        {JSON.stringify(told)}
+      </button>
+    )
+  }
+  const press = async () => {
+    await draw(<Off />, { given: 'read' })
+    act(() => document.querySelector('button')!.click())
+    await act(() => new Promise((done) => setTimeout(done, 10)))
+    const said = document.body.textContent
+    act(() => root.unmount())
+    root = createRoot(document.body.firstElementChild!)
+    return said
+  }
+  remove.mockResolvedValue({ ...grants, notice: lost })
+  expect(await press()).toBe('null')
+  remove.mockResolvedValue({ ...grants, notice: `${lost} ${token}` })
+  expect(await press()).toBe(JSON.stringify({ text: token, failed: false }))
 })

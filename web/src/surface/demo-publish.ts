@@ -3,6 +3,7 @@ import type { ApiEvent, Bot, BotAudience, BotCard, BotGrant, BotUse, Conversatio
 // What the demo host answers about publishing a bot (`?fake=bot`), and about one that is published
 // (`?fake=published`; design 031 7). In the address: `uses=many` for a bot that has used forty things,
 // `publish=refused|admin|moved|already|half` for a Publish that is refused, as the publish route does; `half` leaves the bot unfinished;
+// `ended=no` for a repository lowered or taken off whose token GitHub did not confirm ended;
 // `ask=stale|tools|schedule` for a yes that is refused, an ask for a connector, and a schedule of the bot's that was paused;
 // `access=yes|removed` for a chat the reader has with a teammate's bot, and may or may no longer write in.
 
@@ -85,7 +86,7 @@ export function demoPublish(o: {
   let rev = 1
   const chats: Conversation[] = []
   const rows: Row[] = []
-  const given = (g: Pick<BotGrant, 'kind' | 'id'>): BotGrant => ({ kind: g.kind, id: g.id, rights: g.kind === 'repository' ? 'read' : 'use', label: labels.get(`${g.kind}:${g.id}`) ?? g.id, name: (labels.get(`${g.kind}:${g.id}`) ?? g.id).split(/ as | · /)[0], available: true, addedBy: ME, addedAt: iso(Date.now()) })
+  const given = (g: Pick<BotGrant, 'kind' | 'id'> & { rights?: BotGrant['rights'] }): BotGrant => ({ kind: g.kind, id: g.id, rights: g.kind === 'repository' ? (g.rights ?? 'read') : 'use', label: labels.get(`${g.kind}:${g.id}`) ?? g.id, name: (labels.get(`${g.kind}:${g.id}`) ?? g.id).split(/ as | · /)[0], available: true, addedBy: ME, addedAt: iso(Date.now()) })
   const chat = (bot: string, sessionId: string, who: string, last: number | null): Conversation => ({ key: `user:${who}`, botId: bot, sessionId, status: 'idle', needs: [], createdAt: iso(now - 2 * DAY), lastMessageAt: last === null ? null : iso(last) })
   const doc = (id: string, text: string, version: number): Row => ({ kind: 'doc', id, version, trackId: id, sessionId: id, rev: 4, text, spans: [] })
 
@@ -209,10 +210,14 @@ export function demoPublish(o: {
     }
     if (part === 'grants' && id === PUBLISHED) {
       if (method !== 'GET' && Number(body.rev ?? url.searchParams.get('rev')) !== rev) return refuse(409, 'conflict', 'What it can use changed meanwhile.')
-      if (method === 'PUT') grants = [...grants.filter((g) => g.id !== b), given({ kind: a as BotGrant['kind'], id: b })]
+      if (method === 'PUT') grants = [...grants.filter((g) => g.id !== b), given({ kind: a as BotGrant['kind'], id: b, rights: body.rights as BotGrant['rights'] | undefined })]
       if (method === 'DELETE') grants = grants.filter((g) => g.id !== b)
       if (method !== 'GET') rev++
-      return ok({ grants, rev, ...(method === 'DELETE' && a === 'repository' ? { notice: 'Commits the bot has not pushed to this repository will be lost.' } : {}) })
+      const notice = [
+        ...(method === 'DELETE' && a === 'repository' ? ['Commits the bot has not pushed to this repository will be lost.'] : []),
+        ...(method !== 'GET' && a === 'repository' && body.rights !== 'write' && asked.get('ended') === 'no' ? ["GitHub did not confirm that the bot's token for this repository has ended. It may work until it expires, within an hour."] : []),
+      ].join(' ')
+      return ok({ grants, rev, ...(notice ? { notice } : {}) })
     }
     if (part === 'publish' && method === 'POST') {
       const to = body as unknown as PublishBotBody

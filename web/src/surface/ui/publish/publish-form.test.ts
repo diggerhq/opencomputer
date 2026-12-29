@@ -23,10 +23,13 @@ describe('what Publish sends', () => {
 
   it('gives a repository to read and an account to use, by id', () => {
     expect(
-      grantsOf([
-        { kind: 'repository', id: '101', label: 'acme/api' },
-        { kind: 'connection', id: 'conn_1', label: 'Linear as Dana' },
-      ]),
+      grantsOf(
+        [
+          { kind: 'repository', id: '101', label: 'acme/api' },
+          { kind: 'connection', id: 'conn_1', label: 'Linear as Dana' },
+        ],
+        new Set(),
+      ),
     ).toEqual([
       { kind: 'repository', id: '101', rights: 'read' },
       { kind: 'connection', id: 'conn_1', rights: 'use' },
@@ -49,11 +52,11 @@ describe('what Publish sends', () => {
       id: 'c',
       label: 'Linear as Dana',
     } as const
-    expect(canUseLine([])).toBe('It starts with nothing to use.')
-    expect(canUseLine([repo('api'), linear])).toBe(
+    expect(canUseLine([], new Set())).toBe('It starts with nothing to use.')
+    expect(canUseLine([repo('api'), linear], new Set())).toBe(
       'It can read acme/api and act through Linear as Dana.',
     )
-    expect(canUseLine([repo('a'), repo('b'), repo('c')])).toBe(
+    expect(canUseLine([repo('a'), repo('b'), repo('c')], new Set())).toBe(
       'It can read 3 repositories.',
     )
   })
