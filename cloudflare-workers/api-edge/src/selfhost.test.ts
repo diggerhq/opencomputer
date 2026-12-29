@@ -89,6 +89,13 @@ function signInAs(email: string, workosId: string) {
   );
 }
 
+/** The callback of a login this browser started. */
+function callback(code: string, env: Env): Promise<Response> {
+  const value = "a".repeat(64);
+  const url = `${ORIGIN}/auth/callback?code=${code}&state=${encodeURIComponent(JSON.stringify({ login: value }))}`;
+  return worker.fetch(new Request(url, { headers: { cookie: `__Host-oc_login=${value}` } }), env, ctx);
+}
+
 describe("self-hosted gateway", () => {
   beforeEach(() => {
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -101,7 +108,7 @@ describe("self-hosted gateway", () => {
   it("turns away someone who is neither the owner nor invited", async () => {
     const { env, db } = makeEnv();
     signInAs("stranger@example.com", "wos-stranger");
-    const resp = await worker.fetch(new Request(`${ORIGIN}/auth/callback?code=c1`), env, ctx);
+    const resp = await callback("c1", env);
     expect(resp.status).toBe(403);
     expect(db.prepare("SELECT count(*) AS n FROM org_memberships").get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM orgs WHERE id != ?").get(ORG)).toEqual({ n: 0 });
@@ -110,12 +117,12 @@ describe("self-hosted gateway", () => {
   it("lets an invited person in as a member", async () => {
     const { env, db } = makeEnv();
     signInAs(OWNER, "wos-owner");
-    await worker.fetch(new Request(`${ORIGIN}/auth/callback?code=c1`), env, ctx);
+    await callback("c1", env);
     db.prepare(
       "INSERT INTO invitations (id, org_id, email, role, status, expires_at, created_at) VALUES ('inv-1', ?, 'new@example.com', 'member', 'pending', ?, 1)",
     ).run(ORG, Math.floor(Date.now() / 1000) + 3600);
     signInAs("new@example.com", "wos-new");
-    const resp = await worker.fetch(new Request(`${ORIGIN}/auth/callback?code=c2`), env, ctx);
+    const resp = await callback("c2", env);
     expect(resp.status).toBe(302);
     expect(db.prepare("SELECT role FROM org_memberships m JOIN users u ON u.id = m.user_id WHERE u.email = 'new@example.com'").all()).toEqual([
       { role: "member" },

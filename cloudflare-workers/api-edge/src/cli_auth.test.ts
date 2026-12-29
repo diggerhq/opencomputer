@@ -261,8 +261,9 @@ describe("CLI identity and credential lifecycle", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({
       user: { id: "workos-user", email: "igor@example.com", first_name: "Igor" },
     })));
+    const login = "a".repeat(64);
     const callback = await worker.fetch(
-      request("/auth/callback?code=browser-code"),
+      request(`/auth/callback?code=browser-code&state=${encodeURIComponent(JSON.stringify({ login }))}`, { headers: { cookie: `__Host-oc_login=${login}` } }),
       testEnv(db),
       ctx,
     );
