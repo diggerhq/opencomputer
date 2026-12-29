@@ -145,7 +145,7 @@ export type CallAdmission =
   | { admitted: CallTarget }
   | { refused: CallRefusal; connectorName?: string }
   /** The tools must be listed again before this call can be judged. */
-  | { stale: string };
+  | { stale: string; connectorName: string };
 
 export type RemoteTrouble = "unreachable" | "address_refused" | "sign_in_refused" | "not_mcp" | "too_large" | "cut_off";
 
