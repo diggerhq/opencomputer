@@ -12,6 +12,7 @@
 
 import type { BotAudience, BotState } from "../../api-objects/bot.js";
 import type { Closed } from "../../auth/principal.js";
+import type { Subject } from "../../auth/subject.js";
 import type { Sql } from "../../durable/sql.js";
 import { isSelf, ofSpeaker, personOf } from "./conversations.js";
 import { closeNeeds } from "./needs.js";
@@ -48,6 +49,13 @@ export function closedOf(sql: Sql, s: Pick<SessionRec, "subject" | "conversation
   if (!ofSpeaker(s)) return null;
   const person = personOf(s.conversation_key!);
   return person !== null && mayTalk(bot, person) ? null : "not_in_audience";
+}
+
+/** Whom a session acts as, for what decides what it may use: a bot that takes no message may use nothing either. */
+export function subjectOf(sql: Sql, sessionId: string): Subject {
+  const s = readSession(sql, sessionId);
+  if (!s || closedOf(sql, s) !== null) return { kind: "none" };
+  return s.subject === null ? { kind: "owner" } : { kind: "bot", bot: s.subject.slice("bot:".length) };
 }
 
 /** A published bot that was ended, above `s` or itself: it is not opened again, nor is anything beneath it. */

@@ -287,9 +287,9 @@ export class ConnectorStore extends RpcTarget {
   }
 
   /**
-   * Gives a connection to a thread, a person or everyone; again replaces. One to everyone pins what
-   * it gives (all that is approved now, unless `tools` says less), so a later approval by the
-   * connection's owner widens nobody else's reach.
+   * Gives a connection to a thread, a person, everyone or a published bot; again replaces. One to
+   * everyone or to a bot pins what it gives (all that is approved now, unless `tools` says less),
+   * so a later approval by the connection's owner widens nobody else's reach.
    */
   grant(input: {
     connectionId: string;
@@ -301,9 +301,9 @@ export class ConnectorStore extends RpcTarget {
     const connection = this.connection(input.connectionId);
     if (!connection) return { refused: "not_found" };
     if (connection.state !== "connected") return { refused: "not_connected" };
-    const toOthers = input.scope === "everyone";
-    const subject = toOthers ? "" : input.subject;
-    if (!toOthers && !subject) throw new Error(`A ${input.scope} grant needs its subject`);
+    const toOthers = input.scope === "everyone" || input.scope === "bot";
+    const subject = input.scope === "everyone" ? "" : input.subject;
+    if (input.scope !== "everyone" && !subject) throw new Error(`A ${input.scope} grant needs its subject`);
     const approved = this.inventory(input.connectionId)!.tools.filter((tool) => tool.state === "approved");
     const pins = (input.tools ?? approved).map(({ name, digest }) => ({ name, digest }));
     if (toOthers && !pins.every((pin) => approved.some((tool) => tool.name === pin.name && tool.digest === pin.digest))) {

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { AccountDurableObject } from "../src/edge/account-do.js";
 import type { RequestIdentity } from "../src/edge/auth.js";
 import type { ComputerGrantAudience } from "../src/edge/computer-grants.js";
-import type { ConnectorConnection, ToolDefinition, ToolInventory } from "../src/edge/connectors/contract.js";
+import type { ConnectorConnection, ConnectorGrant, ToolDefinition, ToolInventory } from "../src/edge/connectors/contract.js";
 import { handleMcpRoute, listAgain, type SessionConnectors } from "../src/edge/connectors/mcp-route.js";
 import type { ConnectorStore } from "../src/edge/connectors/store.js";
 
@@ -45,7 +45,7 @@ async function connected(input: { owner?: string; approve?: string[]; label?: st
 
 const approve = (id: string, inventory: ToolInventory, names: string[]) =>
   inStore((store) => store.approve(id, inventory.revision, inventory.tools.filter((tool) => names.includes(tool.name)).map((tool) => tool.digest)));
-const grant = (connectionId: string, scope: "session" | "user" | "everyone", subject = "") =>
+const grant = (connectionId: string, scope: ConnectorGrant["scope"], subject = "") =>
   inStore((store) => store.grant({ connectionId, scope, subject, grantedBy: "alice" }));
 
 async function send(
@@ -106,6 +106,21 @@ describe("who reaches a tool", () => {
     expect((await send(null, "tools/list")).status).toBe(403);
     expect((await send(ALICE, "tools/list", {}, {}, { kind: "user", userId: "alice", accountId: "local" })).status).toBe(403);
     expect((await send(ALICE, "tools/list", {}, { origin: "https://evil.example" })).status).toBe(403);
+  });
+
+  it("gives a published bot what it was granted, pinned as it was then, and nothing granted to its owner or everyone", async () => {
+    const bots = await connected({ label: "Bot's", approve: ["echo"] });
+    const shared = await connected({ connectorId: bots.connectorId, label: "Shared" });
+    const beneath: ComputerGrantAudience = { ...ALICE, bot: "cs_bot" };
+    await grant(shared.id, "everyone");
+    await grant(shared.id, "user", "alice");
+    expect(await toolsOf(beneath)).toEqual([]);
+    await grant(bots.id, "bot", "cs_bot");
+    await approve(bots.id, bots.inventory, ["echo", "wipe"]);
+    const names = async (audience: ComputerGrantAudience) => (await toolsOf(audience)).map((tool) => tool.description.split("]")[0]!);
+    expect(await names(beneath)).toEqual(["[Test Tracker (Bot's): echo"]);
+    expect(await names({ ...beneath, bot: "cs_other" })).toEqual([]);
+    expect((await names(ALICE)).filter((name) => name.includes("Bot's"))).toEqual([]);
   });
 
   it("offers two accounts at one connector side by side", async () => {

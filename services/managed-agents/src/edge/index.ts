@@ -352,6 +352,7 @@ import { routeComputerPublic } from "../http/public-routes.js";
 import { routeComputerServiceConnections } from "./computer-service-connections.js";
 import { COMPUTER_PRINCIPAL } from "../auth/principal.js";
 import { isComputerGrantRoute } from "./computer-principal.js";
+import { sessionKeyDoor } from "./session-key-door.js";
 import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../http/slack/webhooks.js";
 
 export {
@@ -11475,6 +11476,8 @@ export default {
           ),
         );
       }
+      const refused = await sessionKeyDoor(request, env as Env & ActorEnv, identity, url);
+      if (refused) return withCors(refused);
 
       if (url.pathname === "/v1/mcp") {
         const account = env.ACCOUNTS.getByName(identity.accountId);
