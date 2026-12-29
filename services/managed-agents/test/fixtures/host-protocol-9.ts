@@ -80,7 +80,7 @@ const member9: Home9 = { name: "Cy", email: "cy@example.com", dir: "user-usr_cy"
 
 const slackOrigin: SessionSpec9["origin"] = { type: "slack", slack: { teamId: "T01ACME", channelId: "C0GENERAL1", channelName: null, threadTs: "1791000000.000100", url: null } };
 
-export const bot: PublishedBot = { id: "cs_2b5d8f1g4h7j0k3m", repos: [{ name: "web", remote: "https://github.com/acme/web.git" }] };
+export const bot: PublishedBot = { id: "cs_2b5d8f1g4h7j0k3m", revision: 4, repos: [{ name: "web", remote: "https://github.com/acme/web.git" }] };
 const botHome: Home9 = { name: "Triage", dir: `bot-${bot.id}`, gitName: "Triage via Computer", gitEmail: "triage@users.noreply.opencomputer.dev" };
 
 /** Every kind of spec: a linked owner's thread, an unlinked owner's, a session with none, a Slack thread's child, which has its origin and no thread, and one beneath a published bot. */
