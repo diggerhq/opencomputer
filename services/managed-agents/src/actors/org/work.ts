@@ -82,7 +82,12 @@ export function acceptMachine(sql: Sql, now: number, pub: MachinePub): { accepte
 
 // ------------------------------------------------------------------ pull requests (spec 40.9, rule:pr-merged)
 
-export function acceptPull(sql: Sql, now: number, pub: PullPub): void {
+/** The published bots' threads that name this pull request: whether each may read it is asked before it is told (`acceptPull`). */
+export const pullOnBots = (sql: Sql, url: string): string[] =>
+  sql.exec<{ id: string }>("SELECT DISTINCT s.id FROM result r JOIN session s ON s.id = r.session_id WHERE r.kind = 'pr' AND r.ref = ? AND s.subject IS NOT NULL", url).map((row) => row.id);
+
+/** What GitHub says of a pull request, to the people's threads that name it, or (`bots`) to these threads of published bots, and to no other of theirs. */
+export function acceptPull(sql: Sql, now: number, pub: PullPub, bots: ReadonlySet<string> | null = null): void {
   transact(sql, now, (tx) => {
     const results = sql.exec<PullRec & { title: string | null }>("SELECT id, session_id, kind, ref, state, pull, audience, title FROM result WHERE kind = 'pr' AND ref = ?", pub.url);
     const sessions = new Set<string>();
@@ -90,6 +95,7 @@ export function acceptPull(sql: Sql, now: number, pub: PullPub): void {
     const ran = new Set<string>();
     const isRevert = sql.exec("SELECT 1 FROM result WHERE kind = 'pr' AND json_extract(pull, '$.revert.url') = ? LIMIT 1", pub.url).length > 0;
     for (const r of results) {
+      if (bots === null ? readSession(sql, r.session_id)?.subject !== null : !bots.has(r.session_id)) continue;
       const pull = pullOf(r);
       // Absent from the event (`head` and `draft` of an older sender): as it was. Checks are of one head: a new head has none yet.
       const head = pub.head ?? pull.head ?? null;

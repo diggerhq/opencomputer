@@ -920,6 +920,20 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async acceptPull(pub: PullPub): Promise<void> {
     work.acceptPull(this.sql, Date.now(), pub);
     this.flush();
+    // Anyone's agent names any URL, so a published bot's thread hears only of a repository the bot may read (design 031 3.2).
+    // After the people's threads, which wait for no computer; one that cannot be asked is told nothing.
+    const [owner, repo] = pub.url.split("/").slice(3);
+    const may = new Set<string>();
+    for (const id of work.pullOnBots(this.sql, pub.url)) {
+      try {
+        if ((await this.reachOf(id, `${owner}/${repo}`, "read")) !== null) may.add(id);
+      } catch (error) {
+        console.error(JSON.stringify({ level: "error", event: "org.pull_reach_failed", session: id, message: error instanceof Error ? error.message : String(error) }));
+      }
+    }
+    if (may.size === 0) return;
+    work.acceptPull(this.sql, Date.now(), pub, may);
+    this.flush();
   }
 
   async access(sessionId: string): Promise<Access | null> {

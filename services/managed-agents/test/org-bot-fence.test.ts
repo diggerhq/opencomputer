@@ -224,4 +224,34 @@ describe("a repository a thread names", () => {
       expect([await org.reachOf(OWN, "acme/web", "write"), await org.reachOf(NEW, "acme/web", "read")]).toEqual(["org", null]);
       expect(asked).toHaveLength(4);
     }));
+
+  it("tells a published bot's thread of its pull request only where the bot may read, and a person's thread always", () =>
+    withActor("fence-pulls", async (org, fakes, sql) => {
+      const a = member("usr_a", "fence-pulls");
+      const url = (repo: string) => `https://github.com/acme/${repo}/pull/7`;
+      fakes.canUse = {
+        ...noGrants,
+        repositoryForBot: async (_bot, name) => {
+          if (name === "acme/down") throw new Error("no answer");
+          return name === "acme/web" ? { installationId: "1", repositoryId: 101 } : null;
+        },
+      };
+      await org.createSession(a, { id: OWN });
+      publish(sql, PUB, "fence-pulls", OWN);
+      open(sql, PUB);
+      expect(await org.createSession(agentOf(a, PUB), { id: WORK, input: "Look" })).toMatchObject({ ok: true });
+      const threads = [["OWN", OWN], ["PUB", PUB], ["WORK", WORK]] as const;
+      let n = 0;
+      for (const [, sid] of threads)
+        for (const repo of ["web", "secret", "down"])
+          expect(await org.mutate(agentOf(a, sid), { name: "result.add", args: { resultId: `res_000000000000000${(n += 1)}`, sid, kind: "pr", ref: url(repo), title: "Named" }, idem: `r${n}` })).not.toHaveProperty("error");
+      const scheduled = await org.mutate(a, { name: "schedule.set", args: { scheduleId: "sch_0000000000000001", sid: WORK, when: { type: "event", event: "pull_request.merged", resultId: "res_0000000000000008" }, action: { type: "turn" }, input: "Tell them" }, idem: "s1" });
+      expect(scheduled).not.toHaveProperty("error");
+      for (const repo of ["web", "secret", "down"])
+        await org.acceptPull({ url: url(repo), state: "merged", checks: null, title: "Its title", at: Date.now(), head: "a".repeat(40), draft: false });
+      const told = (sid: string) => sql.exec<{ ref: string; title: string; state: string | null; pull: string | null }>("SELECT ref, title, state, pull FROM result WHERE session_id = ? ORDER BY id", sid).map((r) => [r.title, r.state === "merged", r.pull?.includes("aaaa") ?? false]);
+      const [heard, not] = [["Its title", true, true], ["Named", false, false]];
+      expect(Object.fromEntries(threads.map(([name, sid]) => [name, told(sid)]))).toEqual({ OWN: [heard, heard, heard], PUB: [heard, not, not], WORK: [heard, not, not] });
+      expect(sql.exec("SELECT 1 FROM schedule_run")).toEqual([]);
+    }));
 });
