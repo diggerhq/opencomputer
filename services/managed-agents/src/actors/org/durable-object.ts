@@ -746,6 +746,15 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return bots.forSlack(this.sql, p, bot, act);
   }
 
+  async takeFromSlack(p: Principal, m: Parameters<OrgRpc["takeFromSlack"]>[1]): ReturnType<OrgRpc["takeFromSlack"]> {
+    this.seen(p);
+    const { trace: _trace, ...said } = m;
+    const hash = await hashOf({ by: p.subject, ...said });
+    const taken = bots.takeFromSlack(this.sql, Date.now(), p, m, hash);
+    this.flush();
+    return taken;
+  }
+
   async botGrants(p: Principal, id: string): ReturnType<OrgRpc["botGrants"]> {
     this.seen(p);
     // Its `rev` is of before the list is read: a change made in between makes a write from this list late, never early.

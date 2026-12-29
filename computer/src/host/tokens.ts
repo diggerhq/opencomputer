@@ -21,7 +21,9 @@
 // closed before its answer) is held and sent on the next `welcome`, the same id
 // again: a mint is safe to ask twice, and the closed link's answer cannot come.
 // One held longer than 5 s fails "gateway not connected": a redial takes about
-// a second, and no asker retries (the git helper exits 1). So the one pending
+// a second, and no asker retries (the git helper exits 1). The 5 s count from
+// the host's first dial: a runner adopted at boot can ask before it, and boot
+// can take longer than that. So the one pending
 // answer the askers of a key share is never one that cannot come. A cached OpenComputer key
 // an asker says was refused (`refused`, after a 401) is dropped, only when it is
 // that very key: the next ask mints one, and askers refused together share it.
@@ -48,6 +50,8 @@ export interface TokenRelay {
   linked(): void;
   /** The link closed: what was sent on it gets no answer, and is held as if not sent. */
   unlinked(): void;
+  /** The host dials for the first time: the hold of every request made before it starts now. */
+  dialing(): void;
   /**
    * Listen on a token socket: one JSON line in ({repos?, kind?, refused?}), one out ({token, expiresAt} | {error}).
    * `session`: the session asking, for a runner's own socket; a session named in the request is ignored.
@@ -105,6 +109,7 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
   /** The token of each cached answer that has come and when, under the same key: what a `refused` one is compared with. */
   const values = new Map<string, { token: string; at: number }>();
   const drop = (k: string) => (values.delete(k), tokens.delete(k));
+  let dialed = false;
 
   function request(sessionId?: string, repos?: string[], kind: TokenKind = 'github', history?: string, refused?: string): Promise<GitHubToken> {
     const names = traceFields({ sessionId: sessionId ?? '' });
@@ -127,7 +132,7 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
         settle();
         m.result ? resolve(m.result) : reject(new Error(m.error ?? 'no token'));
       });
-      const hold = () => void (held ??= setTimeout(() => (settle(), reject(new Error('gateway not connected'))), HOLD_MS));
+      const hold = () => void (dialed && (held ??= setTimeout(() => (settle(), reject(new Error('gateway not connected'))), HOLD_MS)));
       let sent = false; // on the link there is now: a `welcome` does not ask a second time what went out just before it
       const send = () => {
         if (sent) return;
@@ -170,6 +175,10 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
       for (const r of [...pending.values()]) r.send();
     },
     unlinked() {
+      for (const r of [...pending.values()]) r.hold();
+    },
+    dialing() {
+      dialed = true;
       for (const r of [...pending.values()]) r.hold();
     },
     serveRunner(run, id, session) {

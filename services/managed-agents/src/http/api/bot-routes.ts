@@ -2,7 +2,7 @@
 // message goes from here to its conversation's log before it is answered, so a refusal is heard.
 
 import { logOf, type ActorEnv } from "../../actors/addresses.js";
-import { areFeedTypes, isClientKey, isMember, personKey, type BotGrantAsked, type BotWrite, type CreateSession, type GrantWrite, type OrgRpc } from "../../actors/org/contract.js";
+import { areFeedTypes, isClientKey, isMember, MESSAGE_TEXT_MAX, personKey, type BotGrantAsked, type BotWrite, type CreateSession, type GrantWrite, type OrgRpc } from "../../actors/org/contract.js";
 import { checkSettings } from "../../api-objects/capabilities.js";
 import type { BotAudience, GrantKind } from "../../api-objects/bot.js";
 import type { Principal } from "../../auth/principal.js";
@@ -14,7 +14,6 @@ import { PATH_ID, type Route } from "./route-table.js";
 import { ARCHIVED, archivedOf, createInput } from "./session-input.js";
 import { validatePatch } from "./session-patch.js";
 
-const TEXT_MAX = 100_000;
 const DOC_MAX = 200_000;
 const NAME = "name must be a string of 1 to 200 characters.";
 const SETTINGS = ["name", "model", "effort", "speed", "mode", "metadata"] as const;
@@ -67,7 +66,7 @@ async function answerOf(request: Request, bot: string, need: string): Promise<Bo
   if ("error" in read) return read;
   const { option, text } = read.body;
   if (option !== undefined && !(Number.isInteger(option) && (option as number) >= 0)) return invalid("option", "option is the place of one of the need's options, from 0.");
-  if (text !== undefined && (typeof text !== "string" || !text.trim() || text.length > TEXT_MAX)) return invalid("text", "text is a string of 1 to 100,000 characters.");
+  if (text !== undefined && (typeof text !== "string" || !text.trim() || text.length > MESSAGE_TEXT_MAX)) return invalid("text", "text is a string of 1 to 100,000 characters.");
   if (option === undefined && text === undefined) return invalid("", "Send option, text or both.");
   return { op: "answer", bot, need, ...(option !== undefined ? { option: option as number } : {}), ...(text !== undefined ? { text } : {}) };
 }
@@ -170,13 +169,13 @@ async function writeOf(request: Request, p: Principal, op: string, bot: string, 
     case "bots.doc.put":
       return docOf(request, bot);
     case "bots.tell": {
-      const text = await oneString(request, "text", TEXT_MAX);
+      const text = await oneString(request, "text", MESSAGE_TEXT_MAX);
       return "error" in text ? text : { op: "tell", bot, text: text.value };
     }
     case "bots.messages.send": {
       const key = keyOf(p, args.key!, false);
       if ("error" in key) return key;
-      const text = await oneString(request, "text", TEXT_MAX);
+      const text = await oneString(request, "text", MESSAGE_TEXT_MAX);
       return "error" in text ? text : { op: "message", bot, ...key, text: text.value };
     }
     case "bots.conversations.put": {

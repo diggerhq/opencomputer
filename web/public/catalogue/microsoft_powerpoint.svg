@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" fill="none" viewBox="0 0 512 512">
+<!-- SVG created with Arrow, by QuiverAI (https://quiver.ai) -->
+  <defs>
+    <linearGradient id="paint0_linear_31988_15885" x1="40.2" x2="23.04" y1="13.24" y2="24.22" gradientTransform="scale(10.67)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FDD087" offset="0"/>
+      <stop stop-color="#FF9436" offset=".3265"/>
+      <stop stop-color="#FF8B75" offset=".6356"/>
+      <stop stop-color="#FC86DD" offset="1"/>
+    </linearGradient>
+    <linearGradient id="paint1_linear_31988_15885" x1="37.16" x2="10.85" y1="12.71" y2="36.21" gradientTransform="scale(10.67)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8B0021" offset="0"/>
+      <stop stop-color="#D83D2F" offset=".4147"/>
+      <stop stop-color="#EE534F" offset=".6826"/>
+      <stop stop-color="#EF58A2" offset="1"/>
+    </linearGradient>
+    <linearGradient id="paint2_linear_31988_15885" x1="18.35" x2="6.255" y1="37.96" y2="22.99" gradientTransform="scale(10.67)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#941517" offset="0"/>
+      <stop stop-color="#A10A1E" offset=".2244"/>
+      <stop stop-color="#DE1732" offset=".7548"/>
+      <stop stop-color="#F55859" offset="1"/>
+    </linearGradient>
+  </defs>
+  <circle cx="255.9" cy="256.4" r="200.3" fill="url(#paint0_linear_31988_15885)"/>
+  <path d="m438.3 322.8c0-36.91-29.87-66.77-66.77-66.77h-80.96c-19.52 0-34.77-16-34.77-34.56v-81.07c0-37.44-29.97-66.13-66.99-66.13-12.37 0-24.11 3.093-34.45 8.853-59.63 34.35-98.13 98.67-98.13 172.3 0 115.8 94.83 200.6 199.7 200.6 73.39 0 141.2-40.11 174.3-100.5 5.227-10.13 8.107-21.23 8.107-32.75z" fill="url(#paint1_linear_31988_15885)"/>
+  <path d="m178.7 245.4h-101.8c-19.09 0-34.24 15.04-34.24 34.13v101.7c0 19.73 16.21 34.77 34.24 34.77h101.8c18.56 0 34.67-15.04 34.67-34.13v-102.3c0-19.09-15.68-34.13-34.67-34.13z" fill="url(#paint2_linear_31988_15885)"/>
+  <path d="m131.8 282h-34.13v97.71h22.19v-32h9.067c24.32 0 39.89-13.12 39.89-34.45 0-20.59-13.44-31.25-37.01-31.25zm-2.88 48.96h-9.173v-32h9.173c11.09 0 16.85 5.44 16.85 15.15 0 10.56-6.293 16.85-16.85 16.85z" fill="#fff"/>
+</svg>

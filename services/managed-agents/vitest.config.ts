@@ -4,7 +4,7 @@ import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
 import { defineConfig } from "vitest/config";
 
 import { fakeWorkerdRuntime } from "./test/fixtures/fake-workerd-runtime.mjs";
-import { fakeMcpOutbound } from "./test/fixtures/mcp-fakes.mjs";
+import { COMPOSIO_KEY, fakeMcpOutbound } from "./test/fixtures/mcp-fakes.mjs";
 import { fakeSlackOutbound } from "./test/fixtures/slack-fakes.mjs";
 import { fakeComputerOutbound, fakeComputerPlatform } from "./test/fixtures/computer-fakes.mjs";
 import { artifactBundle, mockModel } from "./test/fixtures/memory-integrated-fixture.mjs";
@@ -63,10 +63,10 @@ export default defineConfig({
         plugins: [
           cloudflareTest({
             wrangler: { configPath: "./wrangler.jsonc" },
-            miniflare: { outboundService: fakeMcpOutbound },
+            miniflare: { outboundService: fakeMcpOutbound, bindings: { COMPOSIO_API_KEY: COMPOSIO_KEY } },
           }),
         ],
-        test: { name: "connectors", include: ["test/connectors.test.ts", "test/connector-routes.test.ts", "test/connector-sign-in.test.ts"] },
+        test: { name: "connectors", include: ["test/connectors.test.ts", "test/connector-routes.test.ts", "test/connector-sign-in.test.ts", "test/connector-catalogue.test.ts"] },
       },
       {
         plugins: [
@@ -582,6 +582,7 @@ export default defineConfig({
             "test/previews.test.ts",
             "test/computer-previews.test.ts",
             "test/computer-sessions-api.test.ts",
+            "test/member-subscription.test.ts",
           "test/git-deploy.test.ts",
             "test/automation-repository.test.ts",
             "test/computer-memory-repository.test.ts",

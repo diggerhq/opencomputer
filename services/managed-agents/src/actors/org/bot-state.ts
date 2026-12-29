@@ -11,6 +11,9 @@
 //   as part of its access (access.ts, session-log), and what answers a caller before the log does asks the same. A
 //   conversation takes one while its person is in the bot's audience and in the organization: one who is not reads what
 //   was said and says no more;
+// - a conversation of several (conversations.ts `ofSeveral`) is closed only when the bot is: one speaker who may not talk
+//   to the bot any more is taken out of it, reads and writes no more there, and it goes on for the others
+//   (`speakersLeft`). They are a speaker again when a message of theirs is taken again;
 // - an API key whose maker is not on record speaks for nobody: every such key is the same member (`NOBODY`), so what one
 //   said to a bot another would read.
 
@@ -18,7 +21,7 @@ import type { BotAudience, BotState } from "../../api-objects/bot.js";
 import { NOBODY, type Closed } from "../../auth/principal.js";
 import type { Subject } from "../../auth/subject.js";
 import type { Sql } from "../../durable/sql.js";
-import { isSelf, ofSpeaker, personOf } from "./conversations.js";
+import { isSelf, ofSeveral, ofSpeaker, speakersOf, writersOf, type Spoken } from "./conversations.js";
 import { closeNeeds } from "./needs.js";
 import { parse } from "./parse-json.js";
 import { chainOf, descendantsOf, readSession, type SessionRec } from "./records.js";
@@ -48,22 +51,25 @@ export const publishedAs = (sql: Sql, s: SessionRec): string | null =>
   sql.exec<{ id: string }>("SELECT id FROM session WHERE published_from = ? AND opened_at IS NOT NULL ORDER BY opened_at DESC, id DESC LIMIT 1", s.id)[0]?.id ?? null;
 
 /** Why nothing is admitted to a thread that acts as a published bot; null where it is, and for every other thread. */
-export function closedOf(sql: Sql, s: Pick<SessionRec, "subject" | "conversation_key">): Closed | null {
+export function closedOf(sql: Sql, s: Spoken): Closed | null {
   if (s.subject === null) return null;
   const bot = readSession(sql, s.subject.slice("bot:".length));
   if (!bot || bot.done_at !== null) return "bot_ended";
   if (bot.opened_at === null) return "bot_closed";
   if (ownerLeft(sql, bot.id)) return "bot_suspended";
-  if (!ofSpeaker(s)) return null;
-  const person = personOf(s.conversation_key!);
-  return person !== null && mayTalk(bot, person) && !hasLeft(sql, person) ? null : "not_in_audience";
+  if (!ofSpeaker(s) || ofSeveral(s)) return null;
+  const person = speakersOf(s)[0];
+  return person !== undefined && admitted(sql, bot, person) ? null : "not_in_audience";
 }
+
+/** Whether a message of `member`'s to a published bot is taken, as far as it is about them: asked of each message. */
+export const admitted = (sql: Sql, bot: SessionRec, member: string): boolean => mayTalk(bot, member) && !hasLeft(sql, member);
 
 /** Why a published bot takes no message of `member`'s, wherever they say it; null where it does. Without one: of somebody who is no member we know. */
 export function closedTo(sql: Sql, id: string, member: string | null): Closed | null {
   const bot = readSession(sql, id);
   if (!bot || !isSelf(bot) || !isPublished(bot)) return "bot_ended";
-  return closedOf(sql, bot) ?? (member !== null && mayTalk(bot, member) && !hasLeft(sql, member) ? null : "not_in_audience");
+  return closedOf(sql, bot) ?? (member !== null && admitted(sql, bot, member) ? null : "not_in_audience");
 }
 
 /** Whom a session acts as, for what decides what it may use: a bot that takes no message may use nothing either. */
@@ -78,7 +84,8 @@ export const endedForGood = (sql: Sql, s: SessionRec): boolean => chainOf(sql, s
 
 /**
  * Whether a published bot takes a message, or whose, has changed: every log that acts as it is told, and what is at work
- * stops where it does not. A conversation whose person is out of the audience asks them nothing any more.
+ * stops where it does not. A conversation whose person is out of the audience asks them nothing any more; one of
+ * several goes on without them.
  */
 export function admissionChanged(tx: Tx, bot: SessionRec): void {
   if (!isPublished(bot)) return;
@@ -90,10 +97,18 @@ export function admissionChanged(tx: Tx, bot: SessionRec): void {
   }
   // A new version: a log keeps only an access later than the one it holds.
   tx.stamp("session", bot.id);
-  for (const s of [bot, ...descendantsOf(tx.sql, bot.id)]) threadChanged(tx, s);
+  for (const s of [bot, ...descendantsOf(tx.sql, bot.id)]) threadChanged(tx, bot, s);
 }
 
-function threadChanged(tx: Tx, s: SessionRec): void {
+/** Those of a conversation of several who may not talk to the bot any more are no speakers of it. What it is doing, for whomever, it finishes. */
+function speakersLeft(tx: Tx, bot: SessionRec, s: SessionRec): void {
+  const speakers = speakersOf(s);
+  const still = speakers.filter((m) => admitted(tx.sql, bot, m));
+  if (still.length < speakers.length) setRows(tx, s, { audience: s.audience, writers: writersOf(still) });
+}
+
+function threadChanged(tx: Tx, bot: SessionRec, s: SessionRec): void {
+  if (ofSeveral(s)) speakersLeft(tx, bot, s);
   tx.sendAccess(s.id);
   const closed = closedOf(tx.sql, s);
   if (closed !== null && working(summaryOf(s))) tx.interrupt(s.id);
@@ -104,9 +119,10 @@ function threadChanged(tx: Tx, s: SessionRec): void {
 export function memberMoved(tx: Tx, member: string): void {
   for (const bot of tx.sql.exec<SessionRec>("SELECT * FROM session WHERE owner = ? AND bot_audience IS NOT NULL", member)) admissionChanged(tx, bot);
   for (const s of tx.sql.exec<SessionRec>("SELECT * FROM session WHERE subject IS NOT NULL AND conversation_key IS NOT NULL")) {
-    if (!ofSpeaker(s) || personOf(s.conversation_key!) !== member) continue;
+    const bot = speakersOf(s).includes(member) ? readSession(tx.sql, s.parent_session!) : null;
+    if (!bot) continue;
     tx.stamp("session", s.id);
-    threadChanged(tx, s);
+    threadChanged(tx, bot, s);
   }
 }
 

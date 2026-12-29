@@ -21,8 +21,8 @@ const LINK_MS = 30 * 60_000;
 export const GONE = "This link has expired or was used. Go back to where you started for a new one.";
 
 /** How a connection gets its credential; the page for it has an address of its own. */
-export type ConnectWay = "header" | "oauth";
-const PATHS: Record<ConnectWay, string> = { header: "header", oauth: "sign-in" };
+export type ConnectWay = "header" | "oauth" | "catalogue";
+const PATHS: Record<ConnectWay, string> = { header: "header", oauth: "sign-in", catalogue: "catalogue" };
 const PAGES = "/api/managed-agents/connect";
 /** Where a tab keeps its link while the person signs in to OpenComputer: the way there passes through an identity provider, which must not see it. */
 const KEPT = "oc-connect-link";
@@ -43,6 +43,8 @@ export interface ConnectDeps {
   /** Who is signed in to the dashboard in this browser, and in which organization. */
   visitor: Visitor | null;
   storeOf: (accountId: string) => RemoteConnectorStore;
+  /** The Composio project's key, for the catalogue's sign-ins; absent where there is no catalogue. */
+  catalogueKey?: string;
 }
 
 export async function connectLink(

@@ -7,6 +7,10 @@
   its `value` (`file` for one a tool reads as a file) and takes it away; no
   answer holds a value. `grant.ask` takes `secret`: the owner answers by
   giving it, or with a no.
+- `@opencomputer/sdk/computer`: `SessionRow.holder` is the member a thread is
+  for: of a published bot's conversation, the person who has it. It is null
+  for a thread in a Slack channel, which is on nobody's Home, and
+  `derive.holderOf` goes by it.
 - `@opencomputer/sdk/computer`: a published bot can write to a repository.
   `BotGrant.rights` and `BotGrantEntry.rights` can be `write`, and so can
   what `client.bots.grants` puts; `grant.ask` takes `rights`.

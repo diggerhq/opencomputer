@@ -14,6 +14,7 @@ import { askLine, emptyList, failureLine, ixOf, nameOf } from '../store/views'
 import { choices } from './ask-choices'
 import { Composer } from './Composer'
 import { ASK, accepts, LIST, meta, readFirst, since, usePath, useSuggests } from './home-row'
+import { SubscriptionNotice } from './SubscriptionNotice'
 import { I } from './icons'
 import { InspectLink } from './InspectLink'
 import { TitleMk } from './Mark'
@@ -144,30 +145,33 @@ function Box() {
   const bot = useS((s) => s.startBot)
   const settings = useS((s) => s.startSettings)
   return (
-    <Composer
-      draftKey="new"
-      placeholder={
-        target ? tellPlaceholder(target.title) : bot ? BOT_PLACEHOLDER : 'A question, a fix, or something bigger'
-      }
-      className={COMPOSER}
-      // The start box is its composer: New lands in it.
-      // eslint-disable-next-line jsx-a11y/no-autofocus
-      autoFocus
-      onSend={(text) => {
-        if (!target) return void (bot ? surface.startBot(text, { settings }) : surface.start(text, { open: true, draftKey: 'new', settings }))
-        // The files of the start box were uploaded for a new thread: the send takes them to this one.
-        surface.send(target.id, text, { draftKey: 'new' })
-        surface.toast({ text: `Sent to ${target.title || 'the thread'}` })
-      }}
-      tools={
-        <div className="flex min-w-0 flex-wrap items-center gap-1">
-          <StartAs />
-          {!target && (
-            <SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />
-          )}
-        </div>
-      }
-    />
+    <>
+      <SubscriptionNotice className={cn(COMPOSER, 'mb-0')} />
+      <Composer
+        draftKey="new"
+        placeholder={
+          target ? tellPlaceholder(target.title) : bot ? BOT_PLACEHOLDER : 'A question, a fix, or something bigger'
+        }
+        className={COMPOSER}
+        // The start box is its composer: New lands in it.
+        // eslint-disable-next-line jsx-a11y/no-autofocus
+        autoFocus
+        onSend={(text) => {
+          if (!target) return void (bot ? surface.startBot(text, { settings }) : surface.start(text, { open: true, draftKey: 'new', settings }))
+          // The files of the start box were uploaded for a new thread: the send takes them to this one.
+          surface.send(target.id, text, { draftKey: 'new' })
+          surface.toast({ text: `Sent to ${target.title || 'the thread'}` })
+        }}
+        tools={
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            <StartAs />
+            {!target && (
+              <SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />
+            )}
+          </div>
+        }
+      />
+    </>
   )
 }
 

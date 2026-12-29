@@ -520,6 +520,7 @@ for (const r of ofAnotherRelease(runners.values(), VERSION)) {
 }
 tm.emit('host.release_runners', { data: { kept: keptIdleMs.size, stopped: fenced, wire: WIRE ?? '' } });
 log.info(`host ${identity.hostId} (${VERSION}) run=${HOST_RUN} launch=${LAUNCH} ${workspacesEnabled() ? 'workspaces' : 'laptop'} mode, ${runners.size} live runner(s), pool ${POOL_SIZE}`);
+tokens.dialing(); // a request made during boot is held from here, not from when it was made (tokens.ts)
 link.dial();
 setInterval(fillPool, 30_000).unref();
 // The first Codex session after a boot would page in Codex's binaries as it starts (codex-preread.ts).
