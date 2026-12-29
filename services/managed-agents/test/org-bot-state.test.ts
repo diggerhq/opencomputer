@@ -4,13 +4,17 @@ import { platformPrincipal, type Principal } from "../src/auth/principal.js";
 import type { OrgDurableObject } from "../src/actors/org/durable-object.js";
 import { accessOf } from "../src/actors/org/access.js";
 import { admissionChanged, closedOf, stateOf } from "../src/actors/org/bot-state.js";
-import { becomeBot, conversationId, personKey } from "../src/actors/org/conversations.js";
+import { becomeBot, conversationId, conversationOf, personKey } from "../src/actors/org/conversations.js";
+import { addNeed } from "../src/actors/org/needs.js";
 import { readSession } from "../src/actors/org/records.js";
+import { addBotState, STEPS } from "../src/actors/org/schema.js";
+import { setRows } from "../src/actors/org/sessions.js";
 import { ownerGone } from "../src/actors/org/schedule-turns.js";
 import { startThread } from "../src/actors/org/start-thread.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
 import type { SessionLogDurableObject as SessionLog } from "../src/actors/session-log/durable-object.js";
+import { migrate } from "../src/durable/migrations.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import { member, withActor } from "./org.test.js";
 
@@ -19,7 +23,7 @@ import { member, withActor } from "./org.test.js";
  * Permissions: a mistake here shares a private bot or lets an ended one work on.
  */
 
-const [BOT, PUB, WORK, DEEP] = ["cs_0000000000000c01", "cs_0000000000000c02", "cs_0000000000000c03", "cs_0000000000000c04"] as const;
+const [BOT, PUB, WORK, DEEP, THEIRS] = ["cs_0000000000000c01", "cs_0000000000000c02", "cs_0000000000000c03", "cs_0000000000000c04", "cs_0000000000000c05"] as const;
 const MINE = conversationId(PUB, personKey("usr_a"));
 const row = (sql: Sql, id: string) => readSession(sql, id)!;
 const agentOf = (p: Principal, id: string): Principal => ({ ...p, subject: id, kind: "agent", via: "agent", audiences: [], session: id });
@@ -123,21 +127,54 @@ describe("a published bot", () => {
 });
 
 describe("a bot shared before it was private to its owner", () => {
-  it("is its owner's alone after the first pass, with its conversations and what was shared as it was; one shared by itself stays", async () => {
+  it("is its owner's alone once its store takes the step, with all beneath it that its owner owns; who had it is kept, and a sharee's own thread is not touched", async () => {
     await withActor("state-shared", async (org, _fakes, sql) => {
-      const a = member("usr_a", "state-shared");
+      const [a, b] = [member("usr_a", "state-shared"), member("usr_b", "state-shared")];
       await org.createSession(a, { id: BOT });
       await org.mutate(a, { name: "thread.bot", args: { sid: BOT, bot: true }, idem: "b1" });
       const mine = conversationId(BOT, personKey("usr_a"));
-      await org.createSession(agentOf(a, BOT), { id: WORK, input: "x" });
-      await org.createSession(agentOf(a, BOT), { id: DEEP, input: "y" });
-      const share = (id: string, writers: string) => sql.exec("UPDATE session SET audience = 'org', writers = ? WHERE id = ?", writers, id);
-      for (const id of [BOT, mine, WORK]) share(id, '"members"');
-      share(DEEP, '["user:usr_a","user:usr_c"]');
-      sql.exec("UPDATE session SET done_at = 5 WHERE id IN (?, ?)", BOT, mine);
+      for (const id of [WORK, DEEP, THEIRS]) await org.createSession(agentOf(a, BOT), { id, input: "x" });
+      // As a store of the build before has them: the bot narrowed to two people since DEEP was started, one of whom has a conversation with a question open.
+      const two = '["user:usr_a","user:usr_b"]';
+      const theirs = transact(sql, Date.now(), (tx) => conversationOf(tx, row(sql, BOT), personKey("usr_b"))).s.id;
+      const share = (id: string, audience: string, writers: string) => transact(sql, Date.now(), (tx) => setRows(tx, row(sql, id), { audience, writers }));
+      for (const id of [BOT, mine, theirs, WORK]) share(id, "org", two);
+      share(DEEP, "org", '"members"');
+      share(THEIRS, "org", '"members"');
+      sql.exec("UPDATE session SET owner = 'usr_b' WHERE id = ?", THEIRS);
+      sql.exec("UPDATE session SET done_at = 5 WHERE id = ?", DEEP);
+      const need = transact(sql, Date.now(), (tx) => addNeed(tx, { sessionId: theirs, what: "Which one?", options: null, recommend: null, holds: null, audience: "org" }));
+      expect(await org.botNeeds(b, BOT)).toMatchObject({ ok: true, needs: [{ id: need }] });
+
+      sql.exec("DROP INDEX session_published_from");
+      for (const column of ["subject", "bot_audience", "published_from", "opened_at"]) sql.exec(`ALTER TABLE session DROP COLUMN ${column}`);
+      sql.exec("UPDATE _migrations SET applied = ?", STEPS.indexOf(addBotState));
+      migrate(sql, STEPS);
       await org.alarm();
-      for (const id of [BOT, mine, WORK]) expect(row(sql, id)).toMatchObject({ audience: "member:usr_a", writers: '["user:usr_a"]' });
-      expect(row(sql, DEEP)).toMatchObject({ audience: "org", writers: '["user:usr_a","user:usr_c"]' });
+
+      const alone = { audience: "member:usr_a", writers: '["user:usr_a"]' };
+      for (const id of [BOT, mine, theirs, WORK, DEEP]) expect(row(sql, id)).toMatchObject(alone);
+      expect(row(sql, THEIRS)).toMatchObject({ audience: "org", writers: '"members"' });
+      expect(await org.botNeeds(b, BOT)).toMatchObject({ ok: false, code: "not_found" });
+      expect(await org.botNeeds(a, BOT)).toMatchObject({ ok: true, needs: [{ id: need }] });
+
+      const kept = sql.exec<{ id: string; args: string; audience: string }>("SELECT id, args, audience FROM op WHERE name = 'thread.writers' AND session_id = ?", BOT);
+      expect(kept).toHaveLength(1);
+      expect(kept[0]!.audience).toBe("member:usr_a");
+      const was = (JSON.parse(kept[0]!.args) as { was: { sid: string; audience: string; writers: unknown }[] }).was;
+      expect(was).toHaveLength(5);
+      expect(was).toContainEqual({ sid: BOT, audience: "org", writers: ["user:usr_a", "user:usr_b"] });
+      expect(was).toContainEqual({ sid: DEEP, audience: "org", writers: "members" });
+      expect(await org.mutate(a, { name: "undo", args: { opId: kept[0]!.id, resolution: "force" }, idem: "u1" })).toMatchObject(no("no_inverse"));
+
+      // Once: what its owner shares beneath it afterwards stays shared, whatever else is done to the bot.
+      await org.mutate(a, { name: "thread.writers", args: { sid: WORK, writers: "members" }, idem: "w1" });
+      sql.exec("UPDATE _alarm SET at = 0 WHERE purpose = 'age'");
+      await org.alarm();
+      const named = (await org.mutate(a, { name: "thread.rename", args: { sid: BOT, title: "Releases" }, idem: "n1" })) as { opId: string };
+      await org.mutate(a, { name: "undo", args: { opId: named.opId }, idem: "u2" });
+      expect(row(sql, WORK).writers).toBe('"members"');
+      expect(row(sql, BOT)).toMatchObject(alone);
     });
   });
 

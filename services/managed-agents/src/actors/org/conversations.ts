@@ -20,7 +20,7 @@ import type { Origin } from "../../api-objects/objects.js";
 import { crockfordNow } from "../../ids/slack-ids.js";
 import { firstTurnId } from "../../ids/session-ids.js";
 import type { Sql } from "../../durable/sql.js";
-import { madePrivate } from "./bot-state.js";
+import { privateRows } from "./bot-state.js";
 import { parse } from "./parse-json.js";
 import { descendantsOf, readSession, type SessionRec } from "./records.js";
 import { setRows, shareAs } from "./sessions.js";
@@ -160,7 +160,8 @@ export function becomeBot(tx: Tx, s: SessionRec): void {
   }
   const self = readSession(tx.sql, s.id)!;
   if (!isSelf(self)) return;
-  for (const { s: shared, rows } of madePrivate(tx.sql, self)) setRows(tx, shared, rows);
+  const alone = privateRows(self);
+  if (alone) setRows(tx, self, alone);
   const bot = readSession(tx.sql, self.id)!;
   follow(tx, bot);
   const { made } = conversationOf(tx, bot, personKey(self.owner));
@@ -193,12 +194,8 @@ export function convertBots(tx: Tx, unmake: (s: SessionRec) => void): void {
       continue;
     }
     if (s.done_at === null && !readSession(tx.sql, conversationId(s.id, personKey(s.owner)))) becomeBot(tx, s);
-    // Whatever left a conversation out of step with its bot (shared, set or ended otherwise) is put right here, and a bot
-    // that was shared before design 031 is its owner's alone from here on, an ended one too.
-    else {
-      for (const { s: shared, rows } of madePrivate(tx.sql, s)) setRows(tx, shared, rows);
-      follow(tx, readSession(tx.sql, s.id)!);
-    }
+    // Whatever left a conversation out of step with its bot (shared, set or ended otherwise) is put right here.
+    else follow(tx, s);
     tx.sendAccess(s.id);
     for (const c of conversationsOf(tx.sql, s)) tx.sendAccess(c.id);
   }
