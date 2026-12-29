@@ -124,8 +124,9 @@ export class SlackPlace implements Pick<Outside, "call" | "find"> {
 
   /**
    * Read the thread, or the top level of a direct message, from when the create was sent. A post is known by its
-   * metadata. Slack documents none for a stream, so a stream is a message of ours that no other create made and that begins as this one did. A shared file
-   * is known by its id, or by its title when an instance before this one uploaded it under another.
+   * metadata. Slack documents none for a stream, so a stream is a message of ours that no other create made and that
+   * begins as this one did. A shared file is known by its id, or by its title when an instance before this one uploaded
+   * it under another.
    */
   async find(key: string, call: Call, since: number): Promise<string | undefined> {
     await this.ready();

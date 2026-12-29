@@ -14,7 +14,8 @@ import { slackKey } from "../org/conversations.js";
 import type { SlackThread, ThreadWriterBinder } from "./contract.js";
 
 /**
- * The id of the writer of `session` at `place`. Safe to call again at any time, also while another claim is out: every claim for the session that answers an id answers the same one.
+ * The id of the writer of `session` at `place`. Safe to call again at any time, also while another claim is out: every
+ * claim for the session that answers an id answers the same one.
  *
  * Null is for good: the session is deleted, or another took the thread first. Everything that may yet become an id
  * throws, and is asked again within the turn: none could be made, the Slack object did not answer, or it has not
