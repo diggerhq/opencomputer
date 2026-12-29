@@ -25,9 +25,14 @@ const OFF_LIST = [
   "GET /sessions", "POST /sessions", "GET /sessions/s1/logs", "GET /connections/linear",
   "POST /computer/memory/credentials", "GET /computer/service-connections", "GET /computer",
   "GET /mcp", "DELETE /mcp", "GET /no-such-route",
+  "GET /connectors", "GET /connectors/ctr_1", "GET /connections/con_1", "GET /connections/con_1/tools", "GET /connections/con_1/grants",
 ];
 /** Refused to every session's key, a person's thread's too: only a person connects and grants. */
-const PERSON_ONLY = ["DELETE /connections/linear", "POST /connections/linear", "POST /computer/service-connections"];
+const PERSON_ONLY = [
+  "DELETE /connections/linear", "POST /connections/linear", "POST /computer/service-connections",
+  "POST /connectors", "PATCH /connectors/ctr_1", "DELETE /connectors/ctr_1", "POST /connections", "DELETE /connections/con_1",
+  "POST /connections/con_1/tools/approve", "PUT /connections/con_1/grants/user/me", "DELETE /connections/con_1/grants/user/me",
+];
 const SESSION_API = ["GET /computer/sessions", "POST /computer/sessions", "GET /computer/secrets", "GET /computer/me", `GET /computer/sessions/${WORK}`];
 
 const keyed = (org: string, session: string | null) => {

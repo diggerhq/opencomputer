@@ -5,9 +5,12 @@
 // every call and speaks to the remote servers. A new grant changes this
 // server's list, never a harness's configuration.
 //
-// Only a call is forwarded. The handshake is answered here, and a list from
-// the runner's own copy of the platform's (`last`), so a harness starts the
-// same, and as fast, whatever the platform does.
+// Only a call is forwarded. The handshake and a list are answered from the
+// runner's own copy of the platform's list (`last`), so a harness starts the
+// same, and as fast, whatever the platform does. With the list the platform
+// sends a text that names the connected services: the harnesses defer these
+// tools, and the text, as the server's `instructions`, tells the model what
+// there is to search for.
 //
 // It also knows which list each harness was given: every start of a harness
 // has an address of its own (`link`), and the first list answered there is
@@ -27,8 +30,9 @@
 //   outcome, for the model to read, never sent again;
 // - only a whole list the platform gave changes `last`: a failure, or a route
 //   that is gone for a moment, takes no tool from a harness;
-// - no trouble of the platform's reaches a harness outside a call: a list waits
-//   FIRST_MS at most, then is the last one, or empty. A turn waits TURN_MS at
+// - no trouble of the platform's reaches a harness outside a call: its first
+//   handshake and lists wait FIRST_MS at most, together, then get the last list,
+//   or an empty one. A turn waits TURN_MS at
 //   most; what comes later is found before the next.
 
 import { createHash, randomUUID } from 'node:crypto';
@@ -60,6 +64,9 @@ const ABSENT_MS = 5000;
 const ABSENT_MAX_MS = 10 * 60_000;
 /** A call may go on for minutes, but not in silence: the platform streams, from the start and with a beat every 15 s. */
 const SILENT_MS = 45_000;
+/** Where the platform's list carries the text for `instructions`, and how long one may be: a longer one is left out, not cut. */
+const TEXT = 'dev.opencomputer/instructions';
+const MAX_TEXT = 2000;
 const MAX_PAGES = 50;
 const MAX_TRIES = 3;
 
@@ -100,15 +107,23 @@ interface Message {
 interface Listing {
   tools: unknown[];
   digests: Tools;
+  /** For the model, of the services these tools are of. Not in the digests: new words alone replace no harness. */
+  text?: string;
   at: number;
 }
 const NOTHING: Listing = { tools: [], digests: new Map(), at: 0 };
 
+/** One harness's side: what it holds once it has listed, and until when it may wait for a first list. */
+interface Held {
+  held?: Tools;
+  by?: number;
+}
+
 export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors> {
   const now = o.now ?? Date.now;
   const doFetch = o.fetch ?? keptFetch();
-  /** Each harness's address, and what it holds once it has listed. */
-  const links = new Map<string, { held?: Tools }>();
+  /** By address. */
+  const links = new Map<string, Held>();
   let last: Listing | undefined;
   let listing: Promise<void> | undefined;
   let absent = { until: 0, wait: ABSENT_MS };
@@ -140,6 +155,7 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
     if (now() < absent.until) return;
     const tools: unknown[] = [];
     let cursor: string | undefined;
+    let text: string | undefined;
     for (let id = 1; id <= MAX_PAGES; id++) {
       const _meta = { 'io.modelcontextprotocol/protocolVersion': VERSION, 'io.modelcontextprotocol/clientInfo': { name: 'computer-runner', version: '1' }, 'io.modelcontextprotocol/clientCapabilities': {} };
       const body = JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/list', params: { ...(cursor && { cursor }), _meta } });
@@ -147,27 +163,29 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
       const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': VERSION, 'mcp-method': 'tools/list', 'idempotency-key': randomUUID() };
       const res = await inTime(ask(body, headers, signal), signal); // the key may be the host's to mint
       if (!res) return;
-      const text = await res.text();
-      if (res.status === 404 && !last && !/"jsonrpc"/.test(text)) {
+      const answered = await res.text();
+      if (res.status === 404 && !last && !/"jsonrpc"/.test(answered)) {
         absent = { until: now() + absent.wait, wait: Math.min(absent.wait * 2, ABSENT_MAX_MS) };
         return log.info('connectors: the platform has no MCP route; serving no tools');
       }
-      const r = resultOf(text, id);
+      const r = resultOf(answered, id);
       if (!res.ok || !Array.isArray(r?.tools)) throw new Error(`the platform answered ${res.status} without a list`);
       tools.push(...r.tools.filter((t: any) => typeof t?.name === 'string'));
+      if (id === 1) text = textOf(r); // the same on every page
       cursor = r.nextCursor;
-      if (!cursor) return void (last = { tools, digests: digests(tools), at: now() });
+      if (!cursor) return void (last = { tools, digests: digests(tools), text, at: now() });
     }
     throw new Error(`more than ${MAX_PAGES} pages`);
   };
 
-  /** What a harness that lists is given. */
-  const current = async () => {
-    if (!last || now() - last.at > FRESH_MS) await within(refresh(), last ? TURN_MS : FIRST_MS);
+  /** What a harness that starts or lists is given. */
+  const current = async (link: Held) => {
+    link.by ??= now() + FIRST_MS;
+    if (!last || now() - last.at > FRESH_MS) await within(refresh(), last ? TURN_MS : Math.max(0, link.by - now()));
     return last ?? NOTHING;
   };
 
-  const serve = async (link: { held?: Tools }, req: http.IncomingMessage, res: http.ServerResponse) => {
+  const serve = async (link: Held, req: http.IncomingMessage, res: http.ServerResponse) => {
     const body = await read(req);
     if (body === undefined) return end(res, 413);
     let m: Message;
@@ -180,8 +198,11 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
     if (m.id === undefined) return end(res, 202); // a notification: the platform keeps no state one could change
     if (m.method === 'tools/call') return call(m, body, req, res);
     const modern = req.headers['mcp-protocol-version'] === VERSION;
-    if (m.method !== 'tools/list') return answer(res, m, handshake(m, modern), modern);
-    const { tools, digests } = await current();
+    if (m.method !== 'tools/list') {
+      const text = m.method === (modern ? 'server/discover' : 'initialize') ? (await current(link)).text : undefined;
+      return answer(res, m, handshake(m, modern, text), modern);
+    }
+    const { tools, digests } = await current(link);
     link.held ??= digests;
     answer(res, m, { result: { tools, ...(modern && COMPLETE) } });
   };
@@ -245,9 +266,9 @@ export async function serveConnectors(o: ConnectorsOptions): Promise<Connectors>
   return {
     link() {
       const id = randomUUID();
-      const link: { held?: Tools } = {};
+      const link: Held = {};
       links.set(id, link);
-      void current(); // on its way before the harness asks
+      void current({}); // on its way before the harness asks
       return {
         url: `http://127.0.0.1:${port}/${id}`,
         relist: () => void (link.held = undefined),
@@ -304,12 +325,17 @@ const INFO = { name: CONNECTORS, version: '1' };
 /** What an answer of 2026-07-28 also says: whole, and how long it may be kept. */
 const COMPLETE = { resultType: 'complete', ttlMs: 60_000, cacheScope: 'private' };
 
-/** The answer to anything but a list or a call. */
-function handshake(m: Message, modern: boolean) {
+const textOf = (r: any): string | undefined => {
+  const t = r._meta?.[TEXT];
+  return typeof t === 'string' && t && t.length <= MAX_TEXT ? t : undefined;
+};
+
+/** The answer to anything but a list or a call; `instructions` undefined is left out. */
+function handshake(m: Message, modern: boolean, instructions?: string) {
   if (modern && m.method === 'server/discover')
-    return { result: { supportedVersions: [VERSION], capabilities: { tools: {} }, ...COMPLETE, _meta: { 'io.modelcontextprotocol/serverInfo': INFO } } };
+    return { result: { supportedVersions: [VERSION], capabilities: { tools: {} }, instructions, ...COMPLETE, _meta: { 'io.modelcontextprotocol/serverInfo': INFO } } };
   const asked = m.params?.protocolVersion;
-  if (!modern && m.method === 'initialize') return { result: { protocolVersion: OLDER.includes(asked) ? asked : OLDER[0], capabilities: { tools: {} }, serverInfo: INFO } };
+  if (!modern && m.method === 'initialize') return { result: { protocolVersion: OLDER.includes(asked) ? asked : OLDER[0], capabilities: { tools: {} }, serverInfo: INFO, instructions } };
   if (!modern && m.method === 'ping') return { result: {} };
   return { error: { code: -32601, message: 'This server only lists and calls tools' } };
 }
