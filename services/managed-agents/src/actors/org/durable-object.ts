@@ -42,7 +42,7 @@ import { runSchedules } from "./schedules.js";
 import { completeFolded, START_PURGE, STEPS, turnless } from "./schema.js";
 import * as sessions from "./sessions.js";
 import * as surfaces from "./surfaces.js";
-import { slackSurface, type SurfaceSpec } from "../../ids/surface-ids.js";
+import { slackSurface, surfaceIdFor, type SurfaceSpec } from "../../ids/surface-ids.js";
 import { ciSettings } from "./ci-settings.js";
 import { accessOf } from "./access.js";
 import { sessionCreatedFact, shareFact } from "./session-analytics.js";
@@ -50,7 +50,7 @@ import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { checkIn } from "./check-in.js";
 import { PRIVATE_DUE, privateBots } from "./bot-state.js";
-import { convertBots } from "./conversations.js";
+import { convertBots, slackPlaceOf } from "./conversations.js";
 import { runMutation } from "./mutations/run.js";
 import { HANDUP_CALL, HANDUP_CAUSE, beginHandUp, dismissOf, handUpAhead, owedAgain, retryHandUp, settleHandUp } from "./hand-up.js";
 import { attachmentKey, attachmentPrefix, type AttachmentsEnv } from "../../attachments/store.js";
@@ -140,6 +140,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const session = sessions.apiSession(sql, s);
         const scheduledBy = scheduledThread(sql, s.run_of);
         const bot = s.subject?.slice("bot:".length);
+        const at = bot === undefined ? null : slackPlaceOf(s);
+        const place = at ? { id: await surfaceIdFor(s.id, "slack", s.conversation_key!), thread: { team: at.team, channel: at.channel, ts: at.thread, bot: bot! } } : null;
         const spec: StartSpec = {
           session,
           settings: session.settings,
@@ -147,6 +149,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
           role: s.role === "actor" ? { name: "actor" } : null,
           ...(scheduledBy ? { scheduledBy } : {}),
           bot: bot ? { id: bot, name: readSession(sql, bot)?.title ?? null } : null,
+          ...(place ? { place } : {}),
           ...(body.harness ? { harness: body.harness as string } : {}),
           ...(body.trace ? { trace: body.trace as string } : {}),
           ...(body.idle === true ? { idle: true as const } : {}),

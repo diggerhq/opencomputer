@@ -93,7 +93,7 @@ async function computer(org: string): Promise<{ stub: Stub; fakes: Fakes }> {
 }
 
 /** A fake host: says hello at `protocol`, collects frames, answers each `api` frame. */
-async function host(org: string, protocol = 6, answer: (frame: any) => Record<string, unknown> = (frame) => ({ result: { accepted: frame.idempotencyKey } })): Promise<{ frames: any[]; socket: WebSocket; closed: Promise<number> }> {
+async function host(org: string, protocol = 6, answer: (frame: any) => Record<string, unknown> = (frame) => ({ result: { accepted: frame.idempotencyKey } }), features?: string[]): Promise<{ frames: any[]; socket: WebSocket; closed: Promise<number> }> {
   const upgraded = await SELF.fetch(`${ORIGIN}/v1/computer/host?organizationId=${org}`, {
     headers: { upgrade: "websocket", authorization: `Bearer ${await hostToken(KEY, org)}` },
   });
@@ -107,7 +107,7 @@ async function host(org: string, protocol = 6, answer: (frame: any) => Record<st
     if (frame.t === "api") socket.send(JSON.stringify({ t: "api-result", id: frame.id, ...answer(frame) }));
     if (frame.t === "start") socket.send(JSON.stringify({ t: "started", id: frame.id, sessionId: frame.session.sessionId, status: "idle" }));
   });
-  socket.send(JSON.stringify({ t: "hello", protocol, hostId: org, version: "test", sessions: [] }));
+  socket.send(JSON.stringify({ t: "hello", protocol, hostId: org, version: "test", sessions: [], ...(features ? { features } : {}) }));
   if (protocol >= 6) await until(() => frames, (all) => all.some((frame) => frame.t === "welcome"), "welcome");
   return { frames, socket, closed };
 }
@@ -812,6 +812,40 @@ describe("the Computer actor of tracks and threads", () => {
     await until(acks, (all) => all.length === 3, "ack past a writer that hangs");
     expect(acks()[2]).toEqual({ t: "journal-ack", sessionId: SESSION(1), epoch: 3, seq: 9 });
     expect(said.slice(5).map(([what]) => what)).toEqual(["events", "committed"]);
+  });
+
+  // Work 218, E2·W: the runner of a published bot's conversation knows nothing of Slack, and its writer is told by the platform.
+  it("a published bot's conversation is fed to its place's writer, and its host is told nothing of the place or of what a turn answers", async () => {
+    const org = "tt-thread-feed-bot";
+    const { stub, fakes } = await computer(org);
+    const { frames, socket } = await host(org, 9, undefined, ["published-bots"]);
+    const place = { id: "sf_dm", thread: { team: `T${org}`, channel: "D777", ts: null, bot: "cs_botofslack0001" } };
+    const start = { ...(spec(org, SESSION(1)) as any), bot: { id: "cs_botofslack0001", name: "Docs" }, place };
+    await stub.start(start as never);
+    const writer = "cd".repeat(32);
+    const asked: unknown[][] = [];
+    const said: [string, any][] = [];
+    await inside(stub, (instance) => {
+      const slack = instance.actors.slack();
+      instance.actors.slack = () => ({ ...slack, threadWriter: async (...args: unknown[]) => (asked.push(args), writer) });
+      const say = (what: string) => async (input: unknown) => void said.push([what, input]);
+      instance.actors.threadWriter = () => ({ open: say("open"), events: say("events"), deltas: say("deltas"), committed: say("committed") });
+    });
+    const body = { input: "go", ifBusy: "queue", asked: { root: "1700000777.000100", person: "UASKER" } };
+    fakes.entries.push(entry("tn_0123456789ab", "turn", body));
+    await stub.drain(SESSION(1));
+    await until(() => said, (all) => all.length === 1, "the open");
+    expect(asked).toEqual([[`slack:T${org}:D777`, SESSION(1), expect.stringMatching(/^[0-9a-f]{64}$/), "cs_botofslack0001"]]);
+    const dispatched = await inside(stub, (instance) => Number(instance.setting("threadDispatched")));
+    expect(said[0]).toEqual(["open", expect.objectContaining({ surface: place, turnId: "tn_0123456789ab", asked: [{ turn: "tn_0123456789ab", dispatched, root: "1700000777.000100", person: "UASKER" }], about: expect.objectContaining({ starter: "UASKER" }) })]);
+    const turn = await until(() => frames.find((frame) => frame.t === "api"), (frame) => !!frame, "the turn at the host");
+    expect(turn.params).toEqual({ sessionId: SESSION(1), turnId: "tn_0123456789ab", input: "go", ifBusy: "queue" });
+    for (const secret of ["D777", "1700000777", "UASKER", "sf_dm"]) expect(JSON.stringify(frames)).not.toContain(secret);
+
+    // An object that has it in no memory reads the place from the row.
+    await inside(stub, (instance) => instance.api.threads.shown.clear());
+    socket.send(JSON.stringify({ t: "delta", sessionId: SESSION(1), epoch: 3, deltas: [{ type: "message.delta", turnId: "tn_0123456789ab", data: { blockId: "b1", text: "he" }, offset: 0 }] }));
+    await until(() => said, (all) => all.some(([what]) => what === "deltas"), "the live text at the writer");
   });
 
   it("a child announced in its parent's channel has no thread of its own: no writer hears of it", async () => {

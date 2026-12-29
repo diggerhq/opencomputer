@@ -28,7 +28,7 @@ import type { ApiTelemetry, Prepared } from "./telemetry/api.js";
 import type { MemberSubscription, RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { type SessionAddress, deliveryRefusal } from "./host-bridge.js";
 import { logOf, threadWriterOf } from "../addresses.js";
-import { ThreadFeed } from "./thread-feed.js";
+import { ThreadFeed, type Asked, type Shown } from "./thread-feed.js";
 import type { SlackThread, ThreadOpen, ThreadWriterRpc } from "../thread-writer/contract.js";
 import { emitter, type Emitter } from "../../telemetry/log-emitter.js";
 import type { Sql } from "../../durable/sql.js";
@@ -144,6 +144,8 @@ export interface ApiRow {
   threadWriter: string | null;
   /** The published bot the session runs as (its id), from `start`; null: a person's thread. */
   bot: string | null;
+  /** Where the session is in Slack as a published bot's conversation (`Shown` as JSON), from `start`; null for any other. */
+  botPlace: string | null;
 }
 
 /**
@@ -167,7 +169,7 @@ const ROW_SELECT = `SELECT runner_key AS key, session_id AS sessionId, team_id A
   owner_email AS ownerEmail, title, mode, model, effort, speed, status, origin_type AS originType,
   origin_client AS originClient, metadata, created_at AS createdAt, updated_at AS updatedAt,
   active_turn_id AS activeTurnId, role, sdk_session_id AS sdkSessionId, surfaces,
-  storage_dir AS storageDir, codex_name AS codexName, owner_dir AS ownerDir, runner_features AS runnerFeatures, thread_writer AS threadWriter, bot FROM sessions`;
+  storage_dir AS storageDir, codex_name AS codexName, owner_dir AS ownerDir, runner_features AS runnerFeatures, thread_writer AS threadWriter, bot, bot_place AS botPlace FROM sessions`;
 
 /**
  * Columns work 084 adds to `sessions` (lifecycle.ts's pattern: added when missing). Objects from before
@@ -202,6 +204,8 @@ const COLUMNS: Array<[string, string]> = [
   ["thread_writer", "TEXT"],
   // The published bot it runs as (design 031 3.2), from `start`. Whether the bot takes messages now is Org's to say.
   ["bot", "TEXT"],
+  // Where it is in Slack as that bot's conversation (design 031 6.2), from `start`: the platform's alone, never sent to a host.
+  ["bot_place", "TEXT"],
   // When the session was last sent a frame that starts its runner; null once a runner of it reports itself.
   ["start_sent_at", "INTEGER"],
 ];
@@ -345,7 +349,7 @@ export class ComputerSessionsApi {
       const row = [...this.deps.sql.exec(`${ROW_SELECT} WHERE session_id = ?`, sessionId)][0] as unknown as ApiRow | undefined;
       if (!row) return undefined;
       const at = addressOf(row);
-      return { surfaces: row.surfaces ?? null, own: at.kind === "thread" && at.channel && at.threadTs ? { channel: at.channel, ts: at.threadTs, ...(at.teamId ? { team: at.teamId } : {}) } : undefined, writer: row.threadWriter ?? null };
+      return { surfaces: row.surfaces ?? null, own: at.kind === "thread" && at.channel && at.threadTs ? { channel: at.channel, ts: at.threadTs, ...(at.teamId ? { team: at.teamId } : {}) } : undefined, ...(row.botPlace ? { place: JSON.parse(row.botPlace) as Shown } : {}), writer: row.threadWriter ?? null };
     },
     bound: (thread, sessionId) => this.deps.threadWriterFor?.(thread, sessionId, this.emit) ?? Promise.resolve(null),
     // One durable counter per Computer. Rebuilding a session row must not let a clock step back
@@ -708,23 +712,23 @@ export class ComputerSessionsApi {
     const now = this.now();
     const role = spec.role ? JSON.stringify(spec.role) : null;
     const metadata = Object.keys(s.metadata ?? {}).length ? JSON.stringify(s.metadata) : null;
-    const set = [s.title, spec.settings.mode, spec.settings.model, spec.settings.effort, spec.settings.speed, metadata, role, spec.scheduledBy ?? null, spec.bot?.id ?? null];
+    const set = [s.title, spec.settings.mode, spec.settings.model, spec.settings.effort, spec.settings.speed, metadata, role, spec.scheduledBy ?? null, spec.bot?.id ?? null, spec.place ? JSON.stringify(spec.place) : null];
     if (this.row(s.id)) {
-      this.deps.sql.exec("UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, bot = ? WHERE session_id = ?", ...set, s.id);
+      this.deps.sql.exec("UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, bot = ?, bot_place = ? WHERE session_id = ?", ...set, s.id);
     } else if (this.rowByKey(key)) {
       // A Slack thread this Computer already ran: the same row, now named by its session.
       // A writer belongs to the previous session alone. The new one must claim its own.
       this.deps.sql.exec(
-        "UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, bot = ?, session_id = ?, thread_writer = NULL, owner_user_id = COALESCE(?, owner_user_id) WHERE runner_key = ?",
+        "UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ?, scheduled_by = ?, bot = ?, bot_place = ?, session_id = ?, thread_writer = NULL, owner_user_id = COALESCE(?, owner_user_id) WHERE runner_key = ?",
         ...set, s.id, member, key,
       );
     } else {
       const names = storageNames(key);
       const { dir } = this.owner({ originType: s.origin.type, ownerId: slackUser, ownerUserId: member, ownerName: s.owner.name, ownerEmail: s.owner.email, bot: spec.bot?.id });
       this.deps.sql.exec(
-        `INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, mode, model, effort, speed, metadata, role, scheduled_by, bot,
+        `INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, owner_id, title, mode, model, effort, speed, metadata, role, scheduled_by, bot, bot_place,
            created_at, updated_at, session_id, origin_type, origin_client, owner_user_id, owner_name, owner_email, storage_dir, codex_name, owner_dir)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         key, slack?.teamId ?? "", slack?.channelId ?? "", slack?.threadTs ?? "", slackUser,
         ...set, now, now, s.id, s.origin.type, s.origin.client, member, s.owner.name || null, s.owner.email, names?.dir ?? null, names?.codexName ?? null, dir,
       );
@@ -973,13 +977,15 @@ export class ComputerSessionsApi {
     }
     // A turn's attachments (work 126) ride beside `params`, not in them: the runner reads the frame's own
     // `attachments` and takes an unknown field in `params` as `invalid_request`.
-    const { attachments, ...body } = entry.body && typeof entry.body === "object" ? (entry.body as Record<string, unknown>) : {};
+    // Nor what a turn answers in Slack (`asked`), which is the thread's writer's to know and no runner's.
+    const { attachments, asked, ...body } = entry.body && typeof entry.body === "object" ? (entry.body as Record<string, unknown>) : {};
     const method = DRAIN_METHODS[entry.kind];
     const surfaces = row.surfaces ? (JSON.parse(row.surfaces) as CalvinApiSurface[]) : undefined;
     const dims = { ...dispatchOf(entry), session_key: row.sessionId, surface: surfaceOfSession(row), method };
     // The session's threads hear of the turn before the host does: their fold is there for its first text. Not waited for.
     const turnId = entry.kind === "turn" && isId("tn", entry.id) ? entry.id : undefined;
-    this.threads.open(row.sessionId, session, surfaces, inbox, row.threadWriter ?? null, turnId);
+    const place = row.botPlace ? { place: JSON.parse(row.botPlace) as Shown, ...(asked ? { asked: asked as Asked } : {}) } : undefined;
+    this.threads.open(row.sessionId, session, surfaces, inbox, row.threadWriter ?? null, turnId, place);
     let sentAt: number | undefined;
     const sent = () => {
       sentAt = Date.now();

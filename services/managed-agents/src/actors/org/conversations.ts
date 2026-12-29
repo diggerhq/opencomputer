@@ -33,7 +33,7 @@ import { descendantsOf, readSession, type SessionRec } from "./records.js";
 import { setRows, shareAs } from "./sessions.js";
 import { startThread } from "./start-thread.js";
 import { emptySummary, summaryOf, working } from "./summary.js";
-import type { StartInput, Tx } from "./tx.js";
+import { firstTurn, type StartInput, type Tx } from "./tx.js";
 
 /** A conversation's session id, from its bot and its key: `cs_` + 16. */
 export const conversationId = (bot: string, key: string): string => `cs_${crockfordNow(`bot-conversation\0${bot}\0${key}`, 16)}`;
@@ -62,6 +62,12 @@ export interface SpokenAt {
 
 /** The key of the conversation at a place in Slack: a channel's thread is one, and a direct message is one whatever thread of it is written in. */
 export const slackKey = ({ team, channel, thread }: SpokenAt): string => `slack:${team}:${channel}${thread === null ? "" : `:${thread}`}`;
+
+/** Where in Slack a published bot's conversation is, from its key (`slackKey`); null for one elsewhere, and for any other thread. */
+export function slackPlaceOf(s: Pick<SessionRec, "subject" | "conversation_key">): SpokenAt | null {
+  const [, team, channel, thread] = (ofSpeaker(s) && /^slack:([^:]+):([^:]+)(?::([^:]+))?$/.exec(s.conversation_key!)) || [];
+  return team && channel ? { team, channel, thread: thread ?? null } : null;
+}
 
 export type Spoken = Pick<SessionRec, "subject" | "conversation_key" | "writers">;
 
@@ -181,8 +187,7 @@ export function conversationOf(tx: Tx, bot: SessionRec, key: string, first: Star
     return { s, made: true };
   }
   if (first.firstInput !== undefined) {
-    const turn = { input: first.firstInput, ifBusy: "queue", ...(first.attachments?.length ? { attachments: first.attachments } : {}) };
-    tx.accept(id, { id: first.turnId ?? firstTurnId(id), kind: "turn", body: turn, trace: first.trace, runId: first.runId, cause: first.cause }, first.as);
+    tx.accept(id, { id: first.turnId ?? firstTurnId(id), kind: "turn", body: firstTurn(first), trace: first.trace, runId: first.runId, cause: first.cause }, first.as);
   }
   return { s: found, made: false };
 }

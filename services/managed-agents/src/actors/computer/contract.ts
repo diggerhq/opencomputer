@@ -7,6 +7,7 @@ import type { GrantableConnection } from "./held-for-org/connections.js";
 import type { SessionSettings, SessionSurface } from "../../api-objects/objects.js";
 import type { Access, Principal } from "../../auth/principal.js";
 import type { RoleSpec, SessionRow } from "../org/contract.js";
+import type { SlackThread } from "../thread-writer/contract.js";
 import type { AssertedApiKey } from "../../edge/auth.js";
 import type { OrgFallbackKind, OrgKeyProvider } from "./held-for-org/model-access/org-model-key.js";
 import type { CalvinCiSize, CalvinCiStatus } from "../../host-protocol/frames.js";
@@ -27,6 +28,8 @@ export type StartSpec = {
   scheduledBy?: string;
   /** The published bot the session runs as, itself or a thread beneath it, by the name it has now; null: a person's. Never left out: a start that does not say is refused. */
   bot: { id: string; name: string | null } | null;
+  /** A published bot's conversation in Slack: the surface it is shown on and its place, for the thread's writer. No runner is told of it. */
+  place?: { id: string; thread: SlackThread };
   harness?: string;
   trace?: string;
   /** Write its row and start nothing: its runner comes up with the first entry that arrives (design 028 3.4, a bot's conversation). */
