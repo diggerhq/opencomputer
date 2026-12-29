@@ -65,6 +65,13 @@ export function closedOf(sql: Sql, s: Spoken): Closed | null {
 /** Whether a message of `member`'s to a published bot is taken, as far as it is about them: asked of each message. */
 export const admitted = (sql: Sql, bot: SessionRec, member: string): boolean => mayTalk(bot, member) && !hasLeft(sql, member);
 
+/** Why a published bot takes no message of `member`'s, wherever they say it; null where it does. Without one: of somebody who is no member we know. */
+export function closedTo(sql: Sql, id: string, member: string | null): Closed | null {
+  const bot = readSession(sql, id);
+  if (!bot || !isSelf(bot) || !isPublished(bot)) return "bot_ended";
+  return closedOf(sql, bot) ?? (member !== null && admitted(sql, bot, member) ? null : "not_in_audience");
+}
+
 /** Whom a session acts as, for what decides what it may use: a bot that takes no message may use nothing either. */
 export function subjectOf(sql: Sql, sessionId: string): Subject {
   const s = readSession(sql, sessionId);

@@ -13,7 +13,8 @@ import { type ManagedAgentAuthEnv, signedInMember } from "../../edge/auth.js";
 import { openAddress, openInstallLink } from "../../slack-api/bot-address.js";
 import { orgOf, slackOf, type ActorEnv } from "../../actors/addresses.js";
 import { besideHosts } from "../../deployment-region.js";
-import { APP_GONE, type Delivery, slackDelivery, UNKNOWN_ADDRESS, UNSIGNED, UNVERIFIED } from "./delivery.js";
+import { appRequest } from "./app-requests.js";
+import { APP_GONE, type Delivery, slackDelivery, TOO_MANY, TOO_MANY_WAITING, UNKNOWN_ADDRESS, UNSIGNED, UNVERIFIED } from "./delivery.js";
 import { coloTeamOrgs, TEAM_ORG_TTL_MS, TeamOrgCache } from "./team-orgs.js";
 import { decodeInstallState, encodeInstallState, parseInteraction, parseSlackEnvelope, slackAuthorizeUrl, slackTeamLinkName } from "../../slack-api/web-api.js";
 
@@ -251,6 +252,11 @@ async function botAppDelivery(request: Request, env: SlackRouteEnv, context: Exe
     delivery.end("rejected", { reason: UNKNOWN_ADDRESS });
     return problem(404, "not_found", "No Slack app has this address");
   }
+  // Not lost when it is Slack's: it sends again what is not answered with a 200.
+  if (!appRequest(address.attempt)) {
+    delivery.end("rejected", { reason: TOO_MANY, app: address.attempt });
+    return problem(429, "too_many_requests", "Try again in a minute");
+  }
   const raw = await request.text();
   const sent = { route, raw, signature: request.headers.get("x-slack-signature") ?? "", timestamp: request.headers.get("x-slack-request-timestamp") ?? "" };
   let tries = 0;
@@ -268,6 +274,8 @@ async function botAppDelivery(request: Request, env: SlackRouteEnv, context: Exe
     // An address we made, of an app that is gone here: Slack still says that it was uninstalled. Nothing is wrong, and it need not say it again.
     if (result === "unknown") delivery.end("ignored", { app, reason: APP_GONE });
     else delivery.end(result, { org: address.org, app, ...(team ? { team } : {}), ...(kind ? { kind } : {}), ...(reason ? { reason } : {}) });
+    // Not lost: Slack sends it again.
+    if (reason === TOO_MANY_WAITING) return problem(429, "too_many_requests", "Try again in a minute");
     return route === "events" ? json({ ok: true }) : new Response(null, { status: 200 });
   } catch (error) {
     delivery.end("failed", { org: address.org, app: address.attempt }, error);

@@ -58,7 +58,8 @@ import {
   sessionGoneText,
 } from "./access.js";
 import { botApp, type BotAppsAt, dropBotApp, leaveWorkspace, startBotApp } from "./bot-apps.js";
-import { checkBotApp, hearBotApp, tellNotYet } from "./bot-events.js";
+import { checkBotApp, hearBotApp, type Hint, type Notice, tellNotice } from "./bot-events.js";
+import { readHeard } from "./bot-heard.js";
 import { installBotApp } from "./bot-install.js";
 import { ACCESS_VIEW, ownerView, readOnlyView, submittedKey, submittedPeople } from "./access-view.js";
 import {
@@ -812,7 +813,11 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       if (slackRateLimited(result)) throw new RetryAfter(`${method}: ${result.error}`, result.retryAfterMs ?? 0);
       return;
     }
-    if (call === "botNotice") return tellNotYet(this.botApps(), body as Parameters<typeof tellNotYet>[1]);
+    if (call === "botHeard") {
+      await readHeard(this.botApps(), body as Hint, (bot, member) => orgOf(this.env, this.org()).closedTo(bot, member));
+      return void this.ctx.waitUntil(this.sendOwedNow()); // what it is told is owed in a group of its own
+    }
+    if (call === "botNotice") return tellNotice(this.botApps(), body as Notice);
     if (call === "botAppGone") return checkBotApp(this.botApps(), (body as { attempt: string }).attempt);
     console.warn(JSON.stringify({ level: "warn", event: "slack.owed_unknown", call }));
   }
@@ -1440,7 +1445,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
 
   async hearBotApp(attempt: string, d: Parameters<SlackRpc["hearBotApp"]>[1]): ReturnType<SlackRpc["hearBotApp"]> {
     await this.ready();
-    const heard = await hearBotApp(this.botApps(), attempt, d, async (bot) => (await orgOf(this.env, this.org()).subjectOf(bot)).kind === "bot");
+    const heard = await hearBotApp(this.botApps(), attempt, d);
     if (heard.result === "accepted") this.ctx.waitUntil(this.sendOwedNow());
     return heard;
   }

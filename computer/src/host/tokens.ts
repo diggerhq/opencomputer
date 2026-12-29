@@ -16,8 +16,13 @@
 // each asked for in the name of a live session of the bot. Asked in nobody's name,
 // the gateway would answer with a token of the organization's owner.
 //
-// Invariants: a request fails fast when the gateway is not connected and
-// times out after 15 s; a failed request is not cached. A cached OpenComputer key
+// Invariants: a request times out after 15 s; a failed request is not cached.
+// A request the gateway cannot answer now (no link when it is made, or the link
+// closed before its answer) is held and sent on the next `welcome`, the same id
+// again: a mint is safe to ask twice, and the closed link's answer cannot come.
+// One held longer than 5 s fails "gateway not connected": a redial takes about
+// a second, and no asker retries (the git helper exits 1). So the one pending
+// answer the askers of a key share is never one that cannot come. A cached OpenComputer key
 // an asker says was refused (`refused`, after a 401) is dropped, only when it is
 // that very key: the next ask mints one, and askers refused together share it.
 // A session cannot make the gateway mint a key per ask: there is one cached key
@@ -39,6 +44,10 @@ export interface TokenRelay {
   request(sessionId?: string, repos?: string[], kind?: TokenKind, history?: string, refused?: string): Promise<GitHubToken>;
   /** The gateway's `token` answer. */
   answer(m: { id: string; result?: GitHubToken; error?: string }): void;
+  /** The gateway said `welcome`: every request without an answer is sent, the held ones for the first time. */
+  linked(): void;
+  /** The link closed: what was sent on it gets no answer, and is held as if not sent. */
+  unlinked(): void;
   /**
    * Listen on a token socket: one JSON line in ({repos?, kind?, refused?}), one out ({token, expiresAt} | {error}).
    * `session`: the session asking, for a runner's own socket; a session named in the request is ignored.
@@ -82,12 +91,16 @@ export function freshTokenDir(run: RunRoot) {
 const ORG_KINDS = new Set<unknown>(['opencomputer', 'automation-repo', 'memory-repo'] satisfies TokenKind[]);
 /** How old a cached key is before `refused` drops it: a key the API still refuses when new is not cured by another. */
 const REFUSED_AFTER_MS = 60_000;
+/** How long a request waits for a link to send it on: several redials (the first comes within 1.25 s). */
+export const HOLD_MS = 5000;
 
 /** `ask` sends to the gateway and returns false when it is not connected. */
 export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => boolean, tm: Telemetry): TokenRelay {
   /** The runners' sockets being served, by path. */
   const served = new Map<string, { close(): void }>();
   const waiters = new Map<string, (m: { result?: GitHubToken; error?: string }) => void>();
+  /** Every request without an answer, by id: how to send it, and how to hold it while there is no link to send it on. */
+  const pending = new Map<string, { send(): void; hold(): void }>();
   const tokens = new Map<string, Promise<GitHubToken>>();
   /** The token of each cached answer that has come and when, under the same key: what a `refused` one is compared with. */
   const values = new Map<string, { token: string; at: number }>();
@@ -107,20 +120,24 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
     const minted = tm.start('token.minted', { ...names, data: { ...data, cache_hit: false } });
     const id = randomUUID();
     const p = new Promise<GitHubToken>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        waiters.delete(id);
-        reject(new Error('token request timed out'));
-      }, 15_000);
+      let held: NodeJS.Timeout | undefined;
+      const settle = () => (clearTimeout(timer), clearTimeout(held), waiters.delete(id), pending.delete(id));
+      const timer = setTimeout(() => (settle(), reject(new Error('token request timed out'))), 15_000);
       waiters.set(id, (m) => {
-        clearTimeout(timer);
-        waiters.delete(id);
+        settle();
         m.result ? resolve(m.result) : reject(new Error(m.error ?? 'no token'));
       });
-      if (!ask({ t: 'token', id, ...(sessionId && { sessionId }), repos, ...(kind !== 'github' && { kind }), ...(history && { history }) })) {
-        clearTimeout(timer);
-        waiters.delete(id);
-        reject(new Error('gateway not connected'));
-      }
+      const hold = () => void (held ??= setTimeout(() => (settle(), reject(new Error('gateway not connected'))), HOLD_MS));
+      let sent = false; // on the link there is now: a `welcome` does not ask a second time what went out just before it
+      const send = () => {
+        if (sent) return;
+        if (!ask({ t: 'token', id, ...(sessionId && { sessionId }), repos, ...(kind !== 'github' && { kind }), ...(history && { history }) })) return hold();
+        sent = true;
+        clearTimeout(held);
+        held = undefined;
+      };
+      pending.set(id, { send, hold: () => ((sent = false), hold()) });
+      send();
     });
     tokens.set(k, p);
     p.then(
@@ -149,6 +166,12 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
   const relay: TokenRelay = {
     request,
     answer: (m) => waiters.get(m.id)?.(m),
+    linked() {
+      for (const r of [...pending.values()]) r.send();
+    },
+    unlinked() {
+      for (const r of [...pending.values()]) r.hold();
+    },
     serveRunner(run, id, session) {
       const socket = tokenSocketFor(run, id);
       const open = served.get(socket);
