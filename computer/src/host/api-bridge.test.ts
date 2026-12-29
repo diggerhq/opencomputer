@@ -151,6 +151,46 @@ describe('apiBridge', () => {
     }
   });
 
+  it('drains backlog under a live writer that fills the socket every time, and a single-session flush takes no turn', async () => {
+    const olds = ['cs_0000000000000001', 'cs_0000000000000002', 'cs_0000000000000003'];
+    const w = fakeWriter();
+    const g = gateway();
+    let full = false;
+    vi.useFakeTimers();
+    const b = apiBridge({
+      writer: async () => w.port, buffered: () => (full ? 2 : 0), holdBytes: 1,
+      disk: (sessionId) => [{ ...fakeWriter().append('turn.completed'), sessionId }],
+      send: (m) => { full = true; return g.send(m); },
+    });
+    const pass = () => { full = false; vi.advanceTimersByTime(100); };
+    try {
+      for (const old of olds) b.backlog(old, 1, 1);
+      b.open(S, 1, 0);
+      await b.follow(S);
+      // The writer never stops: an event before every pass, and each frame sent fills the socket.
+      for (let n = 0; n < 6; n++) {
+        w.append('tool.started');
+        pass();
+      }
+      expect(g.sent.map((m) => (m as { sessionId: string }).sessionId)).toEqual([S, olds[0], S, olds[1], S, olds[2]]);
+      // Its own flush (a turn's end) goes as before and does not use up the writer's turn: the next pass is still its.
+      w.append('tool.started');
+      full = false;
+      w.append('turn.completed');
+      expect(g.sent).toHaveLength(7);
+      expect(g.journal().slice(-3)).toEqual([6, 7, 8]);
+      b.backlog('cs_0000000000000004', 1, 1);
+      w.append('tool.started');
+      pass();
+      expect(g.sent[7]).toMatchObject({ sessionId: S, events: [{ seq: 9 }] });
+      pass();
+      expect(g.sent[8]).toMatchObject({ sessionId: 'cs_0000000000000004' });
+    } finally {
+      b.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('resends from the last journal-ack after a reconnect, and nothing the DO acked', async () => {
     const w = fakeWriter();
     const g = gateway();
