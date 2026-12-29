@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CallContext, CallOutcome, SubscribeOptions } from '../api/writer.js';
 import type { HostToGateway } from '../gateway-protocol.js';
 import type { ApiActor, JournalEvent } from '../protocol.js';
@@ -114,6 +114,41 @@ describe('apiBridge', () => {
     await Promise.all([b.api(frame('a1', 'sessions.get')), b.api(frame('a2', 'turns.get', { turnId: 'tn_000000000000' }))]);
     expect(w.calls.map((c) => c.method)).toEqual(['sessions.get', 'turns.get']);
     b.stop();
+  });
+
+  it('lets live progress out before boot replay on reconnect and still serves backlog under pressure', async () => {
+    const old = 'cs_0000000000000001';
+    const w = fakeWriter();
+    const g = gateway();
+    const history = { ...fakeWriter().append('turn.completed'), sessionId: old };
+    let full = true;
+    vi.useFakeTimers();
+    const b = apiBridge({
+      writer: async () => w.port, disk: () => [history], buffered: () => (full ? 2 : 0), holdBytes: 1,
+      send: (m) => { full = true; return g.send(m); },
+    });
+    try {
+      b.backlog(old, 1, 1);
+      b.open(S, 1, 0);
+      await b.follow(S);
+      w.append('tool.started');
+      b.relinked();
+      expect(g.sent).toEqual([]);
+      full = false;
+      vi.advanceTimersByTime(100);
+      expect(g.sent).toMatchObject([{ t: 'journal', sessionId: S, events: [{ seq: 1 }] }]);
+      w.append('tool.completed');
+      full = false;
+      vi.advanceTimersByTime(100);
+      expect(g.sent[1]).toMatchObject({ sessionId: old, events: [{ seq: 1 }] });
+      full = false;
+      vi.advanceTimersByTime(100);
+      expect(g.sent[2]).toMatchObject({ sessionId: S, events: [{ seq: 2 }] });
+      expect(g.sent).toHaveLength(3);
+    } finally {
+      b.stop();
+      vi.useRealTimers();
+    }
   });
 
   it('resends from the last journal-ack after a reconnect, and nothing the DO acked', async () => {
